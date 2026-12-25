@@ -633,7 +633,7 @@ const addApp = async (harness: RouteHarness, target: UserRecord): Promise<void> 
   const confirmed = await api(harness.base, "/api/auth/two-factor/apps", {
     method: "POST",
     cookie,
-    body: { setupId: pending.setupId, code: codeAt(pending.secret, -1), name: "Second" },
+    body: { setupId: pending.setupId, code: codeAt(pending.secret, 0), name: "Second" },
   });
   assert.equal(confirmed.status, 200);
 };
