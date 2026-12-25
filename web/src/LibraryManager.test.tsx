@@ -216,6 +216,8 @@ it("tells a stored change apart from a list that could not be read again", async
   await vi.waitFor(() => expect(onError).toHaveBeenCalled());
   expect(onNotify).toHaveBeenCalledTimes(1);
   await vi.waitFor(() => expect(document.querySelector(".library-edit-card")).toBeNull());
+  expect(host.querySelectorAll(".library-admin-row")).toHaveLength(1);
+  expect(host.querySelector(".settings-load"), "a list that may be old offers another read").not.toBeNull();
 });
 
 it("keeps automatic lookup separate from the immediate metadata scan", async () => {

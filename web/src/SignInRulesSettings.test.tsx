@@ -208,4 +208,5 @@ it("keeps a half-typed reason when the rules cannot be read again", async () => 
   await act(async () => { announceSignInRulesChanged(); await drain(); });
   await act(async () => { await drain(); });
   expect(reason()?.value).toBe("too many tries");
+  expect(host.querySelector(".sign-in-rules-settings .settings-load"), "and says the rules may be old").not.toBeNull();
 });

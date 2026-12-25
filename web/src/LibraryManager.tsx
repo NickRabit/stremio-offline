@@ -39,7 +39,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
       setRead("ready");
       return rows;
     } catch (error) {
-      setRead((state) => state === "ready" ? state : "failed");
+      setRead("failed");
       throw error;
     }
   };
@@ -109,7 +109,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
   const remove = async (library: LibraryView, forget: boolean) => {
     if (!await askConfirm(t(forget ? "library.removeForgetConfirm" : "library.removeConfirm", { name: library.name }), t("common.remove"))) return false;
     setBusy(true);
-    try { await api.deleteLibrary(library.id, forget); placesOutdated(); onNotify(t("library.removed")); await reread(); return true; }
+    try { await api.deleteLibrary(library.id, forget); setLibraries((rows) => rows.filter((row) => row.id !== library.id)); placesOutdated(); onNotify(t("library.removed")); await reread(); return true; }
     catch (error) { onError(error); return false; }
     finally { setBusy(false); }
   };
@@ -133,6 +133,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
         <button type="button" onClick={() => dismissOffer(offer.library.id)}>{t("split.dismiss")}</button>
       </div>
     </aside>}
+    {libraries.length > 0 && read === "failed" && <SettingsLoad failed onRetry={readAll}/>}
     {libraries.map((library, index) => <article className={`library-admin-row${library.unreachable ? " unreachable" : ""}`} key={library.id}>
       <div className="library-admin-head">
         <div className="library-admin-title">

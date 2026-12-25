@@ -13,6 +13,7 @@ type RulesResponse = ({ available: true } & SignInRulesValue) | Unavailable;
 
 export function SignInRulesSettings({ onError, onNotify }: { onError(error: unknown): void; onNotify?(message: string): void }) {
   useI18n();
+  const [stale, setStale] = useState(false);
   const [rules, setRules] = useState<RulesResponse>();
   const [draftRange, setDraftRange] = useState("");
   const [notice, setNotice] = useState<SignInRulesNotice | null>(null);
@@ -43,8 +44,8 @@ export function SignInRulesSettings({ onError, onNotify }: { onError(error: unkn
     let alive = true;
     setLoading(true);
     api.signInRules()
-      .then((data) => { if (alive) setRules(data); })
-      .catch((error) => { if (alive) onError(error); })
+      .then((data) => { if (alive) { setRules(data); setStale(false); } })
+      .catch((error) => { if (alive) { setStale(true); onError(error); } })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [revision]);
@@ -72,6 +73,7 @@ export function SignInRulesSettings({ onError, onNotify }: { onError(error: unkn
 
   return <section className="panel settings-section sign-in-rules-settings">
     <SettingsSectionHead icon={<Ban/>} title={t("settings.blockingTitle")} text={t("settings.blockingText")}/>
+    {stale && <SettingsLoad failed onRetry={() => setRevision((value) => value + 1)}/>}
     <SignInRules rules={rules} draftRange={draftRange}
       onDraftRange={setDraftRange} reasonRef={reasonRef} notice={notice} onNotice={setNotice}
       onChanged={() => { onNotify?.(t("settings.saved")); announceSignInRulesChanged(); }} onError={onError} reloading={loading}/>

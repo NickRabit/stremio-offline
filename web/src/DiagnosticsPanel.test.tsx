@@ -77,3 +77,45 @@ it("shows the client report opened last", async () => {
   await flush();
   expect(host.querySelector(".client-log-view")?.textContent).toContain("Kitchen");
 });
+
+it("says that the trouble shown is from an earlier read", async () => {
+  const logs = vi.spyOn(api, "logs").mockResolvedValue(line("earlier trouble"));
+  await open();
+  logs.mockRejectedValue(new Error("offline"));
+  await period("1");
+  await flush();
+  expect(host.querySelector(".settings-load")).not.toBeNull();
+});
+
+it("does not bring a deleted client report back when its read ends late", async () => {
+  const bundle = { id: "Bedroom", device: "Bedroom", client: "tv", app: "1", at: "2026-12-25T00:00:00.000Z", createdAt: "2026-12-25T00:00:00.000Z", lines: [] };
+  vi.spyOn(api, "logs").mockResolvedValue("");
+  vi.spyOn(api, "clientLogs").mockResolvedValue([bundle] as never);
+  vi.spyOn(api, "deleteClientLog").mockResolvedValue(undefined as never);
+  vi.stubGlobal("confirm", () => true);
+  let slow: (value: never) => void = () => undefined;
+  vi.spyOn(api, "clientLog").mockImplementation(() => new Promise((done) => { slow = done; }));
+  await open();
+  const row = [...host.querySelectorAll("button")].find((entry) => entry.textContent === t("diag.clientLogsView"))!;
+  await act(async () => { row.click(); });
+  await act(async () => { row.parentElement!.querySelector<HTMLButtonElement>("button.danger")!.click(); });
+  await flush();
+  await act(async () => { slow(bundle as never); });
+  await flush();
+  expect(host.querySelector(".client-log-view")).toBeNull();
+});
+
+it("refreshes the log for the filters on screen, not those of the press", async () => {
+  const logs = vi.spyOn(api, "logs").mockResolvedValue("");
+  await open();
+  await act(async () => { host.querySelector<HTMLButtonElement>(".log-toggle button")!.click(); });
+  await flush();
+  let slow: (text: string) => void = () => undefined;
+  logs.mockClear();
+  logs.mockImplementation((query) => query?.level === "WARN" && query.hours === 24 ? new Promise((done) => { slow = done; }) : Promise.resolve(line(`hours ${query?.hours}`)));
+  await act(async () => { host.querySelector<HTMLButtonElement>(".diagnostics-filters > button")!.click(); });
+  await period("1");
+  await act(async () => { slow(""); });
+  await flush();
+  expect(host.querySelector(".log-panel")?.textContent).toContain("hours 1");
+});

@@ -117,6 +117,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
     if (!await askConfirm(t("diag.clientLogsDeleteConfirm"), t("common.delete"))) return;
     try {
       await api.deleteClientLog(id);
+      bundleReads.current += 1;
       if (openBundle?.id === id) setOpenBundle(null);
       await loadBundles();
     } catch (error) { onError(error); }
@@ -140,7 +141,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
   // The client log list is only worth reading once the panel is open.
   useEffect(() => { if (open) void loadBundles(); }, [open]);
 
-  const refresh = async () => { await loadOverview(); if (showLog) await loadLog(); };
+  const refresh = async () => { await Promise.all([loadOverview(), showLog ? loadLog() : undefined]); };
   const copyLog = async () => { try { await copyText(await api.logs()); onNotify(t("diag.logCopied")); } catch (error) { onError(error); } };
   const clearLog = async () => {
     if (!await askConfirm(t("diag.clearLogConfirm"), t("common.delete"))) return;
@@ -206,6 +207,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
         <h4>{t("diag.recentIssues")}</h4>
         {issues.length > 0 && <span className={`state-chip ${worst}`}>{t("diag.reportCount", { count: reports })}</span>}
       </div>
+      {unread && issues.length > 0 && <SettingsLoad failed onRetry={() => void loadOverview()}/>}
       {issues.length ? <ul className="issues">{issues.slice(0, 12).map((issue) => <Issue key={issue.key} group={issue}/>)}</ul>
         : unread ? <SettingsLoad failed onRetry={() => void loadOverview()}/>
         : <p className="issues-empty">{t(info ? "diag.noIssues" : "common.loading")}</p>}
