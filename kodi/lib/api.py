@@ -1,0 +1,200 @@
+"""Requests to the Stremio Offline server. No Kodi imports, so it runs under plain Python."""
+
+import json
+import os
+import threading
+import urllib.error
+import urllib.request
+from urllib.parse import quote, urljoin, urlsplit
+
+
+class ApiError(Exception):
+    """`status` is 0 when the server did not answer at all."""
+
+    def __init__(self, status, key="", message=""):
+        super().__init__(message or key or str(status))
+        self.status = status
+        self.key = key
+
+
+class _SameOriginOnly(urllib.request.HTTPRedirectHandler):
+    """The cookie must not follow a redirect to another host."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if origin(newurl) != origin(req.full_url):
+            raise ApiError(code, "redirect", "The server sent the request elsewhere.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def origin(url):
+    parts = urlsplit(url)
+    return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+
+
+def normalize_address(text):
+    """A typed address as `scheme://host[:port][/path]`, or None when it is not one."""
+    text = (text or "").strip()
+    if not text:
+        return None
+    if "://" not in text:
+        text = "http://" + text
+    try:
+        parts = urlsplit(text)
+        parts.port
+    except ValueError:
+        return None
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.query or parts.fragment:
+        return None
+    return text.rstrip("/")
+
+
+class Client:
+    def __init__(self, base, cookie_file=None, device="Kodi", timeout=20):
+        self.base = base
+        self.cookie_file = cookie_file
+        self.device = device
+        self.timeout = timeout
+        self._lock = threading.Lock()
+        self._cookies = {}
+        self._opener = urllib.request.build_opener(_SameOriginOnly)
+        if cookie_file and os.path.exists(cookie_file):
+            try:
+                with open(cookie_file, encoding="utf-8") as file:
+                    saved = json.load(file)
+                # A cookie belongs to the server that gave it.
+                if saved.get("base") == base:
+                    self._cookies = dict(saved.get("cookies", {}))
+            except (OSError, ValueError, AttributeError, TypeError):
+                pass
+
+    @property
+    def signed_in(self):
+        return bool(self._cookies)
+
+    def forget(self):
+        with self._lock:
+            self._cookies = {}
+            if self.cookie_file and os.path.exists(self.cookie_file):
+                os.remove(self.cookie_file)
+
+    def url(self, path):
+        """An address on this server, or None for one that leads anywhere else."""
+        full = self.base + path if path.startswith("/") and not path.startswith("//") else urljoin(self.base + "/", path)
+        return full if origin(full) == origin(self.base) else None
+
+    def _keep(self, headers):
+        fresh = headers.get_all("Set-Cookie") or []
+        if not fresh:
+            return
+        with self._lock:
+            before = dict(self._cookies)
+            for line in fresh:
+                pair, _, rest = line.partition(";")
+                name, _, value = pair.strip().partition("=")
+                gone = not value or "max-age=0" in rest.lower().replace(" ", "")
+                if gone:
+                    self._cookies.pop(name, None)
+                else:
+                    self._cookies[name] = value
+            if self._cookies != before and self.cookie_file:
+                part = self.cookie_file + ".part"
+                handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(handle, "w", encoding="utf-8") as file:
+                    json.dump({"base": self.base, "cookies": self._cookies}, file)
+                os.replace(part, self.cookie_file)
+
+    def raw(self, path, body=None, method=None, timeout=None):
+        full = self.url(path)
+        if not full:
+            raise ApiError(0, "foreign", "The address is not on this server.")
+        headers = {"Accept": "*/*", "X-Device-Name": quote(self.device)}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        with self._lock:
+            if self._cookies:
+                headers["Cookie"] = "; ".join("%s=%s" % pair for pair in self._cookies.items())
+        request = urllib.request.Request(full, data, headers, method=method or ("POST" if data is not None else "GET"))
+        try:
+            with self._opener.open(request, timeout=timeout or self.timeout) as answer:
+                self._keep(answer.headers)
+                return answer.read()
+        except urllib.error.HTTPError as error:
+            with error:
+                try:
+                    said = json.loads(error.read(65536).decode("utf-8"))
+                except (ValueError, OSError):
+                    said = {}
+            said = said if isinstance(said, dict) else {}
+            raise ApiError(error.code, str(said.get("messageKey") or ""), str(said.get("error") or "")) from None
+        except (OSError, ValueError) as error:
+            raise ApiError(0, "unreachable", type(error).__name__) from None
+
+    def json(self, path, body=None, method=None, timeout=None):
+        data = self.raw(path, body, method, timeout)
+        if not data:
+            return None
+        try:
+            return json.loads(data.decode("utf-8"))
+        except ValueError:
+            raise ApiError(0, "not-the-app", "The answer is not from Stremio Offline.") from None
+
+    # What the add-on asks for.
+
+    def status(self):
+        said = self.json("/api/status", timeout=8)
+        if not isinstance(said, dict) or said.get("status") != "ok":
+            raise ApiError(0, "not-the-app", "The answer is not from Stremio Offline.")
+        return said
+
+    def me(self):
+        return self.json("/api/auth/me")
+
+    def pair_start(self):
+        return self.json("/api/auth/pair/start", {"deviceLabel": self.device[:80]})
+
+    def pair_poll(self, token):
+        return self.json("/api/auth/pair/poll", {"pollToken": token})
+
+    def pair_cancel(self, token):
+        return self.json("/api/auth/pair/cancel", {"pollToken": token})
+
+    def sign_out(self):
+        return self.json("/api/auth/logout", {})
+
+    def home(self, rows=None):
+        return self.json("/api/home" + ("?rows=" + quote(",".join(rows), safe="") if rows else ""), timeout=40)
+
+    def sources(self, kind, title_id):
+        """Library copies first, then what the addons offer. One half may fail."""
+        where = "%s/%s" % (quote(kind, safe=""), quote(title_id, safe=""))
+        found, failed = [], None
+        for path in ("/api/local-streams/", "/api/streams/"):
+            try:
+                found += self.json(path + where, timeout=60) or []
+            except ApiError as error:
+                if error.status == 401:
+                    raise
+                failed = failed or error
+        if not found and failed:
+            raise failed
+        return found
+
+    def library_source(self, path):
+        return self.json("/api/library/source", {"path": path})
+
+    def progress(self, key):
+        return self.json("/api/progress/" + quote(key, safe=""))
+
+    def save_progress(self, body):
+        return self.json("/api/progress", body, timeout=10)
+
+    def play(self, source_id, capabilities, start=0):
+        return self.json("/api/playback", {"sourceId": source_id, "capabilities": capabilities, "time": start}, timeout=90)
+
+    def ping(self, playback_id, paused):
+        return self.json("/api/playback/%s/ping" % quote(playback_id, safe=""), {"paused": paused}, timeout=10)
+
+    def stop(self, playback_id):
+        return self.json("/api/playback/" + quote(playback_id, safe=""), method="DELETE", timeout=10)

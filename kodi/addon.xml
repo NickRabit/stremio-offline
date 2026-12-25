@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="script.stremio.offline" name="Stremio Offline" version="0.1.0" provider-name="NickRabit">
+  <requires>
+    <import addon="xbmc.python" version="3.0.0"/>
+  </requires>
+  <extension point="xbmc.python.script" library="default.py">
+    <provides>video executable</provides>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Watch what your Stremio Offline server has</summary>
+    <summary lang="cs_CZ">Filmy a seriály z tvého serveru Stremio Offline</summary>
+    <description lang="en_GB">A client for your own Stremio Offline server. This is a trial version: sign-in, Home and playing one title.</description>
+    <description lang="cs_CZ">Klient pro tvůj vlastní server Stremio Offline. Tohle je zkušební verze: přihlášení, domovská stránka a přehrání titulu.</description>
+    <platform>all</platform>
+    <assets><icon>resources/media/icon.png</icon></assets>
+  </extension>
+</addon>

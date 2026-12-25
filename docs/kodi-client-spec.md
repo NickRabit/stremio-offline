@@ -1,7 +1,7 @@
 # Kodi client: specification
 
-Status: proposed. The add-on is not built. Written on 2026-12-25 against 0.8.77,
-after two trials in Kodi 21.2. The [roadmap](roadmap.md) owns the priority; this
+Status: step 1, a [trial add-on](../kodi/README.md), is built and waits for a real
+box. Written on 2026-12-25 against 0.8.77, after two trials in Kodi 21.2. The [roadmap](roadmap.md) owns the priority; this
 file owns the scope and the contracts. The screens are drawn in the
 [prototype](kodi-client-prototype/index.html).
 
