@@ -186,6 +186,61 @@ it("adds a library that reads NFO files from its first scan", async () => {
   expect(posted).toEqual([{ name: "Downloads", type: "mixed", root: "/downloads", autoScanMetadata: true, readNfo: true }]);
 });
 
+it("closes over a library that was made even when its scan could not start", async () => {
+  const posted: Record<string, unknown>[] = [];
+  await openPicker(posted);
+  const answering = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => String(url).includes("scan") && init?.method === "POST"
+    ? json({ error: "A scan is already running." }, 409) : answering(url, init));
+  await clickIn(picker(), "Use this folder");
+  await fillIn(picker(), "Name", "Downloads");
+  await clickIn(picker(), "Add library");
+  await vi.waitFor(() => expect(picker()).toBeNull());
+  expect(posted).toHaveLength(1);
+});
+
+it("tells a stored change apart from a list that could not be read again", async () => {
+  const onError = vi.fn();
+  const onNotify = vi.fn();
+  let stored = false;
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") { stored = true; return new Response(null, { status: 204 }); }
+    return stored ? json({ error: "offline" }, 502) : json([library(), library({ id: "lib_second", name: "Second" })]);
+  });
+  vi.stubGlobal("confirm", () => true);
+  await act(async () => { root.render(<LibraryManager onError={onError} onNotify={onNotify}/>); });
+  await vi.waitFor(() => expect(host.querySelector('button[aria-label="Edit library"], .library-admin-row button')).not.toBeNull());
+  await openEditor();
+  const remove = [...document.querySelectorAll("button")].find((entry) => entry.classList.contains("danger"))!;
+  await act(async () => { remove.click(); });
+  await vi.waitFor(() => expect(onError).toHaveBeenCalled());
+  expect(onNotify).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(document.querySelector(".library-edit-card")).toBeNull());
+  expect(host.querySelectorAll(".library-admin-row")).toHaveLength(1);
+  expect(host.querySelector(".settings-load"), "a list that may be old offers another read").not.toBeNull();
+});
+
+it("does not call a list old because a read from before the change failed late", async () => {
+  let fail: () => void = () => undefined;
+  const rows = [library(), library({ id: "lib_second", name: "Second" })];
+  let hanging = false;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") { hanging = false; return new Response(null, { status: 204 }); }
+    if (url === "/api/libraries" && hanging) return new Promise((done) => { fail = () => done(json({ error: "offline" }, 502)); });
+    return json(rows);
+  });
+  vi.stubGlobal("confirm", () => true);
+  await act(async () => { root.render(<LibraryManager onError={vi.fn()} onNotify={vi.fn()}/>); });
+  await vi.waitFor(() => expect(host.querySelector(".library-admin-row")).not.toBeNull());
+  await openEditor();
+  hanging = true;
+  await clickIn(host, "Refresh");
+  await act(async () => { document.querySelector<HTMLButtonElement>(".library-edit-card button.danger")!.click(); });
+  await vi.waitFor(() => expect(document.querySelector(".library-edit-card")).toBeNull());
+  await act(async () => { fail(); await new Promise((done) => setTimeout(done, 20)); });
+  expect(host.querySelector(".settings-load")).toBeNull();
+});
+
 it("keeps automatic lookup separate from the immediate metadata scan", async () => {
   const posted: Record<string, unknown>[] = [];
   const scans: Record<string, unknown>[] = [];

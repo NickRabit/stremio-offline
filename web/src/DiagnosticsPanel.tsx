@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChevronDown, Copy, Download, FileText, RefreshCw, Trash2 } from "lucide-react";
 import { api, logDownloadUrl } from "./api";
 import { copyText } from "./clipboard";
@@ -6,7 +6,7 @@ import { statusLabel } from "./download-format";
 import { groupLog, parseLog, type LogGroup, type LogLine } from "./log-groups";
 import { askConfirm } from "./confirm-dialog";
 import { localeTag, serverText, t, type Key } from "./i18n";
-import { bytes, SettingsSectionHead } from "./settings-ui";
+import { bytes, SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import type { BuildInfo, ClientLogBundle, ClientLogSummary, Diagnostics, Settings as AppSettings, Download as DownloadJob } from "./types";
 
 const LOG_LEVELS = [["", "diag.levelAll"], ["INFO", "diag.levelInfo"], ["WARN", "diag.levelWarn"], ["ERROR", "diag.levelError"]] as const satisfies ReadonlyArray<readonly [string, Key]>;
@@ -73,34 +73,53 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
     catch (error) { setRecording(previous); onError(error); }
   };
 
+  // A slow answer for the previous period or search must not replace the one asked for since.
+  const overviewReads = useRef(0);
+  const logReads = useRef(0);
+  const [unread, setUnread] = useState(false);
+  const [logBusy, setLogBusy] = useState(false);
   const loadOverview = async () => {
+    const mine = ++overviewReads.current;
     setBusy(true);
     try {
       const [diagnostics, text, saved] = await Promise.all([
         api.diagnostics(), api.logs({ tail: 500, level: "WARN", hours, search: query, inline: true }), api.settings(),
       ]);
+      if (mine !== overviewReads.current) return;
+      setUnread(false);
       setInfo(diagnostics);
       setRecording(saved.logLevel ?? "INFO");
       setIssues(groupLog(parseLog(text)));
-    } catch (error) { onError(error); }
-    finally { setBusy(false); }
+    } catch (error) { if (mine === overviewReads.current) { setUnread(true); onError(error); } }
+    finally { if (mine === overviewReads.current) setBusy(false); }
   };
   const loadLog = async () => {
-    setBusy(true);
-    try { setLines(parseLog(await api.logs({ tail, level, hours, search: query, inline: true }))); }
-    catch (error) { onError(error); }
-    finally { setBusy(false); }
+    const mine = ++logReads.current;
+    setLogBusy(true);
+    try {
+      const text = await api.logs({ tail, level, hours, search: query, inline: true });
+      if (mine === logReads.current) setLines(parseLog(text));
+    } catch (error) { if (mine === logReads.current) onError(error); }
+    finally { if (mine === logReads.current) setLogBusy(false); }
   };
   const loadBundles = async () => {
     try { setBundles(await api.clientLogs()); } catch (error) { onError(error); }
   };
+  const bundleReads = useRef(0);
+  const wantedBundle = useRef("");
   const viewBundle = async (id: string) => {
-    try { setOpenBundle(await api.clientLog(id)); } catch (error) { onError(error); }
+    wantedBundle.current = id;
+    const mine = ++bundleReads.current;
+    try {
+      const bundle = await api.clientLog(id);
+      if (mine === bundleReads.current) setOpenBundle(bundle);
+    } catch (error) { if (mine === bundleReads.current) onError(error); }
   };
   const removeBundle = async (id: string) => {
     if (!await askConfirm(t("diag.clientLogsDeleteConfirm"), t("common.delete"))) return;
     try {
       await api.deleteClientLog(id);
+      if (wantedBundle.current === id) bundleReads.current += 1;
       if (openBundle?.id === id) setOpenBundle(null);
       await loadBundles();
     } catch (error) { onError(error); }
@@ -124,7 +143,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
   // The client log list is only worth reading once the panel is open.
   useEffect(() => { if (open) void loadBundles(); }, [open]);
 
-  const refresh = async () => { await loadOverview(); if (showLog) await loadLog(); };
+  const refresh = async () => { await Promise.all([loadOverview(), showLog ? loadLog() : undefined]); };
   const copyLog = async () => { try { await copyText(await api.logs()); onNotify(t("diag.logCopied")); } catch (error) { onError(error); } };
   const clearLog = async () => {
     if (!await askConfirm(t("diag.clearLogConfirm"), t("common.delete"))) return;
@@ -146,7 +165,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
   return <section className="panel settings-section diagnostics-section">
     <button className="diagnostics-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
       <SettingsSectionHead icon={<FileText/>} title={t("diag.subtitle")}/>
-      {!open && info && <span className={`state-chip ${worst}`}>{worst === "ok" ? t("diag.noErrors") : t("diag.reportCount", { count: reports })}</span>}
+      {!open && info && !unread && <span className={`state-chip ${worst}`}>{worst === "ok" ? t("diag.noErrors") : t("diag.reportCount", { count: reports })}</span>}
       <ChevronDown className={open ? "rotated" : ""}/>
     </button>
 
@@ -183,15 +202,17 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
       <div className="diagnostics-filters">
         <label><span>{t("stats.periodGroup")}</span><select aria-label={t("stats.periodGroup")} value={hours} onChange={(event) => setHours(Number(event.target.value))}>{PERIODS.map(([value, key]) => <option key={value} value={value}>{t(key)}</option>)}</select></label>
         <label className="grow"><span>{t("diag.searchMessages")}</span><input type="search" placeholder={t("diag.searchPlaceholder")} value={search} onChange={(event) => setSearch(event.target.value)}/></label>
-        <button disabled={busy} onClick={() => void refresh()}><RefreshCw/> {t("common.refresh")}</button>
+        <button disabled={busy || logBusy} onClick={() => void refresh()}><RefreshCw/> {t("common.refresh")}</button>
       </div>
 
       <div className="issues-head">
         <h4>{t("diag.recentIssues")}</h4>
         {issues.length > 0 && <span className={`state-chip ${worst}`}>{t("diag.reportCount", { count: reports })}</span>}
       </div>
+      {unread && issues.length > 0 && <SettingsLoad failed onRetry={() => void loadOverview()}/>}
       {issues.length ? <ul className="issues">{issues.slice(0, 12).map((issue) => <Issue key={issue.key} group={issue}/>)}</ul>
-        : <p className="issues-empty">{t("diag.noIssues")}</p>}
+        : unread ? <SettingsLoad failed onRetry={() => void loadOverview()}/>
+        : <p className="issues-empty">{t(info ? "diag.noIssues" : "common.loading")}</p>}
 
       <div className="log-toggle">
         <button onClick={() => setShowLog(!showLog)} aria-expanded={showLog}><ChevronDown className={showLog ? "rotated" : ""}/> {t(showLog ? "diag.hideLog" : "diag.showLog")}</button>
@@ -216,7 +237,7 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
             <span className={`level-chip ${line.level.toLowerCase()}`}>{line.level || "—"}</span>
             <span className="log-message">{line.message}</span>
             {line.context && <span className="log-context">{line.context}</span>}
-          </div>) : <div className="log-line">{busy ? t("common.loading") : t("diag.noLines")}</div>}
+          </div>) : <div className="log-line">{logBusy ? t("common.loading") : t("diag.noLines")}</div>}
         </div>
         <p>{t("diag.logPrivacy")}{info?.logRetentionDays ? ` ${t("diag.logRetention", { days: info.logRetentionDays })}` : ""}</p>
       </div>}

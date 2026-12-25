@@ -132,10 +132,11 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     try {
       await api.deleteUser(account.id);
       setEditingId(null);
-      await load();
+      setAccounts((rows) => rows.filter((row) => row.id !== account.id));
+      onNotify(t("users.deleted"));
+      await load().catch(onError);
       onChanged?.();
       onAccountsChanged?.();
-      onNotify(t("users.deleted"));
     } catch (error) { onError(error); }
     finally { setBusy(false); }
   };

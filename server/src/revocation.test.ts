@@ -92,6 +92,23 @@ test("signing out everywhere reaches what the account holds open and leaves its 
   assert.deepEqual(h.removed, [], "and none is cancelled");
 });
 
+test("a playback that cannot be cleaned up does not fail the change or keep the rest open", async () => {
+  const h = harness();
+  const stopped: string[] = [];
+  h.deps.stopPlayback = async (id) => {
+    if (id === "play-broken") throw new Error("EACCES");
+    stopped.push(id);
+  };
+  h.playbackOwners.set("play-broken", { owner: owner("usr_a"), resourceId: "res-a" });
+  h.playbackOwners.set("play-good", { owner: owner("usr_a"), resourceId: "res-b" });
+  h.deviceTickets.set("ticket-a", { owner: owner("usr_a") } as DeviceDownloadTicket);
+
+  await h.revocations.stopUserSessions("usr_a");
+
+  assert.deepEqual(stopped, ["play-good"]);
+  assert.equal(h.deviceTickets.size, 0);
+});
+
 test("disabling an account pauses its downloads as well, because the right is gone", async () => {
   const jobs = [job("one", "usr_a"), job("two", "usr_b")];
   const h = harness(jobs);

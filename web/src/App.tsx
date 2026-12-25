@@ -5676,7 +5676,8 @@ export function App() {
         setSelectedCatalog("");
         // Rules that named a library of the machine the backup came from are pointed at this
         // instance's own, or at the default; say how many had to move.
-        await refresh(true);
+        // The backup is restored by now; a catalogue that cannot be read is told on its own.
+        await refresh(true).catch(fail);
         return restored.remapped ? t("settings.importRemapped", { count: restored.remapped }) : undefined;
       }} onNotify={notify} onError={fail}/></Suspense></LazyScreenBoundary>}
       </>}</ViewBoundary>
