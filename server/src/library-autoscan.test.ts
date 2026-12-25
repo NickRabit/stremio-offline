@@ -213,3 +213,19 @@ test("a library with an unanswered title is due again until a run has started", 
   assert.deepEqual(scanned, [["lib_aaaaaaaa"]]);
   assert.equal(await auto.check("interval"), false);
 });
+
+test("a file copied in while somebody watches is found once they stop, not hours later", async () => {
+  const { auto, state } = harness({ startupDelayMs: 60_000, laterMs: 15 });
+  try {
+    auto.start();
+    await auto.check("startup");
+    state.libraries[0]!.files = [...state.libraries[0]!.files, file("lib_aaaaaaaa/Bar/b.mkv")];
+    state.busy = true;
+    assert.equal(await auto.check("watch"), false);
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(state.starts, 1, "nothing starts beside the playback");
+    state.busy = false;
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    assert.equal(state.starts, 2);
+  } finally { auto.stop(); }
+});

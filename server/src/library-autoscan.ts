@@ -29,6 +29,8 @@ export interface LibraryAutoScanOpts {
   watch?: (onChange: () => void) => { active: boolean; close(): void };
   intervalMs?: number;
   startupDelayMs?: number;
+  /** How soon a check that was turned away is tried again. */
+  laterMs?: number;
 }
 
 /** Copying a file into the download folder is the one way a title arrives without
@@ -42,14 +44,17 @@ export class LibraryAutoScan {
   private readonly due = new Set<string>();
   private timer: ReturnType<typeof setInterval> | undefined;
   private startupTimer: ReturnType<typeof setTimeout> | undefined;
+  private laterTimer: ReturnType<typeof setTimeout> | undefined;
   private watching: { active: boolean; close(): void } | undefined;
   private running = false;
   private readonly intervalMs: number;
   private readonly startupDelayMs: number;
+  private readonly laterMs: number;
 
   constructor(private readonly opts: LibraryAutoScanOpts) {
     this.intervalMs = opts.intervalMs ?? 6 * 60 * 60_000;
     this.startupDelayMs = opts.startupDelayMs ?? 2 * 60_000;
+    this.laterMs = opts.laterMs ?? 5 * 60_000;
   }
 
   start() {
@@ -65,6 +70,8 @@ export class LibraryAutoScan {
   stop() {
     if (this.startupTimer) clearTimeout(this.startupTimer);
     if (this.timer) clearInterval(this.timer);
+    if (this.laterTimer) clearTimeout(this.laterTimer);
+    this.laterTimer = undefined;
     this.startupTimer = undefined;
     this.timer = undefined;
     this.watching?.close();
@@ -91,13 +98,23 @@ export class LibraryAutoScan {
 
   isWatching() { return Boolean(this.watching?.active); }
 
+  /** A file copied in while somebody watches is reported once, so a check that was turned away has
+   *  to come back on its own: the next periodic one may be hours off. */
+  private later(reason: AutoScanReason): false {
+    if (!this.timer || this.laterTimer) return false;
+    this.laterTimer = setTimeout(() => { this.laterTimer = undefined; void this.check(reason); }, this.laterMs);
+    this.laterTimer.unref?.();
+    return false;
+  }
+
   async check(reason: AutoScanReason): Promise<boolean> {
-    if (this.running || !this.opts.enabled()) return false;
+    if (!this.opts.enabled()) return false;
+    if (this.running) return this.later(reason);
     const status = this.opts.status().status;
-    if (status === "running" || status === "paused") return false;
+    if (status === "running" || status === "paused") return this.later(reason);
     // Nothing is gained by starting while the disk and the line are busy; the scan
-    // would pause on its own and the next check picks it up.
-    if (this.opts.busy()) return false;
+    // would pause on its own and a later check picks it up.
+    if (this.opts.busy()) return this.later(reason);
     this.running = true;
     try {
       const libraries = await this.opts.libraries();
@@ -119,7 +136,7 @@ export class LibraryAutoScan {
       // Somebody else's run got there first, and it need not cover any of this.
       if (state.joined) {
         for (const id of owed) this.due.add(id);
-        return false;
+        return this.later(reason);
       }
       // Recorded only once the scan is under way, so a start that failed on a
       // sleeping addon is tried again at the next check.
