@@ -31,15 +31,17 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
   const [offer, setOffer] = useState<{ library: LibraryView; plan: SplitPlan } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Only the last read decides what the list is said to be.
+  const reads = useRef(0);
   const load = async () => {
+    const mine = ++reads.current;
     setRead((state) => state === "ready" ? state : "pending");
     try {
       const rows = await api.libraries();
-      setLibraries(rows);
-      setRead("ready");
+      if (mine === reads.current) { setLibraries(rows); setRead("ready"); }
       return rows;
     } catch (error) {
-      setRead("failed");
+      if (mine === reads.current) setRead("failed");
       throw error;
     }
   };

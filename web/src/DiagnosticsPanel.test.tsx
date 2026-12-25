@@ -119,3 +119,21 @@ it("refreshes the log for the filters on screen, not those of the press", async 
   await flush();
   expect(host.querySelector(".log-panel")?.textContent).toContain("hours 1");
 });
+
+it("still opens the client report asked for when another one is deleted meanwhile", async () => {
+  const bundle = (id: string) => ({ id, device: id, client: "tv", app: "1", at: "2026-12-25T00:00:00.000Z", createdAt: "2026-12-25T00:00:00.000Z", lines: [] });
+  vi.spyOn(api, "logs").mockResolvedValue("");
+  vi.spyOn(api, "clientLogs").mockResolvedValue([bundle("Bedroom"), bundle("Kitchen")] as never);
+  vi.spyOn(api, "deleteClientLog").mockResolvedValue(undefined as never);
+  vi.stubGlobal("confirm", () => true);
+  let slow: (value: never) => void = () => undefined;
+  vi.spyOn(api, "clientLog").mockImplementation(() => new Promise((done) => { slow = done; }));
+  await open();
+  const views = [...host.querySelectorAll("button")].filter((entry) => entry.textContent === t("diag.clientLogsView"));
+  await act(async () => { views[1]!.click(); });
+  await act(async () => { views[0]!.parentElement!.querySelector<HTMLButtonElement>("button.danger")!.click(); });
+  await flush();
+  await act(async () => { slow(bundle("Kitchen") as never); });
+  await flush();
+  expect(host.querySelector(".client-log-view")?.textContent).toContain("Kitchen");
+});

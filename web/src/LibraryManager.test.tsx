@@ -220,6 +220,27 @@ it("tells a stored change apart from a list that could not be read again", async
   expect(host.querySelector(".settings-load"), "a list that may be old offers another read").not.toBeNull();
 });
 
+it("does not call a list old because a read from before the change failed late", async () => {
+  let fail: () => void = () => undefined;
+  const rows = [library(), library({ id: "lib_second", name: "Second" })];
+  let hanging = false;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") { hanging = false; return new Response(null, { status: 204 }); }
+    if (url === "/api/libraries" && hanging) return new Promise((done) => { fail = () => done(json({ error: "offline" }, 502)); });
+    return json(rows);
+  });
+  vi.stubGlobal("confirm", () => true);
+  await act(async () => { root.render(<LibraryManager onError={vi.fn()} onNotify={vi.fn()}/>); });
+  await vi.waitFor(() => expect(host.querySelector(".library-admin-row")).not.toBeNull());
+  await openEditor();
+  hanging = true;
+  await clickIn(host, "Refresh");
+  await act(async () => { document.querySelector<HTMLButtonElement>(".library-edit-card button.danger")!.click(); });
+  await vi.waitFor(() => expect(document.querySelector(".library-edit-card")).toBeNull());
+  await act(async () => { fail(); await new Promise((done) => setTimeout(done, 20)); });
+  expect(host.querySelector(".settings-load")).toBeNull();
+});
+
 it("keeps automatic lookup separate from the immediate metadata scan", async () => {
   const posted: Record<string, unknown>[] = [];
   const scans: Record<string, unknown>[] = [];
