@@ -42,7 +42,7 @@ export interface OpsResult {
 }
 
 /** The two refusals of a disk an owner can do something about, in words instead of a system code. */
-const diskErrorKey = (error: unknown): string | undefined => {
+export const diskErrorKey = (error: unknown): string | undefined => {
   const code = (error as NodeJS.ErrnoException | undefined)?.code;
   return code === "EACCES" || code === "EPERM" ? "err.libraryNoAccess" : code === "ENOSPC" ? "err.noSpace" : undefined;
 };
@@ -203,12 +203,27 @@ export class LibraryOps {
     });
   }
 
-  snapshot() {
-    return {
-      jobs: this.jobs.map((job) => this.finishing.has(job.id)
-        ? { ...publicJob(job), status: "running" as const, finishedAt: undefined }
-        : publicJob(job)),
+  /** Every job, or only those one account asked for. An error's text can name a path on the host,
+   *  so an account that asks for its own gets the message key in its place. */
+  snapshot(ownerUserId?: string) {
+    const jobs = ownerUserId === undefined ? this.jobs : this.jobs.filter((job) => job.operation.ownerUserId === ownerUserId);
+    const view = (job: StoredJob): OpsState => {
+      const shown = publicJob(job);
+      if (ownerUserId === undefined) return shown;
+      const hidden = <T extends { error?: string; errorKey?: string }>(entry: T): T => entry.error === undefined ? entry
+        : { ...entry, error: "The change in the library failed.", errorKey: entry.errorKey ?? "err.libraryChangeFailed" };
+      return { ...hidden(shown), results: shown.results.map(hidden) };
     };
+    return {
+      jobs: jobs.map((job) => this.finishing.has(job.id)
+        ? { ...view(job), status: "running" as const, finishedAt: undefined }
+        : view(job)),
+    };
+  }
+
+  /** Whether this job was asked for by that account. */
+  ownedBy(id: string, userId: string): boolean {
+    return this.jobs.some((job) => job.id === id && job.operation.ownerUserId === userId);
   }
 
   /** Every item a job that has not finished still covers, in the wire form the request used.

@@ -45,6 +45,9 @@ export interface LibraryRecord {
    *  only: a library added later is invisible until somebody says otherwise,
    *  which is the safe direction for a list whose failure mode is disclosure. */
   visibleTo?: string[];
+  /** The role an account holds in this library in place of its own, by account id. Only for the
+   *  accounts in `visibleTo`; see account-roles.ts. */
+  roleOverrides?: Record<string, string>;
 }
 
 /** The account a read speaks for, as much of it as a visibility check needs. Structural on

@@ -31,9 +31,9 @@ export const HOME_ROWS = ["resume", "favorites", "tonight", "because", "episodes
 export interface HomeOrderEntry { id: HomeRowId; title?: string; shuffle?: true; spotlight?: true }
 
 /** The rows one account's Home shows, in display order: addon carousels sit before `episodes`,
- *  `confirm` only for an administrator. */
-export function homeRowOrder(admin: boolean, catalogRows: readonly HomeOrderEntry[]): HomeOrderEntry[] {
-  const fixed: readonly BuiltinHomeRowId[] = admin ? HOME_ROWS : HOME_ROWS.filter((row) => row !== "confirm");
+ *  `confirm` only for an account that may confirm something. */
+export function homeRowOrder(confirms: boolean, catalogRows: readonly HomeOrderEntry[]): HomeOrderEntry[] {
+  const fixed: readonly BuiltinHomeRowId[] = confirms ? HOME_ROWS : HOME_ROWS.filter((row) => row !== "confirm");
   const at = fixed.indexOf("episodes");
   return [
     ...fixed.slice(0, at).map((id) => ({ id })),

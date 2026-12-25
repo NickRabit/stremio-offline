@@ -96,6 +96,7 @@ async function mount(t: TestContext, options: { libraries?: LibraryRecord[]; now
     prefsOf: (req: express.Request) => dataOf(req).prefs,
     markersOf: (value: UserData) => value.watchedSeries as Record<string, { name: string; season: number; episode: number; updatedAt: string }>,
     progressOf: (value: UserData) => value.progress,
+    rights: { may: () => false },
     suggestionRows: async () => [],
     now: () => options.now ?? Date.parse("2026-01-15T12:00:00.000Z"),
     homeLookupDeadlineMs: 10,

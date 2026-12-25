@@ -103,6 +103,7 @@ import type { PlexTvOperationArgs } from "./plex-vocabulary.js";
 import type { SearchKindFilter } from "./search-contracts.js";
 import type { State, Store } from "./store.js";
 import type { AddonDownloadSettings, DownloadTargetSettings } from "./types.js";
+import { filterOverrides, libraryAccess, mayInLibrary } from "./account-roles.js";
 import { bumpPermissions, dormantGrants, findUserById, usersToBump, type UserRecord } from "./users.js";
 
 /** The verified identity behind a request. `assertCurrent` is the route's own access gate
@@ -1622,6 +1623,10 @@ export class MediaServerManager {
           }
           next.allowedUsers = [...wanted];
         }
+        if (next.roleOverrides) {
+          const kept = filterOverrides(next, (id) => next.allowedUsers.includes(id)).roleOverrides;
+          if (kept) next.roleOverrides = kept; else delete next.roleOverrides;
+        }
         enabledChanged = next.enabled !== library.enabled;
         removedUsers = before.filter((id) => !next.allowedUsers.includes(id) && findUserById(state.users ?? [], id)?.role === "user");
         // A grant edit or a visibility switch is a permission change for the ordinary
@@ -1781,6 +1786,11 @@ export class MediaServerManager {
     return libraries.map((library) => {
       const connection = connections.find((candidate) => candidate.id === library.connectionId);
       const result = publicRemoteLibrary(library, connection?.provider);
+      const access = libraryAccess(library, user.id, true);
+      result.rights = {
+        editMetadata: mayInLibrary(user, "editMetadata", access, this.store.roles()),
+        manageFiles: mayInLibrary(user, "manageFiles", access, this.store.roles()),
+      };
       const runtime = connection && this.runtimes.get(connection.id);
       const facts = runtime?.session;
       if (connection && runtime?.generation === connection.generation && runtime.secretRef === connection.secretRef

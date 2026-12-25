@@ -108,6 +108,7 @@ async function mount(options: {
     progressOf: (value: UserData) => value.progress as Record<string, never>,
     metaStore: { qualifiedMeta: () => ({}) },
     seen: {},
+    rights: { may: () => false },
     suggestionRows: async () => [],
     now: () => Date.parse("2026-01-15T12:00:00.000Z"),
     becauseDeadlineMs: options.deadlineMs,

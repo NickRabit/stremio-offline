@@ -7,12 +7,13 @@ import { placed, posixDir, posixJoin, resolveLibraryPath, sameFile, type Library
 import { assertUsableName } from "./naming.js";
 import type { PathReservations } from "./path-reservations.js";
 import type { RenameRequest } from "./library-rename-recovery.js";
-import { assertStillAdmin } from "./roles.js";
+import { nameTaken, type LibraryRights, type RightActor } from "./library-rights.js";
+import { ForbiddenError } from "./roles.js";
 import type { Store } from "./store.js";
-import type { UserRecord } from "./users.js";
 
 export interface RenameEntryDeps {
-  store: Pick<Store, "libraries" | "users">;
+  store: Pick<Store, "libraries">;
+  rights: Pick<LibraryRights, "require">;
   carveOutsOf(library: LibraryRecord): ReadonlySet<string>;
   healthOf(library: LibraryRecord): LibraryHealth;
   fileExists(file: string): Promise<boolean>;
@@ -25,17 +26,20 @@ export interface RenameEntryDeps {
 export type RenameEntry = (
   relative: string,
   typedName: string,
-  actor: UserRecord | undefined,
+  actor: RightActor | undefined,
   options?: { queued?: boolean },
 ) => Promise<string>;
 
 export function createRenameEntry(deps: RenameEntryDeps): RenameEntry {
   return async (relative, typedName, actor, options = {}) => {
+    if (!actor) throw new ForbiddenError();
+    const item = { right: "manageFiles" as const, path: relative };
+    await deps.rights.require(actor, [item]);
     const resolved: ResolvedPath | undefined = relative ? await resolveLibraryPath(deps.store.libraries(), relative) : undefined;
     if (!resolved || !resolved.relative) throw new AppError("Invalid path.", "err.invalidPath");
     if (!options.queued && await deps.libraryPathBusy([relative])) throw busy();
     const info = await statUnlessMissing(resolved.absolute);
-    if (!info) throw new AppError("The file or folder does not exist.", "err.pathMissing");
+    if (!info) throw new AppError("The file or folder does not exist.", "err.pathMissing", 404);
     if (holdsLibraryRoot(deps.carveOutsOf(resolved.library), resolved.relative, deps.healthOf(resolved.library).caseInsensitive)) {
       throw new AppError("This folder holds another library. Move that library out first.", "err.libraryHoldsAnother", 409);
     }
@@ -50,7 +54,8 @@ export function createRenameEntry(deps: RenameEntryDeps): RenameEntry {
     if (!sameFile(target.absolute, resolved.absolute, deps.healthOf(resolved.library).caseInsensitive)
       && await deps.fileExists(target.absolute)) throw new AppError("A file with that name already exists.", "err.nameTaken");
 
-    assertStillAdmin(deps.store.users(), actor);
+    // The new name as well: it may be where another library belongs while its disk is away.
+    const stillMay = await deps.rights.require(actor, [item, { right: "manageFiles", path: target.key, missing: nameTaken }]);
     if (!options.queued && await deps.libraryPathBusy([target.key])) throw busy();
     const release = deps.pathReservations.reserve(await Promise.all([placed(resolved), placed(target)]));
     if (!release) throw busy();
@@ -58,7 +63,7 @@ export function createRenameEntry(deps: RenameEntryDeps): RenameEntry {
       if (!options.queued && await deps.libraryPathBusy([resolved.key, target.key], { ignoreReservations: true })) {
         throw busy();
       }
-      await deps.renameLibraryItem({ actor, source: resolved, target });
+      await deps.renameLibraryItem({ actorUserId: actor.id, stillMay, source: resolved, target });
     } finally {
       try {
         deps.invalidateLibrary();

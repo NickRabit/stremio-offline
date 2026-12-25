@@ -17,6 +17,7 @@ import { pendingSuggestionKeys, type LibraryMetaRecord, type LibrarySuggestion }
 import type { TitleUnit } from "../library-match.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import type { LibraryOp, LibraryOps } from "../library-ops.js";
+import { createLibraryRights } from "../library-rights.js";
 import { LibraryScan } from "../library-scan.js";
 import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
 import type { Store, UserPrefs } from "../store.js";
@@ -139,6 +140,7 @@ const mount = async (options: {
   const deps: CurateDeps = {
     candidates,
     nestedHidden,
+    rights: createLibraryRights({ libraries: () => libraries, users: () => users, roles: () => [], realRootOf: (record) => record.root, caseInsensitive: () => options.caseInsensitive }),
     store: { libraries: () => libraries, users: () => users, settings: () => ({ tmdbApiKey: undefined }) } as unknown as Store,
     needsSetup: () => false,
     currentSession: () => undefined,

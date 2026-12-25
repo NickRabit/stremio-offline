@@ -11,6 +11,7 @@ import { LibraryRenameRecovery } from "./library-rename-recovery.js";
 import { LibraryOps, type LibraryOp } from "./library-ops.js";
 import { libraryPath, placed, realTarget, resolveLibraryPath, type LibraryRecord } from "./libraries.js";
 import { heldOverlap, PathReservations, placesOverlap, reservationPause } from "./path-reservations.js";
+import { createLibraryRights } from "./library-rights.js";
 import { registerContentRoutes, type ContentDeps } from "./routes/content.js";
 import type { Store, UserPrefs } from "./store.js";
 import type { UserRecord } from "./users.js";
@@ -44,13 +45,15 @@ const mount = async (root: string, hooks: {
   onDelete?: (relative: string) => Promise<void>;
 } = {}) => {
   const pathReservations = new PathReservations();
-  const libraries = [library("lib_00000001", root)];
+  // Granted, so an administrator demoted meanwhile is refused for the right and not for the sight of it.
+  const libraries = [{ ...library("lib_00000001", root), visibleTo: [ADA] }];
   let users = [admin];
   const deleted: string[] = [];
   const deps = {
     artStamp: async () => "stamp",
     artworkBusy: () => false,
     store: { libraries: () => libraries, users: () => users } as unknown as Store,
+    rights: createLibraryRights({ libraries: () => libraries, users: () => users, roles: () => [], realRootOf: (record) => record.root, caseInsensitive: () => false }),
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: () => admin,

@@ -359,6 +359,26 @@ test("a rename finished after a restart leaves no NFO file of ours under the old
   });
 });
 
+test("a recorded rename is finished although its account may no longer change the library", async () => {
+  await withEnv(async (env) => {
+    await bootFresh(env);
+    await addViewer(env);
+    const sourceIdentity = await captureTransferIdentity(path.join(env.root, SOURCE));
+    const refused = await api(env, "/api/library/rename", { method: "POST", cookie: env.userCookie, body: { path: sourceKey(env), name: "Thief.mkv" } });
+    assert.equal(refused.status, 403);
+    await env.server!.stop();
+    await writeIntent(env, {
+      version: 1, kind: "rename", operationId: "recover-lost-right", actorUserId: env.userId, itemKind: "file", caseOnly: false,
+      phase: "moving", from: sourceKey(env), to: targetKey(env), sourceIdentity, publishedIdentity: null, sidecars: [], artwork: [],
+    });
+
+    await bootAgain(env);
+    assert.equal(await exists(path.join(env.root, SOURCE)), false);
+    assert.equal(await exists(path.join(env.root, TARGET)), true);
+    assert.equal(await exists(path.join(env.dataDir, "library-rename-intents", "rename-recover-lost-right.json")), false);
+  });
+});
+
 test("distinct artwork at the destination is preserved and keeps the rename unresolved", async () => {
   await withEnv(async (env) => {
     await bootFresh(env);

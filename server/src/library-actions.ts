@@ -12,6 +12,7 @@ import type { LibraryHealth } from "./library-probe.js";
 import { assertLibraryWritable, libraryPath, libraryReadOnly, parseLibraryPath, posixBase, posixDir, posixJoin, resolveLibraryPath, toPosix, type LibraryRecord } from "./libraries.js";
 import { clearStaging, transferLibraryPath, type TransferProgress } from "./library-transfer.js";
 import { log } from "./logger.js";
+import type { LibraryChange } from "./library-rights.js";
 import { captureTransferIdentity, hasEvidence, reconcileTransfer, recoveryConflict, type RecoveryEvidence } from "./library-recovery.js";
 import { isSidecarOf, renamedSidecar, subtitleSidecars } from "./library-sidecars.js";
 import type { LibraryOp, OpsJournal } from "./library-ops.js";
@@ -57,12 +58,12 @@ export interface LibraryActions {
   duplicateArtwork(items: string[], relative: string, nextRelative: string): Promise<void>;
   carryCoveringArtwork(cover: string, nextKey: string): Promise<void>;
   pruneEmptiedFolders(key: string): Promise<string[]>;
-  deleteLibraryItem(relative: string): Promise<void>;
+  deleteLibraryItem(relative: string, change?: LibraryChange): Promise<void>;
   assertMoveType(key: string, destination: LibraryRecord, confirmed?: boolean): Promise<void>;
-  finishTransfer(step: TransferStep, sourceLeft?: string, replay?: boolean): Promise<string>;
+  finishTransfer(step: TransferStep, sourceLeft?: string, replay?: boolean, by?: LibraryChange["by"]): Promise<string>;
   carryHandMove(fromKey: string, toKey: string, folder: boolean, files?: string[]): Promise<void>;
-  resumeTransfer(step: TransferStep, journal?: OpsJournal): Promise<string | undefined>;
-  transferLibraryItem(relative: string, folder: string, copy?: boolean, progress?: TransferProgress, confirmTypeMismatch?: boolean, journal?: OpsJournal, plannedUnit?: string): Promise<string>;
+  resumeTransfer(step: TransferStep, journal?: OpsJournal, by?: LibraryChange["by"]): Promise<string | undefined>;
+  transferLibraryItem(relative: string, folder: string, copy?: boolean, progress?: TransferProgress, confirmTypeMismatch?: boolean, journal?: OpsJournal, plannedUnit?: string, change?: LibraryChange): Promise<string>;
   rerootItem(operation: Extract<LibraryOp, { op: "reroot" }>, item: string, progress: (bytes: number, total?: number) => void, journal: OpsJournal): Promise<{ to: string }>;
 }
 
@@ -281,12 +282,12 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     for (const target of keys) await removeGeneratedArt(target);
   };
 
-  const deleteLibraryItem = async (relative: string) => {
+  const deleteLibraryItem = async (relative: string, change: LibraryChange = {}) => {
     const resolved = relative ? await resolveLibraryPath(store.libraries(), relative) : undefined;
     if (!resolved || !resolved.relative) throw new AppError("Invalid path.", "err.invalidPath");
     assertLibraryWritable(resolved.library, healthOf(resolved.library));
     const info = await stat(resolved.absolute).catch(() => undefined);
-    if (!info) throw new AppError("The file or folder does not exist.", "err.pathMissing");
+    if (!info) throw new AppError("The file or folder does not exist.", "err.pathMissing", 404);
     // A recursive remove would take the nested library with it. The fold comes from the volume
     // this folder sits on: the carve-outs are compared as spellings inside this library's tree,
     // so this library's probe -- not the process's platform -- decides.
@@ -296,6 +297,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     // Read before the video goes: whether another video of the same name still uses them is a
     // question about the folder as it stands now.
     const sidecars = info.isFile() ? await subtitleSidecars(resolved.absolute) : { stem: "", names: [] };
+    change.stillMay?.();
     try {
       await rm(resolved.absolute, { recursive: true, force: true });
     } catch (error) {
@@ -314,7 +316,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     const pruned = await pruneEmptiedFolders(resolved.key);
     invalidateLibrary();
     nfo.mark(resolved.library.id);
-    log("INFO", "Deleted from the library", { path: relative, directory: info.isDirectory(), forgottenTitles: [...orphans], pruned });
+    log("INFO", "Deleted from the library", { ...change.by, library: resolved.library.id, path: relative, directory: info.isDirectory(), forgottenTitles: [...orphans], pruned });
   };
 
   /** The kind of the unit an item belongs to: its own binding first, the structure the source
@@ -430,7 +432,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
   /** The metadata half of a transfer, everything after the bytes have landed, and the way a
    *  record a crash left behind is finished. `sourceLeft` is the interrupted transfer's own
    *  report, so a resumed move logs the same warning an in-process one does. */
-  const finishTransfer = async (step: TransferStep, sourceLeft?: string, replay = false) => {
+  const finishTransfer = async (step: TransferStep, sourceLeft?: string, replay = false, by?: LibraryChange["by"]) => {
     // Verify the destination artwork before changing bindings. Keep the originals until the move commits.
     await duplicateArtwork(step.carried, step.from, step.to);
     if (step.copy) {
@@ -457,7 +459,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     for (const id of new Set([sourceId, targetId])) nfo.mark(id);
     const moved = wirePath(step.to);
     log("INFO", step.copy ? "Copied in the library" : "Moved in the library",
-      { from: step.from, to: moved, library: parseLibraryPath(step.from)?.libraryId, pruned, ...(sourceLeft ? { sourceLeft } : {}) });
+      { ...by, from: step.from, to: moved, library: parseLibraryPath(step.from)?.libraryId, pruned, ...(sourceLeft ? { sourceLeft } : {}) });
     return moved;
   };
 
@@ -496,9 +498,11 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
 
   const runTransfer = async (
     step: TransferStep | RerootStep, source: string, target: string, move: boolean,
-    progress: TransferProgress | undefined, journal: OpsJournal | undefined,
+    progress: TransferProgress | undefined, journal: OpsJournal | undefined, stillMay?: () => void,
   ) => {
     await journal?.record({ ...step });
+    // Nothing has changed yet, and the write of the journal was the last wait.
+    stillMay?.();
     const result = await transferLibraryPath(source, target, move, progress, {
       staging: async (name) => {
         step.staging = name;
@@ -521,7 +525,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
   /** Finishes an item a crash stopped in the middle of, from the record it left. Returns the
    *  wire path when the record was enough, or undefined when the transfer never landed and the
    *  normal path has to run from the start. */
-  const resumeTransfer = async (step: TransferStep, journal?: OpsJournal): Promise<string | undefined> => {
+  const resumeTransfer = async (step: TransferStep, journal?: OpsJournal, by?: LibraryChange["by"]): Promise<string | undefined> => {
     const parsed = asTransferStep(step);
     if (!parsed) throw recoveryConflict();
     step = parsed;
@@ -538,7 +542,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     if (decision === "retry") return undefined;
     await carrySidecars(step.sidecars, path.dirname(source.absolute), path.dirname(target.absolute), step.copy, true);
     await recordPublished({ ...step, publishedIdentity: step.publishedIdentity ?? step.sourceIdentity }, journal);
-    return finishTransfer(step, undefined, true);
+    return finishTransfer(step, undefined, true, by);
   };
 
   /** A collision or a cancelled earlier batch can leave an alternate behind. Save its
@@ -568,7 +572,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     await metaStore.flushLibrary(libraryId);
   };
 
-  const transferLibraryItem = async (relative: string, folder: string, copy = false, progress?: TransferProgress, confirmTypeMismatch = false, journal?: OpsJournal, plannedUnit?: string) => {
+  const transferLibraryItem = async (relative: string, folder: string, copy = false, progress?: TransferProgress, confirmTypeMismatch = false, journal?: OpsJournal, plannedUnit?: string, change: LibraryChange = {}) => {
     const resolved = relative ? await resolveLibraryPath(store.libraries(), relative) : undefined;
     const recorded = asTransferStep(journal?.recorded);
     if (!resolved || !resolved.relative) {
@@ -590,7 +594,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     const folderInfo = await stat(folderResolved.absolute).catch(() => undefined);
     if (!folderInfo?.isDirectory()) {
       if (recorded) throw recoveryConflict();
-      throw new AppError("The destination folder does not exist.", "err.targetMissing");
+      throw new AppError("The destination folder does not exist.", "err.targetMissing", 404);
     }
     assertLibraryWritable(folderResolved.library, healthOf(folderResolved.library));
     // A move out of a read-only library would copy the item and then fail to remove the source,
@@ -622,13 +626,13 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
       throw recoveryConflict();
     }
     if (recorded) {
-      const resumed = await resumeTransfer(recorded, journal);
+      const resumed = await resumeTransfer(recorded, journal, change.by);
       if (resumed !== undefined) return resumed;
       await clearStaging(target.absolute, recorded.staging);
     }
     if (acrossLibraries) await assertMoveType(resolved.key, folderResolved.library, confirmTypeMismatch);
     const info = await lstat(resolved.absolute, { bigint: true }).catch(() => undefined);
-    if (!info) throw new AppError("The file or folder does not exist.", "err.pathMissing");
+    if (!info) throw new AppError("The file or folder does not exist.", "err.pathMissing", 404);
     if (await fileExists(target.absolute)) throw new AppError("A file with that name already exists.", "err.nameTaken");
 
     // The thumbnails are keyed by path, so they are carried over rather than dropped:
@@ -672,13 +676,14 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     };
     if (recorded && recorded.sourceIdentity !== sourceIdentity) throw recoveryConflict();
     if (!copy && planned === resolved.key && cover?.key === resolved.key) {
+      change.stillMay?.();
       await preserveRemainingVersions(resolved.key, resolved.absolute, resolved.library.id);
     }
-    const transferred = await runTransfer(step, resolved.absolute, target.absolute, !copy, progress, journal);
+    const transferred = await runTransfer(step, resolved.absolute, target.absolute, !copy, progress, journal, change.stillMay);
     await carrySidecars(sidecarPairs, path.dirname(resolved.absolute), path.dirname(target.absolute), copy);
     await recordPublished(step, journal);
     if (transferred.sourceLeft) journal?.sourceLeft?.();
-    return finishTransfer(step, transferred.sourceLeft, Boolean(recorded));
+    return finishTransfer(step, transferred.sourceLeft, Boolean(recorded), change.by);
   };
 
   /** One item of a `reroot`: a bare name of the old root joined onto both roots. Resolving it

@@ -109,6 +109,8 @@ export interface RemoteLibraryRecord {
   enabled: boolean;
   order: number;
   allowedUsers: string[];
+  /** The role an account holds in this library in place of its own, by account id. */
+  roleOverrides?: Record<string, string>;
   showOnHome: boolean;
   showInContinueWatching: boolean;
   /** Optional, backward-compatible display settings. Absent stays absent on the record so an
@@ -262,6 +264,8 @@ export interface PublicRemoteLibrary {
   /** The stored storage rules for automatic copies, when this library has its own. */
   downloadSettings?: AddonDownloadSettings;
   capabilities: RemoteCapabilities;
+  /** What the asking account may do here, in its own listing only. */
+  rights?: { editMetadata: boolean; manageFiles: boolean };
   /** The provider of the stored connection, when it still exists. Never a secret or address. */
   provider?: MediaServerKind;
 }
