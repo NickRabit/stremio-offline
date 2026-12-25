@@ -448,6 +448,8 @@ internal fun SeriesDownloadPanel(
   }
 
   fun goBack() {
+    // Leaving now would drop the answer and the rest of the episodes.
+    if (posting) return
     when (screen) {
       DownloadPanelScreen.Scope -> {
         onClose()

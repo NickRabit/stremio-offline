@@ -186,6 +186,24 @@ class LibraryPanelTest {
     compose.onNodeWithTag(libraryOptionTag("shows")).assertIsFocused()
   }
 
+  @Test
+  fun `the remote stands on Play while the chosen library is being asked`() {
+    val api = ready(listOf(
+      LibraryDto(id = "movies", name = "Movies", type = "movie", writable = true),
+      LibraryDto(id = "films", name = "Films", type = "movie", writable = true),
+    ))
+    api.downloadGate = kotlinx.coroutines.CompletableDeferred()
+    mount(api)
+    compose.waitForIdle()
+
+    focusToLibrary()
+    press(Key.DirectionCenter)
+    confirmSelectedSource()
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagCatalogLibraryPanel).assertDoesNotExist()
+    compose.onNodeWithTag(TagCatalogPrimary).assertIsFocused()
+  }
+
   /** With neither an addon rule nor a flagged library, the first writable one of the right type
    *  is the offer, and it is the panel's selection. */
   @Test

@@ -90,6 +90,8 @@ internal fun SeriesRows(
   val posterTabs = seasons.any { seasonPosters[it] != null }
   val seasonState = remember { LazyListState() }
   var focusedSeason by remember { mutableIntStateOf(seasons.indexOf(current)) }
+  // The season also changes without the remote: the player goes on to the next one.
+  LaunchedEffect(current, seasons.size) { focusedSeason = seasons.indexOf(current) }
   LaunchedEffect(focusedSeason) {
     if (focusedSeason >= 0) seasonState.animateScrollToItem(focusedSeason)
   }
