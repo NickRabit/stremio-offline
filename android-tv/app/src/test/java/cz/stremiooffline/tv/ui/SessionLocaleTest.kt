@@ -64,7 +64,7 @@ class SessionLocaleTest {
     assertEquals(listOf("en"), applied)
 
     // The pick updates the session before the locale is applied.
-    session.setLanguage("cs")
+    session.setLanguage("cs", (session.state as SessionState.SignedIn).api)
     compose.waitForIdle()
     assertEquals(listOf("en", "cs"), applied)
 
@@ -72,5 +72,17 @@ class SessionLocaleTest {
     generation++
     compose.waitForIdle()
     assertEquals("cs", applied.last())
+  }
+
+  @Test
+  fun `a language confirmed late for the account before is not given to this one`() {
+    val session = signedInSession("en")
+    val before = (session.state as SessionState.SignedIn).api
+    val store = MemoryStore(ApplicationProvider.getApplicationContext())
+    val address = ServerAddress.parse("http://server:8090")!!
+    session.signedIn("other", "cs", Section.Catalog, ApiClient(address, CookieStore(address.origin, store)))
+
+    session.setLanguage("de", before)
+    assertEquals("cs", (session.state as SessionState.SignedIn).language)
   }
 }

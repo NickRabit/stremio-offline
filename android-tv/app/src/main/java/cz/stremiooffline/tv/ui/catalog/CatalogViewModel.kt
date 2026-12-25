@@ -24,6 +24,8 @@ data class CatalogState(
   val loading: Boolean = true,
   val loadingMore: Boolean = false,
   val error: Boolean = false,
+  /** The next page failed; the rows stay and [loadMore] asks again. */
+  val appendFailed: Boolean = false,
 ) {
   val current: CatalogDto? get() = catalogs.getOrNull(catalogIndex)
   val genres: List<String> get() = current?.genreOptions.orEmpty()
@@ -70,6 +72,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
       loading = true,
       loadingMore = false,
       error = false,
+      appendFailed = false,
     )
     job = viewModelScope.launch { load(reset = true) }
   }
@@ -77,7 +80,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
   fun setGenre(genre: String) {
     if (genre == state.genre) return
     job?.cancel()
-    state = state.copy(genre = genre, items = emptyList(), skip = 0, hasMore = true, loading = true, loadingMore = false, error = false)
+    state = state.copy(genre = genre, items = emptyList(), skip = 0, hasMore = true, loading = true, loadingMore = false, error = false, appendFailed = false)
     job = viewModelScope.launch { load(reset = true) }
   }
 
@@ -94,7 +97,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
       return
     }
     job?.cancel()
-    state = state.copy(items = emptyList(), skip = 0, hasMore = true, loading = true, loadingMore = false, error = false)
+    state = state.copy(items = emptyList(), skip = 0, hasMore = true, loading = true, loadingMore = false, error = false, appendFailed = false)
     job = viewModelScope.launch { load(reset = true) }
   }
 
@@ -107,7 +110,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
       state = if (reset) {
         state.copy(items = emptyList(), loading = false, loadingMore = false, error = true, hasMore = false)
       } else {
-        state.copy(loadingMore = false)
+        state.copy(loadingMore = false, appendFailed = true)
       }
       return
     }
@@ -124,6 +127,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
       loading = false,
       loadingMore = false,
       error = false,
+      appendFailed = false,
     )
   }
 

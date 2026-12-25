@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
@@ -145,6 +146,7 @@ import cz.stremiooffline.tv.update.versionOrNull
 import cz.stremiooffline.tv.watchnext.WatchNextEffects
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -634,6 +636,23 @@ fun Shell(
     if (current == Section.Resume) {
       if (resumeSeen) resumeRefreshToken++
       resumeSeen = true
+    }
+  }
+
+  // Hours later, or after watching elsewhere, the kept rows are no longer what to continue with.
+  val sectionNow by rememberUpdatedState(current)
+  LaunchedEffect(lifecycle) {
+    var leftAt = 0L
+    lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+      if (leftAt > 0 && SystemClock.elapsedRealtime() - leftAt >= RefreshAfterAwayMs) {
+        if (sectionNow == Section.Home) homeRefreshToken++
+        if (sectionNow == Section.Resume) resumeRefreshToken++
+      }
+      try {
+        awaitCancellation()
+      } finally {
+        leftAt = SystemClock.elapsedRealtime()
+      }
     }
   }
 
@@ -1400,6 +1419,9 @@ private fun sectionsFor(child: Boolean, childCatalogue: Boolean): List<Pair<Sect
   }
 
 fun railTag(section: Section): String = TAG_RAIL_PREFIX + section.route
+
+/** Away for this long, the open section reads its rows again. */
+internal const val RefreshAfterAwayMs = 60_000L
 
 const val TagRailDownloadingDot = "rail_downloading_dot"
 

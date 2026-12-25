@@ -147,7 +147,7 @@ class PlayerInitialSourcesTest {
     assertTrue(api.progressOwners.all { it == null })
     // The switch keeps the viewer's sought position and asks the catalogue subtitles again under
     // the same type and id, so the incoming row stayed a row of this generic title.
-    assertEquals(10.0, api.startedTimes.last(), 0.001)
+    assertEquals(listOf(600.0, 610.0), api.startedTimes)
     assertEquals(listOf("movie" to "tt1", "movie" to "tt1"), api.subtitlesRequests)
 
     // The rows the detail handed over are still the player's own list.

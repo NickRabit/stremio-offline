@@ -12,6 +12,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -79,6 +80,109 @@ class SettingsViewModelTest {
     assertEquals(listOf("streamSortAway" to "size-asc"), api.settingsPatches)
     assertEquals("rule:balanced", viewModel.state.streamSortAway)
     assertEquals(ApiFailure.Forbidden, viewModel.state.error)
+  }
+
+  @Test
+  fun `a failed first read says so and is tried again`() = runTest(dispatcher) {
+    val api = fake()
+    api.settingsReadFailure = ApiFailure.Unreachable
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    runCurrent()
+    assertEquals(ApiFailure.Unreachable, viewModel.state.error)
+
+    api.settingsReadFailure = null
+    advanceUntilIdle()
+    assertNull(viewModel.state.error)
+    assertEquals("cs", viewModel.state.subtitleLanguage)
+    assertEquals(2, api.settingsCalls)
+  }
+
+  @Test
+  fun `the rows show the account's values without waiting for the language list`() = runTest(dispatcher) {
+    val api = fake()
+    api.languagesGate = CompletableDeferred()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertEquals("cs", viewModel.state.subtitleLanguage)
+  }
+
+  @Test
+  fun `the app takes a new interface language only once the server has it`() = runTest(dispatcher) {
+    val api = fake()
+    api.settingsFailure = ApiFailure.Generic
+    val spoken = mutableListOf<String>()
+    val viewModel = SettingsViewModel(api, onLocale = { spoken += it })
+    advanceUntilIdle()
+
+    viewModel.setUiLanguage("de")
+    advanceUntilIdle()
+
+    assertEquals("en", viewModel.state.uiLanguage)
+    assertFalse("a refused language never reaches the app", "de" in spoken)
+
+    api.settingsFailure = null
+    viewModel.setUiLanguage("de")
+    assertFalse("de" in spoken)
+    advanceUntilIdle()
+    assertEquals("de", spoken.last())
+  }
+
+  @Test
+  fun `a language the server took but could not confirm is applied on the next visit`() = runTest(dispatcher) {
+    val api = fake()
+    val spoken = mutableListOf<String>()
+    val viewModel = SettingsViewModel(api, onLocale = { spoken += it })
+    advanceUntilIdle()
+    viewModel.setUiLanguage("cs")
+    advanceUntilIdle()
+
+    api.settingsFailure = ApiFailure.Unreachable
+    viewModel.setUiLanguage("de")
+    advanceUntilIdle()
+    assertEquals("cs", viewModel.state.uiLanguage)
+    api.settingsFailure = null
+    api.settingsValue = api.settingsValue.copy(uiLanguage = "de")
+
+    viewModel.readSettings()
+    advanceUntilIdle()
+    assertEquals("de", viewModel.state.uiLanguage)
+    assertEquals("de", spoken.last())
+  }
+
+  @Test
+  fun `quick presses are written in order and the newest one stays`() = runTest(dispatcher) {
+    val api = fake()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    val first = CompletableDeferred<Unit>()
+    api.settingsPatchGates[0] = first
+
+    viewModel.setAudioLanguage("de")
+    viewModel.setAudioLanguage("fr")
+    advanceUntilIdle()
+    assertEquals(listOf("audioLanguage" to "de"), api.settingsPatches)
+    assertEquals("fr", viewModel.state.audioLanguage)
+
+    api.settingsPatchFailuresAt[1] = ApiFailure.Generic
+    first.complete(Unit)
+    advanceUntilIdle()
+    assertEquals("the refused press goes back to what the server keeps", "de", viewModel.state.audioLanguage)
+    assertEquals("de", api.settingsValue.audioLanguage)
+  }
+
+  @Test
+  fun `a choice made before the first read answers wins over it`() = runTest(dispatcher) {
+    val api = fake()
+    val read = CompletableDeferred<Unit>()
+    api.settingsReadGate = read
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    runCurrent()
+    api.settingsPatchGates[0] = CompletableDeferred()
+    viewModel.setAudioLanguage("de")
+    read.complete(Unit)
+    advanceUntilIdle()
+    assertEquals("de", viewModel.state.audioLanguage)
+    assertEquals("cs", viewModel.state.subtitleLanguage)
   }
 
   @Test
