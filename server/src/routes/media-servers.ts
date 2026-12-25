@@ -9,6 +9,7 @@ import { normalizeMediaServerUrl } from "../media-server-security.js";
 import { MEDIA_SERVER_LIMITS, MediaServerError, isMediaServerError } from "../media-server-types.js";
 import { REMOTE_IMAGE_CACHE_CONTROL, type MediaServerAuthority, type MediaServerManager } from "../media-server-manager.js";
 import { composeMosaic, MosaicCache, mosaicShape } from "../mosaic.js";
+import type { MediaServerDeletions } from "../media-server-delete.js";
 import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.js";
 import { readPlaybackReport, type MediaServerPlaybackReporter } from "../media-server-playing.js";
 import type { MediaServerSources } from "../media-server-sources.js";
@@ -25,6 +26,7 @@ export interface MediaServersDeps extends RouteContext {
   mosaicComposer?: typeof composeMosaic;
   mediaSources: MediaServerSources;
   remotePersonal: MediaServerPersonal;
+  deletions: MediaServerDeletions;
   playbackReports: MediaServerPlaybackReporter;
   ownerOf(req: express.Request): ResourceOwner;
   libraryCandidates: LibraryCandidateSource;
@@ -48,6 +50,9 @@ const TEXTS = Object.freeze({
   restricted: "This media-server account has unsupported restrictions.",
   playbackNotAllowed: "The media-server account is not allowed to play this item.",
   noCompatibleStream: "The media server has no compatible direct-play stream for this item.",
+  deleteNotAllowed: "The media server does not let the connected account delete this title.",
+  deleteUnclear: "It cannot be told what the media server would delete, so nothing was deleted.",
+  deleteSharedFolder: "The media server would delete the whole folder, and other titles are in it. Nothing was deleted.",
   bitrateLimit: "This file is above the streaming bitrate limit of the media-server account. Download it instead.",
 });
 
@@ -102,6 +107,12 @@ export const toHttpError = (error: MediaServerError): AppError => {
       return new AppError(TEXTS.noCompatibleStream, "err.mediaServerNoCompatibleStream", 422);
     case "bitrate-limit":
       return new AppError(TEXTS.bitrateLimit, "err.mediaServerBitrateLimit", 403);
+    case "delete-not-allowed":
+      return new AppError(TEXTS.deleteNotAllowed, "err.remoteDeleteNotAllowed", 403);
+    case "delete-unclear":
+      return new AppError(TEXTS.deleteUnclear, "err.remoteDeleteUnclear", 409);
+    case "delete-shared-folder":
+      return new AppError(TEXTS.deleteSharedFolder, "err.remoteDeleteSharedFolder", 409);
     case "authentication-required":
       return new AppError(TEXTS.login, "err.mediaServerLogin", 502);
     case "secret-key-unavailable":
@@ -392,6 +403,11 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
   }));
   app.post("/api/media-servers/:id/libraries", handle(async (req, authority, signal) =>
     mediaServers.attachLibrary(authority, req.params.id, body(req), signal), 201));
+  app.get("/api/media-servers/:id/changes", handle(async (req, authority, signal) => {
+    assertNoBody(req);
+    assertNoQuery(req.query);
+    return mediaServers.connectionChanges(authority, req.params.id, signal);
+  }));
   app.patch("/api/media-servers/:id", handle(async (req, authority, signal) =>
     mediaServers.patchConnection(authority, req.params.id, body(req), signal)));
   app.delete("/api/media-servers/:id", handle(async (req, authority, signal) =>
@@ -602,6 +618,14 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     }
     if (recorder?.final === false && patch) delete patch.final;
     return remotePersonal.patch(authority, req.params.id, req.params.itemId, patch, signal);
+  }, 200, true));
+  app.post("/api/remote-libraries/:id/items/:itemId/deletion", noStore, handle(async (req, authority, signal) => {
+    assertNoQuery(req.query);
+    return deps.deletions.preview(authority, req.params.id, req.params.itemId, signal);
+  }, 200, true));
+  app.post("/api/remote-libraries/:id/items/:itemId/delete", noStore, jsonOnly, handle(async (req, authority, signal) => {
+    assertNoQuery(req.query);
+    return deps.deletions.remove(authority, req.params.id, req.params.itemId, body(req), signal);
   }, 200, true));
   app.post("/api/remote-libraries/:id/items/:itemId/playing", handle(async (req, authority) => {
     assertNoQuery(req.query);

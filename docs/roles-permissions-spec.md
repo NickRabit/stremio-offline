@@ -1,6 +1,6 @@
 # Roles, library rights and changes on media servers
 
-Status: accepted for building on 2026-12-24. Part A is implemented; part B is not.
+Status: accepted for building on 2026-12-24. Part A is implemented, of part B the first step (B1, deleting).
 The owner asked for the
 direction: roles made of rights, the administrator decides who gets them, and
 remote libraries can be changed where their server supports it. The details
@@ -223,8 +223,8 @@ with one gets the role for its two download permissions, which is logged.
 ### Interface
 
 - **Settings → Users → account**: the role is a select under the name. In the
-  libraries pane each ticked local library has a small select, *Same as the account* by
-  default. Remote libraries get theirs with part B, before that it would decide nothing. The Downloads pane goes away, because its two ticks now come from the
+  libraries pane each ticked library has a small select, *Same as the account* by
+  default. Libraries of media servers have it since part B1. The Downloads pane goes away, because its two ticks now come from the
   role.
 - **Settings → Users → Roles**: the list of roles, the four ticks in plain
   words, and how many accounts use each.
@@ -277,7 +277,12 @@ its server.
   own**: every version, the subtitles and files that have nothing to do with the film. A
   film lying loose in the library, or sharing a folder with another film, loses only its
   own file, sometimes with files of the same name. An episode loses its file, a season
-  and a series their folder.
+  and a series their folder. On Emby an episode that has a folder to itself takes that
+  folder.
+- With one film directly in a folder and another in a folder below it, Jellyfin deletes the
+  upper folder and so both of them.
+- A season without a folder of its own, its episodes lying loose beside other seasons, cannot
+  be deleted as a season on any of the two.
 - Emby names what it will delete in `DeleteInfo`, and for a film that is its folder.
   Jellyfin does not say it anywhere.
 - Emby listed a film with two versions as one item with one source, so the second version
@@ -328,9 +333,9 @@ All four have to agree:
 3. the connected server account is allowed to do it,
 4. the server says so for that item, where it can.
 
-None of the last two is read today: `providerItem` drops `CanDelete`, the account
-policy leaves out the deletion and administrator fields, and Plex answers with a
-fixed owner policy. B1 adds these reads, including Plex's `allowMediaDeletion`.
+B1 reads the last two: `CanDelete` of the item, the deletion rights of the account
+and Plex's `allowMediaDeletion`. `GET /api/media-servers/:id/changes` tells the
+administrator which of them the connected account has.
 
 The interface shows an action only when all known answers are yes. A missing
 answer counts as no. The connection's page says in words what is missing, for
@@ -350,7 +355,10 @@ cannot identify titles.
 - **On Jellyfin and Emby the dialog says that the whole folder goes, with everything in it,
   and names the folder** (its last part only). Emby's `DeleteInfo` decides whether it is a
   folder. On Jellyfin, which does not say, a film counts as having its own folder unless
-  another item lies in the same one or it lies in the root of the library.
+  another title lies directly in the same one or it lies in the root of the library.
+- **A folder that also holds other titles is refused**, and so is a delete where the files
+  that would go cannot be told. Such a title has to be deleted on the server itself.
+- Whenever a folder goes whole, the title has to be typed, as for a season or a series.
 - A film with several versions says that all of them go. Only Plex can delete a single one,
   and that is not offered in the first version.
 - **The confirmation is a snapshot**, used once and valid for five minutes: the

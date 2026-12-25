@@ -535,6 +535,23 @@ it("a library the account sees can give it another role, and unticking the libra
   expect(host.querySelector('select[aria-label="Role in Films"]')).toBeNull();
 });
 
+it("a library of a media server can give another role too", async () => {
+  const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
+  await mount({ session: admin, users: [account({ id: "usr_00000002", username: "bob", role: "user", roleId: "viewer" }), account()],
+    remoteLibraries: [remoteLibrary({ allowedUsers: ["usr_00000002"] }), remoteLibrary({ id: "rlib_b", name: "Hidden", allowedUsers: [] })],
+    onWrite: (url, body) => { sent.push({ url, body }); return url.includes("/roles/") ? { libraryId: "rlib_a", userId: "usr_00000002", roleId: body.roleId } : remoteLibrary({ allowedUsers: [] }); } });
+  await editAccount("bob");
+  await openPane("Libraries");
+  expect(options("Role in Remote clips")).toEqual(["Same as the account", "Viewer", "Library manager"]);
+  expect(options("Role in Hidden")).toEqual([]);
+  await choose("Role in Remote clips", "library-manager");
+  expect(sent.at(-1)).toEqual({ url: "/api/remote-libraries/rlib_a/roles/usr_00000002", body: { roleId: "library-manager" } });
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="Role in Remote clips"]')!.value).toBe("library-manager");
+  await act(async () => host.querySelector<HTMLInputElement>('input[aria-label^="Remote clips"]')!.click());
+  await flush();
+  expect(host.querySelector('select[aria-label="Role in Remote clips"]')).toBeNull();
+});
+
 it("says which roles come back before it turns a child account off", async () => {
   const confirm = vi.fn(() => false);
   vi.stubGlobal("confirm", confirm);

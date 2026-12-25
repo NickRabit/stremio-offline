@@ -41,6 +41,8 @@ let preview: Handler;
 let sources: Handler;
 let item: Handler;
 let state: Handler;
+let deletion: Handler;
+let deleteReply: Handler;
 let downloadReply: Handler | undefined;
 let addonProviders: Handler;
 let addonStreams: Handler;
@@ -161,6 +163,8 @@ beforeEach(() => {
     hasPrevious: true,
   });
   shuffleCalls.start = []; shuffleCalls.starts = []; shuffleCalls.next = []; shuffleCalls.deleted = [];
+  deletion = () => json({}, 404);
+  deleteReply = () => json({}, 404);
   state = (url, init) => {
     if (init?.method === "PATCH") return json({ key: "k", position: 0, duration: 0, favorite: true, watched: false });
     return json({ key: "k", position: 0, duration: 0, favorite: false, watched: false });
@@ -228,6 +232,8 @@ beforeEach(() => {
       calls.stateUrls.push(path);
       return Promise.resolve(state(url, init));
     }
+    if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+\/deletion$/.test(path)) return Promise.resolve(deletion(url, init));
+    if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+\/delete$/.test(path)) return Promise.resolve(deleteReply(url, init));
     if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+$/.test(path)) { calls.item.push(url); return Promise.resolve(item(url, init)); }
     if (path.endsWith("/extras")) return Promise.resolve(extrasReply(url, init));
     if (path.endsWith("/film-series")) return Promise.resolve(json({ series: null }));
@@ -3578,5 +3584,90 @@ describe("RemoteLibraryBrowser addon sources", () => {
     expect(rows.querySelector(".related strong")!.textContent).toBe("Other Show");
     expect(calls.title).toContain("/api/meta/series/tt7000");
     expect(calls.title.some((path) => path.endsWith("/extras"))).toBe(false);
+  });
+});
+
+describe("RemoteLibraryBrowser deleting on the server", () => {
+  const may: RemoteCapabilities = { ...capabilities, delete: true };
+  const menuTexts = () => [...document.querySelectorAll<HTMLButtonElement>("button.danger")].map((node) => node.textContent?.trim());
+  const dialog = () => document.querySelector<HTMLElement>(".remote-delete-card");
+  const deleteIcon = () => host.querySelector<HTMLButtonElement>('button[aria-label="Delete from the media server"]');
+  const untilTrue = async (ready: () => boolean) => { for (let step = 0; step < 40 && !ready(); step += 1) await flush(); expect(ready()).toBe(true); };
+
+  it("neither asks nor offers anything in a library that allows no changes", async () => {
+    browse = () => json(page([movie("m1", "One")]));
+    item = () => json({ item: movie("m1", "One"), capabilities: may });
+    await openRootLibrary();
+    await click(host.querySelector(".browse-menu")!);
+    expect(calls.item).toHaveLength(0);
+    expect(menuTexts()).toEqual([]);
+    await click(tileButtons()[0]!);
+    expect(host.querySelector(".library-detail-actions")).not.toBeNull();
+    expect(deleteIcon()).toBeNull();
+  });
+
+  it("offers it in the menu only for an item its server would delete, and takes the tile away afterwards", async () => {
+    libraries = [library({ capabilities: may })];
+    browse = () => json(page([movie("m1", "One"), movie("m2", "Two")]));
+    item = (url) => json({ item: movie("m1", "One"), capabilities: url.pathname.endsWith("/m1") ? may : capabilities });
+    deletion = () => json({ token: "t", name: "One", type: "movie", server: "Living room", library: "Music videos", episodes: 0, versions: 1 });
+    const deletes: string[] = [];
+    deleteReply = (url) => { deletes.push(url.pathname); return json({ outcome: "deleted" }); };
+    const onNotify = vi.fn();
+    await render({ onNotify });
+    await click(host.querySelector(".remote-libraries button.library-open")!);
+    const menus = () => host.querySelectorAll<HTMLButtonElement>(".browse-menu");
+    await click(menus()[1]!);
+    await flush();
+    expect(menuTexts()).toEqual([]);
+    await click(menus()[1]!);
+    await click(menus()[0]!);
+    await untilTrue(() => menuTexts().includes("Delete"));
+    const reads = calls.browse.length;
+    await click(document.querySelector("button.danger")!);
+    await untilTrue(() => dialog()?.querySelector<HTMLButtonElement>("button.primary.danger")?.disabled === false);
+    await click(dialog()!.querySelector("button.primary.danger")!);
+    await untilTrue(() => dialog() === null);
+    expect(deletes).toEqual(["/api/remote-libraries/rlib_a/items/m1/delete"]);
+    expect(tileButtons()).toHaveLength(1);
+    expect(host.querySelector(".browse-panel")!.textContent).not.toContain("One");
+    expect(onNotify).toHaveBeenCalledWith("“One” was deleted from the server.");
+    expect(calls.browse, "the listing on screen is not read again").toHaveLength(reads);
+  });
+
+  it("returns from a deleted film to its listing", async () => {
+    libraries = [library({ capabilities: may })];
+    browse = () => json(page([movie("m1", "One"), movie("m2", "Two")]));
+    item = () => json({ item: movie("m1", "One"), capabilities: may });
+    deletion = () => json({ token: "t", name: "One", type: "movie", server: "Living room", library: "Music videos", episodes: 0, versions: 1 });
+    deleteReply = () => json({ outcome: "gone" });
+    await openRootLibrary();
+    await click(tileButtons()[0]!);
+    await untilTrue(() => deleteIcon()?.disabled === false);
+    await click(deleteIcon()!);
+    await untilTrue(() => dialog()?.querySelector<HTMLButtonElement>("button.primary.danger")?.disabled === false);
+    await click(dialog()!.querySelector("button.primary.danger")!);
+    await untilTrue(() => host.querySelector(".remote-detail") === null);
+    expect(tileButtons()).toHaveLength(1);
+  });
+
+  it("lets a show lose one episode, the season or everything, and stays on the show after an episode", async () => {
+    libraries = [library({ capabilities: may })];
+    const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
+    let episodes: RemoteItem[] = [1, 2].map((episode) => ({ id: `e${episode}`, name: `Part ${episode}`, type: "episode", season: 1, episode, seriesId: "ser1", seasonId: "sea1", providerIds: {} }));
+    browse = (url) => json(page(url.searchParams.get("type") === "episode" ? episodes : [show]));
+    item = (url) => json({ item: url.pathname.endsWith("/ser1") ? show : episodes.find((entry) => url.pathname.endsWith(`/${entry.id}`)), capabilities: may });
+    deletion = () => json({ token: "t", name: "Part 1", seriesName: "Show", type: "episode", server: "Living room", library: "Music videos", episodes: 0, versions: 1 });
+    deleteReply = () => { episodes = episodes.slice(1); return json({ outcome: "deleted" }); };
+    await openRootLibrary();
+    await click(tileButtons()[0]!);
+    await untilTrue(() => deleteIcon()?.disabled === false && host.querySelector(".episode-card")?.textContent?.includes("Part 1") === true);
+    await flush();
+    await click(deleteIcon()!);
+    await untilTrue(() => dialog()?.querySelector<HTMLButtonElement>("button.primary.danger")?.disabled === false);
+    expect([...dialog()!.querySelectorAll("option")].map((option) => option.value)).toEqual(["e1", "sea1", "ser1"]);
+    await click(dialog()!.querySelector("button.primary.danger")!);
+    await untilTrue(() => host.querySelector(".episode-card")?.textContent?.includes("Part 2") === true);
+    expect(host.querySelector(".library-title-detail .hero h2")!.textContent).toBe("Show");
   });
 });

@@ -1488,6 +1488,10 @@ export class DownloadQueue {
     const timeZone = this.timeZone();
     return { ...parsed, open: windowOpen(parsed, this.now(), timeZone), timeZone };
   }
+  /** Whether a job that has not ended yet is one the caller names. */
+  hasUnfinished(match: (job: DownloadJob) => boolean): boolean {
+    return this.jobs.some((job) => job.status !== "completed" && job.status !== "failed" && match(job));
+  }
   /** Whether any job is moving bytes right now, so the desktop shell can keep the Mac awake. */
   transferring(): boolean {
     return this.jobs.some((job) => job.status === "downloading" || job.status === "checking");

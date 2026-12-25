@@ -47,7 +47,7 @@ rows, and sees only the libraries and addons granted to them. A role adds four r
 | **Download to the library** | Queue downloads onto the server. |
 | **Save to this device** | Save allowed content to the device the person is using. |
 | **Edit titles** | Match a file to its title, confirm suggestions, change artwork and the choices about lookups. Where a library writes NFO files, a confirmed match writes one. |
-| **Manage files** | Delete, move, copy and rename files and create folders. A delete takes the favourites and playback positions of everybody for that file with it, and the question before it says so. |
+| **Manage files** | Delete, move, copy and rename files and create folders. A delete takes the favourites and playback positions of everybody for that file with it, and the question before it says so. In a library of a media server it covers [deleting titles there](#deleting-on-a-media-server). |
 
 **Settings → Users → Roles** lists the roles and who holds them, and adds up to 20
 of your own from the same four rights. A change applies at once to everybody who
@@ -61,6 +61,32 @@ the family videos and only watch the rest. The role in one library decides about
 editing titles and managing files there; downloads follow the role of the account.
 In a library inside another one, both have to allow it. Moving needs **Manage files**
 where the file is and where it goes, copying only where it goes.
+
+### Deleting on a media server
+
+A film, an episode, a season or a whole series can be deleted on Jellyfin, Emby and Plex
+from its detail or its menu. It is off until an administrator ticks **Allow changes on
+this server** at the connection in **Settings → Libraries**; the connection then says what the
+connected account may delete there. The action shows only to people with **Manage
+files** in that library, and only where the server would really do it. On Plex,
+**Allow media deletion** has to be on in the server's Library settings.
+
+The files are deleted from the server's disk and disappear for everybody who uses the
+server. This cannot be undone, and there is no bin here to take them from.
+
+- **Jellyfin and Emby delete the whole folder of a film that has one of its own**, with
+  every version, the subtitles and whatever else lies in it. The dialog names the folder
+  and the title has to be typed. The same goes for a season and a series.
+- Plex deletes only the files of the title.
+- A folder that holds other titles too is refused, and so is a title whose files cannot be
+  told. Delete such a title on the server itself.
+- A title that somebody plays or copies from here at the moment is refused as well.
+- When the same files are in another library, the account needs **Manage files** there too.
+
+What would go is read again right before the delete, and any difference brings the dialog
+back. A change on the server in the very moment between the two cannot be caught. The title
+then disappears here from listings, favourites and Continue watching; the watch history
+stays.
 
 Scanning, adding, removing and setting up a library stay with the administrator,
 and a library manager is never shown where a library lies on the host.

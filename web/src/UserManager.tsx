@@ -444,10 +444,10 @@ function UserEditDialog({ account, accounts, roles, libraries, remoteLibraries, 
       ...(next === null ? [] : [{ libraryId, roleId: next }]),
     ],
   });
-  const setLibraryRole = (library: LibraryView, next: string | null) => {
+  const setLibraryRole = (library: { id: string }, next: string | null, remote = false) => {
     if (!account) return;
     void run(async () => {
-      await api.setLibraryRole(library.id, account.id, next);
+      await api.setLibraryRole(library.id, account.id, next, remote);
       onUpdated(withLibraryRole(library.id, next));
     });
   };
@@ -458,7 +458,7 @@ function UserEditDialog({ account, accounts, roles, libraries, remoteLibraries, 
     if (!value) {
       const named = (id?: string) => { const entry = roles.find((candidate) => candidate.id === id); return entry ? roleName(entry) : ""; };
       const kept = [named(account.roleId), ...(account.libraryRoles ?? []).flatMap((entry) => {
-        const library = libraries.find((candidate) => candidate.id === entry.libraryId);
+        const library = [...libraries, ...remoteLibraries].find((candidate) => candidate.id === entry.libraryId);
         return library ? [`${library.name}: ${named(entry.roleId)}`] : [];
       })].filter(Boolean).join(" · ");
       if (kept && !await askConfirm(t("users.childOffConfirm", { name: account.username, roles: kept }), t("users.childOff"), false)) return;
@@ -485,6 +485,7 @@ function UserEditDialog({ account, accounts, roles, libraries, remoteLibraries, 
       const current = remote.allowedUsers;
       const next = granted ? [...new Set([...current, account.id])] : current.filter((entry) => entry !== account.id);
       onRemoteLibraryUpdated({ ...remote, ...(await api.updateRemoteLibrary(remote.id, { allowedUsers: next })) });
+      if (!granted && libraryRoleOf(remote.id)) onUpdated(withLibraryRole(remote.id, null));
       onChanged?.();
     });
   };
@@ -522,6 +523,12 @@ function UserEditDialog({ account, accounts, roles, libraries, remoteLibraries, 
       <span className="user-grant-name">{label}</span>
       {badge}
     </label>;
+  const roleSelect = (name: string, held: string | undefined, onPick: (next: string | null) => void) => !account?.child
+    && <select value={held ?? ""} disabled={busy || !grantsReady || restricted} aria-label={t("roles.inLibraryLabel", { library: name })}
+      onChange={(event) => onPick(event.target.value || null)}>
+      <option value="">{t("roles.sameAsAccount")}</option>
+      {offeredLibraryRoles(roles, held).map((entry) => <option key={entry.id} value={entry.id}>{roleName(entry)}</option>)}
+    </select>;
   const switchFor = (label: string, hint: string, checked: boolean, disabled: boolean, onChange: (value: boolean) => void) =>
     <label className="user-switch">
       <span className="switch"><input type="checkbox" checked={checked} disabled={busy || disabled} aria-label={label}
@@ -703,24 +710,24 @@ function UserEditDialog({ account, accounts, roles, libraries, remoteLibraries, 
                     account ? (library.visibleTo ?? []).includes(account.id) : willGrant(libraryKey(library.id), library.enabled),
                     t("users.grantLibrary", { library: library.name }),
                     (value) => account ? setLibraryGrant(library, value) : pick(libraryKey(library.id), value))}
-                    {seen && !account?.child && <select value={held ?? ""} disabled={busy || !grantsReady || restricted} aria-label={t("roles.inLibraryLabel", { library: library.name })}
-                      onChange={(event) => setLibraryRole(library, event.target.value || null)}>
-                      <option value="">{t("roles.sameAsAccount")}</option>
-                      {offeredLibraryRoles(roles, held).map((entry) => <option key={entry.id} value={entry.id}>{roleName(entry)}</option>)}
-                    </select>}
+                    {seen && roleSelect(library.name, held, (next) => setLibraryRole(library, next))}
                   </div>;
                 })}
                 {remoteLibraries.length > 0 && <div className="user-grant-head">{t("mediaServer.remoteTitle")}</div>}
-                {remoteLibraries.map((remote) =>
-                  grant(duplicateRemoteName(remote, remoteLibraries) ? `${remote.name} (${remote.connectionName || remote.connectionId})` : remote.name, <>{remote.provider && <i className="library-badge">{mediaServerLabel(remote.provider)}</i>}
+                {remoteLibraries.map((remote) => {
+                  const name = duplicateRemoteName(remote, remoteLibraries) ? `${remote.name} (${remote.connectionName || remote.connectionId})` : remote.name;
+                  return <div className="user-grant-library" key={remote.id}>{grant(name, <>{remote.provider && <i className="library-badge">{mediaServerLabel(remote.provider)}</i>}
                     <i className="library-badge">{libraryTypeLabel(remote.type)}</i>
                     {!remote.enabled && <i className="library-badge off">{t("library.disabled")}</i>}</>,
                     account ? remote.allowedUsers.includes(account.id) : willGrant(remoteKey(remote.id), remote.enabled),
                     remoteGrantLabel(remote, remoteLibraries),
-                    (value) => account ? setRemoteLibraryGrant(remote, value) : pick(remoteKey(remote.id), value), remoteKey(remote.id)))}
+                    (value) => account ? setRemoteLibraryGrant(remote, value) : pick(remoteKey(remote.id), value))}
+                    {account && remote.allowedUsers.includes(account.id) && roleSelect(name, libraryRoleOf(remote.id), (next) => setLibraryRole(remote, next, true))}
+                  </div>;
+                })}
               </div>
               {creating ? <p className="identify-hint">{t("users.grantsOnCreate")}</p>
-                : !account.child && libraries.length > 0 && <p className="identify-hint">{t("roles.libraryHint")}</p>}
+                : !account.child && libraries.length + remoteLibraries.length > 0 && <p className="identify-hint">{t("roles.libraryHint")}{remoteLibraries.length > 0 && ` ${t("roles.remoteLibraryHint")}`}</p>}
             </>}
         </section>}
         {tab === "addons" && <section className="user-edit-section">

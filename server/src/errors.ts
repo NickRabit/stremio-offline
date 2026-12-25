@@ -192,6 +192,10 @@ const TABLE: Record<string, ErrorClassification> = {
   "err.mediaServerPlaybackNotAllowed": { category: "configuration", retry: "action" },
   "err.mediaServerNoCompatibleStream": { category: "source", retry: "permanent" },
   "err.mediaServerBitrateLimit": { category: "configuration", retry: "permanent" },
+  "err.remoteDeleteNotAllowed": { category: "configuration", retry: "permanent" },
+  "err.remoteDeleteUnclear": { category: "source", retry: "permanent" },
+  "err.remoteDeleteSharedFolder": { category: "source", retry: "permanent" },
+  "err.remoteDeleteElsewhere": { category: "configuration", retry: "permanent" },
   "err.traktWatchlistUnsupported": { category: "configuration", retry: "permanent" },
 };
 

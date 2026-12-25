@@ -23,7 +23,10 @@ async function remoteLibraries(page: Page, options: {
   resume?: unknown[];
   sources?: unknown[];
   browse?: (url: URL) => unknown | Promise<unknown>;
+  deletion?: (itemId: string) => Record<string, unknown>;
 } = {}) {
+  const deletes: Array<{ itemId: string; body: unknown }> = [];
+  const allowed = options.deletion ? { ...capabilities, delete: true } : capabilities;
   const requests: URL[] = [];
   let sources = 0;
   await page.route("**/remote-test-art/*.svg", async (route) => {
@@ -39,7 +42,7 @@ async function remoteLibraries(page: Page, options: {
         id: i ? `rlib_${(i + 1).toString(16).padStart(32, "0")}` : libraryId,
         connectionId: "connection", remoteId: `root-${i}`, name: i ? `Remote library ${i + 1}` : "Remote clips",
         type: "mixed", enabled: true, order: i, showOnHome: true, showInContinueWatching: true,
-        showInFavorites: true, browseMode: "folders", mosaic: true, provider: "emby", capabilities,
+        showInFavorites: true, browseMode: "folders", mosaic: true, provider: "emby", capabilities: allowed,
       })) };
     } else if (url.pathname === "/api/remote-libraries/personal") {
       body = { items: options.resume ?? [], total: options.resume?.length ?? 0 };
@@ -65,6 +68,11 @@ async function remoteLibraries(page: Page, options: {
       const paged = !custom && !options.folders && !parent;
       body = { items, total: paged ? 3 : items.length, capabilities, asOf: "2026-01-01T00:00:00Z", stale: false,
         ...(paged && !url.searchParams.has("cursor") ? { cursor: "next-root" } : {}) };
+    } else if (options.deletion && url.pathname.endsWith("/deletion")) {
+      body = options.deletion(url.pathname.split("/").at(-2)!);
+    } else if (options.deletion && url.pathname.endsWith("/delete")) {
+      deletes.push({ itemId: url.pathname.split("/").at(-2)!, body: route.request().postDataJSON() });
+      body = { outcome: "deleted" };
     } else if (url.pathname.endsWith("/sources")) {
       sources++;
       body = { streams: options.sources ?? [] };
@@ -73,7 +81,7 @@ async function remoteLibraries(page: Page, options: {
       const episodeQuery = new URL(url);
       episodeQuery.searchParams.set("type", "episode");
       const candidates = [...(options.items?.(url) ?? []), ...(options.items?.(episodeQuery) ?? [])];
-      body = { item: candidates.find((item) => item.id === id) ?? { id, name: id, type: "movie", providerIds: {} }, capabilities };
+      body = { item: candidates.find((item) => item.id === id) ?? { id, name: id, type: "movie", providerIds: {} }, capabilities: allowed };
     } else {
       body = { items: [], total: 0 };
     }
@@ -82,7 +90,7 @@ async function remoteLibraries(page: Page, options: {
   await page.goto("/");
   // The section's own entry in the sidebar, not the crumb the trail now starts with.
   await page.locator(".sidebar").getByRole("button", { name: "Knihovna", exact: true }).click();
-  return { requests, sources: () => sources };
+  return { requests, deletes, sources: () => sources };
 }
 
 test.beforeAll(async ({ playwright }) => {
@@ -498,6 +506,36 @@ test("a remote film's versions open a picker that defaults to the largest", asyn
   await expect(rows.first()).toHaveAttribute("aria-pressed", "true");
   await expect(rows.first()).toContainText("1080p");
 });
+
+for (const width of [390, 1280]) {
+  test(`a remote film is deleted on its server only with the folder named and the title typed at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const remote = await remoteLibraries(page, {
+      items: () => [{ id: "m1", name: "Film One", type: "movie", providerIds: {} }, { id: "m2", name: "Film Two", type: "movie", providerIds: {} }],
+      deletion: () => ({ token: "once", name: "Film One", type: "movie", server: "Living room", library: "Remote clips", episodes: 0, versions: 2, folder: "Film One (2020)", confirmTitle: "Film One" }),
+    });
+    await page.locator(".remote-libraries .browse-item.library").filter({ hasText: "Remote clips" }).getByRole("button").click();
+    const panel = page.locator(".remote-browse-panel");
+    await panel.locator(".browse-item").filter({ hasText: "Film One" }).locator(".library-open").click();
+    await panel.getByRole("button", { name: "Smazat z mediálního serveru" }).click();
+    const dialog = page.getByRole("dialog", { name: "Smazat z mediálního serveru" });
+    await expect(dialog).toContainText("celou složku „Film One (2020)“");
+    await expect(dialog).toContainText("Living room");
+    const confirm = dialog.getByRole("button", { name: "Smazat", exact: true });
+    await expect(confirm).toBeDisabled();
+    await dialog.getByRole("textbox").fill("film one");
+    await expect(confirm).toBeEnabled();
+    const card = (await dialog.locator(".remote-delete-card").boundingBox())!;
+    expect(card.x).toBeGreaterThanOrEqual(0);
+    expect(card.x + card.width).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: `e2e/.tmp/remote-delete-${width}.png` });
+    await dialog.getByRole("textbox").press("Enter");
+    await expect(dialog).toHaveCount(0);
+    expect(remote.deletes).toEqual([{ itemId: "m1", body: { token: "once", title: "film one" } }]);
+    await expect(panel.locator(".browse-item")).toHaveCount(1);
+    await expect(panel.locator(".browse-item")).toContainText("Film Two");
+  });
+}
 
 test("an unmatched remote clip uses its native preview as a full-resolution detail backdrop", async ({ page }) => {
   const poster = `/api/remote-libraries/${libraryId}/items/preview-only/artwork/Primary?tag=preview-1`;

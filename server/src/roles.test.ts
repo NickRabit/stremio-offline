@@ -194,6 +194,8 @@ const ALLOWED: Array<[string, string]> = [
   ["GET", "/remote-libraries/personal"],
   ["PATCH", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/state"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/playing"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/deletion"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/delete"],
   ["GET", "/home"],
   ["GET", "/home/layout"],
   ["GET", "/catalogs"],
@@ -290,6 +292,7 @@ const REFUSED: Array<[string, string]> = [
   ["GET", "/media-servers/export"],
   ["GET", "/media-servers/libraries"],
   ["GET", "/media-servers/mconn_00000000000000000000000000000001/libraries"],
+  ["GET", "/media-servers/mconn_00000000000000000000000000000001/changes"],
   ["POST", "/media-servers"],
   ["POST", "/media-servers/import"],
   ["POST", "/media-servers/mconn_00000000000000000000000000000001/reauthenticate"],
@@ -477,6 +480,8 @@ const CHILD_CATALOGUE_EXTRA: Array<[string, string]> = [
 ];
 
 const CHILD_REFUSED: Array<[string, string]> = [
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/deletion"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/delete"],
   ["POST", "/parties"],
   ["PATCH", "/parties/abc"],
   ["POST", "/parties/abc/code"],
@@ -900,7 +905,7 @@ const ADMIN_ONLY = new Set([
   "DELETE /downloads", "POST /downloads/:id/move", "POST /downloads/reorder",
   // Media-server administration.
   "GET /media-servers", "POST /media-servers", "PATCH /media-servers/:id", "DELETE /media-servers/:id",
-  "GET /media-servers/:id/libraries", "POST /media-servers/:id/libraries",
+  "GET /media-servers/:id/changes", "GET /media-servers/:id/libraries", "POST /media-servers/:id/libraries",
   "POST /media-servers/:id/reauthenticate", "GET /media-servers/export", "POST /media-servers/import",
   "GET /media-servers/libraries", "POST /media-servers/plex/pins",
   "GET /media-servers/plex/pins/:handle", "PATCH /remote-libraries/:id", "DELETE /remote-libraries/:id",

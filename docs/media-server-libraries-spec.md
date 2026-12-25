@@ -52,8 +52,10 @@ adapters; do not introduce an externally installable plugin framework.
 - Fetch provider groups independently with bounded timeouts. A slow server must
   not block local/addon playback. Preserve an explicit source selection and
   never switch an active player because another group arrives.
-- Remote libraries are read-only for media management. Hide filesystem rename,
-  move, delete, Identify writes and artwork writes. They cannot be download
+- Remote libraries are read-only for media management, except for deleting a title
+  where the administrator allows it (see
+  [roles-permissions-spec.md](roles-permissions-spec.md#delete)). Hide filesystem rename,
+  move, Identify writes and artwork writes. They cannot be download
   destinations. Remote-source downloads to a local library/device are deferred;
   generic remote-stream eligibility must not accidentally enable them.
 - Disconnected libraries remain visible to authorized users with an unavailable

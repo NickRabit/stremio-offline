@@ -406,6 +406,8 @@ export interface MediaServerConnection {
   id: string; provider: MediaServerProvider; name: string; baseUrl: string;
   allowLan: boolean; allowLoopback: boolean;
   serverId?: string; accountId?: string; enabled: boolean; generation: number; configured: boolean;
+  /** Whether titles may be changed on the server itself from here. */
+  allowChanges?: boolean;
   status: MediaServerStatus;
 }
 /** One library the stored account can currently see, from a discovery call. */
@@ -430,7 +432,18 @@ export interface AdminRemoteLibrary {
   /** The storage rules for automatic copies, the same two per-kind rules an addon carries. */
   downloadSettings?: AddonDownloadSettings;
 }
-/** What a remote library or source may be used for. Every flag is false in this stage. */
+/** What deleting one title of a media server takes with it, and the one-time confirmation. */
+export interface RemoteDeletion {
+  token: string; name: string; type: RemoteItemType; seriesName?: string; season?: number;
+  server: string; library: string; episodes: number; versions: number;
+  /** The last part of the folder that goes whole. */
+  folder?: string;
+  /** What has to be typed first. */
+  confirmTitle?: string;
+}
+export type RemoteDeletionOutcome = "deleted" | "gone" | "not-deleted" | "unknown";
+/** What a remote library or source may be used for. `delete` on a library only says that its
+ *  items are worth asking about; an item's own answer decides. */
 export interface RemoteCapabilities {
   rename: boolean; move: boolean; delete: boolean; identify: boolean;
   writeArtwork: boolean; downloadToLibrary: boolean; downloadToDevice: boolean;
@@ -453,7 +466,7 @@ export interface RemoteLibrary {
 }
 export type RemoteItemType = "movie" | "series" | "season" | "episode" | "folder";
 export interface RemoteItem {
-  id: string; name: string; type: RemoteItemType; parentId?: string; seriesId?: string;
+  id: string; name: string; type: RemoteItemType; parentId?: string; seriesId?: string; seasonId?: string;
   season?: number; episode?: number;
   providerIds: { imdb?: string; tmdb?: string; tvdb?: string };
   providerIdsMatched?: boolean;

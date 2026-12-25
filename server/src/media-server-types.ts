@@ -47,6 +47,9 @@ export const MEDIA_SERVER_LIMITS = Object.freeze({
   secretCleanup: 2048,
 });
 
+/** A server may take a while to remove the files of a long series before it answers. */
+export const MEDIA_SERVER_DELETE_DEADLINE_MS = 60_000;
+
 export type RemoteLibraryType = "movie" | "series" | "mixed";
 
 /** How a remote library is listed natively: one provider page per request. `folders` walks the
@@ -96,6 +99,8 @@ export interface MediaConnectionRecord {
   generation: number;
   secretRef?: string;
   addedAt: string;
+  /** Whether this app may change anything on the server. Absent means no. */
+  allowChanges?: true;
 }
 
 export interface RemoteLibraryRecord {
@@ -176,7 +181,9 @@ export const effectiveShowInSearch = (record: Pick<RemoteLibraryRecord, "showInS
 export interface RemoteCapabilities {
   rename: false;
   move: false;
-  delete: false;
+  /** On an opened item: the account, the connection and the server all agree. On a library: the
+   *  account and the connection do, so an item is worth asking about. */
+  delete: boolean;
   identify: false;
   writeArtwork: false;
   /** The flags a trusted source projection may turn on: an original the acting account may copy
@@ -227,6 +234,7 @@ export interface AdminMediaConnection {
   enabled: boolean;
   generation: number;
   configured: boolean;
+  allowChanges: boolean;
 }
 
 export const adminMediaConnection = (record: MediaConnectionRecord): AdminMediaConnection => ({
@@ -241,6 +249,7 @@ export const adminMediaConnection = (record: MediaConnectionRecord): AdminMediaC
   enabled: record.enabled,
   generation: record.generation,
   configured: Boolean(record.secretRef),
+  allowChanges: record.allowChanges === true,
 });
 
 export interface PublicRemoteLibrary {
@@ -305,7 +314,7 @@ export const adminRemoteLibrary = (
  *  unknown fact keeps the legacy URL. Two optional paths built from an encoded local library and
  *  item handle, a fixed image role and a validated tag can never turn a cached provider row into
  *  a client-admitted URL. */
-export type PublicRemoteItem = Omit<ProviderItem, "hasPrimaryImage" | "hasBackdropImage" | "hasThumbImage" | "primaryImageTag" | "backdropImageTag" | "thumbImageTag"> & {
+export type PublicRemoteItem = Omit<ProviderItem, "hasPrimaryImage" | "hasBackdropImage" | "hasThumbImage" | "primaryImageTag" | "backdropImageTag" | "thumbImageTag" | "canDelete"> & {
   poster?: string;
   wide?: string;
   fanart?: string;
@@ -352,11 +361,11 @@ export const publicRemoteItem = (item: ProviderItem, libraryId: string): PublicR
 /** Internal provider-only facts never reach a client projection. A captured tag proves the exact
  *  image version the manager must ask for; the resolved tag role is carried on the public URL, so
  *  the raw tags never leave the server. */
-const scrubInternalItemFields = (item: ProviderItem): Omit<ProviderItem, "hasPrimaryImage" | "hasBackdropImage" | "hasThumbImage" | "primaryImageTag" | "backdropImageTag" | "thumbImageTag" | "plexGuid"> => {
+const scrubInternalItemFields = (item: ProviderItem): Omit<ProviderItem, "hasPrimaryImage" | "hasBackdropImage" | "hasThumbImage" | "primaryImageTag" | "backdropImageTag" | "thumbImageTag" | "plexGuid" | "canDelete"> => {
   if (item.hasPrimaryImage === undefined && item.hasBackdropImage === undefined
     && item.hasThumbImage === undefined && item.primaryImageTag === undefined
     && item.backdropImageTag === undefined && item.thumbImageTag === undefined
-    && item.plexGuid === undefined) return item;
+    && item.plexGuid === undefined && item.canDelete === undefined) return item;
   const clone: ProviderItem = { ...item };
   delete clone.hasPrimaryImage;
   delete clone.hasBackdropImage;
@@ -365,6 +374,7 @@ const scrubInternalItemFields = (item: ProviderItem): Omit<ProviderItem, "hasPri
   delete clone.backdropImageTag;
   delete clone.thumbImageTag;
   delete clone.plexGuid;
+  delete clone.canDelete;
   return clone;
 };
 
@@ -389,7 +399,10 @@ export type MediaServerErrorCode =
   | "no-compatible-stream"
   | "bitrate-limit"
   | "secret-key-unavailable"
-  | "secret-unavailable";
+  | "secret-unavailable"
+  | "delete-not-allowed"
+  | "delete-unclear"
+  | "delete-shared-folder";
 
 /** The single failure type for these modules. It carries a stable code plus fixed English
  *  text: upstream payloads, tokens, raw URLs and remote error messages never reach it. */

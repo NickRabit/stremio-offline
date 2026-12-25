@@ -15,6 +15,7 @@ import {
   type RemoteLibraryRecord,
 } from "./media-server-types.js";
 import { log } from "./logger.js";
+import { releaseGoneTitles } from "./media-server-retention.js";
 import { ResourceError } from "./media-resources.js";
 import type { State, Store } from "./store.js";
 import { emptyUserData, findUserById, type UserData, type UserRecord } from "./users.js";
@@ -884,6 +885,16 @@ export class MediaServerPersonal {
       touched = true;
     }
     if (touched) data.remoteMedia = map;
+  }
+
+  /** Takes titles that were deleted from their server out of every account's records. */
+  async forgetGoneTitles(titles: { provider: MediaServerKind; serverId: string; itemIds: ReadonlySet<string> }): Promise<void> {
+    const held = Object.fromEntries(this.store.users().map((user) => {
+      const data = this.store.userData(user.id);
+      return [user.id, { ...data, remoteMedia: { ...(data.remoteMedia ?? {}) } }];
+    }));
+    if (!releaseGoneTitles({ userData: held }, titles, Date.now())) return;
+    await this.store.update((next) => { releaseGoneTitles(next, titles, Date.now()); });
   }
 
   /** Zeroes the position of every remote record the given title keys stand for, and nothing else:

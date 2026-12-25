@@ -57,6 +57,12 @@ interface StoredRemoteRow {
 const text = (value: unknown): string | undefined =>
   typeof value === "string" && value.length > 0 && value.length <= MEDIA_SERVER_LIMITS.upstreamId ? value : undefined;
 
+/** Where the watched row of a title deleted from its server is kept. No identity has such a key,
+ *  so nothing lists the row and a new title under the same id does not take it over, while the
+ *  film or episode still counts as watched. */
+const goneKey = (key: string, now: number): string => `${key}:gone:${now}`;
+const GONE_SUFFIX = /:gone:\d{1,16}$/;
+
 /** A row that names itself: the map key, the stored key and the canonical key of the identity
  *  the row carries all agree. A malformed row is never marked, recovered or purged, so it can
  *  never stand in for another identity. */
@@ -71,7 +77,7 @@ const canonicalRow = (mapKey: string, value: unknown): StoredRemoteRow | undefin
   const itemId = text(record.itemId);
   const remoteLibraryId = text(record.remoteLibraryId);
   const libraryUuid = record.libraryUuid === undefined ? undefined : text(record.libraryUuid);
-  if (!key || !serverId || !accountId || !itemId || !remoteLibraryId || key !== mapKey) return undefined;
+  if (!key || !serverId || !accountId || !itemId || !remoteLibraryId || key !== mapKey.replace(GONE_SUFFIX, "")) return undefined;
   if (record.libraryUuid !== undefined && libraryUuid === undefined) return undefined;
   const identity = { provider, serverId, accountId, itemId, ...(libraryUuid === undefined ? {} : { libraryNamespace: libraryUuid }) };
   if (key !== remoteProgressKey(identity)) return undefined;
@@ -115,6 +121,22 @@ const inScope = (row: StoredRemoteRow, scope: RemovedRemoteScope): boolean =>
   row.provider === scope.provider && row.serverId === scope.serverId && row.accountId === scope.accountId
   && (scope.remoteLibraryId === undefined || row.remoteLibraryId === scope.remoteLibraryId)
   && (scope.remoteUuid === undefined || row.libraryUuid === undefined || row.libraryUuid === scope.remoteUuid);
+
+/** Takes titles deleted from a server out of the records of every account: what was watched
+ *  stays as history, everything else goes. */
+export function releaseGoneTitles(state: RemoteHistoryState, titles: { provider: string; serverId: string; itemIds: ReadonlySet<string> }, now: number): boolean {
+  let changed = false;
+  forEachRow(state, (row, map, key) => {
+    if (row.provider !== titles.provider || row.serverId !== titles.serverId || key !== row.key) return;
+    const record = map[key] as Record<string, unknown>;
+    const seriesId = (record.series as { id?: unknown } | undefined)?.id;
+    if (!titles.itemIds.has(row.itemId) && !(typeof seriesId === "string" && titles.itemIds.has(seriesId))) return;
+    delete map[key];
+    if (record.watched === true) map[goneKey(key, now)] = { ...record, favorite: false, position: 0, duration: 0 };
+    changed = true;
+  });
+  return changed;
+}
 
 /** Marks the history of one removed scope as orphaned, once. A row whose countdown is already
  *  running keeps its stamp, so removing the same thing twice never extends the 30 days, and a
