@@ -15,13 +15,14 @@ from .shell import BACK, MENU, comma, explain, language, language_name, say, say
 from .side import option
 from .sources import Search, enough
 from .title_actions import TitleActions
+from .title_saving import TitleSaving
 
 YOUTUBE = "plugin.video.youtube"
 FILTERS = (("sort", "Sort", "common_sorting"), ("addon", "Addon", "sources_addon"), ("language", "Language", "auth_language"))
 BADGES = {"local": "FFFF7A5C", "remote": "FFFF7A5C", "http": "FF46D08C"}
 
 
-class TitlePage(TitleActions, RowsPage):
+class TitlePage(TitleActions, TitleSaving, RowsPage):
     def __init__(self, *args, **about):
         card = about.pop("card", {})
         # Whether the film starts by itself once its sources are known.
@@ -898,111 +899,6 @@ class TitlePage(TitleActions, RowsPage):
         self._close_panel(21)
         self.in_row = 0
         self._start_chosen(target, source, start)
-
-    def _toggle_follow(self):
-        if not self.getProperty("follow"):
-            return
-        current = self.follow if isinstance(self.follow, dict) and self.follow.get("id") else None
-        if current is None:
-            if xbmcgui.Dialog().yesno(text(32146), str((self.meta or {}).get("name") or self.card_name)):
-                self.work(self._save_follow, "follow")
-            return
-        enabled = current.get("enabled") is not False
-        choices = [("pause" if enabled else "resume", text(32143 if enabled else 32144)), ("unfollow", text(32145))]
-        at = xbmcgui.Dialog().select(text(32141 if enabled else 32142), [label for _, label in choices])
-        if not 0 <= at < len(choices):
-            return
-        action = choices[at][0]
-        if action == "unfollow" and not xbmcgui.Dialog().yesno(text(32145), text(32147)):
-            return
-        self.work(self._save_follow, action, current.get("id"))
-
-    def _save_follow(self, turn, action, own=None):
-        try:
-            with self.session.writes:
-                if action == "follow":
-                    self.follow = self.client.follow(
-                        self.kind, self.title_id, str((self.meta or {}).get("name") or self.card_name),
-                        (self.meta or {}).get("poster") or self.card.get("poster"),
-                        self.card.get("addonKey"))
-                elif action == "unfollow":
-                    self.client.unfollow(own)
-                    self.follow = None
-                else:
-                    self.follow = self.client.update_follow(own, {"enabled": action == "resume"})
-        except ApiError as error:
-            if error.status == 401:
-                raise
-            if self.current(turn):
-                say(explain(error))
-            return
-        if self.current(turn):
-            self._show_follow()
-
-    def _choose_library_version(self):
-        if not self.getProperty("library"):
-            return
-        self.work(self._add_to_library)
-
-    def _library_sources(self, target):
-        search = self._search(target)
-        raws = []
-        while self.current(self.turn):
-            done, known = search.done, len(raws)
-            raws = search.wait(known)
-            if done:
-                break
-        order = self.client.source_order()
-        return model.arrange(raws, order), {str(one.get("sourceId") or ""): one for one in raws if isinstance(one, dict)}
-
-    def _add_to_library(self, turn):
-        target = self._target()
-        if not target:
-            return
-        try:
-            sources, raws = self._library_sources(target)
-            queueable = [one for one in sources if one.get("queue")]
-            if not queueable:
-                if self.current(turn):
-                    say(text(32155))
-                return
-            at = xbmcgui.Dialog().select(text(32150), [" · ".join(part for part in (one["where"], one["label"], model.size(one["size"], comma())) if part)
-                                                       for one in queueable])
-            if not 0 <= at < len(queueable) or not self.current(turn):
-                return
-            chosen = queueable[at]
-            libraries = [one for one in self.client.libraries()
-                         if isinstance(one, dict) and one.get("id") and one.get("enabled") is not False and one.get("writable")
-                         and one.get("type") in (self.kind, "mixed")]
-            if not libraries:
-                if self.current(turn):
-                    say(text(32152))
-                return
-            library = next((one for one in libraries if one.get("defaultMovie" if self.kind == "movie" else "defaultSeries")), libraries[0])
-            if len(libraries) > 1:
-                picked = xbmcgui.Dialog().select(text(32151), [str(one.get("name") or one["id"]) for one in libraries])
-                if not 0 <= picked < len(libraries) or not self.current(turn):
-                    return
-                library = libraries[picked]
-            title = str((self.meta or {}).get("name") or self.card_name)
-            media = {
-                "kind": "episode" if self.kind == "series" else "movie", "title": title,
-                "id": self.title_id, "metaType": self.kind,
-                "poster": (self.meta or {}).get("poster") or self.card.get("poster"),
-                "background": (self.meta or {}).get("background") or self.card.get("wide"),
-            }
-            if self.kind == "series":
-                media.update(season=target["season"], episode=target["episode"], episodeTitle=target.get("episode_name") or "")
-            job = self.client.download(self._episode_words(target["season"], target["episode"], target["name"])
-                                       if self.kind == "series" else title,
-                                       chosen["id"], media, {"libraryId": library["id"]})
-            if self.current(turn):
-                say(text(32163) if isinstance(job, dict) and job.get("status") == "waiting" else text(32153))
-        except ApiError as error:
-            if error.status == 401:
-                raise
-            if self.current(turn):
-                say(text(32154) if error.status == 403 else explain(error))
 
     def _toggle_star(self):
         if not self.getProperty("star"):

@@ -86,8 +86,8 @@ class Backend:
     def follow_by_meta(self, kind, title_id):
         return self.real.follow_by_meta(kind, title_id)
 
-    def follow(self, kind, title_id, name, poster=None, addon_key=None):
-        return self.real.follow(kind, title_id, name, poster, addon_key)
+    def follow(self, *args, **more):
+        return self.real.follow(*args, **more)
 
     def update_follow(self, own, patch):
         return self.real.update_follow(own, patch)
@@ -98,8 +98,8 @@ class Backend:
     def libraries(self):
         return self.real.libraries()
 
-    def download(self, title, source_id, media, target=None):
-        return self.real.download(title, source_id, media, target)
+    def download(self, *args, **more):
+        return self.real.download(*args, **more)
 
     def downloads(self):
         return self.real.downloads()

@@ -35,10 +35,10 @@ def tv(key):
     return ADDON.getLocalizedString(NUMBERS[key])
 
 
-def tv_count(key, count):
-    """A text that counts something, in the right form."""
+def tv_count(key, count, *more):
+    """A text that counts something, in the right form; `more` fills its other places."""
     said = tv("%s#%s" % (key, "one" if count == 1 else "few" if 2 <= count <= 4 else "other"))
-    return said % count if "%" in said else said
+    return said % ((count,) + more)[-said.count("%s"):] if "%s" in said else said
 
 
 def language():

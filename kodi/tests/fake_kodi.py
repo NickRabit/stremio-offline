@@ -133,7 +133,11 @@ def install():
     xbmc.log = lambda words, level=1: None
     xbmc.sleep = lambda ms: None
     xbmc.getCondVisibility = lambda what: False
-    xbmc.convertLanguage = lambda language, form: {"cze": "cs", "ces": "cs", "cs": "cs", "eng": "en", "en": "en"}.get(language, "")
+    xbmc.convertLanguage = (
+        lambda language, form: {"cze": "Czech", "ces": "Czech", "cs": "Czech", "eng": "English", "en": "English"}.get(language, "")
+        if form == xbmc.ENGLISH_NAME
+        else {"cze": "cs", "ces": "cs", "cs": "cs", "eng": "en", "en": "en"}.get(language, "")
+    )
     xbmc.Monitor = type("Monitor", (), {"abortRequested": lambda self: False, "waitForAbort": lambda self, s: False})
     xbmc.Player = object
     gui.WindowXML, gui.ListItem, gui.Dialog, gui.DialogProgressBG, gui.DialogProgress = WindowXML, ListItem, Dialog, Progress, Countdown

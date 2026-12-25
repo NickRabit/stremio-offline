@@ -315,8 +315,19 @@ class Client:
 
     def source_profiles(self):
         if self._source_profile_list is None:
-            self._source_profile_list = self.json("/api/source-profiles").get("profiles") or []
+            answer = self.json("/api/source-profiles")
+            self._source_profile_list = (answer.get("profiles") or []) if isinstance(answer, dict) else []
         return self._source_profile_list
+
+    def settings(self):
+        answer = self.json("/api/settings")
+        return answer if isinstance(answer, dict) else {}
+
+    def stream_sources(self, kind, title_id):
+        return self.json("/api/stream-sources/%s/%s" % (quote(kind, safe=""), quote(title_id, safe=""))) or []
+
+    def addons(self):
+        return self.json("/api/addons") or []
 
     def still_watching(self):
         """After how many episodes in a row to ask whether anybody watches; 0 is never."""
@@ -373,12 +384,15 @@ class Client:
     def follow_by_meta(self, kind, title_id):
         return self.json("/api/follows/by-meta/%s/%s" % (quote(kind, safe=""), quote(title_id, safe=""))).get("follow")
 
-    def follow(self, kind, title_id, name, poster=None, addon_key=None):
-        body = {"type": kind, "id": title_id, "name": name}
-        if poster:
-            body["poster"] = poster
-        if addon_key:
-            body["addonKey"] = addon_key
+    def follow(self, kind, title_id=None, name=None, poster=None, addon_key=None):
+        if isinstance(kind, dict):
+            body = kind
+        else:
+            body = {"type": kind, "id": title_id, "name": name}
+            if poster:
+                body["poster"] = poster
+            if addon_key:
+                body["addonKey"] = addon_key
         return self.json("/api/follows", body)
 
     def update_follow(self, own, patch):
@@ -387,14 +401,34 @@ class Client:
     def unfollow(self, own):
         return self.json("/api/follows/%s" % quote(own, safe=""), method="DELETE")
 
+    def follow_preview(self, own, start_mode, start_season=None, start_episode=None, ahead_count=None):
+        asked = {"startMode": start_mode}
+        if start_season is not None:
+            asked["startSeason"] = start_season
+        if start_episode is not None:
+            asked["startEpisode"] = start_episode
+        if ahead_count is not None:
+            asked["aheadCount"] = ahead_count
+        answer = self.json("/api/follows/%s/preview?%s" % (quote(own, safe=""), urlencode(asked)))
+        return int(answer.get("count") or 0) if isinstance(answer, dict) else 0
+
     def libraries(self):
         return self.json("/api/libraries") or []
 
-    def download(self, title, source_id, media, target=None):
-        body = {"title": title, "sourceId": source_id, "media": media}
-        if target:
-            body["target"] = target
+    def download(self, title, source_id=None, media=None, target=None):
+        if isinstance(title, dict):
+            body = title
+        else:
+            body = {"title": title, "sourceId": source_id, "media": media}
+            if target:
+                body["target"] = target
         return self.json("/api/downloads", body, timeout=30)
+
+    def download_bulk(self, body):
+        return self.json("/api/downloads/bulk", body, timeout=60)
+
+    def prepare_bulk(self, body):
+        return self.json("/api/downloads/bulk/prepare", body, timeout=60)
 
     def downloads(self):
         return self.json("/api/downloads")

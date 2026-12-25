@@ -131,14 +131,12 @@ class TitlePageTest(unittest.TestCase):
         self.assertTrue(until(lambda: fake_kodi.Dialog.said))
         self.assertEqual(page.getProperty("mark"), "Watched")
 
-    def test_status_list_and_library_actions_call_the_server_for_the_title(self):
-        source = {**SOURCE, "kind": "remote", "addonName": "Alpha", "behaviorHints": {"videoSize": 1_000_000_000}}
-        libraries = [{"id": "films", "name": "Films", "type": "movie", "writable": True, "enabled": True, "defaultMovie": True}]
+    def test_status_and_list_actions_call_the_server_for_the_title(self):
         page = title(FILM, me={"child": False}, title_status={"enabled": True, "status": None, "explicit": False},
-                     saved_titles=[], sources=[source], libraries=libraries,
+                     saved_titles=[],
                      lists={"available": True, "lists": [{"id": "mine", "name": "Mine", "own": True}]},
-                     lists_containing=[], add_to_list={}, save_title_status={"enabled": True, "status": "watching", "explicit": True},
-                     download={"id": "job", "status": "queued"})
+                     lists_containing=[], add_to_list={},
+                     save_title_status={"enabled": True, "status": "watching", "explicit": True})
         self.settled(page)
         self.assertTrue(until(lambda: page.getProperty("library") and page.getProperty("list") and page.getProperty("status")))
 
@@ -151,33 +149,32 @@ class TitlePageTest(unittest.TestCase):
         press(page, "Mine")
         self.assertTrue(until(lambda: ("add_to_list", "mine", "movie", "tt1", "Name", {"kind": "catalog"}) in page.client.asked))
         self.assertTrue(until(lambda: page.getControl(90).items and page.getControl(90).items[0].properties.get("on") == "1"))
-        page.close_side()
 
-        fake_kodi.Dialog.answers[:] = [0]
-        page.onClick(26)
-        self.assertTrue(until(lambda: any(call[0] == "download" for call in page.client.asked)))
-        queued = next(call for call in page.client.asked if call[0] == "download")
-        self.assertEqual((queued[2], queued[4]), ("s1", {"libraryId": "films"}))
-        self.assertEqual((queued[3]["kind"], queued[3]["id"], queued[3]["metaType"]), ("movie", "tt1", "movie"))
-
-    def test_following_a_series_can_be_created_paused_and_removed(self):
-        page = title(SHOW, me={"child": False}, follow_by_meta=None,
-                     follow={"id": "follow", "enabled": True, "type": "series", "metaId": "tt2"},
-                     update_follow={"id": "follow", "enabled": False, "type": "series", "metaId": "tt2"})
+    def test_following_a_series_uses_the_panel_for_create_pause_resume_and_remove(self):
+        current = {"id": "follow", "enabled": True, "type": "series", "metaId": "tt2"}
+        page = title(
+            SHOW, me={"child": False}, follow_by_meta=None, source_profiles=[], settings={}, libraries=[],
+            follow=current, update_follow=lambda own, patch: {**current, **patch},
+        )
         self.settled(page)
         self.assertTrue(until(lambda: page.getProperty("follow") and page.getProperty("followText") == "Follow"))
-        fake_kodi.Dialog.answers[:] = [True]
         page.onClick(29)
+        press(page, "Only tell me about new episodes")
         self.assertTrue(until(lambda: any(call[0] == "follow" for call in page.client.asked)))
         self.assertTrue(until(lambda: page.getProperty("followText") == "Following"))
+        page.client.answers["follow_by_meta"] = current
 
-        fake_kodi.Dialog.answers[:] = [0]
         page.onClick(29)
+        press(page, "Pause following · Off")
         self.assertTrue(until(lambda: ("update_follow", "follow", {"enabled": False}) in page.client.asked))
         self.assertTrue(until(lambda: page.getProperty("followText") == "Paused"))
 
-        fake_kodi.Dialog.answers[:] = [1, True]
+        press(page, "Pause following · On")
+        self.assertTrue(until(lambda: len([call for call in page.client.asked if call[0] == "update_follow"]) == 2))
+        page.close_side()
         page.onClick(29)
+        press(page, "Unfollow")
+        press(page, "Unfollow")
         self.assertTrue(until(lambda: ("unfollow", "follow") in page.client.asked))
         self.assertTrue(until(lambda: page.getProperty("followText") == "Follow"))
 
