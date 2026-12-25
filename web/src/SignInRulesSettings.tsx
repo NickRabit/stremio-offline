@@ -44,7 +44,7 @@ export function SignInRulesSettings({ onError, onNotify }: { onError(error: unkn
     setLoading(true);
     api.signInRules()
       .then((data) => { if (alive) setRules(data); })
-      .catch((error) => { if (alive) { setRules(undefined); onError(error); } })
+      .catch((error) => { if (alive) onError(error); })
       .finally(() => { if (alive) setLoading(false); });
     return () => { alive = false; };
   }, [revision]);

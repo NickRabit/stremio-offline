@@ -187,12 +187,19 @@ const supportsAddonResource = (addon: AddonRecord, resource: string, type: strin
 export class Revocations {
   constructor(private deps: RevocationDeps) {}
 
+  /** One conversion that cannot be cleaned up must not keep the rest of what is being taken away,
+   *  nor fail the change that is already stored -- its answer may carry codes shown only once. */
+  private async endPlayback(id: string): Promise<void> {
+    await this.deps.stopPlayback(id).catch((error: unknown) =>
+      log("WARN", "A revoked playback could not be stopped cleanly", { session: id, reason: error instanceof Error ? error.message : String(error) }));
+  }
+
   /** Everything one session holds. Another device of the same person is untouched, because
    *  `sid` is what keeps a phone and a television apart. */
   async stopSession(sid: string): Promise<void> {
     this.deps.resources.revoke(sid);
     for (const active of this.deps.activeMedia) if (active.owner.sid === sid) active.res.destroy();
-    for (const [id, owned] of this.deps.playbackOwners) if (owned.owner.sid === sid) await this.deps.stopPlayback(id);
+    for (const [id, owned] of this.deps.playbackOwners) if (owned.owner.sid === sid) await this.endPlayback(id);
     for (const [id, ticket] of this.deps.deviceTickets) if (ticket.owner.sid === sid) this.deps.deviceTickets.delete(id);
     this.deps.airplay.removeWhere((grant) => grant.owner.sid === sid);
   }
@@ -237,14 +244,14 @@ export class Revocations {
   async stopResource(resourceId: string): Promise<void> {
     this.deps.resources.remove(resourceId);
     for (const active of this.deps.activeMedia) if (active.resourceId === resourceId) active.res.destroy();
-    for (const [id, owned] of this.deps.playbackOwners) if (owned.resourceId === resourceId) await this.deps.stopPlayback(id);
+    for (const [id, owned] of this.deps.playbackOwners) if (owned.resourceId === resourceId) await this.endPlayback(id);
     this.deps.airplay.removeWhere((grant) => grant.resourceId === resourceId);
   }
 
   private async stopUserTransfers(userId: string): Promise<void> {
     this.deps.resources.revokeUser(userId);
     for (const active of this.deps.activeMedia) if (active.owner.userId === userId) active.res.destroy();
-    for (const [id, owned] of this.deps.playbackOwners) if (owned.owner.userId === userId) await this.deps.stopPlayback(id);
+    for (const [id, owned] of this.deps.playbackOwners) if (owned.owner.userId === userId) await this.endPlayback(id);
     for (const [id, ticket] of this.deps.deviceTickets) if (ticket.owner.userId === userId) this.deps.deviceTickets.delete(id);
     this.deps.airplay.removeWhere((grant) => grant.owner.userId === userId);
   }
@@ -264,7 +271,7 @@ export class Revocations {
       if (active.resourceId ? revoked.has(active.resourceId) : matches(active.owner, active)) active.res.destroy();
     }
     for (const [id, owned] of this.deps.playbackOwners) {
-      if (revoked.has(owned.resourceId) && (opts.userId === undefined || owned.owner.userId === opts.userId)) await this.deps.stopPlayback(id);
+      if (revoked.has(owned.resourceId) && (opts.userId === undefined || owned.owner.userId === opts.userId)) await this.endPlayback(id);
     }
     this.deps.airplay.removeWhere((grant) => revoked.has(grant.resourceId));
     // A device-download ticket is deliberately left out here. It is not a session and not a
@@ -308,7 +315,7 @@ export class Revocations {
       if (active.resourceId ? revoked.has(active.resourceId) : lost(active)) active.res.destroy();
     }
     for (const [id, owned] of this.deps.playbackOwners) {
-      if (mine(owned.owner) && revoked.has(owned.resourceId)) await this.deps.stopPlayback(id);
+      if (mine(owned.owner) && revoked.has(owned.resourceId)) await this.endPlayback(id);
     }
     this.deps.airplay.removeWhere((grant) => revoked.has(grant.resourceId));
     // A queued download keeps its place, like every other pause: the job is not wrong, the

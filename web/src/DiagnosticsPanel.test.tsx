@@ -62,3 +62,18 @@ it("keeps the answer for the period asked for last", async () => {
   expect(host.textContent).toContain("newest question");
   expect(host.textContent).not.toContain("older question");
 });
+
+it("shows the client report opened last", async () => {
+  const bundle = (id: string) => ({ id, device: id, client: "tv", app: "1", at: "2026-12-25T00:00:00.000Z", createdAt: "2026-12-25T00:00:00.000Z", lines: [] });
+  vi.spyOn(api, "logs").mockResolvedValue("");
+  vi.spyOn(api, "clientLogs").mockResolvedValue([bundle("Bedroom"), bundle("Kitchen")] as never);
+  let slow: (value: never) => void = () => undefined;
+  vi.spyOn(api, "clientLog").mockImplementation((id) => id === "Bedroom" ? new Promise((done) => { slow = done; }) : Promise.resolve(bundle(id) as never));
+  await open();
+  const views = [...host.querySelectorAll("button")].filter((entry) => entry.textContent === t("diag.clientLogsView"));
+  await act(async () => { views[0]!.click(); });
+  await act(async () => { views[1]!.click(); });
+  await act(async () => { slow(bundle("Bedroom") as never); });
+  await flush();
+  expect(host.querySelector(".client-log-view")?.textContent).toContain("Kitchen");
+});

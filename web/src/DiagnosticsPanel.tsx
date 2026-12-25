@@ -105,8 +105,13 @@ export function DiagnosticsSection({ build, onNotify, onError }: { build: BuildI
   const loadBundles = async () => {
     try { setBundles(await api.clientLogs()); } catch (error) { onError(error); }
   };
+  const bundleReads = useRef(0);
   const viewBundle = async (id: string) => {
-    try { setOpenBundle(await api.clientLog(id)); } catch (error) { onError(error); }
+    const mine = ++bundleReads.current;
+    try {
+      const bundle = await api.clientLog(id);
+      if (mine === bundleReads.current) setOpenBundle(bundle);
+    } catch (error) { if (mine === bundleReads.current) onError(error); }
   };
   const removeBundle = async (id: string) => {
     if (!await askConfirm(t("diag.clientLogsDeleteConfirm"), t("common.delete"))) return;
