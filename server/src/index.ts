@@ -1953,7 +1953,12 @@ const refreshLibraryHealth = async (read?: { stale?: boolean }) => {
 const walkableLibraries = () =>
   store.libraries().filter((library) => library.enabled && !libraryHealth.get(library.id)?.unreachable);
 let libraryChanged = () => {};
-const libraryWatches = new LibraryWatches(walkableLibraries, (library) => watchLibrary(library.root, () => { invalidateLibrary(); libraryChanged(); },
+const libraryWatches = new LibraryWatches(walkableLibraries, (library) => watchLibrary(library.root, () => {
+  invalidateLibrary();
+  // The check walks every library it may, so one it would leave out has no reason to start it.
+  const current = libraryFor(store.libraries(), library.id);
+  if (current && automaticMetadataEnabled(current)) libraryChanged();
+},
   { nfo: () => readsNfo(libraryFor(store.libraries(), library.id)) }));
 /** The key as a library file stores it. Keys of another library are not ours to write. */
 const relativeKeyIn = (libraryId: string, key: string) => {
