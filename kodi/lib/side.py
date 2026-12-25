@@ -5,11 +5,9 @@ import threading
 import xbmc
 import xbmcgui
 
+from .side_rows import LINE_LETTERS, NOTE_LINE, ROOM, ROWS, note_lines
+
 LIST, HOLD = 90, 89
-# The list's height, with a note under it and without one.
-TALL, SHORT = 890, 750
-# What fits on one line under a choice; a list with more gets taller rows.
-LINE_LETTERS = 44
 
 
 def option(label, do=None, under="", on=False, keep=False, off=False):
@@ -97,7 +95,10 @@ class Side:
             options = menu.options or []
             self.setProperty("side.title", menu.title)
             self.setProperty("side.note", menu.note or "")
-            self.setProperty("side.tall", str(max((1 + (len(one["under"]) > LINE_LETTERS) if one["under"] else 0 for one in options), default=0)))
+            lines = note_lines(menu.note)
+            self.setProperty("side.lines", str(lines))
+            tall = max((1 + (len(one["under"]) > LINE_LETTERS) if one["under"] else 0 for one in options), default=0)
+            self.setProperty("side.tall", str(tall))
             self.setProperty("side.busy", "1" if menu.options is None else "")
             self.setProperty("side.ready", "1" if options else "")
             self.setProperty("side", "1")
@@ -109,7 +110,7 @@ class Side:
                         item.setProperty(name, "1")
                 items.append(item)
             control = self.getControl(LIST)
-            control.setHeight(SHORT if menu.note else TALL)
+            control.setHeight((ROOM - lines * NOTE_LINE) // ROWS[tall] * ROWS[tall])
             control.reset()
             control.addItems(items)
             if items:
