@@ -1741,3 +1741,44 @@ test("an account is last active when it last signed in, used a device or used it
   assert.deepEqual(await listed().then(({ lastActiveAt, deviceCount }) => ({ lastActiveAt, deviceCount })),
     { lastActiveAt: "2026-12-19T18:32:00.000Z", deviceCount: 1 }, "a rotated link leaves its old use behind");
 });
+
+test("the role follows the download permissions and is not part of the answer yet", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+  const roleOf = (id: string) => findUserById(harness.store.users(), id)?.roleId;
+  const patch = async (body: Record<string, unknown>) => {
+    const response = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body });
+    assert.equal(response.status, 200);
+    assert.equal("roleId" in await response.json(), false);
+  };
+
+  await patch({ permissions: { downloadToLibrary: true } });
+  assert.equal(roleOf(BOB), "downloader");
+  await patch({ permissions: { downloadToDevice: false } });
+  assert.equal(roleOf(BOB), "library-downloads");
+  await patch({ child: true });
+  assert.equal(roleOf(BOB), "library-downloads");
+  await patch({ child: false, permissions: { downloadToLibrary: false } });
+  assert.equal(roleOf(BOB), "watch-only");
+
+  const created = await api(harness.base, "/api/users", {
+    method: "POST", body: { username: "eva-new", password: "tajneheslo", permissions: { downloadToLibrary: true } },
+  });
+  assert.equal(created.status, 201);
+  assert.equal(roleOf((await created.json() as { id: string }).id), "downloader");
+});
+
+test("a library manager keeps the role through other edits and loses it as an administrator", async (t) => {
+  const manager = account({ id: BOB, username: "bob", roleId: "library-manager", permissions: { downloadToLibrary: true, downloadToDevice: true } });
+  const harness = await mount({ users: [admin, manager] });
+  t.after(harness.close);
+  const roleAfter = async (body: Record<string, unknown>) => {
+    assert.equal((await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body })).status, 200);
+    return findUserById(harness.store.users(), BOB)?.roleId;
+  };
+  assert.equal(await roleAfter({ sessionDays: 7 }), "library-manager");
+  assert.equal(await roleAfter({ permissions: { downloadToLibrary: true } }), "library-manager");
+  assert.equal(await roleAfter({ disabled: true }), "library-manager");
+  assert.equal(await roleAfter({ disabled: false, role: "admin" }), "downloader");
+  assert.equal(await roleAfter({ role: "user" }), "downloader");
+});

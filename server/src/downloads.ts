@@ -1,3 +1,4 @@
+import { hasDownloadRight } from "./account-roles.js";
 import { connectivity, isOfflineError, OfflineError } from "./connectivity.js";
 import { isIP } from "node:net";
 import { addressRefusal } from "./address-policy.js";
@@ -226,16 +227,13 @@ export function downloadOrigin(job: Pick<DownloadJob, "stream" | "remoteDownload
   return { ...(addon ? { addon } : {}), ...(debrid ? { debrid: true as const } : {}) };
 }
 
-/** Queueing onto the NAS is a right an administrator hands out. The role is what grants an
- *  administrator, never the flags: those are for ordinary users, and a migrated
- *  administrator's may say anything. */
+/** Queueing onto the NAS is a right an administrator hands out. */
 export const mayDownloadToLibrary = (user: Pick<UserRecord, "role" | "permissions" | "child">): boolean =>
-  user.role === "admin" || (!user.child && user.permissions.downloadToLibrary);
+  hasDownloadRight(user, "downloadToLibrary");
 
-/** The same rule for saving to the device at the keyboard, which is on by default. A child
- *  account has neither right, whatever its ticks say: they come back when the flag goes. */
+/** The same rule for saving to the device at the keyboard, which is on by default. */
 export const mayDownloadToDevice = (user: Pick<UserRecord, "role" | "permissions" | "child">): boolean =>
-  user.role === "admin" || (!user.child && user.permissions.downloadToDevice);
+  hasDownloadRight(user, "downloadToDevice");
 
 /** Detect native provenance without trusting public capability fields. */
 export const isRemoteDownloadSource = (stream: Pick<StreamItem, "url"> | undefined): boolean =>

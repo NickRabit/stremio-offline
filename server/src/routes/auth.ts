@@ -348,7 +348,7 @@ export function registerAuthRoutes(
       if ((state.users ?? []).length) throw new AppError("An account already exists.", "err.setupDone");
       state.users = [...(state.users ?? []), {
         id, username, passwordHash, secret, role: "admin", createdAt: new Date().toISOString(),
-        permissions: { downloadToLibrary: true, downloadToDevice: true }, permissionsVersion: 0,
+        permissions: { downloadToLibrary: true, downloadToDevice: true }, roleId: "downloader", permissionsVersion: 0,
       }];
       state.userData = {
         ...(state.userData ?? {}),
