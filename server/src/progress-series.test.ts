@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupSeriesProgress, seriesOf, watchedUpTo } from "./progress-series.js";
+import { groupSeriesProgress, markersToAsk, seriesOf, watchedUpTo } from "./progress-series.js";
 
 test("seriesOf reads the series out of a Stremio episode key", () => {
   assert.deepEqual(seriesOf("series:tt0944947:1:5", { title: "Game of Thrones · S01E05" }), {
@@ -78,5 +78,21 @@ test("watchedUpTo counts everything before the episode being watched", () => {
   assert.equal(watchedUpTo({ progress }, "tt4"), undefined);
   const marker = { season: 3, episode: 6, updatedAt: "2026-12-06T00:00:00.000Z" };
   assert.deepEqual(watchedUpTo({ progress, watchedSeries: { tt1: marker } }, "tt1"), marker, "a finished episode is told by its marker");
-  assert.deepEqual(watchedUpTo({ progress, watchedSeries: { tt1: { ...marker, season: 2 } } }, "tt1"), { season: 3, episode: 4 }, "unless a tracker left it behind");
+  assert.deepEqual(watchedUpTo({ progress, watchedSeries: { tt1: { ...marker, season: 2 } } }, "tt1"), { season: 3, episode: 4, updatedAt: progress["series:tt1:3:5"].updatedAt }, "unless a tracker left it behind");
+});
+
+test("shows that ran out are asked again in turn, and never crowd out the running ones", () => {
+  const marker = (index: number, ended: boolean): [string, { updatedAt: string; ended?: true }] =>
+    [`tt${index}`, { updatedAt: new Date(index * 1000).toISOString(), ...(ended ? { ended: true as const } : {}) }];
+  const running = Array.from({ length: 25 }, (_, index) => marker(index, false));
+  const ended = Array.from({ length: 10 }, (_, index) => marker(100 + index, true));
+  const seen = new Set<string>();
+  for (let hour = 0; hour < 10; hour += 1) {
+    const asked = markersToAsk([...running, ...ended], 20, hour * 3_600_000);
+    assert.equal(new Set(asked.map(([id]) => id)).size, 20);
+    assert.equal(asked.filter(([, value]) => !value.ended).length, 16);
+    for (const [id, value] of asked) if (value.ended) seen.add(id);
+  }
+  assert.equal(seen.size, 10);
+  assert.equal(markersToAsk(ended, 20, 0).length, 10);
 });
