@@ -469,6 +469,34 @@ class LibraryViewModelTest {
   }
 
   @Test
+  fun `a next page asked for during a refresh continues the refreshed rows`() = runTest(dispatcher) {
+    var rows: List<BrowseItem> = (1..150).map { folder("Shows/F$it", "F$it") }
+    var slow: CompletableDeferred<Unit>? = null
+    val api = object : FakeTvApi() {
+      override suspend fun browse(path: String?, limit: Int, skip: Int, query: String): BrowseResult {
+        if (skip == 0) slow?.await()
+        return BrowseResult(path.orEmpty(), rows.drop(skip).take(limit), rows.size, false)
+      }
+    }
+    val viewModel = LibraryViewModel(api)
+    viewModel.open("Shows", "Shows")
+    advanceUntilIdle()
+
+    rows = listOf(folder("Shows/New", "New")) + rows
+    val gate = CompletableDeferred<Unit>()
+    slow = gate
+    viewModel.refresh()
+    runCurrent()
+    viewModel.loadMore()
+    runCurrent()
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    val shown = viewModel.state.current!!.items.map { it.path }
+    assertEquals(rows.take(120).map { it.path }, shown)
+  }
+
+  @Test
   fun `a refresh the server missed is asked again on its own`() = runTest(dispatcher) {
     var rows: List<BrowseItem> = listOf(folder("Shows/F1", "F1"))
     var away = false

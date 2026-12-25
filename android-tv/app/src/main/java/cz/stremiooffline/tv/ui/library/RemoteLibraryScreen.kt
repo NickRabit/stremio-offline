@@ -503,7 +503,7 @@ fun RemoteLibraryRoute(
             onOpenItem = onOpenItem,
             restoreToken = restoreToken,
             selected = selected,
-            typing = editorOpen,
+            typing = editorOpen || !held,
           )
         }
       }

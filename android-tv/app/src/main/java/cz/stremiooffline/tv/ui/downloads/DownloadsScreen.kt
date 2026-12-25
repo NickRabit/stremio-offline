@@ -122,7 +122,10 @@ fun DownloadsScreen(api: TvApi, active: Boolean = true) {
   // The remote stays on its job wherever the job moves, and goes to the first one once it is gone.
   LaunchedEffect(jobIds) {
     val focusedId = focusedJobId ?: return@LaunchedEffect
-    if (jobs.isEmpty()) return@LaunchedEffect
+    if (jobs.isEmpty()) {
+      focusedJobId = null
+      return@LaunchedEffect
+    }
     val index = jobIds.indexOf(focusedId).coerceAtLeast(0)
     awaitFrame()
     val visible = list.layoutInfo.visibleItemsInfo

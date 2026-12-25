@@ -216,9 +216,15 @@ class LibraryViewModel(
     state = state.copy(loadingMore = true)
     val depth = state.pages.size
     val mine = requestEpoch
+    val refreshing = job
     job = viewModelScope.launch {
       try {
-        val next = readPage(page.path.ifEmpty { null }, page.items.size, page.search)
+        // A refresh on its way may change the rows this page continues.
+        refreshing?.join()
+        requireCurrent(mine)
+        val rows = state.current?.items.orEmpty()
+        if (rows.size >= (state.current?.total ?: 0)) return@launch
+        val next = readPage(page.path.ifEmpty { null }, rows.size, page.search)
         requireCurrent(mine)
         update(depth) { it.copy(items = it.items + next.items, total = next.total.coerceAtLeast(it.total)) }
         state = state.copy(appendFailed = false)

@@ -376,8 +376,8 @@ class RemoteLibraryViewModel(private val api: RemoteLibraryApi) : ViewModel() {
     request(currentLevel(level) ?: return, cursor = null, append = false)
   }
 
-  /** Reads the first page again while the rows stay. The pages after it are kept as long as the
-   *  first one still holds the same titles. */
+  /** Reads the first page again while the rows stay. The pages after it are kept as long as
+   *  nothing says the level has changed. */
   private fun refresh(level: RemoteLevel) {
     val mine = ++itemsEpoch
     listJob?.cancel()
@@ -387,8 +387,8 @@ class RemoteLibraryViewModel(private val api: RemoteLibraryApi) : ViewModel() {
         if (mine != itemsEpoch) return@launch
         val items = presentable(level, page.items)
         updateItems(level) {
-          if (it.items.take(items.size).map(RemoteItemDto::id) == items.map(RemoteItemDto::id) && it.items.size > items.size) {
-            it.copy(items = items + it.items.drop(items.size), total = page.total)
+          if (page.total == it.total && it.items.take(items.size).map(RemoteItemDto::id) == items.map(RemoteItemDto::id) && it.items.size > items.size) {
+            it.copy(items = items + it.items.drop(items.size))
           } else {
             it.copy(items = items, nextCursor = page.cursor, total = page.total, appendError = null, staleCursor = false)
           }
