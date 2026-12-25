@@ -317,8 +317,7 @@ it("closes the editor over a saved change even when the list cannot be read agai
   const onError = vi.fn();
   await render([addon()], { onNotify, onError, onChanged: async () => { throw new Error("offline"); } });
   await openEditor();
-  const check = [...host.querySelectorAll<HTMLInputElement>('[role="dialog"] input[type="checkbox"]')].find((input) => !input.disabled)!;
-  await act(async () => { check.click(); });
+  await setValue(host.querySelector<HTMLInputElement>(".download-rule input")!, "Films");
   await act(async () => { button("Save changes")!.click(); });
   await vi.waitFor(() => expect(onError).toHaveBeenCalled());
   await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
