@@ -875,7 +875,7 @@ local libraries, Jellyfin, Emby and Plex, the next episode and one shared
 position. Everything goes through our server, video and pictures included.
 
 Two trials in Kodi 21 worked, and the seek that could wait about 20 seconds is
-fixed in 0.8.76. External libraries were not tried in Kodi. The next step is a
+fixed in 0.8.77. External libraries were not tried in Kodi. The next step is a
 short trial on the Vero, which decides whether to go on.
 
 ### Desktop

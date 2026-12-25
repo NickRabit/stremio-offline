@@ -1,6 +1,6 @@
 # Kodi client: specification
 
-Status: proposed. The add-on is not built. Written on 2026-12-25 against 0.8.76,
+Status: proposed. The add-on is not built. Written on 2026-12-25 against 0.8.77,
 after two trials in Kodi 21.2. The [roadmap](roadmap.md) owns the priority; this
 file owns the scope and the contracts. The screens are drawn in the
 [prototype](kodi-client-prototype/index.html).
@@ -289,7 +289,7 @@ start at 30 s, an addon subtitle, the shared position, and a local library file.
 **A seek could stop for about 20 seconds.** It happened in 7 of 10 plays from our
 server and in none of 4 straight from the source. Kodi leaves its first read open
 but unread and opens a second one further on. Our server attached the second to
-the first, and neither moved. Fixed in 0.8.76. After the fix, 8 plays and 8 seeks
+the first, and neither moved. Fixed in 0.8.77. After the fix, 8 plays and 8 seeks
 ran without a stop, with no cookie in Kodi's log.
 
 **Second trial, screens.** Twelve rows with 240 cards from local pictures took
@@ -321,7 +321,7 @@ Each step ends with something that can be tried on the Vero.
 
 | Step | Contents | Done when |
 | --- | --- | --- |
-| 0 | Server fix for seeking | In 0.8.76 |
+| 0 | Server fix for seeking | In 0.8.77 |
 | 1 | **Trial on the Vero:** sign-in, Home with real rows, one film | Moving in rows feels smooth, a 4K HDR film plays as well as in Kodi alone, passthrough and the remote work. Otherwise stop here. |
 | 2 | Artwork always through the server. Home, catalogue, search, film detail with related rows, sources, playback, position | A film started on the Vero continues on the web, and the other way round |
 | 3 | Series, next episode, watched state | Three episodes in a row with no input |
