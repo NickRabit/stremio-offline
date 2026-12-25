@@ -325,6 +325,35 @@ class RemoteLibraryViewModelTest {
   }
 
   @Test
+  fun `coming back to a long level keeps its rows and its place, also through an outage`() = runTest(dispatcher) {
+    val api = FakeRemoteApi()
+    api.pages[""] = RemoteItemsPageDto(items = listOf(item("a"), item("b")), cursor = "c1", total = 5)
+    api.pages["c1"] = RemoteItemsPageDto(items = listOf(item("c"), item("d")), cursor = "c2", total = 5)
+    val vm = RemoteLibraryViewModel(api)
+    vm.openLibrary(RemoteLibraryDto(id = "rlibA", name = "Films", provider = "emby", type = "movie"))
+    advanceUntilIdle()
+    vm.loadMore()
+    advanceUntilIdle()
+
+    vm.onHidden()
+    api.failure = ApiError(ApiFailure.Unreachable)
+    vm.onShown()
+    runCurrent()
+    assertEquals(listOf("a", "b", "c", "d"), state(vm).items.map { it.id })
+    api.failure = null
+    advanceUntilIdle()
+    assertEquals(listOf("a", "b", "c", "d"), state(vm).items.map { it.id })
+    assertEquals("c2", state(vm).nextCursor)
+
+    api.pages[""] = RemoteItemsPageDto(items = listOf(item("new"), item("a")), cursor = "c1", total = 6)
+    vm.onHidden()
+    vm.onShown()
+    advanceUntilIdle()
+    assertEquals(listOf("new", "a"), state(vm).items.map { it.id })
+    assertEquals("c1", state(vm).nextCursor)
+  }
+
+  @Test
   fun `a mixed library browses folders and a movie library browses titles`() = runTest(dispatcher) {
     val api = FakeRemoteApi()
     api.pages[""] = page(listOf(item("a")))

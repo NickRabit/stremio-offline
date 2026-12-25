@@ -2,6 +2,9 @@
 
 package cz.stremiooffline.tv.ui.catalog
 
+import org.robolectric.shadows.ShadowLooper
+import cz.stremiooffline.tv.data.ApiFailure
+import cz.stremiooffline.tv.data.ApiError
 import android.content.Intent
 import android.content.Context
 import androidx.activity.ComponentActivity
@@ -259,6 +262,29 @@ class CatalogScreenTest {
     press(Key.DirectionCenter)
 
     compose.onNodeWithTag(posterTag(meta("ttA", name = "Alpha"))).assertExists()
+  }
+
+  @Test
+  fun `a catalogue the server was away for comes back by itself with the remote in place`() {
+    val api = object : FakeTvApi() {
+      override suspend fun catalog(addonKey: String, type: String, id: String, skip: Int, genre: String?): List<MetaDto> {
+        if (serverAway) throw ApiError(ApiFailure.Unreachable)
+        return super.catalog(addonKey, type, id, skip, genre)
+      }
+    }
+    api.catalogsValue = listOf(feature("Open Movies"))
+    api.catalogPages["a"] = listOf(listOf(meta("ttA", name = "Alpha")))
+    api.serverAway = true
+    mount(api)
+    compose.waitForIdle()
+    focusBy(TagCatalogRetry, Key.DirectionDown)
+
+    api.serverAway = false
+    compose.mainClock.advanceTimeBy(5_000)
+    ShadowLooper.idleMainLooper(5_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+    compose.waitForIdle()
+    compose.onNodeWithTag(posterTag(meta("ttA", name = "Alpha"))).assertExists()
+    compose.onNodeWithTag(TagCatalogChip).assertIsFocused()
   }
 
   @Test

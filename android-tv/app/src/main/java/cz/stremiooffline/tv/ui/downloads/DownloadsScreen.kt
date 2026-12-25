@@ -1,5 +1,7 @@
 package cz.stremiooffline.tv.ui.downloads
 
+import kotlinx.coroutines.android.awaitFrame
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -116,10 +118,22 @@ fun DownloadsScreen(api: TvApi, active: Boolean = true) {
   val jobs = listedJobs(allJobs)
   val currentJobs by rememberUpdatedState(jobs)
   val jobIds = jobs.map { it.id }
+  val list = rememberLazyListState()
+  // The remote stays on its job wherever the job moves, and goes to the first one once it is gone.
   LaunchedEffect(jobIds) {
     val focusedId = focusedJobId ?: return@LaunchedEffect
-    val target = jobs.firstOrNull { it.id == focusedId } ?: jobs.firstOrNull() ?: return@LaunchedEffect
-    runCatching { requesters[target.id]?.requestFocus() }
+    if (jobs.isEmpty()) {
+      focusedJobId = null
+      return@LaunchedEffect
+    }
+    val index = jobIds.indexOf(focusedId).coerceAtLeast(0)
+    awaitFrame()
+    val visible = list.layoutInfo.visibleItemsInfo
+    if (visible.isNotEmpty() && visible.none { it.index == index }) {
+      list.scrollToItem(index)
+      awaitFrame()
+    }
+    runCatching { requesters[jobs[index].id]?.requestFocus() }
   }
 
   val counts = queueCounts(allJobs)
@@ -150,6 +164,7 @@ fun DownloadsScreen(api: TvApi, active: Boolean = true) {
         )
         loaded && jobs.isEmpty() -> DownloadsEmpty(counts.queued)
         else -> LazyColumn(
+          state = list,
           modifier = Modifier.fillMaxSize(),
           verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
