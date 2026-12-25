@@ -2011,6 +2011,8 @@ if (process.argv.includes(SMOKE_LOCAL_BACKEND)) {
     }
     createShell(savedWindow, startMinimized);
     prepared = true;
+    // Asked for while it was being prepared: a start at login must not leave it minimized.
+    if (askedEarly) void showMainWindow();
     syncUpdateChecks(prefs.checkUpdates);
     if (plan.screen === "connect") void connectTarget(plan.target, { launch: true });
   });

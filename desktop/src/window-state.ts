@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { renameWithRetry } from "./fs-retry.js";
+import { readTextWithRetry, renameWithRetry } from "./fs-retry.js";
 import { SerialQueue } from "./serial-queue.js";
 
 export interface Rect { x: number; y: number; width: number; height: number }
@@ -39,7 +39,7 @@ const readState = (value: unknown, min: { width: number; height: number }): Wind
 
 const readFileText = async (file: string): Promise<string | null> => {
   try {
-    return await readFile(file, "utf8");
+    return await readTextWithRetry(file);
   } catch {
     return null;
   }
