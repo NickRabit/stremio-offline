@@ -63,6 +63,20 @@ export function watchedUpTo(
   return marker && { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt };
 }
 
+/** The same over every id one title goes by: a show followed under one of them may have been watched
+ *  under another. The furthest answers, and the first of two equal ones. */
+export function furthestWatched<T extends { season: number; episode: number }>(
+  ids: readonly string[],
+  watched: (id: string) => T | undefined,
+): T | undefined {
+  let furthest: T | undefined;
+  for (const id of ids) {
+    const at = watched(id);
+    if (at && (!furthest || at.season > furthest.season || (at.season === furthest.season && at.episode > furthest.episode))) furthest = at;
+  }
+  return furthest;
+}
+
 /** The marker moved to an episode that has another one after it, so it is no longer the end. */
 export function movedBack<T extends { season: number; episode: number; ended?: true }>(
   marker: T,

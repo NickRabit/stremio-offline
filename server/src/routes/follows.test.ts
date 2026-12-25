@@ -103,6 +103,8 @@ const mount = async (options: {
   sourceProfiles?: StoredSourceProfile[];
   defaultDownloadLibrary?: (kind: "movie" | "series") => LibraryRecord | undefined;
   titleIdentity?: FollowDeps["titleIdentity"];
+  learnTitleIdentity?: FollowDeps["learnTitleIdentity"];
+  userData?: Record<string, UserData>;
 } = {}): Promise<Harness> => {
   const dir = mkdtempSync(path.join(tmpdir(), "routes-follows-"));
   const store = new FollowStore(dir);
@@ -162,7 +164,7 @@ const mount = async (options: {
     { key: "stream-addon", enabled: true, role: "source", allowedUsers: [BOB], manifest: { id: "stream-addon", name: "Stream", resources: [{ name: "stream" }] }, downloadSettings: defaultDownloadSettings() },
     { key: "admin-addon", enabled: true, role: "source", allowedUsers: [ADA], manifest: { id: "admin-addon", name: "Admin", resources: [{ name: "stream" }] }, downloadSettings: defaultDownloadSettings() },
   ];
-  const userData: Record<string, UserData> = {};
+  const userData: Record<string, UserData> = options.userData ?? {};
   const keyOfReq = (req: express.Request | undefined) => users[String(req?.header("x-as") ?? "A")]?.id ?? ADA;
   const deps: FollowDeps = {
     store: {
@@ -199,6 +201,7 @@ const mount = async (options: {
     cachedMeta: async () => null,
     defaultDownloadLibrary: options.defaultDownloadLibrary ?? ((kind) => defaultDownloadLibrary(libraries, settings, kind)),
     ...(options.titleIdentity ? { titleIdentity: options.titleIdentity } : {}),
+    ...(options.learnTitleIdentity ? { learnTitleIdentity: options.learnTitleIdentity } : {}),
   };
   const app = express();
   app.use(express.json());
@@ -261,10 +264,51 @@ test("a title followed under one id is found and not followed again under anothe
     assert.equal(h.store.listForOwner(ADA).length, 1);
     assert.equal(await lookup("tt43"), undefined);
 
-    // The other way round: the media server's id was followed first.
+    // The other way round: a TMDB add-on's id was followed first, and stays as the add-on gave it.
     await api(h.base, `/api/follows/${first.id}`, { method: "DELETE", as: "A" });
-    const second = await (await follow("tmdb:42")).json() as { id: string };
+    const second = await (await api(h.base, "/api/follows", { method: "POST", as: "A", body: { type: "series", id: "tmdb:42", name: "Show", addonKey: "tmdb-addon" } })).json() as { id: string };
+    assert.equal(h.store.get(second.id)?.metaId, "tmdb:42");
     assert.equal(await lookup("tt42"), second.id);
+  } finally {
+    await h.close();
+  }
+});
+
+test("a media server's TMDB id is followed under the IMDb id, or as it is when that stays unknown", async () => {
+  let imdb: string | undefined;
+  let learned: string | undefined = "tt42";
+  const h = await mount({
+    titleIdentity: (_type, id) => id === "tmdb:42" && imdb ? { canonical: imdb, aliases: [id] } : { canonical: id, aliases: [] },
+    learnTitleIdentity: async () => { if (!learned) throw new Error("no answer"); imdb = learned; },
+  });
+  try {
+    const follow = async () => (await (await api(h.base, "/api/follows", { method: "POST", as: "A", body: { type: "series", id: "tmdb:42", name: "Show" } })).json()) as { id: string };
+    const known = await follow();
+    assert.equal(h.store.get(known.id)?.metaId, "tt42");
+    await api(h.base, `/api/follows/${known.id}`, { method: "DELETE", as: "A" });
+    imdb = learned = undefined;
+    assert.equal(h.store.get((await follow()).id)?.metaId, "tmdb:42");
+  } finally {
+    await h.close();
+  }
+});
+
+test("episodes watched under another id of the followed title count as watched", async () => {
+  const h = await mount({
+    titleIdentity: (_type, id) => id === "tmdb:42" ? { canonical: "tt42", aliases: [id] } : { canonical: id, aliases: [] },
+    userData: { [ADA]: { watchedSeries: { tt42: { season: 1, episode: 1, updatedAt: "2026-01-01T00:00:00.000Z" } } } as unknown as UserData },
+  });
+  try {
+    const now = Date.now();
+    const follow = await h.store.create({ ownerUserId: ADA, type: "series", metaId: "tmdb:42", name: "Show" }, now - 10 * 86_400_000);
+    await h.store.update(follow.id, (current) => {
+      for (const number of [1, 2]) {
+        const released = new Date(now - 86_400_000).toISOString();
+        current.episodes[`1:${number}`] = { key: `1:${number}`, videoId: `tmdb:42:1:${number}`, season: 1, episode: number, released, firstSeenAt: released };
+      }
+    });
+    const { items } = await (await api(h.base, "/api/follows/new-episodes", { as: "A" })).json() as { items: Array<{ episode: number }> };
+    assert.deepEqual(items.map((entry) => entry.episode), [2]);
   } finally {
     await h.close();
   }

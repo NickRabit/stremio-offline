@@ -10,7 +10,7 @@ import { libraryVisible, type LibraryRecord, type Viewer } from "../libraries.js
 import type { UserPrefs } from "../store.js";
 import type { DownloadTargetSettings, MetaItem } from "../types.js";
 import { feedTokenMatches, type FollowDefaults, type UserData, type UserRecord } from "../users.js";
-import { watchedUpTo } from "../progress-series.js";
+import { furthestWatched, watchedUpTo } from "../progress-series.js";
 import { ForbiddenError } from "../roles.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 import { createSelectionParser } from "./downloads.js";
@@ -29,6 +29,8 @@ export interface FollowDeps extends RouteContext {
   defaultDownloadLibrary(kind: "movie" | "series"): LibraryRecord | undefined;
   /** The ids one title goes by: a media server may know a show only by its TMDB id. */
   titleIdentity?(type: "movie" | "series", id: string): { canonical: string; aliases: string[] };
+  /** Finds out the ids a title goes by when they are not known yet. */
+  learnTitleIdentity?(type: "movie" | "series", id: string): Promise<void>;
 }
 
 interface FollowEpisodeView { season: number; episode: number; title?: string; released?: string; releasedSource?: "addon" | "tmdb"; dateUncertain?: boolean }
@@ -202,10 +204,14 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
     return follow;
   };
 
+  const idsOf = (type: string, metaId: string): string[] => {
+    const identity = type === "movie" || type === "series" ? deps.titleIdentity?.(type, metaId) : undefined;
+    return [...new Set([metaId, ...(identity ? [identity.canonical, ...identity.aliases] : [])])];
+  };
+  const watchedOf = (data: UserData, metaId: string) => furthestWatched(idsOf("series", metaId), (id) => watchedUpTo(data, id));
   /** The follow of a title under any id it goes by, the asked one first. */
   const followOf = (ownerUserId: string, type: string, metaId: string): Follow | undefined => {
-    const identity = type === "movie" || type === "series" ? deps.titleIdentity?.(type, metaId) : undefined;
-    for (const id of new Set([metaId, ...(identity ? [identity.canonical, ...identity.aliases] : [])])) {
+    for (const id of idsOf(type, metaId)) {
       const follow = followStore.findByMeta(ownerUserId, type, id);
       if (follow) return follow;
     }
@@ -299,7 +305,11 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
     const name = String(req.body?.name ?? "").trim();
     if (!type || !metaId || !name || (type !== "series" && type !== "movie")) throw new AppError("The followed series is missing a type, an id or a name.", "err.followInvalid");
     const addonKey = typeof req.body?.addonKey === "string" ? req.body.addonKey.trim() : "";
-    const follow = followOf(owner.id, type, metaId) ?? await followStore.create({ ownerUserId: owner.id, type, metaId, name, poster: posterOf(req.body?.poster), ...(addonKey ? { addonKey } : {}) }, Date.now());
+    if (!followOf(owner.id, type, metaId)) await deps.learnTitleIdentity?.(type, metaId).catch(() => undefined);
+    // Most add-ons list episodes and sources by IMDb id only. A title picked in an add-on keeps the
+    // id that add-on gave it.
+    const kept = addonKey ? metaId : deps.titleIdentity?.(type, metaId).canonical ?? metaId;
+    const follow = followOf(owner.id, type, metaId) ?? await followStore.create({ ownerUserId: owner.id, type, metaId: kept, name, poster: posterOf(req.body?.poster), ...(addonKey ? { addonKey } : {}) }, Date.now());
     // The first check runs now rather than at the next tick, so the episodes are known
     // while the person who just followed is still looking.
     void follows.check(follow.id, "schedule").catch(() => undefined);
@@ -440,7 +450,7 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
   app.get("/api/follows/new-episodes", (req, res) => {
     const owner = viewerOf(currentUser(req));
     const data = dataOf(req);
-    res.json({ items: follows.newEpisodes(owner.id, (metaId) => watchedUpTo(data, metaId)).map((item) => ({ ...item, poster: images.proxied(item.poster) })) });
+    res.json({ items: follows.newEpisodes(owner.id, (metaId) => watchedOf(data, metaId)).map((item) => ({ ...item, poster: images.proxied(item.poster) })) });
   });
 
   app.get("/api/follows/by-meta/:type/:id", (req, res) => {
@@ -453,7 +463,7 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
   app.get("/api/follows/:id/episodes", (req, res) => {
     const follow = owned(req, String(req.params.id));
     const now = Date.now();
-    const watched = watchedUpTo(dataOf(req), follow.metaId);
+    const watched = watchedOf(dataOf(req), follow.metaId);
     const episodes = Object.values(follow.episodes)
       .map((episode) => ({
         key: episode.key, season: episode.season, episode: episode.episode,
