@@ -172,7 +172,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
     {picker && <RootPicker reroot={picker.reroot} onClose={() => setPicker(null)} onError={onError} onLibrariesChanged={onChanged}
       onDone={async (message) => { setPicker(null); const rows = await load(); const updated = rows.find((row) => row.id === picker.reroot?.id); if (updated) setEditing(updated); onChanged?.(); onNotify(message); }}/>
     }
-    {splitting && <LibrarySplitDialog library={splitting} onClose={() => setSplitting(null)}
+    {splitting && <LibrarySplitDialog library={splitting} onError={onError} onClose={() => setSplitting(null)}
       onApplied={() => { readAll(); onChanged?.(); }}/>}
   </div>;
 }

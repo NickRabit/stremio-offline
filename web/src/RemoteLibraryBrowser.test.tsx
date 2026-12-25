@@ -790,6 +790,37 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(host.querySelector(".episode-card")!.textContent).toContain("Pilot");
   });
 
+  it("keeps the episodes when a later page fails while the one in progress is looked for", async () => {
+    const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } };
+    const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };
+    browse = (url) => url.searchParams.get("type") !== "episode" ? json(page([show]))
+      : url.searchParams.get("cursor") ? json({ error: "offline" }, 502) : json(page([pilot], { cursor: "later" }));
+    item = () => json({ item: pilot, capabilities });
+    addonProgress = (url) => url.pathname === "/api/progress"
+      ? json([{
+        key: "series:tt7000:1:4", position: 600, duration: 1200, title: "Show · S01E04",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+        series: { id: "tt7000", name: "Show", season: 1, episode: 4 },
+      }])
+      : json(null);
+    await openRootLibrary();
+    await click(tileButtons()[0]!);
+    await flush();
+    expect(host.querySelector(".episode-card")?.textContent).toContain("Pilot");
+  });
+
+  it("draws the episodes without waiting for the saved positions", async () => {
+    const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: {} };
+    const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };
+    browse = (url) => json(page([url.searchParams.get("type") === "episode" ? pilot : show]));
+    item = () => json({ item: pilot, capabilities });
+    await openRootLibrary();
+    personal = () => new Promise<Response>(() => undefined);
+    await click(tileButtons()[0]!);
+    await flush();
+    expect(host.textContent).toContain("Pilot");
+  });
+
   it("stops looking for the catalogue episode after twenty additional pages", async () => {
     const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } };
     const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };

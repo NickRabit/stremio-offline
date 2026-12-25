@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { ArrowDown, ArrowUp, Check, KeyRound, Library, Pencil, Plus, RefreshCw, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
-import { api, describeError } from "./api";
+import { api, ApiError, describeError } from "./api";
 import { DownloadRuleEditor, type DownloadRuleKind } from "./DownloadRuleEditor";
 import { t, useI18n, type Key } from "./i18n";
 import { browseModesFor, mediaServerLabel, mediaServerSignsOut, offeredMediaServerKinds, type MediaServerKindCapabilities } from "./media-server-kinds";
@@ -90,6 +90,11 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
     setLibraries(list);
     return list;
   };
+  /** After a saved change: a list that cannot be read again is said over the list, never as a
+   *  failure of the change, which would be tried a second time. */
+  const reload = async () => {
+    try { await load(); setLoadError(""); } catch (error) { setLoadError(describeError(error)); }
+  };
   const boot = async () => {
     setBusy(true);
     setLoadError("");
@@ -128,7 +133,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
   const orderedLibraries = [...libraries].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
 
   const toggleConnection = (connection: MediaServerConnection) =>
-    runList(async () => { await api.updateMediaServer(connection.id, { enabled: !connection.enabled }); await load(); onChanged?.(); });
+    runList(async () => { await api.updateMediaServer(connection.id, { enabled: !connection.enabled }); await reload(); onChanged?.(); });
   const requestRemove = (removal: Removal) => {
     removeTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     openDialog();
@@ -151,7 +156,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
       if (current.kind === "connection") await api.deleteMediaServer(current.connection.id, forget);
       else await api.deleteRemoteLibrary(current.library.id, forget);
       placesOutdated();
-      await load();
+      await reload();
       onChanged?.();
     }).then((done) => { if (done) { setRemoving(null); restoreRemoveFocus(); } });
   };
@@ -174,7 +179,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
         }
       } catch (error) { onError(error); }
       finally {
-        try { await load(); setLoadError(""); } catch (error) { setLoadError(describeError(error)); }
+        await reload();
         onChanged?.();
         setBusy(false);
       }
@@ -249,21 +254,21 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
       // Nothing of the server shows anywhere until one of its libraries is attached.
       onDone={async (created) => { setConnecting(false); await boot(); setDialogError(""); setDiscovering(created); }}/>}
     {discovering && <DiscoverDialog connection={discovering} attached={libraries} busy={busy} error={dialogError} onClose={() => setDiscovering(null)}
-      onAttach={(library) => runDialog(async () => { await api.attachMediaServerLibrary(discovering.id, { remoteId: library.id, name: library.name }); await load(); onChanged?.(); })}/>}
+      onAttach={(library) => runDialog(async () => { await api.attachMediaServerLibrary(discovering.id, { remoteId: library.id, name: library.name }); await reload(); onChanged?.(); })}/>}
     {renaming && <FormDialog title={t("mediaServer.rename")} busy={busy} error={dialogError} onClose={() => setRenaming(null)}
       submitLabel={t("common.save")} canSubmit={(name) => Boolean(name.trim()) && name.trim() !== renaming.name}
-      submit={(name) => runDialog(async () => { await api.updateMediaServer(renaming.id, { name: name.trim() }); await load(); })}>
+      submit={(name) => runDialog(async () => { await api.updateMediaServer(renaming.id, { name: name.trim() }); await reload(); })}>
       {(name, setName) => <label className="media-server-field"><span>{t("mediaServer.name")}</span>
         <input value={name} autoComplete="off" aria-label={t("mediaServer.name")} disabled={busy} onChange={(event) => setName(event.target.value)}/>
         <small className="identify-hint">{t("mediaServer.renameHint")}</small>
       </label>}
     </FormDialog>}
     {reauthenticating?.provider === "plex" && <PlexReauthDialog connection={reauthenticating} busy={busy} error={dialogError} onClose={() => setReauthenticating(null)}
-      onSubmit={(pin, connectionIndex) => runDialog(async () => { await api.reauthenticateMediaServer(reauthenticating.id, { pin, connection: connectionIndex }); await load(); })}/>}
+      onSubmit={(pin, connectionIndex) => runDialog(async () => { await api.reauthenticateMediaServer(reauthenticating.id, { pin, connection: connectionIndex }); await reload(); })}/>}
     {reauthenticating && reauthenticating.provider !== "plex" && <FormDialog title={t("mediaServer.reauthenticate")} busy={busy} error={dialogError} onClose={() => setReauthenticating(null)}
       hint={t("mediaServer.reauthenticateHint")} submitLabel={t("mediaServer.reauthenticateAction")}
       canSubmit={(username, password) => Boolean(username.trim()) && Boolean(password)}
-      submit={(username, password) => runDialog(async () => { await api.reauthenticateMediaServer(reauthenticating.id, { username: username.trim(), password }); await load(); })}>
+      submit={(username, password) => runDialog(async () => { await api.reauthenticateMediaServer(reauthenticating.id, { username: username.trim(), password }); await reload(); })}>
       {(username, setUsername, password, setPassword) => <>
         <label><span>{t("mediaServer.username")}</span>
           <input value={username} autoComplete="username" aria-label={t("mediaServer.username")} disabled={busy} onChange={(event) => setUsername(event.target.value)}/>
@@ -275,7 +280,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
     </FormDialog>}
     {editing && <RemoteLibraryDialog library={editing} provider={editing.provider ?? providerOf(editing.connectionId)?.provider} serverKinds={kinds} serverName={providerOf(editing.connectionId)?.name ?? ""} localLibraries={localLibraries} users={users} usersError={usersError} busy={busy} error={dialogError}
       onRetryUsers={() => void loadUsers()} onClose={() => setEditing(null)}
-      onSave={(patch) => runDialog(async () => { await api.updateRemoteLibrary(editing.id, patch); await load(); onChanged?.(); })}
+      onSave={(patch) => runDialog(async () => { await api.updateRemoteLibrary(editing.id, patch); await reload(); onChanged?.(); })}
       onRequestRemove={() => requestRemoveLibrary(editing)}/>}
     {removing && <RemoveDialog removal={removing} kinds={kinds} busy={busy} error={dialogError} onDismiss={dismissRemoval} onConfirm={confirmRemoval}/>}
   </div>;
@@ -331,6 +336,7 @@ function RemoveDialog({ removal, kinds, busy, error, onDismiss, onConfirm }: {
 const PLEX_SIGN_IN_EXPIRED = "err.plexSignInExpired" as Key;
 const PLEX_NOT_OWNER = "err.plexNotOwner" as Key;
 const PLEX_PIN_POLL_MS = 2000;
+const PLEX_PIN_MISSES = 5;
 
 type PlexPurpose = { purpose: "create" } | { purpose: "reauthenticate"; connectionId: string; connectionName: string };
 type PlexChoice = { handle: string; resource: number; connection: number };
@@ -366,6 +372,7 @@ function PlexSignInStep({ purpose, busy, onError, onChoice, onPrefillName }: {
     if (phase !== "pending" || !handle) return;
     const controller = new AbortController();
     let stopped = false;
+    let misses = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const settle = (list: PlexResource[]) => {
       // For a reauthentication the server already offers only this connection's own server.
@@ -389,6 +396,7 @@ function PlexSignInStep({ purpose, busy, onError, onChoice, onPrefillName }: {
       try {
         const status = await api.plexPin(handle, controller.signal);
         if (stopped) return;
+        misses = 0;
         if (status.state === "pending") {
           timer = setTimeout(() => { void poll(); }, PLEX_PIN_POLL_MS);
           return;
@@ -401,6 +409,13 @@ function PlexSignInStep({ purpose, busy, onError, onChoice, onPrefillName }: {
         settle(status.resources ?? []);
       } catch (error) {
         if (stopped || (error instanceof DOMException && error.name === "AbortError")) return;
+        // The person is confirming the sign-in on another page: a moment without the server must
+        // not throw that away.
+        const passing = !(error instanceof ApiError) || error.status === 0 || error.status >= 500;
+        if (passing && (misses += 1) <= PLEX_PIN_MISSES) {
+          timer = setTimeout(() => { void poll(); }, PLEX_PIN_POLL_MS);
+          return;
+        }
         onErrorRef.current(describeError(error));
         setPhase("idle");
         onChoiceRef.current(null);
