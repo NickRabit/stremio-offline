@@ -1,6 +1,6 @@
 """The panel from the right that stands in for a dialog, on every page. `lib/side.py` fills it."""
 
-from .base import ACCENT2, LINE, MUTED, PANEL, TEXT, image, label, tint, ADDON
+from .base import ACCENT2, LINE, MUTED, PANEL, TEXT, image, label, tint, words
 
 WIDTH, LEFT, INNER = 720, 1200, 624
 LIST, HOLD = 90, 89
@@ -38,7 +38,7 @@ def panel():
                '<scrolltime tween="quadratic">180</scrolltime><visible>!String.IsEmpty(Window.Property(side.ready))</visible>%s</control>') % (LIST, INNER + 24, layouts)
     # Holds the focus while there is nothing to choose from yet.
     hold = '<control type="button" id="%d"><left>0</left><top>0</top><width>1</width><height>1</height><label></label><texturefocus></texturefocus><texturenofocus></texturenofocus></control>' % HOLD
-    waiting = label(48, 150, INNER, 40, "font13", MUTED, "$ADDON[%s 32034]" % ADDON, "<visible>!String.IsEmpty(Window.Property(side.busy))</visible>")
+    waiting = label(48, 150, INNER, 40, "font13", MUTED, words("common_loading"), "<visible>!String.IsEmpty(Window.Property(side.busy))</visible>")
     note = ('<control type="textbox"><left>48</left><top>%d</top><width>%d</width><height>%d</height><font>font12</font><textcolor>%s</textcolor>'
             '<label>$INFO[Window.Property(side.note)]</label><visible>%s</visible></control>')
     empty = "String.IsEmpty(Window.Property(side.ready))"

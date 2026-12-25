@@ -73,6 +73,9 @@ class TvPackTest(unittest.TestCase):
             media = root / "resources/skins/Default/media"
             for name in tv.ICONS:
                 self.assertTrue((media / ("icon-%s.png" % name)).is_file(), name)
+            for source in (Path(build.HERE).parent / "web/public/avatars").glob("*.svg"):
+                self.assertTrue((media / "avatars" / (source.stem + ".png")).is_file(), source.name)
+            self.assertTrue((media / "avatars/LICENSE.txt").is_file())
             self.assertTrue((media / "play.png").is_file())
             self.assertTrue((media / "chevron-down.png").is_file())
             self.assertFalse(any(path.name == "tv.json" for path in root.rglob("*")))

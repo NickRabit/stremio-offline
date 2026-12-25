@@ -200,16 +200,24 @@ def rail(right):
 
 def _account_item(right):
     """The signed-in account at the foot of the rail, with its face or its initial."""
-    own, focus, here = 43, "Control.HasFocus(43)", "String.IsEqual(Window.Property(here),43)"
-    button = ('<control type="button" id="43"><width>76</width><height>72</height><label></label>'
-              '<texturefocus%s>round.png</texturefocus><texturenofocus></texturenofocus>%s</control>') % (tint(PANEL, 16), right)
-    face = image(16, 14, 44, 44, "circle.png", "<visible>String.IsEmpty(Window.Property(account.avatar))</visible>",
-                 tint("$INFO[Window.Property(account.color)]"))
-    face += label(16, 14, 44, 44, "font12", "FFFFFFFF", "$INFO[Window.Property(account.initial)]",
-                  "<align>center</align><aligny>center</aligny><visible>String.IsEmpty(Window.Property(account.avatar))</visible>")
-    face += image(16, 14, 44, 44, "$INFO[Window.Property(account.avatar)]",
-                  '<visible>String.IsNotEmpty(Window.Property(account.avatar))</visible><aspectratio scalediffuse="false">scale</aspectratio>', ' background="true" diffuse="circle.png"')
-    return button + image(0, 0, 76, 72, "round-focus.png", "<visible>%s</visible>" % focus, tint(ACCENT2, 20)) + face
+    focus = "Control.HasFocus(43)"
+    plain = "String.IsEmpty(ListItem.Property(preset)) | String.IsEmpty(ListItem.Art(avatar))"
+    preset = "!String.IsEmpty(ListItem.Property(preset))"
+    has = "!String.IsEmpty(ListItem.Art(avatar))"
+    face = image(16, 14, 44, 44, "circle.png", "<visible>%s</visible>" % plain,
+                 tint("$INFO[ListItem.Property(color)]"))
+    face += label(16, 14, 44, 44, "font12", "FFFFFFFF", "$INFO[ListItem.Property(initial)]",
+                  "<align>center</align><aligny>center</aligny><visible>String.IsEmpty(ListItem.Art(avatar))</visible>")
+    face += image(16, 14, 44, 44, "circle.png", "<visible>%s + %s</visible>" % (preset, has), tint(PANEL))
+    face += image(22, 20, 32, 32, "$INFO[ListItem.Art(avatar)]",
+                  '<visible>%s + %s</visible><aspectratio scalediffuse="false">keep</aspectratio>' % (preset, has))
+    face += image(16, 14, 44, 44, "$INFO[ListItem.Art(avatar)]",
+                  '<visible>String.IsEmpty(ListItem.Property(preset)) + %s</visible><aspectratio scalediffuse="false">scale</aspectratio>' % has,
+                  ' background="true" diffuse="circle.png"')
+    listing = ('<control type="list" id="43"><width>76</width><height>72</height><orientation>vertical</orientation>%s'
+               '<itemlayout width="76" height="72">%s</itemlayout><focusedlayout width="76" height="72">%s</focusedlayout></control>') % (
+        right, face, face)
+    return listing + image(0, 0, 76, 72, "round-focus.png", "<visible>%s</visible>" % focus, tint(ACCENT2, 20))
 
 
 def to_rail():

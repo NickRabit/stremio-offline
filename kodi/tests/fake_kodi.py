@@ -81,12 +81,20 @@ class WindowXML:
 class Dialog:
     """Answers come from `answers`, what was said goes to `said`."""
 
-    answers, said = [], []
+    answers, said, asked = [], [], []
 
     def select(self, *args, **more):
         return Dialog.answers.pop(0)
 
-    contextmenu = input = yesno = select
+    contextmenu = yesno = select
+
+    def input(self, heading, *args, **more):
+        Dialog.asked.append(("input", heading, more.get("option")))
+        return Dialog.answers.pop(0)
+
+    def numeric(self, kind, heading, default="", hidden=False):
+        Dialog.asked.append(("numeric", kind, heading, default, hidden))
+        return Dialog.answers.pop(0)
 
     def ok(self, title, words):
         Dialog.said.append(words)
@@ -130,6 +138,8 @@ def install():
     xbmc.LOGINFO, xbmc.LOGERROR, xbmc.ISO_639_1 = 1, 4, 0
     xbmc.ENGLISH_NAME, xbmc.getLanguage, xbmc.getRegion = 2, lambda form=0: "en", lambda what: "%d/%m/%Y"
     xbmc.executebuiltin = lambda what: None
+    xbmc.executeJSONRPC = lambda what: '{"result":{"settings":[]}}'
+    xbmc.getInfoLabel = lambda what: ""
     xbmc.log = lambda words, level=1: None
     xbmc.sleep = lambda ms: None
     xbmc.getCondVisibility = lambda what: False
@@ -140,7 +150,8 @@ def install():
     )
     xbmc.Monitor = type("Monitor", (), {"abortRequested": lambda self: False, "waitForAbort": lambda self, s: False})
     xbmc.Player = object
-    gui.WindowXML, gui.ListItem, gui.Dialog, gui.DialogProgressBG, gui.DialogProgress = WindowXML, ListItem, Dialog, Progress, Countdown
+    gui.WindowXML, gui.WindowXMLDialog, gui.ListItem, gui.Dialog, gui.DialogProgressBG, gui.DialogProgress = WindowXML, WindowXML, ListItem, Dialog, Progress, Countdown
+    gui.ALPHANUM_HIDE_INPUT = 4
     addon.Addon = Addon
     vfs.translatePath = lambda path: path
     sys.modules.update(xbmc=xbmc, xbmcgui=gui, xbmcaddon=addon, xbmcvfs=vfs)

@@ -12,10 +12,12 @@ from urllib.parse import quote, urlencode, urljoin, urlsplit
 class ApiError(Exception):
     """`status` is 0 when the server did not answer at all."""
 
-    def __init__(self, status, key="", message=""):
+    def __init__(self, status, key="", message="", data=None, retry_after=None):
         super().__init__(message or key or str(status))
         self.status = status
         self.key = key
+        self.data = data if isinstance(data, dict) else {}
+        self.retry_after = retry_after
 
 
 class _SameOriginOnly(urllib.request.HTTPRedirectHandler):
@@ -136,7 +138,13 @@ class Client:
                 except (ValueError, OSError, http.client.HTTPException):
                     said = {}
             said = said if isinstance(said, dict) else {}
-            raise ApiError(error.code, str(said.get("messageKey") or ""), str(said.get("error") or "")) from None
+            retry_after = error.headers.get("Retry-After") if error.headers else None
+            try:
+                retry_after = int(retry_after) if retry_after is not None else None
+            except ValueError:
+                retry_after = None
+            raise ApiError(error.code, str(said.get("messageKey") or ""), str(said.get("error") or ""),
+                           said.get("vars"), retry_after) from None
         except (OSError, ValueError, http.client.HTTPException) as error:
             raise ApiError(0, "unreachable", type(error).__name__) from None
 
@@ -180,6 +188,52 @@ class Client:
 
     def sign_out(self):
         return self.json("/api/auth/logout", {})
+
+    def profiles(self):
+        return self.json("/api/profiles")
+
+    def switch_profile(self, own, pin=None, password=None):
+        """Switch with one credential, without raising expected wrong-credential answers."""
+        body = {"id": own}
+        if pin is not None:
+            body["pin"] = pin
+        elif password is not None:
+            body["password"] = password
+        with self._lock:
+            before = dict(self._cookies)
+        try:
+            answer = self.json("/api/profiles/switch", body)
+        except ApiError as error:
+            with self._lock:
+                rotated = self._cookies != before
+            if error.status == 0 and rotated:
+                self._source_profile_list = None
+                return {"status": "ok", "username": ""}
+            if error.status == 401 and error.key == "err.badPin":
+                return {"status": "pin"}
+            if error.status == 401 and error.key == "err.badCredentials":
+                return {"status": "password"}
+            if error.status == 403 and error.key == "err.pinLocked":
+                return {"status": "locked"}
+            if error.status == 403 and error.key == "err.secondFactorRequired":
+                return {"status": "second"}
+            if error.status == 404:
+                return {"status": "unavailable"}
+            if error.status == 429:
+                seconds = error.data.get("seconds", error.retry_after or 0)
+                return {"status": "wait", "seconds": seconds}
+            raise
+        self._source_profile_list = None
+        return {"status": "ok", "username": (answer or {}).get("username", "")}
+
+    def update_settings(self, patch):
+        return self.json("/api/settings", patch, method="PATCH")
+
+    def languages(self):
+        return self.json("/api/languages") or []
+
+    def home_layout(self):
+        return self.json("/api/home/layout")
 
     def home(self, rows=None):
         return self.json("/api/home" + ("?rows=" + quote(",".join(rows), safe="") if rows is not None else ""), timeout=40)

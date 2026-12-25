@@ -90,6 +90,7 @@ class _Backdrop:
 
 
 class Home(Railed, RowsPage):
+    SKIN = "stremio-home.xml"
     def __init__(self, *args, **about):
         super().__init__(*args, **about)
         self.slots = []

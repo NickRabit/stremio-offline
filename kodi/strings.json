@@ -118,5 +118,7 @@
   "32168": ["Downloads", "Stahování"],
   "32169": ["Manage the queue on the web", "Frontu spravujte na webu"],
   "32170": ["%s of %s", "%s z %s"],
-  "32171": ["%s left", "zbývá %s"]
+  "32171": ["%s left", "zbývá %s"],
+  "32180": ["About", "O aplikaci"],
+  "32181": ["%d shown", "Zobrazeno: %d"]
 }

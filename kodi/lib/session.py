@@ -41,7 +41,7 @@ class Session:
         return getattr(window, "going", None)
 
     def leave(self, result):
-        """Closes everything; `result` says why: close, signout or auth."""
+        """Closes everything; `result` says why: close, signout, auth or profile."""
         self.result = result
         self.closing = True
         for window in reversed(list(self._windows)):

@@ -1,29 +1,41 @@
 """The rail on the left, the same on Home and on every page it leads to."""
 
+import os
+import re
 import time
-from urllib.parse import quote
 
 import xbmcgui
 
-from .diagnostics import diagnostics
-from .shell import BACK, MENU, text, tv
+from .settings import SettingsMixin
+from .shell import BACK, FOLDER, MENU, tv
 
 SEARCH, HOME, CATALOGUE, LIBRARIES, MORE, RESUME, FAVOURITES, LISTS, DOWNLOADS = 41, 45, 42, 44, 43, 46, 47, 48, 49
 RAIL = (SEARCH, HOME, CATALOGUE, LIBRARIES, RESUME, FAVOURITES, LISTS, DOWNLOADS, MORE)
 LEAVE_WAIT = 2
 PROFILE_COLORS = ("FF9B3F36", "FF8A5A2B", "FF477A48", "FF2F7474", "FF3B63A0", "FF704C9B", "FF9A3F6E", "FF666B75")
+PRESET = re.compile(r"^[a-z0-9-]+$")
 
 
 def _profile(account):
     name = str(account.get("username") or "").strip()
     avatar = account.get("avatar") if isinstance(account.get("avatar"), dict) else {}
-    picture = ""
-    if avatar.get("kind") == "preset" and avatar.get("id"):
-        picture = "/avatars/%s.svg" % quote(str(avatar["id"]), safe="")
-    elif avatar.get("kind") == "custom" and avatar.get("url"):
-        picture = str(avatar["url"])
-    color = PROFILE_COLORS[sum(ord(one) for one in name.casefold()) % len(PROFILE_COLORS)]
-    return name[:1].upper(), picture, color
+    value = 7
+    for letter in name.lower():
+        low = value & 0xFFFFFFFF
+        signed = low - 0x100000000 if low >= 0x80000000 else low
+        value = signed * 31 + ord(letter)
+    return name[:1].upper(), PROFILE_COLORS[abs(value) % len(PROFILE_COLORS)], avatar
+
+
+def avatar_path(avatar):
+    """A generated local picture for one of the server's preset avatars."""
+    if avatar.get("kind") != "preset":
+        return None
+    own = str(avatar.get("id") or "")
+    if not PRESET.fullmatch(own):
+        return None
+    path = os.path.join(FOLDER, "resources", "skins", "Default", "media", "avatars", own + ".png")
+    return path if os.path.isfile(path) else None
 
 
 def page_of(own):
@@ -35,7 +47,7 @@ def page_of(own):
             FAVOURITES: FavouritesPage, LISTS: ListsPage, DOWNLOADS: DownloadsPage}[own]
 
 
-class Railed:
+class Railed(SettingsMixin):
     """Mixed into a page with the rail. `HERE` is the page's own place in it."""
 
     HERE = HOME
@@ -47,11 +59,21 @@ class Railed:
 
     def draw_rail(self):
         self.setProperty("here", str(self.HERE))
-        initial, picture, color = _profile(getattr(self.session, "account", None) or {})
-        picture = self.session.client.url(picture) if picture else None
-        self.setProperty("account.initial", initial)
-        self.setProperty("account.avatar", picture or "")
-        self.setProperty("account.color", color)
+        account = getattr(self.session, "account", None) or {}
+        initial, color, avatar = _profile(account)
+        item = xbmcgui.ListItem(str(account.get("username") or ""), offscreen=True)
+        item.setProperty("initial", initial)
+        item.setProperty("color", color)
+        if avatar.get("kind") == "preset":
+            item.setProperty("preset", "1")
+            path = avatar_path(avatar)
+            if path:
+                item.setArt({"avatar": path})
+        elif avatar.get("kind") == "custom" and avatar.get("url"):
+            self.session.art.put(item, "avatar", str(avatar["url"]))
+        control = self.getControl(MORE)
+        control.reset()
+        control.addItems([item])
         for name, on in getattr(self.session, "limits", {}).items():
             self.setProperty(name, "1" if on else "")
 
@@ -100,12 +122,4 @@ class Railed:
         return True
 
     def menu(self):
-        choices = [("refresh", 32021), ("facts", 32022), ("signout", 32023), ("close", 32020)]
-        at = xbmcgui.Dialog().select("Stremio Offline", [text(number) for _, number in choices])
-        chosen = choices[at][0] if at >= 0 else None
-        if chosen in ("close", "signout"):
-            self.session.leave(chosen)
-        elif chosen == "refresh":
-            self.retry()
-        elif chosen == "facts":
-            xbmcgui.Dialog().textviewer(text(32022), diagnostics(self.session.art.count))
+        self.open_settings()

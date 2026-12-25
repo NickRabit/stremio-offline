@@ -1269,6 +1269,16 @@
       "Language",
       "Jazyk"
     ],
+    "auth_sign_out": [
+      33377,
+      "Sign out",
+      "Odhlásit se"
+    ],
+    "auth_signed_in_as": [
+      33378,
+      "Signed in as %s",
+      "Přihlášen jako %s"
+    ],
     "bulk_add": [
       33270,
       "Add to queue",
@@ -1318,6 +1328,11 @@
       33116,
       "Loading…",
       "Načítám…"
+    ],
+    "common_retry": [
+      33379,
+      "Try again",
+      "Zkusit znovu"
     ],
     "common_save": [
       33273,
@@ -1584,6 +1599,16 @@
       "Watched marks",
       "Označení zhlédnutí"
     ],
+    "err_bad_credentials": [
+      33380,
+      "Wrong username or password.",
+      "Nesprávné jméno nebo heslo."
+    ],
+    "err_bad_pin": [
+      33381,
+      "Wrong PIN.",
+      "Nesprávný PIN."
+    ],
     "err_bulk_remote_not_in_rules": [
       33274,
       "Your download rules do not allow copying from this library.",
@@ -1654,6 +1679,11 @@
       "Nothing is known about this person.",
       "O této osobě nejsou žádné údaje."
     ],
+    "err_profile_unavailable": [
+      33382,
+      "That profile is not available.",
+      "Tento profil není k dispozici."
+    ],
     "err_quota_spent": [
       33228,
       "The disk quota is used up.",
@@ -1678,6 +1708,11 @@
       33232,
       "The storage is not responding.",
       "Úložiště neodpovídá."
+    ],
+    "err_too_many_attempts": [
+      33383,
+      "Too many failed attempts. Try again in %s s.",
+      "Příliš mnoho neúspěšných pokusů. Zkuste to za %s s."
     ],
     "favorites_empty_all_text": [
       33090,
@@ -2139,6 +2174,11 @@
       "This row could not load.",
       "Tuto řadu se nepodařilo načíst."
     ],
+    "home_to_confirm": [
+      33384,
+      "To confirm",
+      "K potvrzení"
+    ],
     "home_tonight": [
       33061,
       "Tonight",
@@ -2418,6 +2458,56 @@
       33083,
       "Play",
       "Přehrát"
+    ],
+    "profiles_current": [
+      33385,
+      "Current",
+      "Aktuální"
+    ],
+    "profiles_empty": [
+      33386,
+      "No other account is remembered on this device. Add one to switch to it.",
+      "Na tomto zařízení není zapamatovaný žádný další účet. Přidejte ho a pak se na něj můžete přepnout."
+    ],
+    "profiles_expired": [
+      33387,
+      "Sign-in expired",
+      "Přihlášení vypršelo"
+    ],
+    "profiles_expired_hint": [
+      33388,
+      "Enter the password to continue.",
+      "Pro pokračování zadejte heslo."
+    ],
+    "profiles_needs_password": [
+      33389,
+      "Opens with the password",
+      "Otevírá se heslem"
+    ],
+    "profiles_needs_pin": [
+      33390,
+      "Opens with a PIN",
+      "Otevírá se PINem"
+    ],
+    "profiles_password_for": [
+      33391,
+      "Password for %s",
+      "Heslo pro %s"
+    ],
+    "profiles_pin_for": [
+      33392,
+      "PIN for %s",
+      "PIN pro %s"
+    ],
+    "profiles_pin_locked": [
+      33393,
+      "The PIN is locked after too many wrong attempts. Enter the password.",
+      "PIN je po příliš mnoha chybných pokusech zamčený. Zadejte heslo."
+    ],
+    "profiles_switch": [
+      33394,
+      "Switch profile",
+      "Přepnout profil"
     ],
     "resume_empty_all_text": [
       33103,
@@ -2754,6 +2844,101 @@
       "%s not released yet",
       "%s zatím nevydáno"
     ],
+    "settings_audio_fallback": [
+      33395,
+      "Second audio language",
+      "Druhý jazyk zvuku"
+    ],
+    "settings_audio_fallback_none": [
+      33396,
+      "None",
+      "Žádný"
+    ],
+    "settings_audio_language": [
+      33397,
+      "Audio language",
+      "Jazyk zvuku"
+    ],
+    "settings_resume_open": [
+      33398,
+      "Selecting a Continue watching card",
+      "Výběr karty Pokračovat ve sledování"
+    ],
+    "settings_resume_open_detail": [
+      33399,
+      "Open the title detail",
+      "Otevřít detail titulu"
+    ],
+    "settings_resume_open_play": [
+      33400,
+      "Play from where you stopped",
+      "Přehrát od místa, kde jste skončili"
+    ],
+    "settings_section_appearance": [
+      33401,
+      "Appearance and browsing",
+      "Vzhled a procházení"
+    ],
+    "settings_section_home": [
+      33402,
+      "Home screen",
+      "Domovská obrazovka"
+    ],
+    "settings_start_view": [
+      33403,
+      "Start page",
+      "Úvodní stránka"
+    ],
+    "settings_still_watching": [
+      33404,
+      "Still watching?",
+      "Ještě se díváte?"
+    ],
+    "settings_still_watching_after": [
+      33405,
+      "After %s episodes",
+      "Po %s dílech"
+    ],
+    "settings_still_watching_off": [
+      33406,
+      "Never",
+      "Nikdy"
+    ],
+    "settings_stream_sort": [
+      33407,
+      "Default source order",
+      "Výchozí řazení zdrojů"
+    ],
+    "settings_stream_sort_away": [
+      33408,
+      "Away from home",
+      "Mimo domácí síť"
+    ],
+    "settings_stream_sort_away_same": [
+      33409,
+      "Same as at home",
+      "Stejně jako doma"
+    ],
+    "settings_subtitle_fallback": [
+      33410,
+      "Second subtitle language",
+      "Druhý jazyk titulků"
+    ],
+    "settings_subtitle_fallback_none": [
+      33411,
+      "None",
+      "Žádný"
+    ],
+    "settings_subtitle_language": [
+      33412,
+      "Subtitle language",
+      "Jazyk titulků"
+    ],
+    "settings_ui_language": [
+      33413,
+      "Interface language",
+      "Jazyk rozhraní"
+    ],
     "sources_addon": [
       33174,
       "Addon",
@@ -2949,6 +3134,11 @@
       "Watching",
       "Rozkoukáno"
     ],
+    "tv_account": [
+      33414,
+      "Account",
+      "Účet"
+    ],
     "tv_back": [
       33336,
       "Back",
@@ -3059,10 +3249,70 @@
       "Something went wrong. Try again.",
       "Něco se nepovedlo. Zkuste to znovu."
     ],
+    "tv_err_unreachable": [
+      33415,
+      "The server is not answering. Check the address and that the server is running.",
+      "Server neodpovídá. Zkontrolujte adresu a jestli server běží."
+    ],
+    "tv_hide_spoilers": [
+      33416,
+      "Blur unwatched episode images",
+      "Rozmazat náhledy nezhlédnutých dílů"
+    ],
+    "tv_home_hide": [
+      33417,
+      "Hide",
+      "Skrýt"
+    ],
+    "tv_home_layout_hidden": [
+      33418,
+      "Hidden",
+      "Skryto"
+    ],
+    "tv_home_layout_note": [
+      33419,
+      "Add catalogues to Home on the web.",
+      "Katalogy na domovskou obrazovku přidáte ve webovém rozhraní."
+    ],
+    "tv_home_layout_reset": [
+      33420,
+      "Reset to default",
+      "Obnovit výchozí"
+    ],
+    "tv_home_layout_shown": [
+      33421,
+      "Shown",
+      "Zobrazeno"
+    ],
+    "tv_home_layout_unavailable": [
+      33422,
+      "The Home arrangement is not available on this server.",
+      "Uspořádání domovské obrazovky na tomto serveru není dostupné."
+    ],
     "tv_home_load_error": [
       33074,
       "Home could not be loaded.",
       "Domovskou stránku se nepodařilo načíst."
+    ],
+    "tv_home_move_down": [
+      33423,
+      "Move down",
+      "Posunout dolů"
+    ],
+    "tv_home_move_top": [
+      33424,
+      "Move to the top",
+      "Posunout na začátek"
+    ],
+    "tv_home_move_up": [
+      33425,
+      "Move up",
+      "Posunout nahoru"
+    ],
+    "tv_home_show": [
+      33426,
+      "Show",
+      "Zobrazit"
     ],
     "tv_home_unavailable": [
       33075,
@@ -3134,15 +3384,50 @@
       "Skipped (%s)",
       "Přeskočené (%s)"
     ],
+    "tv_server_address": [
+      33427,
+      "Server address",
+      "Adresa serveru"
+    ],
+    "tv_settings_section_languages": [
+      33428,
+      "Audio and subtitles",
+      "Zvuk a titulky"
+    ],
+    "tv_settings_section_playback": [
+      33429,
+      "Playback",
+      "Přehrávání"
+    ],
+    "tv_settings_section_sources": [
+      33430,
+      "Source selection",
+      "Výběr zdroje"
+    ],
+    "tv_sign_out_confirm": [
+      33431,
+      "Sign out on this television? You will need the password to sign in again.",
+      "Odhlásit se na této televizi? Pro přihlášení budete znovu potřebovat heslo."
+    ],
     "tv_sources_count": [
       33089,
       "Sources · %s",
       "Zdroje · %s"
     ],
+    "tv_switch_second_factor": [
+      33432,
+      "This profile uses two-factor sign-in. Sign out and sign in to it with its code.",
+      "Tento profil používá dvoufázové přihlášení. Odhlaste se a přihlaste se do něj s jeho kódem."
+    ],
     "tv_try_again": [
       33077,
       "Try again",
       "Zkusit znovu"
+    ],
+    "tv_version": [
+      33433,
+      "Version",
+      "Verze"
     ]
   }
 }

@@ -10,6 +10,7 @@ from .api import ApiError, Client, normalize_address
 from .art import Artwork
 from .home import Home
 from .pairing import Pairing
+from .sections import CATALOGUE, HOME, LIBRARIES, page_of
 from .session import Session
 from .shell import ADDON, ART, FOLDER, PROFILE, explain, monitor, say, text
 from .subtitles import FOLDER as SUBTITLES
@@ -65,12 +66,27 @@ def sign_in(client):
     return window.done
 
 
+def start_page(client, force_home=False):
+    if force_home:
+        return HOME
+    try:
+        wanted = (client.settings() or {}).get("startView")
+    except ApiError:
+        wanted = None
+    return {"catalog": CATALOGUE, "library": LIBRARIES}.get(wanted, HOME)
+
+
 def main():
     os.makedirs(PROFILE, exist_ok=True)
     client = connect()
+    profile_restart = False
     while client and not monitor.abortRequested() and sign_in(client):
         session = Session(client, Artwork(client))
-        session.show(Home, "stremio-home.xml")
+        own = start_page(client, profile_restart)
+        profile_restart = False
+        while own and not session.closing:
+            page = Home if own == HOME else page_of(own)
+            own = session.show(page, page.SKIN)
         session.closing = True
         if session.film:
             player = xbmc.Player()
@@ -82,6 +98,9 @@ def main():
         session.art.close()
         if session.result == "close":
             return
+        if session.result == "profile":
+            profile_restart = True
+            continue
         if session.result == "signout":
             try:
                 client.sign_out()
