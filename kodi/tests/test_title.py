@@ -94,10 +94,15 @@ class TitleModelTest(unittest.TestCase):
         self.assertEqual(title_model.next_up(
             meta, {"floor": {"season": 2, "episode": 2}}, [], "show", today="2026-01-01"), (1, 1))
         pointer = {"pointer": {"season": 2, "episode": 1}}
-        self.assertEqual(title_model.next_up(meta, pointer, [], "show", today="2026-01-01"), (2, 1))
-        positions = [{"key": "series:show:2:2", "position": 120, "duration": 600}]
+        self.assertEqual(title_model.next_up(meta, pointer, [], "show", today="2026-01-01"), (2, 2))
         self.assertEqual(title_model.next_up(
-            meta, pointer, positions, "show", today="2026-01-01"), (2, 2))
+            meta, {"pointer": {"season": 1, "episode": 2}}, [], "show", today="2026-01-01"), (2, 1))
+        # What the server answers after a finished episode.
+        self.assertEqual(title_model.next_up(
+            meta, {}, [{"key": "series:show:1:2", "position": 0, "duration": 0, "pending": True}], "show", today="2026-01-01"), (1, 2))
+        positions = [{"key": "series:show:1:2", "position": 120, "duration": 600}]
+        self.assertEqual(title_model.next_up(
+            meta, pointer, positions, "show", today="2026-01-01"), (1, 2))
 
     def test_next_up_handles_specials_wanted_episodes_and_future_releases(self):
         self.assertEqual(title_model.next_up(
@@ -121,7 +126,7 @@ class TitleModelTest(unittest.TestCase):
             {"pointer": {"season": 1, "episode": 1}}, [], "show", today="2026-01-01"))
 
         positions = [
-            {"key": "series:show:1:1", "position": 10, "duration": 100},
+            {"key": "series:show:1:1", "position": 99, "duration": 100},
             {"key": "series:show:1:2", "position": 60, "duration": 100},
         ]
         meta = {"videos": [

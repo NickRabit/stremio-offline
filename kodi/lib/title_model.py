@@ -155,21 +155,20 @@ def next_up(meta, watched, positions, series_id, wanted=None, today=None):
             episode = _episode(meta, pair[0], pair[1])
             if not episode or _future(episode, today):
                 continue
-            try:
-                resumable = model.resumable(position.get("position"), position.get("duration"))
-            except (TypeError, ValueError):
-                resumable = False
-            if resumable:
+            # The server also lists the episode after a finished one, at position 0.
+            at, length = position.get("position") or 0, position.get("duration") or 0
+            if not length or at / length < 0.94:
                 return pair
-
-    pointer = _pair(_dict(_dict(watched).get("pointer")))
-    if pointer:
-        episode = _episode(meta, pointer[0], pointer[1])
-        if episode and not _future(episode, today):
-            return pointer
 
     regular = [(season, one) for season in seasons(meta) if season != 0
                for one in episodes(meta, season)]
+    # The pointer is the episode finished last.
+    pointer = _pair(_dict(_dict(watched).get("pointer")))
+    last = next((at for at, (season, one) in enumerate(regular) if (season, one["episode"]) == pointer), -1)
+    if last >= 0:
+        after = next(((season, one["episode"]) for season, one in regular[last + 1:] if not _future(one, today)), None)
+        if after:
+            return after
     last = -1
     for at, (season, episode) in enumerate(regular):
         if is_watched(watched, season, episode["episode"]):

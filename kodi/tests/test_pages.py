@@ -73,7 +73,7 @@ class TitlePageTest(unittest.TestCase):
         self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getProperty("star") and page.shown), page.properties)
 
     def test_play_resumes_with_the_source_played_last(self):
-        page = title(FILM, positions=[{"key": "movie:tt1", "position": 600, "duration": 6000, "stableKey": "k2"}], sources=[SOURCE, {**SOURCE, "sourceId": "s2", "stableKey": "k2"}])
+        page = title(FILM, progress={"position": 600, "duration": 6000, "stableKey": "k2"}, sources=[SOURCE, {**SOURCE, "sourceId": "s2", "stableKey": "k2"}])
         self.settled(page)
         self.assertEqual(page.getProperty("play"), "Resume 10:00")
         page.onClick(21)
@@ -132,12 +132,38 @@ class TitlePageTest(unittest.TestCase):
         self.assertEqual(page.session.played[0][0]["progressKey"], "series:tt2:1:2")
 
     def test_coming_back_reads_the_position_again(self):
-        positions = [[], [{"key": "movie:tt1", "position": 90, "duration": 6000}]]
-        page = title(FILM, positions=lambda: positions.pop(0) if len(positions) > 1 else positions[0])
+        positions = [None, {"position": 90, "duration": 6000}]
+        page = title(FILM, progress=lambda key: positions.pop(0) if len(positions) > 1 else positions[0])
         self.settled(page)
         page.onInit()
         self.assertTrue(until(lambda: page.getProperty("resume") == "1"))
         self.assertEqual(len(page.shown), 1)
+
+    def test_a_film_that_ends_during_a_refresh_is_read_once_more(self):
+        gate, reads = threading.Event(), []
+
+        def progress(key):
+            reads.append(key)
+            if len(reads) == 2:
+                gate.wait(3)
+                return None
+            return {"position": 90, "duration": 6000} if len(reads) > 2 else None
+
+        page = title(FILM, progress=progress)
+        self.settled(page)
+        page.onInit()
+        self.assertTrue(until(lambda: len(reads) == 2))
+        page.played()
+        gate.set()
+        self.assertTrue(until(lambda: page.getProperty("resume") == "1"))
+
+    def test_an_episode_outside_the_list_of_positions_resumes(self):
+        page = title(SHOW, progress=lambda key: {"position": 300, "duration": 3000} if key == "series:tt2:1:2" else None)
+        self.settled(page)
+        page.getControl(71).at = 1
+        page.onClick(71)
+        self.assertTrue(until(lambda: page.session.played))
+        self.assertEqual(page.session.played[0][2], 300)
 
     def test_a_failed_title_can_be_tried_again_and_a_lost_sign_in_leaves(self):
         answers = [ApiError(502, "x", "Down"), {"name": "Name"}]

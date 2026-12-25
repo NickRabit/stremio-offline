@@ -43,6 +43,7 @@ class TitlePage(RowsPage):
         self._lock = threading.Lock()
         self._starting_turn = None
         self._refreshing_turn = None
+        self._refresh_again = False
         self._season_lock = threading.RLock()
 
     def start(self):
@@ -99,12 +100,27 @@ class TitlePage(RowsPage):
                 raise
             return False, None
 
+    def _positions(self):
+        """The whole list names one episode of a series and only the newest titles, so a film asks for its own."""
+        if self.kind == "movie":
+            key = "movie:%s" % self.title_id
+            known = self.client.progress(key)
+            return [{**known, "key": key}] if isinstance(known, dict) else []
+        return self.client.positions()
+
+    def _position(self, key):
+        known = title_model.position_of(self.positions or [], key)
+        if known or self.kind == "movie":
+            return known
+        ok, known = self._optional(self.client.progress, key)
+        return known if ok and isinstance(known, dict) else None
+
     def _load(self, turn):
         pool = ThreadPoolExecutor(max_workers=6)
         jobs = {
             pool.submit(self.client.meta, self.kind, self.title_id): "meta",
             pool.submit(self._optional, self.client.extras, self.kind, self.title_id): "extras",
-            pool.submit(self._optional, self.client.positions): "positions",
+            pool.submit(self._optional, self._positions): "positions",
             pool.submit(self._optional, self.client.watched, self.kind, self.title_id): "watched",
             pool.submit(self._optional, self.client.saved_titles): "saved",
         }
@@ -277,6 +293,8 @@ class TitlePage(RowsPage):
         else:
             self.setProperty("play", text(32039))
             self.clearProperty("resume")
+            if self.getFocusId() == 22:
+                self.setFocusId(21)
 
         if not self._watching() or not target:
             self.clearProperty("mark")
@@ -352,10 +370,10 @@ class TitlePage(RowsPage):
             control.addItems(items)
             if selected is not None and items:
                 control.selectItem(max(0, min(selected, len(items) - 1)))
-            for item, episode in zip(items, title_model.episodes(self.meta or {}, season)):
-                self.session.art.put(item, "card", episode.get("thumbnail"))
             self._season_shown = season
             self._episode_signature = signature
+            for item, episode in zip(items, title_model.episodes(self.meta or {}, season)):
+                self.session.art.put(item, "card", episode.get("thumbnail"))
             if focused:
                 xbmc.sleep(50)
                 if turn is not None and not self.current(turn):
@@ -388,7 +406,7 @@ class TitlePage(RowsPage):
             target = self._target(episode)
             if not target:
                 return
-            position = title_model.position_of(self.positions or [], target["key"])
+            position = self._position(target["key"])
             start = 0 if beginning or not self._resumable(position) else self._numbers(position)[0]
             wait = xbmcgui.DialogProgressBG()
             wait.create("Stremio Offline", text(32034))
@@ -407,7 +425,7 @@ class TitlePage(RowsPage):
             stable = position.get("stableKey") if isinstance(position, dict) else None
             chosen = model.pick(sources, stable)
             if chosen:
-                self._start_chosen(target, chosen, start)
+                self._start_chosen(target, chosen, start, position)
             elif sources:
                 self._show_panel(turn, target, sources, start)
             else:
@@ -420,8 +438,7 @@ class TitlePage(RowsPage):
         finally:
             self._end_start(turn)
 
-    def _start_chosen(self, target, source, start):
-        position = title_model.position_of(self.positions or [], target["key"])
+    def _start_chosen(self, target, source, start, position=None):
         card = title_model.play_card(
             self.kind, self.title_id, target["name"], target["poster"], position,
             season=target["season"], episode=target["episode"], episode_name=target["episode_name"])
@@ -441,7 +458,7 @@ class TitlePage(RowsPage):
             if not target:
                 self._show_panel(turn, None, [], 0)
                 return
-            position = title_model.position_of(self.positions or [], target["key"])
+            position = self._position(target["key"])
             start = self._numbers(position)[0] if self._resumable(position) else 0
             self.getControl(80).reset()
             self.setProperty("panelState", "loading")
@@ -573,10 +590,13 @@ class TitlePage(RowsPage):
 
     def _queue_refresh(self):
         with self._lock:
-            if not self.current(self.turn) or self._refreshing_turn == self.turn:
+            if not self.current(self.turn):
+                return
+            if self._refreshing_turn == self.turn:
+                # The one under way may have read before the film's last position was saved.
+                self._refresh_again = True
                 return
             self._refreshing_turn = self.turn
-            turn = self.turn
         self.work(self._refresh)
 
     def _refresh(self, turn):
@@ -584,7 +604,7 @@ class TitlePage(RowsPage):
         try:
             if not self.current(turn):
                 return
-            positions = pool.submit(self._optional, self.client.positions)
+            positions = pool.submit(self._optional, self._positions)
             watched = pool.submit(self._optional, self.client.watched, self.kind, self.title_id)
             ok_positions, fresh_positions = positions.result()
             ok_watched, fresh_watched = watched.result()
@@ -603,8 +623,12 @@ class TitlePage(RowsPage):
         finally:
             pool.shutdown(wait=False)
             with self._lock:
+                again = self._refresh_again and self._refreshing_turn == turn
+                self._refresh_again = False
                 if self._refreshing_turn == turn:
                     self._refreshing_turn = None
+            if again:
+                self._queue_refresh()
 
     def _refresh_episode_list(self, turn):
         if self.kind != "series" or self.meta is None or not self.current(turn):
@@ -644,9 +668,8 @@ class TitlePage(RowsPage):
                 self._fill_episodes(season, turn=turn)
 
     def _click_episode(self):
-        control = self.getControl(71)
-        at = control.getSelectedPosition()
-        season = self._season_shown
+        with self._season_lock:
+            at, season = self.getControl(71).getSelectedPosition(), self._season_shown
         found = title_model.episodes(self.meta or {}, season) if season is not None else []
         if not 0 <= at < len(found):
             return
