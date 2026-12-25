@@ -2,7 +2,9 @@ package cz.stremiooffline.tv.ui
 
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** When a refresh that failed over content still on screen is asked again on its own. A television
  *  back from standby has no network for the first seconds. */
@@ -21,6 +23,9 @@ internal suspend fun <T : Any> retrying(refresh: suspend () -> T): T? {
   }
   return null
 }
+
+/** A change the person asked for: leaving the screen must not take it back half way. */
+internal suspend fun <T> sent(change: suspend () -> T): T = withContext(NonCancellable) { change() }
 
 /** Reads again as many entries as are on screen, so that coming back keeps the place in a long list. */
 internal suspend fun <P> readAgain(loaded: () -> Int, received: (P) -> Int, total: (P) -> Int, read: suspend (skip: Int) -> P): List<P> {

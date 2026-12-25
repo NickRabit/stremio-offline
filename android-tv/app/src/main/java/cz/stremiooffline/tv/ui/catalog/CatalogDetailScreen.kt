@@ -1,6 +1,7 @@
 package cz.stremiooffline.tv.ui.catalog
 
 import cz.stremiooffline.tv.ui.retrying
+import cz.stremiooffline.tv.ui.sent
 import cz.stremiooffline.tv.ui.genreLabeler
 import cz.stremiooffline.tv.ui.runtimeLabel
 import androidx.compose.ui.platform.LocalConfiguration
@@ -597,6 +598,7 @@ fun CatalogDetailScreen(
               emptyList()
             }
             updates.withLock {
+              if (request != pick.localRequest) return@withLock
               if (part.isNotEmpty()) pick.streams = pick.streams + part
               pick.pendingSources -= 1
               pick.settle()
@@ -1015,13 +1017,24 @@ fun CatalogDetailScreen(
     }
   }
 
+  // Kept, the position still has its button; removed, it takes the button with it.
+  LaunchedEffect(ui.forget.panelOpen) {
+    if (ui.forget.panelOpen) {
+      ui.forget.wasOpen = true
+    } else if (ui.forget.wasOpen) {
+      ui.forget.wasOpen = false
+      runCatching { (if (ui.forget.busy) focus.primary else focus.forgetOpener).requestFocus() }
+    }
+  }
+
   // Back on the library panel hands the remote back to the To library button that opened it.
   LaunchedEffect(save.libraryPanelOpen) {
     if (save.libraryPanelOpen) {
       save.libraryWasOpen = true
     } else if (save.libraryWasOpen) {
       save.libraryWasOpen = false
-      runCatching { focus.libraryOpener.requestFocus() }
+      // The button cannot hold the remote while its request runs.
+      runCatching { (if (save.queueBusy) focus.primary else focus.libraryOpener).requestFocus() }
     }
   }
 
@@ -1110,17 +1123,19 @@ fun CatalogDetailScreen(
   fun queueTo(stream: StreamDto, target: DownloadTargetDto?) {
     val media = mediaFor(meta, args, pick.selectedVideo, settings)
     val title = playerTitle
+    val shown = args.meta.id
     save.queueBusy = true
     scope.launch {
       try {
-        val job = api.download(title, stream.sourceId, media, target)
+        val job = sent { api.download(title, stream.sourceId, media, target) }
+        if (pick.titleShown != shown) return@launch
         save.queuedSourceId = stream.sourceId
         notice(if (job.status == "waiting") texts.waiting else texts.queued, CatalogNotice.Success)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
         // A refusal carries the server's own explanation; the catalogue line is the fallback.
-        notice(error.serverMessage ?: texts.notAllowed.takeIf { error.failure == ApiFailure.Forbidden }, CatalogNotice.Failure)
+        if (pick.titleShown == shown) notice(error.serverMessage ?: texts.notAllowed.takeIf { error.failure == ApiFailure.Forbidden }, CatalogNotice.Failure)
       } finally {
         save.queueBusy = false
       }
@@ -1303,19 +1318,26 @@ fun CatalogDetailScreen(
     if (favouriteBusy) return
     favouriteBusy = true
     val wanted = !favourite
+    val shown = args.meta.id
     favourite = wanted
     scope.launch {
       try {
-        favourite = args.backend.setFavourite(api, wanted) ?: run {
-          // The addon is picked as the position's is: the catalogue's, else the source's.
-          val addonKey = args.addonKey ?: activeStream?.addonKey?.takeIf { it.isNotBlank() }
-          api.setWatchlist(args.type, meta.id, meta.name, meta.poster, wanted, addonKey).favorite
+        val stored = sent {
+          args.backend.setFavourite(api, wanted) ?: run {
+            // The addon is picked as the position's is: the catalogue's, else the source's.
+            val addonKey = args.addonKey ?: activeStream?.addonKey?.takeIf { it.isNotBlank() }
+            api.setWatchlist(args.type, meta.id, meta.name, meta.poster, wanted, addonKey).favorite
+          }
         }
+        // Another title may have been opened meanwhile, and the star on screen is its own.
+        if (pick.titleShown == shown) favourite = stored
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        favourite = !wanted
-        notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
+        if (pick.titleShown == shown) {
+          favourite = !wanted
+          notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
+        }
       } finally {
         favouriteBusy = false
         titleStatus.reload()
@@ -1330,8 +1352,12 @@ fun CatalogDetailScreen(
     ui.forget.panelOpen = false
     scope.launch {
       try {
-        val handled = args.backend.forget(api, activeStream)
-        if (!handled && args.backend.catalogue) api.forgetProgress(forgetKeys, unwatched = true)
+        val stream = activeStream
+        val keys = forgetKeys
+        sent {
+          val handled = args.backend.forget(api, stream)
+          if (!handled && args.backend.catalogue) api.forgetProgress(keys, unwatched = true)
+        }
         ui.forget.done = true
         if (!args.backend.catalogue) {
           ui.episodeProgress = args.backend.episodeProgress(api)
@@ -1665,6 +1691,7 @@ fun CatalogDetailScreen(
         unwatched = if (forgetKeys.isNotEmpty() || marks.filmUnwatchOnly(forgetKeys)) catalogAction(
           TagCatalogForget, stringResource(R.string.media_server_unwatch), EyeOffIcon,
           enabled = !ui.forget.busy,
+          modifier = Modifier.focusRequester(focus.forgetOpener),
         ) {
           if (marks.filmUnwatchOnly(forgetKeys)) {
             // This button goes once the film reads as unwatched: hand focus to Play first.
@@ -1681,9 +1708,12 @@ fun CatalogDetailScreen(
           stringResource(R.string.media_server_mark_watched),
           EyeIcon,
         ) {
+            if (ui.watchedBusy) return@catalogAction
+            val shown = args.meta.id
+            ui.watchedBusy = true
             scope.launch {
               try {
-                if (
+                sent { if (
                   !args.backend.markWatched(
                     api,
                     activeStream,
@@ -1703,7 +1733,8 @@ fun CatalogDetailScreen(
                     null,
                     final = true,
                   )
-                }
+                } }
+                if (pick.titleShown != shown) return@launch
                 if (!args.backend.catalogue) {
                   ui.episodeProgress = runCatching { args.backend.episodeProgress(api) }
                     .getOrDefault(ui.episodeProgress)
@@ -1728,7 +1759,9 @@ fun CatalogDetailScreen(
               } catch (cancelled: CancellationException) {
                 throw cancelled
               } catch (error: ApiError) {
-                notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
+                if (pick.titleShown == shown) notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
+              } finally {
+                ui.watchedBusy = false
               }
             }
         } else null,
@@ -2278,6 +2311,7 @@ internal fun seriesEntry(entries: List<ProgressEntryDto>, metaId: String): Progr
  *  limit ART can verify, so each extra local would risk a VerifyError on a real device. */
 private class ForgetState {
   var panelOpen by mutableStateOf(false)
+  var wasOpen by mutableStateOf(false)
   var busy by mutableStateOf(false)
   /** The card's own keys stop counting once they have been forgotten. */
   var done by mutableStateOf(false)
@@ -2339,6 +2373,7 @@ private class DetailFocus {
   val libraryOpener = FocusRequester()
   val libraryPanel = FocusRequester()
   val forgetPanel = FocusRequester()
+  val forgetOpener = FocusRequester()
   var actionRowFocused by mutableStateOf(false)
   var toLibraryFocused by mutableStateOf(false)
   var startOverFocused by mutableStateOf(false)
@@ -2362,6 +2397,7 @@ private class DetailUiState {
   val extras = TitleExtrasState()
   /** The ↓ button's panel for this film or the selected episode. */
   var titleDownload by mutableStateOf(false)
+  var watchedBusy by mutableStateOf(false)
 }
 
 /** One remote library's matched versions of the open title or episode, and whether it failed. */

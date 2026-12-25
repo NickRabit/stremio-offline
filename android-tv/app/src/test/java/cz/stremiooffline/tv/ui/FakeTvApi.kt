@@ -1500,11 +1500,13 @@ open class FakeTvApi : TvApi, ProfileApi {
     final: Boolean,
     shuffle: Boolean,
   ) {
+    progressSaveGate?.await()
     progressSaveFailure?.let { throw ApiError(it) }
     progressSaves += ProgressSave(key, position, duration, title, path, poster, addonKey, remote, stableKey, final, shuffle)
   }
 
   var progressSaveFailure: ApiFailure? = null
+  var progressSaveGate: CompletableDeferred<Unit>? = null
 
   /** Every `saveProgress()` call in order, so a test can name the key and the numbers behind it. */
   val progressSaves: MutableList<ProgressSave> = mutableListOf()

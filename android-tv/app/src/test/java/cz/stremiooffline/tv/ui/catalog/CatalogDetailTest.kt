@@ -2355,6 +2355,81 @@ class CatalogDetailTest {
   }
 
   @Test
+  fun `backing out of Forget returns the remote to its button`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    api.progressValues["movie:tt1"] = ProgressDto(38.6, 120.0)
+    mount(api, movieArgs())
+    compose.waitForIdle()
+
+    focusFromLeft(TagCatalogForget)
+    press(Key.DirectionCenter)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagCatalogForgetPanel).assertDoesNotExist()
+    compose.onNodeWithTag(TagCatalogForget).assertIsFocused()
+  }
+
+  @Test
+  fun `OK twice on Mark watched stores it once`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    val gate = CompletableDeferred<Unit>()
+    api.progressSaveGate = gate
+    mount(api, movieArgs())
+    compose.waitForIdle()
+
+    focusOn(TagCatalogMarkWatched)
+    press(Key.DirectionCenter)
+    press(Key.DirectionCenter)
+    gate.complete(Unit)
+    compose.waitForIdle()
+    assertEquals(1, api.progressSaves.size)
+  }
+
+  @Test
+  fun `a star still on its way neither moves to the next title nor is lost by leaving`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    val gate = CompletableDeferred<Unit>()
+    api.watchlistGate = gate
+    var answered = 0
+    api.watchlistAnswer = { answered++; true }
+    val second = mutableStateOf(false)
+    val open = mutableStateOf(true)
+    compose.setContent {
+      if (open.value) CatalogDetailScreen(
+        api = api,
+        args = if (second.value) movieArgs().copy(meta = MetaDto(id = "tt2", type = "movie", name = "Other")) else movieArgs(),
+        imageUrl = { null },
+        onPlay = { played += it },
+        onBack = {},
+      )
+    }
+    compose.waitForIdle()
+    focusOn(TagCatalogFavourite)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagCatalogFavourite).assertTextContains("★")
+
+    compose.runOnIdle { second.value = true }
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitForIdle()
+    assertEquals(1, answered)
+    compose.onNodeWithTag(TagCatalogFavourite).assertTextContains("☆")
+
+    val leaving = CompletableDeferred<Unit>()
+    api.watchlistGate = leaving
+    focusOn(TagCatalogFavourite)
+    press(Key.DirectionCenter)
+    compose.runOnIdle { open.value = false }
+    compose.waitForIdle()
+    leaving.complete(Unit)
+    compose.waitUntil(5_000) { answered == 2 }
+  }
+
+  @Test
   fun `a series with stored progress forgets the show's episode key`() {
     val api = seriesApi()
     api.metaValues["series:tt1"] = seriesMeta(v1(), v2())
