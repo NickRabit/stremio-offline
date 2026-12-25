@@ -26,9 +26,10 @@ import okhttp3.Request
 object WatchNextPublisher {
   private val mutex = Mutex()
 
-  suspend fun publish(context: Context, api: TvApi) {
-    if (Build.VERSION.SDK_INT < 26) return
-    mutex.withLock {
+  /** False when the list could not be read or written, so that it is worth asking again. */
+  suspend fun publish(context: Context, api: TvApi): Boolean {
+    if (Build.VERSION.SDK_INT < 26) return true
+    return mutex.withLock {
       withContext(Dispatchers.IO) {
         try {
           val entries = watchNextEntries(
@@ -88,9 +89,11 @@ object WatchNextPublisher {
           for (entry in plan.insert) {
             resolver.insert(WatchNextPrograms.CONTENT_URI, entry.contentValues(context, artDir))
           }
+          true
         } catch (error: Throwable) {
           if (error is CancellationException) throw error
           logFailure("publish", error)
+          false
         }
       }
     }

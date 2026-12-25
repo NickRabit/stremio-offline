@@ -84,6 +84,8 @@ data class FavoritesPage(
   val pending: Boolean,
   /** A media server that could not be read, with the local stars kept. */
   val partial: Boolean = false,
+  /** How many entries the server sent, the ones of an unknown kind included: the next page starts after them. */
+  val received: Int = items.size,
 )
 
 /** The favourites JSON with `kind` as the discriminator; an item of an unknown kind drops. */

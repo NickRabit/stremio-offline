@@ -7,7 +7,10 @@ import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.compose.LocalPlatformContext
 import coil3.disk.DiskCache
+import java.io.File
 import java.security.MessageDigest
+import java.util.UUID
+import kotlin.concurrent.thread
 import okio.Path.Companion.toOkioPath
 
 internal val LocalSessionImageLoader = staticCompositionLocalOf<ImageLoader?> { null }
@@ -34,7 +37,11 @@ internal fun imageCacheKey(address: String, username: String): String =
 internal fun sessionImageDiskCache(context: Context, address: String, username: String): DiskCache {
   val root = context.cacheDir.resolve(IMAGE_CACHE_DIR)
   val key = imageCacheKey(address, username)
-  root.listFiles()?.filter { it.name != key }?.forEach { it.deleteRecursively() }
+  // Renamed first: a quick way back to this account must not open a folder that is being deleted.
+  val left = root.listFiles().orEmpty().filter { it.name != key }.mapNotNull { folder ->
+    root.resolve("left-${UUID.randomUUID()}").takeIf(folder::renameTo)
+  }
+  if (left.isNotEmpty()) thread(name = "image-cache-cleanup") { left.forEach(File::deleteRecursively) }
   return DiskCache.Builder()
     .directory(root.resolve(key).toOkioPath())
     .maxSizeBytes(IMAGE_CACHE_MAX_BYTES)

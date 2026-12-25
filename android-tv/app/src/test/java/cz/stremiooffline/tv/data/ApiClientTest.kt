@@ -493,6 +493,16 @@ class ApiClientTest {
   }
 
   @Test
+  fun `a switch whose answer broke off after the headers still counts`() = runTest {
+    val api = client(start())
+    server.enqueue(
+      MockResponse().setBody("""{"username":"jana","language":"cs"}""" + " ".repeat(200_000))
+        .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
+    )
+    assertTrue(api.switchProfile("usr_jana") is SwitchOutcome.Switched)
+  }
+
+  @Test
   fun `switchProfile maps 200 401 403 404 and 429`() = runTest {
     val api = client(start())
 
