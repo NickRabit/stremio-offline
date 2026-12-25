@@ -164,7 +164,7 @@ test("a library role is enough to look after that library, and only that one", a
   assert.deepEqual([...new Set(await rooted("?for=files"))], [films]);
 });
 
-test("a disk's answer reaches an ordinary account without the path on the host", { skip: process.getuid?.() === 0 && "root ignores the permission bits" }, async () => {
+test("a disk's answer reaches an ordinary account without the path on the host", { skip: process.platform === "win32" || process.getuid?.() === 0 ? "the permission bits do not lock a folder here" : false }, async () => {
   const { cookie } = accounts.manager;
   await put("films/Locked/One.mkv");
   const locked = path.join(workDir, "media", "films", "Locked");

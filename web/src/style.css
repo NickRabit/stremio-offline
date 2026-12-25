@@ -1718,6 +1718,7 @@ img.broken{visibility:hidden}
 /* The pane is the scroller now. A list that filled a fixed box inside a page that also
    scrolled gave the same gesture two meanings; here it simply takes the room that is left. */
 .user-edit-body .user-edit-section:has(>.user-grant-list){align-content:stretch;grid-template-rows:auto minmax(0,1fr)}
+.user-edit-body .user-edit-section:has(>.user-grant-list+*){align-content:start;grid-template-rows:minmax(0,max-content) max-content}
 .user-edit-body .user-grant-list{max-height:none;min-height:0}
 .user-edit-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start;gap:12px}
 .user-edit-field{display:grid;gap:6px;min-width:0}
