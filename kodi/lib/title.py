@@ -443,6 +443,7 @@ class TitlePage(RowsPage):
             if chosen:
                 self._start_chosen(target, chosen, start, position)
             elif sources:
+                self._panel_target = target
                 self._show_panel(turn, target, sources, start)
             else:
                 say(text(32026))
@@ -523,7 +524,7 @@ class TitlePage(RowsPage):
             items.append(item)
         control = self.getControl(80)
         with self._panel_lock:
-            if not done and self._panel_target is not target:
+            if self._panel_target is not target:
                 return
             first = self.getFocusId() != 80
             at = control.getSelectedPosition()
@@ -531,23 +532,22 @@ class TitlePage(RowsPage):
             control.reset()
             control.addItems(items)
             self.sources = sources
-            self._panel_target = target
             self._panel_start = start
             if kept:
                 control.selectItem(next((at for at, one in enumerate(sources) if one["id"] == kept), 0))
-        self.setProperty("panelState", "ready" if items else "empty" if done else "loading")
-        self.setProperty("panelMore", "" if done else "1")
-        self.setProperty("panel", "1")
+            self.setProperty("panelState", "ready" if items else "empty" if done else "loading")
+            self.setProperty("panelMore", "" if done else "1")
+            self.setProperty("panel", "1")
         if items and first:
             xbmc.sleep(50)
             if self.current(turn) and self._panel_target is target:
                 self.setFocusId(80)
 
     def _close_panel(self, focus=23):
-        self.clearProperty("panel")
-        self.clearProperty("panelState")
-        self.clearProperty("panelMore")
-        self._panel_target = None
+        with self._panel_lock:
+            for name in ("panel", "panelState", "panelMore"):
+                self.clearProperty(name)
+            self._panel_target = None
         self.setFocusId(focus)
 
     def _click_source(self):

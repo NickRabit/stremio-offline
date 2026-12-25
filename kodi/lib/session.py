@@ -18,6 +18,7 @@ class Session:
         self.ending = False
         # How many times a page came back to the screen; tells `watch` the picture was left.
         self.returns = 0
+        self._asked = 0
         self.waiting = threading.Lock()
         # Held while a change goes to the server, so a page that reads next sees it.
         self.writes = threading.Lock()
@@ -48,6 +49,7 @@ class Session:
         """Plays in the background, one film at a time; a new one stops the one that plays.
         `after(ended)` runs in the worker once it is over."""
         if not self.opening() and self.waiting.acquire(False):
+            self._asked += 1
             threading.Thread(target=self._take_over, args=(wanted, chosen, start, after), daemon=True).start()
 
     def opening(self):
@@ -55,6 +57,7 @@ class Session:
         return self.busy.locked() and not self.film and not self.ending
 
     def _take_over(self, wanted, chosen, start, after):
+        own = self._asked
         try:
             if self.film:
                 xbmc.Player().stop()
@@ -66,7 +69,8 @@ class Session:
         self.ending = False
         ended = self._play(wanted, chosen, start)
         if after and ended is not None and not self.closing:
-            after(ended)
+            # A film that made way for another one leads to no next episode.
+            after(ended and own == self._asked)
 
     def _play(self, wanted, chosen, start):
         """Whether the film played to its end, or None when it did not get that far."""

@@ -436,6 +436,13 @@ class SessionTest(unittest.TestCase):
             self.assertTrue(until(lambda: begun == ["a", "b"]))
             gate.set()
             self.assertTrue(until(lambda: over == [False, True] and not own.busy.locked()))
+            own.play("b", after=over.append)
+            self.assertTrue(until(own.opening))
+            own.film = "address"
+            own.play("a", after=over.append)
+            self.assertTrue(until(lambda: over[2:] == [False]))
+            gate.set()
+            self.assertTrue(until(lambda: over[2:] == [False, False]))
         finally:
             session.play, session.xbmc.Player = real, object
 

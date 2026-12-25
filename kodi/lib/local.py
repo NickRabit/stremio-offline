@@ -39,6 +39,7 @@ class LocalPage(GridPage):
             self.total = None
             self.done = True
             self._raws = None
+            self._pending_used = False
         self.setProperty("heading", self.heading)
         self.setProperty("first", text(32021))
         self.setProperty("second", "")
@@ -100,11 +101,11 @@ class LocalPage(GridPage):
             return text(32078)
         return text(32076) if not cards else ""
 
-    def _normal_after(self, answer, cards, first):
+    def _normal_after(self, answer, raws, first):
         total = self._total(answer.get("total")) if isinstance(answer, dict) else None
         if total is not None:
             self.total = total
-        if not cards:
+        if not raws:
             self.done = True
             return
         self.skip += PAGE
@@ -136,14 +137,14 @@ class LocalPage(GridPage):
                 self._raws = list(raws)
                 self._add_cards(cards)
                 self.paths = list(paths)
-            elif not cards:
+            elif not raws:
                 self.done = True
                 return
             else:
                 self._add_cards(cards)
                 self.paths.extend(paths)
                 self.pages += 1
-            self._normal_after(answer, cards, first)
+            self._normal_after(answer, raws, first)
         if not first:
             return
         self.setProperty("note", self._note(answer, cards))

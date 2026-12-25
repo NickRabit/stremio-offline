@@ -1,7 +1,7 @@
 # Kodi client: specification
 
-Status: steps 1 and 2 are built as a [trial add-on](../kodi/README.md) and wait for a
-real box. Written on 2026-12-25 against 0.8.77, after trials in Kodi 21.2. The
+Status: steps 1 to 4 and the updates from step 5 are built as a
+[trial add-on](../kodi/README.md) and wait for a real box. Written on 2026-12-25 against 0.8.77, after trials in Kodi 21.2. The
 [roadmap](roadmap.md) owns the priority; this file owns the scope and the contracts. The screens are drawn in the
 [prototype](kodi-client-prototype/index.html).
 
@@ -151,10 +151,16 @@ Quality, language, size and where it comes from. Library copies come first, then
 the order the account's rules give. A source that breaks a rule is marked, and an
 unknown value says it is unknown. *Play* takes the first one that fits.
 
+The search starts with the title page. Libraries and addons are asked one by one and
+at once, and the list fills as they answer. *Play* waits for all of them, unless the
+source played last time is there, or five seconds have passed and a source that meets
+the account's rule is there.
+
 ### Next episode
 
-A small panel over the end of the picture with a countdown, *Play now* and
-*Cancel*. It follows the account's autoplay setting and *Still watching?*.
+A countdown after the end of an episode, with *Cancel*. It follows *Still watching?*
+of the account. The account's earlier times for the offer, before the end, are not
+used yet.
 
 - Catalogue series: the next episode in the series metadata.
 - Local files: `GET /api/library/next/:sourceId`.
@@ -172,7 +178,7 @@ account and stays on the web.
 | --- | --- | --- |
 | Arrows | Move | Kodi's own |
 | OK | Open | Kodi's own |
-| Back | One step back; on Home asks before leaving | Kodi's own |
+| Back | One step back; on Home opens a menu | Ends and returns to the page |
 | Stop | Nothing | Ends and returns to the detail |
 | Context | Card menu | Kodi's own |
 
@@ -315,6 +321,10 @@ Kodi's menus, and in Kodi 21.3 on a Mac, where HDR10 decodes in hardware.
 with genres and further pages, and search ran in Kodi 21.2 against a made-up addon,
 also with secure mode off.
 
+**Steps 3 to 5, in part.** In Kodi 21.2 in a container: leaving a film with Back, also
+at its first picture, starting another, the end of an episode with its countdown, and
+an installation from the server followed by an update to a newer version.
+
 **Not tried:** Jellyfin, Emby and Plex in Kodi (read in the code only), and
 anything on a real box.
 
@@ -346,9 +356,9 @@ Each step ends with something that can be tried on the Vero.
 | 6 | Skip intro and recap | |
 | Later | Lists, following, downloads to the server, account switching | |
 
-Steps 2 to 5 together are version 1. The zip and the repository are made by the
-release workflow with the app's version. Kodi's official repository is not
-planned at first.
+Steps 2 to 5 together are version 1. The server's image carries the add-on in the
+server's version and serves it with a repository at `/kodi/`, so the two always fit
+together and Kodi updates by itself. Kodi's official repository is not planned at first.
 
 ## Verification
 
