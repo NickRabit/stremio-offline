@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, test } from "node:test";
 import { Readable } from "node:stream";
-import { SharedReadHeld, SharedRemoteReads, SharedReadUnusable, type SharedReadLimits } from "./shared-remote-read.js";
+import { SharedReadHeld, SharedRemoteReads, SharedReadUnusable, SourceBusy, type SharedReadLimits } from "./shared-remote-read.js";
 
 const KIB = 1024;
 const limits = (over: Partial<SharedReadLimits> = {}): SharedReadLimits => ({
@@ -296,6 +296,55 @@ test("a read that moves is joined before one that is held back", async () => {
   for (let i = 0; i < 20; i += 1) await settle();
   const moving = reads.open("film", stopped.read.filled)!;
   assert.ok(reads.join("film", stopped.read.filled)!.read === moving.read);
+});
+
+test("a request whose bytes are all here is answered from them, held back or not", async () => {
+  const reads = new SharedRemoteReads(limits({ ahead: 64 * KIB }));
+  const file = film(1024 * KIB);
+  const answer = { size: file.length, end: file.length - 1, contentType: undefined };
+  const stopped = reads.open("film", 128 * KIB)!;
+  stopped.read.feed(Readable.from(body(file, 128 * KIB).chunks), answer, async () => { throw new Error("no reopen"); }, 0);
+  const left = reads.open("film", 64 * KIB)!;
+  left.read.feed(Readable.from(body(file, 64 * KIB).chunks), { ...answer }, async () => { throw new Error("no reopen"); }, 0);
+  for (let i = 0; i < 20; i += 1) await settle();
+  left.read.detach(left.reader);
+  reads.letGo("film");
+  assert.equal(stopped.read.heldBack, true);
+  const from = left.read.filled + 4 * KIB;
+  const probe = reads.join("film", from, from + 8 * KIB - 1)!;
+  assert.ok(probe.read === stopped.read);
+  assert.deepEqual(await collect(probe.read.read(probe.reader, from + 8 * KIB - 1)), file.subarray(from, from + 8 * KIB));
+});
+
+test("a reader that only pauses while its buffer is full is waited for", async () => {
+  const reads = new SharedRemoteReads(limits({ stillMs: 400 }));
+  const file = film(512 * KIB);
+  const slow = reads.open("film", 0)!;
+  slow.read.feed(body(file, 0).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  const pausing = (async () => {
+    for await (const _ of slow.read.read(slow.reader, file.length - 1)) await new Promise((resolve) => setTimeout(resolve, 100));
+  })();
+  const second = reads.join("film", 0)!;
+  assert.deepEqual(await collect(second.read.read(second.reader, file.length - 1, 20)), file);
+  await pausing;
+});
+
+test("a read that gave its connection up waits for a busy source, but not for ever", async () => {
+  for (const frees of [true, false]) {
+    const reads = new SharedRemoteReads(limits({ busyMs: frees ? 5_000 : 600 }));
+    const file = film(512 * KIB);
+    const { read, reader } = reads.open("film", 0)!;
+    let asked = 0;
+    read.feed(Readable.from(body(file, 0).chunks), { size: file.length, end: file.length - 1, contentType: undefined }, async (at) => {
+      asked += 1;
+      if (!frees || asked < 3) throw new SourceBusy();
+      return Readable.from(body(file, at).chunks);
+    }, 0);
+    for (let i = 0; i < 20; i += 1) await settle();
+    assert.equal(read.suspend(), true);
+    if (frees) assert.deepEqual(await collect(read.read(reader, file.length - 1)), file);
+    else await assert.rejects(collect(read.read(reader, file.length - 1)), SourceBusy);
+  }
 });
 
 test("a read opened without a pin keeps nothing from where it began", async () => {

@@ -2891,7 +2891,7 @@ const readThenDrop = async (harness: Harness, resourceId: string, from: number, 
   return Buffer.concat(parts);
 };
 
-const roomyReads = () => new SharedRemoteReads({ tail: 32 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 2 * 1024 * 1024 });
+const roomyReads = () => new SharedRemoteReads({ tail: 32 * 1024 * 1024, ahead: 4 * 1024 * 1024, joinAhead: 1024 * 1024, idleMs: 5_000, maxReads: 4, staleMs: 2_000, silentMs: 10_000, pin: 2 * 1024 * 1024, stillMs: 100, busyMs: 20_000 });
 
 test("a player that drops its read and asks again from where it stopped is served from the same source read", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });
@@ -2914,7 +2914,7 @@ test("a player that drops its read and asks again from where it stopped is serve
 
 /** A host whose film is asked for by a player that leaves its first read open and unread, as Kodi
  *  does. Resolves with where the server's read of the source stopped. */
-const heldFilm = async (t: TestContext, oneConnection: boolean) => {
+const heldFilm = async (t: TestContext, oneConnection: boolean | "strict") => {
   process.env.ALLOW_PRIVATE_ADDONS = "1";
   const file = filmBytes(48 * 1024 * 1024);
   const ranges: string[] = [];
@@ -2922,10 +2922,10 @@ const heldFilm = async (t: TestContext, oneConnection: boolean) => {
   let open = 0;
   const host = http.createServer(async (req, res) => {
     const range = String(req.headers.range ?? "");
-    for (let waited = 0; oneConnection && open > 0 && waited < 300; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    for (let waited = 0; oneConnection === true && open > 0 && waited < 300; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
     if (oneConnection && open > 0) { refused.push(range); return void res.writeHead(429).end(); }
     open += 1;
-    res.once("close", () => { open -= 1; });
+    res.once("close", () => { setTimeout(() => { open -= 1; }, oneConnection === "strict" ? 100 : 0); });
     ranges.push(range);
     const start = Number(/^bytes=(\d+)-/.exec(range)?.[1] ?? 0);
     res.writeHead(206, { "content-type": "video/mp4", etag: '"film"', "content-length": file.length - start, "content-range": `bytes ${start}-${file.length - 1}/${file.length}` });
@@ -2935,7 +2935,7 @@ const heldFilm = async (t: TestContext, oneConnection: boolean) => {
   await once(host, "listening");
   t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; host.closeAllConnections(); host.close(); });
   const reads = roomyReads();
-  const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: reads, sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) });
   t.after(harness.close);
   const resourceId = registry.mediaStream({ url: `http://127.0.0.1:${(host.address() as AddressInfo).port}/film.mp4` } as StreamItem, ADA).resourceId;
   const first = await new Promise<http.IncomingMessage>((resolve, reject) => {
@@ -2978,6 +2978,30 @@ for (const oneConnection of [false, true]) {
     assert.ok(Number(/=(\d+)-/.exec(ranges[1]!)![1]) > from, "only the rest was asked for");
     assert.deepEqual(refused, []);
     first.destroy();
+  });
+}
+
+for (const [where, past] of [["just past", 512 * 1024], ["behind", -2 * 1024 * 1024]] as const) {
+  test(`a host that turns a second connection away at once serves both a paused read and one from ${where} where it stopped`, { timeout: 30_000 }, async (t) => {
+    const { file, ranges, refused, first, parked, get } = await heldFilm(t, "strict");
+    const from = parked + past;
+    const second = await get(from);
+    assert.equal(second.status, 206);
+    // The paused player reads on once the second read has the only connection.
+    const parts: Buffer[] = [];
+    const whole = (async () => {
+      while (ranges.length < 2) await new Promise((resolve) => setTimeout(resolve, 10));
+      for await (const part of first) parts.push(part as Buffer);
+    })();
+    const rest: Buffer[] = [];
+    for await (const part of second.body!) {
+      rest.push(Buffer.from(part));
+      if (rest.length % 64 === 0) await new Promise((resolve) => setTimeout(resolve, 20));
+    }
+    assert.ok(Buffer.concat(rest).equals(file.subarray(from)), "the second read");
+    await whole;
+    assert.ok(Buffer.concat(parts).equals(file), "the paused read");
+    assert.ok(refused.length > 0, "the host did turn a connection away");
   });
 }
 
