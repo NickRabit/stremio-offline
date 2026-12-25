@@ -322,7 +322,10 @@ class TitleTest(unittest.TestCase):
         at = {"e12": 0}
 
         def remote_state(library_id, item_id):
-            return {"position": at.get(item_id, 0), "duration": 1000, "watched": False}
+            place = at.get(item_id, 0)
+            if isinstance(place, ApiError):
+                raise place
+            return {"position": 0 if place is True else place, "duration": 1000, "watched": place is True}
 
         page = self.open({"name": "Show", "page": ("remote", "lib", "show")}, remote_item=item("show", "series", "Show"),
                          remote_episodes={"items": episodes}, remote_state=remote_state, remote_resume={"items": []},
@@ -345,6 +348,13 @@ class TitleTest(unittest.TestCase):
         page.played()
         self.assertTrue(until(lambda: page.getProperty("play") == "Resume 5:00"), page.properties)
         self.assertEqual(page.getProperty("next"), "S01E02 · Part")
+        at["e12"] = ApiError(502, "x", "Down")
+        page.played()
+        self.assertTrue(until(lambda: page._refreshing_turn is None))
+        self.assertEqual(page.getProperty("play"), "Resume 5:00")
+        at["e12"] = True
+        page.played()
+        self.assertTrue(until(lambda: page.getProperty("next") == "S02E01 · Part"), page.properties)
 
     def test_a_film_whose_position_cannot_be_read_does_not_open(self):
         def remote_state(library_id, item_id):

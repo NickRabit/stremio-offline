@@ -485,8 +485,9 @@ class RemoteTitlePage(TitlePage):
         if self.kind == "series" and self._season_shown is not None:
             if not self.view.load_season(self._season_shown, replace=True):
                 return
-            if self._picked and self._picked[0] != self._season_shown:
-                self.view.states.pop(self.view.by_pair.get(self._picked), None)
+            picked = self._picked
+            if picked and picked[0] != self._season_shown and not self.view._fetch([self.view.by_pair.get(picked)], True):
+                return
         if self.current(turn):
             super()._refresh(turn)
 

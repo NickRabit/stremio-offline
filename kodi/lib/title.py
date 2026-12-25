@@ -42,14 +42,15 @@ class TitlePage(RowsPage):
         self._panel_target = None
         self._panel_start = 0
         self._lock = threading.Lock()
-        self._starting_turn = None
+        self._starting = None
         self._refreshing_turn = None
         self._refresh_again = False
         self._season_lock = threading.RLock()
         self._panel_lock = threading.RLock()
         self._last = None
         self._searches = {}
-        # The episode the person chose; without one the page offers the next to watch.
+        # The episode the person chose; without one the page offers the next to watch. `_picks`
+        # counts the choices, so work begun for an earlier one can tell it is late.
         self._picked = None
         self._picks = 0
         self._picked_position = None
@@ -265,29 +266,30 @@ class TitlePage(RowsPage):
         self._picked, self._picked_position = episode, None
         self.next_episode = episode
         self._update_properties()
-        self.work(self._prepare_picked, episode)
+        self._close_panel(21)
+        self.work(self._prepare_picked, episode, self._picks)
 
-    def _prepare_picked(self, turn, episode):
+    def _prepare_picked(self, turn, episode, picks):
         target = self._target(episode)
         self._search(target)
-        self._read_picked(episode)
-        if self.current(turn) and self._picked == episode:
+        self._read_picked(episode, picks)
+        if self.current(turn) and picks == self._picks:
             self._update_properties()
 
-    def _read_picked(self, episode):
+    def _read_picked(self, episode, picks):
         """The list of positions names one episode of a series, so another one asks for its own."""
         key = self._target(episode)["key"]
         if title_model.position_of(self.positions or [], key):
             return
         ok, known = self._optional(self.client.progress, key)
-        if ok and self._picked == episode:
+        if ok and picks == self._picks and self._picked == episode:
             self._picked_position = {**known, "key": key} if isinstance(known, dict) else None
 
     def _take_watched(self, fresh):
         """A chosen episode that has just been watched makes way for the next one."""
         before, self.watched = self.watched, fresh if isinstance(fresh, dict) else None
         if self._picked and not title_model.is_watched(before, *self._picked) and title_model.is_watched(self.watched, *self._picked):
-            self._picked = None
+            self._picked = self._picked_position = None
 
     def _episode_details(self, season, episode):
         return next((one for one in title_model.episodes(self.meta or {}, season) if one["episode"] == episode), None)
@@ -443,28 +445,32 @@ class TitlePage(RowsPage):
             return True
 
     def _claim_start(self):
+        """One start at a time; choosing another episode cancels it, see `_wanted_still`."""
         with self._lock:
-            if self._starting_turn == self.turn or self.session.opening():
+            claim = (self.turn, self._picks)
+            if self._starting == claim or self.session.opening():
                 return None
-            self._starting_turn = self.turn
-            return self.turn
+            self._starting = claim
+            return claim
 
-    def _end_start(self, turn):
+    def _end_start(self, claim):
         with self._lock:
-            if self._starting_turn == turn:
-                self._starting_turn = None
+            if self._starting == claim:
+                self._starting = None
+
+    def _wanted_still(self, claim):
+        return self.current(claim[0]) and claim[1] == self._picks
 
     def _begin_play(self, beginning=False):
-        turn = self._claim_start()
-        if turn is None:
+        claim = self._claim_start()
+        if claim is None:
             return
         self.in_row = 0
-        self.work(self._load_and_play, beginning, None)
+        self.work(self._load_and_play, claim, beginning)
 
-    def _load_and_play(self, turn, beginning, episode, before=None):
-        picks = self._picks
+    def _load_and_play(self, turn, claim, beginning, episode=None, before=None):
         try:
-            if not self.current(turn):
+            if not self._wanted_still(claim):
                 return
             target = self._target(episode)
             if not target:
@@ -478,7 +484,7 @@ class TitlePage(RowsPage):
                 search = self._search(target)
                 order = self.client.source_order()
                 raws, sources = [], []
-                while self.current(turn) and picks == self._picks:
+                while self._wanted_still(claim):
                     done, known = search.done, len(raws)
                     raws = search.wait(known)
                     if len(raws) != known:
@@ -487,23 +493,23 @@ class TitlePage(RowsPage):
                         break
             finally:
                 wait.close()
-            if not self.current(turn) or picks != self._picks:
+            if not self._wanted_still(claim):
                 return
             chosen = self._follow(sources, before, stable)
             if chosen:
                 self._start_chosen(target, chosen, start, position)
             elif sources:
-                self._aim_panel(target)
-                self._show_panel(turn, target, sources, start)
+                if self._aim_panel(claim, target):
+                    self._show_panel(turn, target, sources, start)
             else:
                 say(text(32026))
         except ApiError as error:
             if error.status == 401:
                 raise
-            if self.current(turn):
+            if self._wanted_still(claim):
                 say(explain(error))
         finally:
-            self._end_start(turn)
+            self._end_start(claim)
 
     def _start_chosen(self, target, source, start, position=None):
         card = title_model.play_card(
@@ -513,14 +519,14 @@ class TitlePage(RowsPage):
         self.session.play(card, chosen=source, start=start, after=self.played)
 
     def _begin_sources(self):
-        turn = self._claim_start()
-        if turn is None:
+        claim = self._claim_start()
+        if claim is None:
             return
-        self.work(self._load_sources)
+        self.work(self._load_sources, claim)
 
-    def _load_sources(self, turn):
+    def _load_sources(self, turn, claim):
         try:
-            if not self.current(turn):
+            if not self._wanted_still(claim):
                 return
             target = self._target()
             if not target:
@@ -528,11 +534,9 @@ class TitlePage(RowsPage):
                 return
             position = self._position(target["key"])
             start = self._numbers(position)[0] if self._resumable(position) else 0
-            self.getControl(80).reset()
-            self.setProperty("panelState", "loading")
-            self._aim_panel(target)
-            self.setProperty("panel", "1")
-            self._end_start(turn)
+            if not self._aim_panel(claim, target):
+                return
+            self._end_start(claim)
             try:
                 search = self._search(target)
                 order = self.client.source_order()
@@ -550,7 +554,7 @@ class TitlePage(RowsPage):
                     self._close_panel()
                     say(explain(error))
         finally:
-            self._end_start(turn)
+            self._end_start(claim)
 
     def _search(self, target):
         """The search for one film or episode; it runs from the moment the page knows what Play would play."""
@@ -565,10 +569,18 @@ class TitlePage(RowsPage):
     def _episode_words(season, episode, name):
         return " · ".join(part for part in ("S%02dE%02d" % (season, episode), name) if part)
 
-    def _aim_panel(self, target):
-        self._panel_target = target
-        self.setProperty("panelFor", self._episode_words(target["season"], target["episode"], target["episode_name"])
-                         if target["episode"] is not None else target["name"])
+    def _aim_panel(self, claim, target):
+        """Opens the empty panel for `target`, unless another episode was chosen meanwhile."""
+        with self._panel_lock:
+            if not self._wanted_still(claim):
+                return False
+            self._panel_target = target
+            self.getControl(80).reset()
+            self.setProperty("panelFor", self._episode_words(target["season"], target["episode"], target["episode_name"])
+                             if target["episode"] is not None else target["name"])
+            self.setProperty("panelState", "loading")
+            self.setProperty("panel", "1")
+            return True
 
     def _show_panel(self, turn, target, sources, start, done=True):
         """Lists `sources`; more of them may come until `done`, and the chosen one stays chosen."""
@@ -686,7 +698,7 @@ class TitlePage(RowsPage):
 
     def played(self, ended=False):
         if ended:
-            self._picked = None
+            self._picked = self._picked_position = None
         self._queue_refresh()
         if ended and self.kind == "series" and self._last:
             self.work(self._go_on, *self._last)
@@ -701,11 +713,11 @@ class TitlePage(RowsPage):
         self._search(self._target(episode))
         if not self.next_wanted(turn, words):
             return
-        claimed = self._claim_start() if self.current(turn) else None
-        if claimed is not None:
+        claim = self._claim_start() if self.current(turn) else None
+        if claim is not None:
             self._picked, self._picked_position = episode, None
             self.next_episode = episode
-            self._load_and_play(claimed, False, episode, source)
+            self._load_and_play(turn, claim, False, episode, source)
 
     def _queue_refresh(self):
         with self._lock:
@@ -737,7 +749,7 @@ class TitlePage(RowsPage):
                 return
             picked = self._picked
             if picked:
-                self._read_picked(picked)
+                self._read_picked(picked, self._picks)
                 if not self.current(turn):
                     return
             if self.kind == "series":
@@ -798,7 +810,6 @@ class TitlePage(RowsPage):
         if not 0 <= at < len(found):
             return
         self._pick_episode((season, found[at]["episode"]))
-        self.setFocusId(21)
 
     def _open_related(self, card):
         if sum(isinstance(window, TitlePage) for window in self.session._windows) >= 10:

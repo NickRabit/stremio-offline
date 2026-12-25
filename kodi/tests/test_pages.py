@@ -101,7 +101,7 @@ class TitlePageTest(unittest.TestCase):
         self.settled(page)
         for count in (1, 2):
             page.onClick(21)
-            self.assertTrue(until(lambda: len(fake_kodi.Dialog.said) == count and page._starting_turn is None))
+            self.assertTrue(until(lambda: len(fake_kodi.Dialog.said) == count and page._starting is None))
         page.onClick(21)
         self.assertTrue(until(lambda: page.session.played))
         self.assertEqual(fake_kodi.Progress.open, 0)
@@ -223,13 +223,58 @@ class TitlePageTest(unittest.TestCase):
         self.settled(page)
         page.onClick(21)
         self.pick(page, 2)
-        self.assertTrue(until(lambda: page._starting_turn is None))
+        page.onClick(21)
+        gate.set()
+        self.assertTrue(until(lambda: page.session.played))
+        time.sleep(0.1)
+        self.assertEqual([one[0]["progressKey"] for one in page.session.played], ["series:tt2:1:3"])
+
+    def test_another_episode_chosen_under_the_panel_closes_it(self):
+        gate = threading.Event()
+        page = title(SHOW, sources=lambda kind, own: gate.wait(3) and [SOURCE])
+        self.settled(page)
+        page.onClick(23)
+        self.assertTrue(until(lambda: page.getProperty("panel") == "1"))
+        self.pick(page, 2)
         gate.set()
         time.sleep(0.1)
-        self.assertEqual(page.session.played, [])
+        self.assertEqual((page.getProperty("panel"), page.getFocusId()), ("", 21))
+        page.onClick(23)
+        self.assertTrue(until(lambda: page.getFocusId() == 80))
+        self.assertEqual(page.getProperty("panelFor"), "S01E03")
+
+    def test_a_late_position_does_not_replace_a_newer_one(self):
+        gate, asked = threading.Event(), []
+
+        def progress(key):
+            asked.append(key)
+            if len(asked) == 1:
+                gate.wait(3)
+                return {"position": 0, "duration": 3000}
+            return {"position": 300, "duration": 3000}
+        page = title(SHOW, progress=progress)
+        self.settled(page)
+        self.pick(page, 1)
+        self.assertTrue(until(lambda: len(asked) == 1))
+        self.pick(page, 1)
+        self.assertTrue(until(lambda: page.getProperty("play") == "Resume 5:00"))
+        gate.set()
+        time.sleep(0.1)
+        self.assertEqual(page._position("series:tt2:1:2")["position"], 300)
+        self.assertEqual(page.getProperty("play"), "Resume 5:00")
+
+    def test_an_episode_that_ended_does_not_resume_from_the_old_place(self):
+        at = {"position": 300, "duration": 3000}
+        page = title(SHOW, progress=lambda key: dict(at) if key == "series:tt2:2:3" else None,
+                     watched={"enabled": True, "episodes": [], "floor": {"season": 2, "episode": 2}})
+        self.settled(page)
+        self.pick(page, 2)
+        self.assertTrue(until(lambda: page.getProperty("play") == "Resume 5:00"))
         page.onClick(21)
         self.assertTrue(until(lambda: page.session.played))
-        self.assertEqual(page.session.played[0][0]["progressKey"], "series:tt2:1:3")
+        at["position"] = 2990
+        page.played(True)
+        self.assertTrue(until(lambda: page.getProperty("play") == "Play S02E03"), page.properties)
 
     def test_an_episode_that_ended_leads_to_the_next_one_until_nobody_answers(self):
         fake_kodi.Countdown.cancel = False
