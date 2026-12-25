@@ -8,7 +8,7 @@ import xbmcgui
 from . import model
 from .api import ApiError
 from .playback import RemotePlay, Report
-from .shell import audio_settings, facts, monitor, say, text
+from .shell import audio_settings, facts, monitor, text
 from .subtitles import Subtitles
 
 START_WAIT = 60
@@ -23,6 +23,10 @@ class Film(xbmc.Player):
 
     def onPlayBackEnded(self):
         self.ended = True
+
+
+class Refused(Exception):
+    """The source did not start; the person may choose another one."""
 
 
 class Left(Exception):
@@ -58,7 +62,7 @@ def play(session, card, chosen, start=0):
         wait.close()
     if not opened:
         stay(session)
-        return say(text(32030))
+        raise Refused()
     direct = opened.get("mode") == "direct"
     log = None
     if target[0] == "remote":
@@ -106,7 +110,7 @@ def play(session, card, chosen, start=0):
         session.ending = True
         report.finish()
     if not started and not session.closing:
-        say(text(32030))
+        raise Refused()
     return started and player.ended
 
 

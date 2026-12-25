@@ -50,6 +50,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._panel_target = None
         self._panel_start = 0
         self._lock = threading.Lock()
+        # Held while a star or a mark is on its way to the server.
+        self._writing = threading.Lock()
         self._starting = None
         self._refreshing_turn = None
         self._refresh_again = False
@@ -447,7 +449,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
 
     def _resumable(self, position):
         at, length = self._numbers(position)
-        return bool(at > 30 and length and at / length < 0.94)
+        return at >= 30 and not (length and at / length > 0.94)
 
     def _target(self, episode=None):
         meta = self.meta or {}
@@ -490,7 +492,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         at, length = self._numbers(position)
         percent = max(0, min(100, int(100 * at / length))) if length else 0
         self.setProperty("bar", "bar%02d.png" % max(1, round(percent / 5)) if percent else "")
-        self.setProperty("watched", tv("tv_detail_watched") % percent if percent else "")
+        self.setProperty("watched", tv("tv_detail_watched") % percent if percent else title_model.clock(at) if at >= 30 and not length else "")
         if self._resumable(position):
             self.setProperty("play", tv("tv_resume"))
             self.setProperty("resume", "1")
@@ -677,7 +679,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         if source["remote"] and not beginning and not target.get("position"):
             self.work(self._start_from_its_server, card, source)
         else:
-            self.session.play(card, source, start, after=self.played)
+            self.session.play(card, source, start, after=self.played, refused=self._refused)
 
     def _start_from_its_server(self, turn, card, source):
         """A version of a media server the title has no position for goes on where that server left it."""
@@ -693,7 +695,12 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             return
         state = state if isinstance(state, dict) and state.get("watched") is not True and state.get("mediaSourceId") in (None, ref.get("mediaSourceId")) else {}
         if self.current(turn):
-            self.session.play(card, source, self._numbers(state)[0] if self._resumable(state) else 0, after=self.played)
+            self.session.play(card, source, self._numbers(state)[0] if self._resumable(state) else 0, after=self.played, refused=self._refused)
+
+    def _refused(self):
+        """The source did not start: the others are one key away."""
+        if self.current(self.turn) and not self.side_open() and self._panel_target is None:
+            self._begin_sources()
 
     def _begin_sources(self):
         claim = self._claim_start()
@@ -903,6 +910,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
     def _toggle_star(self):
         if not self.getProperty("star"):
             return
+        if not self._writing.acquire(False):
+            return
         wanted = not self.getProperty("starred")
         self._write_star(wanted)
         self.work(self._save_star, wanted)
@@ -920,12 +929,14 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             if self.current(turn):
                 self._write_star(not wanted)
                 say(explain(error))
+        finally:
+            self._writing.release()
 
     def _toggle_watched(self):
         if not self._watching():
             return
         target = self._target()
-        if not target:
+        if not target or not self._writing.acquire(False):
             return
         if self.kind == "movie":
             season, episode = None, None
@@ -952,9 +963,11 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             if self.current(turn):
                 self._write_mark(before)
                 say(explain(error))
-            return
-        if self.current(turn):
-            self._take_marks(turn, answer)
+        else:
+            if self.current(turn):
+                self._take_marks(turn, answer)
+        finally:
+            self._writing.release()
 
     def _take_marks(self, turn, answer):
         self._take_watched(answer)
@@ -1133,7 +1146,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             xbmc.executebuiltin("PlayMedia(plugin://%s/play/?video_id=%s)" % (YOUTUBE, self.videos[at]["key"]))
 
     def _open_related(self, card):
-        if sum(isinstance(window, TitlePage) for window in self.session._windows) >= 10:
+        if sum(isinstance(window, TitlePage) for window in self.session._windows) >= 25:
             return
         self.open_card(card)
 

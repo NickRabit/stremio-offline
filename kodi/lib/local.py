@@ -132,9 +132,9 @@ class LocalPage(GridPage):
         try:
             answer = self.client.library(self.path, skip, self.group)
         except ApiError as error:
-            if error.status == 401 or first:
+            if first:
                 raise
-            return
+            return self._no_more(turn, error)
         if not self.current(turn):
             return
         raws = self._answer_items(answer)

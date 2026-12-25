@@ -5,7 +5,7 @@ import threading
 import xbmc
 
 from .api import ApiError
-from .playing import Left, play
+from .playing import Left, Refused, play
 from .shell import FOLDER, explain, log, say, text
 
 
@@ -47,18 +47,18 @@ class Session:
         for window in reversed(list(self._windows)):
             window.close()
 
-    def play(self, wanted, chosen, start=0, after=None):
+    def play(self, wanted, chosen, start=0, after=None, refused=None):
         """Plays in the background, one film at a time; a new one stops the one that plays.
-        `after(ended)` runs in the worker once it is over."""
+        `after(ended)` runs in the worker once it is over, `refused()` when the source did not start."""
         if not self.opening() and self.waiting.acquire(False):
             self._asked += 1
-            threading.Thread(target=self._take_over, args=(wanted, chosen, start, after), daemon=True).start()
+            threading.Thread(target=self._take_over, args=(wanted, chosen, start, after, refused), daemon=True).start()
 
     def opening(self):
         """True while a film is on its way to the screen; another one has to wait."""
         return self.busy.locked() and not self.film and not self.ending
 
-    def _take_over(self, wanted, chosen, start, after):
+    def _take_over(self, wanted, chosen, start, after, refused):
         own = self._asked
         try:
             if self.film:
@@ -69,15 +69,24 @@ class Session:
         if not free:
             return
         self.ending = False
-        ended = self._play(wanted, chosen, start)
+        try:
+            ended = self._play(wanted, chosen, start)
+        except Refused:
+            ended = None
+            if not self.closing:
+                say(text(32030))
+                if refused and own == self._asked:
+                    refused()
         if after and not self.closing:
             # A film that made way for another one leads to no next episode.
             after(bool(ended) and own == self._asked)
 
     def _play(self, wanted, chosen, start):
-        """Whether the film played to its end, or None when it did not get that far."""
+        """Whether the film played to its end, or None when it did not get that far. A source that did not start raises Refused."""
         try:
             return bool(play(self, wanted, chosen, start))
+        except Refused:
+            raise
         except Left:
             pass
         except ApiError as error:

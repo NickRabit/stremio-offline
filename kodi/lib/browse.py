@@ -1,6 +1,7 @@
 """The catalogue grid and the page pieces every card grid shares."""
 
 import threading
+import time
 
 import xbmc
 import xbmcgui
@@ -11,7 +12,7 @@ from .api import ApiError
 from .model import mosaic, with_kind
 from .page import RETRY, Page
 from .sections import CATALOGUE, RAIL, Railed
-from .shell import text, tv
+from .shell import explain, say, text, tv
 from .side import option
 
 LIST, FIRST, LEAD = 100, 21, 23
@@ -40,6 +41,7 @@ class GridPage(Railed, Page):
         self.lock = threading.RLock()
         self.cards = []
         self._worker = None
+        self._told = 0
 
     def draw_rail(self):
         super().draw_rail()
@@ -62,6 +64,15 @@ class GridPage(Railed, Page):
         with self.lock:
             if self._worker == turn:
                 self._worker = None
+
+    def _no_more(self, turn, error):
+        """The next cards did not come. The next key near the end asks again, so it is said only now and then."""
+        if error.status == 401:
+            raise error
+        now = time.time()
+        if self.current(turn) and now - self._told > 10:
+            self._told = now
+            say(explain(error))
 
     @property
     def _busy(self):
@@ -129,9 +140,9 @@ class GridPage(Railed, Page):
         self.setFocusId(LIST if self.cards else self.top_button())
 
     def focus_list(self):
-        """The first cards are in: hand them the focus, unless the person went to the rail meanwhile."""
+        """The first cards are in: hand them the focus, unless the person went to the rail or opened a panel meanwhile."""
         xbmc.sleep(50)
-        if self.getFocusId() not in RAIL:
+        if self.getFocusId() not in RAIL and not self.side_open():
             self.content()
 
     def _selected(self):
@@ -268,9 +279,9 @@ class CataloguePage(GridPage):
             try:
                 raws = self.client.catalogue(catalogue.get("addonKey"), catalogue.get("type"), catalogue.get("id"), self.skip, self.genre)
             except ApiError as error:
-                if error.status == 401 or first:
+                if first:
                     raise
-                return
+                return self._no_more(turn, error)
             with self.lock:
                 if not self.current(turn):
                     return

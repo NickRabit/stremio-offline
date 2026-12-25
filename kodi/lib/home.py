@@ -116,6 +116,7 @@ class Home(Railed, RowsPage):
             self.slots = []
             self.clear_rows()
         self.setProperty("state", "loading")
+        self.work(self._account)
         self.work(self._load)
         return turn
 
@@ -146,6 +147,8 @@ class Home(Railed, RowsPage):
         for ids in (own, ["because"] if any(slot.id == "because" for slot in slots) else [], near):
             if ids:
                 self.work(self._ask, ids)
+
+    def _account(self, turn):
         try:
             self.plays = self.client.resume_plays()
             account = self.client.me() or {}

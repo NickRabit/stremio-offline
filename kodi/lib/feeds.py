@@ -105,8 +105,7 @@ class FeedPage(GridPage):
                     self.skip, self.done = skip, done
                     self._add_cards(self._new(cards))
         except ApiError as error:
-            if error.status == 401:
-                raise
+            self._no_more(turn, error)
         finally:
             self._release(turn)
 

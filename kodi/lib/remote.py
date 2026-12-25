@@ -108,9 +108,9 @@ class RemoteLibraryPage(GridPage):
             try:
                 page = self.client.remote_page(self.library.get("id"), self.mode, self.parent, self.cursor, self.kind)
             except ApiError as error:
-                if error.status == 401 or first:
+                if first:
                     raise
-                return
+                return self._no_more(turn, error)
             if not self.current(turn):
                 return
             items = page.get("items") if isinstance(page, dict) else None
@@ -126,18 +126,18 @@ class RemoteLibraryPage(GridPage):
                     fresh.append(card)
                 if fresh:
                     self._add_cards(fresh)
+                if not cursor or cursor == self.cursor:
+                    self.done = True
+                else:
+                    self.cursor = cursor
             if self.library.get("mosaic") and any(preview(card) for card in fresh):
                 self.work(self._previews, fresh)
-            if first:
+            if first and self.current(turn):
                 self.setProperty("note", "" if self.cards else tv("media_server_empty_items"))
                 self.setProperty("state", "ready")
                 self.focus_list()
                 first = False
-            if not cursor or cursor == self.cursor:
-                self.done = True
-                return
-            self.cursor = cursor
-            if not near_end(self._place(), len(self.cards)):
+            if self.done or not near_end(self._place(), len(self.cards)):
                 return
 
     def _previews(self, turn, cards):

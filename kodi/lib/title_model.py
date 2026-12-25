@@ -59,6 +59,12 @@ def episodes(meta, season):
     return [found[number] for number in sorted(found)]
 
 
+def clock(seconds):
+    minutes, seconds = divmod(int(seconds), 60)
+    hours, minutes = divmod(minutes, 60)
+    return "%d:%02d:%02d" % (hours, minutes, seconds) if hours else "%d:%02d" % (minutes, seconds)
+
+
 def is_watched(watched, season, episode):
     watched = _dict(watched)
     if watched.get("enabled") is False or not _number(season) or not _number(episode):

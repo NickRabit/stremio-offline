@@ -45,7 +45,7 @@ class Session:
     def opening(self):
         return False
 
-    def play(self, wanted, chosen, start=0, after=None):
+    def play(self, wanted, chosen, start=0, after=None, refused=None):
         self.played.append((wanted, chosen, start))
 
 
@@ -534,6 +534,21 @@ class SessionTest(unittest.TestCase):
             session.play, session.xbmc.Player = real, object
 
 
+    def test_a_source_that_did_not_start_is_told_and_offers_the_others(self):
+        real, told, over = (session.play, session.say), [], []
+
+        def play(*args):
+            raise session.Refused()
+        session.play, session.say = play, told.append
+        try:
+            own = session.Session(None, None)
+            own.play("a", None, after=over.append, refused=lambda: over.append("others"))
+            self.assertTrue(until(lambda: over == ["others", False]))
+            self.assertEqual((len(told), own.busy.locked()), (1, False))
+        finally:
+            session.play, session.say = real
+
+
 def fail(status):
     raise ApiError(status, "x", "No")
 
@@ -588,6 +603,36 @@ class SourcesTest(unittest.TestCase):
         page.onClick(80)
         self.assertTrue(page.session.played)
         self.assertEqual(len(asked), 1)
+
+    def test_a_refused_source_opens_the_list_of_the_others(self):
+        client = Client(meta={"name": "Name"}, extras={}, film_series={}, positions=[], watched={}, saved_titles=[], source_order="addon")
+        client.source_parts = lambda *args: [lambda: [SOURCE]]
+        page = TitlePage(session=Session(client), card=FILM)
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
+        page._refused()
+        self.assertTrue(until(lambda: page.getFocusId() == 80))
+
+    def test_a_star_waits_for_the_one_before(self):
+        gate, saved = threading.Event(), []
+        client = Client(meta={"name": "Name"}, extras={}, film_series={}, positions=[], watched={}, saved_titles=[], source_order="addon")
+        client.source_parts = lambda *args: [lambda: [SOURCE]]
+        client.save_title = lambda *args: saved.append(args[-1]) or gate.wait(3)
+        page = TitlePage(session=Session(client), card=FILM)
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("star")))
+        page.onClick(24)
+        page.onClick(24)
+        gate.set()
+        self.assertTrue(until(lambda: not page._writing.locked()))
+        page.onClick(24)
+        self.assertTrue(until(lambda: len(saved) == 2 and not page._writing.locked()))
+        self.assertEqual(saved, [True, False])
+
+    def test_a_place_without_a_length_is_worth_going_back_to(self):
+        page = TitlePage(session=Session(Client()), card=FILM)
+        self.assertEqual([page._resumable({"position": at, "duration": length}) for at, length in ((29, 0), (30, 0), (900, None), (95, 100), (90, 100))],
+                         [False, True, True, False, True])
 
     def test_the_first_source_stays_chosen_when_another_arrives_above_it(self):
         gate = threading.Event()

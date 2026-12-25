@@ -9,7 +9,7 @@ fake_kodi.install()
 
 from lib import sections  # noqa: E402
 from lib.api import ApiError  # noqa: E402
-from lib import downloads  # noqa: E402
+from lib import browse, downloads  # noqa: E402
 from lib.downloads import DownloadsPage  # noqa: E402
 from lib.feeds import FavouritesPage, ListPage, ListsPage, ResumePage  # noqa: E402
 from tests.test_pages import Client, Session, until  # noqa: E402
@@ -65,6 +65,22 @@ class ResumeTest(unittest.TestCase):
             page.getControl(100).at = at
             page.onClick(100)
         self.assertEqual(shown, [("TitlePage", "Film 0", True), ("TitlePage", "Film 1", False)])
+
+    def test_cards_that_did_not_come_are_told_once_and_asked_for_again(self):
+        page, told = opened(ResumePage, {"resume": paged([film(n) for n in range(130)])}), []
+        real, browse.say = browse.say, told.append
+        try:
+            answer, page.client.answers["resume"] = page.client.answers["resume"], ApiError(502, "x", "Down")
+            page.getControl(100).at = 59
+            for _ in range(2):
+                page.onAction(Action(4))
+                self.assertTrue(until(lambda: not page._busy))
+            self.assertEqual((len(told), len(page.cards)), (1, 60))
+            page.client.answers["resume"] = answer
+            page.onAction(Action(4))
+            self.assertTrue(until(lambda: len(page.cards) == 120))
+        finally:
+            browse.say = real
 
     def test_a_filter_asks_again_and_an_empty_one_says_so(self):
         page = opened(ResumePage, {"resume": lambda which, skip=0: {"items": [film(1)] if which == "all" else [], "total": 1 if which == "all" else 0}})

@@ -31,7 +31,7 @@ class TitleSaving:
     def back_side(self):
         with self._side_lock:
             state = getattr(self, "_saving_state", None)
-            if state and state.get("lock_back"):
+            if state and (state.get("lock_back") or state.get("kind") == "follow" and state.get("busy")):
                 return
             super().back_side()
             if state and not self.side_open():
