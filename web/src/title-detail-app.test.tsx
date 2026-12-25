@@ -64,6 +64,8 @@ const show: Meta = {
 const plain: Meta = { id: "tt4", type: "movie", name: "Plain", description: "Nothing else like it." };
 const otherFilm: Meta = { id: "tt6", type: "movie", name: "Other Film", description: "A remote cousin." };
 let heatRows: TitleExtras["rows"];
+/** Answers one test's own requests before the shared stub does. */
+let ownReply: ((url: URL, init?: RequestInit) => Response | undefined) | null = null;
 const extrasFor = (id: string) => id === "tt1" ? {
   people: [
     { name: "Michael Mann", role: "director" },
@@ -181,6 +183,7 @@ beforeEach(() => {
   sessionStorage.clear();
   localStorage.clear();
   catalogsDown = false;
+  ownReply = null;
   settings.startView = "catalog";
   settings.tileSize = "medium";
   followsShow = false; searchEverywhere = true;
@@ -239,6 +242,8 @@ beforeEach(() => {
     const path = url.pathname;
     const method = init?.method ?? "GET";
     requestCounts.set(path, (requestCounts.get(path) ?? 0) + 1);
+    const own = ownReply?.(url, init);
+    if (own) return own;
     if (path === "/api/status") {
       if (statusGate) await statusGate;
       return json({ status: "ok", version: "test", searchEverywhere, restricted: restrictedBuild });
@@ -1282,6 +1287,84 @@ describe("title detail from the catalogue", () => {
       await until(() => reload.mock.calls.length === 1);
       expect(host.querySelector(".account-trigger")).toBeNull();
     } finally { setReloadForTests(null); }
+  });
+});
+
+describe("the same series from the catalogue and from the library", () => {
+  const drama: Meta = {
+    id: "tt10", type: "series", name: "Harbour", poster: "/harbour.jpg", description: "A harbour town.",
+    videos: [1, 2, 3].map((episode) => ({
+      id: `tt10:1:${episode}`, season: 1, episode, title: `Addon title ${episode}`, released: `2026-01-0${episode * 3}`,
+      thumbnail: `/still-${episode}.jpg`, overview: `Addon overview ${episode}.`,
+    })),
+  };
+  // Only two of the season's three episodes are on disk, one with a picture of its own.
+  const files = [1, 3].map((episode) => ({
+    kind: "file" as const, path: `Harbour/Harbour - S01E0${episode} - 1080p WEB.mkv`, label: `Harbour - S01E0${episode} - 1080p WEB`,
+    season: 1, episode, size: 1_000 + episode, modified: "2026-01-01T00:00:00Z", match: "matched" as const, titleType: "series" as const,
+    poster: `/frame-${episode}.jpg`, ...(episode === 3 ? { wide: "/frame-wide-3.jpg" } : {}),
+  }));
+  const folder = {
+    kind: "folder" as const, path: "Harbour", name: "Harbour", fileCount: 2, size: 2_004, match: "matched" as const, titleType: "series" as const,
+  };
+  const replies = (url: URL): Response | undefined => {
+    const path = url.pathname;
+    if (path === "/api/library/browse") {
+      const items = url.searchParams.get("path") === "Harbour" ? files : [folder];
+      return json({ path: url.searchParams.get("path") ?? "", items, total: items.length, pending: false });
+    }
+    if (path === "/api/library/identity") return json({
+      path: "Harbour", key: "Harbour", kind: "series", file: false, label: "Harbour", parsed: { title: "Harbour", query: "Harbour" },
+      match: "matched", bound: { type: "series", id: "tt10", name: "Harbour" },
+    });
+    if (path === "/api/meta/series/tt10/seasons/1/ratings") return json({
+      episodes: [1, 2, 3].map((episode) => ({ episode, airDate: `2026-01-0${episode * 3}`, tmdbEpisodeId: episode, rating: 7 + episode / 10, votes: 50 })),
+      seasonAirDates: [1, 2, 3].map((episode) => ({ episode, airDate: `2026-01-0${episode * 3}` })),
+      episodeNumbers: [1, 2, 3],
+      texts: [{ episode: 1, airDate: "2026-01-03", tmdbEpisodeId: 1, title: "Translated title 1", overview: "Translated overview 1." }],
+    });
+    if (path === "/api/meta/series/tt10") return json(drama);
+    return undefined;
+  };
+  const picture = (scope: ParentNode, selector: string) => scope.querySelector(selector)?.getAttribute("src") ?? null;
+  const text = (scope: ParentNode, selector: string) => scope.querySelector(selector)?.textContent ?? null;
+  /** Everything a detail says about its episodes and its own poster. */
+  const said = (detail: ParentNode) => ({
+    poster: picture(detail, ".detail-poster img"),
+    card: {
+      title: text(detail, ".episode-card h3"), still: picture(detail, ".episode-card-still img"),
+      overview: text(detail, ".episode-card-overview"), rating: text(detail, ".episode-card-meta"),
+    },
+    rows: Object.fromEntries([...detail.querySelectorAll(".episode-list button")].map((row) => [text(row, ".episode-row-code"), {
+      title: text(row, "strong"), still: picture(row, ".episode-row-still img"),
+      overview: text(row, ".episode-row-overview"), rating: text(row, ".episode-rating"),
+    }])),
+  });
+
+  /** The library loads behind a short delay, so this waits for time to pass, not for a count of turns. */
+  const settled = (check: () => void) => vi.waitFor(async () => { await flush(); check(); }, { timeout: 5_000 });
+
+  it("says the same about every episode the library holds", async () => {
+    ownReply = replies;
+    catalogItems = [drama];
+    await openCatalog();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".poster-card")!.click(); });
+    await settled(() => expect(host.querySelector(".detail-panel .detail-info")).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>(".detail-info")!.click(); });
+    await settled(() => expect(host.querySelectorAll(".view-title-detail .episode-rating")).toHaveLength(3));
+    const catalogue = said(host.querySelector(".view-title-detail")!);
+    expect(catalogue.card).toEqual({
+      title: "01×01 Translated title 1", still: "/still-1.jpg", overview: "Translated overview 1.", rating: "★ 7.1",
+    });
+    expect(catalogue.poster).toBe("/harbour.jpg");
+
+    await act(async () => { catalogueSection()!.querySelector<HTMLButtonElement>(".library-back")!.click(); });
+    await clickNav("Library");
+    await settled(() => expect(host.querySelector("[data-path='Harbour'] .library-open")).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-path='Harbour'] .library-open")!.click(); });
+    await settled(() => expect(host.querySelectorAll(".library-local-detail .episode-list button")).toHaveLength(2));
+    const { "01×02": _missing, ...held } = catalogue.rows;
+    await settled(() => expect(said(host.querySelector(".library-local-detail")!)).toEqual({ ...catalogue, rows: held }));
   });
 });
 

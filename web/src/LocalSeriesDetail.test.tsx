@@ -38,6 +38,12 @@ function SeriesProbe({ path, revision = 0 }: { path: string; revision?: number }
 }
 
 describe("local series helpers", () => {
+  it("names an episode by its catalogue title, and by its file only without one", () => {
+    expect(episodeName(episode("/a.mkv", 1, 1, { label: "Show - S01E01 - 1080p WEB", catalogName: "Pilot" }))).toBe("Pilot");
+    expect(episodeName(episode("/a.mkv", 1, 1))).toBe("Episode 1");
+    expect(episodeName(episode("/a.mkv", 1, 1, { label: "S01E01" }))).toBe("S01E01");
+  });
+
   it("folds copies, keeps the watched or largest copy, and puts specials last", () => {
     const files = [
       episode("/special.mkv", 0, 1, { size: 900 }),

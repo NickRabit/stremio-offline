@@ -7,11 +7,13 @@ import { bytes } from "./settings-ui";
 import { genreLabel } from "./genres";
 import { EpisodeCard } from "./EpisodePicker";
 import { localeTag, t, useI18n } from "./i18n";
+import { localEpisode } from "./LocalEpisodePicker";
 import { runtimeLabel } from "./runtime-format";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
 import { namedTitle, tvRequest } from "./live-tv";
 import { orderSources, sourceIdentity } from "./library-detail-sources";
 import { useLibrarySources } from "./library-sources";
+import { episodeFacts, useSeasonFacts, type CatalogueEpisodes } from "./season-facts";
 import { sourceProgressOwner, versionSavedRow } from "./source-progress";
 import { TitleChips } from "./TitleChips";
 import { FollowChip } from "./title-follow";
@@ -26,7 +28,7 @@ import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
-import type { BrowseFile, BrowseFolder, IdentityPreview, SourceProfile, Stream, TitleStatus, TitleStatusAnswer, Trailer } from "./types";
+import type { BrowseFile, BrowseFolder, IdentityPreview, SourceProfile, Stream, TitleStatus, TitleStatusAnswer, Trailer, Video } from "./types";
 
 export type LocalDetailItem = ({ kind: "folder" } & BrowseFolder) | ({ kind: "file" } & BrowseFile);
 
@@ -94,10 +96,12 @@ interface Props {
   sourceProfiles?: SourceProfile[] | null;
   defaultSort?: string;
   homeSort?: StreamOrder;
-  episodes?: ReactNode;
+  /** The show's episode list, drawn with what the catalogue knows about its episodes: null until
+   *  that is read, and for a show nothing identifies. */
+  episodes?: ReactNode | ((catalogue: CatalogueEpisodes | null) => ReactNode);
   hideSpoilers?: boolean;
-  /** The episode's own name, for the card under the hero when this file is one of a show's. */
-  episodeTitle?: string;
+  /** The poster of the show's own folder, for when the catalogue has none. */
+  seriesPoster?: string;
   /** The show's own folder, when this file is one episode of a series opened as a whole. */
   seriesKey?: string;
 }
@@ -109,8 +113,16 @@ interface Props {
 const COPIES_WAIT_MS = 2_500;
 /** The show each opened series folder was bound to, so its next episode's hero is ready at once. */
 const knownSeries = new Map<string, CatalogueRef>();
+const NO_VIDEOS: Video[] = [];
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onTitleStatus, onTitleStatusReload, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, episodeTitle, seriesKey, hideSpoilers }: Props) {
+/** The opened file keeps its own handle and takes everything the listing read about it: the
+ *  handle's answer says nothing about picture, sound, languages or the rules. */
+function withListedFacts(opened: Stream, listed: Stream): Stream {
+  const { sourceId: _sourceId, subtitles: _subtitles, stableKey: _stableKey, behaviorHints: _hints, ...facts } = listed;
+  return { ...opened, ...facts };
+}
+
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onTitleStatus, onTitleStatusReload, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -236,8 +248,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
           for (const copy of copies) {
             if (!copy.localPath) continue;
             const existing = byPath.get(copy.localPath);
-            if (!existing) byPath.set(copy.localPath, copy);
-            else if (!existing.libraryName && copy.libraryName) byPath.set(copy.localPath, { ...existing, libraryName: copy.libraryName });
+            byPath.set(copy.localPath, existing ? withListedFacts(existing, copy) : copy);
           }
           const merged = [...byPath.values()];
           if (!merged.length) { setError(describeError(failure)); setSources([]); return; }
@@ -430,30 +441,41 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   // A show's episode keeps the show's synopsis and picture above; the episode's own go to its card.
   const seriesSynopsis = synopsisOf(enrichment.meta?.description, titleExtras.extras);
   const description = episode && episodes ? seriesSynopsis : synopsisOf(item.description, titleExtras.extras);
+  // The season read whole, so the numbers match even where the library holds only a part of it.
+  const catalogueVideos = enrichment.meta?.videos ?? NO_VIDEOS;
+  const seasonFactsWanted = !child && Boolean(episodes) && bound?.type === "series" && Boolean(titleExtras.extras);
+  const seasonFacts = useSeasonFacts(bound?.id, catalogueVideos, episode ? item.season : null, seasonFactsWanted);
+  const catalogueEpisodes = bound?.type === "series" && enrichment.meta
+    ? { id: bound.id, videos: catalogueVideos, facts: seasonFactsWanted } : null;
   const chosenEpisodeSpoilersVisible = hideSpoilers !== true
     || watchState?.watched === true
     || (isFile && (item.progress?.position ?? 0) > 0);
-  const episodeCard = episode && episodes ? <EpisodeCard episode={{
+  const said = episode && episodes ? localEpisode(item, episodeFacts(catalogueVideos, seasonFacts, item.season, item.episode), chosenEpisodeSpoilersVisible) : null;
+  const episodeCard = episode && said ? <EpisodeCard episode={{
     key: item.path,
     ...(item.season != null ? { season: item.season } : {}),
     ...(item.episode != null ? { episode: item.episode } : {}),
-    title: episodeTitle || item.label,
-  }} {...(chosenEpisodeSpoilersVisible && item.wide ? { still: item.wide } : {})}
-    {...(chosenEpisodeSpoilersVisible && item.description && item.description !== seriesSynopsis ? { overview: item.description } : {})}
+    title: said.title,
+  }} {...(said.still ? { still: said.still } : {})}
+    {...(said.spareStill ? { spareStill: said.spareStill } : {})}
+    {...(said.overview && said.overview !== seriesSynopsis ? { overview: said.overview } : {})}
+    {...(said.rating ? { rating: new Intl.NumberFormat(localeTag(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(said.rating.rating) } : {})}
     {...(saved && saved.duration > 0 && saved.position > 0 ? { remainingMinutes: (saved.duration - saved.position) / 60 } : {})}/> : undefined;
   const pieces = TitleExtraFacts({ extras: titleExtras.extras, language: uiLanguage, name: title });
   const scores = ratingsFrom(titleExtras.extras, enrichment.meta);
   // Prefer full-resolution backdrops; unmatched files can still use their existing preview.
   const backdrops = episode && episodes ? [enrichment.meta?.background, item.poster] : [enrichment.meta?.background, item.wide, item.poster];
+  // An episode's own picture is a frame of it; the poster beside a show's title is the show's.
+  const poster = episode ? enrichment.meta?.poster ?? seriesPoster ?? item.poster : item.poster;
   // The corner counts what the opened gallery shows: the file's own artwork, the catalogue's
   // pictures and stills, and the pictures saved with the download.
-  const gallery = mergeGallery(posterAndWide(item.poster, item.wide), catalogueGalleryImages(enrichment.meta), storedGallery, catalogueStills);
+  const gallery = mergeGallery(posterAndWide(poster, item.wide), catalogueGalleryImages(enrichment.meta), storedGallery, catalogueStills);
   const listTitle: AddToListTitle | null = !child && bound ? {
     type: bound.type,
     id: bound.id,
     name: identity?.bound?.name || title,
     ...(item.year ? { year: item.year } : {}),
-    ...(item.poster ?? enrichment.meta?.poster ? { poster: item.poster ?? enrichment.meta?.poster } : {}),
+    ...(poster ?? enrichment.meta?.poster ? { poster: poster ?? enrichment.meta?.poster } : {}),
     origin: { kind: "local" },
   } : null;
 
@@ -464,7 +486,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     inspect={(stream, signal) => api.inspect(stream, signal)}
     preferLocalCopy
     title={title}
-    poster={item.poster}
+    poster={poster}
     backdrops={backdrops}
     gallery={gallery}
     {...(onGallery ? { onGallery: (images) => onGallery(images, item.path, bound) } : {})}
@@ -498,7 +520,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
       : !watchState && fileTitleStatus.answer?.enabled
         ? { onTitleStatus: (status: TitleStatus | null) => fileTitleStatus.set(status, title) }
         : {})}
-    episodes={episodes}
+    episodes={typeof episodes === "function" ? episodes(catalogueEpisodes) : episodes}
     {...(episodeCard ? { episodeCard } : {})}
     {...(onOpenFolder ? { onOpenFolder } : {})}
     sources={sources}

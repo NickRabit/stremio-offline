@@ -6,7 +6,6 @@ import { useChildMode } from "./child-mode";
 import { catalogueGalleryImages, galleryLabel, mergeGallery, type GalleryImage } from "./gallery-images";
 import { DetailRatings, ratingsFrom, useCopyPending } from "./detail-copy";
 import { EpisodeCard, EpisodeCardPlaceholder, EpisodePicker, episodePickerSeason } from "./EpisodePicker";
-import { matchSeasonRatings, matchSeasonTexts, useSeasonRatings, type RatingCandidate } from "./episode-ratings";
 import { localeTag, t, useI18n } from "./i18n";
 import { runtimeLabel } from "./runtime-format";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
@@ -17,6 +16,7 @@ import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
 import { useCatalogueStills } from "./title-enrichment";
 import { useLibrarySources } from "./library-sources";
+import { useSeasonFacts, videoKey } from "./season-facts";
 import { titleLanguage } from "./languages";
 import { arrangeStreams, catalogSourceRows, compareRuleRank, homeFallback, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId, type StreamOrder } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
@@ -524,7 +524,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     || (video.id != null && Boolean(startedEpisodeIds?.has(String(video.id))))
     || episodeWatched(watched.answer, video.season, video.episode);
   const catalogueEpisodes = videos.map((video, index) => ({
-    key: String(video.id ?? index),
+    key: videoKey(video, index),
     ...(video.season != null ? { season: video.season } : {}),
     ...(video.episode != null ? { episode: video.episode } : {}),
     ...(video.title || video.name ? { title: video.title || video.name } : {}),
@@ -562,34 +562,18 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     watched: episodeWatched(watched.answer, episode.season, episode.episode),
   }, ...catalogueEpisodes] : catalogueEpisodes;
   const activeSeason = episodePickerSeason(pickerEpisodes, selectedKey, pickerSeason);
-  const seasonRatings = useSeasonRatings(id, type === "series" ? activeSeason : null, !child && Boolean(titleExtras.extras));
+  const { ratings: seasonRatings, texts: episodeTexts } = useSeasonFacts(id, videos, type === "series" ? activeSeason : null, !child && Boolean(titleExtras.extras));
   const seasonPosters = useMemo(() => new Map((titleExtras.extras?.seasons ?? []).flatMap((season) =>
     season.poster ? [[season.season, season.poster] as const] : [])), [titleExtras.extras?.seasons]);
-  const ratingCandidates = useMemo(() => {
-    if (!seasonRatings || type !== "series") return undefined;
-    return videos.flatMap((video, index) => {
-      if (video.season !== activeSeason || typeof video.episode !== "number") return [];
-      const candidate: RatingCandidate = {
-        key: String(video.id ?? index),
-        episode: video.episode,
-        ...(video.released ? { released: String(video.released) } : {}),
-      };
-      return [{ candidate, videoId: video.id == null ? null : String(video.id) }];
-    });
-  }, [seasonRatings, type, videos, activeSeason]);
-  const episodeTexts = useMemo(() => seasonRatings && ratingCandidates
-    ? matchSeasonTexts(ratingCandidates.map((row) => row.candidate), seasonRatings) : undefined, [seasonRatings, ratingCandidates]);
   const episodeRatings = useMemo(() => {
-    if (!seasonRatings || !ratingCandidates) return undefined;
-    const candidates = ratingCandidates;
-    const matched = matchSeasonRatings(candidates.map((row) => row.candidate), seasonRatings);
-    if (!hideSpoilers) return matched;
-    const visible = new Map(matched);
-    for (const { candidate, videoId } of candidates) {
-      if (videoId === null || (!startedEpisodeIds?.has(videoId) && !episodeWatched(watched.answer, activeSeason, candidate.episode))) visible.delete(candidate.key);
-    }
+    if (!seasonRatings || !hideSpoilers) return seasonRatings;
+    const visible = new Map(seasonRatings);
+    videos.forEach((video, index) => {
+      if (video.season !== activeSeason) return;
+      if (video.id == null || (!startedEpisodeIds?.has(String(video.id)) && !episodeWatched(watched.answer, activeSeason, video.episode))) visible.delete(videoKey(video, index));
+    });
     return visible;
-  }, [seasonRatings, ratingCandidates, hideSpoilers, startedEpisodeIds, activeSeason, watched.answer]);
+  }, [seasonRatings, videos, hideSpoilers, startedEpisodeIds, activeSeason, watched.answer]);
   const shownEpisode = episode;
   const shownKey = shownEpisode ? selectedKey : null;
   const spoilerHidden = Boolean(hideSpoilers && shownEpisode

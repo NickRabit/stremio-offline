@@ -18,6 +18,8 @@ export interface PickerEpisode {
   watched?: boolean;
   /** A frame from the episode, for the card view. Left out where spoilers are hidden. */
   still?: string;
+  /** Drawn where `still` turns out not to load. */
+  spareStill?: string;
   /** The episode's synopsis, for the card view. Left out where spoilers are hidden. */
   overview?: string;
 }
@@ -50,20 +52,26 @@ interface Props {
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
-function EpisodeStill({ still, code, className, children }: {
+function EpisodeStill({ still: wanted, spare, code, className, children }: {
   still?: string;
+  spare?: string;
   code: string;
   className: string;
   children?: ReactNode;
 }): JSX.Element {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const [spared, setSpared] = useState(false);
+  const still = spared ? spare : wanted;
   // A frame on its way shows a soft shimmer in its box and fades in once it has loaded, instead of
   // popping into an empty grey box.
   return <span className={still && !loaded && !failed ? `${className} loading` : className}>
-    {still && <img className={failed ? "broken" : loaded ? "loaded" : undefined} src={still} alt="" loading="lazy" decoding="async"
+    {still && <img key={still} className={failed ? "broken" : loaded ? "loaded" : undefined} src={still} alt="" loading="lazy" decoding="async"
       ref={(image) => { if (image?.complete && image.naturalWidth > 0 && !loaded) setLoaded(true); }}
-      onError={(event) => { hideBroken(event); setFailed(true); }} onLoad={() => { setFailed(false); setLoaded(true); }}/>}
+      onError={(event) => {
+        if (!spared && spare && spare !== still) { setLoaded(false); setSpared(true); return; }
+        hideBroken(event); setFailed(true);
+      }} onLoad={() => { setFailed(false); setLoaded(true); }}/>}
     {(!still || failed) && <b aria-hidden="true">{code}</b>}
     {children}
   </span>;
@@ -160,7 +168,7 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
             if (cards) return <button type="button" key={episode.key}
               className={episode.key === selectedKey ? "episode-card-row selected" : "episode-card-row"} aria-pressed={episode.key === selectedKey}
               onClick={() => { pressedKey = episode.key; onPick(episode.key); }}>
-              <EpisodeStill key={episode.still} className="episode-row-still" still={episode.still} code={code}>
+              <EpisodeStill key={episode.still} className="episode-row-still" still={episode.still} spare={episode.spareStill} code={code}>
                 {episode.progress != null && episode.progress > 0 && <i className="episode-progress" aria-hidden="true"
                   style={{ width: `${Math.round(Math.min(1, episode.progress) * 100)}%` }}/>}
               </EpisodeStill>
@@ -242,9 +250,10 @@ export function EpisodeCardPlaceholder(): JSX.Element {
 
 /** The episode Play, the timeline and the source box now stand for, drawn under the hero. Picking
  *  another one in the list rewrites it in place: no page change, nothing above it moves. */
-export function EpisodeCard({ episode, still, overview, rating, remainingMinutes }: {
+export function EpisodeCard({ episode, still, spareStill, overview, rating, remainingMinutes }: {
   episode: PickerEpisode;
   still?: string;
+  spareStill?: string;
   overview?: string;
   rating?: string;
   remainingMinutes?: number;
@@ -258,7 +267,7 @@ export function EpisodeCard({ episode, still, overview, rating, remainingMinutes
   // The still's box and the synopsis's two lines are held from the start, and the facts ride on the
   // title's line, so the card keeps one height while its picture, rating and text arrive.
   return <section className="episode-card" aria-label={t("episodes.chosen")}>
-    <EpisodeStill key={still} className="episode-card-still" still={still} code={code}/>
+    <EpisodeStill key={still} className="episode-card-still" still={still} spare={spareStill} code={code}/>
     <div>
       <h3><b>{code}</b> {episode.title || t("episodes.one")}</h3>
       <p className="episode-card-meta">{meta.join(" · ")}</p>
