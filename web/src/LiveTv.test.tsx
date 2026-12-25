@@ -93,6 +93,22 @@ describe("Play on TV", () => {
     expect(button("send")).toBeUndefined();
   });
 
+  it("asks for the televisions again after a failed read", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const answering = vi.mocked(fetch).getMockImplementation()!;
+      let down = true;
+      vi.mocked(fetch).mockImplementation(async (input, init) => down ? json({ error: "offline" }, 502) : answering(input, init));
+      const rest = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      await act(async () => { root.render(<LiveTvProvider account="owner" enabled><Sender request={movie}/></LiveTvProvider>); });
+      await rest(0);
+      expect(button("send")).toBeUndefined();
+      down = false;
+      await rest(5_000);
+      expect(button("send")).toBeDefined();
+    } finally { vi.useRealTimers(); }
+  });
+
   it("lists a television that does not answer without letting it be chosen", async () => {
     await openPicker();
     expect(rows().map((row) => [row.querySelector("strong")!.textContent, row.disabled])).toEqual([["Living room", false], ["Bedroom", true]]);

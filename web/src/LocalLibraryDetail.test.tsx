@@ -294,6 +294,24 @@ describe("LocalLibraryDetail discovery", () => {
     expect(host.querySelector(".library-title-detail")!.textContent).toContain("No playable version");
   });
 
+  it("offers the clicked file when the lookup of its other copies hangs, and adds them once they come", async () => {
+    const held = deferred<Response>();
+    identityHandler = () => held.promise;
+    copies = () => json([copy("B/Heat.mkv", "Heat.mkv", 3_000_000_000)]);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const { props } = await render(file());
+      const play = () => host.querySelector<HTMLButtonElement>(".library-detail-play button.primary");
+      expect(play()?.disabled ?? true).toBe(true);
+      await act(async () => { await vi.advanceTimersByTimeAsync(3_000); });
+      expect(play()?.disabled).toBe(false);
+      held.resolve(json(identity({ path: props.item.path, bound: { type: "movie", id: "tt1", name: "Heat" } })));
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      expect(calls.localStreams).toHaveLength(1);
+      expect(play()?.disabled).toBe(false);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("drops a late answer for a title the viewer has already left", async () => {
     const held = deferred<Response>();
     identityHandler = (url) => url.searchParams.get("path") === "A.mkv" ? held.promise : json(identity({ path: "B.mkv", bound: { type: "movie", id: "tt2", name: "B" } }));

@@ -821,6 +821,22 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(host.textContent).toContain("Pilot");
   });
 
+  it("asks for one random title however often the button is pressed", async () => {
+    browse = () => json(page([movie("1", "One")]));
+    const answer = deferred<Response>();
+    shuffleStart = () => answer.promise;
+    await openRootLibrary();
+    const button = host.querySelector('button[aria-label="Play random"]')!;
+    await click(button);
+    await click(button);
+    expect(shuffleCalls.start.length + shuffleCalls.starts.length).toBeGreaterThan(0);
+    expect(shuffleCalls.starts).toHaveLength(1);
+    answer.resolve(json({ error: "none" }, 404));
+    await flush();
+    await click(button);
+    expect(shuffleCalls.starts).toHaveLength(2);
+  });
+
   it("stops looking for the catalogue episode after twenty additional pages", async () => {
     const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } };
     const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };

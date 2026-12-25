@@ -302,6 +302,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [shuffleRun, setShuffleRun] = useState<RemoteShuffleRun | null>(null);
   const shuffleRunRef = useRef<RemoteShuffleRun | null>(null);
+  const startingRandom = useRef(false);
   const shuffleAbort = useRef<AbortController | null>(null);
   const shuffleReturn = useRef<{
     detail: RemoteItem | null;
@@ -1760,7 +1761,9 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
 
   const startRandom = async () => {
     const library = selectedRef.current;
-    if (!library) return;
+    // A second press would cancel the first one's title and be cancelled by it in turn.
+    if (!library || startingRandom.current) return;
+    startingRandom.current = true;
     endShuffle();
     try {
       const answer = await api.startShuffle({ remote: { libraryId: library.id, ...(parentId === undefined ? {} : { parentId }) } });
@@ -1776,7 +1779,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) onNotify?.(t("library.playRandomEmpty"));
       else onError(error);
-    }
+    } finally { startingRandom.current = false; }
   };
 
   const nextRandom = async (): Promise<boolean> => {

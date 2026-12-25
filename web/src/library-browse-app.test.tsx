@@ -574,6 +574,26 @@ describe("library browsing", () => {
     await until(() => (host.textContent ?? "").includes("Pilot"), "the episodes");
   });
 
+  it("draws a saved star even when the watchlist cannot be read again", async () => {
+    let starred = false;
+    browseReply = () => json(page([{ ...folder("Alpha"), favorite: starred } as BrowseItem]));
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = new URL(String(input), "http://test").pathname;
+      if (path === "/api/library/favorite") { starred = true; return json({ path: "Films/Alpha", favorite: true }); }
+      if (path === "/api/watchlist" && starred) return json({ error: "offline" }, 502);
+      return base(input, init);
+    });
+    await openLibrary();
+    await until(() => host.querySelector(".browse-item .browse-menu") !== null, "library items");
+    const star = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(".browse-item button")].find((button) => button.textContent?.trim() === label || button.getAttribute("aria-label") === label);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    await act(async () => { star("Add to favorites")!.click(); });
+    await flush();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    await until(() => star("Remove from favorites") !== undefined, "the filled star");
+  });
+
   it("acts only on the picked items a filter still shows", async () => {
     browseReply = (url) => json(page(["Alpha", "Beta"].filter((name) => name.includes(url.searchParams.get("query") ?? url.searchParams.get("q") ?? "")).map(folder)));
     const base = vi.mocked(fetch).getMockImplementation()!;

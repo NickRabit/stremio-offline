@@ -27,6 +27,7 @@ export function useLiveTv(): LiveTvValue {
 }
 
 const FRESH_MS = 5 * 60_000;
+const PROBE_RETRIES_MS = [5_000, 15_000, 60_000];
 const LOST_MS = 2 * 60_000;
 const PICK_MS = 2_500;
 const NOTICE_MS = 5_000;
@@ -52,6 +53,12 @@ export function LiveTvProvider({ account, enabled, children }: { account: string
   const [followed, setFollowed] = useState<Followed | null>(null);
   const [remoteOpen, setRemoteOpen] = useState(false);
 
+  const retry = useRef<number | undefined>(undefined);
+  const current = useRef<string | null>(null);
+  useEffect(() => {
+    current.current = account;
+    return () => { current.current = null; window.clearTimeout(retry.current); };
+  }, [account, enabled]);
   useEffect(() => {
     readAt.current = -Infinity;
     setTelevisions([]);
@@ -63,7 +70,14 @@ export function LiveTvProvider({ account, enabled, children }: { account: string
   const want = useCallback(() => {
     if (!enabled || Date.now() - readAt.current < FRESH_MS) return;
     readAt.current = Date.now();
-    void api.liveTelevisions().then(({ targets }) => setTelevisions(targets ?? []), () => { readAt.current = -Infinity; });
+    let left = PROBE_RETRIES_MS.length;
+    const read = () => void api.liveTelevisions().then(({ targets }) => { if (account === current.current) setTelevisions(targets ?? []); }, () => {
+      if (account !== current.current) return;
+      // Nothing asks again by itself on a page that is already open, and Play on TV would stay away.
+      if (left > 0) retry.current = window.setTimeout(read, PROBE_RETRIES_MS[PROBE_RETRIES_MS.length - left--]);
+      else readAt.current = -Infinity;
+    });
+    read();
   }, [account, enabled]);
   const play = useCallback((request: TvRequest) => new Promise<boolean>((done) => setAsked({ request, done })), []);
   const available = enabled && televisions.length > 0;

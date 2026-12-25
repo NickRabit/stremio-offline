@@ -806,8 +806,9 @@ export function App() {
       await api.setFavorite(itemPath, favorite);
       if (localSeries?.path === itemPath) setLocalSeries({ ...localSeries, favorite });
       // One star per title: starring a bound copy stars its title too, so the catalogue's own
-      // list has to be read again for the star to read filled everywhere.
-      if (!child || childCatalogue) setWatchlist(await api.watchlist());
+      // list has to be read again for the star to read filled everywhere. The star is saved by
+      // now, so a list that cannot be read is no failure of it and the listing is read anyway.
+      if (!child || childCatalogue) await api.watchlist().then(setWatchlist).catch(() => undefined);
       await loadBrowse(browsePath);
     } catch (error) { fail(error); }
   };
@@ -2896,8 +2897,11 @@ export function App() {
     if (!played) endShuffle();
     return played;
   };
+  const startingRandom = useRef(false);
   const startRandom = async (path: string) => {
     setMenuFor(null);
+    if (startingRandom.current) return;
+    startingRandom.current = true;
     endShuffle();
     try {
       const answer = await api.startShuffle({ path });
@@ -2909,7 +2913,7 @@ export function App() {
     } catch (error) {
       if (error instanceof ApiError && error.status === 404) notify(t("library.playRandomEmpty"));
       else fail(error);
-    }
+    } finally { startingRandom.current = false; }
   };
   const nextRandom = async () => {
     const current = shuffleStateRef.current;

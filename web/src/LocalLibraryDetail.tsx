@@ -103,6 +103,7 @@ interface Props {
  *  file or its folder is bound to a title, the other copies of that same title, then hands them to
  *  the shared shell. The catalogue hero, the synopsis and the source picker are the ones a remote
  *  library uses. */
+const COPIES_WAIT_MS = 2_500;
 /** The show each opened series folder was bound to, so its next episode's hero is ready at once. */
 const knownSeries = new Map<string, CatalogueRef>();
 
@@ -197,6 +198,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     setSources(null);
     setError("");
     setIdentity(null);
+    let enough: number | undefined;
     const run = async () => {
       try {
         if (isFile) {
@@ -209,6 +211,10 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
             direct = { ...source, localPath: item.path, behaviorHints: { ...source.behaviorHints, videoSize: item.size } };
           } catch (value) { failure = value; }
           if (!live()) return;
+          // The other copies are worth a short wait, or the choice of a version would jump under
+          // the viewer; a lookup that hangs must not keep a file that is ready from playing.
+          const known = direct;
+          if (known) enough = window.setTimeout(() => { if (live()) setSources([known]); }, COPIES_WAIT_MS);
           let copies: Stream[] = [];
           try {
             const preview = await api.libraryIdentity(item.path, controller.signal);
@@ -217,6 +223,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
             const id = preview.bound ? episodeId(preview, item) : null;
             if (id) copies = await api.localStreams(preview.bound!.type, id, controller.signal);
           } catch { /* the extra copies are best effort; the exact file still plays */ }
+          window.clearTimeout(enough);
           if (!live()) return;
           const byPath = new Map<string, Stream>();
           if (direct) byPath.set(item.path, direct);
@@ -247,7 +254,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
       }
     };
     void run();
-    return () => { controller.abort(); if (epoch.current === mine) epoch.current += 1; };
+    return () => { window.clearTimeout(enough); controller.abort(); if (epoch.current === mine) epoch.current += 1; };
   }, [item.path, nonce]);
 
   const selectedPath = owner?.kind === "file" ? owner.path : undefined;
