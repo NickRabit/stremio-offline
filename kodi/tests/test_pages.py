@@ -263,6 +263,25 @@ class TitlePageTest(unittest.TestCase):
         self.assertEqual(page._position("series:tt2:1:2")["position"], 300)
         self.assertEqual(page.getProperty("play"), "Resume 5:00")
 
+    def test_a_position_read_before_a_refresh_does_not_replace_the_one_after_it(self):
+        gate, asked = threading.Event(), []
+
+        def progress(key):
+            asked.append(key)
+            if len(asked) == 1:
+                gate.wait(3)
+                return None
+            return {"position": 300, "duration": 3000}
+        page = title(SHOW, progress=progress)
+        self.settled(page)
+        self.pick(page, 1)
+        self.assertTrue(until(lambda: len(asked) == 1))
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("play") == "Resume 5:00"))
+        gate.set()
+        time.sleep(0.1)
+        self.assertEqual(page._picked_position["position"], 300)
+
     def test_an_episode_that_ended_does_not_resume_from_the_old_place(self):
         at = {"position": 300, "duration": 3000}
         page = title(SHOW, progress=lambda key: dict(at) if key == "series:tt2:2:3" else None,
@@ -300,6 +319,7 @@ class TitlePageTest(unittest.TestCase):
     def test_a_stopped_episode_or_a_cancelled_countdown_starts_nothing(self):
         page = title(SHOW, still_watching=0)
         self.settled(page)
+        page.client.answers["positions"] = [{"key": "series:tt2:2:2", "position": 300, "duration": 3000}]
         page.onClick(21)
         self.assertTrue(until(lambda: page.session.played))
         page.played(False)
@@ -308,6 +328,7 @@ class TitlePageTest(unittest.TestCase):
         time.sleep(0.1)
         fake_kodi.Countdown.cancel = False
         self.assertEqual(len(page.session.played), 1)
+        self.assertEqual((page.getProperty("next"), page.getProperty("play")), ("S01E02", "Play S01E02"))
 
     def test_a_failed_title_can_be_tried_again_and_a_lost_sign_in_leaves(self):
         answers = [ApiError(502, "x", "Down"), {"name": "Name"}]

@@ -54,6 +54,7 @@ class TitlePage(RowsPage):
         self._picked = None
         self._picks = 0
         self._picked_position = None
+        self._reads = 0
 
     def start(self):
         self.load()
@@ -272,17 +273,20 @@ class TitlePage(RowsPage):
     def _prepare_picked(self, turn, episode, picks):
         target = self._target(episode)
         self._search(target)
-        self._read_picked(episode, picks)
+        self._read_picked(episode)
         if self.current(turn) and picks == self._picks:
             self._update_properties()
 
-    def _read_picked(self, episode, picks):
+    def _read_picked(self, episode):
         """The list of positions names one episode of a series, so another one asks for its own."""
         key = self._target(episode)["key"]
         if title_model.position_of(self.positions or [], key):
             return
+        with self._lock:
+            self._reads += 1
+            own = self._reads
         ok, known = self._optional(self.client.progress, key)
-        if ok and picks == self._picks and self._picked == episode:
+        if ok and own == self._reads and self._picked == episode:
             self._picked_position = {**known, "key": key} if isinstance(known, dict) else None
 
     def _take_watched(self, fresh):
@@ -710,13 +714,14 @@ class TitlePage(RowsPage):
             return
         details = self._episode_details(*episode) or {}
         words = self._episode_words(*episode, details.get("name"))
+        self._picked, self._picked_position = episode, None
+        self.next_episode = episode
+        self._update_properties()
         self._search(self._target(episode))
         if not self.next_wanted(turn, words):
             return
         claim = self._claim_start() if self.current(turn) else None
         if claim is not None:
-            self._picked, self._picked_position = episode, None
-            self.next_episode = episode
             self._load_and_play(turn, claim, False, episode, source)
 
     def _queue_refresh(self):
@@ -749,7 +754,7 @@ class TitlePage(RowsPage):
                 return
             picked = self._picked
             if picked:
-                self._read_picked(picked, self._picks)
+                self._read_picked(picked)
                 if not self.current(turn):
                     return
             if self.kind == "series":
