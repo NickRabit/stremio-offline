@@ -50,6 +50,7 @@ test("an account looks after the library it was given and only watches the other
     const item = (name: string) => theirs.locator(".browse-item").filter({ hasText: name }).first();
     const menu = async (name: string) => { await item(name).locator("button").last().click(); };
 
+    await expect(item("Cizí")).toBeVisible();
     await item("Cizí").getByRole("button", { name: /Otevřít složku/ }).click();
     await menu("Cizí klip");
     await expect(theirs.getByRole("button", { name: /Přidat do oblíbených/ })).toBeVisible();
@@ -84,6 +85,16 @@ test("an account looks after the library it was given and only watches the other
     await expect(question).toContainText("Všem, kdo tuhle knihovnu používají");
     await question.getByRole("button", { name: "Smazat" }).click();
     await expect.poll(() => exists("Svěřená", "Starý klip.mkv")).toBe(false);
+
+    // With one library left to see of the server's several, its list is still a list of libraries.
+    expect((await request.patch(`/api/libraries/${libraries[1]}`, { data: { visibleTo: [] } })).ok()).toBe(true);
+    await theirs.reload();
+    await theirs.getByRole("button", { name: "Knihovna", exact: true }).first().click();
+    await expect(item("Svěřená")).toBeVisible();
+    await expect(theirs.getByRole("button", { name: "Vybrat položky" })).toHaveCount(0);
+    await expect(theirs.locator(".browse-tools").getByRole("button", { name: "Přehrát náhodně" })).toHaveCount(0);
+    await item("Svěřená").getByRole("button", { name: /Otevřít složku/ }).click();
+    await expect(theirs.getByRole("button", { name: "Přehrát náhodně" }).first()).toBeVisible();
 
     // Taken back, the actions go away and the server refuses them.
     expect((await request.put(`/api/libraries/${libraries[0]}/roles/${accountId}`, { data: { roleId: null } })).ok()).toBe(true);

@@ -96,7 +96,7 @@ const attempts = (library: string, item = "Title.mkv"): Array<[string, string, u
     ["POST", "/api/library/match", { path: key, type: "movie", id: "tt0113277" }],
     ["POST", "/api/library/match", { path: key, skipLookup: true }],
     ["DELETE", `/api/library/suggestion?key=${encodeURIComponent(key)}`],
-    ["GET", `/api/library/search?q=title&type=movie&path=${encodeURIComponent(key)}`],
+    ["GET", `/api/library/search?query=title&type=movie&path=${encodeURIComponent(key)}`],
     ...["delete", "unmatch", "artwork"].map((op): [string, string, unknown] => ["POST", "/api/library/ops", { op, items: [key] }]),
     ["POST", "/api/library/ops", { op: "rename", items: [key], names: { [key]: "Other.mkv" } }],
     ["POST", "/api/library/ops", { op: "move", items: [key], target: parent }],

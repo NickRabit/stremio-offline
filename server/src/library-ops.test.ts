@@ -288,6 +288,26 @@ test("finished reports a failure and a cancellation, and the caller is what deci
   } finally { await cleanup(dataDir, queues); }
 });
 
+test("only the unrestricted view of a failed job names folders of the host", async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "stremio-ops-"));
+  const queues: LibraryOps[] = [];
+  try {
+    const queue = new LibraryOps({
+      file: path.join(dataDir, "vars.json"), retryMs: 10,
+      execute: async () => ({}),
+      finished: () => ({ error: "Taken: /srv/media", errorKey: "err.libraryRerootTaken", vars: { from: "/srv/old", to: "/srv/media" } }),
+    });
+    queues.push(queue);
+    await queue.load();
+    await queue.enqueue({ op: "delete", items: ["one"], ownerUserId: "ada" });
+    await waitFor(() => queue.snapshot().jobs[0]?.status === "failed");
+    assert.deepEqual(queue.snapshot().jobs[0]?.errorVars, { from: "/srv/old", to: "/srv/media" });
+    const own = queue.snapshot("ada").jobs[0];
+    assert.equal(own?.errorKey, "err.libraryChangeFailed");
+    assert.equal(JSON.stringify(own).includes("/srv"), false);
+  } finally { await cleanup(dataDir, queues); }
+});
+
 test("cancelling a job that never started reports the state exactly once", async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "stremio-ops-"));
   const queues: LibraryOps[] = [];

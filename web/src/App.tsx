@@ -2433,7 +2433,8 @@ export function App() {
   // The favourites lie in no library of their own; there every item decides for itself.
   const mayHere = (right: LibraryRight) => currentLibrary ? libraryRights.inLibrary(right, currentLibrary) : libraryRights.anywhere(right);
   // An account that sees one library of several starts in the list of libraries too.
-  const mayChangeHere = !browse?.items.some((item) => item.kind === "library") && (mayHere("manageFiles") || mayHere("editMetadata"));
+  const listsLibraries = Boolean(browse?.items.some((item) => item.kind === "library"));
+  const mayChangeHere = !listsLibraries && (mayHere("manageFiles") || mayHere("editMetadata"));
   const mayManagePicked = !libraryReadOnly && (selectedPaths.size
     ? libraryRights.atAll("manageFiles", selectedPaths) && ![...selectedPaths].some((path) => libraryOfPath(libraries, path)?.readOnly)
     : mayHere("manageFiles"));
@@ -5383,7 +5384,7 @@ export function App() {
             </button>}
             {/* Plays this folder and every folder under it in random order; the player then moves on to
                 the next random title instead of the next file. */}
-            {!libraryList && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && <button title={t("library.playRandom")} aria-label={t("library.playRandom")} onClick={() => void startRandom(browsePath)}>
+            {!libraryList && !listsLibraries && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && <button title={t("library.playRandom")} aria-label={t("library.playRandom")} onClick={() => void startRandom(browsePath)}>
               <Shuffle/>
             </button>}
             {/* Only while the scan has something waiting: with nothing to confirm the filter

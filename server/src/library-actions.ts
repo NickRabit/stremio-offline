@@ -547,7 +547,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
 
   /** A collision or a cancelled earlier batch can leave an alternate behind. Save its
    *  inherited match before the file carrying that match can leave the source, even on a crash. */
-  const preserveRemainingVersions = async (key: string, absolute: string, libraryId: string) => {
+  const preserveRemainingVersions = async (key: string, absolute: string, libraryId: string, stillMay?: () => void) => {
     const group = unitFor(key, await libraryUnits());
     if (!group || group.sampleFiles.length < 2) return;
     const title = comparableTitle(posixBase(key));
@@ -560,6 +560,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     if (!remaining.length) return;
     const primary = libraryOfKey(key).relative;
     await metaStore.update(libraryId, ({ meta }) => {
+      stillMay?.();
       for (const sibling of remaining) {
         const relative = libraryOfKey(sibling).relative;
         const bound = knownEntryForUnit(primary, meta, relative);
@@ -677,7 +678,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     if (recorded && recorded.sourceIdentity !== sourceIdentity) throw recoveryConflict();
     if (!copy && planned === resolved.key && cover?.key === resolved.key) {
       change.stillMay?.();
-      await preserveRemainingVersions(resolved.key, resolved.absolute, resolved.library.id);
+      await preserveRemainingVersions(resolved.key, resolved.absolute, resolved.library.id, change.stillMay);
     }
     const transferred = await runTransfer(step, resolved.absolute, target.absolute, !copy, progress, journal, change.stillMay);
     await carrySidecars(sidecarPairs, path.dirname(resolved.absolute), path.dirname(target.absolute), copy);

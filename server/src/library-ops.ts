@@ -212,7 +212,9 @@ export class LibraryOps {
       if (ownerUserId === undefined) return shown;
       const hidden = <T extends { error?: string; errorKey?: string }>(entry: T): T => entry.error === undefined ? entry
         : { ...entry, error: "The change in the library failed.", errorKey: entry.errorKey ?? "err.libraryChangeFailed" };
-      return { ...hidden(shown), results: shown.results.map(hidden) };
+      // The values of a sentence name folders of the host; without them the sentence is no use.
+      const { errorVars, ...plain } = shown;
+      return { ...hidden(errorVars ? { ...plain, errorKey: "err.libraryChangeFailed" } : plain), results: shown.results.map(hidden) };
     };
     return {
       jobs: jobs.map((job) => this.finishing.has(job.id)
