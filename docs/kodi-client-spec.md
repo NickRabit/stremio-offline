@@ -308,6 +308,9 @@ seek, stop and end.
 A converted film plays from the start or from a saved position. Kodi reports no length
 for it and ignores a seek, so a seek has to ask the server for a new start.
 
+The trial add-on also ran in Kodi 21.2 on an Android TV emulator, installed through
+Kodi's menus, and in Kodi 21.3 on a Mac, where HDR10 decodes in hardware.
+
 **Not tried:** Jellyfin, Emby and Plex in Kodi (read in the code only), series, and
 anything on a real box.
 
