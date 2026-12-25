@@ -242,16 +242,18 @@ with one gets the role for its two download permissions, which is logged.
 
 ### What the servers offer
 
-Checked on 2026-12-24 in the published API documentation, not on real servers.
+Taken from the published API documentation on 2026-12-24 and tried on real servers on
+2026-12-25, see [What the trial showed](#what-the-trial-showed).
 
 | Operation | Jellyfin (12.4 description) | Emby | Plex |
 | --- | --- | --- | --- |
 | Delete with files | `DELETE /Items/{id}` | `DELETE /Items/{Id}` | `DELETE /library/metadata/{ids}` |
-| Is it allowed | `CanDelete` on the item, `EnableContentDeletion` and `EnableContentDeletionFromFolders` on the account | the same account fields; `GET /Items/{Id}/DeleteInfo` answers 403 without the right | server setting `allowMediaDeletion`; only the server owner |
+| Is it allowed | `CanDelete` on the item, `EnableContentDeletion` and `EnableContentDeletionFromFolders` on the account | the same account fields; `GET /Items/{Id}/DeleteInfo` answers 400 without the right | server setting `allowMediaDeletion`; only the server owner |
 | Identify | search, then `POST /Items/RemoteSearch/Apply/{id}`, **administrator** | the same, **administrator** | `PUT /library/metadata/{ids}/matches`, `match`, `unmatch` |
 | Refresh | `POST /Items/{id}/Refresh`, **administrator** | `POST /Items/{Id}/Refresh`, any user | `PUT /library/metadata/{ids}/refresh` |
 | Rating | `POST /UserItems/{id}/Rating` takes like or dislike; `UserData` also has a numeric `Rating` | `POST /Users/{UserId}/Items/{Id}/Rating`, like or dislike only | `PUT /:/rate` |
 | Watched | `/UserPlayedItems/{id}` | `/Users/{UserId}/PlayedItems/{Id}` | `PUT /:/scrobble`, `/:/unscrobble` |
+| Favourite | `/Users/{UserId}/FavoriteItems/{id}` | the same | none; the nearest is a collection or a rating |
 | Move or rename a file | none found | none found | none found |
 
 Sources: [Jellyfin](https://api.jellyfin.org/openapi/jellyfin-openapi-stable.json),
@@ -259,7 +261,62 @@ Sources: [Jellyfin](https://api.jellyfin.org/openapi/jellyfin-openapi-stable.jso
 [Plex](https://developer.plex.tv/pms/),
 [Plex library settings](https://support.plex.tv/articles/200289526-library/).
 
-Moving and renaming files on a media server is therefore out of scope.
+None of the three moves or renames a file on request. It can only be done where this
+app sees the same folder on the disk, see [Moves](#moves-in-a-shared-folder).
+
+### What the trial showed
+
+Seven disposable servers in Docker with artificial videos on 2026-12-25: Jellyfin 12.4,
+10.11.11 and 10.10.7, Emby 4.9.3.0 and 4.8.11.0, Plex 1.43.6.11212 and 1.43.3.10861 (the
+oldest this app accepts). Every call in the table that was tried works on all versions of
+its server.
+
+**Delete**
+
+- **Jellyfin and Emby delete the whole folder of a film that has a folder of its
+  own**: every version, the subtitles and files that have nothing to do with the film. A
+  film lying loose in the library, or sharing a folder with another film, loses only its
+  own file, sometimes with files of the same name. An episode loses its file, a season
+  and a series their folder.
+- Emby names what it will delete in `DeleteInfo`, and for a film that is its folder.
+  Jellyfin does not say it anywhere.
+- Emby listed a film with two versions as one item with one source, so the second version
+  is not visible before the delete. Jellyfin 12.4 and both Emby versions kept showing the
+  other, already deleted version for a while.
+- Plex deletes only the files of the item and their subtitles, and leaves other files in the
+  folder. It can also delete a single version.
+- `CanDelete` is true for a file on a read-only disk. The delete then answers 500 (400 on
+  Plex) and the item stays.
+- Emby answers 204 for an id that does not exist, so its success proves nothing. Jellyfin
+  answers 404, version 10.11.11 also 500, and 401 rather than 403 without the right.
+- Emby 4.8 leaves `CanDelete` out of lists, so it has to be read from the item itself.
+- An administrator account can be without the right to delete.
+- `allowMediaDeletion` is on by default on Plex. Switched off, it is missing from the
+  answer, and a delete gets 403.
+
+**Identify and refresh**
+
+- Applying a match needs an administrator on Jellyfin and Emby; searching does not. Refresh
+  needs one on Jellyfin only. No file was written beside the videos.
+- **Plex joins two items matched to the same title into one, with a new key.** Deleting that
+  item then deletes the files of both. Matching to a title the library already holds has to
+  warn, and the confirmation of a delete has to list every file.
+
+**Favourites, watched, ratings**
+
+- All of them work for an ordinary account on Jellyfin and Emby and stay with that account.
+- Emby accepted a favourite written under another account's id, so this app must only ever
+  use the id it is signed in with. Writing Emby's `UserData` as a whole reset the watched
+  mark, so only the single-purpose calls may be used.
+- Plex keeps ratings and watched marks. It has no favourites in a library.
+
+**Files moved on the disk**
+
+- All servers find the new place. Plex does within a second of being asked to scan that folder,
+  Jellyfin and Emby need about a minute or longer.
+- Moved to another library, the title gets a new id. A title the server had identified keeps
+  its favourite and watched mark on all three; one it had not identified lost them on Emby.
+- Not measured: whether the id survives a move within one library on Jellyfin and Emby.
 
 ### Who may do it
 
@@ -290,6 +347,12 @@ cannot identify titles.
   be typed.
 - The server counts every version the delete removes, also those this app cannot
   play and leaves out elsewhere.
+- **On Jellyfin and Emby the dialog says that the whole folder goes, with everything in it,
+  and names the folder** (its last part only). Emby's `DeleteInfo` decides whether it is a
+  folder. On Jellyfin, which does not say, a film counts as having its own folder unless
+  another item lies in the same one or it lies in the root of the library.
+- A film with several versions says that all of them go. Only Plex can delete a single one,
+  and that is not offered in the first version.
 - **The confirmation is a snapshot**, used once and valid for five minutes: the
   connection and its generation, the item id, its identity (provider ids or the
   Plex GUID, otherwise name and year), and the ids of all episodes and versions.
@@ -320,6 +383,8 @@ cannot identify titles.
 
 - Identify searches with the server's own search and applies the chosen result.
   It changes the title for everybody who uses that server, and the dialog says so.
+- On Plex, a match to a title the library already holds joins the two items. The dialog
+  warns about it before it is applied.
 - Refresh asks for missing data only. It never replaces all metadata or pictures.
 - Both run on the server in the background, so the interface says *requested*,
   then reads the item again.
@@ -332,7 +397,7 @@ cannot identify titles.
 - The connection switch is a new key of the connection patch. It is not in the
   settings backup, so a restore leaves it off.
 - The `RemoteCapabilities` literals `false` become values computed on the server.
-  `rename`, `move` and `writeArtwork` stay `false`.
+  `writeArtwork` stays `false`; `move` and `rename` follow the link of step B4.
 - Log lines never hold the token, the address or the remote file path. `DeleteInfo`
   paths never reach a client.
 
@@ -349,11 +414,41 @@ A separate, last step. The app has no rating of its own today.
   ratings are sent. The same later applies to watched state.
 - Nothing is read back. Emby gets like for 6 to 10 and dislike for 1 to 5.
 
+### Sending favourites and watched marks
+
+Asked for by the owner on 2026-12-25. Every account can already mark a title of a media
+server as a favourite here; the mark stays in this app.
+
+- The same switch and the same **one** chosen account per connection as for ratings: its
+  favourites and watched marks are also written to the server. Off by default.
+- Films, episodes and series on Jellyfin and Emby. Plex gets watched marks and ratings
+  only, and the setting says why favourites are missing. A collection would be visible to
+  everybody on that server, so it is not used in its place.
+- Only a change made from then on is sent. A failed write is tried again later and never
+  undoes the mark here.
+
+### Moves in a shared folder
+
+Asked for by the owner on 2026-12-25. A media server cannot move a file, but this app can
+where the same folder is mounted for both.
+
+- An administrator links a remote library with a local library of this app that holds the same
+  files. The link is accepted only after the relative paths and sizes of several titles agree
+  on both sides.
+- Move and rename are then offered on the remote title for an account with `manageFiles` in
+  both libraries. They run as the ordinary operation of the local library, with its queue and
+  its recovery after a crash.
+- After the move this app asks the server to look at the old and the new folder, and says that
+  the title may be missing there for a minute.
+- A title that got a new id there keeps the favourite and position this app holds for it.
+  It is recognised by its new path in the linked folder, not by its name.
+- Without a link the interface says that this server cannot move files.
+
 ### Documents that change with it
 
 - With B1: the read-only sentences in [users.md](users.md),
   [media-server-libraries-spec.md](media-server-libraries-spec.md),
-  [plex-provider-spec.md](plex-provider-spec.md) and the roadmap. Moving, renaming
+  [plex-provider-spec.md](plex-provider-spec.md) and the roadmap. Until B4 moving, renaming
   and writing artwork stay forbidden.
 - With B2: the same sentences about identify and re-scan.
 - With B3: the history isolation rule, for the one chosen account only. Playing a
@@ -368,11 +463,11 @@ A separate, last step. The app has no rating of its own today.
 | A3 | Users and Roles screens, per-library actions on the web, guides | A person can look after one library |
 | B1 | Capability reading, the connection switch, delete on all three servers | Delete on a media server |
 | B2 | Identify and refresh | Fix a wrong match there |
-| B3 | Personal ratings, then sending one account's ratings | Ratings |
+| B3 | Personal ratings, then sending one account's favourites, watched marks and ratings | A mark made here shows on the server |
+| B4 | Linking a remote library with the same local folder, move and rename there | Moving files a media server shows |
 
-A2 and A3 are released together. Before B1 is designed in detail, a spike runs
-delete, identify and refresh against disposable Docker servers of all three and
-records the oldest server version each call works on.
+A2 and A3 are released together. The trial on disposable servers was done
+on 2026-12-25.
 
 ## Tests
 
@@ -413,9 +508,11 @@ right back.
 | 2 | Should deleting be a right of its own, apart from moving and renaming? | No. Moving a file away takes it from the library as well. It can be split later without changing roles. |
 | 3 | Should `downloadToLibrary` also follow the library role? | Later. The queue checks it for the whole account today. |
 | 4 | Should a deleted local file go to a trash first? | A separate item. It helps most once more people can delete. |
+| 5 | Should a delete that takes a whole folder on Jellyfin or Emby be offered at all? | Yes, with the folder named in the dialog and the title typed, as for a series. |
+| 6 | Whose favourites go to the server? | One account chosen for each connection, off by default. |
 
 ## Out of scope
 
 Rules that deny, groups of accounts, rights for single titles or folders, rights
-with an expiry date, moving files on media servers, bulk delete on media servers,
+with an expiry date, moving files a media server shows without a shared folder, bulk delete on media servers,
 and copying a remote original here and then deleting it there.
