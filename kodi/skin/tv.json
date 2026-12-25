@@ -1294,6 +1294,16 @@
       "Download film",
       "Stažení filmu"
     ],
+    "catalog_all_addons": [
+      33436,
+      "all addons",
+      "všech doplňcích"
+    ],
+    "catalog_all_catalogs": [
+      33437,
+      "All catalogs",
+      "Všechny katalogy"
+    ],
     "catalog_all_genres": [
       33001,
       "All",
@@ -1304,10 +1314,30 @@
       "Genre",
       "Žánr"
     ],
+    "catalog_only_when_picked": [
+      33438,
+      "Only searched when picked",
+      "Prohledá se jen při ručním výběru"
+    ],
+    "catalog_search_scope": [
+      33439,
+      "Where to search",
+      "Kde hledat"
+    ],
+    "catalog_suggest_recent": [
+      33440,
+      "Recent search",
+      "Nedávné hledání"
+    ],
     "catalog_title": [
       33003,
       "What do you want to watch?",
       "Co chcete sledovat?"
+    ],
+    "catalog_type": [
+      33441,
+      "Type",
+      "Typ"
     ],
     "catalog_type_movie": [
       33004,
@@ -1328,6 +1358,11 @@
       33116,
       "Loading…",
       "Načítám…"
+    ],
+    "common_remove": [
+      33442,
+      "Remove",
+      "Odebrat"
     ],
     "common_retry": [
       33379,
@@ -2734,6 +2769,26 @@
       "To library",
       "Do knihovny"
     ],
+    "search_all_people": [
+      33443,
+      "People",
+      "Osoby"
+    ],
+    "search_all_status_failed#few": [
+      33444,
+      "%s sources did not answer",
+      "%s zdroje neodpověděly"
+    ],
+    "search_all_status_failed#one": [
+      33445,
+      "%s source did not answer",
+      "%s zdroj neodpověděl"
+    ],
+    "search_all_status_failed#other": [
+      33446,
+      "%s sources did not answer",
+      "%s zdrojů neodpovědělo"
+    ],
     "series_bulk_add#few": [
       33368,
       "Add %s episodes to queue",
@@ -3259,6 +3314,226 @@
       "The server is not answering. Check the address and that the server is running.",
       "Server neodpovídá. Zkontrolujte adresu a jestli server běží."
     ],
+    "tv_global_search_all_addons": [
+      33447,
+      "all addons",
+      "Všechny doplňky"
+    ],
+    "tv_global_search_chooser_title": [
+      33448,
+      "Where to open %s",
+      "Kde otevřít %s"
+    ],
+    "tv_global_search_conflict": [
+      33449,
+      "Conflicting ids",
+      "Rozporuplná ID"
+    ],
+    "tv_global_search_empty": [
+      33450,
+      "Nothing found.",
+      "Nic se nenašlo."
+    ],
+    "tv_global_search_episode_label": [
+      33451,
+      "S%sE%s",
+      "S%sE%s"
+    ],
+    "tv_global_search_episode_range": [
+      33452,
+      "S%sE%s–E%s",
+      "S%sE%s–E%s"
+    ],
+    "tv_global_search_episodes#few": [
+      33453,
+      "%s episodes",
+      "%s díly"
+    ],
+    "tv_global_search_episodes#one": [
+      33454,
+      "%s episode",
+      "%s díl"
+    ],
+    "tv_global_search_episodes#other": [
+      33455,
+      "%s episodes",
+      "%s dílů"
+    ],
+    "tv_global_search_folder_items#few": [
+      33456,
+      "%s items",
+      "%s položky"
+    ],
+    "tv_global_search_folder_items#one": [
+      33457,
+      "%s item",
+      "%s položka"
+    ],
+    "tv_global_search_folder_items#other": [
+      33458,
+      "%s items",
+      "%s položek"
+    ],
+    "tv_global_search_hint": [
+      33459,
+      "Search catalogs and libraries. Press OK to search.",
+      "Prohledejte katalogy a knihovny. Stisknutím OK spustíte hledání."
+    ],
+    "tv_global_search_kind_all": [
+      33460,
+      "All",
+      "Vše"
+    ],
+    "tv_global_search_kind_movies": [
+      33461,
+      "Movies",
+      "Filmy"
+    ],
+    "tv_global_search_kind_series": [
+      33462,
+      "Series",
+      "Seriály"
+    ],
+    "tv_global_search_library_hint": [
+      33463,
+      "Search this library. Press OK to search.",
+      "Prohledejte tuto knihovnu. Stisknutím OK spustíte hledání."
+    ],
+    "tv_global_search_limit_reached": [
+      33464,
+      "Too many results. Narrow the search.",
+      "Příliš mnoho výsledků. Zpřesněte hledání."
+    ],
+    "tv_global_search_load_more": [
+      33465,
+      "Load more",
+      "Načíst další"
+    ],
+    "tv_global_search_member_label": [
+      33466,
+      "%s: %s",
+      "%s: %s"
+    ],
+    "tv_global_search_open_failed": [
+      33467,
+      "This copy could not be opened.",
+      "Tuto kopii nelze otevřít."
+    ],
+    "tv_global_search_open_title_page": [
+      33468,
+      "Open title page",
+      "Otevřít stránku titulu"
+    ],
+    "tv_global_search_previous_query": [
+      33469,
+      "Results for the previous search",
+      "Výsledky předchozího hledání"
+    ],
+    "tv_global_search_reset": [
+      33470,
+      "Clear the search",
+      "Vymazat hledání"
+    ],
+    "tv_global_search_restart_failed": [
+      33471,
+      "The search expired. Search again.",
+      "Hledání vypršelo. Hledejte znovu."
+    ],
+    "tv_global_search_retry": [
+      33472,
+      "Retry",
+      "Zkusit znovu"
+    ],
+    "tv_global_search_source_all": [
+      33473,
+      "All",
+      "Vše"
+    ],
+    "tv_global_search_source_catalog": [
+      33474,
+      "Catalog",
+      "Katalog"
+    ],
+    "tv_global_search_source_libraries": [
+      33475,
+      "Libraries",
+      "Knihovny"
+    ],
+    "tv_global_search_state_exhausted": [
+      33476,
+      "Done",
+      "Hotovo"
+    ],
+    "tv_global_search_state_failed": [
+      33477,
+      "Failed",
+      "Selhalo"
+    ],
+    "tv_global_search_state_indexing": [
+      33478,
+      "Indexing…",
+      "Indexuje se…"
+    ],
+    "tv_global_search_state_loading": [
+      33479,
+      "Searching…",
+      "Hledá se…"
+    ],
+    "tv_global_search_state_queued": [
+      33480,
+      "Waiting",
+      "Čeká"
+    ],
+    "tv_global_search_state_ready": [
+      33481,
+      "Done",
+      "Hotovo"
+    ],
+    "tv_global_search_state_stalled": [
+      33482,
+      "No new results",
+      "Žádné nové výsledky"
+    ],
+    "tv_global_search_state_timed_out": [
+      33483,
+      "Timed out",
+      "Vypršel časový limit"
+    ],
+    "tv_global_search_state_unavailable": [
+      33484,
+      "Unavailable",
+      "Není dostupné"
+    ],
+    "tv_global_search_status_done": [
+      33485,
+      "All sources answered",
+      "Všechny zdroje odpověděly"
+    ],
+    "tv_global_search_status_loading#few": [
+      33486,
+      "Searching %s sources…",
+      "Hledá se ve %s zdrojích…"
+    ],
+    "tv_global_search_status_loading#one": [
+      33487,
+      "Searching %s source…",
+      "Hledá se v %s zdroji…"
+    ],
+    "tv_global_search_status_loading#other": [
+      33488,
+      "Searching %s sources…",
+      "Hledá se v %s zdrojích…"
+    ],
+    "tv_global_search_title": [
+      33489,
+      "Search everywhere",
+      "Hledat všude"
+    ],
+    "tv_global_search_unidentified": [
+      33490,
+      "More files and folders (%s)",
+      "Další soubory a složky (%s)"
+    ],
     "tv_hide_spoilers": [
       33416,
       "Blur unwatched episode images",
@@ -3378,6 +3653,16 @@
       33088,
       "Resume",
       "Pokračovat"
+    ],
+    "tv_search_library_chip": [
+      33491,
+      "%s  ✕",
+      "%s  ✕"
+    ],
+    "tv_search_library_clear": [
+      33492,
+      "Search all libraries",
+      "Hledat ve všech knihovnách"
     ],
     "tv_series_bulk_season_picker": [
       33347,

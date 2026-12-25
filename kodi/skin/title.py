@@ -135,17 +135,7 @@ def _series():
 
 
 def _person(focused):
-    here = "Control.HasFocus(72)"
-    x, size = 40, 116
-    face = image(x, 8, size, size, "circle.png", attributes=tint(PANEL))
-    face += label(x, 8, size, size, "font30_title", TEXT, "$INFO[ListItem.Property(initials)]", "<align>center</align><aligny>center</aligny>")
-    face += image(x, 8, size, size, "$INFO[ListItem.Art(card)]", '<aspectratio scalediffuse="false" aligny="top">scale</aspectratio>', ' background="true" diffuse="circle.png"')
-    if focused:
-        face += image(x - 5, 3, size + 10, size + 10, "circle-focus.png", "<visible>%s</visible>" % here, tint(ACCENT2))
-    lines = ""
-    for ink, when in ((TEXT, here), ("B3" + TEXT[2:], "!" + here)) if focused else (("B3" + TEXT[2:], ""),):
-        lines += label(4, 132, 188, 30, "font20_title", ink, "$INFO[ListItem.Label]", "<align>center</align>" + ("<visible>%s</visible>" % when if when else ""))
-    return face + lines + label(4, 160, 188, 30, "font10", MUTED, "$INFO[ListItem.Label2]", "<align>center</align>")
+    return base.person(focused, 72)
 
 
 def _people():

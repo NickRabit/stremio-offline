@@ -112,9 +112,19 @@ A catalogue picker with type and genre, then a grid that loads the next page wit
 
 ### Search
 
-Kodi's keyboard, then results in groups. The add-on uses the server's search
-sessions (`/api/search/catalog` and `/api/search/everywhere`) when `/api/status`
-reports them and `/api/search` otherwise. Leaving the screen ends the session.
+The field has the focus and recent searches are listed until one is chosen. OK opens
+Kodi's keyboard; there is no voice search or search while typing. Sources, type,
+catalogue scope and a library preset narrow the search in the side panel or the
+toolbar. A child account without catalogue access searches libraries only.
+
+People come first, then a grid of titles. Files and folders without a definite
+identity sit behind their own button. OK asks the server which copies make up a
+title, then opens a shared title, the only copy, or a side panel to choose. A
+library or catalogue query starts the page with its own filter.
+
+The add-on uses `/api/search/everywhere` and its revisioned session when the server
+has it, and falls back to the older add-on-only `/api/search`. It pauses polling
+while another page or the player covers search and deletes the session on leaving.
 
 ### Library
 

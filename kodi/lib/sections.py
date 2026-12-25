@@ -39,10 +39,11 @@ def avatar_path(avatar):
 
 
 def page_of(own):
-    from .browse import CataloguePage, SearchPage
+    from .browse import CataloguePage
     from .downloads import DownloadsPage
     from .feeds import FavouritesPage, ListsPage, ResumePage
     from .library import LibrariesPage
+    from .search import SearchPage
     return {SEARCH: SearchPage, CATALOGUE: CataloguePage, LIBRARIES: LibrariesPage, RESUME: ResumePage,
             FAVOURITES: FavouritesPage, LISTS: ListsPage, DOWNLOADS: DownloadsPage}[own]
 

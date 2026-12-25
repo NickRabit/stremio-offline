@@ -162,7 +162,7 @@ class LocalShuffleTest(unittest.TestCase):
 
     def test_menu_on_a_file_at_the_single_library_root_shuffles_the_root(self):
         client = Client(**local_answers(library={"path": "", "items": [file("a.mkv")], "total": 1, "pending": False}))
-        page = local_page(client, path="", name="Library")
+        page = local_page(client, path="", name="Your library")
         self.assertTrue(ready(page))
         self.assertEqual(page.getProperty("second"), "")
         page.setFocusId(100)

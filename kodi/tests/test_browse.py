@@ -1,6 +1,5 @@
-"""Catalogues, search snapshots and the shared grid, without Kodi."""
+"""Catalogues and the shared grid, without Kodi."""
 
-import re
 import tempfile
 import unittest
 import xml.dom.minidom
@@ -8,7 +7,7 @@ from pathlib import Path
 
 import build
 from lib.browse_model import (
-    apply_snapshot, genre_menu, merge_page, near_end, new_slot, offered, oneshot, opening_genre, poll_step, search_note, title_key,
+    genre_menu, merge_page, near_end, offered, opening_genre, title_key,
 )
 
 
@@ -125,73 +124,6 @@ class PageTest(unittest.TestCase):
         self.assertIsNone(title_key({"type": "channel", "id": "a"}, "movie"))
         self.assertIsNone(title_key("a", "movie"))
         self.assertIsNone(title_key(None, "movie"))
-
-
-class SearchListTest(unittest.TestCase):
-    def test_a_list_that_only_grew_is_added(self):
-        raws = [title("movie", "A", id="a"), title("movie", "B", id="b")]
-        result = apply_snapshot(["movie:a"], "movie:a", raws)
-        self.assertEqual(result["mode"], "add")
-        self.assertEqual(result["keys"], ["movie:a", "movie:b"])
-        self.assertEqual([one["name"] for one in result["cards"]], ["B"])
-
-    def test_the_same_list_is_kept_and_a_reordered_one_is_refilled(self):
-        same = apply_snapshot(["movie:a"], "movie:a", [title("movie", "A", id="a")])
-        self.assertEqual(same["mode"], "keep")
-        self.assertEqual(same["cards"], [])
-        moved = apply_snapshot(["movie:a", "movie:b"], "movie:b", [title("movie", "B", id="b"), title("series", "A", id="a")])
-        self.assertEqual(moved["mode"], "refill")
-        self.assertEqual(moved["keys"], ["movie:b", "series:a"])
-        self.assertEqual(moved["select"], 0)
-        still = apply_snapshot(["movie:a"], "movie:a", [title("movie", "B", id="b"), title("movie", "A", id="a")])
-        self.assertEqual(still["select"], 1)
-
-    def test_a_missing_title_goes_to_the_first_card(self):
-        result = apply_snapshot(["movie:a"], "movie:gone", [title("series", "S", id="s")], "movie")
-        self.assertEqual(result["mode"], "refill")
-        self.assertEqual(result["select"], 0)
-        self.assertEqual(result["keys"], ["series:s"])
-        empty = apply_snapshot(["movie:a"], "movie:a", None)
-        self.assertEqual(empty["mode"], "refill")
-        self.assertEqual(empty["cards"], [])
-        self.assertEqual(apply_snapshot([], None, "not-a-list")["mode"], "keep")
-
-    def test_duplicates_in_one_snapshot_are_shown_once(self):
-        raws = [title("movie", "A", id="a"), title("movie", "A", id="a"), {"type": "movie", "name": "No id"}]
-        result = apply_snapshot([], None, raws)
-        self.assertEqual(result["keys"], ["movie:a"])
-        self.assertEqual(result["mode"], "add")
-
-    def test_the_note_follows_the_snapshot(self):
-        self.assertEqual(search_note({"state": "partial", "items": []}, []), 32067)
-        self.assertIsNone(search_note({"state": "partial", "items": [1]}, [1]))
-        self.assertEqual(search_note({"state": "complete", "items": [], "failed": 2}, []), 32068)
-        self.assertEqual(search_note({"state": "complete", "failed": 1}, [1]), 32068)
-        self.assertIsNone(search_note({"state": "complete", "failed": 0}, [1]))
-        self.assertEqual(search_note(None, []), 32067)
-        self.assertIsNone(search_note("odd", [1]))
-        self.assertIsNone(search_note({"state": "complete", "failed": "many"}, [1]))
-        self.assertEqual(search_note({"failed": 3}, []), 32067)
-
-    def test_two_failed_polls_stop_and_a_quiet_one_is_asked_again(self):
-        self.assertEqual(poll_step(0, True, None), ("again", 1))
-        self.assertEqual(poll_step(1, True, None), ("stop", 2))
-        self.assertEqual(poll_step(4, False, {"changed": False}), ("again", 0))
-        self.assertEqual(poll_step(1, False, None), ("again", 0))
-        self.assertEqual(poll_step("odd", False, {"changed": True, "snapshot": {}}), ("apply", 0))
-        self.assertEqual(poll_step(True, True, None), ("again", 1))
-
-    def test_a_server_without_sessions_answers_once(self):
-        self.assertEqual(oneshot({"items": [title("movie", "A")], "failed": 2}),
-                         {"state": "complete", "items": [title("movie", "A")], "failed": 2, "hasMore": False, "revision": 0})
-        self.assertEqual(oneshot(None)["items"], [])
-        self.assertEqual(oneshot({"items": "nope", "failed": -1})["failed"], 0)
-        self.assertEqual(oneshot({"failed": True})["items"], [])
-
-    def test_a_slot_is_one_the_server_accepts(self):
-        made = [new_slot() for _ in range(8)]
-        self.assertTrue(all(re.fullmatch(r"[A-Za-z0-9_-]{16}", slot) for slot in made))
-        self.assertGreater(len(set(made)), 1)
 
 
 class SkinTest(unittest.TestCase):

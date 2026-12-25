@@ -11,7 +11,7 @@ fake_kodi.install()
 
 from lib import person as person_module  # noqa: E402
 from lib.api import ApiError  # noqa: E402
-from lib.browse import SearchPage  # noqa: E402
+from lib.search import SearchPage  # noqa: E402
 from lib.person import PersonPage, open_person  # noqa: E402
 from lib.shell import BACK, tv  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
@@ -325,7 +325,7 @@ class PersonNavigationTest(unittest.TestCase):
         self.assertIs(session.shown[0][0], PersonPage)
         self.assertEqual(session.shown[0][2]["from_title"], "Parent Film")
         self.assertIs(session.shown[1][0], SearchPage)
-        self.assertEqual(session.shown[1][2], {"query": "Quentin Tarantino"})
+        self.assertEqual(session.shown[1][2], {"query": "Quentin Tarantino", "inside": True})
         self.assertEqual(fake_kodi.Dialog.said, [])
         self.assertEqual((title.getFocusId(), title.getControl(72).getSelectedPosition()), (72, 1))
 
@@ -345,7 +345,7 @@ class PersonNavigationTest(unittest.TestCase):
             open_person(title, person)
         self.assertIs(session.shown[0][0], PersonPage)
         self.assertIs(session.shown[1][0], SearchPage)
-        self.assertEqual(session.shown[1][2], {"query": "Quentin Tarantino"})
+        self.assertEqual(session.shown[1][2], {"query": "Quentin Tarantino", "inside": True})
         self.assertEqual(fake_kodi.Dialog.said, [tv("err_person_unavailable")])
         self.assertEqual((title.getFocusId(), title.getControl(72).getSelectedPosition()), (72, 1))
 
@@ -354,7 +354,7 @@ class PersonNavigationTest(unittest.TestCase):
         session = Session(Client())
         title = self.title_page(session, [{"id": 1, "name": "Other"}, person])
         open_person(title, person)
-        self.assertEqual(session.shown, [(SearchPage, "stremio-browse.xml", {"query": "Ada Lovelace"})])
+        self.assertEqual(session.shown, [(SearchPage, "stremio-search.xml", {"query": "Ada Lovelace", "inside": True})])
         self.assertEqual((title.getFocusId(), title.getControl(72).getSelectedPosition()), (72, 1))
 
     def test_a_child_account_does_not_open_people(self):
@@ -364,22 +364,6 @@ class PersonNavigationTest(unittest.TestCase):
         title._account = {"child": True}
         open_person(title, person)
         self.assertEqual(session.shown, [])
-
-
-class PersonSearchTest(unittest.TestCase):
-    def setUp(self):
-        fake_kodi.Dialog.answers[:] = []
-        fake_kodi.Dialog.said.clear()
-
-    def test_search_page_can_start_with_a_query(self):
-        client = Client(search_start=ApiError(404, "old", "No sessions"),
-                        search={"items": [{"type": "movie", "id": "tt1", "name": "Found"}]})
-        page = SearchPage(session=Session(client), query="Ada Lovelace")
-        page.onInit()
-        self.assertTrue(until(lambda: len(page.cards) == 1 and not page._busy))
-        self.assertEqual(page.getProperty("heading"), "Ada Lovelace")
-        self.assertEqual(client.asked[:2], [("search_start", "Ada Lovelace", page.slot, 1), ("search", "Ada Lovelace")])
-        self.assertEqual(page.getControl(100).items[0].label, "Found")
 
 
 if __name__ == "__main__":

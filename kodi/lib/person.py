@@ -4,7 +4,7 @@ import xbmc
 import xbmcgui
 
 from .api import ApiError
-from .browse import LIST, GridPage, SearchPage
+from .browse import LIST, GridPage
 from .page import RETRY
 from .shell import BACK, explain, say, tv, tv_count
 
@@ -347,9 +347,10 @@ def _restore_title(page, person, at):
 
 
 def _open_search(page, query, notice=""):
+    from .search import SearchPage
     if notice:
         say(notice)
-    page.session.show(SearchPage, "stremio-browse.xml", query=query)
+    page.session.show(SearchPage, SearchPage.SKIN, query=query, inside=True)
 
 
 def open_person(page, person):

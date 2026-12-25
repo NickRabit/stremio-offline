@@ -1,19 +1,10 @@
 """Which catalogues are offered, and how a grid of titles grows. No Kodi imports."""
 
-import secrets
-
 from .model import title_card
 
 COLUMNS = 7
 # The first of the buttons All, Films and Series above a grid.
 FILTER = 31
-SLOT = 16
-_SLOT_MARKS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
-
-
-def new_slot():
-    """One id for a page of searches. `parseCatalogSearchRequest` accepts 8 to 64 of these marks."""
-    return "".join(secrets.choice(_SLOT_MARKS) for _ in range(SLOT))
 
 
 def _extra(raw):
@@ -124,63 +115,3 @@ def merge_page(seen, raws, kind):
     return cards, keys, len(raws), not keys
 
 
-def apply_snapshot(previous, focus, raws, kind=None):
-    """The whole search list arrived again. Add when it only grew at the end; otherwise refill
-    and put the selection back on the same title."""
-    cards, keys, known = [], [], set()
-    for raw in raws or []:
-        key = title_key(raw, kind)
-        if not key or key in known:
-            continue
-        made = title_card(raw, kind)
-        if not made:
-            continue
-        known.add(key)
-        cards.append(made)
-        keys.append(key)
-    if keys[:len(previous)] == list(previous):
-        added = cards[len(previous):]
-        if not added:
-            return {"mode": "keep", "cards": [], "keys": keys, "select": 0}
-        return {"mode": "add", "cards": added, "keys": keys, "select": 0}
-    select = keys.index(focus) if focus in known else 0
-    return {"mode": "refill", "cards": cards, "keys": keys, "select": select}
-
-
-def _failed(value):
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return 0
-    return value
-
-
-def search_note(snapshot, shown):
-    """The line under the grid: searching, nothing found, or some addons failed. None clears it."""
-    if not isinstance(snapshot, dict):
-        return 32067 if not shown else None
-    state = snapshot.get("state")
-    if not shown and state != "complete":
-        return 32067
-    if state != "complete":
-        return None
-    if _failed(snapshot.get("failed")) > 0:
-        return 32068
-    return None if shown else 32064
-
-
-def poll_step(streak, failed, answer):
-    """One poll. A failure counts; two in a row stop. An unchanged answer is asked again."""
-    if isinstance(streak, bool) or not isinstance(streak, int) or streak < 0:
-        streak = 0
-    if failed:
-        streak += 1
-        return ("stop", streak) if streak >= 2 else ("again", streak)
-    if not isinstance(answer, dict) or not answer.get("changed"):
-        return ("again", 0)
-    return ("apply", 0)
-
-
-def oneshot(answer):
-    """A server without search sessions answers once."""
-    items = answer.get("items") if isinstance(answer, dict) else None
-    failed = _failed(answer.get("failed")) if isinstance(answer, dict) else 0
-    return {"state": "complete", "items": items if isinstance(items, list) else [], "failed": failed, "hasMore": False, "revision": 0}

@@ -118,6 +118,21 @@ def row_height(wide):
     return HEADING + 2 * MARGIN_Y + SIZES["wide" if wide else "poster"][1] + CAPTIONS + SPACE
 
 
+def person(focused, own):
+    """A round person picture and two lines, shared by the title and search pages."""
+    here = "Control.HasFocus(%d)" % own
+    x, size = 40, 116
+    face = image(x, 8, size, size, "circle.png", attributes=tint(PANEL))
+    face += label(x, 8, size, size, "font30_title", TEXT, "$INFO[ListItem.Property(initials)]", "<align>center</align><aligny>center</aligny>")
+    face += image(x, 8, size, size, "$INFO[ListItem.Art(card)]", '<aspectratio scalediffuse="false" aligny="top">scale</aspectratio>', ' background="true" diffuse="circle.png"')
+    if focused:
+        face += image(x - 5, 3, size + 10, size + 10, "circle-focus.png", "<visible>%s</visible>" % here, tint(ACCENT2))
+    lines = ""
+    for ink, when in ((TEXT, here), ("B3" + TEXT[2:], "!" + here)) if focused else (("B3" + TEXT[2:], ""),):
+        lines += label(4, 132, 188, 30, "font20_title", ink, "$INFO[ListItem.Label]", "<align>center</align>" + ("<visible>%s</visible>" % when if when else ""))
+    return face + lines + label(4, 160, 188, 30, "font10", MUTED, "$INFO[ListItem.Label2]", "<align>center</align>")
+
+
 def row(index, rows=model.MAX_ROWS, up=None, left=None, width=WIDTH):
     """Row `index` of `rows`: list 100 + index. `up` and `left` name the controls beyond the first
     row and card. A row of wide cards is lower, so a poster row brings its own spacer after it."""
@@ -226,16 +241,22 @@ def to_rail():
     return '<onleft condition="String.IsEmpty(Window.Property(here))">45</onleft>' + "".join('<onleft condition="String.IsEqual(Window.Property(here),%d)">%d</onleft>' % (own, own) for own, _, _ in SECTIONS)
 
 
-def button(own, left, top, width, height, words, more=""):
-    return ('<control type="button" id="%d"><left>%d</left><top>%d</top><width>%d</width><height>%d</height><align>center</align><aligny>center</aligny><font>font25_title</font>'
-            '<textcolor>%s</textcolor><focusedcolor>FFFFFFFF</focusedcolor><texturefocus%s>round.png</texturefocus><texturenofocus%s>round.png</texturenofocus>'
-            '<label>%s</label>%s</control>') % (own, left, top, width, height, TEXT, tint(ACCENT, 16), tint(PANEL, 16), words, more)
+def button(own, left, top, width, height, words, more="", chosen=None):
+    look = ('<left>%d</left><top>%d</top><width>%d</width><height>%d</height><align>center</align><aligny>center</aligny><font>font25_title</font>'
+            '<textcolor>%s</textcolor><focusedcolor>FFFFFFFF</focusedcolor><texturefocus%s>round.png</texturefocus><texturenofocus%s>round.png</texturenofocus>') % (
+        left, top, width, height, TEXT, tint(ACCENT, 16), tint(PANEL, 16))
+    if chosen:
+        return ('<control type="togglebutton" id="%d">%s<label>%s</label><altlabel>%s</altlabel>'
+                '<usealttexture>%s</usealttexture><alttexturefocus%s>round.png</alttexturefocus>'
+                '<alttexturenofocus%s>round.png</alttexturenofocus>%s</control>') % (
+            own, look, words, words, chosen, tint(ACCENT, 16), tint(ACCENT, 16), more)
+    return '<control type="button" id="%d">%s<label>%s</label>%s</control>' % (own, look, words, more)
 
 
 def states(loading=None, retry=None):
     """The loading and failed looks of a page; they follow the window property `state`."""
     loading = loading or "$ADDON[%s 32010]" % ADDON
-    retry = retry or "$ADDON[%s 32003]" % ADDON
+    retry = retry or words("tv_try_again")
     return (label(0, 500, 1920, 60, "font13", MUTED, loading, "<align>center</align><visible>String.IsEqual(Window.Property(state),loading)</visible>")
             + '<control type="group"><visible>String.IsEqual(Window.Property(state),failed)</visible>%s%s</control>' % (
                 label(160, 440, 1600, 60, "font13", TEXT, "$INFO[Window.Property(problem)]", "<align>center</align>"),

@@ -338,25 +338,60 @@ class Client:
             ask["genre"] = genre
         return self.json("/api/catalog?" + urlencode(ask), timeout=40)
 
-    def search(self, query, cursor=None):
-        """The whole answer at once, for a server without search sessions."""
+    def search(self, query, cursor=None, kind="all", scope=None):
+        """The add-on-only answer for a server without global search."""
         ask = {"query": query}
         if cursor:
             ask["cursor"] = cursor
+        scope = scope if isinstance(scope, dict) else {}
+        addon = scope.get("addonKey")
+        catalog_type = scope.get("catalogType")
+        catalog_id = scope.get("catalogId")
+        wanted = catalog_type if kind == "all" and catalog_type in ("movie", "series") else kind
+        if wanted in ("movie", "series"):
+            ask["type"] = wanted
+        if addon:
+            ask["addon"] = addon
+            if catalog_type and catalog_id:
+                ask["catalogType"] = catalog_type
+                ask["catalogId"] = catalog_id
         return self.json("/api/search?" + urlencode(ask), timeout=60)
 
-    def search_start(self, query, slot, generation):
-        return self.json("/api/search/catalog", {"query": query, "slotId": slot, "generation": generation}, timeout=40)
+    def global_search_start(self, body):
+        return self.json("/api/search/everywhere", body, timeout=40)
 
-    def search_poll(self, search_id, revision):
-        """Waits on the server until something newer than `revision` is known."""
-        return self.json("/api/search/catalog/%s/poll" % quote(search_id, safe=""), {"revision": revision}, timeout=60)
+    def global_search_poll(self, search_id, revision):
+        """Waits until `revision` changes, or the server ends the wait."""
+        return self.json("/api/search/everywhere/%s/poll" % quote(search_id, safe=""), {"revision": revision}, timeout=60)
 
-    def search_more(self, search_id):
-        return self.json("/api/search/catalog/%s/page" % quote(search_id, safe=""), {})
+    def global_search_page(self, search_id):
+        return self.json("/api/search/everywhere/%s/page" % quote(search_id, safe=""), {}, timeout=15)
 
-    def search_end(self, search_id):
-        return self.json("/api/search/catalog/" + quote(search_id, safe=""), method="DELETE", timeout=10)
+    def global_search_retry(self, search_id, source_id):
+        return self.json("/api/search/everywhere/%s/sources/%s/retry" % (
+            quote(search_id, safe=""), quote(source_id, safe="")), {}, timeout=15)
+
+    def global_search_members(self, search_id, member_key, from_index=0):
+        return self.json("/api/search/everywhere/%s/members/%s?from=%d" % (
+            quote(search_id, safe=""), quote(member_key, safe=""), from_index), timeout=30)
+
+    def global_search_end(self, search_id):
+        return self.json("/api/search/everywhere/" + quote(search_id, safe=""), method="DELETE", timeout=10)
+
+    def searchable(self):
+        return self.json("/api/searchable") or []
+
+    def search_state(self):
+        return self.json("/api/search/state")
+
+    def record_search(self, query):
+        return self.json("/api/search/history", {"query": query})
+
+    def forget_search(self, query):
+        return self.json("/api/search/history/forget", {"query": query})
+
+    def search_people(self, query):
+        return self.json("/api/person/search?" + urlencode({"query": query}))
 
     def source_order(self):
         """The account's source order: a rule's id, "size-desc", "size-asc" or "addon"."""

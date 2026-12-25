@@ -9,7 +9,7 @@ from . import fake_kodi
 fake_kodi.install()
 
 from lib.api import ApiError  # noqa: E402
-from lib.browse import CataloguePage, SearchPage  # noqa: E402
+from lib.browse import CataloguePage  # noqa: E402
 from lib.library import LibrariesPage  # noqa: E402
 from lib.sources import Search, enough  # noqa: E402
 from lib import playing, session  # noqa: E402
@@ -442,67 +442,6 @@ class BrowsePagesTest(unittest.TestCase):
         self.assertEqual([(one.label, one.label2) for one in page.getControl(90).items], [("Popular (movie)", "A"), ("Popular (series)", "A")])
         press(page, "Popular (series)")
         self.assertTrue(until(lambda: page.client.asked[-1][2] == "series" and page.cards))
-
-    def test_a_search_keeps_the_place_and_ends_its_session(self):
-        polls = [{"changed": True, "revision": 2, "snapshot": {"revision": 2, "state": "partial", "items": [film(1), film(2)]}},
-                 {"changed": False, "revision": 2, "snapshot": None},
-                 {"changed": True, "revision": 3, "snapshot": {"revision": 3, "state": "complete", "items": [film(3), film(1), film(2)], "failed": 1}}]
-        ready = threading.Event()
-
-        def poll(own, revision):
-            if len(polls) == 1:
-                ready.wait(3)
-            return polls.pop(0)
-
-        fake_kodi.Dialog.answers[:] = ["film"]
-        page = SearchPage(session=Session(Client(search_start={"id": "s", "snapshot": {"revision": 1, "state": "partial", "items": []}}, search_poll=poll)))
-        page.onInit()
-        self.assertTrue(until(lambda: len(page.cards) == 2 and len(polls) == 1))
-        page.getControl(100).at = 1
-        ready.set()
-        self.assertTrue(until(lambda: len(page.cards) == 3 and not page._busy))
-        self.assertEqual((page.getControl(100).at, page.getProperty("note")), (2, "Some addons did not answer"))
-        page.close()
-        self.assertTrue(until(lambda: ("search_end", "s") in page.client.asked))
-
-    def test_a_server_without_sessions_answers_at_once(self):
-        fake_kodi.Dialog.answers[:] = ["film"]
-        page = SearchPage(session=Session(Client(search_start=ApiError(404, "x", "No"), search={"items": [film(1)]})))
-        page.onInit()
-        self.assertTrue(until(lambda: len(page.cards) == 1 and page.getFocusId() == 100))
-
-    def search(self, **answers):
-        fake_kodi.Dialog.answers[:] = ["film"]
-        page = SearchPage(session=Session(Client(**answers)))
-        page.onInit()
-        return page
-
-    def test_a_search_that_repeats_itself_is_not_asked_for_ever(self):
-        revision = iter(range(2, 99))
-
-        def poll(own, seen):
-            now = next(revision)
-            return {"changed": True, "revision": now, "snapshot": {"revision": now, "state": "complete", "items": [film(1)], "hasMore": True}}
-
-        page = self.search(search_start={"id": "s", "snapshot": {"revision": 1, "state": "complete", "items": [film(1)], "hasMore": True}}, search_poll=poll)
-        self.assertTrue(until(lambda: page.cards and not page._busy and not page.has_more))
-        self.assertEqual(page.client.asked.count(("search_more", "s")), 1)
-
-    def test_a_search_whose_answers_stop_offers_another_try(self):
-        polls = [ApiError(502, "x", "Down")] * 2 + [{"changed": True, "revision": 2, "snapshot": {"revision": 2, "state": "complete", "items": []}}]
-        page = self.search(search_start={"id": "s", "snapshot": {"revision": 1, "state": "partial", "items": []}}, search_poll=lambda *args: polls.pop(0))
-        self.assertTrue(until(lambda: page.getProperty("state") == "failed" and page.getFocusId() == 9))
-        page.onClick(9)
-        self.assertTrue(until(lambda: page.getProperty("note") == "Nothing was found"))
-        self.assertEqual(page.getFocusId(), 21)
-
-    def test_a_session_that_starts_after_the_page_closed_is_ended(self):
-        gate = threading.Event()
-        page = self.search(search_start=lambda *args: gate.wait(3) and {"id": "late", "snapshot": {}})
-        self.assertTrue(until(lambda: page.client.asked))
-        page.close()
-        gate.set()
-        self.assertTrue(until(lambda: ("search_end", "late") in page.client.asked))
 
 
 class PlayingTest(unittest.TestCase):
