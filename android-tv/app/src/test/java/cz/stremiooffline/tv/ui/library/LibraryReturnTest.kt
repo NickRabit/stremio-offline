@@ -126,4 +126,38 @@ class LibraryReturnTest {
       compose.onAllNodes(hasTestTag("Films/E") and isFocused()).fetchSemanticsNodes().isNotEmpty()
     }
   }
+
+  @Test
+  fun `Back from a library far down the list returns to that library`() {
+    val roots = (1..24).map { BrowseItem.Library(path = "lib$it", name = "Library $it", libraryId = "lib$it") }
+    val api = object : FakeTvApi() {
+      override suspend fun browse(path: String?, limit: Int, skip: Int, query: String): BrowseResult {
+        val all = if (path.isNullOrEmpty()) roots else folders(listOf("A", "B"))
+        return BrowseResult(path.orEmpty(), all.drop(skip).take(limit), all.size, pending = false)
+      }
+    }
+    scenario.onActivity { activity -> activity.setContent { LibraryRoute(api = api, onOpenDetail = {}) } }
+    compose.waitForIdle()
+    compose.onNodeWithText("Files").performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.waitForIdle()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    repeat(20) {
+      compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+      compose.waitForIdle()
+    }
+    val opened = roots.first { compose.onAllNodes(hasTestTag(it.path) and isFocused()).fetchSemanticsNodes().isNotEmpty() }.path
+    compose.onNodeWithTag("lib1").assertDoesNotExist()
+
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    compose.waitUntil("the library's own first card has the remote") {
+      compose.onAllNodes(hasTestTag("Films/A") and isFocused()).fetchSemanticsNodes().isNotEmpty()
+    }
+    scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
+    compose.waitForIdle()
+    compose.waitUntil("focus returns to $opened") {
+      compose.onAllNodes(hasTestTag(opened) and isFocused()).fetchSemanticsNodes().isNotEmpty()
+    }
+  }
 }

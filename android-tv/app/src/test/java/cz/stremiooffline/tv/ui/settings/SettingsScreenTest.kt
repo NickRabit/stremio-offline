@@ -314,7 +314,8 @@ class SettingsScreenTest {
 
     compose.onNodeWithTag(TagSettingsPanel).assertDoesNotExist()
     assertEquals(listOf("uiLanguage" to "cs"), api.settingsPatches)
-    assertEquals(listOf("cs"), appliedLocales)
+    // The language the server keeps is told once it is read; the session ignores its own.
+    assertEquals(listOf("en", "cs"), appliedLocales)
     focusRow(TagSettingsRowUiLanguage)
   }
 
