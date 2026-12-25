@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { ForbiddenError } from "./roles.js";
 import { ResourceError } from "./media-resources.js";
 import { MediaServerIndex } from "./media-server-index.js";
@@ -476,6 +476,33 @@ const inflightReads = (harness: Harness, connectionId: string): Map<string, { co
 const pacerQueueLength = (harness: Harness, connectionId: string): number =>
   (harness.manager as unknown as { runtimes: Map<string, { pacer: { waiters: unknown[] } }> })
     .runtimes.get(connectionId)?.pacer.waiters.length ?? 0;
+
+/** Runs `work` on a clock that moves only while the connection's pacing holds a start back, so a
+ *  busy machine cannot delay one start and make the next gap look shorter. */
+const onPacingClock = async <T>(
+  t: TestContext, harness: Harness, connectionId: string, work: (advance: (ms: number) => void) => Promise<T>,
+): Promise<T> => {
+  const runtimes = (harness.manager as unknown as {
+    runtimes: Map<string, Record<"pacer" | "dispatchPacer", { timer: unknown }>>;
+  }).runtimes;
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+  try {
+    let settled = false;
+    const settle = () => { settled = true; };
+    const running = work((ms) => t.mock.timers.tick(ms));
+    running.then(settle, settle);
+    while (!settled) {
+      const runtime = runtimes.get(connectionId);
+      if (runtime && (runtime.pacer.timer !== undefined || runtime.dispatchPacer.timer !== undefined)) t.mock.timers.tick(1);
+      await tick();
+    }
+    return await running;
+  } finally {
+    t.mock.timers.reset();
+  }
+};
+
+const startGaps = (starts: number[]): number[] => starts.slice(1).map((start, index) => start - starts[index]!);
 
 /** How many callers currently share one connection's in-flight read. */
 const subscribersOf = (harness: Harness, connectionId: string, key: string): number | undefined =>
@@ -3251,36 +3278,33 @@ test("two connections never share a live-session read", async () => {
   });
 });
 
-test("upstream starts on one connection are spaced by the configured interval", async () => {
+test("upstream starts on one connection are spaced by the configured interval", async (t) => {
   await withHarness(async (harness) => {
     const library = await directoryLibrary(harness, "music");
     harness.server.directories["music"] = [movie("m1")];
     harness.server.startTimes.length = 0;
     harness.server.calls.length = 0;
-    await Promise.all(Array.from({ length: 8 }, () => harness.manager.browseDirectory(harness.admin, library.id, {})));
+    await onPacingClock(t, harness, library.connectionId, () =>
+      Promise.all(Array.from({ length: 8 }, () => harness.manager.browseDirectory(harness.admin, library.id, {}))));
     const times = harness.server.startTimes;
     assert.ok(times.length >= 6, `enough operations were paced (${times.length})`);
-    for (let index = 1; index < times.length; index += 1) {
-      const gap = times[index]! - times[index - 1]!;
-      assert.ok(gap >= 15, `start ${index} came ${gap}ms after the previous one`);
-    }
+    const gaps = startGaps(times);
+    assert.ok(gaps.every((gap) => gap >= 30), `starts were ${gaps.join(", ")} ms apart`);
   }, { networkStartIntervalMs: 30 });
 });
 
-test("an idle connection releases no catch-up burst", async () => {
+test("an idle connection releases no catch-up burst", async (t) => {
   await withHarness(async (harness) => {
     const library = await directoryLibrary(harness, "music");
     harness.server.directories["music"] = [movie("m1")];
-    await new Promise((resolve) => setTimeout(resolve, 120));
     harness.server.startTimes.length = 0;
-    const running = Array.from({ length: 4 }, () => harness.manager.browseDirectory(harness.admin, library.id, {}));
-    await new Promise((resolve) => setTimeout(resolve, 20));
-    assert.ok(harness.server.startTimes.length <= 1, `no burst inside the first interval (${harness.server.startTimes.length} starts)`);
-    await Promise.all(running);
-    const times = harness.server.startTimes;
-    for (let index = 1; index < times.length; index += 1) {
-      assert.ok(times[index]! - times[index - 1]! >= 15, `start ${index} was not spaced`);
-    }
+    await onPacingClock(t, harness, library.connectionId, (advance) => {
+      advance(400);
+      return Promise.all(Array.from({ length: 4 }, () => harness.manager.browseDirectory(harness.admin, library.id, {})));
+    });
+    const gaps = startGaps(harness.server.startTimes);
+    assert.ok(gaps.length >= 3, `enough operations were paced (${gaps.length + 1})`);
+    assert.ok(gaps.every((gap) => gap >= 40), `starts were ${gaps.join(", ")} ms apart`);
   }, { networkStartIntervalMs: 40 });
 });
 
@@ -4037,7 +4061,7 @@ test("a generation change drops the cached session facts so the next read re-pro
 });
 
 
-test("a saturated global lane cannot release a catch-up burst to one server", async () => {
+test("a saturated global lane cannot release a catch-up burst to one server", async (t) => {
   await withHarness(async (harness) => {
     const connection = await connect(harness);
     const lane = harness.manager as unknown as {
@@ -4048,16 +4072,15 @@ test("a saturated global lane cannot release a catch-up burst to one server", as
     assert.ok(runtime);
     const held = deferred();
     const signal = new AbortController().signal;
-    let active = 0;
-    const blockers = Array.from({ length: 4 }, () => lane.net(runtime, signal, async () => { active++; await held.promise; }));
-    await until(() => active === 4);
     const starts: number[] = [];
-    const queued = Array.from({ length: 6 }, () => lane.net(runtime, signal, async () => { starts.push(Date.now()); }));
-    await new Promise(resolve => setTimeout(resolve, 200));
-    held.resolve();
-    await Promise.all([...blockers, ...queued]);
-    assert.equal(starts.length, 6);
-    for (let i = 1; i < starts.length; i++) assert.ok(starts[i]! - starts[i - 1]! >= 20, "dispatches remain spaced after saturation");
+    await onPacingClock(t, harness, connection.id, async () => {
+      const blockers = Array.from({ length: 4 }, () => lane.net(runtime, signal, () => held.promise));
+      const queued = Array.from({ length: 6 }, () => lane.net(runtime, signal, async () => { starts.push(Date.now()); }));
+      while (netQueueLength(harness) < 6) await tick();
+      held.resolve();
+      await Promise.all([...blockers, ...queued]);
+    });
+    assert.deepEqual(startGaps(starts), [25, 25, 25, 25, 25], "dispatches remain spaced after saturation");
   }, { networkStartIntervalMs: 25 });
 });
 
