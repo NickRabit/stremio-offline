@@ -10,6 +10,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.BrowseItem
 import cz.stremiooffline.tv.data.LibraryApi
+import cz.stremiooffline.tv.ui.readAgain
+import cz.stremiooffline.tv.ui.retrying
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
@@ -31,6 +33,8 @@ data class LibraryPage(
    *  is a directory and stays searchable even while it is loading, empty or broken. */
   val searchable: Boolean = false,
   val unreachable: Boolean = false,
+  /** The server has answered for this level at least once: only then can it be called empty. */
+  val answered: Boolean = false,
 )
 
 data class LibraryState(
@@ -115,7 +119,7 @@ class LibraryViewModel(
   fun push(path: String, title: String, items: List<BrowseItem>, total: Int) {
     cancelRequests()
     state = state.copy(
-      pages = state.pages + LibraryPage(path, title, items, total, searchable = true),
+      pages = state.pages + LibraryPage(path, title, items, total, searchable = true, answered = true),
       loading = false,
       error = false,
     )
@@ -136,12 +140,34 @@ class LibraryViewModel(
     val index = state.pages.lastIndex
     cancelRequests()
     val mine = requestEpoch
+    val path = page.path.ifEmpty { null }
     job = viewModelScope.launch {
-      val read = readOrNull(page.path.ifEmpty { null }, 0, page.search) ?: return@launch
+      // One page is enough while nothing has changed. Otherwise everything on screen is read again:
+      // a title that is gone must not stay behind.
+      val pages = try {
+        retrying {
+          val first = readPage(path, 0, page.search)
+          val shown = state.pages.getOrNull(index)
+          val rows = shown?.items.orEmpty()
+          if (first.total == shown?.total && first.items.map { it.path } == rows.take(first.items.size).map { it.path }) {
+            listOf(first.copy(items = first.items + rows.drop(first.items.size)))
+          } else {
+            readAgain({ rows.size }, { it.items.size }, { it.total }) { skip ->
+              if (skip == 0) first else readPage(path, skip, page.search)
+            }
+          }
+        }
+      } catch (_: ApiError) {
+        null
+      } ?: return@launch
       requireCurrent(mine)
-      applyPage(index, read.page, mergeTail = true)
+      val head = pages.first()
+      if (!(head.pending && head.items.isEmpty())) {
+        applyPage(index, head.copy(items = pages.flatMap { it.items }.distinctBy { it.path }, total = pages.last().total), mergeTail = false)
+        if (state.error) state = state.copy(error = false)
+      }
       pollJob = viewModelScope.launch {
-        pollPending(index, page.path.ifEmpty { null }, page.search, read, mine)
+        pollPending(index, path, page.search, PageRead(head, 0), mine)
       }
     }
   }
@@ -176,6 +202,8 @@ class LibraryViewModel(
     // A level that is still loading or paging must not land in its parent once it is gone.
     cancelRequests()
     state = state.copy(pages = state.pages.dropLast(1), loading = false, loadingMore = false, error = false)
+    // A folder opened from Home stands on a root that may not have been read.
+    if (state.current?.answered == false) retry()
     return true
   }
 
@@ -263,7 +291,7 @@ class LibraryViewModel(
       } else {
         page.items
       }
-      current.copy(path = page.path, items = items, total = page.total, unreachable = page.unreachable)
+      current.copy(path = page.path, items = items, total = page.total, unreachable = page.unreachable, answered = true)
     }
   }
 

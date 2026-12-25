@@ -403,6 +403,33 @@ class LibraryScreenTest {
     compose.onNodeWithTag("Shows").assertIsFocused()
   }
 
+  @Test
+  fun `OK twice on a slow folder opens it once`() {
+    val gate = CompletableDeferred<Unit>()
+    val api = object : FakeTvApi() {
+      override suspend fun browse(path: String?, limit: Int, skip: Int, query: String): BrowseResult {
+        if (path == "Shows") gate.await()
+        return super.browse(path, limit, skip, query)
+      }
+    }
+    api.pages[null] = BrowseResult("", listOf(folder("Shows", "Shows")), 1, false)
+    api.pages["Shows"] = BrowseResult("Shows", listOf(folder("Shows/S1", "S1")), 1, false)
+    mount(api)
+    switchTo("Files")
+    compose.onNodeWithTag("Shows").performKeyInput { pressKey(Key.DirectionCenter); pressKey(Key.DirectionCenter) }
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitForIdle()
+    compose.mainClock.advanceTimeBy(100)
+    compose.onNodeWithTag("Shows/S1").assertExists()
+
+    host!!.onBackPressedDispatcher.onBackPressed()
+    compose.waitForIdle()
+    compose.mainClock.advanceTimeBy(100)
+    compose.waitForIdle()
+    compose.onNodeWithTag("Shows").assertIsFocused()
+  }
+
   // Bug 5: `openedBy` recorded a folder that opened the detail too, so the next Back restored
   // focus to the wrong card.
   @Test

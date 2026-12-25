@@ -79,7 +79,9 @@ import cz.stremiooffline.tv.ui.detail.episodeLabel
 import cz.stremiooffline.tv.ui.search.LibrarySearchScope
 import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 internal const val UNREACHABLE_RECHECK_MS = 30_000L
@@ -87,6 +89,16 @@ const val TagLibraryBreadcrumb = "library_breadcrumb"
 const val TagLibraryAllGrid = "library_all_grid"
 const val TagLibraryShufflePanel = "library_shuffle_panel"
 const val TagLibraryShuffleAction = "library_shuffle_action"
+
+private class FolderOpening {
+  var path = ""
+  var job: Job? = null
+
+  fun cancel() {
+    job?.cancel()
+    job = null
+  }
+}
 
 private data class LibraryShuffleTarget(val path: String, val title: String)
 
@@ -277,6 +289,10 @@ fun LibraryRoute(
   var consumedSearchReturn by rememberSaveable { mutableIntStateOf(0) }
   // The card that opened each nested page, in page-stack order, so Back can focus it again.
   val openedBy = remember { mutableListOf<String>() }
+  // The folder being read before it opens: another press must not open it twice, and a person who
+  // has gone elsewhere meanwhile must not be taken into it.
+  val opening = remember { FolderOpening() }
+  LaunchedEffect(segment, backEnabled, state.pages.size) { opening.cancel() }
 
   // The filesystem breadcrumb only owns Back while the files half is showing; the remote half
   // pops its own stack through RemoteLibraryRoute below.
@@ -356,8 +372,11 @@ fun LibraryRoute(
   }
 
   fun openFolder(folder: BrowseItem.Folder) {
+    if (opening.path == folder.path && opening.job?.isActive == true) return
+    opening.cancel()
     restoreKey = ""
-    scope.launch {
+    opening.path = folder.path
+    opening.job = scope.launch {
       // A show opens as one series detail with its seasons, the way a media-server series does,
       // rather than as a grid of season folders. A show that cannot be read whole stays a folder.
       if (folder.titleType == "series") {
@@ -368,6 +387,7 @@ fun LibraryRoute(
         }
       }
       val result = runCatching { api.browse(folder.path, limit = LibraryViewModel.PAGE, skip = 0) }.getOrNull()
+      ensureActive()
       if (result == null) {
         openedBy.add(folder.path.ifEmpty { folder.title })
         viewModel.open(folder.path, folder.title)
@@ -574,11 +594,15 @@ fun LibraryRoute(
                     onClick = {
                       when (item) {
                         is BrowseItem.Library -> {
+                          opening.cancel()
                           openedBy.add(key)
                           viewModel.open(item.path, item.title)
                         }
                         is BrowseItem.Folder -> openFolder(item)
-                        is BrowseItem.File -> onOpenDetail(DetailData.ofFile(item))
+                        is BrowseItem.File -> {
+                          opening.cancel()
+                          onOpenDetail(DetailData.ofFile(item))
+                        }
                       }
                     },
                     modifier = Modifier

@@ -422,6 +422,60 @@ class LibraryViewModelTest {
     assertEquals(72, page.total)
   }
 
+  private fun longLevel(rows: () -> List<BrowseItem>, away: () -> Boolean = { false }) = object : FakeTvApi() {
+    override suspend fun browse(path: String?, limit: Int, skip: Int, query: String): BrowseResult {
+      if (away()) throw ApiError(ApiFailure.Unreachable)
+      return BrowseResult(path.orEmpty(), rows().drop(skip).take(limit), rows().size, false)
+    }
+  }
+
+  @Test
+  fun `a title removed from a long level does not stay in it`() = runTest(dispatcher) {
+    var rows: List<BrowseItem> = (1..72).map { folder("Shows/F$it", "F$it") }
+    val viewModel = LibraryViewModel(longLevel({ rows }))
+    viewModel.open("Shows", "Shows")
+    advanceUntilIdle()
+    viewModel.loadMore()
+    advanceUntilIdle()
+
+    rows = rows.filterNot { it.path == "Shows/F3" }
+    viewModel.refresh()
+    advanceUntilIdle()
+
+    assertEquals(rows.map { it.path }, viewModel.state.current!!.items.map { it.path })
+  }
+
+  @Test
+  fun `a refresh the server missed is asked again on its own`() = runTest(dispatcher) {
+    var rows: List<BrowseItem> = listOf(folder("Shows/F1", "F1"))
+    var away = false
+    val viewModel = LibraryViewModel(longLevel({ rows }, { away }))
+    viewModel.open("Shows", "Shows")
+    advanceUntilIdle()
+
+    rows = rows + folder("Shows/F2", "F2")
+    away = true
+    viewModel.refresh()
+    runCurrent()
+    assertEquals(1, viewModel.state.current!!.items.size)
+    away = false
+    advanceUntilIdle()
+    assertEquals(2, viewModel.state.current!!.items.size)
+  }
+
+  @Test
+  fun `leaving a folder opened from Home reads a root that could not be read before`() = runTest(dispatcher) {
+    var away = true
+    val viewModel = LibraryViewModel(longLevel({ listOf(folder("Shows", "Shows")) }, { away }))
+    viewModel.openHere("Shows/F1", "F1")
+    advanceUntilIdle()
+    away = false
+
+    assertTrue(viewModel.back())
+    advanceUntilIdle()
+    assertEquals(listOf("Shows"), viewModel.state.current!!.items.map { it.path })
+  }
+
   @Test
   fun `a refresh clamps a shrunken level and keeps its first page fresh`() = runTest(dispatcher) {
     var grown = true
