@@ -7,6 +7,9 @@ import types
 from pathlib import Path
 
 STRINGS = json.loads((Path(__file__).parent.parent / "strings.json").read_text("utf-8"))
+_TV = json.loads((Path(__file__).parent.parent / "skin/tv.json").read_text("utf-8"))
+for _number, _english, _czech in _TV["strings"].values():
+    STRINGS[str(_number)] = [_english, _czech]
 
 
 class ListItem:
@@ -77,6 +80,9 @@ class Dialog:
     contextmenu = input = yesno = select
 
     def ok(self, title, words):
+        Dialog.said.append(words)
+
+    def notification(self, title, words, **more):
         Dialog.said.append(words)
 
 

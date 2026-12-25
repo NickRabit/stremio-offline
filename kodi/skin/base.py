@@ -2,10 +2,24 @@
 
 from lib import model
 
+from .tv import COLORS, STRINGS
+
 ADDON = "script.stremio.offline"
-BACKGROUND, PANEL, TEXT, MUTED, ACCENT = "FF0B0E13", "FF1D2430", "FFF2F4F8", "FF9AA5B5", "FFFF8A4C"
-LEFT, WIDTH, CARD, ROW = 96, 1824, 270, 400
-POSTER, WIDE, GAP = 180, 480, 22
+BACKGROUND, PANEL, LINE, TEXT, MUTED, ACCENT, ACCENT2 = (COLORS[name] for name in ("Bg", "Panel2", "Line", "Text", "Muted", "Accent", "Accent2"))
+LEFT, WIDTH, CARD = 96, 1824, 270
+# The TV's cards, in pixels of a 1080p page, and the room around them the focused one grows into.
+SIZES = {"poster": (220, 330), "wide": (380, 214)}
+MARGIN_X, MARGIN_Y, GAP = 12, 16, 24
+HEADING, CAPTIONS, SPACE = 44, 72, 18
+
+
+def words(key):
+    """A text of the TV app, by its key."""
+    return "$ADDON[%s %d]" % (ADDON, STRINGS[key][0])
+
+
+def tint(color, border=0):
+    return (' border="%d"' % border if border else "") + ' colordiffuse="%s"' % color
 
 
 def image(left, top, width, height, texture, more="", attributes=""):
@@ -18,38 +32,57 @@ def label(left, top, width, height, font, color, words, more=""):
             "<textcolor>%s</textcolor><label>%s</label>%s</control>") % (left, top, width, height, font, color, words, more)
 
 
+def _look(width, height, inner):
+    """The picture of a card with rounded corners; `inner` is what a card without one shows."""
+    shape = "wide" if width > height else "poster"
+    x, y = MARGIN_X, MARGIN_Y
+    return "".join((
+        image(x, y, width, height, "mask-%s.png" % shape, attributes=tint(PANEL)), inner,
+        image(x, y, width, height, "$INFO[ListItem.Art(card)]", "<aspectratio>scale</aspectratio>", ' background="true" diffuse="mask-%s.png"' % shape),
+        image(x, y + height - 8, width, 8, "$INFO[ListItem.Property(bar)]", "<visible>!String.IsEmpty(ListItem.Property(bar))</visible>", ' diffuse="mask-%s-bar.png"' % shape),
+        image(x + width - 42, y + 10, 32, 32, "watched.png", "<visible>!String.IsEmpty(ListItem.Property(watched))</visible>")))
+
+
 def card(width, focused, height=CARD):
-    """One card; the frame sits in the margin around the picture."""
-    parts = [image(6, 6, width, height, "white.png", attributes=' colordiffuse="%s"' % PANEL),
-             label(16, 16, width - 20, height - 20, "font12", MUTED, "$INFO[ListItem.Label]", "<wrapmultiline>true</wrapmultiline><visible>String.IsEmpty(ListItem.Art(card))</visible>")]
-    parts[1] = parts[1].replace('type="label"', 'type="textbox"').replace("<wrapmultiline>true</wrapmultiline>", "")
-    parts.append(image(6, 6, width, height, "$INFO[ListItem.Art(card)]", "<aspectratio>scale</aspectratio>", ' background="true"'))
-    parts.append(image(6, height, width, 6, "$INFO[ListItem.Property(bar)]", "<visible>!String.IsEmpty(ListItem.Property(bar))</visible>"))
-    parts.append(image(width - 34, 14, 32, 32, "watched.png", "<visible>!String.IsEmpty(ListItem.Property(watched))</visible>"))
-    if focused:
-        parts.append(image(0, 0, width + 12, height + 12, "frame.png", "<visible>Control.HasFocus($LIST)</visible>", ' border="8" colordiffuse="%s"' % ACCENT))
+    """One card with its name and a second line. The chosen one of the list in use stands out."""
     here = "Control.HasFocus($LIST)"
-    parts.append(label(6, height + 16, width, 34, "font12", MUTED, "$INFO[ListItem.Label]", "<visible>!%s</visible>" % here if focused else ""))
+    middle_x, middle_y = MARGIN_X + width // 2, MARGIN_Y + height // 2
+    missing = "String.IsEmpty(ListItem.Art(card)) + String.IsEmpty(ListItem.Property(blank)) + %sString.IsEmpty(ListItem.Property(retry))"
+    look = _look(width, height, image(middle_x - 34, middle_y - 34, 68, 68, "icon-film.png", "<visible>%s</visible>" % (missing % ""), tint(MUTED))
+                 + image(middle_x - 34, middle_y - 34, 68, 68, "icon-reset.png", "<visible>!String.IsEmpty(ListItem.Property(retry))</visible>", tint(TEXT)))
     if focused:
-        parts.append(label(6, height + 16, width, 34, "font12", TEXT, "$INFO[ListItem.Label]", "<visible>%s</visible>" % here))
-    return "".join(parts)
+        grow = '<animation effect="zoom" start="100" end="106" center="%d,%d" time="120" condition="%s">Conditional</animation>' % (middle_x, middle_y, here)
+        look = '<control type="group">%s%s%s</control>' % (grow, look, image(
+            MARGIN_X - 4, MARGIN_Y - 4, width + 8, height + 8, "card-focus.png", "<visible>%s</visible>" % here, tint(ACCENT2, 28)))
+    top, lines = MARGIN_Y + height + 14, ""
+    for at, (color, dim, what) in enumerate(((TEXT, "B3" + TEXT[2:], "Label"), (MUTED, "B3" + MUTED[2:], "Label2"))):
+        for ink, when in ((color, here), (dim, "!" + here)) if focused else ((dim, ""),):
+            lines += label(MARGIN_X, top + 28 * at, width, 28, "font10", ink, "$INFO[ListItem.%s]" % what, "<visible>%s</visible>" % when if when else "")
+    return look + lines
 
 
-def row(index, rows=model.MAX_ROWS, up=None, left=None):
-    """Row `index` of `rows`: list 100 + index. `up` and `left` name the controls beyond the first row and card."""
+def row_height(wide):
+    return HEADING + 2 * MARGIN_Y + SIZES["wide" if wide else "poster"][1] + CAPTIONS + SPACE
+
+
+def row(index, rows=model.MAX_ROWS, up=None, left=None, width=WIDTH):
+    """Row `index` of `rows`: list 100 + index. `up` and `left` name the controls beyond the first
+    row and card. A row of wide cards is lower, so a poster row brings its own spacer after it."""
     own, shape = 100 + index, "String.IsEqual(Window.Property(row%d.wide),1)" % index
-    layouts = ""
+    here = "!String.IsEmpty(Window.Property(row%d))" % index
+    room, layouts = SIZES["poster"][1] + 2 * MARGIN_Y + CAPTIONS, ""
     for focused in (False, True):
-        for wide in (True, False):
-            width = WIDE if wide else POSTER
+        for name, (across, down) in SIZES.items():
             layouts += '<%s width="%d" height="%d" condition="%s">%s</%s>' % (
-                "focusedlayout" if focused else "itemlayout", width + GAP, CARD + 60, shape if wide else "!" + shape,
-                card(width, focused).replace("$LIST", str(own)), "focusedlayout" if focused else "itemlayout")
-    return ('<control type="group"><height>%d</height><visible>!String.IsEmpty(Window.Property(row%d))</visible>%s'
-            '<control type="list" id="%d"><left>0</left><top>50</top><width>%d</width><height>%d</height><orientation>horizontal</orientation>'
-            '<onup>%d</onup><ondown>%d</ondown>%s<scrolltime tween="quadratic">180</scrolltime><preloaditems>3</preloaditems>%s</control></control>') % (
-        ROW, index, label(6, 0, 1500, 40, "font13", TEXT, "$INFO[Window.Property(row%d)]" % index),
-        own, WIDTH, CARD + 60, own - 1 if index else up or own, min(100 + rows - 1, own + 1), "<onleft>%d</onleft>" % left if left else "", layouts)
+                "focusedlayout" if focused else "itemlayout", across + GAP, room, shape if name == "wide" else "!" + shape,
+                card(across, focused, down).replace("$LIST", str(own)), "focusedlayout" if focused else "itemlayout")
+    title = label(MARGIN_X, 0, width - 60, HEADING, "font30_title", TEXT, "$INFO[Window.Property(row%d)]$INFO[Window.Property(row%d.note),   [COLOR %s],[/COLOR]]" % (index, index, MUTED))
+    return ('<control type="group"><height>%d</height><visible>%s</visible>%s'
+            '<control type="list" id="%d"><left>0</left><top>%d</top><width>%d</width><height>%d</height><orientation>horizontal</orientation>'
+            '<onup>%d</onup><ondown>%d</ondown>%s<scrolltime tween="quadratic">180</scrolltime><preloaditems>3</preloaditems>%s</control></control>'
+            '<control type="group"><height>%d</height><visible>%s + !%s</visible></control>') % (
+        row_height(True), here, title, own, HEADING, width, room, own - 1 if index else up or own, min(100 + rows - 1, own + 1),
+        "<onleft>%d</onleft>" % left if left else "", layouts, row_height(False) - row_height(True), here, shape)
 
 
 def window(controls, focus):
@@ -57,13 +90,13 @@ def window(controls, focus):
 
 
 def backdrop():
-    return image(0, 0, 1920, 1080, "white.png", attributes=' colordiffuse="%s"' % BACKGROUND)
+    return image(0, 0, 1920, 1080, "white.png", attributes=tint(BACKGROUND)) + image(0, 0, 1920, 1080, "glow.png", attributes=tint("FF252031"))
 
 
 def button(own, left, top, width, height, words, more=""):
-    return ('<control type="button" id="%d"><left>%d</left><top>%d</top><width>%d</width><height>%d</height><align>center</align><aligny>center</aligny><font>font13</font>'
-            '<textcolor>%s</textcolor><focusedcolor>FF180A05</focusedcolor><texturefocus colordiffuse="%s">white.png</texturefocus><texturenofocus colordiffuse="%s">white.png</texturenofocus>'
-            '<label>%s</label>%s</control>') % (own, left, top, width, height, TEXT, ACCENT, PANEL, words, more)
+    return ('<control type="button" id="%d"><left>%d</left><top>%d</top><width>%d</width><height>%d</height><align>center</align><aligny>center</aligny><font>font25_title</font>'
+            '<textcolor>%s</textcolor><focusedcolor>FFFFFFFF</focusedcolor><texturefocus%s>round.png</texturefocus><texturenofocus%s>round.png</texturenofocus>'
+            '<label>%s</label>%s</control>') % (own, left, top, width, height, TEXT, tint(ACCENT, 16), tint(PANEL, 16), words, more)
 
 
 def states():

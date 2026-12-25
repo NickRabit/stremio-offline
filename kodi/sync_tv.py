@@ -1,0 +1,453 @@
+#!/usr/bin/env python3
+"""Copies colours, icons and shared texts from the Android TV app into Kodi's skin."""
+
+import json
+import math
+import re
+from pathlib import Path
+from xml.etree import ElementTree
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+ANDROID = ROOT / "android-tv"
+TV_JSON = HERE / "skin/tv.json"
+TV_TEXT = HERE / "lib/tv_text.py"
+FIRST_NUMBER = 33001
+
+STRINGS = (
+    "catalog_all_genres",
+    "catalog_genre",
+    "catalog_title",
+    "catalog_type_movie",
+    "catalog_type_series",
+    "detail_action_favorite",
+    "detail_action_folder",
+    "detail_action_from_start",
+    "detail_action_list",
+    "detail_action_unwatched",
+    "detail_action_watched",
+    "detail_row_failed",
+    "genre_action",
+    "genre_action_adventure",
+    "genre_adventure",
+    "genre_animation",
+    "genre_biography",
+    "genre_comedy",
+    "genre_crime",
+    "genre_documentary",
+    "genre_drama",
+    "genre_family",
+    "genre_fantasy",
+    "genre_film_noir",
+    "genre_game_show",
+    "genre_history",
+    "genre_horror",
+    "genre_kids",
+    "genre_music",
+    "genre_musical",
+    "genre_mystery",
+    "genre_news",
+    "genre_reality",
+    "genre_romance",
+    "genre_scifi",
+    "genre_scifi_fantasy",
+    "genre_soap",
+    "genre_sport",
+    "genre_talk",
+    "genre_thriller",
+    "genre_tv_movie",
+    "genre_war",
+    "genre_war_politics",
+    "genre_western",
+    "home_because",
+    "home_because_row",
+    "home_child_empty_text",
+    "home_continue",
+    "home_empty_text",
+    "home_empty_title",
+    "home_favorites",
+    "home_new_episode",
+    "home_new_episodes",
+    "home_next_episode",
+    "home_open_detail",
+    "home_partial",
+    "home_ready_to_play",
+    "home_recent",
+    "home_retry",
+    "home_row_failed",
+    "home_tonight",
+    "nav_catalog",
+    "nav_downloads",
+    "nav_favorites",
+    "nav_home",
+    "nav_library",
+    "nav_lists",
+    "nav_resume",
+    "nav_settings",
+    "save_to_library",
+    "title_status_action",
+    "tv_back_to_exit",
+    "tv_detail_watched",
+    "tv_home_load_error",
+    "tv_home_unavailable",
+    "tv_nav_search",
+    "tv_try_again",
+)
+
+ICONS = {
+    "rail-search": ("shell/Shell.kt", "Search"),
+    "rail-home": ("shell/Shell.kt", "Home"),
+    "rail-catalog": ("shell/Shell.kt", "Catalog"),
+    "rail-library": ("shell/Shell.kt", "Library"),
+    "rail-history": ("shell/Shell.kt", "History"),
+    "rail-star": ("shell/Shell.kt", "Star"),
+    "rail-list": ("shell/Shell.kt", "List"),
+    "rail-download": ("shell/Shell.kt", "Download"),
+    "replay": ("catalog/DetailActions.kt", "Replay"),
+    "eye": ("catalog/DetailActions.kt", "Eye"),
+    "eye-off": ("catalog/DetailActions.kt", "EyeOff"),
+    "bell": ("catalog/DetailActions.kt", "Bell"),
+    "bell-ring": ("catalog/DetailActions.kt", "BellRing"),
+    "forget": ("catalog/DetailActions.kt", "Forget"),
+    "download": ("catalog/DetailActions.kt", "Download"),
+    "check": ("catalog/DetailActions.kt", "Check"),
+    "folder": ("catalog/DetailActions.kt", "Folder"),
+    "film": ("components/TvIcons.kt", "Film"),
+    "shuffle": ("components/TvIcons.kt", "Shuffle"),
+    "list-add": ("catalog/AddToListPanel.kt", "AddToList"),
+    "status": ("catalog/TitleStatusPanel.kt", "TitleStatus"),
+    "reset": ("catalog/VoiceSearch.kt", "Reset"),
+}
+
+CALL = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^()]*)\)")
+COLOR = re.compile(r"\bval\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*Color\(\s*0x([0-9A-Fa-f]{8})\s*\)")
+ALIASES = {"x": "x1", "y": "y1", "dx": "dx1", "dy": "dy1", "theta": "ellipseRotation"}
+
+
+def _clean(value):
+    if isinstance(value, float):
+        value = round(value, 6)
+        return int(value) if value.is_integer() else value
+    return value
+
+
+def _number(word):
+    word = word.strip()
+    if word.endswith(("f", "F")):
+        word = word[:-1]
+    value = float(word)
+    if not math.isfinite(value):
+        raise ValueError("non-finite path number: %s" % word)
+    return value
+
+
+def _boolean(word):
+    word = word.strip().lower()
+    if word in ("true", "1"):
+        return True
+    if word in ("false", "0"):
+        return False
+    raise ValueError("invalid path flag: %s" % word)
+
+
+def _values(raw, names):
+    named, loose = {}, []
+    for argument in raw.split(","):
+        argument = argument.strip()
+        if not argument:
+            continue
+        if "=" in argument:
+            name, value = (part.strip() for part in argument.split("=", 1))
+            name = ALIASES.get(name, name)
+            if name in named:
+                raise ValueError("duplicate path argument: %s" % name)
+            named[name] = value
+        else:
+            loose.append(argument)
+    unknown = set(named) - set(names)
+    if unknown:
+        raise ValueError("unknown path argument: %s" % sorted(unknown)[0])
+    found = []
+    for name in names:
+        if name in named:
+            found.append(named[name])
+        elif loose:
+            found.append(loose.pop(0))
+        else:
+            raise ValueError("missing path argument: %s" % name)
+    if loose:
+        raise ValueError("too many path arguments")
+    return found
+
+
+def _commentless(body):
+    return re.sub(r"/\*.*?\*/|//[^\n]*", " ", body, flags=re.DOTALL)
+
+
+def parse_path(body):
+    """Turn PathBuilder calls into absolute M, L, C, A and Z commands."""
+    body = _commentless(body)
+    commands, calls, current = [], [], (0.0, 0.0)
+    start = last_control = None
+    for call in CALL.finditer(body):
+        calls.append(call.span())
+        name, raw = call.group(1), call.group(2)
+        if name in ("moveTo", "moveToRelative"):
+            x, y = map(_number, _values(raw, ("x1", "y1") if name == "moveTo" else ("dx1", "dy1")))
+            if name == "moveToRelative":
+                x, y = current[0] + x, current[1] + y
+            current = start = (x, y)
+            last_control = None
+            commands.append(["M", _clean(x), _clean(y)])
+        elif name in ("lineTo", "lineToRelative"):
+            x, y = map(_number, _values(raw, ("x1", "y1") if name == "lineTo" else ("dx1", "dy1")))
+            if name == "lineToRelative":
+                x, y = current[0] + x, current[1] + y
+            current = (x, y)
+            last_control = None
+            commands.append(["L", _clean(x), _clean(y)])
+        elif name in ("horizontalLineTo", "horizontalLineToRelative"):
+            x = _number(_values(raw, ("x1",) if name == "horizontalLineTo" else ("dx1",))[0])
+            if name == "horizontalLineToRelative":
+                x += current[0]
+            current = (x, current[1])
+            last_control = None
+            commands.append(["L", _clean(x), _clean(current[1])])
+        elif name in ("verticalLineTo", "verticalLineToRelative"):
+            y = _number(_values(raw, ("y1",) if name == "verticalLineTo" else ("dy1",))[0])
+            if name == "verticalLineToRelative":
+                y += current[1]
+            current = (current[0], y)
+            last_control = None
+            commands.append(["L", _clean(current[0]), _clean(y)])
+        elif name in ("curveTo", "curveToRelative"):
+            names = ("x1", "y1", "x2", "y2", "x3", "y3") if name == "curveTo" else ("dx1", "dy1", "dx2", "dy2", "dx3", "dy3")
+            x1, y1, x2, y2, x3, y3 = map(_number, _values(raw, names))
+            if name == "curveToRelative":
+                x1, y1 = current[0] + x1, current[1] + y1
+                x2, y2 = current[0] + x2, current[1] + y2
+                x3, y3 = current[0] + x3, current[1] + y3
+            current, last_control = (x3, y3), (x2, y2)
+            commands.append(["C", _clean(x1), _clean(y1), _clean(x2), _clean(y2), _clean(x3), _clean(y3)])
+        elif name in ("reflectiveCurveTo", "reflectiveCurveToRelative"):
+            names = ("x1", "y1", "x2", "y2") if name == "reflectiveCurveTo" else ("dx1", "dy1", "dx2", "dy2")
+            x1, y1, x2, y2 = map(_number, _values(raw, names))
+            if name == "reflectiveCurveToRelative":
+                x1, y1 = current[0] + x1, current[1] + y1
+                x2, y2 = current[0] + x2, current[1] + y2
+            first = last_control or current
+            opposite = (2 * current[0] - first[0], 2 * current[1] - first[1])
+            current, last_control = (x2, y2), (x1, y1)
+            commands.append(["C", _clean(opposite[0]), _clean(opposite[1]), _clean(x1), _clean(y1), _clean(x2), _clean(y2)])
+        elif name in ("quadTo", "quadToRelative"):
+            names = ("x1", "y1", "x2", "y2") if name == "quadTo" else ("dx1", "dy1", "dx2", "dy2")
+            x1, y1, x2, y2 = map(_number, _values(raw, names))
+            if name == "quadToRelative":
+                x1, y1 = current[0] + x1, current[1] + y1
+                x2, y2 = current[0] + x2, current[1] + y2
+            x, y = current
+            c1 = (x + 2 * (x1 - x) / 3, y + 2 * (y1 - y) / 3)
+            c2 = (x2 + 2 * (x1 - x2) / 3, y2 + 2 * (y1 - y2) / 3)
+            current, last_control = (x2, y2), (x1, y1)
+            commands.append(["C", _clean(c1[0]), _clean(c1[1]), _clean(c2[0]), _clean(c2[1]), _clean(x2), _clean(y2)])
+        elif name in ("reflectiveQuadTo", "reflectiveQuadToRelative"):
+            names = ("x1", "y1") if name == "reflectiveQuadTo" else ("dx1", "dy1")
+            x, y = map(_number, _values(raw, names))
+            if name == "reflectiveQuadToRelative":
+                x, y = current[0] + x, current[1] + y
+            first = last_control or current
+            control = (2 * current[0] - first[0], 2 * current[1] - first[1])
+            c1 = (current[0] + 2 * (control[0] - current[0]) / 3, current[1] + 2 * (control[1] - current[1]) / 3)
+            c2 = (x + 2 * (control[0] - x) / 3, y + 2 * (control[1] - y) / 3)
+            current, last_control = (x, y), control
+            commands.append(["C", _clean(c1[0]), _clean(c1[1]), _clean(c2[0]), _clean(c2[1]), _clean(x), _clean(y)])
+        elif name in ("arcTo", "arcToRelative"):
+            absolute = name == "arcTo"
+            names = ("horizontalEllipseRadius", "verticalEllipseRadius", "ellipseRotation", "isMoreThanHalf", "isPositiveArc",
+                     "x1" if absolute else "dx1", "y1" if absolute else "dy1")
+            rx, ry, rotation, large, sweep, x, y = _values(raw, names)
+            x, y = _number(x), _number(y)
+            if not absolute:
+                x, y = current[0] + x, current[1] + y
+            current, last_control = (x, y), None
+            commands.append(["A", _clean(_number(rx)), _clean(_number(ry)), _clean(_number(rotation)),
+                             int(_boolean(large)), int(_boolean(sweep)), _clean(x), _clean(y)])
+        elif name == "close":
+            if raw.strip():
+                raise ValueError("close takes no arguments")
+            if start is None:
+                raise ValueError("close before moveTo")
+            current, last_control = start, None
+            commands.append(["Z"])
+        else:
+            raise ValueError("unknown path command: %s" % name)
+    left = list(body)
+    for begin, end in calls:
+        left[begin:end] = " " * (end - begin)
+    if "".join(left).strip(" \t\r\n;"):
+        raise ValueError("unexpected path syntax: %s" % "".join(left).strip())
+    return commands
+
+
+def _outline_icons(source):
+    found = {}
+    pattern = re.compile(r"\boutlineIcon\s*\(\s*\"([^\"]+)\"\s*\)\s*\{")
+    at = 0
+    while True:
+        match = pattern.search(source, at)
+        if not match:
+            return found
+        depth, pos = 1, match.end()
+        while pos < len(source) and depth:
+            char = source[pos]
+            if source.startswith("//", pos):
+                end = source.find("\n", pos)
+                pos = len(source) if end < 0 else end + 1
+                continue
+            if source.startswith("/*", pos):
+                end = source.find("*/", pos + 2)
+                if end < 0:
+                    raise ValueError("unterminated comment in icon %s" % match.group(1))
+                pos = end + 2
+                continue
+            if char == '"':
+                pos += 1
+                while pos < len(source):
+                    if source[pos] == "\\":
+                        pos += 2
+                    elif source[pos] == '"':
+                        pos += 1
+                        break
+                    else:
+                        pos += 1
+                continue
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+            pos += 1
+        if depth:
+            raise ValueError("unterminated icon %s" % match.group(1))
+        name = match.group(1)
+        if name in found:
+            raise ValueError("duplicate icon: %s" % name)
+        found[name] = parse_path(source[match.end():pos - 1])
+        at = pos
+
+
+def android_text(words):
+    """Convert Android string escapes and placeholders for Python formatting."""
+    out, at = [], 0
+    escapes = {"n": "\n", "t": "\t", "\\": "\\", "'": "'", '"': '"'}
+    while at < len(words):
+        if words[at] == "\\" and at + 1 < len(words) and words[at + 1] in escapes:
+            out.append(escapes[words[at + 1]])
+            at += 2
+        else:
+            out.append(words[at])
+            at += 1
+    return re.sub(r"%([0-9]+)\$([sd])", r"%\2", "".join(out))
+
+
+def _resource_strings(path):
+    root = ElementTree.parse(str(path)).getroot()
+    return {item.attrib["name"]: android_text("".join(item.itertext()))
+            for item in root.findall("string")}
+
+
+def _theme_source(ui):
+    for name in ("Tokens.kt", "Theme.kt"):
+        path = ui / "theme" / name
+        if path.exists():
+            return path
+    raise FileNotFoundError("Android TV colour tokens")
+
+
+def _colors(path):
+    source = path.read_text(encoding="utf-8")
+    match = re.search(r"\bobject\s+Tokens\s*\{", source)
+    if not match:
+        raise ValueError("no object Tokens in %s" % path)
+    end = source.find("}", match.end())
+    if end < 0:
+        raise ValueError("unterminated object Tokens in %s" % path)
+    colors = {name: value.upper() for name, value in COLOR.findall(source[match.end():end])}
+    if not colors:
+        raise ValueError("no Color tokens in %s" % path)
+    return colors
+
+
+def _numbers(previous):
+    if previous is None:
+        previous = json.loads(TV_JSON.read_text(encoding="utf-8")) if TV_JSON.exists() else {}
+    old = previous.get("strings", {}) if isinstance(previous, dict) else {}
+    found = {}
+    for key, entry in old.items():
+        if isinstance(entry, list) and len(entry) == 3 and isinstance(entry[0], int) and not isinstance(entry[0], bool):
+            found[key] = entry[0]
+    occupied = set(found.values())
+    following = max([FIRST_NUMBER - 1] + list(occupied)) + 1
+    numbers = {}
+    for key in sorted(STRINGS):
+        if key in found:
+            numbers[key] = found[key]
+        else:
+            while following in occupied:
+                following += 1
+            numbers[key] = following
+            occupied.add(following)
+            following += 1
+    if len(set(numbers.values())) != len(numbers):
+        raise ValueError("duplicate Kodi text number in existing tv.json")
+    return numbers
+
+
+def sync(android_root=ANDROID, previous=None):
+    """Read the Android TV sources and return the data and generated text module."""
+    ui = android_root / "app/src/main/java/cz/stremiooffline/tv/ui"
+    resources = android_root / "app/src/main/res"
+    colors = _colors(_theme_source(ui))
+    parsed = {}
+    icons = {}
+    for name, (relative, kotlin_name) in ICONS.items():
+        if relative not in parsed:
+            parsed[relative] = _outline_icons((ui / relative).read_text(encoding="utf-8"))
+        if kotlin_name not in parsed[relative]:
+            raise KeyError("missing icon %s in %s" % (kotlin_name, relative))
+        icons[name] = parsed[relative][kotlin_name]
+    english = _resource_strings(resources / "values/strings.xml")
+    czech = _resource_strings(resources / "values-cs/strings.xml")
+    numbers = _numbers(previous)
+    strings = {}
+    for key in sorted(STRINGS):
+        if key not in english:
+            raise KeyError("missing English TV string: %s" % key)
+        if key not in czech:
+            raise KeyError("missing Czech TV string: %s" % key)
+        strings[key] = [numbers[key], english[key], czech[key]]
+    data = {"colors": colors, "icons": icons, "strings": strings}
+    return data, render_numbers(data)
+
+
+def render_json(data):
+    return json.dumps(data, ensure_ascii=False, indent=2) + "\n"
+
+
+def render_numbers(data):
+    lines = ['"""Stable Kodi text numbers for shared TV texts."""', "", "NUMBERS = {"]
+    for key, entry in sorted(data["strings"].items()):
+        lines.append("    %s: %d," % (json.dumps(key), entry[0]))
+    lines += ["}", ""]
+    return "\n".join(lines)
+
+
+def write(android_root=ANDROID, previous=None):
+    data, numbers = sync(android_root, previous)
+    TV_JSON.parent.mkdir(parents=True, exist_ok=True)
+    TV_JSON.write_text(render_json(data), encoding="utf-8")
+    TV_TEXT.write_text(numbers, encoding="utf-8")
+    return data
+
+
+if __name__ == "__main__":
+    write()

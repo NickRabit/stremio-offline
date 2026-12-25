@@ -10,7 +10,6 @@ fake_kodi.install()
 
 from lib.api import ApiError  # noqa: E402
 from lib.browse import CataloguePage, SearchPage  # noqa: E402
-from lib.home import Home  # noqa: E402
 from lib.library import LibrariesPage  # noqa: E402
 from lib.sources import Search, enough  # noqa: E402
 from lib import playing, session  # noqa: E402
@@ -426,56 +425,6 @@ class BrowsePagesTest(unittest.TestCase):
         page.close()
         gate.set()
         self.assertTrue(until(lambda: ("search_end", "late") in page.client.asked))
-
-
-class HomeTest(unittest.TestCase):
-    def test_the_first_film_ever_started_brings_its_row(self):
-        started = []
-
-        def home(rows=None):
-            resume = {"status": "ok", "items": [{"kind": "resume-catalogue", **film(1), "progress": {"position": 60, "duration": 600}}] if started else []}
-            return {"order": [{"id": "resume"}, {"id": "recent"}], "rows": {"resume": resume, "recent": {"status": "ok", "items": [{"kind": "discovery", **film(2)}]}}}
-
-        page = Home(session=Session(Client(home=home)))
-        page.onInit()
-        self.assertTrue(until(lambda: [row["id"] for row in page.shown] == ["recent"]))
-        page.onInit()
-        time.sleep(0.1)
-        self.assertEqual(len(page.shown), 1)
-        started.append(1)
-        page.onInit()
-        self.assertTrue(until(lambda: [row["id"] for row in page.shown] == ["resume", "recent"]))
-
-
-    def test_a_favourite_shows_up_and_goes_away_after_a_visit_and_the_chosen_card_stays(self):
-        stars = [film(1), film(2)]
-
-        def home(rows=None):
-            def row(kind, items):
-                return {"status": "ok", "items": [{"kind": kind, **one} for one in items]}
-            every = {"favorites": row("favorite-catalogue", stars), "recent": row("discovery", [film(9)])}
-            return {"order": [{"id": "favorites"}, {"id": "recent"}], "rows": {one: every[one] for one in rows or every}}
-
-        def names():
-            return [(row["id"], [card["name"] for card in row["cards"]]) for row in page.shown]
-
-        page = Home(session=Session(Client(home=home)))
-        page.onInit()
-        self.assertTrue(until(lambda: len(page.shown) == 2 and page.loaded))
-        first = names()
-        page.getControl(100).selectItem(1)
-        stars.insert(0, film(3))
-        page.onInit()
-        self.assertTrue(until(lambda: names() != first))
-        self.assertEqual(names()[0][1], ["Film 3", "Film 1", "Film 2"])
-        self.assertTrue(until(lambda: page.getControl(100).getSelectedPosition() == 2))
-        stars.clear()
-        page.onInit()
-        self.assertTrue(until(lambda: [row[0] for row in names()] == ["recent"]))
-        self.assertEqual((page.getProperty("row1"), page.getFocusId()), ("", 100))
-        stars.append(film(4))
-        page.onInit()
-        self.assertTrue(until(lambda: names() == [("favorites", ["Film 4"]), ("recent", ["Film 9"])]))
 
 
 class PlayingTest(unittest.TestCase):

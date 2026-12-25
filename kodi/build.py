@@ -12,15 +12,20 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from lib import picture  # noqa: E402
-from skin import browse, home, icons, pair, title  # noqa: E402
+from skin import base, browse, home, icons, pair, shapes, title, tv  # noqa: E402
 
 ADDON = "script.stremio.offline"
+
+
 def write_po(folder, language, column):
     strings = json.loads((HERE / "strings.json").read_text("utf-8"))
     lines = ['msgid ""', 'msgstr ""', '"Content-Type: text/plain; charset=UTF-8\\n"', '"Language: %s\\n"' % language, ""]
     for number, words in strings.items():
         lines += ['msgctxt "#%s"' % number, "msgid %s" % json.dumps(words[0], ensure_ascii=False),
                   "msgstr %s" % json.dumps(words[column] if column else "", ensure_ascii=False), ""]
+    for key, words in sorted(tv.STRINGS.items(), key=lambda item: item[1][0]):
+        lines += ['msgctxt "#%s"' % words[0], "msgid %s" % json.dumps(words[1], ensure_ascii=False),
+                  "msgstr %s" % json.dumps(words[2] if column else "", ensure_ascii=False), ""]
     folder.mkdir(parents=True)
     (folder / "strings.po").write_text("\n".join(lines), "utf-8")
 
@@ -43,6 +48,7 @@ def build(out):
     for name, page in (("home", home), ("pair", pair), ("title", title), ("browse", browse)):
         (skin / ("stremio-%s.xml" % name)).write_text(page.xml(), "utf-8")
     icons.write(media)
+    shapes.write(media, base.SIZES)
     (media / "white.png").write_bytes(picture.png(8, 8, lambda x, y: (255, 255, 255, 255)))
     (media / "frame.png").write_bytes(picture.png(24, 24, lambda x, y: (255, 255, 255, 255 if min(x, y, 23 - x, 23 - y) < 5 else 0)))
     (media / "shade.png").write_bytes(picture.png(96, 54, lambda x, y: (255, 255, 255, int(255 * min(1, x / 60) * min(1, (53 - y) / 30)))))

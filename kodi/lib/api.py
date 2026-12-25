@@ -181,7 +181,7 @@ class Client:
         return self.json("/api/auth/logout", {})
 
     def home(self, rows=None):
-        return self.json("/api/home" + ("?rows=" + quote(",".join(rows), safe="") if rows else ""), timeout=40)
+        return self.json("/api/home" + ("?rows=" + quote(",".join(rows), safe="") if rows is not None else ""), timeout=40)
 
     def source_parts(self, kind, title_id):
         """What to ask for the sources of a title, for `sources.Search`: the libraries, and each addon by itself."""
@@ -284,6 +284,10 @@ class Client:
         """After how many episodes in a row to ask whether anybody watches; 0 is never."""
         wanted = str(self.json("/api/settings").get("stillWatching") or "3")
         return 0 if wanted == "off" else int(wanted) if wanted.isdigit() else 3
+
+    def resume_plays(self):
+        """Whether OK on a card of Continue watching plays at once instead of opening its page."""
+        return self.json("/api/settings").get("resumeOpen") == "play"
 
     def saved_titles(self):
         """The titles with a star; `key` is "type:id"."""

@@ -8,6 +8,8 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
+from .tv_text import NUMBERS
+
 ADDON = xbmcaddon.Addon()
 FOLDER = xbmcvfs.translatePath(ADDON.getAddonInfo("path"))
 PROFILE = xbmcvfs.translatePath(ADDON.getAddonInfo("profile"))
@@ -21,6 +23,10 @@ facts = {}
 
 def text(number):
     return ADDON.getLocalizedString(number)
+
+
+def tv(key):
+    return ADDON.getLocalizedString(NUMBERS[key])
 
 
 def log(words, level=xbmc.LOGINFO):

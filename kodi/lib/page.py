@@ -84,7 +84,7 @@ class Page(xbmcgui.WindowXML):
         if card.get("open"):
             from .title import TitlePage
             self.session.show(TitlePage, "stremio-title.xml", card=card)
-        elif card.get("page"):
+        elif card.get("page") and card["page"][0] != "file":
             from .library import open_page
             open_page(self.session, card)
         elif card["target"]:
@@ -136,25 +136,34 @@ class RowsPage(Page):
 
     def clear_rows(self):
         for index in range(len(self.shown)):
-            self.getControl(FIRST_LIST + index).reset()
-            self.clearProperty("row%d" % index)
+            self.drop_row(index)
         self.shown = []
 
+    def drop_row(self, index):
+        self.getControl(FIRST_LIST + index).reset()
+        self.clearProperty("row%d" % index)
+
     def append_row(self, row):
-        """`row` is {"id", "title", "wide", "cards"}; returns its index."""
-        index = len(self.shown)
+        """`row` is {"id", "title", "wide", "cards"} and maybe a "note"; returns its index."""
         self.shown.append(row)
+        self.show_row(len(self.shown) - 1, row)
+        return len(self.shown) - 1
+
+    def show_row(self, index, row):
         self.setProperty("row%d.wide" % index, "1" if row["wide"] else "")
+        self.setProperty("row%d.note" % index, row.get("note") or "")
         self.setProperty("row%d" % index, row["title"] or " ")
         self.fill_row(index, row)
-        return index
 
     def fill_row(self, index, row):
         self.shown[index] = row
         items = []
         for card in row["cards"]:
             item = xbmcgui.ListItem(card["name"], card["under"], offscreen=True)
-            item.setProperty("row", row["title"])
+            if card.get("blank"):
+                item.setProperty("blank", "1")
+            if card.get("retry"):
+                item.setProperty("retry", "1")
             if card["percent"]:
                 item.setProperty("bar", "bar%02d.png" % max(1, round(card["percent"] / 5)))
             if card.get("watched"):

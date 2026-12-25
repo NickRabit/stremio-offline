@@ -173,18 +173,6 @@ class ModelTest(unittest.TestCase):
         self.assertIsNone(model.card({"kind": "confirm"}))
         self.assertIsNone(model.card({"kind": "something-new"}))
 
-    def test_rows_follow_the_servers_order_and_skip_what_is_empty_or_unknown(self):
-        film = {"kind": "discovery", "name": "A", "type": "movie", "id": "tt1"}
-        home = {
-            "order": [{"id": "because"}, {"id": "catalog:a:b:c", "title": "Popular"}, {"id": "resume"}, {"id": "confirm"}, {"id": "recent"}, {"id": "later"}],
-            "rows": {
-                "resume": {"status": "ok", "items": []}, "recent": {"status": "error", "items": []},
-                "catalog:a:b:c": {"status": "ok", "items": [film, {"kind": "new"}]},
-                "because": {"status": "ok", "title": "Sintel", "items": [film]}, "confirm": {"status": "ok", "items": [film]},
-            },
-        }
-        self.assertEqual([(row["title"], len(row["cards"])) for row in model.rows(home, {"because": "Because"})], [("Because · Sintel", 1), ("Popular", 1)])
-
     def test_only_playable_sources_are_offered(self):
         self.assertIsNone(model.source({"sourceId": "s", "kind": "torrent", "playable": True}))
         self.assertIsNone(model.source({"sourceId": "s", "kind": "remote", "playable": False}))

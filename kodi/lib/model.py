@@ -1,9 +1,9 @@
 """What the server's cards and sources mean to this client. Unknown kinds are skipped."""
 
 import re
+from urllib.parse import unquote_plus
 
-MAX_ROWS = 14
-WIDE_ROWS = ("resume", "episodes")
+MAX_ROWS = 24
 
 
 def seconds(value):
@@ -23,32 +23,73 @@ def resumable(position, duration):
     return bool(position and position > 30 and duration and position / duration < 0.94)
 
 
-def _open(card):
-    """The title page a card leads to, or None: {"type", "id"} and for an episode its numbers."""
-    kind = card.get("kind")
-    if kind not in ("resume-catalogue", "discovery", "favorite-catalogue", "list-title", "episode"):
+def _title(ref, card=None, numbered=True):
+    """The title page `ref` ({"type", "id"}) leads to, with the episode `card` names; None when it is no title."""
+    if not isinstance(ref, dict) or ref.get("type") not in ("movie", "series") or not ref.get("id"):
         return None
-    title = {"type": "series" if kind == "episode" else card.get("type"), "id": card.get("metaId") if kind == "episode" else card.get("id")}
-    if title["type"] not in ("movie", "series") or not title["id"]:
-        return None
-    if isinstance(card.get("season"), int) and isinstance(card.get("episode"), int):
+    title = {"type": ref["type"], "id": ref["id"]}
+    if card and numbered and ref["type"] == "series" and _numbers(card):
         title.update(season=card["season"], episode=card["episode"])
     return title
 
 
-def _page(card):
-    """The library page a card leads to: ("local", path) or ("remote", library, item), or None."""
-    if card.get("kind") == "remote" and card.get("libraryId") and card.get("itemId"):
-        return "remote", card["libraryId"], card["itemId"]
-    if card.get("kind") in ("favorite", "tonight") and card.get("itemKind") not in ("file", None) and card.get("path"):
-        return "local", card["path"]
-    return None
+def _remote_ref(card):
+    if not isinstance(card, dict) or not card.get("libraryId") or not card.get("itemId"):
+        return None
+    return {key: card[key] for key in ("libraryId", "itemId", "mediaSourceId") if card.get(key)}
+
+
+def _identity(card):
+    """The catalogue title a media server's item stands for, when its kind agrees with the item's."""
+    ref = card.get("identity") or {}
+    return ref if (card.get("itemType"), ref.get("type")) in (("movie", "movie"), ("episode", "series")) else None
+
+
+def about(card):
+    """What the catalogue is asked for a description of the card: (type, id), or None."""
+    kind = card.get("kind")
+    ref = {"resume-file": card.get("identity"), "remote": card.get("identity"), "tonight": card.get("title"), "favorite": card.get("title"),
+           "episode": {"type": card.get("type") or "series", "id": card.get("metaId")},
+           "resume-catalogue": card, "discovery": card, "list-title": card, "favorite-catalogue": card}.get(kind)
+    title = _title(ref)
+    return (title["type"], title["id"]) if title else None
+
+
+def _way(card):
+    """Where OK on a card leads: (title page, library page, the source it was opened from)."""
+    kind, path = card.get("kind"), card.get("path")
+    if kind == "resume-file":
+        title = _title(card.get("identity"), card)
+        return (title, None, {"path": path}) if title else (None, ("file", path) if path else None, None)
+    if kind in ("completed", "recent"):
+        return None, ("file", path) if path else None, None
+    if kind in ("favorite", "tonight"):
+        title = _title(card.get("title"))
+        if title:
+            return title, None, {"path": path} if card.get("itemKind") == "file" and path else None
+        return None, ("local", path) if card.get("itemKind") not in ("file", None) and path else None, None
+    if kind == "resume-catalogue":
+        origin = {"remote": _remote_ref(card.get("remote")), "path": path, "stableKey": card.get("stableKey")}
+        return _title(card, card), None, {key: value for key, value in origin.items() if value} or None
+    if kind == "episode":
+        return _title({"type": "series", "id": card.get("metaId")}, card), None, None
+    if kind == "remote":
+        ref, title = _remote_ref(card), _title(_identity(card), card)
+        if not ref:
+            return None, None, None
+        return (title, None, {"remote": ref}) if title else (None, ("remote", ref["libraryId"], ref["itemId"]), None)
+    if kind == "list-title":
+        local, ref = card.get("local"), _remote_ref(card.get("remote"))
+        if isinstance(local, dict) and local.get("path"):
+            return None, ("local", local["path"]) if local.get("itemKind") == "folder" else None, None
+        if ref:
+            return None, ("remote", ref["libraryId"], ref["itemId"]), None
+    return _title(card), None, None
 
 
 def _target(card):
     """How a card plays: ("file", path), ("title", type, id), or None when this version cannot."""
     kind = card.get("kind")
-    numbered = isinstance(card.get("season"), int) and isinstance(card.get("episode"), int)
     if kind in ("resume-file", "completed", "recent"):
         return ("file", card["path"])
     if kind in ("favorite", "tonight"):
@@ -58,37 +99,59 @@ def _target(card):
             return ("file", card["path"])
         if card.get("type") == "movie":
             return ("title", "movie", card["id"])
-        return ("title", "series", "%s:%d:%d" % (card["id"], card["season"], card["episode"])) if numbered else None
+        return ("title", "series", "%s:%d:%d" % (card["id"], card["season"], card["episode"])) if _numbers(card) else None
     if kind == "episode":
         return ("title", "series", "%s:%d:%d" % (card["metaId"], card["season"], card["episode"]))
+    if kind == "list-title" and isinstance(card.get("local"), dict):
+        return ("file", card["local"]["path"]) if card["local"].get("itemKind") != "folder" else None
     if kind in ("discovery", "favorite-catalogue", "list-title"):
         return ("title", "movie", card["id"]) if card.get("type") == "movie" else None
     return None
+
+
+def _said(card):
+    """The key of the words a card's line starts with, or None."""
+    kind = card.get("kind")
+    if kind in ("completed", "recent"):
+        return "home_open_detail"
+    if kind == "episode":
+        return "home_new_episode"
+    return "home_next_episode" if kind == "resume-catalogue" and card.get("pending") else None
+
+
+def is_wide(card):
+    kind = card.get("kind")
+    return kind in ("resume-file", "resume-catalogue", "episode") or kind == "remote" and card.get("itemType") == "episode"
 
 
 KNOWN = ("resume-file", "resume-catalogue", "completed", "favorite", "favorite-catalogue", "recent",
          "episode", "discovery", "list-title", "tonight", "remote")
 
 
-def card(raw):
-    """One card as the screen needs it, or None for a kind this version does not know."""
+def card(raw, words=None):
+    """One card as the screen needs it, or None for a kind this version does not know. `words` gives
+    a text by its key; without it the line under the card leaves the leading word out."""
     if not isinstance(raw, dict) or raw.get("kind") not in KNOWN:
         return None
     try:
         target = _target(raw)
     except (KeyError, TypeError):
         target = None
-    numbers = _numbers(raw)
-    name = raw.get("seriesName") or raw.get("series") or raw.get("name") or raw.get("label") or raw.get("title") or ""
-    under = " · ".join(str(part) for part in (numbers, raw.get("episodeName") or "", raw.get("year") or "") if part)
-    progress = raw.get("progress") if isinstance(raw.get("progress"), dict) else {}
+    way, page, origin = _way(raw)
+    numbers, said = _numbers(raw), _said(raw)
+    named = raw["kind"] not in ("favorite", "tonight")
+    name = raw.get("seriesName") or raw.get("series") or raw.get("name") or raw.get("label") or (raw.get("title") if named else "") or ""
+    subtitle = raw.get("subtitle") if raw["kind"] == "resume-file" else ""
+    pending = bool(raw.get("pending"))
+    progress = raw.get("progress") if isinstance(raw.get("progress"), dict) and not pending else {}
     position, duration = progress.get("position") or 0, progress.get("duration") or 0
     return {
-        "name": str(name), "under": under or str(raw.get("subtitle") or ""),
-        "poster": raw.get("poster"), "wide": raw.get("wide") or raw.get("poster"),
-        "position": position, "duration": duration,
+        "key": str(raw.get("key") or ""), "is_wide": is_wide(raw), "name": str(name), "code": numbers, "year": str(raw.get("year") or ""), "subtitle": str(subtitle or ""),
+        "under": " · ".join(str(part) for part in (words(said) if words and said else "", numbers, raw.get("episodeName") or "", subtitle or "", raw.get("year") or "") if part),
+        "poster": raw.get("poster") or raw.get("wide"), "wide": raw.get("wide") or raw.get("poster"),
+        "position": position, "duration": duration, "pending": pending, "kind": raw["kind"],
         "percent": max(0, min(100, int(100 * position / duration))) if duration else 0,
-        "open": _open(raw), "page": _page(raw), "target": target, "progressKey": _progress_key(raw, target),
+        "open": way, "page": page, "origin": origin, "about": about(raw), "target": target, "progressKey": _progress_key(raw, target),
         "series": {"id": raw.get("id") or raw.get("metaId"), "name": str(name), "season": raw["season"], "episode": raw["episode"]}
         if target and target[0] == "title" and target[1] == "series" else None,
         "addonKey": raw.get("addonKey"), "stableKey": raw.get("stableKey"),
@@ -111,24 +174,29 @@ def _progress_key(raw, target):
     return "%s:%s" % (target[1], target[2])
 
 
-def rows(home, titles, kinds=None):
-    """The rows of one Home answer that have something to show, in the server's order. `kinds` names
-    films and series: an addon often calls both of its catalogues the same."""
-    out = []
-    for entry in home.get("order") or []:
-        row = (home.get("rows") or {}).get(entry.get("id"))
-        if entry.get("id") == "confirm" or not isinstance(row, dict) or row.get("status") != "ok":
-            continue
-        cards = [made for made in map(card, row.get("items") or []) if made]
-        if cards:
-            title = entry.get("title") or titles.get(entry["id"], "")
-            if row.get("title"):
-                title = "%s · %s" % (title, row["title"]) if title else row["title"]
-            kind = (kinds or {}).get((str(entry["id"]).split(":") + ["", ""])[2]) if str(entry["id"]).startswith("catalog:") else None
-            if kind:
-                title = "%s · %s" % (title, kind)
-            out.append({"id": entry["id"], "title": title, "wide": entry["id"] in WIDE_ROWS, "cards": cards})
-    return out
+ROW_NAMES = {"resume": "home_continue", "favorites": "home_favorites", "tonight": "home_tonight", "because": "home_because_row",
+             "episodes": "home_new_episodes", "completed": "home_ready_to_play", "recent": "home_recent"}
+
+
+def row_title(entry, row, words):
+    """The name of a row: `entry` is its place in the server's order, `row` its answer."""
+    own = str(entry.get("id") or "")
+    if own == "because" and (row or {}).get("title"):
+        return words("home_because") % row["title"]
+    if own in ROW_NAMES:
+        return words(ROW_NAMES[own])
+    parts = own.split(":")
+    return with_kind(str(entry.get("title") or ""), unquote_plus(parts[2]) if len(parts) == 4 and parts[0] == "catalog" else "", words)
+
+
+def with_kind(title, kind, words):
+    """An addon calls its films and its series the same, so a catalogue's name says which it is."""
+    return "%s (%s)" % (title, words("catalog_type_" + kind) if kind in ("movie", "series") else kind) if kind else title
+
+
+def row_cards(row, words):
+    items = row.get("items") if isinstance(row, dict) and isinstance(row.get("items"), list) else []
+    return [made for made in (card(raw, words) for raw in items) if made]
 
 
 def size(value):

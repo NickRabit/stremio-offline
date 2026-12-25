@@ -1,0 +1,1653 @@
+{
+  "colors": {
+    "Bg": "FF0B0E13",
+    "Panel": "FF141922",
+    "Panel2": "FF1B222D",
+    "Line": "FF29313E",
+    "Text": "FFF1F4F8",
+    "Muted": "FF929EAE",
+    "Accent": "FFFF5B38",
+    "Accent2": "FFFF795C",
+    "Plum": "FFA83C79",
+    "Green": "FF42CE91",
+    "Red": "FFF06A76",
+    "Gold": "FFE9B560"
+  },
+  "icons": {
+    "rail-search": [
+      [
+        "M",
+        4,
+        11
+      ],
+      [
+        "A",
+        7,
+        7,
+        0,
+        1,
+        1,
+        18,
+        11
+      ],
+      [
+        "A",
+        7,
+        7,
+        0,
+        1,
+        1,
+        4,
+        11
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        20,
+        20
+      ],
+      [
+        "L",
+        16.5,
+        16.5
+      ]
+    ],
+    "rail-home": [
+      [
+        "M",
+        3,
+        10.5
+      ],
+      [
+        "L",
+        12,
+        3
+      ],
+      [
+        "L",
+        21,
+        10.5
+      ],
+      [
+        "M",
+        5,
+        9
+      ],
+      [
+        "L",
+        5,
+        21
+      ],
+      [
+        "L",
+        10,
+        21
+      ],
+      [
+        "L",
+        10,
+        15
+      ],
+      [
+        "L",
+        14,
+        15
+      ],
+      [
+        "L",
+        14,
+        21
+      ],
+      [
+        "L",
+        19,
+        21
+      ],
+      [
+        "L",
+        19,
+        9
+      ]
+    ],
+    "rail-catalog": [
+      [
+        "M",
+        5,
+        4
+      ],
+      [
+        "L",
+        5,
+        20
+      ],
+      [
+        "M",
+        10,
+        4
+      ],
+      [
+        "L",
+        10,
+        20
+      ],
+      [
+        "M",
+        15,
+        4.5
+      ],
+      [
+        "L",
+        20,
+        19.5
+      ]
+    ],
+    "rail-library": [
+      [
+        "M",
+        5,
+        12
+      ],
+      [
+        "L",
+        19,
+        12
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        1,
+        21,
+        14
+      ],
+      [
+        "L",
+        21,
+        18
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        1,
+        19,
+        20
+      ],
+      [
+        "L",
+        5,
+        20
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        1,
+        3,
+        18
+      ],
+      [
+        "L",
+        3,
+        14
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        1,
+        5,
+        12
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        5.5,
+        12
+      ],
+      [
+        "L",
+        8,
+        5
+      ],
+      [
+        "L",
+        16,
+        5
+      ],
+      [
+        "L",
+        18.5,
+        12
+      ],
+      [
+        "M",
+        7,
+        16
+      ],
+      [
+        "L",
+        7.01,
+        16
+      ]
+    ],
+    "rail-history": [
+      [
+        "M",
+        12,
+        3
+      ],
+      [
+        "A",
+        9,
+        9,
+        0,
+        1,
+        1,
+        12,
+        21
+      ],
+      [
+        "A",
+        9,
+        9,
+        0,
+        1,
+        1,
+        12,
+        3
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        12,
+        7
+      ],
+      [
+        "L",
+        12,
+        12
+      ],
+      [
+        "L",
+        15.5,
+        14
+      ]
+    ],
+    "rail-star": [
+      [
+        "M",
+        12,
+        3.5
+      ],
+      [
+        "L",
+        14.6,
+        9
+      ],
+      [
+        "L",
+        20.6,
+        9.9
+      ],
+      [
+        "L",
+        16.3,
+        14.1
+      ],
+      [
+        "L",
+        17.3,
+        20
+      ],
+      [
+        "L",
+        12,
+        17.2
+      ],
+      [
+        "L",
+        6.7,
+        20
+      ],
+      [
+        "L",
+        7.7,
+        14.1
+      ],
+      [
+        "L",
+        3.4,
+        9.9
+      ],
+      [
+        "L",
+        9.4,
+        9
+      ],
+      [
+        "Z"
+      ]
+    ],
+    "rail-list": [
+      [
+        "M",
+        5,
+        7
+      ],
+      [
+        "L",
+        19,
+        7
+      ],
+      [
+        "M",
+        5,
+        12
+      ],
+      [
+        "L",
+        19,
+        12
+      ],
+      [
+        "M",
+        5,
+        17
+      ],
+      [
+        "L",
+        19,
+        17
+      ],
+      [
+        "M",
+        3,
+        7
+      ],
+      [
+        "L",
+        3.01,
+        7
+      ],
+      [
+        "M",
+        3,
+        12
+      ],
+      [
+        "L",
+        3.01,
+        12
+      ],
+      [
+        "M",
+        3,
+        17
+      ],
+      [
+        "L",
+        3.01,
+        17
+      ]
+    ],
+    "rail-download": [
+      [
+        "M",
+        12,
+        4
+      ],
+      [
+        "L",
+        12,
+        15
+      ],
+      [
+        "M",
+        7,
+        10
+      ],
+      [
+        "L",
+        12,
+        15
+      ],
+      [
+        "L",
+        17,
+        10
+      ],
+      [
+        "M",
+        5,
+        19
+      ],
+      [
+        "L",
+        19,
+        19
+      ]
+    ],
+    "replay": [
+      [
+        "M",
+        1,
+        4
+      ],
+      [
+        "L",
+        1,
+        10
+      ],
+      [
+        "L",
+        7,
+        10
+      ],
+      [
+        "M",
+        3.51,
+        15
+      ],
+      [
+        "A",
+        9,
+        9,
+        0,
+        1,
+        0,
+        5.64,
+        5.64
+      ],
+      [
+        "L",
+        1,
+        10
+      ]
+    ],
+    "eye": [
+      [
+        "M",
+        2,
+        12
+      ],
+      [
+        "C",
+        4.5,
+        7,
+        8,
+        5,
+        12,
+        5
+      ],
+      [
+        "C",
+        16,
+        5,
+        19.5,
+        7,
+        22,
+        12
+      ],
+      [
+        "C",
+        19.5,
+        17,
+        16,
+        19,
+        12,
+        19
+      ],
+      [
+        "C",
+        8,
+        19,
+        4.5,
+        17,
+        2,
+        12
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        15,
+        12
+      ],
+      [
+        "A",
+        3,
+        3,
+        0,
+        0,
+        1,
+        9,
+        12
+      ],
+      [
+        "A",
+        3,
+        3,
+        0,
+        0,
+        1,
+        15,
+        12
+      ]
+    ],
+    "eye-off": [
+      [
+        "M",
+        2,
+        12
+      ],
+      [
+        "C",
+        4.5,
+        7,
+        8,
+        5,
+        12,
+        5
+      ],
+      [
+        "C",
+        16,
+        5,
+        19.5,
+        7,
+        22,
+        12
+      ],
+      [
+        "C",
+        19.5,
+        17,
+        16,
+        19,
+        12,
+        19
+      ],
+      [
+        "C",
+        8,
+        19,
+        4.5,
+        17,
+        2,
+        12
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        15,
+        12
+      ],
+      [
+        "A",
+        3,
+        3,
+        0,
+        0,
+        1,
+        9,
+        12
+      ],
+      [
+        "A",
+        3,
+        3,
+        0,
+        0,
+        1,
+        15,
+        12
+      ],
+      [
+        "M",
+        3,
+        3
+      ],
+      [
+        "L",
+        21,
+        21
+      ]
+    ],
+    "bell": [
+      [
+        "M",
+        10.268,
+        21
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        0,
+        13.732,
+        21
+      ],
+      [
+        "M",
+        3.262,
+        15.326
+      ],
+      [
+        "A",
+        1,
+        1,
+        0,
+        0,
+        0,
+        4,
+        17
+      ],
+      [
+        "L",
+        20,
+        17
+      ],
+      [
+        "A",
+        1,
+        1,
+        0,
+        0,
+        0,
+        20.74,
+        15.327
+      ],
+      [
+        "C",
+        19.41,
+        13.956,
+        18,
+        12.499,
+        18,
+        8
+      ],
+      [
+        "A",
+        6,
+        6,
+        0,
+        0,
+        0,
+        6,
+        8
+      ],
+      [
+        "C",
+        6,
+        12.499,
+        4.589,
+        13.956,
+        3.262,
+        15.326
+      ],
+      [
+        "Z"
+      ]
+    ],
+    "bell-ring": [
+      [
+        "M",
+        10.268,
+        21
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        0,
+        13.732,
+        21
+      ],
+      [
+        "M",
+        22,
+        8
+      ],
+      [
+        "C",
+        22,
+        5.7,
+        21.2,
+        3.7,
+        20,
+        2
+      ],
+      [
+        "M",
+        3.262,
+        15.326
+      ],
+      [
+        "A",
+        1,
+        1,
+        0,
+        0,
+        0,
+        4,
+        17
+      ],
+      [
+        "L",
+        20,
+        17
+      ],
+      [
+        "A",
+        1,
+        1,
+        0,
+        0,
+        0,
+        20.74,
+        15.327
+      ],
+      [
+        "C",
+        19.41,
+        13.956,
+        18,
+        12.499,
+        18,
+        8
+      ],
+      [
+        "A",
+        6,
+        6,
+        0,
+        0,
+        0,
+        6,
+        8
+      ],
+      [
+        "C",
+        6,
+        12.499,
+        4.589,
+        13.956,
+        3.262,
+        15.326
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        4,
+        2
+      ],
+      [
+        "C",
+        2.8,
+        3.7,
+        2,
+        5.7,
+        2,
+        8
+      ]
+    ],
+    "forget": [
+      [
+        "M",
+        3,
+        6
+      ],
+      [
+        "L",
+        21,
+        6
+      ],
+      [
+        "M",
+        5,
+        6
+      ],
+      [
+        "L",
+        6,
+        20
+      ],
+      [
+        "L",
+        18,
+        20
+      ],
+      [
+        "L",
+        19,
+        6
+      ],
+      [
+        "M",
+        9,
+        6
+      ],
+      [
+        "L",
+        9,
+        3.5
+      ],
+      [
+        "L",
+        15,
+        3.5
+      ],
+      [
+        "L",
+        15,
+        6
+      ],
+      [
+        "M",
+        10,
+        10.5
+      ],
+      [
+        "L",
+        10,
+        16
+      ],
+      [
+        "M",
+        14,
+        10.5
+      ],
+      [
+        "L",
+        14,
+        16
+      ]
+    ],
+    "download": [
+      [
+        "M",
+        12,
+        3.5
+      ],
+      [
+        "L",
+        12,
+        15
+      ],
+      [
+        "M",
+        7,
+        10
+      ],
+      [
+        "L",
+        12,
+        15
+      ],
+      [
+        "L",
+        17,
+        10
+      ],
+      [
+        "M",
+        4,
+        20
+      ],
+      [
+        "L",
+        20,
+        20
+      ]
+    ],
+    "check": [
+      [
+        "M",
+        5,
+        12.5
+      ],
+      [
+        "L",
+        10,
+        17.5
+      ],
+      [
+        "L",
+        19,
+        7
+      ]
+    ],
+    "folder": [
+      [
+        "M",
+        3,
+        7
+      ],
+      [
+        "L",
+        10,
+        7
+      ],
+      [
+        "L",
+        12,
+        9.5
+      ],
+      [
+        "L",
+        21,
+        9.5
+      ],
+      [
+        "L",
+        21,
+        19
+      ],
+      [
+        "L",
+        3,
+        19
+      ],
+      [
+        "Z"
+      ]
+    ],
+    "film": [
+      [
+        "M",
+        4,
+        3
+      ],
+      [
+        "L",
+        20,
+        3
+      ],
+      [
+        "L",
+        20,
+        21
+      ],
+      [
+        "L",
+        4,
+        21
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        8,
+        3
+      ],
+      [
+        "L",
+        8,
+        21
+      ],
+      [
+        "M",
+        16,
+        3
+      ],
+      [
+        "L",
+        16,
+        21
+      ],
+      [
+        "M",
+        4,
+        8
+      ],
+      [
+        "L",
+        8,
+        8
+      ],
+      [
+        "M",
+        4,
+        16
+      ],
+      [
+        "L",
+        8,
+        16
+      ],
+      [
+        "M",
+        16,
+        8
+      ],
+      [
+        "L",
+        20,
+        8
+      ],
+      [
+        "M",
+        16,
+        16
+      ],
+      [
+        "L",
+        20,
+        16
+      ],
+      [
+        "M",
+        4,
+        12
+      ],
+      [
+        "L",
+        20,
+        12
+      ]
+    ],
+    "shuffle": [
+      [
+        "M",
+        16,
+        3
+      ],
+      [
+        "L",
+        21,
+        3
+      ],
+      [
+        "L",
+        21,
+        8
+      ],
+      [
+        "M",
+        4,
+        20
+      ],
+      [
+        "L",
+        21,
+        3
+      ],
+      [
+        "M",
+        21,
+        16
+      ],
+      [
+        "L",
+        21,
+        21
+      ],
+      [
+        "L",
+        16,
+        21
+      ],
+      [
+        "M",
+        15,
+        15
+      ],
+      [
+        "L",
+        21,
+        21
+      ],
+      [
+        "M",
+        4,
+        4
+      ],
+      [
+        "L",
+        9,
+        9
+      ]
+    ],
+    "list-add": [
+      [
+        "M",
+        5,
+        7
+      ],
+      [
+        "L",
+        17,
+        7
+      ],
+      [
+        "M",
+        5,
+        12
+      ],
+      [
+        "L",
+        14,
+        12
+      ],
+      [
+        "M",
+        5,
+        17
+      ],
+      [
+        "L",
+        11,
+        17
+      ],
+      [
+        "M",
+        18,
+        12
+      ],
+      [
+        "L",
+        18,
+        20
+      ],
+      [
+        "M",
+        14,
+        16
+      ],
+      [
+        "L",
+        22,
+        16
+      ]
+    ],
+    "status": [
+      [
+        "M",
+        6,
+        3
+      ],
+      [
+        "L",
+        18,
+        3
+      ],
+      [
+        "L",
+        18,
+        21
+      ],
+      [
+        "L",
+        12,
+        17
+      ],
+      [
+        "L",
+        6,
+        21
+      ],
+      [
+        "Z"
+      ]
+    ],
+    "reset": [
+      [
+        "M",
+        3,
+        12
+      ],
+      [
+        "A",
+        9,
+        9,
+        0,
+        1,
+        0,
+        12,
+        3
+      ],
+      [
+        "A",
+        9.75,
+        9.75,
+        0,
+        0,
+        0,
+        5.26,
+        5.74
+      ],
+      [
+        "L",
+        3,
+        8
+      ],
+      [
+        "M",
+        3,
+        3
+      ],
+      [
+        "L",
+        3,
+        8
+      ],
+      [
+        "L",
+        8,
+        8
+      ]
+    ]
+  },
+  "strings": {
+    "catalog_all_genres": [
+      33001,
+      "All",
+      "Všechny"
+    ],
+    "catalog_genre": [
+      33002,
+      "Genre",
+      "Žánr"
+    ],
+    "catalog_title": [
+      33003,
+      "What do you want to watch?",
+      "Co chcete sledovat?"
+    ],
+    "catalog_type_movie": [
+      33004,
+      "movie",
+      "film"
+    ],
+    "catalog_type_series": [
+      33005,
+      "series",
+      "seriál"
+    ],
+    "detail_action_favorite": [
+      33006,
+      "Favourite",
+      "Oblíbené"
+    ],
+    "detail_action_folder": [
+      33007,
+      "Folder",
+      "Složka"
+    ],
+    "detail_action_from_start": [
+      33008,
+      "From start",
+      "Od začátku"
+    ],
+    "detail_action_list": [
+      33009,
+      "To list",
+      "Do seznamu"
+    ],
+    "detail_action_unwatched": [
+      33010,
+      "Unwatched",
+      "Nezhlédnuto"
+    ],
+    "detail_action_watched": [
+      33011,
+      "Watched",
+      "Zhlédnuto"
+    ],
+    "detail_row_failed": [
+      33012,
+      "These titles could not be loaded.",
+      "Tituly se nepodařilo načíst."
+    ],
+    "genre_action": [
+      33013,
+      "Action",
+      "Akční"
+    ],
+    "genre_action_adventure": [
+      33014,
+      "Action & Adventure",
+      "Akční a dobrodružný"
+    ],
+    "genre_adventure": [
+      33015,
+      "Adventure",
+      "Dobrodružný"
+    ],
+    "genre_animation": [
+      33016,
+      "Animation",
+      "Animovaný"
+    ],
+    "genre_biography": [
+      33017,
+      "Biography",
+      "Životopisný"
+    ],
+    "genre_comedy": [
+      33018,
+      "Comedy",
+      "Komedie"
+    ],
+    "genre_crime": [
+      33019,
+      "Crime",
+      "Krimi"
+    ],
+    "genre_documentary": [
+      33020,
+      "Documentary",
+      "Dokumentární"
+    ],
+    "genre_drama": [
+      33021,
+      "Drama",
+      "Drama"
+    ],
+    "genre_family": [
+      33022,
+      "Family",
+      "Rodinný"
+    ],
+    "genre_fantasy": [
+      33023,
+      "Fantasy",
+      "Fantasy"
+    ],
+    "genre_film_noir": [
+      33024,
+      "Film noir",
+      "Film noir"
+    ],
+    "genre_game_show": [
+      33025,
+      "Game show",
+      "Soutěžní"
+    ],
+    "genre_history": [
+      33026,
+      "History",
+      "Historický"
+    ],
+    "genre_horror": [
+      33027,
+      "Horror",
+      "Horor"
+    ],
+    "genre_kids": [
+      33028,
+      "Kids",
+      "Pro děti"
+    ],
+    "genre_music": [
+      33029,
+      "Music",
+      "Hudební"
+    ],
+    "genre_musical": [
+      33030,
+      "Musical",
+      "Muzikál"
+    ],
+    "genre_mystery": [
+      33031,
+      "Mystery",
+      "Mysteriózní"
+    ],
+    "genre_news": [
+      33032,
+      "News",
+      "Zpravodajský"
+    ],
+    "genre_reality": [
+      33033,
+      "Reality",
+      "Reality show"
+    ],
+    "genre_romance": [
+      33034,
+      "Romance",
+      "Romantický"
+    ],
+    "genre_scifi": [
+      33035,
+      "Sci-Fi",
+      "Sci-fi"
+    ],
+    "genre_scifi_fantasy": [
+      33036,
+      "Sci-Fi & Fantasy",
+      "Sci-fi a fantasy"
+    ],
+    "genre_soap": [
+      33037,
+      "Soap",
+      "Telenovela"
+    ],
+    "genre_sport": [
+      33038,
+      "Sport",
+      "Sportovní"
+    ],
+    "genre_talk": [
+      33039,
+      "Talk show",
+      "Talk show"
+    ],
+    "genre_thriller": [
+      33040,
+      "Thriller",
+      "Thriller"
+    ],
+    "genre_tv_movie": [
+      33041,
+      "TV movie",
+      "Televizní film"
+    ],
+    "genre_war": [
+      33042,
+      "War",
+      "Válečný"
+    ],
+    "genre_war_politics": [
+      33043,
+      "War & Politics",
+      "Válka a politika"
+    ],
+    "genre_western": [
+      33044,
+      "Western",
+      "Western"
+    ],
+    "home_because": [
+      33045,
+      "Because you watched %s",
+      "Protože jste viděli %s"
+    ],
+    "home_because_row": [
+      33046,
+      "Because you watched",
+      "Protože jste viděli"
+    ],
+    "home_child_empty_text": [
+      33047,
+      "Whatever you watch shows up here.",
+      "Co si pustíš, najdeš potom tady."
+    ],
+    "home_continue": [
+      33048,
+      "Continue watching",
+      "Pokračovat ve sledování"
+    ],
+    "home_empty_text": [
+      33049,
+      "Download something or start watching, and it will show up here.",
+      "Něco si stáhněte nebo začněte sledovat a objeví se to tady."
+    ],
+    "home_empty_title": [
+      33050,
+      "Nothing here yet",
+      "Zatím tu nic není"
+    ],
+    "home_favorites": [
+      33051,
+      "Favourites",
+      "Oblíbené"
+    ],
+    "home_new_episode": [
+      33052,
+      "New episode",
+      "Nová epizoda"
+    ],
+    "home_new_episodes": [
+      33053,
+      "New episodes",
+      "Nové epizody"
+    ],
+    "home_next_episode": [
+      33054,
+      "Next episode",
+      "Další epizoda"
+    ],
+    "home_open_detail": [
+      33055,
+      "Open detail",
+      "Otevřít detail"
+    ],
+    "home_partial": [
+      33056,
+      "Some titles could not be checked.",
+      "Některé tituly se nepodařilo ověřit."
+    ],
+    "home_ready_to_play": [
+      33057,
+      "Ready to play",
+      "Připraveno k přehrání"
+    ],
+    "home_recent": [
+      33058,
+      "Recently added",
+      "Nedávno přidané"
+    ],
+    "home_retry": [
+      33059,
+      "Try again",
+      "Zkusit znovu"
+    ],
+    "home_row_failed": [
+      33060,
+      "This row could not load.",
+      "Tuto řadu se nepodařilo načíst."
+    ],
+    "home_tonight": [
+      33061,
+      "Tonight",
+      "Co dnes večer"
+    ],
+    "nav_catalog": [
+      33062,
+      "Catalog",
+      "Katalog"
+    ],
+    "nav_downloads": [
+      33063,
+      "Downloads",
+      "Stahování"
+    ],
+    "nav_favorites": [
+      33064,
+      "Favourites",
+      "Oblíbené"
+    ],
+    "nav_home": [
+      33065,
+      "Home",
+      "Domů"
+    ],
+    "nav_library": [
+      33066,
+      "Library",
+      "Knihovna"
+    ],
+    "nav_lists": [
+      33067,
+      "Lists",
+      "Seznamy"
+    ],
+    "nav_resume": [
+      33068,
+      "Continue watching",
+      "Pokračovat ve sledování"
+    ],
+    "nav_settings": [
+      33069,
+      "Settings",
+      "Nastavení"
+    ],
+    "save_to_library": [
+      33070,
+      "To library",
+      "Do knihovny"
+    ],
+    "title_status_action": [
+      33071,
+      "Status",
+      "Stav"
+    ],
+    "tv_back_to_exit": [
+      33072,
+      "Press Back again to leave",
+      "Dalším stiskem Zpět aplikaci opustíte"
+    ],
+    "tv_detail_watched": [
+      33073,
+      "%s %% watched",
+      "Zhlédnuto %s %%"
+    ],
+    "tv_home_load_error": [
+      33074,
+      "Home could not be loaded.",
+      "Domovskou stránku se nepodařilo načíst."
+    ],
+    "tv_home_unavailable": [
+      33075,
+      "Home is not available for this account on this server.",
+      "Domovská obrazovka není pro tento účet na serveru dostupná."
+    ],
+    "tv_nav_search": [
+      33076,
+      "Search",
+      "Hledat"
+    ],
+    "tv_try_again": [
+      33077,
+      "Try again",
+      "Zkusit znovu"
+    ]
+  }
+}
