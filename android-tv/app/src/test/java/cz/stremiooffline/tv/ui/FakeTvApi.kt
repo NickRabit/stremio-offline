@@ -133,6 +133,8 @@ open class FakeTvApi : TvApi, ProfileApi {
   var pages: MutableMap<String?, BrowseResult> = mutableMapOf()
   var progressValues: MutableMap<String, ProgressDto> = mutableMapOf()
   var progressFailure: ApiError? = null
+  /** When set, `progress()` answers with what was stored when it was asked, once this completes. */
+  var progressGate: CompletableDeferred<Unit>? = null
   var watchedAnswers: MutableMap<String, WatchedTitleDto> = mutableMapOf()
   val watchedTitleCalls: MutableList<Pair<String, String>> = mutableListOf()
   val markWatchedCalls: MutableList<MarkWatchedDto> = mutableListOf()
@@ -183,6 +185,7 @@ open class FakeTvApi : TvApi, ProfileApi {
   /** Every `forgetProgress()` call in order, so a test can name its keys and flag. */
   var forgetCalls: MutableList<Pair<List<String>, Boolean>> = mutableListOf()
   var forgetFailure: ApiFailure? = null
+  var forgetGate: CompletableDeferred<Unit>? = null
   var libraryFavoriteCalls: MutableList<Pair<String, Boolean>> = mutableListOf()
   var favoriteFailure: ApiFailure? = null
   var favoriteGate: CompletableDeferred<Unit>? = null
@@ -585,6 +588,7 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   override suspend fun forgetProgress(keys: List<String>, unwatched: Boolean) {
     forgetCalls += keys to unwatched
+    forgetGate?.await()
     forgetFailure?.let { throw ApiError(it) }
     keys.forEach { progressValues.remove(it) }
     progressEntries = progressEntries.filterNot { it.key in keys }
@@ -618,7 +622,9 @@ open class FakeTvApi : TvApi, ProfileApi {
   override suspend fun progress(key: String): ProgressDto? {
     progressRequests += key
     progressFailure?.let { throw it }
-    return progressValues[key]
+    val answer = progressValues[key]
+    progressGate?.await()
+    return answer
   }
 
   override suspend fun watchedTitle(type: String, id: String): WatchedTitleDto {
