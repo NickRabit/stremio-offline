@@ -7,7 +7,7 @@ import xbmcgui
 
 from . import model
 from .api import ApiError
-from .playback import Report
+from .playback import RemotePlay, Report
 from .shell import audio_settings, facts, monitor, say, text
 from .subtitles import Subtitles
 
@@ -56,6 +56,8 @@ def play(session, card, chosen=None, start=None):
     """Plays `card["target"]`; True when it played to its end. `chosen` is a source as `model.source` makes it, `start` a position
     in seconds; without them the person is asked."""
     client, target = session.client, card["target"]
+    if target[0] == "remote":
+        return _play_remote(session, card, chosen, start)
     if chosen:
         pass
     elif target[0] == "file":
@@ -125,6 +127,83 @@ def play(session, card, chosen=None, start=None):
             item.setProperty("StartOffset", str(start))
         player = Film()
         asked = time.time()
+        player.play(address, item)
+        started = watch(session, player, address, report, asked, opened, settings)
+    finally:
+        session.ending = True
+        report.finish()
+    if not started and not session.closing:
+        say(text(32030))
+    return started and player.ended
+
+
+def _media_source(chosen):
+    remote = chosen.get("remoteItem") if isinstance(chosen, dict) else None
+    if isinstance(remote, dict) and remote.get("mediaSourceId"):
+        return remote.get("mediaSourceId")
+    return chosen.get("mediaSourceId") if isinstance(chosen, dict) else None
+
+
+def _play_remote(session, card, chosen, start):
+    """Plays one item of a media server. The page has chosen the source; nothing is asked again."""
+    client, target = session.client, card["target"]
+    if not chosen:
+        return
+    library, item_id = target[1], target[2]
+    known = client.remote_state(library, item_id) or {}
+    if not isinstance(known, dict):
+        known = {}
+    stay(session)
+    position = 0 if known.get("watched") else known.get("position")
+    duration = known.get("duration")
+    if position is None:
+        position = card["position"]
+    if duration is None:
+        duration = card["duration"]
+    if start is not None:
+        pass
+    elif model.resumable(position, duration):
+        at = xbmcgui.Dialog().contextmenu([text(32028) % model.seconds(position), text(32029)])
+        if at < 0:
+            return
+        start = position if at == 0 else 0
+    else:
+        start = 0
+    stay(session)
+
+    wait = xbmcgui.DialogProgressBG()
+    wait.create("Stremio Offline", text(32035))
+    settings = audio_settings()
+    try:
+        opened = client.play(chosen["id"], model.capabilities(settings), start)
+    except ApiError as error:
+        if error.status in (0, 401):
+            raise
+        opened = None
+    finally:
+        wait.close()
+    if not opened:
+        stay(session)
+        return say(text(32030))
+    direct = opened.get("mode") == "direct"
+    report = Report(
+        client, opened["id"], {"title": card["name"]}, start, 0 if direct else opened.get("offset") or 0,
+        play=RemotePlay(library, item_id, _media_source(chosen), start))
+    started = False
+    try:
+        stay(session)
+        address = client.url(opened["url"])
+        if not address:
+            raise ApiError(0, "foreign")
+        item = xbmcgui.ListItem(card["name"], offscreen=True)
+        item.setProperty("IsPlayable", "true")
+        tag = item.getVideoInfoTag()
+        tag.setTitle(" ".join(part for part in (card["name"], card["under"]) if part))
+        if direct and start:
+            item.setProperty("StartOffset", str(start))
+        player = Film()
+        asked = time.time()
+        report.play.open(client, asked, True)
         player.play(address, item)
         started = watch(session, player, address, report, asked, opened, settings)
     finally:

@@ -1,0 +1,447 @@
+"""Jellyfin, Emby and Plex: the library, the title and one remote play."""
+
+import re
+import threading
+import unittest
+
+from .test_pages import Client, Session, until
+from . import fake_kodi
+
+from lib.api import ApiError  # noqa: E402
+from lib.playback import RemotePlay, Report  # noqa: E402
+from lib.remote import RemoteLibraryPage, RemoteTitlePage  # noqa: E402
+
+MOVE = type("Action", (), {"getId": lambda self: 4})()
+PLAY_ID = re.compile(r"^[A-Za-z0-9_-]{8,64}$")
+
+
+def library(provider="jellyfin", mode="titles", name="Movies"):
+    found = {"id": "lib", "name": name, "provider": provider}
+    if mode is not None:
+        found["browseMode"] = mode
+    return found
+
+
+def item(own, kind, name, **more):
+    made = {"id": own, "type": kind, "name": name}
+    made.update(more)
+    return made
+
+
+def page_of(found, **more):
+    card = {"name": more.pop("name", found.get("name") or ""), "page": ("remote-library", found)}
+    if "parent" in more:
+        card["parent"] = more["parent"]
+    return card
+
+
+class LibraryTest(unittest.TestCase):
+    def open(self, found, answer, **more):
+        page = RemoteLibraryPage(session=Session(Client(remote_page=answer)), card=page_of(found, **more))
+        page.onInit()
+        return page
+
+    def test_cards_of_every_kind_and_an_empty_library(self):
+        found = library()
+        items = [
+            item("m", "movie", "Movie", year=1999, poster="/m"),
+            item("s", "series", "Series", year=2010, poster="/s"),
+            item("sea", "season", "Season 1", poster="/sea"),
+            item("e", "episode", "Pilot", season=1, episode=2, year=2010, poster="/e"),
+            item("f", "folder", "Shows", poster="/f"),
+            item("x", "music", "Nope"),
+            {"type": "movie", "name": "No id"},
+        ]
+        page = self.open(found, {"items": items})
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready" and not page._busy))
+        self.assertEqual(page.getProperty("heading"), "Movies")
+        self.assertEqual(page.getProperty("first"), "All titles")
+        self.assertEqual(page.getFocusId(), 100)
+        cards = page.cards
+        self.assertEqual([one["id"] for one in cards], ["m", "s", "sea", "e", "f"])
+        self.assertEqual([one["under"] for one in cards], ["1999", "2010", "", "S01E02", ""])
+        self.assertEqual([one["poster"] for one in cards], ["/m", "/s", "/sea", "/e", "/f"])
+        for one, own in zip(cards, ("m", "s", "sea", "e")):
+            self.assertEqual(one["page"], ("remote", "lib", own))
+            self.assertNotIn("parent", one)
+        self.assertEqual(cards[4]["page"], ("remote-library", found))
+        self.assertIs(cards[4]["page"][1], found)
+        self.assertEqual(cards[4]["parent"], "f")
+        self.assertEqual([row.label for row in page.getControl(100).items], ["Movie", "Series", "Season 1", "Pilot", "Shows"])
+
+        empty = self.open(found, {"items": []})
+        self.assertTrue(until(lambda: empty.getProperty("state") == "ready" and not empty._busy))
+        self.assertEqual((empty.getProperty("note"), empty.getFocusId(), empty.cards), ("The library is empty", 21, []))
+
+    def test_pages_follow_the_cursor_and_a_failed_page_is_kept(self):
+        calls = []
+
+        def answer(own, titles, parent, cursor):
+            calls.append((titles, parent, cursor))
+            if cursor is None:
+                return {"items": [item("t%d" % n, "movie", "T%d" % n, year=2000) for n in range(30)], "cursor": "c2"}
+            if len(calls) == 2:
+                raise ApiError(502, "x", "Down")
+            return {"items": [item("t%d" % n, "movie", "T%d" % n, year=2000) for n in range(30, 34)]}
+
+        page = self.open(library(), answer)
+        self.assertTrue(until(lambda: len(page.cards) == 30 and not page._busy))
+        self.assertEqual(calls, [(True, None, None)])
+        page.getControl(100).at = 29
+        page.onAction(MOVE)
+        self.assertTrue(until(lambda: len(calls) == 2 and not page._busy))
+        self.assertEqual(len(page.cards), 30)
+        self.assertEqual(page.getProperty("state"), "ready")
+        page.getControl(100).at = 29
+        page.onAction(MOVE)
+        self.assertTrue(until(lambda: len(page.cards) == 34 and page.done and not page._busy))
+        self.assertEqual(calls[2], (True, None, "c2"))
+
+    def test_a_page_that_adds_nothing_new_is_the_last(self):
+        pages = [{"items": [item("t%d" % n, "movie", "T%d" % n) for n in range(5)], "cursor": "c"},
+                 {"items": [item("t0", "movie", "T0"), item("t5", "movie", "T5")], "cursor": "d"},
+                 {"items": [item("t5", "movie", "Again")], "cursor": "e"},
+                 {"items": [item("t6", "movie", "Too far")]}]
+        page = self.open(library(), lambda *args: pages.pop(0))
+        self.assertTrue(until(lambda: page.done and not page._busy))
+        self.assertEqual([one["id"] for one in page.cards], ["t0", "t1", "t2", "t3", "t4", "t5"])
+        self.assertEqual([one["id"] for one in pages[0]["items"]], ["t6"])
+
+    def test_titles_and_folders_and_plex_and_a_folder(self):
+        seen = []
+
+        def answer(own, titles, parent, cursor):
+            seen.append((own, titles, parent, cursor))
+            return {"items": [item("m", "movie", "Movie", year=2001)]}
+
+        folders = self.open(library(mode="folders"), answer)
+        self.assertTrue(until(lambda: folders.getProperty("state") == "ready"))
+        self.assertEqual(folders.getProperty("first"), "Folders")
+        self.assertEqual(seen[-1], ("lib", False, None, None))
+        folders.onClick(21)
+        self.assertTrue(until(lambda: folders.getProperty("first") == "All titles" and len(seen) == 2 and not folders._busy))
+        self.assertEqual(seen[-1], ("lib", True, None, None))
+
+        plain = self.open(library(mode=None), answer)
+        self.assertTrue(until(lambda: plain.getProperty("first") == "All titles" and not plain._busy))
+        self.assertTrue(seen[-1][1])
+
+        plex = self.open(library(provider="plex", mode="folders"), answer)
+        self.assertTrue(until(lambda: plex.getProperty("first") == "Refresh" and not plex._busy))
+        self.assertEqual(seen[-1][1:], (True, None, None))
+        before = len(seen)
+        plex.onClick(21)
+        self.assertTrue(until(lambda: len(seen) > before and not plex._busy))
+        self.assertEqual(seen[-1][1:], (True, None, None))
+        self.assertEqual(plex.getProperty("first"), "Refresh")
+
+        inside = self.open(library(provider="plex"), answer, parent="fld", name="Shows")
+        self.assertTrue(until(lambda: inside.getProperty("state") == "ready" and not inside._busy))
+        self.assertEqual(inside.getProperty("heading"), "Shows")
+        self.assertEqual(inside.getProperty("first"), "Refresh")
+        self.assertEqual(seen[-1], ("lib", False, "fld", None))
+        before = len(seen)
+        inside.onClick(21)
+        self.assertTrue(until(lambda: len(seen) > before and not inside._busy))
+        self.assertEqual(seen[-1], ("lib", False, "fld", None))
+
+    def test_a_failed_library_can_be_tried_again_and_a_lost_sign_in_leaves(self):
+        answers = [ApiError(500, "x", "Down"), {"items": [item("m", "movie", "Movie", year=2001)]}]
+        page = self.open(library(mode="folders"), lambda *args: answers.pop(0))
+        self.assertTrue(until(lambda: page.getProperty("state") == "failed" and page.getFocusId() == 9))
+        page.onClick(9)
+        self.assertTrue(until(lambda: page.cards and page.getProperty("first") == "Folders" and not page._busy))
+        self.assertEqual(page.client.asked[-1][1:], ("lib", False, None, None))
+
+        gone = self.open(library(), ApiError(401, "x", "Out"))
+        self.assertTrue(until(lambda: gone.session.left == "auth"))
+
+
+def movie_item():
+    return item("m1", "movie", "Remote Film", year=1999, overview="About the film", poster="/p", fanart="/f",
+                durationTicks=90 * 60 * 10_000_000, genres=["Drama"], providerIds={"imdb": "tt9"})
+
+
+def stream(own, item_id, media, **rules):
+    made = {"sourceId": own, "kind": "remote", "playable": True, "title": own,
+            "remoteItem": {"libraryId": "lib", "itemId": item_id, "mediaSourceId": media, "progressKey": "remote:%s" % item_id}}
+    if rules:
+        made["rules"] = rules
+    return made
+
+
+class TitleTest(unittest.TestCase):
+    def setUp(self):
+        fake_kodi.Dialog.said.clear()
+
+    def open(self, card, **answers):
+        page = RemoteTitlePage(session=Session(Client(**answers)), card=card)
+        page.onInit()
+        return page
+
+    def ready(self, page):
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getProperty("star")), page.properties)
+
+    def test_a_film_resumes_the_first_source_and_keeps_its_own_text(self):
+        streams = [stream("s1", "m1", "ms1", addon={"status": "breaks", "rank": [9]}),
+                   stream("s2", "m1", "ms2", addon={"status": "meets", "rank": [0]})]
+        page = self.open({"name": "Card", "poster": "/c", "page": ("remote", "lib", "m1")},
+                         remote_item=movie_item(), remote_state={"position": 600, "duration": 6000, "watched": False, "favorite": True},
+                         remote_sources=streams, extras={"related": [{"type": "movie", "id": "tt8", "name": "Other"}]})
+        self.ready(page)
+        self.assertEqual(page.getProperty("name"), "Remote Film")
+        self.assertEqual(page.getProperty("about"), "About the film")
+        self.assertIn("90 min", page.getProperty("facts"))
+        self.assertEqual(page.getProperty("play"), "Resume 10:00")
+        self.assertEqual(page.getProperty("star"), "Remove from favourites")
+        self.assertTrue(until(lambda: page.shown and page.shown[0]["id"] == "related"))
+        self.assertIn(("extras", "movie", "tt9"), page.real.asked)
+        self.assertNotIn(("film_series", "m1"), page.real.asked)
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
+        wanted, chosen, start = page.session.played[0]
+        self.assertEqual(wanted["target"], ("remote", "lib", "m1"))
+        self.assertEqual(chosen["id"], "s1")
+        self.assertEqual(chosen["remoteItem"], streams[0]["remoteItem"])
+        self.assertEqual(chosen["mediaSourceId"], "ms1")
+        self.assertEqual(start, 600)
+        self.assertIn(("remote_sources", "lib", "m1"), page.real.asked)
+
+    def test_a_watched_film_starts_at_the_beginning_and_a_refusal_reverts(self):
+        def save(library_id, item_id, patch):
+            if "watched" in patch:
+                raise ApiError(500, "x", "No")
+            return dict(patch, position=0, duration=0)
+
+        page = self.open({"name": "Card", "page": ("remote", "lib", "m1")}, remote_item=movie_item(),
+                         remote_state={"position": 600, "duration": 6000, "watched": True, "favorite": False},
+                         remote_sources=[stream("s1", "m1", "ms1")], save_remote_state=save)
+        self.ready(page)
+        self.assertEqual(page.getProperty("play"), "Play")
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
+        self.assertEqual(page.session.played[0][2], 0)
+        page.onClick(24)
+        self.assertTrue(until(lambda: ("save_remote_state", "lib", "m1", {"favorite": True}) in page.real.asked))
+        page.onClick(25)
+        self.assertTrue(until(lambda: fake_kodi.Dialog.said == ["Something went wrong (500)"]))
+        self.assertEqual(page.getProperty("mark"), "Mark as unwatched")
+        self.assertIn(("save_remote_state", "lib", "m1", {"watched": False}), page.real.asked)
+
+    def test_a_series_opened_on_an_episode_or_a_season_and_the_next_one(self):
+        episodes = [item("e%d" % number, "episode", "Part %d" % number, season=1, episode=number, premiereDate="2020-01-0%d" % number)
+                    for number in (1, 2, 3)]
+        episodes.append(item("e9", "episode", "Later", season=2, episode=1, premiereDate="2020-02-01"))
+        series = item("show", "series", "Show", overview="About the show", poster="/s", year=2020)
+        asked = []
+
+        def remote_item(library_id, item_id):
+            if item_id == "show":
+                return series
+            found = next(one for one in episodes if one["id"] == item_id)
+            return dict(found, seriesId="show")
+
+        def remote_state(library_id, item_id):
+            asked.append(item_id)
+            if item_id == "show":
+                return {"favorite": False, "watched": False, "position": 0, "duration": 0}
+            return {"position": 0, "duration": 1000, "watched": item_id == "e1", "updatedAt": "2020-01-0%s" % item_id[-1:]}
+
+        def remote_sources(library_id, item_id):
+            return [stream("src-" + item_id, item_id, "m-" + item_id)]
+
+        def save(library_id, item_id, patch):
+            if "favorite" in patch:
+                raise ApiError(500, "x", "No")
+            return dict(patch)
+
+        card = {"name": "Part 2", "page": ("remote", "lib", "e2")}
+        page = self.open(card, remote_item=remote_item, remote_episodes={"items": episodes}, remote_state=remote_state,
+                         remote_sources=remote_sources, save_remote_state=save)
+        self.ready(page)
+        self.assertTrue(until(lambda: page._rows_done))
+        self.assertEqual(page.getProperty("name"), "Show")
+        self.assertEqual(page.getProperty("about"), "About the show")
+        self.assertEqual(page.getProperty("next"), "S01E02 · Part 2")
+        self.assertEqual(set(asked), {"show", "e1", "e2", "e3"})
+        self.assertFalse(any(call[0] == "extras" for call in page.real.asked))
+        self.assertEqual(page.shown, [])
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
+        self.assertEqual(page.session.played[0][0]["target"], ("remote", "lib", "e2"))
+        self.assertEqual(page.session.played[0][1]["remoteItem"]["itemId"], "e2")
+        page.played(True)
+        self.assertTrue(until(lambda: len(page.session.played) == 2))
+        self.assertEqual(page.session.played[1][0]["target"], ("remote", "lib", "e3"))
+        self.assertEqual(page.session.played[1][1]["remoteItem"]["mediaSourceId"], "m-e3")
+
+        marked = self.open(card, remote_item=remote_item, remote_episodes={"items": episodes}, remote_state=remote_state,
+                           remote_sources=remote_sources, save_remote_state=save)
+        self.ready(marked)
+        marked.onClick(25)
+        self.assertTrue(until(lambda: ("save_remote_state", "lib", "e2", {"watched": True}) in marked.real.asked))
+        marked.onClick(24)
+        self.assertTrue(until(lambda: ("save_remote_state", "lib", "show", {"favorite": True}) in marked.real.asked and fake_kodi.Dialog.said))
+        self.assertEqual(marked.getProperty("star"), "Add to favourites")
+        self.assertNotIn(("save_remote_state", "lib", "e2", {"favorite": True}), marked.real.asked)
+
+        def season_item(library_id, item_id):
+            if item_id == "show":
+                return series
+            return item("sea", "season", "Season 1", seriesId="show", season=1)
+
+        season = self.open({"name": "Season 1", "page": ("remote", "lib", "sea")}, remote_item=season_item,
+                           remote_episodes={"items": episodes}, remote_state=remote_state, remote_sources=remote_sources)
+        self.ready(season)
+        self.assertEqual(season.getProperty("next"), "S01E02 · Part 2")
+
+    def test_states_are_fetched_six_at_a_time_for_the_season_on_screen(self):
+        episodes = [item("e%d" % number, "episode", "Part %d" % number, season=1, episode=number) for number in range(1, 9)]
+        episodes.append(item("later", "episode", "Later", season=2, episode=1))
+        asked, inflight, peak = [], [], [0]
+        lock, gate = threading.Lock(), threading.Event()
+
+        def remote_state(library_id, item_id):
+            asked.append(item_id)
+            if item_id == "show":
+                return {"favorite": True, "watched": False, "position": 0, "duration": 0}
+            with lock:
+                inflight.append(item_id)
+                peak[0] = max(peak[0], len(inflight))
+                if len(inflight) >= 6:
+                    gate.set()
+            gate.wait(2)
+            with lock:
+                inflight.remove(item_id)
+            updated = "9" if item_id == "e3" else "1"
+            return {"position": 100 if item_id == "e3" else 0, "duration": 1000, "watched": False, "updatedAt": "2020-01-0" + updated}
+
+        page = self.open({"name": "Show", "page": ("remote", "lib", "show")},
+                         remote_item=item("show", "series", "Show", poster="/s"), remote_episodes={"items": episodes}, remote_state=remote_state)
+        self.ready(page)
+        self.assertEqual(peak[0], 6)
+        self.assertEqual(page.getProperty("next"), "S01E03 · Part 3")
+        self.assertEqual(set(asked), {"show"} | {"e%d" % number for number in range(1, 9)})
+        self.assertNotIn("later", asked)
+        page.getControl(70).at = 1
+        page.setFocusId(70)
+        page.onAction(type("Action", (), {"getId": lambda self: 1})())
+        self.assertTrue(until(lambda: "later" in asked))
+        self.assertLessEqual(peak[0], 6)
+
+
+class Told:
+    def __init__(self):
+        self.calls = []
+
+    def ping(self, playback, paused):
+        self.calls.append(("ping", paused))
+
+    def save_progress(self, body):
+        self.calls.append(("save", body["position"], body.get("final", False)))
+
+    def stop(self, playback):
+        self.calls.append(("stop",))
+
+
+class ReportTest(unittest.TestCase):
+    def test_a_catalogue_film_sends_what_it_sent_before(self):
+        told = Told()
+        report = Report(told, "p", {"key": "movie:tt1"}, start=1200)
+        report.tick(0, 0, 6000, False)
+        report.finish()
+        self.assertEqual(told.calls, [("stop",)])
+
+        told = Told()
+        report = Report(told, "p", {"key": "movie:tt1"}, start=1200)
+        for now in range(0, 32):
+            report.tick(now, 1200 + now, 6000, False)
+        self.assertEqual([call for call in told.calls if call[0] == "save"], [("save", 1210, False), ("save", 1220, False), ("save", 1230, False)])
+        self.assertEqual(told.calls.count(("ping", False)), 1)
+
+        class Broken(Told):
+            def save_progress(self, body):
+                raise RuntimeError()
+
+        told = Broken()
+        report = Report(told, "p", {"key": "movie:tt1"})
+        report.tick(0, 10, 6000, False)
+        with self.assertRaises(RuntimeError):
+            report.finish()
+        self.assertEqual(told.calls[-1], ("stop",))
+
+    def test_a_remote_play_from_start_to_stop_never_saves_a_zero(self):
+        saved, playing = [], []
+
+        class Client:
+            def save_remote_state(self, library_id, item_id, patch):
+                saved.append((library_id, item_id, patch))
+
+            def remote_playing(self, library_id, item_id, report):
+                playing.append((library_id, item_id, report))
+
+            def ping(self, playback, paused):
+                return None
+
+            def stop(self, playback):
+                return None
+
+        client = Client()
+        play = RemotePlay("lib", "it", "ms", 1200)
+        report = Report(client, "p", {"title": "Film"}, start=1200, play=play)
+        for now in range(0, 20):
+            report.tick(now, 0, 6000, False)
+        report.finish()
+        self.assertEqual(saved, [])
+        self.assertEqual([one[2]["event"] for one in playing], ["start", "stop"])
+        self.assertTrue(all(one[2]["position"] == 1200 for one in playing))
+
+        saved[:], playing[:] = [], []
+        play = RemotePlay("lib", "it", "ms", 100)
+        report = Report(client, "p", {"title": "Film"}, start=100, play=play)
+        for now in range(0, 36):
+            report.tick(now, 100 + now, 6000, False)
+        report.tick(36, 136, 6000, True)
+        for now in range(37, 60):
+            report.tick(now, 136, 6000, True)
+        report.finish()
+        self.assertEqual([patch["position"] for _, _, patch in saved], [110.0, 120.0, 130.0, 136.0, 136.0])
+        self.assertEqual([patch.get("final", False) for _, _, patch in saved], [False, False, False, False, True])
+        self.assertTrue(all(patch["duration"] == 6000.0 and patch["mediaSourceId"] == "ms" and "key" not in patch for _, _, patch in saved))
+        self.assertEqual(saved[-1][2]["final"], True)
+        events = [body["event"] for _, _, body in playing]
+        self.assertEqual(events, ["start", "progress", "progress", "progress", "progress", "progress", "stop"])
+        self.assertEqual([body["position"] for _, _, body in playing], [100, 110, 120, 130, 136, 136, 136])
+        self.assertEqual([body["paused"] for _, _, body in playing], [False, False, False, False, True, True, True])
+        self.assertTrue(all(body["mediaSourceId"] == "ms" and body["playId"] == play.play_id and PLAY_ID.match(body["playId"]) for _, _, body in playing))
+        report.finish()
+        self.assertEqual([body["event"] for _, _, body in playing].count("stop"), 1)
+
+    def test_a_failed_report_does_not_disturb_the_film(self):
+        class Client:
+            def __init__(self, error):
+                self.error, self.stops, self.lost_saves = error, 0, []
+
+            def save_remote_state(self, library_id, item_id, patch):
+                self.lost_saves.append(patch)
+
+            def remote_playing(self, library_id, item_id, report):
+                raise self.error
+
+            def ping(self, playback, paused):
+                return None
+
+            def stop(self, playback):
+                self.stops += 1
+
+        for error in (ApiError(401, "x", "no"), RuntimeError("no")):
+            client = Client(error)
+            report = Report(client, "p", {"title": "Film"}, start=50, play=RemotePlay("lib", "it", "ms", 50))
+            report.play.open(client, 0, True)
+            report.tick(0, 50, 6000, False)
+            report.tick(10, 60, 6000, False)
+            report.finish()
+            self.assertFalse(report.lost)
+            self.assertEqual(client.stops, 1)
+            self.assertTrue(client.lost_saves)
+            self.assertEqual(client.lost_saves[-1]["final"], True)
