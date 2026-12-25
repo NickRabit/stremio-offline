@@ -59,6 +59,8 @@ interface Props {
    *  position is written, so it is handed the path the viewer has chosen. */
   onToggleWatched?: (path: string, options?: { seen?: boolean }) => void | Promise<void>;
   watchState?: { watched: boolean; onToggle: () => Promise<void> };
+  /** The path of the series an episode is opened under. */
+  ratedSeries?: string;
   titleStatus?: TitleStatusAnswer | null;
   onTitleStatus?: (status: TitleStatus | null) => void;
   onTitleStatusReload?: () => void;
@@ -107,7 +109,7 @@ const COPIES_WAIT_MS = 2_500;
 /** The show each opened series folder was bound to, so its next episode's hero is ready at once. */
 const knownSeries = new Map<string, CatalogueRef>();
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, titleStatus, onTitleStatus, onTitleStatusReload, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, episodeTitle, seriesKey, hideSpoilers }: Props) {
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onTitleStatus, onTitleStatusReload, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, episodeTitle, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -484,6 +486,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
       }
     }}
     {...(listTitle ? { onAddToList: () => setAddToListOpen(true) } : {})}
+    {...(ratedSeries ? { rated: { type: "series" as const, id: `local:${ratedSeries}` } } : ownKind === "series" || (ownKind && bound) ? { rated: { type: ownKind, id: `local:${item.path}` } } : {})}
     titleStatus={titleStatus ?? fileTitleStatus.answer}
     {...(onTitleStatus
       ? { onTitleStatus }

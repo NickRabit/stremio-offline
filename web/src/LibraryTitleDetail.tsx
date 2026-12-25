@@ -17,6 +17,7 @@ import { bytes } from "./settings-ui";
 import { SourceChooser } from "./SourceChooser";
 import { useSourceInspection } from "./source-inspection";
 import { trailerAction } from "./trailers";
+import { ratedKey, TitleRating, type RatedTitle } from "./TitleRating";
 import { TitleStatusMenu } from "./TitleStatusMenu";
 import { useLiveTv } from "./LiveTv";
 import { partyTitle, type TvRequest } from "./live-tv";
@@ -63,6 +64,8 @@ export interface LibraryTitleDetailProps {
   favorite?: boolean;
   onToggleFavorite?: (favorite: boolean) => void | Promise<unknown>;
   onAddToList?: () => void;
+  /** What the account may rate here; an episode stands for its series. */
+  rated?: RatedTitle;
   titleStatus?: TitleStatusAnswer | null;
   onTitleStatus?: (status: TitleStatus | null) => void;
   favoriteDisabled?: boolean;
@@ -212,7 +215,7 @@ function factPieces(facts: string): ReactNode {
   return parts.map((fact, index) => <Fragment key={index}>{index > 0 ? " " : null}<span className="meta-fact">{fact}{index < parts.length - 1 ? " ·" : null}</span></Fragment>);
 }
 
-export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, onIdentify, identifyDisabled, onRefreshData, refreshDataDisabled, onDelete, deleteDisabled, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, rated, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, onIdentify, identifyDisabled, onRefreshData, refreshDataDisabled, onDelete, deleteDisabled, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
   useI18n();
   const tv = useLiveTv();
   const party = useParty();
@@ -484,7 +487,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   // stay in the action row under Play as well, where they have always been.
   const favoriteName = favoriteAriaLabel ?? t(favorite ? "favorite.remove" : "favorite.add");
   const topTrailer = trailerAction(trailer, secureMode ?? false);
-  const titleActions = topTrailer || onToggleFavorite || onAddToList || (onTitleStatus && titleStatus?.enabled) ? <>
+  const titleActions = topTrailer || onToggleFavorite || onAddToList || rated || (onTitleStatus && titleStatus?.enabled) ? <>
     {topTrailer && (topTrailer.kind === "external"
       ? <a className="title-action trailer" href={topTrailer.href} target="_blank" rel="noopener noreferrer" title={t("trailers.openHint")} aria-label={t("trailers.openOnYouTube")}>
         <Play/><span className="title-action-label">{t("detail.action.trailer")}</span></a>
@@ -495,6 +498,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
       onClick={() => onToggleFavorite(!(favorite ?? false))}><Star/><span className="title-action-label">{t("detail.action.favorite")}</span></button>}
     {onAddToList && <button type="button" className="title-action" aria-label={t("lists.addTo")} title={t("lists.addTo")}
       onClick={onAddToList}><ListPlus/><span className="title-action-label">{t("detail.action.list")}</span></button>}
+    {rated && <TitleRating key={ratedKey(rated)} title={rated}/>}
     {onTitleStatus && titleStatus?.enabled && <TitleStatusMenu key={identityKey} answer={titleStatus} onTitleStatus={onTitleStatus}/>}
   </> : null;
   const chipRow = chips || age || titleActions ? <div className="library-detail-chips">{chips}{age ? <span className="title-age">{age}</span> : null}{titleActions}</div> : undefined;

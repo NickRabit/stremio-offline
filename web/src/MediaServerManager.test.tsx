@@ -634,6 +634,39 @@ describe("Plex sign-in", () => {
   });
 });
 
+describe("sending marks to a connected server", () => {
+  const select = () => host.querySelector<HTMLSelectElement>(".media-server-marks select")!;
+
+  it("is off, offers the accounts that see the server and saves the chosen one", async () => {
+    libraryRows = [adminLibrary({ allowedUsers: [account.id] })];
+    await renderManager();
+    await flush();
+    expect(select().value).toBe("");
+    expect(host.textContent).not.toContain(t("mediaServer.marksHint"));
+    const names = [...select().options].map((option) => option.textContent);
+    expect(names[0]).toBe(t("mediaServer.marksNobody"));
+    expect(names.length).toBeGreaterThan(1);
+    const id = select().options[1]!.value;
+    await act(async () => { select().value = id; select().dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(patches).toEqual([{ url: "/api/media-servers/mconn_1", body: { marksFrom: id } }]);
+    await act(async () => { select().value = ""; select().dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(patches[1]).toEqual({ url: "/api/media-servers/mconn_1", body: { marksFrom: null } });
+  });
+
+  it("does not offer an account that sees no library of the server", async () => {
+    await renderManager();
+    await flush();
+    expect([...select().options].map((option) => option.textContent)).toEqual([t("mediaServer.marksNobody")]);
+  });
+
+  it("says what each kind of server cannot keep", async () => {
+    connections = [connection({ provider: "plex", marksFrom: "u1" })];
+    await renderManager();
+    expect(host.textContent).toContain(t("mediaServer.marksPlex"));
+    expect(host.textContent).not.toContain(t("mediaServer.marksEmby"));
+  });
+});
+
 describe("deleting on a connected server", () => {
   const box = () => [...host.querySelectorAll<HTMLElement>("label")].find((node) => node.textContent?.includes(t("mediaServer.allowChanges")))!.querySelector<HTMLInputElement>("input")!;
   const asked = () => (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter(([url]) => String(url).endsWith("/changes")).length;

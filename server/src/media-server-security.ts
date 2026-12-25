@@ -1603,7 +1603,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
         throw statusFailure(response.status, new Headers(response.headers));
       }
       if (operation === "playing" || operation === "playingProgress" || operation === "playingStopped" || operation === "logout" || operation === "deleteItem"
-        || operation === "applyMatch" || operation === "refreshItem" || operation === "mark" || operation === "rate") {
+        || operation === "applyMatch" || operation === "refreshItem" || operation === "mark" || operation === "watched" || operation === "rate") {
         void response.body?.cancel().catch(() => undefined);
         return { body: null, headers: new Headers(response.headers) };
       }

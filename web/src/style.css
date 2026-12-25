@@ -1383,6 +1383,7 @@ img.broken{visibility:hidden}
 .library-admin-controls label.library-check{display:flex;align-items:center;gap:9px;font-size:11px;color:var(--text)}
 .library-admin-controls label.library-check:last-child{grid-column:1/-1}
 .library-admin-controls label.library-check .switch,.library-scan-now .switch{flex:0 0 auto}
+.library-admin-controls>label.media-server-marks{grid-column:1/-1}
 .library-admin-controls select{padding:8px 10px;font-size:11px}
 .library-admin-footer{display:grid;gap:5px;padding-top:2px}
 .library-admin-footer>button,.library-admin-footer>.library-admin-buttons{justify-self:stretch}

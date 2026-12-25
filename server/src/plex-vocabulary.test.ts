@@ -383,7 +383,7 @@ test("a Plex title is identified only by an address Plex itself uses", async () 
   const requests: string[] = [];
   const transport = createMediaServerTransport(
     { baseUrl: `https://${host}:32400`, allowLan: false, allowLoopback: false },
-    { lookupAll, fetch: async (url, init) => { requests.push(`${init.method} ${url.split(":32400")[1]}`); return new Response("{}", { status: 200, headers: { "content-type": "application/json" } }); } },
+    { lookupAll, fetch: async (url, init) => { requests.push(`${init.method} ${url.split(":32400")[1]}`); return url.includes("/matches") ? new Response("{}", { status: 200, headers: { "content-type": "application/json" } }) : new Response("", { status: 200, headers: { "content-type": "text/html" } }); } },
     plexVocabulary,
   );
   const guid = "plex://movie/5d7768244de0ee001fcc7fed";

@@ -5551,6 +5551,7 @@ export function App() {
                 setLocalFolderView(openLocalSeries.path);
               },
             })}
+            ratedSeries={openLocalSeries.path}
             titleStatus={localTitleStatus.answer}
             onTitleStatus={(status) => localTitleStatus.set(status, openLocalSeries.catalogName || openLocalSeries.name)}
             onTitleStatusReload={localTitleStatus.reload}
