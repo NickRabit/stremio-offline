@@ -1718,12 +1718,17 @@ const storeRefreshed = async (outcomes: RefreshOutcome[]) => {
 // changed interval takes effect without rescheduling anything.
 const AUTO_REFRESH_FIRST_MS = 30_000;
 const AUTO_REFRESH_CHECK_MS = 15 * 60_000;
+let autoRefreshing = false;
 const autoRefresh = async () => {
+  if (autoRefreshing) return;
   if (!autoRefreshEnabled() || !refreshDue(store.addonsRefreshedAt(), store.settings().addonRefreshHours)) return;
-  const targets = store.addons().filter((addon) => addon.enabled);
-  const outcomes = await refreshManifests(targets, loadAddon);
-  await storeRefreshed(outcomes);
-  await store.update((state) => { state.addonsRefreshedAt = new Date().toISOString(); });
+  autoRefreshing = true;
+  try {
+    const targets = store.addons().filter((addon) => addon.enabled);
+    const outcomes = await refreshManifests(targets, loadAddon);
+    await storeRefreshed(outcomes);
+    await store.update((state) => { state.addonsRefreshedAt = new Date().toISOString(); });
+  } finally { autoRefreshing = false; }
 };
 if (autoRefreshEnabled() && !testInstance()) {
   setTimeout(() => {

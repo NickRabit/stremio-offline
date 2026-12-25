@@ -270,3 +270,14 @@ test("cancelSession removes queued and aborts active jobs", async () => {
   assert.deepEqual(scheduler.stats(), { active: 1, queued: 0 });
   otherTask.cancel();
 });
+
+test("nothing is kept of a session whose work is done", async () => {
+  const scheduler = new SearchScheduler();
+  const done = ["one", "two"].map((sessionId) => scheduler.enqueue({
+    sessionId, sourceClass: "remote", poolKey: "pool", order: 0, run: async () => undefined,
+  }).done);
+  await Promise.all(done);
+  await flush();
+  const kept = scheduler as unknown as { lastClass: Map<string, unknown>; lastPool: Map<string, unknown> };
+  assert.deepEqual([kept.lastClass.size, kept.lastPool.size], [0, 0]);
+});

@@ -465,3 +465,23 @@ test("expiry includes batches awaiting collection", async (t) => {
     "SELECT state FROM notification_deliveries",
   ))?.state, "dropped");
 });
+
+test("stopping waits neither for a silent service nor for the rest of the pass", async (t) => {
+  let answer: (result: TransportResult) => void = () => undefined;
+  const value = await fixture(t, { owner: ADMIN, transport: () => new Promise((resolve) => { answer = resolve; }) });
+  await stage(value, "episode.released", "released:stop", { name: "Waiting Show" }, ADMIN);
+  await stage(value, "queue.halted", "halted:stop", {}, ADMIN);
+  value.setNow(NOW + 10 * 60_000);
+  const pass = value.sender.runOnce();
+  while (!value.calls.length) await new Promise((resolve) => setImmediate(resolve));
+
+  const stopped = await Promise.race([
+    value.sender.stop(20).then(() => "stopped"),
+    new Promise((resolve) => setTimeout(() => resolve("still waiting"), 500)),
+  ]);
+  assert.equal(stopped, "stopped");
+  answer({ ok: true });
+  await pass;
+  assert.equal(value.calls.length, 1, "the other message is left for the next start");
+  assert.equal((await value.database.all("SELECT id FROM notification_deliveries WHERE state = 'waiting'")).length, 1);
+});
