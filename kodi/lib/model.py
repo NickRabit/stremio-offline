@@ -194,6 +194,14 @@ def with_kind(title, kind, words):
     return "%s (%s)" % (title, words("catalog_type_" + kind) if kind in ("movie", "series") else kind) if kind else title
 
 
+def whole_row(own, more):
+    """The page with everything a Home row shows a part of, or None: ("catalogue", addon, type, id) or ("libraries",)."""
+    parts = str(own).split(":")
+    if len(parts) == 4 and parts[0] == "catalog":
+        return ("catalogue",) + tuple(unquote_plus(part) for part in parts[1:])
+    return ("libraries",) if own == "recent" and more else None
+
+
 def row_cards(row, words):
     items = row.get("items") if isinstance(row, dict) and isinstance(row.get("items"), list) else []
     return [made for made in (card(raw, words) for raw in items) if made]

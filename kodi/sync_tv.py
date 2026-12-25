@@ -27,6 +27,7 @@ STRINGS = (
     "detail_action_unwatched",
     "detail_action_watched",
     "detail_row_failed",
+    "detail_row_show_all",
     "genre_action",
     "genre_action_adventure",
     "genre_adventure",

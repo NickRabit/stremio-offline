@@ -1324,6 +1324,11 @@
       "These titles could not be loaded.",
       "Tituly se nepodařilo načíst."
     ],
+    "detail_row_show_all": [
+      33078,
+      "Show all",
+      "Zobrazit vše"
+    ],
     "genre_action": [
       33013,
       "Action",

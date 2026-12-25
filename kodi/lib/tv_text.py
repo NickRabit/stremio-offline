@@ -13,6 +13,7 @@ NUMBERS = {
     "detail_action_unwatched": 33010,
     "detail_action_watched": 33011,
     "detail_row_failed": 33012,
+    "detail_row_show_all": 33078,
     "genre_action": 33013,
     "genre_action_adventure": 33014,
     "genre_adventure": 33015,

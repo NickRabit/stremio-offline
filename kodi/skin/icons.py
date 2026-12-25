@@ -221,6 +221,7 @@ def write(media):
     for name, commands in tv.ICONS.items():
         _write(media, "icon-%s.png" % name, _stroke(flatten(commands)))
     _write(media, "play.png", _fill([(8, 5), (19, 12), (8, 19)]))
+    _write(media, "icon-show-all.png", _stroke(flatten([["M", 5, 12], ["L", 19, 12], ["M", 13, 6], ["L", 19, 12], ["L", 13, 18]])))
     _write(media, "chevron-down.png", _stroke(flatten([["M", 6, 9], ["L", 12, 15], ["L", 18, 9]])))
 
     # Existing skin windows use the older icon set, including folder, which keeps its name.

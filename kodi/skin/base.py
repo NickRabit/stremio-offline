@@ -47,9 +47,9 @@ def card(width, focused, height=CARD):
     """One card with its name and a second line. The chosen one of the list in use stands out."""
     here = "Control.HasFocus($LIST)"
     middle_x, middle_y = MARGIN_X + width // 2, MARGIN_Y + height // 2
-    missing = "String.IsEmpty(ListItem.Art(card)) + String.IsEmpty(ListItem.Property(blank)) + %sString.IsEmpty(ListItem.Property(retry))"
-    look = _look(width, height, image(middle_x - 34, middle_y - 34, 68, 68, "icon-film.png", "<visible>%s</visible>" % (missing % ""), tint(MUTED))
-                 + image(middle_x - 34, middle_y - 34, 68, 68, "icon-reset.png", "<visible>!String.IsEmpty(ListItem.Property(retry))</visible>", tint(TEXT)))
+    missing = "String.IsEmpty(ListItem.Art(card)) + String.IsEmpty(ListItem.Property(blank)) + String.IsEmpty(ListItem.Property(face))"
+    look = _look(width, height, image(middle_x - 34, middle_y - 34, 68, 68, "icon-film.png", "<visible>%s</visible>" % missing, tint(MUTED))
+                 + image(middle_x - 34, middle_y - 34, 68, 68, "icon-$INFO[ListItem.Property(face)].png", "<visible>!String.IsEmpty(ListItem.Property(face))</visible>", tint(TEXT)))
     if focused:
         grow = '<animation effect="zoom" start="100" end="106" center="%d,%d" time="120" condition="%s">Conditional</animation>' % (middle_x, middle_y, here)
         look = '<control type="group">%s%s%s</control>' % (grow, look, image(

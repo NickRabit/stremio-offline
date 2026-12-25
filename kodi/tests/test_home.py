@@ -123,7 +123,7 @@ class HomeTest(unittest.TestCase):
         server = Server(order(own), **{own: ok(card(1), partial=True)})
         page = opened(server)
         self.assertTrue(until(lambda: server.asked.count([own]) == 4))
-        self.shows(page, [(own, ["Film 1", "Try again"])])
+        self.shows(page, [(own, ["Film 1", "Try again", "Show all"])])
         self.assertEqual(page.getProperty("row0.note"), "Some titles could not be checked.")
         self.assertFalse(until(lambda: server.asked.count([own]) > 4, 0.1))
 
@@ -211,6 +211,17 @@ class HomeTest(unittest.TestCase):
                 page.getControl(100).selectItem(1)
                 page.onClick(100)
             self.assertEqual((len(page.session.played), open_card.call_count), (1, 1) if plays else (0, 2))
+
+    def test_the_last_card_of_a_catalogue_shows_all_of_it(self):
+        own = "catalog:https%3A%2F%2Fa:movie:top"
+        page = opened(Server(order(own, "recent"), **{own: ok(card(1)), "recent": ok(card(2, "recent"), hasMore=True)}))
+        self.shows(page, [(own, ["Film 1", "Show all"]), ("recent", ["Film 2", "Show all"])])
+        shown = []
+        page.session.show = lambda window, xml, **about: shown.append((window.__name__, about))
+        for at in (0, 1):
+            page.getControl(100 + at).selectItem(1)
+            page.onClick(100 + at)
+        self.assertEqual(shown, [("CataloguePage", {"catalogue": ("https://a", "movie", "top")}), ("LibrariesPage", {})])
 
     def test_no_more_rows_than_the_page_can_hold(self):
         ids = [TOP % at for at in range(model.MAX_ROWS + 5)]

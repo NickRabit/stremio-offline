@@ -63,7 +63,7 @@ class Slot:
 
     def drawn(self, words):
         """The row as the page shows it, or None when there is nothing to show."""
-        retry = _tile(name=words("home_retry"), retry=self.id, key="retry")
+        retry = _tile(name=words("home_retry"), retry=self.id, key="retry", face="reset")
         cards, note = self.cards, ""
         if self.id == "because" and not cards:
             return None
@@ -73,6 +73,9 @@ class Slot:
             cards, note = [retry], words("home_row_failed")
         elif self.partial:
             cards, note = cards + [retry], words("home_partial")
+        whole = model.whole_row(self.id, self.row.get("hasMore")) if self.cards else None
+        if whole:
+            cards = cards + [_tile(name=words("detail_row_show_all"), whole=whole, key="whole", face="show-all")]
         if not cards:
             return None
         wide = self.id in ("resume", "episodes") or bool(self.cards) and all(one["is_wide"] for one in self.cards)
@@ -288,7 +291,7 @@ class Home(RowsPage):
             row = self.shown[at]
             place = self.getControl(FIRST_LIST + at).getSelectedPosition()
             card = row["cards"][place] if 0 <= place < len(row["cards"]) else None
-        if not card or card.get("blank") or card.get("retry"):
+        if not card or card.get("blank") or card.get("face"):
             return
         key = "%s %s" % (row["id"], card["key"])
         with self._panel:
@@ -398,6 +401,11 @@ class Home(RowsPage):
                 return
             if card.get("retry"):
                 self.work(self._ask, [card["retry"]])
+            elif card.get("whole"):
+                if card["whole"][0] == "catalogue":
+                    self.session.show(CataloguePage, "stremio-browse.xml", catalogue=card["whole"][1:])
+                else:
+                    self.session.show(LibrariesPage, "stremio-browse.xml")
             elif row == "resume" and self.plays and card["target"] and not card["pending"]:
                 self.session.play(card, after=self.played)
             else:

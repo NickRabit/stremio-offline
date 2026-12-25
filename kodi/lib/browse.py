@@ -7,8 +7,9 @@ import xbmcgui
 
 from . import browse_model as grid
 from .api import ApiError
+from .model import with_kind
 from .page import RETRY, Page
-from .shell import BACK, text
+from .shell import BACK, text, tv
 
 LIST, FIRST = 100, 21
 
@@ -127,6 +128,8 @@ class GridPage(Page):
 
 class CataloguePage(GridPage):
     def __init__(self, *args, **about):
+        # The catalogue to open on, (addon, type, id); without one the first.
+        self.wanted = about.pop("catalogue", None)
         super().__init__(*args, **about)
         self.catalogues = []
         self.index = 0
@@ -161,14 +164,20 @@ class CataloguePage(GridPage):
                 self.setProperty("note", text(32066))
                 self.setProperty("state", "ready")
                 return
-            self._load(turn, 0, None, False)
+            ids = [(one["addonKey"], one["type"], one["id"]) for one in self.catalogues]
+            self._load(turn, ids.index(self.wanted) if self.wanted in ids else 0, None, False)
         finally:
             if not self.catalogues:
                 self._release(turn)
 
+    @staticmethod
+    def _words(catalogue):
+        return with_kind(catalogue.get("label") or "", catalogue.get("type"), tv)
+
     def _label(self, catalogue):
-        self.setProperty("heading", catalogue.get("name") or "")
-        self.setProperty("first", catalogue.get("label") or "")
+        words = self._words(catalogue)
+        self.setProperty("heading", words)
+        self.setProperty("first", words)
         if catalogue.get("genres"):
             self.setProperty("second", self.genre or text(32062))
         else:
@@ -248,7 +257,7 @@ class CataloguePage(GridPage):
 
     def onClick(self, control):
         if control == 21 and self.catalogues:
-            at = xbmcgui.Dialog().select(text(32060), [one.get("label") or "" for one in self.catalogues])
+            at = xbmcgui.Dialog().select(text(32060), [self._words(one) for one in self.catalogues])
             if at >= 0:
                 self._restart(at, None, False)
         elif control == 22 and self.catalogues:

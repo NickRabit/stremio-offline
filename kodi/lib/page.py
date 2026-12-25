@@ -162,8 +162,8 @@ class RowsPage(Page):
             item = xbmcgui.ListItem(card["name"], card["under"], offscreen=True)
             if card.get("blank"):
                 item.setProperty("blank", "1")
-            if card.get("retry"):
-                item.setProperty("retry", "1")
+            if card.get("face"):
+                item.setProperty("face", card["face"])
             if card["percent"]:
                 item.setProperty("bar", "bar%02d.png" % max(1, round(card["percent"] / 5)))
             if card.get("watched"):

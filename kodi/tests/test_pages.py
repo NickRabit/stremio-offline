@@ -365,6 +365,13 @@ class BrowsePagesTest(unittest.TestCase):
         page.onAction(MOVE)
         self.assertTrue(until(lambda: page.done and not page._busy))
 
+    def test_films_and_series_of_one_addon_are_told_apart_and_a_row_opens_its_own(self):
+        raws = [{"addonKey": "a", "addonName": "A", "type": kind, "id": "top", "name": "Popular"} for kind in ("movie", "series")]
+        page = CataloguePage(session=Session(Client(catalogues=raws, catalogue=[film(1)])), catalogue=("a", "series", "top"))
+        page.onInit()
+        self.assertTrue(until(lambda: page.cards and not page._busy))
+        self.assertEqual((page.getProperty("heading"), page.client.asked[-1][:3]), ("A · Popular (series)", ("catalogue", "a", "series")))
+
     def test_a_search_keeps_the_place_and_ends_its_session(self):
         polls = [{"changed": True, "revision": 2, "snapshot": {"revision": 2, "state": "partial", "items": [film(1), film(2)]}},
                  {"changed": False, "revision": 2, "snapshot": None},
