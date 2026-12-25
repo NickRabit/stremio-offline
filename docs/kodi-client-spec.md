@@ -325,8 +325,10 @@ also with secure mode off.
 at its first picture, starting another, the end of an episode with its countdown, and
 an installation from the server followed by an update to a newer version.
 
-**Not tried:** Jellyfin, Emby and Plex in Kodi (read in the code only), and
-anything on a real box.
+**Step 4.** Jellyfin 12.2 in the same Kodi: both libraries, a film left and resumed, a
+series that went on to its next episode, and the watched mark in Jellyfin.
+
+**Not tried:** Emby and Plex in Kodi, and anything on a real box.
 
 ## Vero 4K+
 

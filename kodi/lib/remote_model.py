@@ -240,15 +240,6 @@ def watched_view(episodes, states, movie_state):
     return view
 
 
-def opening_season(episodes):
-    """The first season that is not a special, or the specials when that is all there is."""
-    found = sorted({episode["season"] for episode in episodes or [] if isinstance(episode, dict) and _whole(episode.get("season"))})
-    regular = [season for season in found if season != 0]
-    if regular:
-        return regular[0]
-    return found[0] if found else None
-
-
 def next_in_season(episodes, states, season):
     """The first episode of `season` that is not finished, or its first episode."""
     found = [episode for episode in episodes or []
