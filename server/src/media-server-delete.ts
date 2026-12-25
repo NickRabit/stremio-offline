@@ -44,6 +44,8 @@ export interface MediaServerDeletionsDeps {
   markGone(titles: ServerTitles): Promise<void>;
   /** Drops what was found before the titles went. */
   forgetSearches(connectionId: string): void;
+  /** The servers a title is being changed on right now. */
+  running: Set<string>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -73,7 +75,6 @@ const stampOf = (change: RemoteChange, found: ProviderDeletion): string => creat
  *  only when everything read again right before it is the same. */
 export class MediaServerDeletions {
   private readonly snapshots = new Map<string, Snapshot>();
-  private readonly running = new Set<string>();
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -83,7 +84,7 @@ export class MediaServerDeletions {
   }
 
   async preview(authority: MediaServerAuthority, libraryId: unknown, itemId: unknown, signal?: AbortSignal): Promise<DeletionPreview> {
-    const change = await this.deps.mediaServers.openChange(authority, libraryId, itemId, signal);
+    const change = await this.deps.mediaServers.openChange(authority, "manageFiles", libraryId, itemId, signal);
     const found = await this.read(change);
     const { item } = found;
     const typed = item.type === "season" || item.type === "series" || found.folder !== undefined;
@@ -125,10 +126,10 @@ export class MediaServerDeletions {
     }
     this.snapshots.delete(token as string);
 
-    const change = await this.deps.mediaServers.openChange(authority, libraryId, itemId, signal);
+    const change = await this.deps.mediaServers.openChange(authority, "manageFiles", libraryId, itemId, signal);
     const lock = `${change.connection.provider}\u0000${change.connection.serverId}`;
-    if (this.running.has(lock)) throw new MediaServerError("busy", "Another title of the server is being deleted.");
-    this.running.add(lock);
+    if (this.deps.running.has(lock)) throw new MediaServerError("busy", "Another title of the server is being changed.");
+    this.deps.running.add(lock);
     try {
       const found = await this.read(change);
       if (stampOf(change, found) !== held.stamp) throw changed();
@@ -139,7 +140,7 @@ export class MediaServerDeletions {
       });
       return { outcome };
     } finally {
-      this.running.delete(lock);
+      this.deps.running.delete(lock);
     }
   }
 

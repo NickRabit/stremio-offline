@@ -191,6 +191,7 @@ import { remoteDownloadAccessible } from "./media-server-download.js";
 import { deviceDescription, SignInHistory } from "./sign-in-history.js";
 import { reconcilePendingSignIns } from "./sign-in-issuance.js";
 import { consumeLegacySeed, migrateRememberedAccounts } from "./remembered-accounts-migration.js";
+import { MediaServerMatching } from "./media-server-match-title.js";
 import { MediaServerDeletions, type ServerTitles } from "./media-server-delete.js";
 import { MediaServerPersonal } from "./media-server-personal.js";
 import { MediaServerPlaybackReporter, closePlaybackReporting } from "./media-server-playing.js";
@@ -1273,14 +1274,21 @@ const remoteTitlesInUse = ({ provider, serverId, itemIds }: ServerTitles): boole
       return named(connection && { provider: connection.provider, serverId: connection.serverId, itemId });
     });
 };
-const mediaServerDeletions = new MediaServerDeletions({
+const remoteTitleChanges = {
   mediaServers,
   inUse: remoteTitlesInUse,
-  markGone: (titles) => mediaServerPersonal.forgetGoneTitles(titles),
+  markGone: (titles: ServerTitles) => mediaServerPersonal.forgetGoneTitles(titles),
   forgetSearches: () => {
     searchSessions?.invalidateContent();
     catalogSearchSessions?.invalidateContent();
   },
+  running: new Set<string>(),
+};
+const mediaServerDeletions = new MediaServerDeletions(remoteTitleChanges);
+const mediaServerMatching = new MediaServerMatching({
+  ...remoteTitleChanges,
+  retitle: (change) => mediaServerPersonal.retitle(change),
+  poster: (url) => images.proxied(url),
 });
 
 /** Re-authorizes live remote resources on a timer, because an upstream server enforces a
@@ -4331,6 +4339,7 @@ registerMediaServerRoutes(app, {
   mediaSources: mediaServerSources,
   remotePersonal: mediaServerPersonal,
   deletions: mediaServerDeletions,
+  matching: mediaServerMatching,
   playbackReports,
   partyRecorder,
   ownerOf,

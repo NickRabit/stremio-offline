@@ -828,10 +828,10 @@ test("Plex: an episode or a season that shares a file with an episode outside it
 test("Plex: deleting that is switched off, or not said to be on, is refused", async () => {
   for (const allow of [false, undefined, 1, "1"]) {
     const { provider } = plexServer({ allow });
-    assert.equal(await provider.deletionRight!("token", "1"), "none");
+    assert.equal((await provider.changeRights!("token", "1")).delete, "none");
     await assert.rejects(provider.deletion!("token", "1", "9"), { code: "delete-not-allowed" });
   }
-  assert.equal(await plexServer().provider.deletionRight!("token", "1"), "all");
+  assert.deepEqual(await plexServer().provider.changeRights!("token", "1"), { delete: "all", identify: true, refresh: true });
 });
 
 test("Plex: a title without files, or a series without episodes, is refused", async () => {
@@ -851,4 +851,39 @@ test("Plex: a key that is not one number never becomes a delete", async () => {
   const { provider, calls } = plexServer();
   for (const id of ["9,10", "9/../10", "", "abc"]) await assert.rejects(provider.deleteItem!("token", id), { code: "invalid-response" });
   assert.deepEqual(calls, []);
+});
+
+test("Plex: only titles with an address of its own are offered, and the held one is found by it", async () => {
+  const guid = "plex://movie/5d7768244de0ee001fcc7fed";
+  const { provider, calls } = transport(({ operation, args }) => {
+    switch (operation) {
+      case "searchMatches": return { MediaContainer: { size: 5, SearchResult: args.title === "nothing" ? undefined : [
+        { guid, name: "Metropolis", year: 1927, summary: "A city.", thumb: "https://images.example/p.jpg" },
+        { guid: "com.plexapp.agents.imdb://tt0017136?lang=en", name: "Metropolis" },
+        { guid: "plex://show/5d7768244de0ee001fcc7fed", name: "Metropolis" },
+        { guid, year: 1927 },
+        { guid, name: "Metropolis", year: "1927", thumb: "http://192.168.1.2/p.jpg" },
+      ] } };
+      case "sectionAll": return { MediaContainer: { Metadata: [
+        { ratingKey: "9", type: "movie", title: "Metropolis", guid }, { ratingKey: "12", type: "movie", title: "Metropolis", guid },
+      ].filter((row) => args.guid === row.guid) } };
+      case "applyMatch": case "refreshItem": return {};
+      default: throw new Error(`unexpected ${operation}`);
+    }
+  });
+  const found = await provider.searchMatches!("token", { id: "9", type: "movie" }, { title: "TT0017136", year: 1927 });
+  assert.deepEqual(found, [
+    { name: "Metropolis", guid, year: 1927, overview: "A city.", image: "https://images.example/p.jpg" },
+    { name: "Metropolis", guid },
+  ]);
+  assert.deepEqual(calls[0]!.args, { ratingKey: "9", title: "tt0017136", year: 1927 });
+  assert.deepEqual(await provider.searchMatches!("token", { id: "9", type: "movie" }, { title: "nothing" }), []);
+  const library = { remoteId: "1", type: "movie" as const };
+  assert.deepEqual(await provider.matchTwin!("token", library, { id: "9", type: "movie" }, found[0]!), { id: "12" });
+  assert.equal(await provider.matchTwin!("token", library, { id: "9", type: "movie" }, { name: "x", guid: "plex://movie/00" }), undefined);
+  await provider.applyMatch!("token", "9", found[0]!);
+  await provider.refreshItem!("token", "9");
+  assert.deepEqual(calls.slice(-2).map(({ operation, args }) => [operation, args]), [
+    ["applyMatch", { ratingKey: "9", guid, name: "Metropolis", year: 1927 }], ["refreshItem", { ratingKey: "9" }],
+  ]);
 });

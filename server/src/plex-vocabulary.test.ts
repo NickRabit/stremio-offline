@@ -378,3 +378,30 @@ test("a Plex delete names exactly one number", async () => {
   assert.equal(requests.length, 1);
   await transport.close();
 });
+
+test("a Plex title is identified only by an address Plex itself uses", async () => {
+  const requests: string[] = [];
+  const transport = createMediaServerTransport(
+    { baseUrl: `https://${host}:32400`, allowLan: false, allowLoopback: false },
+    { lookupAll, fetch: async (url, init) => { requests.push(`${init.method} ${url.split(":32400")[1]}`); return new Response("{}", { status: 200, headers: { "content-type": "application/json" } }); } },
+    plexVocabulary,
+  );
+  const guid = "plex://movie/5d7768244de0ee001fcc7fed";
+  await transport.requestJson("searchMatches", { ratingKey: "12", title: "A & B", year: 1927 }, "tok");
+  await transport.requestJson("applyMatch", { ratingKey: "12", guid, name: "A & B" }, "tok");
+  await transport.requestJson("refreshItem", { ratingKey: "12" }, "tok");
+  const expected = [
+    "GET /library/metadata/12/matches?manual=1&title=A+%26+B&year=1927",
+    "PUT /library/metadata/12/match?guid=plex%3A%2F%2Fmovie%2F5d7768244de0ee001fcc7fed&name=A+%26+B",
+    "PUT /library/metadata/12/refresh",
+  ];
+  assert.deepEqual(requests, expected);
+  for (const bad of ["imdb://tt0017136", "plex://episode/5d77", "plex://movie/../9", "http://127.0.0.1/", ""]) {
+    await assert.rejects(transport.requestJson("applyMatch", { ratingKey: "12", guid: bad, name: "A" }, "tok"), { code: "invalid-input" });
+  }
+  await assert.rejects(transport.requestJson("applyMatch", { ratingKey: "12/../13", guid, name: "A" }, "tok"), { code: "invalid-input" });
+  await assert.rejects(transport.requestJson("searchMatches", { ratingKey: "12", title: "A", year: 1 }, "tok"), { code: "invalid-input" });
+  await assert.rejects(transport.requestJson("refreshItem", { ratingKey: "12", force: 1 } as never, "tok"), { code: "invalid-input" });
+  assert.deepEqual(requests, expected);
+  await transport.close();
+});

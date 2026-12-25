@@ -100,7 +100,7 @@ import {
 import { ForbiddenError, assertStillAdmin } from "./roles.js";
 import { PlexSignInStore, notOwner, type PlexLinkedSignIn, type PlexResource } from "./plex-sign-in.js";
 import type { PlexTvOperationArgs } from "./plex-vocabulary.js";
-import type { DeletionRight } from "./remote-deletion.js";
+import type { ChangeRights } from "./remote-matching.js";
 import type { SearchKindFilter } from "./search-contracts.js";
 import type { State, Store } from "./store.js";
 import type { AddonDownloadSettings, DownloadTargetSettings } from "./types.js";
@@ -598,8 +598,8 @@ interface CachedRuntime {
   /** Settles when the facts read in progress ends, either way. A caller arriving mid-read waits
    *  for it instead of starting a second chain, whose steps would no longer be in flight to join. */
   factsPending?: Promise<void>;
-  /** What the connected account may delete on the server, for the same short window. */
-  deletes?: { right: DeletionRight; at: number };
+  /** What the connected account may change on the server, for the same short window. */
+  changes?: { rights: ChangeRights; at: number };
 }
 
 /** The remote facts one live session proves. Cached per runtime for a short window -- never the
@@ -1813,7 +1813,8 @@ export class MediaServerManager {
         editMetadata: mayInLibrary(user, "editMetadata", access, this.store.roles()),
         manageFiles: mayInLibrary(user, "manageFiles", access, this.store.roles()),
       };
-      if (connection && this.mayChange(user, library, connection)) result.capabilities = { ...result.capabilities, delete: true };
+      if (connection && this.mayChange(user, "manageFiles", library, connection)) result.capabilities = { ...result.capabilities, delete: true };
+      if (connection && this.mayChange(user, "editMetadata", library, connection)) result.capabilities = { ...result.capabilities, identify: true, refresh: true };
       const runtime = connection && this.runtimes.get(connection.id);
       const facts = runtime?.session;
       if (connection && runtime?.generation === connection.generation && runtime.secretRef === connection.secretRef
@@ -2230,55 +2231,68 @@ export class MediaServerManager {
     const requested = requestItemId(itemId);
     const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     const item = await this.verifiedDetail(authority, request, library, connection, session, requested, "cached");
-    const mayDelete = item.type !== "folder" && this.mayChange(user, library, connection)
-      && await this.serverDeletes(connection, session, item, request);
+    const capabilities = await this.itemChanges(user, library, connection, session, item, request);
     this.recheckContent(authority, request, library.id, connection);
     return {
       item: publicRemoteItem(structuredClone(item), library.id),
-      capabilities: mayDelete ? { ...READ_ONLY_MEDIA_CAPABILITIES, delete: true } : READ_ONLY_MEDIA_CAPABILITIES,
+      capabilities,
       ...(connection.provider === "plex" && item.plexGuid !== undefined ? { remoteGuid: item.plexGuid } : {}),
     };
   }
 
   /** Whether the account may change titles of that library, as far as this app decides it. */
-  private mayChange(user: UserRecord, library: RemoteLibraryRecord, connection: MediaConnectionRecord): boolean {
-    return connection.allowChanges === true && mayInLibrary(user, "manageFiles", libraryAccess(library, user.id, true), this.store.roles());
+  private mayChange(user: UserRecord, right: "manageFiles" | "editMetadata", library: RemoteLibraryRecord, connection: MediaConnectionRecord): boolean {
+    return connection.allowChanges === true && mayInLibrary(user, right, libraryAccess(library, user.id, true), this.store.roles());
   }
 
-  /** Whether the server would delete the item for the connected account. No answer is a no: a
-   *  title still opens, only without the action. */
-  private async serverDeletes(connection: MediaConnectionRecord, session: LiveSession, item: ProviderItem, signal: AbortSignal): Promise<boolean> {
-    if (item.canDelete !== undefined) return item.canDelete;
-    const read = session.provider.deletionRight;
-    if (!read) return false;
+  /** What the acting account may do with one title on its server. */
+  private async itemChanges(user: UserRecord, library: RemoteLibraryRecord, connection: MediaConnectionRecord, session: LiveSession, item: ProviderItem, signal: AbortSignal): Promise<RemoteCapabilities> {
+    if (item.type === "folder") return READ_ONLY_MEDIA_CAPABILITIES;
+    const files = this.mayChange(user, "manageFiles", library, connection);
+    const edits = this.mayChange(user, "editMetadata", library, connection);
+    const rights = edits || (files && item.canDelete === undefined) ? await this.serverRights(connection, session, signal) : undefined;
+    const deletes = files && (item.canDelete ?? rights?.delete === "all");
+    const identifies = edits && rights?.identify === true && (item.type === "movie" || item.type === "series") && !item.musicVideo;
+    const refreshes = edits && rights?.refresh === true;
+    if (!deletes && !identifies && !refreshes) return READ_ONLY_MEDIA_CAPABILITIES;
+    return { ...READ_ONLY_MEDIA_CAPABILITIES, delete: deletes, identify: identifies, ...(refreshes ? { refresh: true } : {}) };
+  }
+
+  /** What the server lets the connected account do. No answer is a no: a title still opens, only
+   *  without the actions. */
+  private async serverRights(connection: MediaConnectionRecord, session: LiveSession, signal: AbortSignal): Promise<ChangeRights | undefined> {
+    const read = session.provider.changeRights;
+    if (!read) return undefined;
     const runtime = this.liveRuntime(connection);
-    const held = runtime?.deletes;
-    if (held && this.clock() - held.at < SESSION_FACTS_TTL_MS) return held.right === "all";
+    const held = runtime?.changes;
+    if (held && this.clock() - held.at < SESSION_FACTS_TTL_MS) return held.rights;
     try {
-      const right = await this.upstream(connection, signal, () => read.call(session.provider, session.token, connection.accountId, signal));
-      if (runtime) runtime.deletes = { right, at: this.clock() };
-      return right === "all";
+      const rights = await this.upstream(connection, signal, () => read.call(session.provider, session.token, connection.accountId, signal));
+      if (runtime) runtime.changes = { rights, at: this.clock() };
+      return rights;
     } catch (error) {
       if (signal.aborted) throw error;
-      return false;
+      return undefined;
     }
   }
 
-  /** What the connected account may delete on its server, for the connection's own page. */
-  async connectionChanges(authority: MediaServerAuthority, id: unknown, signal?: AbortSignal): Promise<{ delete: DeletionRight }> {
+  /** What the connected account may change on its server, for the connection's own page. */
+  async connectionChanges(authority: MediaServerAuthority, id: unknown, signal?: AbortSignal): Promise<ChangeRights> {
     const request = this.requestSignal(signal);
     this.requireAdmin(authority, request);
     const connection = this.requireConnection(id);
     const session = await this.liveSession(authority, connection, {}, request);
-    const read = session.provider.deletionRight;
-    const right = read ? await this.upstream(connection, request, () => read.call(session.provider, session.token, connection.accountId, request)) : "none";
+    const read = session.provider.changeRights;
+    const rights: ChangeRights = read
+      ? await this.upstream(connection, request, () => read.call(session.provider, session.token, connection.accountId, request))
+      : { delete: "none", identify: false, refresh: false };
     this.requireAdmin(authority, request);
-    return { delete: right };
+    return rights;
   }
 
   /** What a change of one title works with: a session proved just now, and every check that has
    *  to hold again right before the request leaves. */
-  async openChange(authority: MediaServerAuthority, libraryId: unknown, itemId: unknown, signal?: AbortSignal): Promise<RemoteChange> {
+  async openChange(authority: MediaServerAuthority, right: "manageFiles" | "editMetadata", libraryId: unknown, itemId: unknown, signal?: AbortSignal): Promise<RemoteChange> {
     const request = this.requestSignal(signal);
     const user = this.currentActor(authority, request);
     const library = this.requireVisibleLibrary(user, libraryId);
@@ -2288,7 +2302,7 @@ export class MediaServerManager {
       this.recheckContent(authority, this.lifetime.signal, library.id, connection);
       const actor = this.currentActor(authority);
       const fresh = this.requireConnection(connection.id);
-      if (!this.mayChange(actor, this.requireVisibleLibrary(actor, library.id), fresh)) throw new ForbiddenError();
+      if (!this.mayChange(actor, right, this.requireVisibleLibrary(actor, library.id), fresh)) throw new ForbiddenError();
     };
     stillMay();
     const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, refresh: true }, request);
@@ -2327,6 +2341,11 @@ export class MediaServerManager {
     for (const [key, proof] of [...this.proofs]) if (proof.connectionId === connectionId && itemIds.has(proof.itemId)) this.proofs.delete(key);
     for (const [key, proof] of [...this.originalProofs]) if (proof.connectionId === connectionId && itemIds.has(proof.itemId)) this.originalProofs.delete(key);
     for (const [key, live] of [...this.livePlaybackAdmissions]) if (live.connectionId === connectionId && itemIds.has(live.itemId)) this.livePlaybackAdmissions.delete(key);
+    this.forgetTitleData(connectionId);
+  }
+
+  /** Forgets what titles of the connection were like, and nothing about who may play them. */
+  forgetTitleData(connectionId: string): void {
     this.dropPreviews(connectionId);
     this.dropMetadata(connectionId);
     this.index.invalidateConnection(connectionId);

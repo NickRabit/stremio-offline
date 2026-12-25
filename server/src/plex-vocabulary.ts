@@ -8,7 +8,8 @@ import type {
   MediaServerVocabulary,
   OriginalMediaRequest,
 } from "./media-server-security.js";
-import { MEDIA_SERVER_DELETE_DEADLINE_MS, MediaServerError } from "./media-server-types.js";
+import { PLEX_MATCH_GUID } from "./remote-matching.js";
+import { MEDIA_SERVER_CHANGE_DEADLINE_MS, MediaServerError } from "./media-server-types.js";
 
 /** The section listings the provider asks for: a field, ascending unless `:desc`. */
 export const PLEX_SECTION_SORTS = ["titleSort", "titleSort:desc", "addedAt", "addedAt:desc"] as const;
@@ -34,6 +35,9 @@ export interface PlexOperationArgs {
   serverInfo: Record<string, never>;
   /** Exactly one item: the address would take a list, and this app never sends one. */
   deleteItem: { ratingKey: string };
+  searchMatches: { ratingKey: string; title: string; year?: number };
+  applyMatch: { ratingKey: string; guid: string; name: string; year?: number };
+  refreshItem: { ratingKey: string };
   photo: {
     ratingKey: string;
     imageType: "Primary" | "Backdrop" | "Thumb";
@@ -118,6 +122,12 @@ const externalGuid = (value: unknown): string | undefined => {
     throw invalid("The Plex external GUID is malformed.");
   }
   return value;
+};
+
+const matchYear = (value: unknown): { year?: string } => {
+  if (value === undefined) return {};
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1800 || value > 3000) throw invalid("The Plex title year is out of range.");
+  return { year: String(value) };
 };
 
 const sectionAll = (baseUrl: string, args: Record<string, unknown>): BuiltRequest => {
@@ -219,7 +229,25 @@ const serverJson = <O extends keyof PlexOperationArgs>(operation: O, args: PlexO
     case "deleteItem": {
       const checked = plainObject(args);
       onlyKeys(checked, ["ratingKey"]);
-      return { method: "DELETE", url: `/library/metadata/${ratingKey(checked.ratingKey)}`, token: "required", deadlineMs: MEDIA_SERVER_DELETE_DEADLINE_MS };
+      return { method: "DELETE", url: `/library/metadata/${ratingKey(checked.ratingKey)}`, token: "required", deadlineMs: MEDIA_SERVER_CHANGE_DEADLINE_MS };
+    }
+    case "searchMatches": {
+      const checked = plainObject(args);
+      onlyKeys(checked, ["ratingKey", "title"], ["year"]);
+      const query = new URLSearchParams({ manual: "1", title: boundedTerm(checked.title) ?? "", ...matchYear(checked.year) });
+      return { method: "GET", url: `/library/metadata/${ratingKey(checked.ratingKey)}/matches?${query.toString()}`, token: "required", deadlineMs: MEDIA_SERVER_CHANGE_DEADLINE_MS };
+    }
+    case "applyMatch": {
+      const checked = plainObject(args);
+      onlyKeys(checked, ["ratingKey", "guid", "name"], ["year"]);
+      if (typeof checked.guid !== "string" || !PLEX_MATCH_GUID.test(checked.guid)) throw invalid("The Plex title address is malformed.");
+      const query = new URLSearchParams({ guid: checked.guid, name: boundedTerm(checked.name) ?? "", ...matchYear(checked.year) });
+      return { method: "PUT", url: `/library/metadata/${ratingKey(checked.ratingKey)}/match?${query.toString()}`, token: "required", deadlineMs: MEDIA_SERVER_CHANGE_DEADLINE_MS };
+    }
+    case "refreshItem": {
+      const checked = plainObject(args);
+      onlyKeys(checked, ["ratingKey"]);
+      return { method: "PUT", url: `/library/metadata/${ratingKey(checked.ratingKey)}/refresh`, token: "required" };
     }
     case "photo": {
       const checked = plainObject(args);

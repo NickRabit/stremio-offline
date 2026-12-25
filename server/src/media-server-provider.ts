@@ -12,8 +12,9 @@ import type { MediaServerTransport } from "./media-server-security.js";
 import { createPlexProvider } from "./plex-provider.js";
 import {
   deletionNotAllowed, deletionShared, deletionUnclear, insidePlace, placesMeet, remoteFolder, samePlace,
-  type DeletionRight, type ProviderDeletion,
+  type ProviderDeletion,
 } from "./remote-deletion.js";
+import { imdbNumber, internetPicture, MATCH_ID_NAME, MATCH_IDS_MAX, type ChangeRights, type MatchQuery, type ProviderMatch } from "./remote-matching.js";
 import type { VideoCodec, VideoRange } from "./source-policy.js";
 
 /** Facts read from a remote account policy. This is not an authorization decision: an unknown
@@ -245,14 +246,20 @@ export interface MediaServerProvider {
     titles: ReadonlyArray<{ tmdb: string; imdb?: string }>,
     signal?: AbortSignal,
   ): Promise<string[]>;
-  /** What the connected account may delete on the server at all. */
-  deletionRight?(token: string, accountId: string, signal?: AbortSignal): Promise<DeletionRight>;
+  changeRights?(token: string, accountId: string, signal?: AbortSignal): Promise<ChangeRights>;
   /** What deleting the item would take, read past every cache. Refuses what the server does not
    *  allow, and a delete whose reach cannot be told or would take another title along. */
   deletion?(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderDeletion>;
   /** Whether a library of the server keeps any of `paths`, by the folders it is made of. */
   libraryHolds?(token: string, accountId: string, library: ProviderLibraryScope, paths: readonly string[], signal?: AbortSignal): Promise<boolean>;
   deleteItem?(token: string, itemId: string, signal?: AbortSignal): Promise<void>;
+  /** What the server's own search offers for a film or a series. */
+  searchMatches?(token: string, item: { id: string; type: "movie" | "series" }, query: MatchQuery, signal?: AbortSignal): Promise<ProviderMatch[]>;
+  /** The title of the library that `match` would join the item with. Only Plex joins. */
+  matchTwin?(token: string, library: ProviderLibraryScope, item: { id: string; type: string }, match: ProviderMatch, signal?: AbortSignal): Promise<{ id: string } | undefined>;
+  applyMatch?(token: string, itemId: string, match: ProviderMatch, signal?: AbortSignal): Promise<void>;
+  /** Asks the server to look up what the item lacks. It answers before it has done so. */
+  refreshItem?(token: string, itemId: string, signal?: AbortSignal): Promise<void>;
   /** Drops what the provider itself keeps about the server's titles. */
   forgetTitles?(): void;
 }
@@ -1298,12 +1305,17 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     }
   }
 
-  async function deletionRight(token: string, accountId: string, signal?: AbortSignal): Promise<DeletionRight> {
+  async function changeRights(token: string, accountId: string, signal?: AbortSignal): Promise<ChangeRights> {
     const user = asObject(await transport.requestJson("user", { userId: accountId }, token, signal), "The account response");
     if (user.Id !== accountId) throw invalidResponse("The account response is for another user.");
     const policy = asObject(user.Policy, "The account policy");
-    if (policy.EnableContentDeletion === true) return "all";
-    return Array.isArray(policy.EnableContentDeletionFromFolders) && policy.EnableContentDeletionFromFolders.length > 0 ? "some" : "none";
+    const administrator = policy.IsAdministrator === true;
+    return {
+      delete: policy.EnableContentDeletion === true ? "all"
+        : Array.isArray(policy.EnableContentDeletionFromFolders) && policy.EnableContentDeletionFromFolders.length > 0 ? "some" : "none",
+      identify: administrator,
+      refresh: administrator || kind === "emby",
+    };
   }
 
   /** The places Emby says it would take. It answers 400 where the account may not delete. */
@@ -1355,7 +1367,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     }
 
     const sources = Array.isArray(raw.MediaSources) ? raw.MediaSources : [];
-    const files = [...new Set([own, ...sources.flatMap((source) => {
+    let files = [...new Set([own, ...sources.flatMap((source) => {
       const path = optionalString((source as { Path?: unknown } | null)?.Path, REMOTE_PATH_MAX);
       return path === undefined ? [] : [path];
     })])];
@@ -1369,8 +1381,10 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     const parentPath = optionalString(parent?.Path, REMOTE_PATH_MAX);
     const others = async () => {
       const { rows, total } = await places(token, accountId, parentId!, "all", PLACES_PAGE, signal);
+      const beside = rows.filter((row) => row.id !== itemId);
       return {
-        rest: rows.filter((row) => row.id !== itemId && !(row.path !== undefined && holds(row.path))),
+        beside,
+        rest: beside.filter((row) => !(row.path !== undefined && holds(row.path))),
         whole: total <= PLACES_PAGE && rows.every((row) => row.path !== undefined),
       };
     };
@@ -1379,16 +1393,18 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
       || (item.type === "movie" && row.name === item.name && row.year === item.year));
 
     if (named) {
+      // Emby shows films of the same title as versions of one, also those of other folders, which stay.
+      files = files.filter((file) => file === own || named.some((path) => samePlace(path, file) || insidePlace(file, path)));
       if (!disc && named.every(holds)) return answer(files.length);
       const folder = named[0]!;
       if (named.length !== 1 || !(samePlace(own, folder) || insidePlace(own, folder))) throw deletionUnclear();
       if (samePlace(own, folder)) return answer(1, folder);
       if (parentPath === undefined || !samePlace(parentPath, folder)) throw deletionUnclear();
-      const { rest, whole } = await others();
+      const { beside, rest, whole } = await others();
       if (!whole) throw deletionUnclear();
       // Emby may list the versions of one film as films of their own; they go together.
       if (!rest.every(sameTitle)) throw deletionShared();
-      return answer(files.length + rest.length, folder, rest.map((row) => row.id));
+      return answer(files.length + rest.length, folder, beside.map((row) => row.id));
     }
     if (item.type === "episode") {
       if (disc) throw deletionUnclear();
@@ -1439,9 +1455,49 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     await transport.requestJson("deleteItem", { itemId }, token, signal);
   }
 
+  async function searchMatches(token: string, item: { id: string; type: "movie" | "series" }, query: MatchQuery, signal?: AbortSignal): Promise<ProviderMatch[]> {
+    const imdb = imdbNumber(query.title);
+    const answer = await transport.requestJson("searchMatches", {
+      itemId: item.id, type: item.type, ...(imdb === undefined ? { name: query.title, ...(query.year === undefined ? {} : { year: query.year }) } : { imdb }),
+    }, token, signal);
+    if (!Array.isArray(answer)) throw invalidResponse("The media-server title search is not an array.");
+    return answer.flatMap((raw): ProviderMatch[] => {
+      const row = asObject(raw, "The media-server title");
+      const name = optionalString(row.Name, MEDIA_SERVER_LIMITS.name);
+      const ids = Object.entries(typeof row.ProviderIds === "object" && row.ProviderIds !== null ? row.ProviderIds : {})
+        .filter((entry): entry is [string, string] => MATCH_ID_NAME.test(entry[0]) && optionalString(entry[1], PROVIDER_ID_MAX) !== undefined)
+        .slice(0, MATCH_IDS_MAX);
+      if (name === undefined || !ids.length) return [];
+      const year = optionalSafeInt(row.ProductionYear) ?? optionalSafeInt(Number(optionalString(row.PremiereDate, 64)?.slice(0, 4)));
+      const overview = optionalString(row.Overview, 4096);
+      const image = internetPicture(row.ImageUrl);
+      const source = optionalString(row.SearchProviderName, 128);
+      return [{
+        name, ids: Object.fromEntries(ids),
+        ...(year !== undefined && year >= 1800 && year <= 3000 ? { year } : {}),
+        ...(overview === undefined ? {} : { overview }),
+        ...(image === undefined ? {} : { image }),
+        ...(source === undefined ? {} : { source }),
+      }];
+    });
+  }
+
+  async function applyMatch(token: string, itemId: string, match: ProviderMatch, signal?: AbortSignal): Promise<void> {
+    await transport.requestJson("applyMatch", {
+      itemId, name: match.name, ids: match.ids ?? {},
+      ...(match.year === undefined ? {} : { year: match.year }),
+      ...(match.image === undefined ? {} : { image: match.image }),
+      ...(match.source === undefined ? {} : { source: match.source }),
+    }, token, signal);
+  }
+
+  async function refreshItem(token: string, itemId: string, signal?: AbortSignal): Promise<void> {
+    await transport.requestJson("refreshItem", { itemId }, token, signal);
+  }
+
   return {
     verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, titlesWithPerson, inLibrary, versions, playbackInfo, reportPlayback,
-    deletionRight, deletion, libraryHolds, deleteItem,
+    changeRights, deletion, libraryHolds, deleteItem, searchMatches, applyMatch, refreshItem,
   };
 }
 

@@ -8,7 +8,7 @@ import { api, ApiError, describeError } from "./api";
 import { DownloadRuleEditor, type DownloadRuleKind } from "./DownloadRuleEditor";
 import { t, useI18n, type Key } from "./i18n";
 import { browseModesFor, mediaServerLabel, mediaServerSignsOut, offeredMediaServerKinds, type MediaServerKindCapabilities } from "./media-server-kinds";
-import type { AddonDownloadSettings, AdminRemoteLibrary, DownloadTargetSettings, LibraryType, LibraryView, MediaServerConnection, MediaServerProvider, MediaServerStatus, PlexResource, ProviderLibrary, RemoteBrowseMode, UserAccount } from "./types";
+import type { AddonDownloadSettings, AdminRemoteLibrary, DownloadTargetSettings, LibraryType, LibraryView, MediaServerConnection, MediaServerProvider, MediaServerStatus, PlexResource, ProviderLibrary, RemoteBrowseMode, RemoteChangeRights, UserAccount } from "./types";
 import { PasswordInput } from "./PasswordInput";
 
 const STATUS_KEY: Record<MediaServerStatus, "mediaServer.status.disabled" | "mediaServer.status.available" | "mediaServer.status.unavailable" | "mediaServer.status.reauthentication-required" | "mediaServer.status.identity-changed"> = {
@@ -56,18 +56,18 @@ function Dialog({ title, cardClass, bodyClass, footerClass, onClose, children, f
 /** What the switch allows, and what the account the app is signed in with may do on the server. */
 function ServerChanges({ connection }: { connection: MediaServerConnection }) {
   const on = connection.allowChanges === true && connection.status === "available";
-  const [allowed, setAllowed] = useState<"all" | "some" | "none" | null>(null);
+  const [allowed, setAllowed] = useState<RemoteChangeRights | null>(null);
   useEffect(() => {
     setAllowed(null);
     if (!on) return;
     const controller = new AbortController();
-    api.mediaServerChanges(connection.id, controller.signal).then((answer) => setAllowed(answer.delete), () => undefined);
+    api.mediaServerChanges(connection.id, controller.signal).then(setAllowed, () => undefined);
     return () => controller.abort();
   }, [connection.id, connection.generation, on]);
   if (!connection.allowChanges) return null;
   return <p className="identify-hint">{t("mediaServer.allowChangesHint")}{allowed && <> <span role="status">{t(
-    allowed === "all" ? "mediaServer.deleteAll" : allowed === "some" ? "mediaServer.deleteSome"
-      : connection.provider === "plex" ? "mediaServer.deleteNonePlex" : "mediaServer.deleteNone")}</span></>}</p>;
+    allowed.delete === "all" ? "mediaServer.deleteAll" : allowed.delete === "some" ? "mediaServer.deleteSome"
+      : connection.provider === "plex" ? "mediaServer.deleteNonePlex" : "mediaServer.deleteNone")}{!allowed.identify && ` ${t("mediaServer.identifyNone")}`}</span></>}</p>;
 }
 
 const Checkbox = ({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: (value: boolean) => void; children: ReactNode }) =>

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { usePagePlace } from "./page-places";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, Star, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, RefreshCw, Sparkles, Star, Trash2 } from "lucide-react";
 import { ApiError, api, describeError, saveToDevice, type ShuffleItem } from "./api";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { useChildMode } from "./child-mode";
@@ -12,6 +12,7 @@ import { localeTag, t, useI18n } from "./i18n";
 import { clampMediaServerSort, mediaServerLabel, memberMediaServerSorts, type MediaServerSort } from "./media-server-kinds";
 import { LibraryItem, LibraryItemMenu } from "./library-item";
 import { RemoteDeleteDialog, type RemoteDeleteTarget } from "./RemoteDeleteDialog";
+import { RemoteIdentifyDialog } from "./RemoteIdentifyDialog";
 import { LibraryTile } from "./library-tile";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
 import { namedTitle, tvRequest } from "./live-tv";
@@ -47,7 +48,7 @@ import { TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtr
 import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
 import type { SaveTarget } from "./save-target";
-import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, RemoteBrowseMode, RemoteBulkRequest, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews } from "./types";
+import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, RemoteBrowseMode, RemoteBulkRequest, RemoteCapabilities, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteMatchResult, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews } from "./types";
 
 interface Props {
   onRootPresenceChange?: (visible: boolean) => void;
@@ -334,7 +335,9 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const [menuError, setMenuError] = useState("");
   const [menuBusy, setMenuBusy] = useState(false);
   /** Whether the server would delete an item, for those whose record was read. */
-  const [deletable, setDeletable] = useState<Record<string, boolean>>({});
+  /** What each item read so far lets this account change on its server. */
+  const [allowed, setAllowed] = useState<Record<string, RemoteCapabilities>>({});
+  const [identifying, setIdentifying] = useState<{ libraryId: string; item: RemoteItem } | null>(null);
   const [deleting, setDeleting] = useState<{ libraryId: string; targets: RemoteDeleteTarget[] } | null>(null);
   /** The last known state of each item, so a tile keeps its badges across a re-render. */
   const [itemStates, setItemStates] = useState<Record<string, RemoteItemState>>({});
@@ -464,8 +467,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     itemStatesRef.current = { ...itemStatesRef.current, [stateKey(libraryId, itemId)]: value };
     setItemStates(itemStatesRef.current);
   };
-  const noteDeletable = (libraryId: string, itemId: string, answer: { capabilities: { delete: boolean } }) =>
-    setDeletable((current) => ({ ...current, [stateKey(libraryId, itemId)]: answer.capabilities.delete }));
+  const noteAllowed = (libraryId: string, itemId: string, answer: { capabilities: RemoteCapabilities }) =>
+    setAllowed((current) => ({ ...current, [stateKey(libraryId, itemId)]: answer.capabilities }));
   /** Dismiss the menu and cancel whatever it was reading; every navigation does this too. */
   const closeMenu = () => {
     menuEpoch.current += 1;
@@ -490,8 +493,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     setMenuError("");
     setMenuLoading(true);
     setMenuBusy(false);
-    if (library.capabilities.delete) void api.remoteItem(library.id, item.id, controller.signal)
-      .then((answer) => { if (!controller.signal.aborted) noteDeletable(library.id, item.id, answer); })
+    if (library.capabilities.delete || library.capabilities.identify) void api.remoteItem(library.id, item.id, controller.signal)
+      .then((answer) => { if (!controller.signal.aborted) noteAllowed(library.id, item.id, answer); })
       .catch(() => undefined);
     // One read per open, never a state call for every tile in the listing.
     void api.remoteState(library.id, item.id, controller.signal)
@@ -714,7 +717,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         const full = answer.item;
         if (!full || full.id !== itemId) return;
         if (epoch !== seriesMetaEpoch.current || controller.signal.aborted || selectedRef.current?.id !== library.id) return;
-        noteDeletable(library.id, itemId, answer);
+        noteAllowed(library.id, itemId, answer);
         setSeries((current) => current?.id === itemId ? mergeDetailMeta(current, full) : current);
         setDetail((current) => current?.type === "series" && current.id === itemId ? mergeDetailMeta(current, full) : current);
       })
@@ -737,7 +740,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         const full = answer.item;
         if (!full || full.id !== itemId) return;
         if (epoch !== metaEpoch.current || controller.signal.aborted || selectedRef.current?.id !== library.id) return;
-        noteDeletable(library.id, itemId, answer);
+        noteAllowed(library.id, itemId, answer);
         setDetail((current) => current && current.id === itemId ? mergeDetailMeta(current, full) : current);
         if (full.type === "series") setSeries((current) => current?.id === itemId ? mergeDetailMeta(current, full) : current);
       })
@@ -893,7 +896,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       .then((answer) => {
         const { item } = answer;
         if (epoch !== targetEpoch.current) return;
-        noteDeletable(library.id, item.id, answer);
+        noteAllowed(library.id, item.id, answer);
         arrived.current = { libraryId: library.id, ids: [item.id, ...(item.seriesId ? [item.seriesId] : [])] };
         // This path already read the full record, so the detail effect must not read it again.
         needsDetailMeta.current = false;
@@ -917,7 +920,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         void api.remoteItem(library.id, item.seriesId, controller.signal)
           .then((answer) => {
             if (epoch !== targetEpoch.current || answer.item.type !== "series") return;
-            noteDeletable(library.id, answer.item.id, answer);
+            noteAllowed(library.id, answer.item.id, answer);
             setSeries(answer.item);
           })
           .catch(() => undefined)
@@ -1113,7 +1116,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   /** What the open title can delete on its server: the picked episode, its season, the show. */
   const deleteTargets = (): RemoteDeleteTarget[] => {
     if (!selected || !detail) return [];
-    const may = (id: string | undefined) => id !== undefined && deletable[stateKey(selected.id, id)] === true;
+    const may = (id: string | undefined) => id !== undefined && allowed[stateKey(selected.id, id)]?.delete === true;
     const show = series ?? (detail.type === "series" ? detail : null);
     return [
       ...(detail.type !== "series" && may(detail.id) ? [{ id: detail.id, label: detail.type === "episode" ? t("remoteDelete.episode", { episode: episodeTitle(detail) }) : detail.name }] : []),
@@ -1142,6 +1145,35 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       return;
     }
     returnToListing();
+  };
+  /** The film or the whole show the detail stands for: identifying and refreshing are about it. */
+  const wholeTitle = series ?? (detail?.type === "episode" ? null : detail);
+  /** Offered while the server has not answered yet, and gone once it says no. */
+  const titleChange = (what: "identify" | "refresh"): { offered: boolean; ready: boolean } => {
+    if (!selected?.capabilities[what] || !detail) return { offered: false, ready: false };
+    const answer = wholeTitle ? allowed[stateKey(selected.id, wholeTitle.id)] : undefined;
+    return { offered: !answer || answer[what] === true, ready: answer?.[what] === true };
+  };
+  const afterIdentify = (item: RemoteItem, result: RemoteMatchResult) => {
+    setIdentifying(null);
+    const name = result.name ?? item.name;
+    if (result.outcome === "joined") { afterDelete(item.id, t("remoteMatch.joined", { name })); return; }
+    if (result.outcome === "changed") onNotify?.(t("remoteMatch.done", { name }));
+    onPersonalChange?.();
+    snapshots.current = snapshots.current.map((held) => ({ ...held, stale: true }));
+    setNonce((value) => value + 1);
+    const library = selectedRef.current;
+    if (!library || wholeTitle?.id !== item.id) return;
+    void api.remoteItem(library.id, item.id).then((answer) => {
+      if (selectedRef.current?.id !== library.id) return;
+      noteAllowed(library.id, item.id, answer);
+      setSeries((current) => current?.id === item.id ? answer.item : current);
+      setDetail((current) => current?.id === item.id ? answer.item : current);
+      if (item.type === "series") setEpisodeNonce((value) => value + 1);
+    }).catch(() => undefined);
+  };
+  const refreshData = (libraryId: string, itemId: string) => {
+    void api.refreshRemoteItem(libraryId, itemId).then(() => onNotify?.(t("remoteRefresh.done")), (error: unknown) => onNotify?.(describeError(error)));
   };
   /** The one return path for stepBack, an ancestor breadcrumb and the library root. */
   const returnToAncestor = (depth: number) => {
@@ -2091,7 +2123,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         {!child && selected && rowListRef(item) && <button onClick={() => { closeMenu(); setRowListTitle(rowListEntry(item, selected.id)); }}><ListPlus/> {t("detail.action.list")}</button>}
         {!child && playable && <button onClick={() => { closeMenu(); if (selectedRef.current) setSaveRequest({ library: saveLibrary(selectedRef.current), item, knownSources: null }); }}><HardDrive/> {t("save.toLibrary")}</button>}
         <button onClick={() => { closeMenu(); onOpen(item); }}>{item.type === "series" ? <><FolderOpen/> {t("library.openFolder")}</> : <><CirclePlay/> {t("mediaServer.versions")}</>}</button>
-        {selected?.capabilities.delete && deletable[stateKey(selected.id, item.id)] && <button className="danger"
+        {selected && allowed[stateKey(selected.id, item.id)]?.identify && <button
+          onClick={() => { closeMenu(); setIdentifying({ libraryId: selected.id, item }); }}><Sparkles/> {t("library.identify")}</button>}
+        {selected && allowed[stateKey(selected.id, item.id)]?.refresh && <button
+          onClick={() => { closeMenu(); refreshData(selected.id, item.id); }}><RefreshCw/> {t("remoteRefresh.action")}</button>}
+        {selected && allowed[stateKey(selected.id, item.id)]?.delete && <button className="danger"
           onClick={() => { closeMenu(); setDeleting({ libraryId: selected.id, targets: [{ id: item.id, label: item.name }] }); }}><Trash2/> {t("common.delete")}</button>}
       </LibraryItemMenu>
     </LibraryItem>;
@@ -2297,6 +2333,14 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               ? saveLibraryFileToDevice(stream.localPath)
               : saveAddonToDevice({ stream, media: addonMediaSubject(detail, series, addonArtwork()), title: detailTitle(detail) })) } : {})}
             sourceBadge={() => mediaServerLabel(selected!.provider)}
+            {...(titleChange("identify").offered ? {
+              onIdentify: () => { if (wholeTitle) setIdentifying({ libraryId: selected!.id, item: wholeTitle }); },
+              identifyDisabled: !titleChange("identify").ready,
+            } : {})}
+            {...(titleChange("refresh").offered ? {
+              onRefreshData: () => { if (wholeTitle) refreshData(selected!.id, wholeTitle.id); },
+              refreshDataDisabled: !titleChange("refresh").ready,
+            } : {})}
             {...(selected!.capabilities.delete ? {
               onDelete: () => setDeleting({ libraryId: selected!.id, targets: deleteTargets() }),
               deleteDisabled: !deleteTargets().length,
@@ -2389,6 +2433,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       onClose={() => setAddonSave(null)}
       onSubmit={(target) => submitAddonSave(addonSave, target)}/>}
     {addToListOpen && listTitle && <AddToListDialog title={listTitle} onClose={() => setAddToListOpen(false)}/>}
+    {identifying && <RemoteIdentifyDialog libraryId={identifying.libraryId} item={identifying.item} onClose={() => setIdentifying(null)} onDone={(result) => afterIdentify(identifying.item, result)}/>}
     {deleting && <RemoteDeleteDialog libraryId={deleting.libraryId} targets={deleting.targets} onClose={() => setDeleting(null)} onDeleted={afterDelete}/>}
     {rowListTitle && <AddToListDialog title={rowListTitle} onClose={() => setRowListTitle(null)}/>}
     {saveRequest && <NativeLibrarySaveDialog

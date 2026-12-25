@@ -1,6 +1,7 @@
 # Roles, library rights and changes on media servers
 
-Status: accepted for building on 2026-12-24. Part A is implemented, of part B the first step (B1, deleting).
+Status: accepted for building on 2026-12-24. Part A is implemented, of part B the first two steps
+(B1 deleting, B2 identify and refresh).
 The owner asked for the
 direction: roles made of rights, the administrator decides who gets them, and
 remote libraries can be changed where their server supports it. The details
@@ -249,7 +250,7 @@ Taken from the published API documentation on 2026-12-24 and tried on real serve
 | --- | --- | --- | --- |
 | Delete with files | `DELETE /Items/{id}` | `DELETE /Items/{Id}` | `DELETE /library/metadata/{ids}` |
 | Is it allowed | `CanDelete` on the item, `EnableContentDeletion` and `EnableContentDeletionFromFolders` on the account | the same account fields; `GET /Items/{Id}/DeleteInfo` answers 400 without the right | server setting `allowMediaDeletion`; only the server owner |
-| Identify | search, then `POST /Items/RemoteSearch/Apply/{id}`, **administrator** | the same, **administrator** | `PUT /library/metadata/{ids}/matches`, `match`, `unmatch` |
+| Identify | search, then `POST /Items/RemoteSearch/Apply/{id}`, **administrator** | the same, **administrator** | `GET /library/metadata/{id}/matches`, `PUT …/match` |
 | Refresh | `POST /Items/{id}/Refresh`, **administrator** | `POST /Items/{Id}/Refresh`, any user | `PUT /library/metadata/{ids}/refresh` |
 | Rating | `POST /UserItems/{id}/Rating` takes like or dislike; `UserData` also has a numeric `Rating` | `POST /Users/{UserId}/Items/{Id}/Rating`, like or dislike only | `PUT /:/rate` |
 | Watched | `/UserPlayedItems/{id}` | `/Users/{UserId}/PlayedItems/{Id}` | `PUT /:/scrobble`, `/:/unscrobble` |
@@ -303,8 +304,22 @@ its server.
 
 - Applying a match needs an administrator on Jellyfin and Emby; searching does not. Refresh
   needs one on Jellyfin only. No file was written beside the videos.
-- **Plex joins two items matched to the same title into one, with a new key.** Deleting that
-  item then deletes the files of both. Matching to a title the library already holds has to
+- Jellyfin and Emby search in under a second and offer at most a few dozen titles, the same film
+  sometimes from several of their sources. They find by an IMDb id too. Plex offers up to 20, and
+  finds by an IMDb id written in place of the name.
+- Applying a match on Jellyfin and Emby otherwise answers only when it is done, a film within a second
+  and a short series within ten. The item keeps its id, and the episodes change with it. Plex
+  answers at once; the name changes immediately, the ids and the picture within about a second.
+- A match to a title the library already holds leaves two items on Jellyfin and Emby. Emby 4.9
+  lists them as one with the files of both as its versions, yet both ids stay, `DeleteInfo` names
+  only the folder of the one asked for, and a delete takes only that folder.
+- Emby 4.9 answers a match of a series at once: the ids change immediately, the name about half a
+  second later.
+- A refresh answers at once and runs in the background. Emby answers 204 for an id that does
+  not exist, too.
+- **Plex joins two items matched to the same title into one.** The item that was there keeps its
+  key and has the files of both; the key of the one that was matched is gone. Deleting the item then
+  deletes the files of both. Matching to a title the library already holds has to
   warn, and the confirmation of a delete has to list every file.
 
 **Favourites, watched, ratings**
@@ -333,8 +348,8 @@ All four have to agree:
 3. the connected server account is allowed to do it,
 4. the server says so for that item, where it can.
 
-B1 reads the last two: `CanDelete` of the item, the deletion rights of the account
-and Plex's `allowMediaDeletion`. `GET /api/media-servers/:id/changes` tells the
+The last two are read from `CanDelete` of the item, the deletion rights of the account,
+whether it is an administrator, and Plex's `allowMediaDeletion`. `GET /api/media-servers/:id/changes` tells the
 administrator which of them the connected account has.
 
 The interface shows an action only when all known answers are yes. A missing
@@ -403,8 +418,17 @@ cannot identify titles.
 - On Plex, a match to a title the library already holds joins the two items. The dialog
   warns about it before it is applied.
 - Refresh asks for missing data only. It never replaces all metadata or pictures.
-- Both run on the server in the background, so the interface says *requested*,
-  then reads the item again.
+- A title is set by its place in the answer of the search. The ids of the server's sources never
+  leave this app, and a client cannot send its own.
+- Before it is applied the item is read again. When it is no longer the one the search was for,
+  nothing is sent.
+- Afterwards the item is read again and says what became of it. No answer and the same title as
+  before is *unknown*; it is never sent twice.
+- A server takes one change at a time from this app, a delete included, so that no title is joined
+  between the last look at its files and their delete.
+- The records of every account take over the new name and ids. Plex titles of old agents, whose
+  address does not start with `plex://`, are not offered.
+- A refresh runs on the server in the background, so the interface says *requested*.
 
 ### Transport
 

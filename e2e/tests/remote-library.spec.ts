@@ -24,9 +24,12 @@ async function remoteLibraries(page: Page, options: {
   sources?: unknown[];
   browse?: (url: URL) => unknown | Promise<unknown>;
   deletion?: (itemId: string) => Record<string, unknown>;
+  /** What identifying a title does; its presence also allows it. */
+  identify?: (itemId: string, body: Record<string, unknown>) => Record<string, unknown>;
 } = {}) {
   const deletes: Array<{ itemId: string; body: unknown }> = [];
-  const allowed = options.deletion ? { ...capabilities, delete: true } : capabilities;
+  const refreshed: string[] = [];
+  const allowed = { ...capabilities, ...(options.deletion ? { delete: true } : {}), ...(options.identify ? { identify: true, refresh: true } : {}) };
   const requests: URL[] = [];
   let sources = 0;
   await page.route("**/remote-test-art/*.svg", async (route) => {
@@ -73,6 +76,16 @@ async function remoteLibraries(page: Page, options: {
     } else if (options.deletion && url.pathname.endsWith("/delete")) {
       deletes.push({ itemId: url.pathname.split("/").at(-2)!, body: route.request().postDataJSON() });
       body = { outcome: "deleted" };
+    } else if (options.identify && url.pathname.endsWith("/matches")) {
+      body = { token: "once", name: "Film One", type: "movie", server: "Living room", library: "Remote clips", items: [
+        { id: "0", name: "Metropolis", year: 1927, source: "TheMovieDb", overview: "A city of two halves.", poster: "/remote-test-art/1.svg" },
+        { id: "1", name: "Metropolis", year: 2001, poster: "/remote-test-art/2.svg" },
+      ] };
+    } else if (options.identify && url.pathname.endsWith("/match")) {
+      body = options.identify(url.pathname.split("/").at(-2)!, route.request().postDataJSON() as Record<string, unknown>);
+    } else if (options.identify && url.pathname.endsWith("/refresh")) {
+      refreshed.push(url.pathname.split("/").at(-2)!);
+      body = { outcome: "requested" };
     } else if (url.pathname.endsWith("/sources")) {
       sources++;
       body = { streams: options.sources ?? [] };
@@ -90,7 +103,7 @@ async function remoteLibraries(page: Page, options: {
   await page.goto("/");
   // The section's own entry in the sidebar, not the crumb the trail now starts with.
   await page.locator(".sidebar").getByRole("button", { name: "Knihovna", exact: true }).click();
-  return { requests, deletes, sources: () => sources };
+  return { requests, deletes, refreshed, sources: () => sources };
 }
 
 test.beforeAll(async ({ playwright }) => {
@@ -536,6 +549,65 @@ for (const width of [390, 1280]) {
     await expect(panel.locator(".browse-item")).toContainText("Film Two");
   });
 }
+
+for (const width of [390, 1280]) {
+  test(`a remote film is identified on its server from what the server found at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    let name = "Film One";
+    const sent: Array<Record<string, unknown>> = [];
+    const remote = await remoteLibraries(page, {
+      items: () => [{ id: "m1", name, type: "movie", providerIds: {} }, { id: "m2", name: "Film Two", type: "movie", providerIds: {} }],
+      identify: (itemId, body) => { sent.push({ itemId, ...body }); name = "Metropolis"; return { outcome: "changed", itemId, name }; },
+    });
+    await page.locator(".remote-libraries .browse-item.library").filter({ hasText: "Remote clips" }).getByRole("button").click();
+    const panel = page.locator(".remote-browse-panel");
+    await panel.locator(".browse-item").filter({ hasText: "Film One" }).locator(".library-open").click();
+    await panel.getByRole("button", { name: "Doplnit chybějící údaje" }).click();
+    await expect.poll(() => remote.refreshed).toEqual(["m1"]);
+    await expect(page.getByText("Server dohledává, co titulu chybí.")).toBeVisible();
+    await panel.getByRole("button", { name: "Přiřadit na mediálním serveru" }).click();
+    const dialog = page.getByRole("dialog", { name: "Přiřadit na mediálním serveru" });
+    const use = dialog.getByRole("button", { name: "Použít tento titul" });
+    await expect(dialog.locator(".identify-results button")).toHaveCount(2);
+    await expect(use).toBeDisabled();
+    await dialog.locator(".identify-results button").first().click();
+    await expect(dialog).toContainText("se změní všem, kdo server používají");
+    const card = (await dialog.locator(".remote-identify-card").boundingBox())!;
+    expect(card.x).toBeGreaterThanOrEqual(0);
+    expect(card.x + card.width).toBeLessThanOrEqual(width);
+    await expect(use).toBeInViewport();
+    await page.screenshot({ path: `e2e/.tmp/remote-identify-${width}.png` });
+    await use.click();
+    await expect(dialog).toHaveCount(0);
+    expect(sent).toEqual([{ itemId: "m1", token: "once", id: "0" }]);
+    await expect(panel.getByRole("heading", { name: "Metropolis" }).first()).toBeVisible();
+    await panel.locator(".crumbs button").filter({ hasText: "Remote clips" }).click();
+    await expect(panel.locator(".browse-item").first()).toContainText("Metropolis");
+  });
+}
+
+test("an open episode offers its whole show to be identified, and the show takes the new name", async ({ page }) => {
+  let name = "Show One";
+  const sent: string[] = [];
+  const remote = await remoteLibraries(page, {
+    items: (url) => url.searchParams.get("type") === "episode" || url.pathname.endsWith("/episodes")
+      ? [{ id: "e1", name: "Pilot", type: "episode", seriesId: "s1", seasonId: "season", season: 1, episode: 1, providerIds: {} }]
+      : [{ id: "s1", name, type: "series", providerIds: {} }],
+    identify: (itemId) => { sent.push(itemId); name = "Metropolis"; return { outcome: "changed", itemId, name }; },
+  });
+  await page.locator(".remote-libraries .browse-item.library").filter({ hasText: "Remote clips" }).getByRole("button").click();
+  const panel = page.locator(".remote-browse-panel");
+  await panel.locator(".browse-item").filter({ hasText: "Show One" }).locator(".library-open").click();
+  await panel.getByRole("button", { name: "Doplnit chybějící údaje" }).click();
+  await expect.poll(() => remote.refreshed).toEqual(["s1"]);
+  await panel.getByRole("button", { name: "Přiřadit na mediálním serveru" }).click();
+  const dialog = page.getByRole("dialog", { name: "Přiřadit na mediálním serveru" });
+  await dialog.locator(".identify-results button").first().click();
+  await dialog.getByRole("button", { name: "Použít tento titul" }).click();
+  expect(sent).toEqual(["s1"]);
+  await expect(panel).toContainText("Metropolis");
+  await expect(panel).not.toContainText("Show One");
+});
 
 test("an unmatched remote clip uses its native preview as a full-resolution detail backdrop", async ({ page }) => {
   const poster = `/api/remote-libraries/${libraryId}/items/preview-only/artwork/Primary?tag=preview-1`;

@@ -215,11 +215,25 @@ test("an episode loses its file on Jellyfin and its own folder on Emby", async (
   assert.equal((await reach(emby.provider, "e2")).folder, `${S}/Show/Season 1/e2`);
 });
 
-test("what the account may delete comes from its policy", async () => {
-  const right = (policy: Record<string, unknown>) => server("jellyfin", [], { answers: { user: { Id: "user", Policy: policy } } }).provider.deletionRight!("token", "user");
-  assert.equal(await right({ EnableContentDeletion: true }), "all");
-  assert.equal(await right({ EnableContentDeletion: false, EnableContentDeletionFromFolders: ["f1"] }), "some");
-  assert.equal(await right({}), "none");
+test("Emby: films of one title in several folders look like versions, and only the own folder counts", async () => {
+  const sources = [`${M}/Heat/Heat.mkv`, `${M}/Heat/Heat 4K.mkv`, `${M}/Other/Heat again.mkv`, `${M}/loose.mkv`];
+  const { provider } = server("emby", [...films,
+    folder("f", `${M}/Heat`), film("heat", sources[0]!, "f", { sources }), film("heat4k", sources[1]!, "f", { sources }),
+    folder("o", `${M}/Other`), film("again", sources[2]!, "o", { sources }), film("loose", sources[3]!, "top", { sources }),
+  ], { deleteInfo: { heat: [`${M}/Heat`], loose: [sources[3]!] } });
+  const heat = await provider.deletion!("token", "user", "heat");
+  assert.deepEqual([heat.folder, heat.versions, heat.files, heat.alsoIds], [`${M}/Heat`, 2, sources.slice(0, 2), ["heat4k"]]);
+  const loose = await provider.deletion!("token", "user", "loose");
+  assert.deepEqual([loose.folder, loose.versions, loose.files, loose.alsoIds], [undefined, 1, [sources[3]], []]);
+});
+
+test("what the account may change comes from its policy", async () => {
+  const rights = (kind: "jellyfin" | "emby", policy: Record<string, unknown>) => server(kind, [], { answers: { user: { Id: "user", Policy: policy } } }).provider.changeRights!("token", "user");
+  assert.equal((await rights("jellyfin", { EnableContentDeletion: true })).delete, "all");
+  assert.equal((await rights("jellyfin", { EnableContentDeletion: false, EnableContentDeletionFromFolders: ["f1"] })).delete, "some");
+  assert.deepEqual(await rights("jellyfin", {}), { delete: "none", identify: false, refresh: false });
+  assert.deepEqual(await rights("jellyfin", { IsAdministrator: true }), { delete: "none", identify: true, refresh: true });
+  assert.deepEqual(await rights("emby", { IsAdministrator: "true" }), { delete: "none", identify: false, refresh: true });
 });
 
 test("another library holds the files when its folder and theirs meet", async () => {
@@ -233,4 +247,18 @@ test("another library holds the files when its folder and theirs meet", async ()
   assert.equal(await holds("kids", `${M}/New/x.mkv`), false);
   assert.equal(await holds("kids", "/media"), true);
   await assert.rejects(holds("empty", `${M}/x.mkv`), { code: "delete-unclear" });
+});
+
+test("a search keeps the ids and the picture of each title and leaves out what cannot be sent back", async () => {
+  const found = server("jellyfin", [], { answers: { searchMatches: [
+    { Name: "Metropolis", ProviderIds: { Tmdb: "19", Imdb: "tt0017136", "TvdbSlug": null, "bad/key": "1" }, PremiereDate: "1927-02-06T00:00:00.0000000Z", ImageUrl: "https://images.example/p.jpg", Overview: "A city.", SearchProviderName: "TheMovieDb" },
+    { Name: "No ids", ProviderIds: {} },
+    { ProviderIds: { Tmdb: "1" } },
+    { Name: "Local picture", ProviderIds: { Tmdb: "2" }, ProductionYear: 2001, ImageUrl: "file:///etc/passwd" },
+  ] } });
+  assert.deepEqual(await found.provider.searchMatches!("token", { id: "m1", type: "movie" }, { title: "Metropolis" }), [
+    { name: "Metropolis", ids: { Tmdb: "19", Imdb: "tt0017136" }, year: 1927, overview: "A city.", image: "https://images.example/p.jpg", source: "TheMovieDb" },
+    { name: "Local picture", ids: { Tmdb: "2" }, year: 2001 },
+  ]);
+  await assert.rejects(server("jellyfin", [], { answers: { searchMatches: { Items: [] } } }).provider.searchMatches!("token", { id: "m1", type: "movie" }, { title: "x" }), { code: "invalid-response" });
 });

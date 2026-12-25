@@ -67,10 +67,10 @@ The same contract as Jellyfin and Emby, unchanged:
   and the metadata export carries the chosen address, exactly as for a
   Jellyfin `baseUrl` today. The administrator's own browser opens
   `app.plex.tv` once, to approve the sign-in; nothing else does.
-- **Read only, with one exception.** Nothing is renamed, moved, rated, scrobbled or
-  re-scanned on the Plex server. A title can be deleted where the administrator
+- **Read only, with exceptions.** Nothing is renamed, moved, rated, scrobbled or
+  re-scanned on the Plex server. A title can be deleted, identified and refreshed where the administrator
   allowed changes for the connection, see
-  [roles-permissions-spec.md](roles-permissions-spec.md#delete).
+  [roles-permissions-spec.md](roles-permissions-spec.md#part-b-changes-on-media-servers).
 - **History stays here.** Position, watched state and favourites belong to each
   local account. v1 writes **no** playback state to Plex at all (see
   [Watch state](#watch-state)), which is stricter than Jellyfin and Emby today.

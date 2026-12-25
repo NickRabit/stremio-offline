@@ -22,7 +22,8 @@ import {
   type ProviderVersion,
   type RemoteAccountPolicy,
 } from "./media-server-provider.js";
-import { deletionNotAllowed, deletionShared, deletionUnclear, placesMeet, type DeletionRight, type ProviderDeletion } from "./remote-deletion.js";
+import { imdbNumber, internetPicture, PLEX_MATCH_GUID, type ChangeRights, type MatchQuery, type ProviderMatch } from "./remote-matching.js";
+import { deletionNotAllowed, deletionShared, deletionUnclear, placesMeet, type ProviderDeletion } from "./remote-deletion.js";
 import type { MediaServerTransport } from "./media-server-security.js";
 import {
   isPlexPartPath,
@@ -1152,15 +1153,16 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     return found;
   }
 
-  async function deletionRight(token: string, _accountId: string, signal?: AbortSignal): Promise<DeletionRight> {
+  /** Only the owner of the server is ever connected, so deleting is all that can be switched off. */
+  async function changeRights(token: string, _accountId: string, signal?: AbortSignal): Promise<ChangeRights> {
     const container = containerFrom((await requestJson("serverInfo", {}, token, signal)).body, "The Plex server response");
-    return container.allowMediaDeletion === true ? "all" : "none";
+    return { delete: container.allowMediaDeletion === true ? "all" : "none", identify: true, refresh: true };
   }
 
   /** Plex deletes the files of the item and of everything under it, never the rest of a folder. */
   async function deletion(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderDeletion> {
     const key = requiredDigits(itemId, "item id");
-    if (await deletionRight(token, accountId, signal) !== "all") throw deletionNotAllowed();
+    if ((await changeRights(token, accountId, signal)).delete !== "all") throw deletionNotAllowed();
     const row = metadataRow((await requestJson("metadata", { ratingKey: key }, token, signal)).body, key);
     const item = mapItem(row);
     if (!item || item.type === "folder") throw new MediaServerError("not-found", "The Plex item does not exist.");
@@ -1229,6 +1231,49 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     await requestJson("deleteItem", { ratingKey: requiredDigits(itemId, "item id") }, token, signal);
   }
 
+  async function searchMatches(token: string, item: { id: string; type: "movie" | "series" }, query: MatchQuery, signal?: AbortSignal): Promise<ProviderMatch[]> {
+    const container = containerFrom((await requestJson("searchMatches", {
+      ratingKey: requiredDigits(item.id, "item id"), title: imdbNumber(query.title) ?? query.title, ...(query.year === undefined ? {} : { year: query.year }),
+    }, token, signal)).body, "The Plex title search");
+    const rows = Array.isArray(container.SearchResult) ? container.SearchResult : [];
+    return rows.flatMap((raw): ProviderMatch[] => {
+      const row = asObject(raw, "The Plex title");
+      const name = optionalString(row.name, MEDIA_SERVER_LIMITS.name);
+      const guid = optionalString(row.guid, 512);
+      if (name === undefined || guid === undefined || PLEX_MATCH_GUID.exec(guid)?.[1] !== (item.type === "movie" ? "movie" : "show")) return [];
+      const year = optionalSafeInt(row.year);
+      const overview = optionalString(row.summary, 4096);
+      const image = internetPicture(row.thumb);
+      return [{
+        name, guid,
+        ...(year !== undefined && year >= 1800 && year <= 3000 ? { year } : {}),
+        ...(overview === undefined ? {} : { overview }),
+        ...(image === undefined ? {} : { image }),
+      }];
+    });
+  }
+
+  /** Two titles of a library matched to the same one become a single title with the files of both. */
+  async function matchTwin(token: string, rawLibrary: ProviderLibraryScope, item: { id: string; type: string }, match: ProviderMatch, signal?: AbortSignal): Promise<{ id: string } | undefined> {
+    const library = libraryScope(rawLibrary);
+    const container = containerFrom((await requestJson("sectionAll", {
+      key: library.remoteId, type: item.type === "movie" ? 1 : 2, sort: "titleSort", start: 0, size: PAGE_MAX, guid: match.guid,
+    }, token, signal)).body, "The Plex library page");
+    const rows = Array.isArray(container.Metadata) ? container.Metadata.map((raw) => asObject(raw, "The Plex metadata row")) : [];
+    const twin = rows.find((row) => row.guid === match.guid && String(row.ratingKey) !== item.id);
+    return twin && { id: requiredDigits(twin.ratingKey, "item id") };
+  }
+
+  async function applyMatch(token: string, itemId: string, match: ProviderMatch, signal?: AbortSignal): Promise<void> {
+    await requestJson("applyMatch", {
+      ratingKey: requiredDigits(itemId, "item id"), guid: match.guid, name: match.name, ...(match.year === undefined ? {} : { year: match.year }),
+    }, token, signal);
+  }
+
+  async function refreshItem(token: string, itemId: string, signal?: AbortSignal): Promise<void> {
+    await requestJson("refreshItem", { ratingKey: requiredDigits(itemId, "item id") }, token, signal);
+  }
+
   function forgetTitles(): void {
     metadataCache.clear();
     indexes.clear();
@@ -1269,10 +1314,14 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     subtitlePath,
     findByProviderIds,
     heldTitles,
-    deletionRight,
+    changeRights,
     deletion,
     libraryHolds,
     deleteItem,
+    searchMatches,
+    matchTwin,
+    applyMatch,
+    refreshItem,
     forgetTitles,
   };
 }

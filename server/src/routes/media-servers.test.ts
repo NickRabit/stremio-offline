@@ -14,6 +14,8 @@ import { messageKeyOf } from "../errors.js";
 import { MediaResources, ResourceError } from "../media-resources.js";
 import { MediaServerManager } from "../media-server-manager.js";
 import { remoteIdsMatch } from "../media-server-match.js";
+import { MediaServerMatching } from "../media-server-match-title.js";
+import type { ChangeRights, MatchQuery, ProviderMatch } from "../remote-matching.js";
 import { MediaServerDeletions, type ServerTitles } from "../media-server-delete.js";
 import { MediaServerPersonal } from "../media-server-personal.js";
 import type { MediaServerPlaybackReporter, PlaybackReport } from "../media-server-playing.js";
@@ -24,7 +26,7 @@ import type { MediaServerTransport } from "../media-server-security.js";
 import { MediaServerError, remoteProgressKey, type MediaServerKind, type MediaServerKindCapabilities } from "../media-server-types.js";
 import type { LibraryCandidate, LibraryCandidateSource } from "../library-candidates.js";
 import { roleMiddleware } from "../roles.js";
-import type { DeletionRight, ProviderDeletion } from "../remote-deletion.js";
+import type { ProviderDeletion } from "../remote-deletion.js";
 import { restrictedMiddleware } from "../restricted.js";
 import { SOURCE_PROFILE_IDS } from "../source-profiles.js";
 import { Store } from "../store.js";
@@ -67,7 +69,13 @@ class FakeServer {
   nudge: { op: string; wait: Promise<void>; entered?: () => void } | undefined;
   artworkRequests: Array<Record<string, unknown>> = [];
   artwork: { bytes: Uint8Array; contentType: string } | undefined;
-  rights: DeletionRight = "all";
+  rights: ChangeRights = { delete: "all", identify: true, refresh: true };
+  matches: ProviderMatch[] = [];
+  twin: { id: string } | undefined;
+  queries: MatchQuery[] = [];
+  applied: Array<[string, ProviderMatch]> = [];
+  onApply: ((itemId: string, match: ProviderMatch) => void) | undefined;
+  refreshed: string[] = [];
   deletion: Partial<ProviderDeletion> = {};
   /** Remote library ids whose folders meet what a delete takes. */
   holding: string[] = [];
@@ -124,7 +132,16 @@ const provider = (server: FakeServer): MediaServerProvider => ({
     };
   },
   reportPlayback: async () => { throw new Error("unused"); },
-  deletionRight: async () => { await server.run("deletionRight"); return server.rights; },
+  changeRights: async () => { await server.run("changeRights"); return server.rights; },
+  searchMatches: async (_token, _item, query) => { server.queries.push(query); await server.run("searchMatches"); return structuredClone(server.matches); },
+  matchTwin: async () => { await server.run("matchTwin"); return server.twin; },
+  applyMatch: async (_token, itemId, match) => {
+    server.applied.push([itemId, match]);
+    if (server.onApply) server.onApply(itemId, match);
+    else server.detailOf[itemId] = { ...server.detailOf[itemId]!, name: match.name, providerIds: { imdb: match.ids!.Imdb! } };
+    await server.run("applyMatch");
+  },
+  refreshItem: async (_token, itemId) => { server.refreshed.push(itemId); await server.run("refreshItem"); },
   deletion: async (_token, _account, itemId) => {
     await server.run("deletion");
     const item = server.detailOf[itemId];
@@ -264,7 +281,19 @@ const mount = async (options: {
   const remotePersonal = new MediaServerPersonal(store, manager);
   const inUse = new Set<string>();
   let searchesDropped = 0;
+  const running = new Set<string>();
+  const matching = new MediaServerMatching({
+    mediaServers: manager,
+    inUse: (titles: ServerTitles) => [...titles.itemIds].some((id) => inUse.has(id)),
+    markGone: (titles) => remotePersonal.forgetGoneTitles(titles),
+    retitle: (change) => remotePersonal.retitle(change),
+    forgetSearches: () => { searchesDropped += 1; },
+    poster: (url) => `/api/images/${Buffer.from(url).toString("base64url")}`,
+    running,
+    sleep: async () => undefined,
+  });
   const deletions = new MediaServerDeletions({
+    running,
     mediaServers: manager,
     inUse: (titles: ServerTitles) => [...titles.itemIds].some((id) => inUse.has(id)),
     markGone: (titles) => remotePersonal.forgetGoneTitles(titles),
@@ -285,6 +314,7 @@ const mount = async (options: {
     mediaSources,
     remotePersonal,
     deletions,
+    matching,
     playbackReports: playbackReporter,
     ownerOf,
     libraryCandidates: candidates,
@@ -1577,11 +1607,11 @@ test("an item or a server that lets nothing go is not offered for deleting", asy
     assert.equal("canDelete" in refused.item, false);
   });
   await withDeletion(async (harness) => {
-    harness.server.rights = "none";
+    harness.server.rights = { delete: "none", identify: false, refresh: true };
     const answer = await (await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1`)).json() as { capabilities: { delete: boolean } };
     assert.equal(answer.capabilities.delete, false);
     const changes = await api(harness.base, `/api/media-servers/${harness.connectionId}/changes`);
-    assert.deepEqual([changes.status, await changes.json()], [200, { delete: "none" }]);
+    assert.deepEqual([changes.status, await changes.json()], [200, { delete: "none", identify: false, refresh: true }]);
     assert.equal((await api(harness.base, `/api/media-servers/${harness.connectionId}/changes`, { user: BOB })).status, 403);
   });
 });
@@ -1702,5 +1732,205 @@ test("a delete goes on when the browser that asked for it is gone", async () => 
     for (let tries = 0; tries < 100 && !harness.searchesDropped; tries += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
     assert.equal(harness.searchesDropped, 1);
     assert.deepEqual(harness.server.deleted, ["m1"]);
+  });
+});
+
+/** Bob edits titles of the library, and the server offers two films. */
+const withMatching = (run: (harness: Harness, title: { search(body?: unknown, user?: string): Promise<Response>; apply(body: unknown, user?: string): Promise<Response>; token(user?: string): Promise<string>; at: string }) => Promise<void>) =>
+  withHarness(async (harness) => {
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { allowChanges: true });
+    await harness.store.update((state) => { state.remoteLibraries![0]!.roleOverrides = { [BOB]: "library-manager" }; });
+    harness.server.matches = [
+      { name: "Aliens", year: 1986, overview: "They are back.", image: "https://images.example/aliens.jpg", source: "TheMovieDb", ids: { Imdb: "tt0090605", Tmdb: "679" } },
+      { name: "Alien 3", ids: { Imdb: "tt0103644" } },
+    ];
+    const at = `/api/remote-libraries/${harness.libraryId}/items/m1`;
+    const search = (body: unknown = { title: "Aliens", year: 1986 }, user = BOB) => api(harness.base, `${at}/matches`, { method: "POST", user, body });
+    await run(harness, {
+      at, search,
+      apply: (body, user = BOB) => api(harness.base, `${at}/match`, { method: "POST", user, body }),
+      token: async (user = BOB) => (await (await search(undefined, user)).json() as { token: string }).token,
+    });
+  });
+
+test("a title is identified by a number, and every account's records learn its new name", async () => {
+  await withMatching(async (harness, title) => {
+    harness.server.detailOf.m1 = { ...movie("m1", "Alien"), providerIds: { imdb: "tt0078748" } };
+    await api(harness.base, `${title.at}/state`, { method: "PATCH", body: { position: 40, duration: 100, mediaSourceId: "v1" } });
+    const shown = await title.search({ title: " Aliens ", year: 1986 });
+    const { token, ...rest } = await shown.json() as { token: string };
+    assert.deepEqual(harness.server.queries, [{ title: "Aliens", year: 1986 }]);
+    assert.deepEqual(rest, { name: "Alien", type: "movie", server: "Media", library: "Films", items: [
+      { id: "0", name: "Aliens", year: 1986, overview: "They are back.", source: "TheMovieDb", poster: `/api/images/${Buffer.from("https://images.example/aliens.jpg").toString("base64url")}` },
+      { id: "1", name: "Alien 3" },
+    ] });
+    assert.deepEqual(harness.server.applied, []);
+
+    const done = await title.apply({ token, id: "0" });
+    assert.deepEqual([done.status, await done.json()], [200, { outcome: "changed", itemId: "m1", name: "Aliens" }]);
+    assert.deepEqual(harness.server.applied, [["m1", harness.server.matches[0]]]);
+    assert.equal(harness.searchesDropped, 1);
+    const [record] = Object.values(harness.store.userData(ADA).remoteMedia ?? {}) as Array<Record<string, unknown>>;
+    assert.deepEqual([record!.name, record!.position], ["Aliens", 40]);
+    assert.equal(JSON.stringify(record!.title).includes("tt0090605"), true);
+    const read = await (await api(harness.base, title.at, { user: BOB })).json() as { item: { name: string } };
+    assert.equal(read.item.name, "Aliens", "the held detail is not answered any more");
+    assert.deepEqual(await keyOf(await title.apply({ token, id: "0" })), [409, "err.remoteMatchChanged"], "a search serves one change");
+  });
+});
+
+test("a series passes its new title on to the episodes somebody watched", async () => {
+  await withMatching(async (harness, title) => {
+    harness.server.detailOf.m1 = { id: "m1", name: "Old show", type: "series", providerIds: { imdb: "tt0000001" } };
+    harness.server.detailOf.e1 = { id: "e1", name: "Pilot", type: "episode", providerIds: {}, seriesId: "m1", season: 1, episode: 1 };
+    harness.server.ancestorsOf.e1 = ["lib-1"];
+    const watch = () => api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/e1/state`, { method: "PATCH", user: BOB, body: { watched: true } });
+    await watch();
+    const record = () => (Object.values(harness.store.userData(BOB).remoteMedia ?? {}) as Array<Record<string, unknown>>)[0]!;
+    assert.equal(JSON.stringify(record().title).includes("tt0000001"), true);
+    assert.equal((await title.apply({ token: await title.token(), id: "0" })).status, 200);
+    assert.deepEqual([record().name, record().watched, JSON.stringify(record().title).includes("tt0090605")], ["Pilot", true, true]);
+    await watch();
+    assert.equal(JSON.stringify(record().title).includes("tt0090605"), true, "the series is not remembered under the old ids");
+  });
+});
+
+test("a found title is taken only by the account, for the item and while it is the same", async () => {
+  await withMatching(async (harness, title) => {
+    const token = await title.token();
+    assert.equal((await title.apply({ token, id: "0" }, ADA)).status, 409);
+    assert.equal((await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m2/match`, { method: "POST", user: BOB, body: { token, id: "0" } })).status, 409);
+    for (const id of ["2", "-1", "0x0", 0, undefined, "__proto__"]) assert.equal((await title.apply({ token, id })).status, 400, String(id));
+    for (const body of [{}, [], { token: "x", id: "0" }]) assert.equal((await title.apply(body)).status, 409);
+    harness.server.detailOf.m1 = movie("m1", "Somebody was faster");
+    assert.deepEqual(await keyOf(await title.apply({ token, id: "0" })), [409, "err.remoteMatchChanged"]);
+    assert.deepEqual(harness.server.applied, []);
+  });
+});
+
+test("a search takes a title and a year, and only of a film or a series", async () => {
+  await withMatching(async (harness, title) => {
+    for (const body of [{}, { title: " " }, { title: "x".repeat(257) }, { title: "a\u0000" }, { title: "a", year: "1986" }, { title: "a", year: 86 }]) {
+      assert.equal((await title.search(body)).status, 400, JSON.stringify(body));
+    }
+    harness.server.detailOf.m1 = { ...movie("m1"), type: "episode" };
+    assert.equal((await title.search()).status, 400);
+    assert.deepEqual(harness.server.queries, []);
+  });
+});
+
+test("without the right, the switch or the server's leave nothing is identified, refreshed or offered", async () => {
+  const offered = async (harness: Harness, at: string, user = BOB) => {
+    const { capabilities } = await (await api(harness.base, at, { user })).json() as { capabilities: { identify: boolean; refresh?: boolean } };
+    return [capabilities.identify, capabilities.refresh === true];
+  };
+  await withMatching(async (harness, title) => {
+    const refresh = (user = BOB) => api(harness.base, `${title.at}/refresh`, { method: "POST", user });
+    assert.deepEqual(await offered(harness, title.at), [true, true]);
+    const token = await title.token();
+    await harness.store.update((state) => { delete state.remoteLibraries![0]!.roleOverrides; });
+    assert.deepEqual(await offered(harness, title.at), [false, false]);
+    for (const answer of [await title.search(), await title.apply({ token, id: "0" }), await refresh()]) assert.equal(answer.status, 403);
+    const adminToken = await title.token(ADA);
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { allowChanges: false });
+    assert.deepEqual(await offered(harness, title.at, ADA), [false, false]);
+    for (const answer of [await title.search(undefined, ADA), await title.apply({ token: adminToken, id: "0" }, ADA), await refresh(ADA)]) assert.equal(answer.status, 403);
+    assert.deepEqual([harness.server.applied, harness.server.refreshed], [[], []]);
+  });
+  await withMatching(async (harness, title) => {
+    harness.server.rights = { delete: "all", identify: false, refresh: false };
+    assert.deepEqual(await offered(harness, title.at), [false, false]);
+    assert.deepEqual(await keyOf(await title.search()), [403, "err.remoteChangeNotAllowed"]);
+    assert.deepEqual(await keyOf(await api(harness.base, `${title.at}/refresh`, { method: "POST", user: BOB })), [403, "err.remoteChangeNotAllowed"]);
+    assert.deepEqual(harness.server.refreshed, []);
+  });
+});
+
+test("a title the library already holds is joined only when that was agreed to", async () => {
+  await withMatching(async (harness, title) => {
+    await api(harness.base, `${title.at}/state`, { method: "PATCH", body: { position: 40, duration: 100, mediaSourceId: "v1" } });
+    harness.server.twin = { id: "m9" };
+    harness.server.onApply = () => { delete harness.server.detailOf.m1; };
+    const token = await title.token();
+    assert.deepEqual(await keyOf(await title.apply({ token, id: "0" })), [409, "err.remoteMatchJoins"]);
+    harness.inUse.add("m1");
+    assert.deepEqual(await keyOf(await title.apply({ token, id: "0", join: true })), [409, "err.remoteDeleteInUse"]);
+    assert.deepEqual(harness.server.applied, []);
+    harness.inUse.clear();
+    assert.deepEqual(await (await title.apply({ token, id: "0", join: true })).json(), { outcome: "joined", itemId: "m9", name: "Aliens" });
+    assert.deepEqual(Object.keys(harness.store.userData(ADA).remoteMedia ?? {}), []);
+  });
+});
+
+test("the answer says what became of the identification, and it is never sent twice", async () => {
+  const timeout = new MediaServerError("timeout", "too late");
+  const named = (server: FakeServer) => { server.detailOf.m1 = { ...movie("m1", "Aliens"), providerIds: { imdb: "tt0090605" } }; };
+  const cases: Array<[string, MediaServerError | undefined, (server: FakeServer) => void, string]> = [
+    ["timed out but changed", timeout, named, "changed"],
+    ["timed out and as before", timeout, () => undefined, "unknown"],
+    ["failed and as before", new MediaServerError("unavailable", "broken", 500), () => undefined, "not-changed"],
+    ["accepted and the same title", undefined, () => undefined, "changed"],
+    ["nobody answers any more", undefined, (server) => { server.errors.detail = new MediaServerError("unavailable", "down"); }, "unknown"],
+    ["gone without a title to join", undefined, (server) => { delete server.detailOf.m1; }, "unknown"],
+  ];
+  for (const [name, error, onApply, outcome] of cases) {
+    await withMatching(async (harness, title) => {
+      const token = await title.token();
+      harness.server.onApply = () => onApply(harness.server);
+      if (error) harness.server.errors.applyMatch = error;
+      assert.equal((await (await title.apply({ token, id: "0" })).json() as { outcome: string }).outcome, outcome, name);
+      assert.equal(harness.server.applied.length, 1, name);
+    });
+  }
+  await withMatching(async (harness, title) => {
+    const token = await title.token();
+    harness.server.onApply = () => undefined;
+    harness.server.errors.applyMatch = new MediaServerError("authentication-required", "refused", 401);
+    assert.deepEqual(await keyOf(await title.apply({ token, id: "0" })), [403, "err.remoteChangeNotAllowed"]);
+  });
+});
+
+test("the name and the ids that arrive one after the other are both waited for", async () => {
+  const [old, next] = [{ name: "Alien", providerIds: { imdb: "tt0078748" } }, { name: "Aliens", providerIds: { imdb: "tt0090605" } }];
+  for (const half of [{ name: old.name, providerIds: next.providerIds }, { name: next.name, providerIds: {} }]) {
+    await withMatching(async (harness, title) => {
+      harness.server.detailOf.m1 = { ...movie("m1"), ...old };
+      const token = await title.token();
+      harness.server.onApply = () => {
+        let reads = 0;
+        Object.defineProperty(harness.server.detailOf, "m1", { configurable: true, get: () => ({ ...movie("m1"), ...(++reads > 2 ? next : half) }) });
+      };
+      assert.deepEqual(await (await title.apply({ token, id: "0" })).json(), { outcome: "changed", itemId: "m1", name: "Aliens" });
+    });
+  }
+});
+
+test("one title of a server changes at a time, whatever the change is", async () => {
+  await withMatching(async (harness, title) => {
+    const token = await title.token();
+    const deletion = await (await api(harness.base, `${title.at}/deletion`, { method: "POST", user: BOB })).json() as { token: string };
+    let entered!: () => void;
+    let go!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    harness.server.nudge = { op: "applyMatch", wait: new Promise<void>((resolve) => { go = resolve; }), entered };
+    const first = title.apply({ token, id: "0" });
+    await started;
+    assert.equal((await api(harness.base, `${title.at}/delete`, { method: "POST", user: BOB, body: { token: deletion.token } })).status, 429);
+    go();
+    assert.equal((await first).status, 200);
+    assert.deepEqual(harness.server.deleted, []);
+  });
+});
+
+test("a refresh is asked for once and forgets what was held", async () => {
+  await withMatching(async (harness, title) => {
+    await api(harness.base, title.at, { user: BOB });
+    const answer = await api(harness.base, `${title.at}/refresh`, { method: "POST", user: BOB });
+    assert.deepEqual([answer.status, await answer.json(), harness.server.refreshed], [202, { outcome: "requested" }, ["m1"]]);
+    harness.server.detailOf.m1 = movie("m1", "Alien, with a description");
+    const read = await (await api(harness.base, title.at, { user: BOB })).json() as { item: { name: string } };
+    assert.equal(read.item.name, "Alien, with a description");
+    harness.server.detailOf.m1 = { ...movie("m1"), type: "folder" };
+    assert.equal((await api(harness.base, `${title.at}/refresh`, { method: "POST", user: BOB })).status, 400);
   });
 });

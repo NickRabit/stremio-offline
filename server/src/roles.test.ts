@@ -195,6 +195,9 @@ const ALLOWED: Array<[string, string]> = [
   ["PATCH", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/state"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/playing"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/deletion"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/matches"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/match"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/refresh"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/delete"],
   ["GET", "/home"],
   ["GET", "/home/layout"],
@@ -481,6 +484,9 @@ const CHILD_CATALOGUE_EXTRA: Array<[string, string]> = [
 
 const CHILD_REFUSED: Array<[string, string]> = [
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/deletion"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/matches"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/match"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/refresh"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/delete"],
   ["POST", "/parties"],
   ["PATCH", "/parties/abc"],

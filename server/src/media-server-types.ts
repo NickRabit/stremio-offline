@@ -47,8 +47,9 @@ export const MEDIA_SERVER_LIMITS = Object.freeze({
   secretCleanup: 2048,
 });
 
-/** A server may take a while to remove the files of a long series before it answers. */
-export const MEDIA_SERVER_DELETE_DEADLINE_MS = 60_000;
+/** A server may take a while to remove the files of a long series, or to look up all its
+ *  episodes, before it answers. */
+export const MEDIA_SERVER_CHANGE_DEADLINE_MS = 60_000;
 
 export type RemoteLibraryType = "movie" | "series" | "mixed";
 
@@ -184,7 +185,10 @@ export interface RemoteCapabilities {
   /** On an opened item: the account, the connection and the server all agree. On a library: the
    *  account and the connection do, so an item is worth asking about. */
   delete: boolean;
-  identify: false;
+  /** Saying which title it is, and looking up what is missing. The same reading as `delete`;
+   *  `refresh` is there only when it is true. */
+  identify: boolean;
+  refresh?: true;
   writeArtwork: false;
   /** The flags a trusted source projection may turn on: an original the acting account may copy
    *  into a local library, and one it may take to the device it is using. Both are proved by the
@@ -402,7 +406,8 @@ export type MediaServerErrorCode =
   | "secret-unavailable"
   | "delete-not-allowed"
   | "delete-unclear"
-  | "delete-shared-folder";
+  | "delete-shared-folder"
+  | "change-not-allowed";
 
 /** The single failure type for these modules. It carries a stable code plus fixed English
  *  text: upstream payloads, tokens, raw URLs and remote error messages never reach it. */

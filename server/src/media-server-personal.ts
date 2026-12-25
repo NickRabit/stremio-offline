@@ -897,6 +897,40 @@ export class MediaServerPersonal {
     await this.store.update((next) => { releaseGoneTitles(next, titles, Date.now()); });
   }
 
+  /** Puts another title into every account's records of an item its server was told about: the
+   *  film itself, or the episodes of the series. Positions and stars stay. */
+  async retitle({ provider, serverId, item }: { provider: MediaServerKind; serverId: string; item: ProviderItem }): Promise<void> {
+    if (item.type !== "movie" && item.type !== "series") return;
+    const title = remoteTitleOf(item.type, item.providerIds);
+    const next = (record: RemoteMediaRecord): RemoteMediaRecord | undefined => {
+      if (record.provider !== provider || record.serverId !== serverId) return undefined;
+      const own = record.itemId === item.id;
+      if (!own && record.series?.id !== item.id) return undefined;
+      const { title: _old, ...rest } = record;
+      return {
+        ...rest,
+        ...(own ? { name: item.name } : {}),
+        ...(record.series?.name === undefined ? {} : { series: { ...record.series, name: item.name } }),
+        ...(title === undefined ? {} : { title }),
+      };
+    };
+    for (const key of [...this.seriesTitles.keys()]) if (key.endsWith(`\u0000${item.id}`)) this.seriesTitles.delete(key);
+    const touched = (map: Record<string, unknown> | undefined) => Object.entries(map ?? {}).flatMap(([key, value]) => {
+      const record = projectableRecord(key, value);
+      const changed = record && next(record);
+      return changed ? [[key, changed] as const] : [];
+    });
+    if (!this.store.users().some((user) => touched(this.mapOf(user.id)).length)) return;
+    await this.store.update((state) => {
+      for (const [userId, data] of Object.entries(state.userData ?? {})) {
+        const changed = touched(data.remoteMedia);
+        if (!changed.length) continue;
+        for (const [key] of changed) this.titleTried.delete(key);
+        state.userData = { ...state.userData, [userId]: { ...data, remoteMedia: { ...data.remoteMedia, ...Object.fromEntries(changed) } } };
+      }
+    });
+  }
+
   /** Zeroes the position of every remote record the given title keys stand for, and nothing else:
    *  a series key names one episode, so only that episode's record loses its place. The favourite
    *  and watched flags stay. */
