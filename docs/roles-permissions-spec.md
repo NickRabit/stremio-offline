@@ -315,6 +315,11 @@ its server.
   only the folder of the one asked for, and a delete takes only that folder.
 - Emby 4.9 answers a match of a series at once: the ids change immediately, the name about half a
   second later.
+- A refresh brought an emptied description back within a second on Jellyfin, Emby 4.8 and Plex. A
+  name changed by hand and not locked stayed on Jellyfin 12.4 and 10.11 and Emby 4.8, and was put
+  back on Jellyfin 10.10 and Plex.
+- Two series joined on Plex keep the keys of the one that stayed; an episode both had loses the
+  key of the other.
 - A refresh answers at once and runs in the background. Emby answers 204 for an id that does
   not exist, too.
 - **Plex joins two items matched to the same title into one.** The item that was there keeps its
@@ -417,7 +422,7 @@ cannot identify titles.
   It changes the title for everybody who uses that server, and the dialog says so.
 - On Plex, a match to a title the library already holds joins the two items. The dialog
   warns about it before it is applied.
-- Refresh asks for missing data only. It never replaces all metadata or pictures.
+- Refresh asks for missing data only. It never asks to replace all metadata or pictures.
 - A title is set by its place in the answer of the search. The ids of the server's sources never
   leave this app, and a client cannot send its own.
 - Before it is applied the item is read again. When it is no longer the one the search was for,

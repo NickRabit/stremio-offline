@@ -115,7 +115,8 @@ account has to be an administrator of the server.
   the position in the title that went away is not carried over. A star moves on to the
   right title, and the wrong one keeps it too until somebody takes it off.
 - **Look up missing data** asks the server to fill in what the title lacks, of a series with all its
-  episodes. Nothing that is there is replaced. It goes on in the background, and what it found
+  episodes. Pictures and most of what is there stay, but Plex and Jellyfin 10.10 also put back a
+  name somebody changed by hand and did not lock there. It goes on in the background, and what it found
   shows the next time the title is opened. On Emby the connected account need not be an
   administrator for it.
 
