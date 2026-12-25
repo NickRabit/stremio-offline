@@ -115,6 +115,7 @@ import { ViewBoundary } from "./view-boundary";
 import { rememberedStartView, rememberStartView, resolveStartView } from "./start-view";
 import { checkServerVersion, reloadForUpdate, reloadPage, takeUpdateResume, updatePending } from "./app-update";
 import { draftEdits, hasUnsavedDrafts, useUnsavedDraft } from "./unsaved-drafts";
+import { forgetPendingOp, pendingOps, rememberPendingOp } from "./pending-library-ops";
 import { viewAllowed } from "./view-allowed";
 import { layoutKey, rememberedLayout, rememberLayout } from "./layout-memory";
 import { rememberedRootCount } from "./remote-roots-memory";
@@ -631,7 +632,7 @@ export function App() {
     return () => { live = false; };
   }, [detailPlaybackId, detailPlaying?.target.type, detailPlaying?.stream.sourceId]);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+  const [pickedPaths, setPickedPaths] = useState<Set<string>>(() => new Set());
   const [libraryOps, setLibraryOps] = useState<LibraryOpsState[]>([]);
   const [bulkIdentifyPaths, setBulkIdentifyPaths] = useState<string[] | null>(null);
   const [renamePaths, setRenamePaths] = useState<string[] | null>(null);
@@ -692,18 +693,18 @@ export function App() {
    *  remote and local blocks have reflowed, not at the offset the old listing left behind. */
   const pendingRootReset = useRef(false);
 
-  const toggleSelection = (itemPath: string) => setSelectedPaths((current) => {
+  const toggleSelection = (itemPath: string) => setPickedPaths((current) => {
     const next = new Set(current);
     if (next.has(itemPath)) next.delete(itemPath); else if (next.size < 500) next.add(itemPath);
     return next;
   });
-  const leaveSelection = () => { setSelectionMode(false); setSelectedPaths(new Set()); };
+  const leaveSelection = () => { setSelectionMode(false); setPickedPaths(new Set()); };
   const refreshLibraryOps = async () => {
     const snapshot = await api.libraryOps();
     setLibraryOps((previous) => sameJson(previous, snapshot.jobs) ? previous : snapshot.jobs);
     return snapshot.jobs;
   };
-  const finishLibraryOp = async (job: LibraryOpsState) => {
+  const finishLibraryOp = async (job: LibraryOpsState, reveal = true) => {
     if (finishingOps.current.has(job.id)) return;
     finishingOps.current.add(job.id);
     placesOutdated();
@@ -711,14 +712,18 @@ export function App() {
     clearSeasonRatingsCache();
     clearFilmSeriesCache();
     opsStatus.current.set(job.id, job.status);
+    forgetPendingOp(job.id);
     try {
       // A move the user asked for by hand lands somewhere they did not see before, so the
       // listing follows it there. Any other job only leaves a gap behind.
       const target = job.op === "move" && job.total === 1 && job.failed === 0 ? job.results[0]?.to : undefined;
-      if (target) revealInLibrary(target);
+      if (target && reveal) revealInLibrary(target);
       else await loadBrowse(browsePath);
-      await api.progressList().then(setResume);
-      if (!child || childCatalogue) await api.watchlist().then(setWatchlist);
+      // How the job ended is said even when what it changed cannot be read again.
+      await Promise.all([
+        api.progressList().then(setResume),
+        !child || childCatalogue ? api.watchlist().then(setWatchlist) : undefined,
+      ]).catch(() => undefined);
       // A job the user stopped did not finish the item, so it keeps the plain wording even
       // when it was the only one.
       const single = job.status === "completed" && job.total === 1
@@ -726,16 +731,22 @@ export function App() {
         : undefined;
       // One item that failed has one reason, and the dialog that would have shown it has
       // closed by now: a count of failures would leave the reason nowhere at all.
+      const left = job.results.filter((result) => result.sourceLeft);
       const only = job.total === 1 ? job.results.find((result) => !result.ok) : undefined;
+      const first = job.results.find((result) => !result.ok);
       if (job.error) fail(new ApiError(job.error, 0, undefined, job.errorKey, job.errorVars));
       else if (only) fail(new ApiError(only.error ?? t("library.bulkFinishedFailed", { failed: 1, total: 1 }), 0, undefined, only.errorKey));
-      else notify(job.failed
-        ? t("library.bulkFinishedFailed", { failed: job.failed, total: job.total })
+      else if (first) fail(new Error([t("library.bulkFinishedFailed", { failed: job.failed, total: job.total }),
+        `${first.path.split("/").at(-1)}: ${describeError(new ApiError(first.error ?? "", 0, undefined, first.errorKey))}`].join(" ")));
+      else if (left.length) fail(new Error(t("library.sourceLeft", { count: left.length, name: left[0]!.path.split("/").at(-1)! })));
+      else notify(job.status === "cancelled"
+        ? t("library.bulkCancelled", { done: job.done, total: job.total })
         : single ? t(single) : t("library.bulkFinished"));
     } finally { finishingOps.current.delete(job.id); }
   };
   const trackQueuedOp = async (id: string) => {
     opsStatus.current.set(id, "paused");
+    rememberPendingOp(id);
     const jobs = await refreshLibraryOps();
     const job = jobs.find((candidate) => candidate.id === id);
     if (job && job.status !== "running" && job.status !== "paused") await finishLibraryOp(job);
@@ -1385,6 +1396,10 @@ export function App() {
     scanEpoch,
     fail,
   });
+  /** The picked items the listing shows now. A filter hides the others, and an action must never
+   *  reach an item that is not on the screen; they are back once the filter is cleared. */
+  const selectedPaths = useMemo(() => new Set((browse?.items ?? []).flatMap((item) =>
+    "path" in item && pickedPaths.has(item.path) ? [item.path] : [])), [browse, pickedPaths]);
   const {
     streams, localStreams, localLoading, subtitles, sourcesLoaded, sourcesComplete, sourcesFailed, pendingSources,
     setStreams, setLocalStreams, setLocalLoading, setSubtitles, setSourcesLoaded, setPendingSources,
@@ -2488,7 +2503,7 @@ export function App() {
     setBrowseView(prefs.view);
     setBrowseApplied(true);
   }, [viewsReady, scopeKey, views]);
-  useEffect(() => { setSelectionMode(false); setSelectedPaths(new Set()); }, [browsePath]);
+  useEffect(() => { setSelectionMode(false); setPickedPaths(new Set()); }, [browsePath]);
   // Polling only means something while a scan is on; otherwise one look on entry is enough.
   const scanning = libraryScan?.status === "running" || libraryScan?.status === "paused";
   useEffect(() => {
@@ -2524,15 +2539,18 @@ export function App() {
       try {
         const jobs = await api.libraryOps();
         if (cancelled) return;
-        let completed: LibraryOpsState | undefined;
+        const completed: Array<{ job: LibraryOpsState; reveal: boolean }> = [];
+        const pending = pendingOps();
         for (const job of jobs.jobs) {
           const previous = opsStatus.current.get(job.id);
           const terminal = job.status === "completed" || job.status === "failed" || job.status === "cancelled";
-          if (previous && (previous === "running" || previous === "paused") && terminal) completed = job;
+          if (terminal && (previous ? previous === "running" || previous === "paused" : pending.includes(job.id))) completed.push({ job, reveal: previous !== undefined });
           opsStatus.current.set(job.id, job.status);
         }
         setLibraryOps((previous) => sameJson(previous, jobs.jobs) ? previous : jobs.jobs);
-        if (completed) await finishLibraryOp(completed);
+        // A failure is told last, or the good news of another job would take it off the screen.
+        const bad = ({ job }: { job: LibraryOpsState }) => Number(job.failed > 0 || Boolean(job.error));
+        for (const { job, reveal } of completed.sort((a, b) => bad(a) - bad(b))) await finishLibraryOp(job, reveal && completed.length === 1);
       } catch { /* operation status is optional chrome */ }
     };
     void tick();

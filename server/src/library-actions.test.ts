@@ -1208,3 +1208,14 @@ test("a first run leaves an empty subtitle at the destination alone", async () =
     assert.equal(await exists(path.join(root, "Films/Heat.srt")), true);
   });
 });
+
+test("a folder that could be deleted only in part is read again", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await withRoot(["Show/a.mkv", "Show/locked/b.mkv"], async (root, actions, calls) => {
+    const locked = path.join(root, "Show/locked");
+    await chmod(locked, 0o555);
+    try {
+      await assert.rejects(actions.deleteLibraryItem(`${LIBRARY_ID}/Show`));
+      assert.equal(calls.invalidated, 1);
+    } finally { await chmod(locked, 0o755); }
+  });
+});

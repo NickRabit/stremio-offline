@@ -68,6 +68,24 @@ const stagingPath = async (target: string): Promise<string> => {
   throw new Error(`No free staging name is available next to ${target}.`);
 };
 
+/** Removes the half-written copies a stopped server left beside `target`. Only this module names
+ *  a file this way, so neither a download's partial nor anything of the owner's is touched; the
+ *  caller makes sure no copy to the same name is running. */
+export const clearStaging = async (target: string): Promise<void> => {
+  const directory = path.dirname(target);
+  const own = `${path.basename(target)}.`;
+  const names = await readdir(directory).catch(() => [] as string[]);
+  for (const name of names) {
+    if (!name.startsWith(own) || !/^[0-9a-f]{16}\.part$/.test(name.slice(own.length))) continue;
+    try {
+      await rm(path.join(directory, name), { recursive: true, force: true });
+      log("INFO", "An unfinished copy from before the restart was removed", { file: name });
+    } catch (error) {
+      log("WARN", "An unfinished copy from before the restart could not be removed", { file: name, reason: error instanceof Error ? error.message : String(error) });
+    }
+  }
+};
+
 /** The same refusal the caller raises before the copy, so a name lost to another transfer
  *  reads as a taken name and not as an internal failure. */
 const nameTaken = () => new AppError("A file with that name already exists.", "err.nameTaken");

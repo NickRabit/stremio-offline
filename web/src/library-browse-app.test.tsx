@@ -557,6 +557,44 @@ describe("library browsing", () => {
     await until(() => opPosts === 2 && (host.textContent ?? "").includes("500 of 501 items are being renamed"), "partial queue notice");
     expect(host.textContent).toContain("queue full");
   });
+  it("acts only on the picked items a filter still shows", async () => {
+    browseReply = (url) => json(page(["Alpha", "Beta"].filter((name) => name.includes(url.searchParams.get("query") ?? url.searchParams.get("q") ?? "")).map(folder)));
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    const posted: unknown[] = [];
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (new URL(String(input), "http://test").pathname === "/api/library/ops") {
+        if (init?.method === "POST") { posted.push(JSON.parse(String(init.body))); return json({ id: "one" }, 202); }
+        return json({ jobs: [] });
+      }
+      return base(input, init);
+    });
+    vi.useFakeTimers();
+    await openLibrary();
+    await until(() => host.querySelectorAll(".browse-item").length === 2, "library items");
+    await act(async () => { host.querySelector<HTMLButtonElement>('button[title="Select items"]')!.click(); });
+    for (const box of host.querySelectorAll<HTMLButtonElement>(".browse-select")) await act(async () => { box.click(); });
+    const count = () => host.querySelector(".library-bulk-bar strong")!.textContent ?? "";
+    expect(count()).toContain("2");
+    const filter = host.querySelector<HTMLInputElement>('input[aria-label="Filter library"], .search-input input')!;
+    const type = async (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(filter, value);
+      filter.dispatchEvent(new Event("input", { bubbles: true }));
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    await type("Alpha");
+    await until(() => host.querySelectorAll(".browse-item").length === 1, "the filtered listing");
+    expect(count()).toContain("1");
+    await type("");
+    await until(() => host.querySelectorAll(".browse-item").length === 2, "the whole listing");
+    expect(count(), "the picks come back with the items").toContain("2");
+    await type("Alpha");
+    await until(() => host.querySelectorAll(".browse-item").length === 1, "the filtered listing");
+    const unwatched = [...host.querySelectorAll<HTMLButtonElement>(".library-bulk-bar button")].find((button) => button.textContent?.includes("Mark as unwatched"))!;
+    await act(async () => { unwatched.click(); });
+    await until(() => posted.length === 1, "the operation");
+    expect(posted[0]).toEqual({ op: "forget", items: ["Films/Alpha"] });
+  });
+
   it("offers no change to the files of a read-only library", async () => {
     const actionsOf = async () => {
       await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
@@ -586,5 +624,68 @@ describe("library browsing", () => {
     const shown = [...host.querySelectorAll(".browse-actions button")].map((button) => button.textContent?.trim());
     expect(shown).toEqual(expect.arrayContaining(["Rename", "Move", "Delete"]));
     expect(host.querySelector('button[title="Create folder"]')).not.toBeNull();
+  });
+});
+
+describe("the end of a library operation", () => {
+  const job = (id: string, over: Record<string, unknown> = {}) => ({
+    id, op: "delete", status: "completed", total: 2, done: 2, failed: 0, bytes: 0, bytesTotal: 0,
+    startedAt: "2026-01-01T00:00:00.000Z", results: [{ path: "Films/A", ok: true }, { path: "Films/B", ok: true }], ...over,
+  });
+  const failed = (id: string) => job(id, { done: 1, failed: 1, results: [{ path: "Films/A", ok: true }, { path: "Films/B", ok: false, error: "The disk is full." }] });
+  const answering = (jobs: () => unknown[], broken: () => boolean = () => false) => {
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = new URL(String(input), "http://test").pathname;
+      if (path === "/api/library/ops") return json({ jobs: jobs() });
+      if (broken() && (path === "/api/progress" || path === "/api/watchlist")) return json({ error: "offline" }, 502);
+      return base(input, init);
+    });
+  };
+  const errorText = () => host.querySelector('.toast.error, .error-toast, [role="alert"]')?.textContent ?? "";
+  const watched = async (after: unknown[], broken = false) => {
+    let ended = false;
+    answering(() => ended ? after : after.map((entry) => ({ ...(entry as object), status: "running" })), () => ended && broken);
+    vi.useFakeTimers();
+    await openLibrary();
+    await flush();
+    ended = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1100); });
+    await flush();
+  };
+
+  it("names the failed item of several and says why", async () => {
+    await watched([failed("one")]);
+    expect(errorText()).toContain("1 of 2 items failed.");
+    expect(errorText()).toContain("B: The disk is full.");
+  });
+
+  it("does not lose a failure behind another job that ended with it", async () => {
+    await watched([failed("one"), job("two")]);
+    expect(errorText()).toContain("The disk is full.");
+  });
+
+  it("says how far a stopped operation got", async () => {
+    await watched([job("one", { status: "cancelled", done: 1, results: [{ path: "Films/A", ok: true }] })]);
+    expect(host.textContent).toContain("Library operation stopped: 1 of 2 items done.");
+  });
+
+  it("says when a moved item stayed in its old place as well", async () => {
+    await watched([job("one", { op: "move", results: [{ path: "Films/A", ok: true, to: "Films/X/A", sourceLeft: true }, { path: "Films/B", ok: true, to: "Films/X/B" }] })]);
+    expect(errorText()).toContain("Moved, but the original could not be deleted");
+    expect(errorText()).toContain("A (1)");
+  });
+
+  it("tells the end even when the lists cannot be read again", async () => {
+    await watched([failed("one")], true);
+    expect(errorText()).toContain("The disk is full.");
+  });
+
+  it("tells the end of a job that finished while the page was closed, once", async () => {
+    localStorage.setItem("library-ops-pending", JSON.stringify(["one"]));
+    answering(() => [failed("one"), failed("somebody-else")]);
+    await openLibrary();
+    await until(() => errorText().includes("The disk is full."), "the failure");
+    expect(localStorage.getItem("library-ops-pending")).toBeNull();
   });
 });

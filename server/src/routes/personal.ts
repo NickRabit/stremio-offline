@@ -209,6 +209,9 @@ export interface PersonalApi {
    *  with `inheritAddon: false` a row names only the addon the body names. */
   recordProgress(req: express.Request, body: ProgressReport, options?: { trackers?: boolean; inheritAddon?: boolean }): Promise<void>;
   progressRows(req: express.Request, options?: ProgressRowOptions): Promise<ProgressPage>;
+  /** What marking library files as unwatched does to one account's rows, and the titles whose
+   *  position a media server may hold as well. */
+  unwatchFiles(files: string[]): Promise<{ apply(data: UserData): void; titles: Set<string> }>;
   libraryResumeItems(req: express.Request, options?: ResumeRowOptions): Promise<ResumePage>;
   titleArtwork(req: express.Request, identity: ResumeIdentity, options?: TitleArtworkOptions): Promise<TitleArtwork>;
   favoritesPage(req: express.Request, options?: FavoritesOptions): Promise<FavoritesPage>;
@@ -719,6 +722,10 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (!stored.startsWith("file:")) return { key: stored };
     const file = stored.slice(5);
     if (!pathVisible(file, viewerOf(currentUser(req)), store.libraries())) return { key: stored, file };
+    return resolveFileKey(file, described);
+  };
+  const resolveFileKey = async (file: string, described?: BrowseItem): Promise<ResolvedProgressKey> => {
+    const stored = `file:${file}`;
     // A key naming a library that is gone cannot be described; it stays its own file key, so the
     // row stored under it is still read, and removed, as it was before this change.
     const item = described ?? await describeLibraryPath(file, { stale: true }).catch(() => undefined);
@@ -1455,6 +1462,44 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         }
       }
   };
+  /** Forgets every stored row the resolved keys stand for, with the pointers they moved. */
+  const forgetResolved = (data: UserData, resolved: ResolvedProgressKey[], keys: Iterable<string>, units: TitleUnit[]) => {
+    const stored = { ...progressOf(data) };
+    const markers = { ...markersOf(data) };
+    for (const key of keys) {
+      const removed = stored[key];
+      delete stored[key];
+      const series = seriesOf(key, { title: removed?.title ?? "", series: removed?.series });
+      if (series) delete markers[series.id];
+    }
+    for (const entry of resolved) {
+      if (!unboundEpisode(entry)) continue;
+      const id = localSeriesId(entry.file!, units);
+      const marker = markers[id];
+      const season = entry.listed!.season!;
+      const episode = entry.listed!.episode!;
+      if (!marker || !markerCovers(marker, { season, episode })) continue;
+      if (marker.season === season && episode > 1) markers[id] = { ...marker, episode: episode - 1 };
+      else delete markers[id];
+    }
+    data.progress = stored;
+    data.watchedSeries = markers;
+  };
+  const unwatchFiles: PersonalApi["unwatchFiles"] = async (files) => {
+    const records = metaStore.qualifiedMeta();
+    const units = await libraryUnits();
+    const resolved: ResolvedProgressKey[] = [];
+    for (const file of files) resolved.push(await resolveFileKey(file));
+    const now = new Date();
+    return {
+      titles: forgottenTitles(resolved.map((entry) => entry.key)),
+      apply: (data) => {
+        const before = progressOf(data);
+        if (watchHistoryEnabled()) for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now);
+        forgetResolved(data, resolved, new Set(resolved.flatMap((entry) => standingKeys(entry, before, records, units))), units);
+      },
+    };
+  };
   app.delete("/api/progress/:key", asyncRoute(async (req, res) => {
     if (isRemoteProgressKey(String(req.params.key))) return void res.status(404).end();
     const resolved = await resolveProgressKey(storedProgressKey(String(req.params.key)), req);
@@ -1515,26 +1560,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     await updateData(req, (data) => {
       const before = progressOf(data);
       if (markUnwatched) for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now);
-      const stored = { ...progressOf(data) };
-      const markers = { ...markersOf(data) };
-      for (const key of keys) {
-        const removed = stored[key];
-        delete stored[key];
-        const series = seriesOf(key, { title: removed?.title ?? "", series: removed?.series });
-        if (series) delete markers[series.id];
-      }
-      for (const entry of resolved) {
-        if (!unboundEpisode(entry)) continue;
-        const id = localSeriesId(entry.file!, units);
-        const marker = markers[id];
-        const season = entry.listed!.season!;
-        const episode = entry.listed!.episode!;
-        if (!marker || !markerCovers(marker, { season, episode })) continue;
-        if (marker.season === season && episode > 1) markers[id] = { ...marker, episode: episode - 1 };
-        else delete markers[id];
-      }
-      data.progress = stored;
-      data.watchedSeries = markers;
+      forgetResolved(data, resolved, keys, units);
     });
     const titles = forgottenTitles(keys);
     if (titles.size) await remotePersonal.forgetTitlePositions(currentUser(req)?.id, titles);
@@ -1975,7 +2001,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     return index;
   };
 
-  return { recordProgress, progressRows, libraryResumeItems, titleArtwork, favoritesPage, pathVisible, titleStatusOfIds, droppedTitles, drawnStarKeys: async (req) => {
+  return { recordProgress, progressRows, unwatchFiles, libraryResumeItems, titleArtwork, favoritesPage, pathVisible, titleStatusOfIds, droppedTitles, drawnStarKeys: async (req) => {
     const drawn = new Set<string>();
     await favoritesEntries(req, { onHome: true, drawnStars: drawn });
     return [...drawn];

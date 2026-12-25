@@ -10,7 +10,7 @@ import { comparableTitle, dropKeyed, isAutomaticRecord, knownEntryForUnit, known
 import type { LibraryMetaStore } from "./library-meta-store.js";
 import type { LibraryHealth } from "./library-probe.js";
 import { assertLibraryWritable, libraryPath, libraryReadOnly, parseLibraryPath, posixBase, posixDir, posixJoin, resolveLibraryPath, toPosix, type LibraryRecord } from "./libraries.js";
-import { transferLibraryPath, type TransferProgress } from "./library-transfer.js";
+import { clearStaging, transferLibraryPath, type TransferProgress } from "./library-transfer.js";
 import { log } from "./logger.js";
 import { captureTransferIdentity, hasEvidence, reconcileTransfer, recoveryConflict, type RecoveryEvidence } from "./library-recovery.js";
 import { isSidecarOf, renamedSidecar, subtitleSidecars } from "./library-sidecars.js";
@@ -296,7 +296,13 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     // Read before the video goes: whether another video of the same name still uses them is a
     // question about the folder as it stands now.
     const sidecars = info.isFile() ? await subtitleSidecars(resolved.absolute) : { stem: "", names: [] };
-    await rm(resolved.absolute, { recursive: true, force: true });
+    try {
+      await rm(resolved.absolute, { recursive: true, force: true });
+    } catch (error) {
+      // Part of the folder may be gone already, and the listing must not go on offering it.
+      invalidateLibrary();
+      throw error;
+    }
     for (const name of sidecars.names) {
       await rm(path.join(path.dirname(resolved.absolute), name), { force: true }).catch((error: unknown) => {
         log("WARN", "A subtitle of a deleted video could not be removed", { file: name, reason: error instanceof Error ? error.message : String(error) });
@@ -612,6 +618,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     if (recorded) {
       const resumed = await resumeTransfer(recorded, journal);
       if (resumed !== undefined) return resumed;
+      await clearStaging(target.absolute);
     }
     if (acrossLibraries) await assertMoveType(resolved.key, folderResolved.library, confirmTypeMismatch);
     const info = await lstat(resolved.absolute, { bigint: true }).catch(() => undefined);
@@ -664,6 +671,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     const transferred = await runTransfer(step, resolved.absolute, target.absolute, !copy, progress, journal);
     await carrySidecars(sidecarPairs, path.dirname(resolved.absolute), path.dirname(target.absolute), copy);
     await recordPublished(step, journal);
+    if (transferred.sourceLeft) journal?.sourceLeft?.();
     return finishTransfer(step, transferred.sourceLeft, Boolean(recorded));
   };
 
@@ -682,6 +690,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
         if (!owner || path.resolve(owner.root) !== path.resolve(operation.from)) throw recoveryConflict();
         const decision = await reconcileTransfer(recorded, source, target, operation.from, operation.to);
         if (decision === "finish") return { to: toPosix(target) };
+        await clearStaging(target);
       }
       const sourceIdentity = await captureTransferIdentity(source).catch(() => {
         throw recoveryConflict();

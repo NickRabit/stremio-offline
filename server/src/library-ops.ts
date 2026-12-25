@@ -37,6 +37,8 @@ export interface OpsResult {
   to?: string;
   error?: string;
   errorKey?: string;
+  /** A move that landed while its original could not be removed: the item is in both places. */
+  sourceLeft?: true;
 }
 
 export interface OpsJournal {
@@ -45,6 +47,8 @@ export interface OpsJournal {
   /** Stores `data` for the item now running and resolves once `library-ops.json` is
    *  written. Rejects if the write fails. */
   record(data: unknown): Promise<void>;
+  /** Says that the item was moved but its original stayed where it was. */
+  sourceLeft?(): void;
 }
 
 export interface OpsState {
@@ -332,7 +336,9 @@ export class LibraryOps {
       // The journal is per item: `recorded` is what a run before the crash wrote for this
       // same item, and `record` persists what this run is about to do before it touches
       // the disk. Both hang off the item the pump is walking, not off the job.
+      let sourceLeft = false;
       const journal: OpsJournal = {
+        sourceLeft: () => { sourceLeft = true; },
         recorded: job.step?.item === item ? job.step.data : undefined,
         record: async (data) => {
           job.step = { item, data };
@@ -362,7 +368,7 @@ export class LibraryOps {
           job.bytesTotal = Math.max(baseTotal, baseBytes + Math.max(0, total));
         }, journal);
         job.done += 1;
-        job.results.push({ path: item, ok: true, ...result });
+        job.results.push({ path: item, ok: true, ...result, ...(sourceLeft ? { sourceLeft: true as const } : {}) });
       } catch (error) {
         job.failed += 1;
         const reason = error instanceof Error ? error.message : String(error);
