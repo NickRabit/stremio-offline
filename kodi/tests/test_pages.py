@@ -29,7 +29,7 @@ def until(true, seconds=3):
 class Session:
     def __init__(self, client):
         self.client, self.closing, self.busy, self.left, self.played = client, False, threading.Lock(), None, []
-        self._windows, self.returns = [], 0
+        self._windows, self.returns, self.writes = [], 0, threading.Lock()
         self.art = type("Art", (), {"put": lambda *args: None})()
 
     def leave(self, result):
@@ -324,6 +324,37 @@ class HomeTest(unittest.TestCase):
         started.append(1)
         page.onInit()
         self.assertTrue(until(lambda: [row["id"] for row in page.shown] == ["resume", "recent"]))
+
+
+    def test_a_favourite_shows_up_and_goes_away_after_a_visit_and_the_chosen_card_stays(self):
+        stars = [film(1), film(2)]
+
+        def home(rows=None):
+            def row(kind, items):
+                return {"status": "ok", "items": [{"kind": kind, **one} for one in items]}
+            every = {"favorites": row("favorite-catalogue", stars), "recent": row("discovery", [film(9)])}
+            return {"order": [{"id": "favorites"}, {"id": "recent"}], "rows": {one: every[one] for one in rows or every}}
+
+        def names():
+            return [(row["id"], [card["name"] for card in row["cards"]]) for row in page.shown]
+
+        page = Home(session=Session(Client(home=home)))
+        page.onInit()
+        self.assertTrue(until(lambda: len(page.shown) == 2 and page.loaded))
+        first = names()
+        page.getControl(100).selectItem(1)
+        stars.insert(0, film(3))
+        page.onInit()
+        self.assertTrue(until(lambda: names() != first))
+        self.assertEqual(names()[0][1], ["Film 3", "Film 1", "Film 2"])
+        self.assertTrue(until(lambda: page.getControl(100).getSelectedPosition() == 2))
+        stars.clear()
+        page.onInit()
+        self.assertTrue(until(lambda: [row[0] for row in names()] == ["recent"]))
+        self.assertEqual((page.getProperty("row1"), page.getFocusId()), ("", 100))
+        stars.append(film(4))
+        page.onInit()
+        self.assertTrue(until(lambda: names() == [("favorites", ["Film 4"]), ("recent", ["Film 9"])]))
 
 
 class PlayingTest(unittest.TestCase):

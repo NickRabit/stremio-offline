@@ -19,6 +19,8 @@ class Session:
         # How many times a page came back to the screen; tells `watch` the picture was left.
         self.returns = 0
         self.waiting = threading.Lock()
+        # Held while a change goes to the server, so a page that reads next sees it.
+        self.writes = threading.Lock()
         self.closing = False
         self.result = "close"
         self._windows = []

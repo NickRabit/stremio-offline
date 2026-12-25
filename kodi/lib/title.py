@@ -571,9 +571,10 @@ class TitlePage(RowsPage):
     def _save_star(self, turn, wanted):
         meta = self.meta or {}
         try:
-            self.client.save_title(
-                self.kind, self.title_id, str(meta.get("name") or self.card_name),
-                meta.get("poster") or self.card.get("poster"), wanted)
+            with self.session.writes:
+                self.client.save_title(
+                    self.kind, self.title_id, str(meta.get("name") or self.card_name),
+                    meta.get("poster") or self.card.get("poster"), wanted)
         except ApiError as error:
             if error.status == 401:
                 raise
@@ -599,8 +600,9 @@ class TitlePage(RowsPage):
 
     def _save_watched(self, turn, wanted, season, episode, before):
         try:
-            answer = self.client.mark_watched(
-                self.kind, self.title_id, wanted, season=season, episode=episode)
+            with self.session.writes:
+                answer = self.client.mark_watched(
+                    self.kind, self.title_id, wanted, season=season, episode=episode)
             if not isinstance(answer, dict):
                 if not self.current(turn):
                     return

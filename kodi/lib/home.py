@@ -1,5 +1,6 @@
 """Home: the account's rows, and the way to every other page."""
 
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -18,13 +19,30 @@ ROW_NAMES = {"resume": 32013, "favorites": 32014, "tonight": 32015, "because": 3
 SEARCH, CATALOGUE, MORE, LIBRARIES = 41, 42, 43, 44
 
 
+# The rows that change by watching and by adding to favourites.
+OWN_ROWS = ("resume", "favorites", "episodes", "completed")
+
+
+def _same(one, other):
+    return all(one[part] == other[part] for part in ("open", "page", "target"))
+
+
 class Home(RowsPage):
+    def __init__(self, *args, **about):
+        super().__init__(*args, **about)
+        self.order = []
+        self.names, self.kinds = {}, {}
+        self.loaded = False
+        self.lock = threading.Lock()
+
     def start(self):
         self.load()
 
     def load(self):
-        turn = self.fresh()
-        self.clear_rows()
+        with self.lock:
+            turn = self.fresh()
+            self.loaded = False
+            self.clear_rows()
         self.setProperty("state", "loading")
         self.work(self._load)
         return turn
@@ -32,9 +50,9 @@ class Home(RowsPage):
     def _load(self, turn):
         began = time.time()
         first = self.client.home()
-        names = {row: text(number) for row, number in ROW_NAMES.items()}
-        kinds = {"movie": text(32070), "series": text(32071)}
-        order = [entry["id"] for entry in first.get("order") or [] if entry["id"] != "confirm"]
+        names = self.names = {row: text(number) for row, number in ROW_NAMES.items()}
+        kinds = self.kinds = {"movie": text(32070), "series": text(32071)}
+        order = self.order = [entry["id"] for entry in first.get("order") or [] if entry["id"] != "confirm"]
         ready = {row["id"]: row for row in model.rows(first, names, kinds)}
         have = first.get("rows") or {}
         facts["first answer"] = "%d ms" % ((time.time() - began) * 1000)
@@ -60,6 +78,7 @@ class Home(RowsPage):
                         self.setProperty("state", "ready")
                         xbmc.sleep(50)
                         self.setFocusId(FIRST_LIST)
+        self.loaded = self.current(turn)
         facts["all rows"] = "%d rows, %d ms" % (len(self.shown), (time.time() - began) * 1000)
         if not self.shown:
             self.failed(text(32011))
@@ -70,28 +89,68 @@ class Home(RowsPage):
             super().failed(words)
 
     def returned(self):
-        self.work(self._refresh_resume)
+        self.work(self._refresh)
 
     def played(self, ended=False):
-        self._refresh_resume(self.turn)
+        self.work(self._refresh)
 
-    def _refresh_resume(self, turn):
-        index = next((at for at, row in enumerate(self.shown) if row["id"] == "resume"), None)
+    def _refresh(self, turn):
+        """Reads again the rows that change by what the person does here: watching and favourites."""
+        wanted = [row for row in OWN_ROWS if row in self.order]
+        if not wanted or not self.shown:
+            return
+        # What the page before has just changed has to be stored first.
+        if self.session.writes.acquire(timeout=10):
+            self.session.writes.release()
         try:
-            fresh = model.rows(self.client.home(["resume"]), {"resume": text(32013)})
-        except ApiError:
+            answer = self.client.home(wanted)
+        except ApiError as error:
+            if error.status == 401:
+                raise
             return
-        row = next((one for one in fresh if one["id"] == "resume"), None)
-        if not row or not self.current(turn):
+        fresh = {row["id"]: row for row in model.rows(answer, self.names, self.kinds)}
+        told = answer.get("rows") or {}
+        with self.lock:
+            if not self.current(turn) or not self.loaded:
+                return
+            rows = {row["id"]: row for row in self.shown}
+            for row in wanted:
+                if row in fresh:
+                    rows[row] = fresh[row]
+                elif (told.get(row) or {}).get("status") == "ok":
+                    rows.pop(row, None)
+            self._arrange([rows[row] for row in self.order if row in rows][:model.MAX_ROWS])
+
+    def _arrange(self, rows):
+        """Shows `rows` in place of the shown ones; what did not change stays untouched."""
+        if not rows:
             return
-        if index is None:
-            # The first film ever started: the row belongs above the others.
-            if self.shown:
-                self.load()
-        elif row != self.shown[index]:
+        focus, chosen = self.getFocusId() - FIRST_LIST, {}
+        for index, row in enumerate(self.shown):
             at = self.getControl(FIRST_LIST + index).getSelectedPosition()
-            self.fill_row(index, row)
-            self.getControl(FIRST_LIST + index).selectItem(max(0, min(at, len(row["cards"]) - 1)))
+            chosen[row["id"]] = (at, row["cards"][at] if 0 <= at < len(row["cards"]) else None)
+        held = self.shown[focus]["id"] if 0 <= focus < len(self.shown) else None
+        for index, row in enumerate(rows):
+            if index < len(self.shown) and self.shown[index] == row:
+                continue
+            if index < len(self.shown):
+                self.setProperty("row%d.wide" % index, "1" if row["wide"] else "")
+                self.setProperty("row%d" % index, row["title"] or " ")
+                self.fill_row(index, row)
+            else:
+                self.append_row(row)
+            at, card = chosen.get(row["id"], (0, None))
+            same = next((place for place, one in enumerate(row["cards"]) if card and _same(one, card)), at)
+            self.getControl(FIRST_LIST + index).selectItem(max(0, min(same, len(row["cards"]) - 1)))
+        for index in range(len(rows), len(self.shown)):
+            self.getControl(FIRST_LIST + index).reset()
+            self.clearProperty("row%d" % index)
+        del self.shown[len(rows):]
+        if held is not None:
+            now = next((index for index, row in enumerate(rows) if row["id"] == held), min(focus, len(rows) - 1))
+            if now != focus:
+                xbmc.sleep(50)
+                self.setFocusId(FIRST_LIST + now)
 
     def onAction(self, action):
         if action.getId() in BACK or action.getId() == MENU:
