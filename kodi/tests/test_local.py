@@ -250,6 +250,13 @@ class LocalPageTest(unittest.TestCase):
         self.assertEqual(own.session.played[0][0]["progressKey"], "file:Shows/Dark/S01/E01.mkv")
         self.assertEqual(own._playing_path, "Shows/Dark/S01/E01.mkv")
 
+    def test_a_group_opens_in_the_folder_on_screen(self):
+        row = {"kind": "series", "path": "series:7", "seriesId": 7, "name": "Saga", "filmCount": 3, "posters": []}
+        own = LocalPage(session=Session(Client(library={"items": [row], "total": 1})), card={"name": "Films", "page": ("local", "Films")})
+        own.onInit()
+        self.assertTrue(until(lambda: own.cards and not own._busy))
+        self.assertEqual((own.cards[0]["page"], own.cards[0]["group"]), (("local", "Films"), 7))
+
     def test_a_group_opens_the_same_folder_with_its_series(self):
         client = Client(library={"path": "Films", "items": [group()], "total": 1, "pending": False})
         own = page(client)

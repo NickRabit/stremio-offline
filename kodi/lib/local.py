@@ -169,6 +169,8 @@ class LocalPage(GridPage):
                 return None, None
             made = local_model.card(raw, group_words=group_words, title=title, nested=nested)
             if made:
+                if "group" in made:  # Its own path names no folder: the films are in this one.
+                    made["page"] = ("local", self.path)
                 cards.append(made)
                 paths.append(raw.get("path"))
         return cards, paths
