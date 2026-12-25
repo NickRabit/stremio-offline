@@ -1,5 +1,5 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { goToView } from "./nav";
+import { goToView, reopen } from "./nav";
 import { resetViews } from "./library-tools";
 import { checkDetailActions, detailArtwork } from "./detail-layout";
 
@@ -38,7 +38,7 @@ async function openDetail(page: Page, manyFiles = false) {
       copy(`Other/${otherCopy}`, otherCopy, 4_000_000_000),
       copy(`Other/${largerCopy}`, largerCopy, 8_000_000_000),
     ] }));
-  await page.goto("/");
+  await reopen(page);
   await page.getByRole("button", { name: "Knihovna", exact: true }).click();
   const target = page.locator(`[data-path="${movieFile}"] .library-open`);
   await target.scrollIntoViewIfNeeded();

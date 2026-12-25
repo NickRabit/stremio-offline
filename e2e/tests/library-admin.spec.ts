@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { libraryTool } from "./library-tools";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { openSettingsSection } from "./nav";
+import { openSettingsSection, reopen } from "./nav";
 
 // Its own root, outside the download directory: the walk of the download library must not
 // see it, and the layout baselines are taken against the tree the journeys leave behind.
@@ -159,7 +159,7 @@ test("a granted root is added, previewed and revoked without losing what it reme
 
   // A disabled library is still part of the setup: its row stays and says so instead of
   // disappearing, and it cannot be opened.
-  await page.goto("/");
+  await reopen(page);
   await page.getByRole("button", { name: "Knihovna", exact: true }).click();
   const disabledRow = page.locator(".browse-item.library").filter({ hasText: "Přejmenovaná" });
   await expect(disabledRow).toContainText("Vypnutá");

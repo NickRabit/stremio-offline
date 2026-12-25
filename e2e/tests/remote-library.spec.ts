@@ -3,7 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { appUrl } from "../../playwright.config";
 import { checkDetailActions, detailArtwork } from "./detail-layout";
-import { reload } from "./nav";
+import { reload, reopen } from "./nav";
 
 const libraryId = `rlib_${"1".repeat(32)}`;
 const capabilities = { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false };
@@ -105,7 +105,7 @@ async function remoteLibraries(page: Page, options: {
     }
     await route.fulfill({ json: body });
   });
-  await page.goto("/");
+  await reopen(page);
   // The section's own entry in the sidebar, not the crumb the trail now starts with.
   await page.locator(".sidebar").getByRole("button", { name: "Knihovna", exact: true }).click();
   return { requests, deletes, refreshed, states, sources: () => sources };
