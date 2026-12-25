@@ -226,7 +226,7 @@ def source(raw, rule=None):
     name = hints.get("filename") or raw.get("title") or raw.get("name") or ""
     where = raw.get("libraryName") or raw.get("addonName") or ""
     return {
-        "id": raw["sourceId"], "group": hints.get("bingeGroup"), "local": raw.get("kind") == "library", "stableKey": raw.get("stableKey"), "addonKey": raw.get("addonKey"),
+        "id": raw["sourceId"], "remote": raw["remoteItem"] if isinstance(raw.get("remoteItem"), dict) else None, "path": raw.get("localPath"), "group": hints.get("bingeGroup"), "local": raw.get("kind") == "library", "stableKey": raw.get("stableKey"), "addonKey": raw.get("addonKey"),
         "label": " · ".join(part for part in first + [where, size(hints.get("videoSize"))] if part) or str(name).split("\n")[0],
         "fits": ((raw.get("rules") or {}).get(rule) or {}).get("status"),
         "detail": str(name).replace("\n", " "),
@@ -234,10 +234,11 @@ def source(raw, rule=None):
 
 
 def arrange(raws, order):
-    """Playable sources in the account's order (see `Client.source_order`): copies in a library
-    first, then the rest."""
-    made = [(raw, one) for raw, one in ((raw, source(raw, order)) for raw in raws) if one]
-    if order in ("size-desc", "size-asc"):
+    """Playable sources in the account's order (see `Client.source_order`). What the order leaves
+    equal goes our library first, then the media servers, then the addons."""
+    rule = None if order in ("size-desc", "size-asc", "addon") else order
+    made = [(raw, one) for raw, one in ((raw, source(raw, rule)) for raw in raws) if one]
+    if order != "addon" and not rule:
         sign = -1 if order == "size-desc" else 1
 
         def rank(raw):
@@ -245,29 +246,64 @@ def arrange(raws, order):
             return [0, sign * bytes_] if isinstance(bytes_, (int, float)) else [1]
     else:
         def rank(raw):
-            verdict = (raw.get("rules") or {}).get(order)
+            verdict = (raw.get("rules") or {}).get(rule)
             return [0] + list(verdict.get("rank") or []) if verdict else [1]
-    return [one for raw, one in sorted(made, key=lambda pair: (not pair[0].get("localPath"), rank(pair[0])))]
+    return [one for raw, one in sorted(made, key=lambda pair: (rank(pair[0]), 0 if pair[1]["local"] else 1 if pair[1]["remote"] else 2))]
+
+
+def origin_row(sources, origin):
+    """The source of the library version a title was opened from: that very file or item, else
+    another version from the same media server."""
+    remote = origin.get("remote")
+    if remote:
+        rows = [one for one in sources if one["remote"] and one["remote"].get("libraryId") == remote["libraryId"]]
+        same = [one for one in rows if one["remote"].get("itemId") == remote.get("itemId")]
+        media = remote.get("mediaSourceId")
+        found = next((one for one in same if media and one["remote"].get("mediaSourceId") == media), None) or next(iter(same or rows), None)
+        if found:
+            return found
+    return next((one for one in sources if one["local"] and origin.get("path") and one["path"] == origin["path"]), None) or next(
+        (one for one in sources if origin.get("stableKey") and one["stableKey"] == origin["stableKey"]), None)
 
 
 def pick(sources, stable_key=None):
     """What Play starts: the one played last, else the first that fits, then the first of unknown
-    quality. None when every one breaks the rule."""
+    quality, then a copy we have. None when every one breaks the rule."""
     for wanted in (lambda one: stable_key and one["stableKey"] == stable_key, lambda one: one["fits"] in ("meets", None),
-                   lambda one: one["fits"] == "unverified"):
+                   lambda one: one["fits"] == "unverified", lambda one: one["local"]):
         found = next((one for one in sources if wanted(one)), None)
         if found:
             return found
     return None
 
 
-def follow(sources, before, stable_key=None):
-    """The source of the next episode: the one played there last, else one like `before` that does
-    not break the rule, else what Play would start."""
-    if stable_key and any(one["stableKey"] == stable_key for one in sources):
-        return pick(sources, stable_key)
-    if before and before.get("addonKey") and not before.get("local"):
-        same = [one for one in sources if one["addonKey"] == before["addonKey"] and one["fits"] != "breaks"]
+def choose(sources, position, origin, before=None):
+    """The source Play starts. `position` is the stored one, `before` the source of the episode
+    that has just ended."""
+    position = position if isinstance(position, dict) else {}
+    stable = position.get("stableKey")
+    played = next((one for one in sources if stable and one["stableKey"] == stable), None)
+    if played and (before or resumable(position.get("position") or 0, position.get("duration") or 0)):
+        return played
+    if before:
+        return follow(sources, before)
+    found = origin_row(sources, origin)
+    if found:
+        return found
+    servers = [one for one in sources if one["remote"]] if origin.get("remote") else []
+    return pick(servers + [one for one in sources if one not in servers], stable)
+
+
+def follow(sources, before):
+    """The source of the next episode: one like `before` that does not break the rule, else what
+    Play would start."""
+    server = before.get("remote")
+    if server:
+        same = [one for one in sources if one["remote"] and one["remote"].get("libraryId") == server.get("libraryId")]
+        if same:
+            return same[0]
+    elif before.get("addonKey") and not before.get("local"):
+        same = [one for one in sources if one["addonKey"] == before["addonKey"] and not one["remote"] and one["fits"] != "breaks"]
         group = before.get("group")
         found = next((one for one in same if group and one["group"] == group), None) or pick(same)
         if found:

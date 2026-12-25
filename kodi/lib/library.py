@@ -10,14 +10,12 @@ PROVIDERS = {"jellyfin": "Jellyfin", "emby": "Emby", "plex": "Plex"}
 def open_page(session, card):
     """Opens the library page `card["page"]` names. Only from a window callback."""
     from .local import LocalPage
-    from .remote import RemoteLibraryPage, RemoteTitlePage
+    from .remote import RemoteLibraryPage
     kind = card["page"][0]
     if kind == "local":
         session.show(LocalPage, "stremio-browse.xml", card=card)
     elif kind == "remote-library":
         session.show(RemoteLibraryPage, "stremio-browse.xml", card=card)
-    elif kind == "remote":
-        session.show(RemoteTitlePage, "stremio-title.xml", card=card)
 
 
 def local_libraries(answer):

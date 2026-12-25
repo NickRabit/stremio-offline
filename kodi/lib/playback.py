@@ -30,10 +30,11 @@ class PlayLog:
 
 
 class RemotePlay:
-    """Saves a Jellyfin, Emby or Plex item on its own state, and tells that server about the play."""
+    """Tells a Jellyfin, Emby or Plex server about the play of its item. The position is saved under
+    the title, or on the item's own state when no title is known (`own`)."""
 
-    def __init__(self, library, item, media, resume):
-        self.library, self.item, self.media = library, item, media
+    def __init__(self, library, item, media, resume, own=True):
+        self.library, self.item, self.media, self.own = library, item, media, own
         self.resume = resume or 0
         self.play_id = secrets.token_hex(16)
         self.started = self.stopped = False
@@ -42,6 +43,9 @@ class RemotePlay:
         self.was_paused = True
 
     def save(self, client, body):
+        if not self.own:
+            client.save_progress(body)
+            return
         patch = {"position": body["position"], "duration": body["duration"], "mediaSourceId": self.media}
         if body.get("final") is True:
             patch["final"] = True

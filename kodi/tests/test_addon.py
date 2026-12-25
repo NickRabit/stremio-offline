@@ -284,13 +284,13 @@ class SourceOrderTest(unittest.TestCase):
         return {"sourceId": name, "stableKey": name, "kind": "library", "playable": True, "title": name, **more}
 
     def test_the_rule_orders_and_picks(self):
-        raws = [self.raw("bad", rules={"r": {"status": "breaks", "rank": [2]}}), self.raw("odd", rules={"r": {"status": "unverified", "rank": [1]}}),
-                self.raw("good", rules={"r": {"status": "meets", "rank": [0, 5]}}), self.raw("silent"), self.raw("copy", localPath="a.mkv")]
+        raws = [self.raw("bad", kind="remote", rules={"r": {"status": "breaks", "rank": [2]}}), self.raw("odd", rules={"r": {"status": "unverified", "rank": [1]}}),
+                self.raw("good", rules={"r": {"status": "meets", "rank": [0, 5]}}), self.raw("silent", kind="remote"), self.raw("copy", kind="library", localPath="a.mkv")]
         found = model.arrange(raws, "r")
-        self.assertEqual([one["id"] for one in found], ["copy", "good", "odd", "bad", "silent"])
-        self.assertEqual(model.pick(found[1:4])["id"], "good")
-        self.assertEqual(model.pick(found[2:4])["id"], "odd")
-        self.assertIsNone(model.pick(found[3:4]))
+        self.assertEqual([one["id"] for one in found], ["good", "odd", "bad", "copy", "silent"])
+        self.assertEqual(model.pick(found[:3])["id"], "good")
+        self.assertEqual(model.pick(found[1:3])["id"], "odd")
+        self.assertIsNone(model.pick(found[2:3]))
         self.assertEqual(model.pick(found, "bad")["id"], "bad")
 
     def test_size_orders_and_unknown_sizes_come_last(self):

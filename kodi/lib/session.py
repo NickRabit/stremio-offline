@@ -45,7 +45,7 @@ class Session:
         for window in reversed(list(self._windows)):
             window.close()
 
-    def play(self, wanted, chosen=None, start=None, after=None):
+    def play(self, wanted, chosen, start=0, after=None):
         """Plays in the background, one film at a time; a new one stops the one that plays.
         `after(ended)` runs in the worker once it is over."""
         if not self.opening() and self.waiting.acquire(False):

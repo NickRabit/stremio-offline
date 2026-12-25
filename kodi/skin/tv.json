@@ -1319,6 +1319,11 @@
       "Watched",
       "Zhlédnuto"
     ],
+    "detail_related": [
+      33079,
+      "More like this",
+      "Podobné tituly"
+    ],
     "detail_row_failed": [
       33012,
       "These titles could not be loaded.",
@@ -1328,6 +1333,16 @@
       33078,
       "Show all",
       "Zobrazit vše"
+    ],
+    "episodes_season_number": [
+      33080,
+      "Season %s",
+      "%s. série"
+    ],
+    "episodes_specials": [
+      33081,
+      "Specials",
+      "Speciály"
     ],
     "genre_action": [
       33013,
@@ -1574,6 +1589,11 @@
       "Tonight",
       "Co dnes večer"
     ],
+    "media_server_source_badge": [
+      33082,
+      "Remote",
+      "Vzdálené"
+    ],
     "nav_catalog": [
       33062,
       "Catalog",
@@ -1614,10 +1634,25 @@
       "Settings",
       "Nastavení"
     ],
+    "player_play": [
+      33083,
+      "Play",
+      "Přehrát"
+    ],
     "save_to_library": [
       33070,
       "To library",
       "Do knihovny"
+    ],
+    "sources_heading": [
+      33084,
+      "Sources",
+      "Zdroje"
+    ],
+    "sources_local_badge": [
+      33085,
+      "Local",
+      "Lokální"
     ],
     "title_status_action": [
       33071,
@@ -1628,6 +1663,11 @@
       33072,
       "Press Back again to leave",
       "Dalším stiskem Zpět aplikaci opustíte"
+    ],
+    "tv_default": [
+      33086,
+      "Default",
+      "Výchozí"
     ],
     "tv_detail_watched": [
       33073,
@@ -1648,6 +1688,21 @@
       33076,
       "Search",
       "Hledat"
+    ],
+    "tv_play_when_ready": [
+      33087,
+      "Starting when sources are ready…",
+      "Spustím, až budou zdroje načtené…"
+    ],
+    "tv_resume": [
+      33088,
+      "Resume",
+      "Pokračovat"
+    ],
+    "tv_sources_count": [
+      33089,
+      "Sources · %s",
+      "Zdroje · %s"
     ],
     "tv_try_again": [
       33077,

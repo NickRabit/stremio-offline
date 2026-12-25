@@ -183,14 +183,33 @@ class Client:
     def home(self, rows=None):
         return self.json("/api/home" + ("?rows=" + quote(",".join(rows), safe="") if rows is not None else ""), timeout=40)
 
-    def source_parts(self, kind, title_id):
-        """What to ask for the sources of a title, for `sources.Search`: the libraries, and each addon by itself."""
+    def source_parts(self, kind, title_id, name="", origin=None):
+        """What to ask for the sources of a title, for `sources.Search`: our libraries, and each media
+        server and addon by itself. `origin` is the item the title was opened from; its versions are
+        there even when its server did not match them to the title."""
         where = "%s/%s" % (quote(kind, safe=""), quote(title_id, safe=""))
+        origin = origin or {}
+
+        def matched(library):
+            def ask():
+                named = "?" + urlencode({"name": name}) if name else ""
+                try:
+                    found = self.json(self._remote(library, "streams", kind, title_id) + named, timeout=15).get("streams") or []
+                except ApiError as error:
+                    if error.status == 401 or library != origin.get("libraryId"):
+                        raise
+                    found = []
+                own = origin.get("itemId") if library == origin.get("libraryId") else None
+                if own and not any((one.get("remoteItem") or {}).get("itemId") == own for one in found):
+                    found = found + self.remote_sources(library, own)
+                return found
+            return ask
 
         def addon(key):
             return lambda: self.json("/api/streams/%s?addon=%s" % (where, quote(key, safe="")), timeout=60)
 
         return [lambda: self.json("/api/local-streams/" + where, timeout=60),
+                lambda: [matched(one["id"]) for one in self.remote_libraries() if one.get("id") and one.get("enabled") is not False],
                 lambda: [addon(one["key"]) for one in self.json("/api/stream-sources/" + where, timeout=30) or []]]
 
     def library_source(self, path):
@@ -201,6 +220,10 @@ class Client:
 
     def save_progress(self, body):
         return self.json("/api/progress", body, timeout=10)
+
+    def forget_progress(self, keys):
+        """Takes the positions and the watched marks of these keys away."""
+        return self.json("/api/progress/forget", {"keys": keys, "unwatched": True})
 
     def play(self, source_id, capabilities, start=0):
         return self.json("/api/playback", {"sourceId": source_id, "capabilities": capabilities, "time": start}, timeout=90)

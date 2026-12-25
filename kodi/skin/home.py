@@ -2,7 +2,7 @@
 
 from lib import model
 
-from .base import (ACCENT, ACCENT2, ADDON, BACKGROUND, MUTED, PANEL, TEXT, backdrop, image, label, row, row_height, states, tint, window, words)
+from .base import (ACCENT, ACCENT2, ADDON, BACKGROUND, MUTED, PANEL, TEXT, big_name, image, label, page_backdrop, row, row_height, states, tint, watched_bar, window, words)
 
 RAIL, LEFT = 120, 184
 WIDTH, ROWS_TOP = 1920 - LEFT, 540
@@ -13,19 +13,10 @@ HERE = 45
 
 def _panel():
     prop = "$INFO[Window.Property(hero.%s)]"
-    sizes = "".join(label(0, 0, 1240, height, font, TEXT, prop % "name", "<wrapmultiline>true</wrapmultiline><visible>String.IsEqual(Window.Property(hero.size),%d)</visible>" % (at + 1))
-                    for at, (font, height) in enumerate((("font_MainMenu", 80), ("font52_title", 70), ("font45_title", 116))))
-    bar = '<control type="group"><height>34</height><visible>!String.IsEmpty(Window.Property(hero.bar))</visible>%s%s</control>' % (
-        image(0, 13, 280, 6, prop % "bar"), label(298, 0, 500, 32, "font10", MUTED, prop % "watched"))
     text = ('<control type="textbox"><width>1100</width><height>104</height><font>font12</font><textcolor>%s</textcolor><label>%s</label></control>') % (MUTED, prop % "text")
     return ('<control type="grouplist"><left>%d</left><top>92</top><width>1260</width><height>430</height><orientation>vertical</orientation><itemgap>10</itemgap>'
             '<visible>String.IsEqual(Window.Property(state),ready)</visible>%s</control>') % (
-        LEFT, label(0, 0, 1240, 28, "font20_title", ACCENT, prop % "row") + sizes + label(0, 0, 1240, 36, "font10", MUTED, prop % "line") + text + bar)
-
-
-def _backdrop():
-    return (backdrop() + image(0, 0, 1920, 1080, "$INFO[Window.Property(hero.art)]", "<aspectratio>scale</aspectratio><fadetime>350</fadetime>", ' background="true"')
-            + image(0, 0, 1920, 1080, "veil-side.png", attributes=tint(BACKGROUND)) + image(0, 0, 1920, 1080, "veil-down.png", attributes=tint(BACKGROUND)))
+        LEFT, label(0, 0, 1240, 28, "font20_title", ACCENT, prop % "row") + big_name("hero.", 1240) + label(0, 0, 1240, 36, "font10", MUTED, prop % "line") + text + watched_bar("hero."))
 
 
 def _rows():
@@ -70,4 +61,4 @@ def _empty():
 
 
 def xml():
-    return window(_backdrop() + _panel() + _rows() + states() + _empty() + _rail(), HERE)
+    return window(page_backdrop("$INFO[Window.Property(hero.art)]") + _panel() + _rows() + states() + _empty() + _rail(), HERE)

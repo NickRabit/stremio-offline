@@ -64,8 +64,7 @@ class LocalModelTest(unittest.TestCase):
         self.assertTrue(KEYS <= set(made))
         self.assertEqual((made["name"], made["under"], made["percent"], made["watched"]), ("Film", "S01E02", 94, True))
         self.assertEqual((made["position"], made["duration"]), (470, 500))
-        self.assertEqual(made["target"], ("file", "Films/Film.MKV"))
-        self.assertEqual(made["progressKey"], "file:Films/Film.MKV")
+        self.assertEqual(made["page"], ("file", "Films/Film.MKV"))
         self.assertEqual((made["series"], made["addonKey"], made["stableKey"]), (None, None, None))
 
         mosaic = local_model.card(folder("Films/Collection", "Collection", mosaic="/mosaic", poster="/fallback"))
@@ -85,15 +84,14 @@ class LocalModelTest(unittest.TestCase):
         bound_movie = file("Films/Heat/Heat.mkv", match="matched", titleType="movie", catalogName="Heat")
         made = local_model.card(bound_movie, title={"type": "movie", "id": "tt1", "name": "Heat"})
         self.assertEqual(made["open"], {"type": "movie", "id": "tt1"})
-        self.assertIsNone(made["target"])
+        self.assertEqual(made["origin"], {"path": "Films/Heat/Heat.mkv"})
         self.assertEqual(made["name"], "Heat")
 
         bound_episode = file("Shows/Dark/E01.mkv", match="matched", titleType="series", catalogName="Pilot", season=1, episode=1)
         made = local_model.card(bound_episode)
         self.assertEqual(made["name"], "Pilot")
         self.assertIsNone(made["open"])
-        self.assertEqual(made["target"], ("file", "Shows/Dark/E01.mkv"))
-        self.assertEqual(made["progressKey"], "file:Shows/Dark/E01.mkv")
+        self.assertEqual(made["page"], ("file", "Shows/Dark/E01.mkv"))
 
     def test_missing_and_odd_values_are_safe(self):
         for bad in (None, {}, [], {"kind": "unknown", "path": "x"}, {"kind": "folder"},
@@ -224,20 +222,17 @@ class LocalPageTest(unittest.TestCase):
         self.assertEqual((cards[4]["page"], cards[4]["poster"]), (("local", "Collection"), "/mosaic"))
         self.assertEqual(cards[5]["open"], {"type": "movie", "id": "tt1"})
         self.assertIsNone(cards[5]["target"])
-        self.assertEqual((cards[6]["name"], cards[6]["under"], cards[6]["target"]),
+        self.assertEqual((cards[6]["name"], cards[6]["under"], cards[6]["page"]),
                          ("Pilot", "S01E01", ("file", "Shows/Dark/S01/E01.mkv")))
-        self.assertEqual((cards[7]["name"], cards[7]["target"], cards[7]["progressKey"]),
-                         ("Loose", ("file", "Other/Loose.mkv"), "file:Other/Loose.mkv"))
+        self.assertEqual((cards[7]["name"], cards[7]["page"]), ("Loose", ("file", "Other/Loose.mkv")))
         looked = {call[1] for call in client.asked if call[0] == "library_title"}
         self.assertEqual(looked, {"Films/Heat", "Shows/Dark", "Shows", "Shows/Dark/S01", "Films/Heat/Heat.mkv"})
 
         shown = []
         own.session.show = lambda kind, xml, **about: shown.append((kind, xml, about))
-        own.in_row = 4
         own.getControl(100).at = 0
         own.onClick(100)
-        self.assertEqual((own.in_row, shown[-1][1], shown[-1][2]["card"]["open"]),
-                         (0, "stremio-title.xml", {"type": "movie", "id": "tt1"}))
+        self.assertEqual((shown[-1][1], shown[-1][2]["card"]["open"]), ("stremio-title.xml", {"type": "movie", "id": "tt1"}))
         own.getControl(100).at = 2
         own.onClick(100)
         self.assertEqual((shown[-1][1], shown[-1][2]["card"]["page"]), ("stremio-browse.xml", ("local", "Shows/Dark/S01")))
@@ -246,9 +241,7 @@ class LocalPageTest(unittest.TestCase):
         self.assertEqual(shown[-1][1], "stremio-title.xml")
         own.getControl(100).at = 6
         own.onClick(100)
-        self.assertEqual(len(own.session.played), 1)
-        self.assertEqual(own.session.played[0][0]["progressKey"], "file:Shows/Dark/S01/E01.mkv")
-        self.assertEqual(own._playing_path, "Shows/Dark/S01/E01.mkv")
+        self.assertEqual((shown[-1][1], shown[-1][2]["card"]["page"]), ("stremio-title.xml", ("file", "Shows/Dark/S01/E01.mkv")))
 
     def test_a_group_opens_in_the_folder_on_screen(self):
         row = {"kind": "series", "path": "series:7", "seriesId": 7, "name": "Saga", "filmCount": 3, "posters": []}
@@ -366,61 +359,12 @@ class LocalPageTest(unittest.TestCase):
         own.onAction(MOVE)
         self.assertTrue(until(lambda: len(own.cards) == 120 and not own._busy))
         own.getControl(100).at = 65
-        own.onClick(100)
+        own.setFocusId(100)
         refreshed["on"] = True
-        own.played(False)
+        own.onInit()
         self.assertTrue(until(lambda: own.cards[65]["percent"] == 50))
         self.assertEqual((own.getControl(100).at, own.getFocusId()), (65, 100))
         self.assertEqual(calls, [("Films", 0, None), ("Films", 60, None), ("Films", 0, None), ("Films", 60, None)])
-
-    def test_three_files_follow_and_the_folder_ends(self):
-        files = [file("Films/A.mkv", label="Alpha"), file("Films/B.mkv", label="Beta"), file("Films/C.mkv", label="Gamma")]
-        following = {"s:Films/A.mkv": {"path": "Films/B.mkv", "title": "Beta"},
-                     "s:Films/B.mkv": {"path": "Films/C.mkv", "title": "Gamma"}}
-        progress = {"file:Films/B.mkv": {"position": 60, "duration": 600}}
-        client = Client(
-            library={"path": "Films", "items": files, "total": 3, "pending": False},
-            library_source=lambda path: {"sourceId": "s:" + path},
-            library_next=lambda source_id: following.get(source_id),
-            progress=lambda key: progress.get(key),
-            still_watching=lambda: 0,
-        )
-        own = page(client)
-        own.onInit()
-        self.assertTrue(until(lambda: len(own.cards) == 3 and not own._busy))
-        own.in_row = 4
-        own.getControl(100).at = 0
-        own.onClick(100)
-        self.assertEqual((own.in_row, own.session.played[0][0]["progressKey"]), (0, "file:Films/A.mkv"))
-
-        own.played(True)
-        self.assertTrue(until(lambda: len(own.session.played) == 2))
-        self.assertEqual((own.session.played[1][0]["progressKey"], own.session.played[1][2]), ("file:Films/B.mkv", 60))
-        own.played(True)
-        self.assertTrue(until(lambda: len(own.session.played) == 3))
-        self.assertEqual((own.session.played[2][0]["progressKey"], own.session.played[2][2]), ("file:Films/C.mkv", 0))
-        own.played(True)
-        self.assertTrue(until(lambda: sum(call[0] == "library_next" for call in client.asked) == 3))
-        time.sleep(0.1)
-        self.assertEqual([entry[0]["progressKey"] for entry in own.session.played],
-                         ["file:Films/A.mkv", "file:Films/B.mkv", "file:Films/C.mkv"])
-
-    def test_a_stopped_file_starts_nothing(self):
-        client = Client(
-            library={"path": "Films", "items": [file("Films/A.mkv"), file("Films/B.mkv")], "total": 2, "pending": False},
-            library_source={"sourceId": "s"}, library_next={"path": "Films/B.mkv", "title": "B"}, progress={},
-        )
-        own = page(client)
-        own.onInit()
-        self.assertTrue(until(lambda: len(own.cards) == 2 and not own._busy))
-        own.getControl(100).at = 0
-        own.onClick(100)
-        client.asked.clear()
-        own.played(False)
-        self.assertTrue(until(lambda: sum(call[0] == "library" for call in client.asked) == 1))
-        time.sleep(0.1)
-        self.assertEqual([call[0] for call in client.asked], ["library"])
-        self.assertEqual(len(own.session.played), 1)
 
 
 if __name__ == "__main__":

@@ -38,7 +38,7 @@ def _look(width, height, inner):
     x, y = MARGIN_X, MARGIN_Y
     return "".join((
         image(x, y, width, height, "mask-%s.png" % shape, attributes=tint(PANEL)), inner,
-        image(x, y, width, height, "$INFO[ListItem.Art(card)]", "<aspectratio>scale</aspectratio>", ' background="true" diffuse="mask-%s.png"' % shape),
+        image(x, y, width, height, "$INFO[ListItem.Art(card)]", '<aspectratio scalediffuse="false">scale</aspectratio>', ' background="true" diffuse="mask-%s.png"' % shape),
         image(x, y + height - 8, width, 8, "$INFO[ListItem.Property(bar)]", "<visible>!String.IsEmpty(ListItem.Property(bar))</visible>", ' diffuse="mask-%s-bar.png"' % shape),
         image(x + width - 42, y + 10, 32, 32, "watched.png", "<visible>!String.IsEmpty(ListItem.Property(watched))</visible>")))
 
@@ -91,6 +91,26 @@ def window(controls, focus):
 
 def backdrop():
     return image(0, 0, 1920, 1080, "white.png", attributes=tint(BACKGROUND)) + image(0, 0, 1920, 1080, "glow.png", attributes=tint("FF252031"))
+
+
+def page_backdrop(art):
+    """The title's picture over the whole page, under the page's own colour where the words are."""
+    return (backdrop() + image(0, 0, 1920, 1080, art, "<aspectratio>scale</aspectratio><fadetime>350</fadetime>", ' background="true"')
+            + image(0, 0, 1920, 1080, "veil-side.png", attributes=tint(BACKGROUND)) + image(0, 0, 1920, 1080, "veil-down.png", attributes=tint(BACKGROUND)))
+
+
+def big_name(prefix, width):
+    """The name in the font its length asks for; the window properties are `<prefix>name` and `<prefix>size`."""
+    return "".join(label(0, 0, width, height, font, TEXT, "$INFO[Window.Property(%sname)]" % prefix,
+                         "<wrapmultiline>true</wrapmultiline><visible>String.IsEqual(Window.Property(%ssize),%d)</visible>" % (prefix, at + 1))
+                   for at, (font, height) in enumerate((("font_MainMenu", 80), ("font52_title", 70), ("font45_title", 116))))
+
+
+def watched_bar(prefix):
+    """How far the title was watched, from the properties `<prefix>bar` and `<prefix>watched`."""
+    prop = "Window.Property(" + prefix + "%s)"
+    return '<control type="group"><height>34</height><visible>!String.IsEmpty(%s)</visible>%s%s</control>' % (
+        prop % "bar", image(0, 13, 280, 6, "$INFO[%s]" % prop % "bar"), label(298, 0, 500, 32, "font10", MUTED, "$INFO[%s]" % prop % "watched"))
 
 
 def button(own, left, top, width, height, words, more=""):

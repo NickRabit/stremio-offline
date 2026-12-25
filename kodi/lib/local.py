@@ -1,6 +1,6 @@
 """Our own library: folders, films and episodes."""
 
-from . import local_model, model
+from . import local_model
 from .api import ApiError
 from .browse import GridPage
 from .browse_model import near_end
@@ -26,7 +26,6 @@ class LocalPage(GridPage):
         self.done = True
         self._raws = None
         self._pending_used = False
-        self._playing_path = None
         self._titles = {}
 
     def start(self):
@@ -56,12 +55,6 @@ class LocalPage(GridPage):
             self.start()
         else:
             super().onClick(control)
-
-    def open_card(self, card):
-        self.in_row = 0
-        target = card.get("target")
-        self._playing_path = target[1] if isinstance(target, tuple) and len(target) == 2 and target[0] == "file" else None
-        super().open_card(card)
 
     def moved(self):
         with self.lock:
@@ -269,8 +262,8 @@ class LocalPage(GridPage):
         self.setProperty("note", self._note(answer, cards))
         self.setProperty("state", "ready")
 
-    def played(self, ended=False):
-        self.work(self._played, ended)
+    def returned(self):
+        self.work(self._refresh_bars)
 
     def _refresh_bars(self, turn):
         with self.lock:
@@ -314,63 +307,3 @@ class LocalPage(GridPage):
             if changed:
                 self._refill(cards, at)
         return True
-
-    def _played(self, turn, ended):
-        if not self.current(turn):
-            return
-        with self.lock:
-            path = self._playing_path
-        self._refresh_bars(turn)
-        if not ended or not path or not self.current(turn):
-            return
-        try:
-            source = self.client.library_source(path)
-        except ApiError as error:
-            if not self.current(turn):
-                return
-            if error.status == 401:
-                raise
-            return
-        if not self.current(turn):
-            return
-        source_id = source.get("sourceId") if isinstance(source, dict) else None
-        if not isinstance(source_id, (str, int)) or isinstance(source_id, bool) or not source_id:
-            return
-        source_id = str(source_id)
-        try:
-            following = self.client.library_next(source_id)
-        except ApiError as error:
-            if not self.current(turn):
-                return
-            if error.status == 401:
-                raise
-            return
-        if not self.current(turn):
-            return
-        next_path = following.get("path") if isinstance(following, dict) else None
-        if not isinstance(next_path, str) or not next_path:
-            return
-        next_name = following.get("title")
-        if not isinstance(next_name, str) or not next_name.strip():
-            next_name = next_path.rsplit("/", 1)[-1]
-        key = "file:" + next_path
-        try:
-            known = self.client.progress(key)
-        except ApiError as error:
-            if not self.current(turn):
-                return
-            if error.status == 401:
-                raise
-            known = {}
-        if not self.current(turn):
-            return
-        card = local_model.card({"kind": "file", "path": next_path, "label": next_name, "progress": known}, group_words=text(32079))
-        if not card:
-            return
-        start = card["position"] if model.resumable(card["position"], card["duration"]) else 0
-        if not self.next_wanted(turn, next_name):
-            return
-        if not self.current(turn):
-            return
-        self._playing_path = next_path
-        self.session.play(card, start=start, after=self.played)

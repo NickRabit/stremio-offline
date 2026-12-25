@@ -26,23 +26,6 @@ def _videos(meta):
     return videos if isinstance(videos, list) else []
 
 
-def facts(meta, extras=None):
-    meta = _dict(meta)
-    parts = []
-    for value in (meta.get("releaseInfo") or meta.get("year"), meta.get("runtime")):
-        if value not in (None, ""):
-            parts.append(str(value))
-    genres = meta.get("genres")
-    if isinstance(genres, (list, tuple)):
-        parts.extend(str(one) for one in [one for one in genres if one not in (None, "")][:3])
-    rating = meta.get("imdbRating")
-    if rating in (None, ""):
-        rating = _dict(_dict(extras).get("ratings")).get("imdb")
-    if rating not in (None, ""):
-        parts.append("★ %s" % rating)
-    return " · ".join(parts)
-
-
 def seasons(meta):
     found = set()
     for video in _videos(meta):
@@ -195,6 +178,12 @@ def next_up(meta, watched, positions, series_id, wanted=None, today=None):
             if not _future(episode, today):
                 return season, episode["episode"]
     return None
+
+
+def next_in(meta, watched, season):
+    """The first episode of `season` nobody has watched, or its first one."""
+    found = [(season, one["episode"]) for one in episodes(meta, season)]
+    return next((one for one in found if not is_watched(watched, *one)), found[0] if found else None)
 
 
 def _cards(raws, kind=None, with_watched=False):

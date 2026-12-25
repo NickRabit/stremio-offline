@@ -206,11 +206,12 @@ class HomeTest(unittest.TestCase):
             page = opened(Server(order("resume"), resume=resume), resume_plays=plays)
             self.shows(page, [("resume", ["Film 1", "Film 2"])])
             self.assertTrue(until(lambda: page.plays == plays))
-            with mock.patch.object(page, "open_card") as open_card:
+            shown = []
+            page.session.show = lambda window, xml, **about: shown.append((window.__name__, about["autoplay"]))
+            for at in (0, 1):
+                page.getControl(100).selectItem(at)
                 page.onClick(100)
-                page.getControl(100).selectItem(1)
-                page.onClick(100)
-            self.assertEqual((len(page.session.played), open_card.call_count), (1, 1) if plays else (0, 2))
+            self.assertEqual(shown, [("TitlePage", plays), ("TitlePage", False)])
 
     def test_the_last_card_of_a_catalogue_shows_all_of_it(self):
         own = "catalog:https%3A%2F%2Fa:movie:top"

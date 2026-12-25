@@ -79,16 +79,15 @@ class Page(xbmcgui.WindowXML):
         xbmc.sleep(50)
         self.setFocusId(RETRY)
 
-    def open_card(self, card):
-        """What OK does on any card, on any page. Only from a window callback."""
-        if card.get("open"):
+    def open_card(self, card, autoplay=False):
+        """What OK does on any card, on any page. Only from a window callback. With `autoplay` the
+        title's page starts the film by itself."""
+        if card.get("open") or card.get("page") and card["page"][0] in ("file", "remote"):
             from .title import TitlePage
-            self.session.show(TitlePage, "stremio-title.xml", card=card)
-        elif card.get("page") and card["page"][0] != "file":
+            self.session.show(TitlePage, "stremio-title.xml", card=card, autoplay=autoplay)
+        elif card.get("page"):
             from .library import open_page
             open_page(self.session, card)
-        elif card["target"]:
-            self.session.play(card, after=self.played)
         else:
             say(text(32025))
 

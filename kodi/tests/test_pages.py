@@ -37,7 +37,7 @@ class Session:
     def opening(self):
         return False
 
-    def play(self, wanted, chosen=None, start=None, after=None):
+    def play(self, wanted, chosen, start=0, after=None):
         self.played.append((wanted, chosen, start))
 
 
@@ -48,7 +48,7 @@ class Client:
         self.answers, self.asked = answers, []
 
     def source_parts(self, *args):
-        return [lambda: self.sources(*args)]
+        return [lambda: self.sources(*args[:2])]
 
     def __getattr__(self, name):
         def call(*args, **more):
@@ -85,7 +85,7 @@ class TitlePageTest(unittest.TestCase):
     def test_play_resumes_with_the_source_played_last(self):
         page = title(FILM, progress={"position": 600, "duration": 6000, "stableKey": "k2"}, sources=[SOURCE, {**SOURCE, "sourceId": "s2", "stableKey": "k2"}])
         self.settled(page)
-        self.assertEqual(page.getProperty("play"), "Resume 10:00")
+        self.assertEqual((page.getProperty("play"), page.getProperty("watched")), ("Resume", "10 % watched"))
         page.onClick(21)
         self.assertTrue(until(lambda: page.session.played))
         wanted, chosen, start = page.session.played[0]
@@ -106,7 +106,7 @@ class TitlePageTest(unittest.TestCase):
         self.assertEqual(fake_kodi.Progress.open, 0)
 
     def test_the_panel_opens_plays_and_gives_the_focus_back(self):
-        page = title(FILM, sources=[{**SOURCE, "rules": {"r": {"status": "breaks", "rank": [1]}}}])
+        page = title(FILM, sources=[{**SOURCE, "kind": "remote", "rules": {"r": {"status": "breaks", "rank": [1]}}}])
         self.settled(page)
         page.onClick(21)
         self.assertTrue(until(lambda: page.getFocusId() == 80))
@@ -117,11 +117,11 @@ class TitlePageTest(unittest.TestCase):
         page = title(FILM, save_title={}, mark_watched=ApiError(500, "x", "No"))
         self.settled(page)
         page.onClick(24)
-        self.assertEqual(page.getProperty("star"), "Remove from favourites")
+        self.assertEqual(page.getProperty("starred"), "1")
         self.assertTrue(until(lambda: ("save_title", "movie", "tt1", "Name", "/p", True) in page.client.asked))
         page.onClick(25)
         self.assertTrue(until(lambda: fake_kodi.Dialog.said))
-        self.assertEqual(page.getProperty("mark"), "Mark as watched")
+        self.assertEqual(page.getProperty("mark"), "Watched")
 
     def test_a_series_offers_the_next_episode_and_moves_on(self):
         page = title(SHOW, watched={"enabled": True, "episodes": [], "floor": {"season": 1, "episode": 3}},
@@ -174,7 +174,7 @@ class TitlePageTest(unittest.TestCase):
         self.settled(page)
         page.getControl(71).at = 1
         page.onClick(71)
-        self.assertTrue(until(lambda: page.getProperty("play") == "Resume 5:00" and page.getProperty("resume")))
+        self.assertTrue(until(lambda: page.getProperty("play") == "Resume" and page.getProperty("resume")))
         page.onClick(21)
         self.assertTrue(until(lambda: page.session.played))
         self.assertEqual(page.session.played[0][2], 300)
@@ -194,7 +194,7 @@ class TitlePageTest(unittest.TestCase):
         self.assertTrue(until(lambda: asked == ["tt2:1:1"]))
         self.pick(page, 2)
         self.assertTrue(until(lambda: asked == ["tt2:1:1", "tt2:1:3"]))
-        self.assertEqual(page.getProperty("play"), "Play S01E03")
+        self.assertEqual((page.getProperty("play"), page.getProperty("next")), ("Play", "S01E03"))
         page.onClick(23)
         self.assertTrue(until(lambda: page.getFocusId() == 80 and len(page.sources) == 2))
         self.assertEqual(page.getProperty("panelFor"), "S01E03")
@@ -256,11 +256,11 @@ class TitlePageTest(unittest.TestCase):
         self.pick(page, 1)
         self.assertTrue(until(lambda: len(asked) == 1))
         self.pick(page, 1)
-        self.assertTrue(until(lambda: page.getProperty("play") == "Resume 5:00"))
+        self.assertTrue(until(lambda: page.getProperty("play") == "Resume"))
         gate.set()
         time.sleep(0.1)
         self.assertEqual(page._position("series:tt2:1:2")["position"], 300)
-        self.assertEqual(page.getProperty("play"), "Resume 5:00")
+        self.assertEqual(page.getProperty("play"), "Resume")
 
     def test_a_position_read_before_a_refresh_does_not_replace_the_one_after_it(self):
         gate, asked = threading.Event(), []
@@ -276,7 +276,7 @@ class TitlePageTest(unittest.TestCase):
         self.pick(page, 1)
         self.assertTrue(until(lambda: len(asked) == 1))
         page.onInit()
-        self.assertTrue(until(lambda: page.getProperty("play") == "Resume 5:00"))
+        self.assertTrue(until(lambda: page.getProperty("play") == "Resume"))
         gate.set()
         time.sleep(0.1)
         self.assertEqual(page._picked_position["position"], 300)
@@ -287,12 +287,12 @@ class TitlePageTest(unittest.TestCase):
                      watched={"enabled": True, "episodes": [], "floor": {"season": 2, "episode": 2}})
         self.settled(page)
         self.pick(page, 2)
-        self.assertTrue(until(lambda: page.getProperty("play") == "Resume 5:00"))
+        self.assertTrue(until(lambda: page.getProperty("play") == "Resume"))
         page.onClick(21)
         self.assertTrue(until(lambda: page.session.played))
         at["position"] = 2990
         page.played(True)
-        self.assertTrue(until(lambda: page.getProperty("play") == "Play S02E03"), page.properties)
+        self.assertTrue(until(lambda: (page.getProperty("play"), page.getProperty("next")) == ("Play", "S02E03")), page.properties)
 
     def test_an_episode_that_ended_leads_to_the_next_one_until_nobody_answers(self):
         fake_kodi.Countdown.cancel = False
@@ -327,7 +327,7 @@ class TitlePageTest(unittest.TestCase):
         time.sleep(0.1)
         fake_kodi.Countdown.cancel = False
         self.assertEqual(len(page.session.played), 1)
-        self.assertEqual((page.getProperty("next"), page.getProperty("play")), ("S01E02", "Play S01E02"))
+        self.assertEqual((page.getProperty("next"), page.getProperty("play")), ("S01E02", "Play"))
 
     def test_a_failed_title_can_be_tried_again_and_a_lost_sign_in_leaves(self):
         answers = [ApiError(502, "x", "Down"), {"name": "Name"}]
@@ -505,18 +505,18 @@ class SessionTest(unittest.TestCase):
         session.xbmc.Player = type("Player", (), {"stop": lambda self: gate.set()})
         try:
             own = session.Session(None, None)
-            own.play("a", after=over.append)
+            own.play("a", None, after=over.append)
             self.assertTrue(until(own.opening))
-            own.play("ignored")
+            own.play("ignored", None)
             own.film = "address"
-            own.play("b", after=over.append)
+            own.play("b", None, after=over.append)
             self.assertTrue(until(lambda: begun == ["a", "b"]))
             gate.set()
             self.assertTrue(until(lambda: over == [False, True] and not own.busy.locked()))
-            own.play("b", after=over.append)
+            own.play("b", None, after=over.append)
             self.assertTrue(until(own.opening))
             own.film = "address"
-            own.play("a", after=over.append)
+            own.play("a", None, after=over.append)
             self.assertTrue(until(lambda: over[2:] == [False]))
             gate.set()
             self.assertTrue(until(lambda: over[2:] == [False, False]))
@@ -563,17 +563,18 @@ class SourcesTest(unittest.TestCase):
 
         def parts(*args):
             asked.append(args)
-            return [lambda: [SOURCE], lambda: gate.wait(3) and [{**SOURCE, "sourceId": "s2", "localPath": "x"}]]
+            return [lambda: [SOURCE], lambda: gate.wait(3) and [{**SOURCE, "sourceId": "s2"}]]
+        client.answers["source_order"] = "addon"
         client.source_parts = parts
         page = TitlePage(session=Session(client), card=FILM)
         page.onInit()
         self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
-        self.assertEqual(asked, [("movie", "tt1")])
+        self.assertEqual(asked, [("movie", "tt1", "Name", None)])
         page.onClick(23)
         self.assertTrue(until(lambda: page.getFocusId() == 80))
         self.assertEqual(([one["id"] for one in page.sources], page.getProperty("panelMore")), (["s1"], "1"))
         gate.set()
-        self.assertTrue(until(lambda: [one["id"] for one in page.sources] == ["s2", "s1"] and not page.getProperty("panelMore")))
+        self.assertTrue(until(lambda: [one["id"] for one in page.sources] == ["s1", "s2"] and not page.getProperty("panelMore")))
         page.onClick(80)
         self.assertTrue(page.session.played)
         self.assertEqual(len(asked), 1)

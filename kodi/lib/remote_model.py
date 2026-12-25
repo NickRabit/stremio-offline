@@ -79,6 +79,22 @@ def imdb_id(item):
     return imdb if isinstance(imdb, str) and imdb else None
 
 
+def identity(item):
+    """The catalogue id of a film or a series, or None."""
+    imdb = (imdb_id(item) or "").strip()
+    if len(imdb) > 2 and imdb.lower().startswith("tt"):
+        return imdb
+    ids = item.get("providerIds") if isinstance(item, dict) else None
+    tmdb = str(ids.get("tmdb") or "").strip() if isinstance(ids, dict) else ""
+    return "tmdb:" + tmdb if tmdb else None
+
+
+def pair(item):
+    """(season, episode) of an episode, or None."""
+    found = (item.get("season"), item.get("episode"))
+    return found if _whole(found[0]) and _whole(found[1]) else None
+
+
 def minutes(item):
     ticks = item.get("durationTicks") if isinstance(item, dict) else None
     if isinstance(ticks, bool) or not isinstance(ticks, (int, float)) or ticks <= 0:
@@ -116,35 +132,6 @@ def meta(item, episodes):
         "poster": item.get("poster") or "", "background": item.get("fanart") or item.get("wide") or item.get("poster") or "",
         "videos": videos,
     }
-
-
-def attach(raws, sources):
-    """Puts `remoteItem` back on the sources `model.source` kept. It is how playback names the media."""
-    found = {}
-    for raw in raws or []:
-        if not isinstance(raw, dict):
-            continue
-        remote = raw.get("remoteItem")
-        if not isinstance(remote, dict):
-            continue
-        media = remote.get("mediaSourceId") or raw.get("mediaSourceId")
-        if media in (None, ""):
-            continue
-        found[raw.get("sourceId")] = {
-            "libraryId": remote.get("libraryId"), "itemId": remote.get("itemId"),
-            "mediaSourceId": media, "progressKey": remote.get("progressKey"),
-        }
-    made = []
-    for source in sources or []:
-        if not isinstance(source, dict):
-            continue
-        copy = dict(source)
-        remote = found.get(source.get("id"))
-        if remote:
-            copy["remoteItem"] = remote
-            copy["mediaSourceId"] = remote["mediaSourceId"]
-        made.append(copy)
-    return made
 
 
 def pair_of(title_id, key):

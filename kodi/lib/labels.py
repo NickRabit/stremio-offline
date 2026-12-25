@@ -39,6 +39,11 @@ def runtime(raw):
     return text if len(text) <= 24 and not text.isdigit() else ""
 
 
+def name_size(name):
+    """Which of the three big fonts a title fits in: "1" the largest."""
+    return "1" if len(name) <= 28 else "2" if len(name) <= 44 else "3"
+
+
 def year(meta):
     return str(meta.get("releaseInfo") or meta.get("year") or "")[:4]
 

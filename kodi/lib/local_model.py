@@ -108,8 +108,7 @@ def card(raw, group_words="%d", title=None, nested=False):
     bound = None
     group = None
     page = None
-    target = None
-    progress_key = None
+    origin = None
     under = ""
     if kind == "series":
         series_id = raw.get("seriesId")
@@ -137,11 +136,10 @@ def card(raw, group_words="%d", title=None, nested=False):
                 bound = None
                 page = ("local", path)
         elif bound and bound["type"] == "movie":
-            pass
-        else:
+            origin = {"path": path}
+        else:  # An episode, or a file no catalogue knows; its page finds out which.
             bound = None
-            target = ("file", path)
-            progress_key = "file:" + path
+            page = ("file", path)
     poster = _poster(raw, kind == "series")
     made = {
         "name": _name(raw, bound, title),
@@ -154,8 +152,9 @@ def card(raw, group_words="%d", title=None, nested=False):
         "watched": watched,
         "open": bound,
         "page": page,
-        "target": target,
-        "progressKey": progress_key,
+        "target": None,
+        "origin": origin,
+        "progressKey": None,
         "series": None,
         "addonKey": None,
         "stableKey": None,

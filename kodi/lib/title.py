@@ -8,25 +8,25 @@ from datetime import date
 import xbmc
 import xbmcgui
 
-from . import model, title_model
+from . import backends, labels, model, title_model
 from .api import ApiError
 from .page import RETRY, RowsPage
-from .shell import BACK, explain, say, text
+from .shell import BACK, explain, say, text, tv
 from .sources import Search, enough
-
-UNSTARRED, STARRED = 32056, 32057
 
 
 class TitlePage(RowsPage):
     def __init__(self, *args, **about):
         card = about.pop("card", {})
+        # Whether the film starts by itself once its sources are known.
+        self.autoplay = about.pop("autoplay", False)
         super().__init__(*args, **about)
+        self.real = self.client
         self.card = card if isinstance(card, dict) else {}
         opened = self.card.get("open") if isinstance(self.card.get("open"), dict) else {}
         self.kind = opened.get("type") or ""
         self.title_id = opened.get("id") or ""
-        wanted = (opened.get("season"), opened.get("episode"))
-        self.wanted = wanted if all(isinstance(one, int) and not isinstance(one, bool) for one in wanted) else None
+        self.wanted = self.season_wanted = None
         self.card_name = str(self.card.get("name") or "")
         self.meta = None
         self.extras = None
@@ -64,7 +64,7 @@ class TitlePage(RowsPage):
         self.clear_rows()
         for control in (70, 71, 80):
             self.getControl(control).reset()
-        for name in ("problem", "next", "about", "resume", "star", "mark", "panel", "panelState"):
+        for name in ("problem", "next", "about", "resume", "star", "mark", "panel", "panelState", "bar", "watched", "count", "eyebrow"):
             self.clearProperty(name)
         self.meta = None
         self.extras = None
@@ -82,11 +82,12 @@ class TitlePage(RowsPage):
         self._picked_position = None
         self.setProperty("kind", self.kind)
         self.setProperty("state", "loading")
-        self.setProperty("name", self.card_name)
+        self.setProperty("count", tv("sources_heading"))
+        self._show_name(self.card_name)
         self.setProperty("facts", self._card_year())
-        self.setProperty("play", text(32039))
+        self.setProperty("play", tv("player_play"))
         self._set_backdrop(self.card.get("wide") or self.card.get("poster"))
-        self.work(self._load)
+        self.work(self._load, False)
         return turn
 
     def _card_year(self):
@@ -131,18 +132,22 @@ class TitlePage(RowsPage):
         ok, known = self._optional(self.client.progress, key)
         return known if ok and isinstance(known, dict) else None
 
-    def _ready(self, turn):
-        """The page may read. A remote title uses this to fetch its item before the requests below."""
-        return self.current(turn)
+    def _resolve(self, turn, own):
+        """Finds out what the card stands for. False when there is nothing to go on with."""
+        found = backends.resolve(self.real, self.card, lambda: self.current(turn), own)
+        if not self.current(turn) or found is False:
+            return False
+        if found is None:
+            self.failed(text(32053))
+            return False
+        self.client, self.kind, self.title_id, self.wanted, self.season_wanted = found.backend, found.kind, found.title_id, found.wanted, found.season
+        self.setProperty("kind", self.kind)
+        self.setProperty("eyebrow", tv("catalog_type_" + self.kind).upper())
+        return True
 
-    def _arrange(self, raws, order):
-        return model.arrange(raws or [], order)
-
-    def _follow(self, sources, before, stable):
-        return model.follow(sources, before, stable)
-
-    def _load(self, turn):
-        if not self._ready(turn):
+    def _load(self, turn, own):
+        """`own` shows the library's own title, for one the catalogue could not answer for."""
+        if not self._resolve(turn, own):
             return
         pool = ThreadPoolExecutor(max_workers=6)
         jobs = {
@@ -170,7 +175,10 @@ class TitlePage(RowsPage):
                             ok, data = future.result()
                     except ApiError as error:
                         if name == "meta" and error.status != 401:
-                            self.failed(text(32053))
+                            if not own and backends.own_page(self.card):
+                                self.work(self._load, True)
+                            else:
+                                self.failed(text(32053))
                             return
                         raise
 
@@ -179,6 +187,7 @@ class TitlePage(RowsPage):
                             self.failed(text(32053))
                             return
                         self.meta = data
+                        self.client.name = str(data.get("name") or self.card_name)
                         self._show_meta(data)
                         core.add(name)
                     elif name == "positions":
@@ -206,7 +215,7 @@ class TitlePage(RowsPage):
                     needed = {"extras", "film_series"} if self.kind == "movie" else {"extras"}
                     if not self._rows_done and needed <= row_parts and self.current(turn):
                         self._rows_done = True
-                        for row in title_model.related_rows(self.extras, self.film_series, text(32048)):
+                        for row in title_model.related_rows(self.extras, self.film_series, tv("detail_related")):
                             if not self.current(turn):
                                 return
                             self.append_row(row)
@@ -214,8 +223,12 @@ class TitlePage(RowsPage):
             unfinished = any(not future.done() for future in jobs)
             pool.shutdown(wait=not unfinished and self.current(turn), cancel_futures=unfinished)
 
+    def _show_name(self, name):
+        self.setProperty("name", name)
+        self.setProperty("size", labels.name_size(name))
+
     def _show_meta(self, meta):
-        self.setProperty("name", str(meta.get("name") or self.card_name))
+        self._show_name(str(meta.get("name") or self.card_name))
         self._update_texts()
         self.setProperty("about", str(meta.get("description") or ""))
         self._set_backdrop(meta.get("background") or meta.get("poster")
@@ -223,7 +236,8 @@ class TitlePage(RowsPage):
 
     def _update_texts(self):
         if self.meta is not None:
-            self.setProperty("facts", title_model.facts(self.meta, self.extras))
+            ratings = (self.extras or {}).get("ratings")
+            self.setProperty("facts", labels.facts(self.meta, tv, year_known=self._card_year(), score=ratings.get("imdb") if isinstance(ratings, dict) else None))
 
     def _show_star(self, data):
         if not isinstance(data, list):
@@ -233,25 +247,49 @@ class TitlePage(RowsPage):
         self._write_star(wanted)
 
     def _write_star(self, wanted):
-        self.setProperty("star", text(STARRED if wanted else UNSTARRED))
+        self.setProperty("star", tv("detail_action_favorite"))
         self.setProperty("starred", "1" if wanted else "")
 
     def _show_ready(self, turn):
         if not self.current(turn):
             return
+        if self.client.by_season and not self._align_season(turn):
+            return
         self._shown = True
         if self.kind == "series":
+            if self.season_wanted is not None:
+                self.wanted = title_model.next_in(self.meta or {}, self.watched or {}, self.season_wanted)
             self._picked, self.wanted = self.wanted, None
             self._recompute_next()
             self._fill_seasons(turn)
         self._update_properties()
         target = self._target()
         if target:
-            self._search(target)
+            self._look(target)
+        if self._picked and not self._known_position(target["key"]):
+            self.work(self._prepare_picked, self._picked, self._picks)
         self.setProperty("state", "ready")
         xbmc.sleep(50)
         if self.current(turn):
             self.setFocusId(21)
+            if self.autoplay:
+                self.autoplay = False
+                self._begin_play(first=False)
+
+    def _align_season(self, turn):
+        """The season on screen can move once the positions of the first guess are known."""
+        for _ in range(6):
+            if not self.current(turn):
+                return False
+            self._recompute_next(self.wanted)
+            season = self.next_episode[0] if self.next_episode else self.client.view.season
+            if season is None or season == self.client.view.season:
+                return True
+            if not self.client.load_season(season):
+                return False
+            self.positions = self.client.positions()
+            self.watched = self.client.watched(self.kind, self.title_id)
+        return self.current(turn)
 
     def _recompute_next(self, wanted=None):
         if self.kind != "series":
@@ -272,7 +310,7 @@ class TitlePage(RowsPage):
 
     def _prepare_picked(self, turn, episode, picks):
         target = self._target(episode)
-        self._search(target)
+        self._look(target)
         self._read_picked(episode)
         if self.current(turn) and picks == self._picks:
             self._update_properties()
@@ -338,7 +376,7 @@ class TitlePage(RowsPage):
         }
 
     def _write_mark(self, watched):
-        self.setProperty("mark", text(32045) if watched else text(32044))
+        self.setProperty("mark", tv("detail_action_unwatched" if watched else "detail_action_watched"))
         self.setProperty("marked", "1" if watched else "")
 
     def _update_properties(self):
@@ -353,12 +391,15 @@ class TitlePage(RowsPage):
 
         target = self._target()
         position = self._known_position(target["key"]) if target else None
+        at, length = self._numbers(position)
+        percent = max(0, min(100, int(100 * at / length))) if length else 0
+        self.setProperty("bar", "bar%02d.png" % max(1, round(percent / 5)) if percent else "")
+        self.setProperty("watched", tv("tv_detail_watched") % percent if percent else "")
         if self._resumable(position):
-            at, _ = self._numbers(position)
-            self.setProperty("play", text(32041) % model.seconds(at))
+            self.setProperty("play", tv("tv_resume"))
             self.setProperty("resume", "1")
         else:
-            self.setProperty("play", text(32040) % ("S%02dE%02d" % self.next_episode) if self.next_episode else text(32039))
+            self.setProperty("play", tv("player_play"))
             self.clearProperty("resume")
             if self.getFocusId() == 22:
                 self.setFocusId(21)
@@ -376,7 +417,7 @@ class TitlePage(RowsPage):
         control = self.getControl(70)
         if not self.current(turn):
             return
-        items = [xbmcgui.ListItem(text(32047) if season == 0 else text(32046) % season, offscreen=True)
+        items = [xbmcgui.ListItem(tv("episodes_specials") if season == 0 else tv("episodes_season_number") % season, offscreen=True)
                  for season in seasons]
         control.reset()
         control.addItems(items)
@@ -465,11 +506,13 @@ class TitlePage(RowsPage):
     def _wanted_still(self, claim):
         return self.current(claim[0]) and claim[1] == self._picks
 
-    def _begin_play(self, beginning=False):
+    def _begin_play(self, beginning=False, first=True):
+        """`first` says the person asked for it, so the count of films in a row starts over."""
         claim = self._claim_start()
         if claim is None:
             return
-        self.in_row = 0
+        if first:
+            self.in_row = 0
         self.work(self._load_and_play, claim, beginning)
 
     def _load_and_play(self, turn, claim, beginning, episode=None, before=None):
@@ -482,9 +525,10 @@ class TitlePage(RowsPage):
             position = self._position(target["key"])
             start = 0 if beginning or not self._resumable(position) else self._numbers(position)[0]
             wait = xbmcgui.DialogProgressBG()
-            wait.create("Stremio Offline", text(32034))
+            wait.create("Stremio Offline", tv("tv_play_when_ready"))
+            origin = self._origin(target)
             try:
-                stable = position.get("stableKey") if isinstance(position, dict) else None
+                stable = position.get("stableKey") if start and isinstance(position, dict) else None
                 search = self._search(target)
                 order = self.client.source_order()
                 raws, sources = [], []
@@ -492,14 +536,15 @@ class TitlePage(RowsPage):
                     done, known = search.done, len(raws)
                     raws = search.wait(known)
                     if len(raws) != known:
-                        sources = self._arrange(raws, order)
-                    if done or enough(search, sources, stable):
+                        sources = model.arrange(raws, order)
+                    found = model.origin_row(sources, origin) if origin and not before else None
+                    if done or enough(search, sources, stable or found and found["stableKey"], bool(origin and not before and not found)):
                         break
             finally:
                 wait.close()
             if not self._wanted_still(claim):
                 return
-            chosen = self._follow(sources, before, stable)
+            chosen = model.choose(sources, position, origin, before)
             if chosen:
                 self._start_chosen(target, chosen, start, position)
             elif sources:
@@ -515,12 +560,23 @@ class TitlePage(RowsPage):
         finally:
             self._end_start(claim)
 
+    def _origin(self, target):
+        """The library version the title was opened from. Another episode only stays on its server."""
+        origin = self.client.origin
+        if self.kind == "movie" or target["source_id"] == getattr(self.client, "own_id", None):
+            return origin
+        remote = origin.get("remote")
+        return {"remote": {"libraryId": remote["libraryId"]}} if remote else {}
+
     def _start_chosen(self, target, source, start, position=None):
         card = title_model.play_card(
             self.kind, self.title_id, target["name"], target["poster"], position,
             season=target["season"], episode=target["episode"], episode_name=target["episode_name"])
+        if not self.client.aim(card, target):
+            say(text(32026))
+            return
         self._last = (target["season"], target["episode"], source)
-        self.session.play(card, chosen=source, start=start, after=self.played)
+        self.session.play(card, source, start, after=self.played)
 
     def _begin_sources(self):
         claim = self._claim_start()
@@ -550,7 +606,7 @@ class TitlePage(RowsPage):
                     done, known = search.done, len(raws)
                     raws = search.wait(known)
                     if len(raws) != known or done:
-                        self._show_panel(turn, target, self._arrange(raws, order), start, done)
+                        self._show_panel(turn, target, model.arrange(raws, order), start, done)
             except ApiError as error:
                 if error.status == 401:
                     raise
@@ -567,7 +623,29 @@ class TitlePage(RowsPage):
             search = self._searches.get(key)
             if not search or not search.usable:
                 search = self._searches[key] = Search(self.client.source_parts(self.kind, key))
+                self.work(self._count, search, target)
             return search
+
+    def _look(self, target):
+        """Searches ahead of Play and shows the count, also of a search that ended a while ago."""
+        self.setProperty("count", tv("sources_heading"))
+        self.work(self._count, self._search(target), target)
+
+    def _count(self, turn, search, target):
+        """Writes how many sources there are for what Play means, as they come."""
+        known, done = -1, False
+        try:
+            while not done and self.current(turn) and (self._target() or {}).get("key") == target["key"]:
+                done = search.done
+                raws = search.wait(max(known, 0))
+                if len(raws) != known or done:
+                    known = len(raws)
+                    self.setProperty("count", tv("tv_sources_count") % len(model.arrange(raws, "addon")) if known or done else tv("sources_heading"))
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if self.current(turn):
+                self.setProperty("count", tv("sources_heading"))
 
     @staticmethod
     def _episode_words(season, episode, name):
@@ -596,6 +674,8 @@ class TitlePage(RowsPage):
             fits = source.get("fits")
             if fits:
                 item.setProperty("fits", str(fits))
+            if source["local"] or source["remote"]:
+                item.setProperty("badge", tv("sources_local_badge" if source["local"] else "media_server_source_badge"))
             items.append(item)
         control = self.getControl(80)
         with self._panel_lock:
@@ -636,10 +716,9 @@ class TitlePage(RowsPage):
         self._start_chosen(target, source, start)
 
     def _toggle_star(self):
-        old = self.getProperty("star")
-        if not old:
+        if not self.getProperty("star"):
             return
-        wanted = old == text(UNSTARRED)
+        wanted = not self.getProperty("starred")
         self._write_star(wanted)
         self.work(self._save_star, wanted)
 
@@ -704,8 +783,18 @@ class TitlePage(RowsPage):
         if ended:
             self._picked = self._picked_position = None
         self._queue_refresh()
-        if ended and self.kind == "series" and self._last:
-            self.work(self._go_on, *self._last)
+        if ended and self._last:
+            if self.kind == "series":
+                self.work(self._go_on, *self._last)
+            else:
+                self.work(self._next_file, self._last[2])
+
+    def _next_file(self, turn, source):
+        """After a file without a catalogue title comes the next one in its folder."""
+        card = self.client.following(source)
+        if card and self.current(turn) and self.next_wanted(turn, card["name"]):
+            self.card, self.card_name, self.autoplay = card, card["name"], True
+            self.load()
 
     def _go_on(self, turn, season, episode, source):
         """Offers the next episode and plays it, unless the person says no."""
@@ -717,7 +806,7 @@ class TitlePage(RowsPage):
         self._picked, self._picked_position = episode, None
         self.next_episode = episode
         self._update_properties()
-        self._search(self._target(episode))
+        self._look(self._target(episode))
         if not self.next_wanted(turn, words):
             return
         claim = self._claim_start() if self.current(turn) else None
@@ -739,6 +828,8 @@ class TitlePage(RowsPage):
         pool = ThreadPoolExecutor(max_workers=2)
         try:
             if not self.current(turn):
+                return
+            if not self.client.reload(self._season_shown, self._picked):
                 return
             positions = pool.submit(self._optional, self._positions)
             watched = pool.submit(self._optional, self.client.watched, self.kind, self.title_id)
@@ -787,6 +878,8 @@ class TitlePage(RowsPage):
         if action.getId() in BACK:
             if self.getProperty("panel") == "1":
                 self._close_panel()
+            elif self._starting:  # Play that still waits for its sources.
+                self._picks += 1
             else:
                 self.close()
             return
@@ -802,6 +895,13 @@ class TitlePage(RowsPage):
         if not 0 <= after < len(seasons):
             return
         season = seasons[after]
+        if self.client.by_season and season != self._season_shown:
+            if not self.client.load_season(season) or not self.current(turn) or self.getFocusId() != 70:
+                return
+            again = self.getControl(70).getSelectedPosition()
+            if not 0 <= again < len(seasons) or seasons[again] != season:
+                return
+            self.positions, self.watched = self.client.positions(), self.client.watched(self.kind, self.title_id)
         with self._season_lock:
             if self._season_shown == season:
                 return

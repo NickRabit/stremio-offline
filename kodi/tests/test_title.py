@@ -8,22 +8,6 @@ from lib import model, title_model
 
 
 class TitleModelTest(unittest.TestCase):
-    def test_facts_keep_the_server_order_and_fall_back_to_extras(self):
-        meta = {
-            "year": 2020, "runtime": "104 min", "genres": ["Drama", "Science Fiction", "Thriller", "Comedy"],
-            "imdbRating": 7.8,
-        }
-        self.assertEqual(
-            title_model.facts(meta, {"ratings": {"imdb": 6.1}}),
-            "2020 · 104 min · Drama · Science Fiction · Thriller · ★ 7.8")
-        self.assertEqual(
-            title_model.facts({"year": "2021", "genres": ["Drama"], "imdbRating": ""},
-                              {"ratings": {"imdb": 6.1}}),
-            "2021 · Drama · ★ 6.1")
-        self.assertEqual(title_model.facts({"imdbRating": 0}), "★ 0")
-        self.assertEqual(title_model.facts({"genres": "Drama"}, {"ratings": "bad"}), "")
-        self.assertEqual(title_model.facts(None), "")
-
     def test_seasons_are_ascending_and_specials_come_last(self):
         meta = {"videos": [
             {"season": 2}, {"season": 0}, {"season": 1}, {"season": 2},

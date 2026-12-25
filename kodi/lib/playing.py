@@ -9,7 +9,6 @@ from . import model
 from .api import ApiError
 from .playback import RemotePlay, Report
 from .shell import audio_settings, facts, monitor, say, text
-from .sources import Search
 from .subtitles import Subtitles
 
 START_WAIT = 60
@@ -35,57 +34,11 @@ def stay(session):
         raise Left()
 
 
-def choose_source(session, target):
-    """The person's pick from the plain picker, or None."""
-    client = session.client
-    wait = xbmcgui.DialogProgressBG()
-    wait.create("Stremio Offline", text(32034))
-    try:
-        search = Search(client.source_parts(target[1], target[2]))
-        order = client.source_order()
-        while not search.done:
-            search.wait(len(search.raws))
-            stay(session)
-        found = model.arrange(search.wait(0), order)
-    finally:
-        wait.close()
-    stay(session)
-    if not found:
-        say(text(32026))
-        return None
-    lines = [xbmcgui.ListItem(one["label"], one["detail"], offscreen=True) for one in found]
-    at = xbmcgui.Dialog().select(text(32027), lines, useDetails=True)
-    return found[at] if at >= 0 else None
-
-
-def play(session, card, chosen=None, start=None):
-    """Plays `card["target"]`; True when it played to its end. `chosen` is a source as `model.source` makes it, `start` a position
-    in seconds; without them the person is asked."""
+def play(session, card, chosen, start=0):
+    """Plays the source `chosen`, made by `model.source`, of the title `card` from `start` seconds;
+    True when it played to its end."""
     client, target = session.client, card["target"]
-    remote = target[0] == "remote"
-    if chosen:
-        pass
-    elif remote:
-        return
-    elif target[0] == "file":
-        raw = client.library_source(target[1])
-        chosen = {"id": raw["sourceId"], "stableKey": raw.get("stableKey"), "addonKey": None}
-    else:
-        chosen = choose_source(session, target)
-        if not chosen:
-            return
-    known = {} if remote else client.progress(card["progressKey"]) or {}
-    stay(session)
-    position, duration = known.get("position") or card["position"], known.get("duration") or card["duration"]
-    if start is not None:
-        pass
-    elif model.resumable(position, duration):
-        at = xbmcgui.Dialog().contextmenu([text(32028) % model.seconds(position), text(32029)])
-        if at < 0:
-            return
-        start = position if at == 0 else 0
-    else:
-        start = 0
+    remote = chosen.get("remote") or {}
     stay(session)
 
     wait = xbmcgui.DialogProgressBG()
@@ -108,8 +61,8 @@ def play(session, card, chosen=None, start=None):
         return say(text(32030))
     direct = opened.get("mode") == "direct"
     log = None
-    if remote:
-        progress, log = {"title": card["name"]}, RemotePlay(target[1], target[2], chosen.get("mediaSourceId"), start)
+    if target[0] == "remote":
+        progress, log = {"title": card["name"]}, RemotePlay(target[1], target[2], remote.get("mediaSourceId"), start)
     else:
         progress = {"key": card["progressKey"], "title": card["name"]}
         if target[0] == "title":
@@ -121,6 +74,12 @@ def play(session, card, chosen=None, start=None):
         for name in ("addonKey", "stableKey"):
             if chosen.get(name):
                 progress[name] = chosen[name]
+        if chosen.get("local") and chosen.get("path"):
+            progress["path"] = chosen["path"]
+        if remote.get("libraryId") and remote.get("itemId"):
+            log = RemotePlay(remote["libraryId"], remote["itemId"], remote.get("mediaSourceId"), start, own=False)
+            if remote.get("mediaSourceId"):
+                progress["remote"] = {name: remote[name] for name in ("libraryId", "itemId", "mediaSourceId")}
     report = Report(client, opened["id"], progress, start, 0 if direct else opened.get("offset") or 0, log)
     started = False
     try:

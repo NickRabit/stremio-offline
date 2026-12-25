@@ -299,8 +299,7 @@ class Home(RowsPage):
                 return
             self._key = key
             self._card = card
-            size = len(card["name"])
-            for name, value in (("hero.row", row["title"].upper()), ("hero.name", card["name"]), ("hero.size", "1" if size <= 28 else "2" if size <= 44 else "3"),
+            for name, value in (("hero.row", row["title"].upper()), ("hero.name", card["name"]), ("hero.size", labels.name_size(card["name"])),
                                 ("hero.line", " · ".join(part for part in (card["year"], card["code"]) if part)), ("hero.text", card["subtitle"]),
                                 ("hero.bar", "bar%02d.png" % max(1, round(card["percent"] / 5)) if card["percent"] else ""),
                                 ("hero.watched", tv("tv_detail_watched") % card["percent"] if card["percent"] else "")):
@@ -406,7 +405,5 @@ class Home(RowsPage):
                     self.session.show(CataloguePage, "stremio-browse.xml", catalogue=card["whole"][1:])
                 else:
                     self.session.show(LibrariesPage, "stremio-browse.xml")
-            elif row == "resume" and self.plays and card["target"] and not card["pending"]:
-                self.session.play(card, after=self.played)
             else:
-                self.open_card(card)
+                self.open_card(card, autoplay=row == "resume" and self.plays and not card["pending"])

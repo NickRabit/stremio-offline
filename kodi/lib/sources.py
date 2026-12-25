@@ -7,7 +7,7 @@ from .api import ApiError
 
 # Seconds after which a source known to be good starts without waiting for the slow ones,
 # and how long an answer is used again.
-PATIENCE, FRESH = 5, 600
+PATIENCE, LONG_PATIENCE, FRESH = 5, 12, 600
 
 
 class Search:
@@ -63,9 +63,9 @@ class Search:
             return self.raws
 
 
-def enough(search, sources, stable_key):
+def enough(search, sources, stable_key, awaited=False):
     """Whether Play can start now: the source played last is here, or one that meets the rule is
-    and the others had their time."""
+    and the others had their time. `awaited` says the version the title was opened from is missing."""
     if stable_key and any(one["stableKey"] == stable_key for one in sources):
         return True
-    return time.time() - search.at > PATIENCE and any(one["fits"] == "meets" for one in sources)
+    return time.time() - search.at > (LONG_PATIENCE if awaited else PATIENCE) and any(one["fits"] == "meets" for one in sources)
