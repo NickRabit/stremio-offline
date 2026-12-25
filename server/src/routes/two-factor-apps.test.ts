@@ -11,7 +11,7 @@ import {
 } from "../auth.js";
 import { messageKeyOf } from "../errors.js";
 import { Store } from "../store.js";
-import { hashRecoveryCode, newTotpSecret, totpAt, totpCounter } from "../totp.js";
+import { hashRecoveryCode, newTotpSecret, TOTP_STEP_SECONDS, totpAt, totpCounter } from "../totp.js";
 import { findUserById, type Role, type TwoFactorApp, type TwoFactorRecord, type UserRecord } from "../users.js";
 import { privateAuthResponses, registerAuthRoutes } from "./auth.js";
 import type { RouteContext } from "./context.js";
@@ -261,6 +261,10 @@ test("an added app signs in, replays are refused, removal is isolated and the la
   assert.match(pending.setupId, /^tfs_[0-9a-f]{32}$/);
   assert.match(pending.otpauthUri, /^otpauth:\/\/totp\/Stremio%20Offline:owner\?secret=/);
 
+  // Three codes of one app follow, so the first has to be the step before; the clock must not enter
+  // the next step while they are sent.
+  const left = TOTP_STEP_SECONDS * 1000 - Date.now() % (TOTP_STEP_SECONDS * 1000);
+  if (left < 5000) await new Promise((resolve) => setTimeout(resolve, left + 10));
   const confirmed = await api(harness.base, "/api/auth/two-factor/apps", {
     method: "POST",
     cookie: enabled.cookie,
@@ -323,7 +327,7 @@ test("removing the app that approved an add cancels that add", async (t) => {
   assert.equal((await api(harness.base, "/api/auth/two-factor/apps", {
     method: "POST",
     cookie: enabled.cookie,
-    body: { setupId: tablet.setupId, code: codeAt(tablet.secret, -1), name: "Tablet" },
+    body: { setupId: tablet.setupId, code: codeAt(tablet.secret, 0), name: "Tablet" },
   })).status, 200);
 
   // The phone approves a third app, then is reported lost and removed with the tablet.
@@ -475,7 +479,7 @@ test("concurrent, replaced and retryable add setups retain exactly one usable pe
     body: { currentPassword: "current-secret", recoveryCode: enabled.recoveryCodes[0] },
   });
   const concurrentPending = await concurrentSetup.json() as { setupId: string; secret: string };
-  const concurrentCode = codeAt(concurrentPending.secret, -1);
+  const concurrentCode = codeAt(concurrentPending.secret, 0);
   const requests = await Promise.all([1, 2].map(() => api(harness.base, "/api/auth/two-factor/apps", {
     method: "POST",
     cookie: enabled.cookie,
