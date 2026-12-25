@@ -256,7 +256,7 @@ export interface MediaServerProvider {
   /** What the server's own search offers for a film or a series. */
   searchMatches?(token: string, item: { id: string; type: "movie" | "series" }, query: MatchQuery, signal?: AbortSignal): Promise<ProviderMatch[]>;
   /** The title of the library that `match` would join the item with. Only Plex joins. */
-  matchTwin?(token: string, library: ProviderLibraryScope, item: { id: string; type: string }, match: ProviderMatch, signal?: AbortSignal): Promise<{ id: string } | undefined>;
+  matchTwin?(token: string, library: ProviderLibraryScope, item: { id: string; type: string }, match: ProviderMatch, signal?: AbortSignal): Promise<{ id: string; episodeIds: string[] } | undefined>;
   applyMatch?(token: string, itemId: string, match: ProviderMatch, signal?: AbortSignal): Promise<void>;
   /** Asks the server to look up what the item lacks. It answers before it has done so. */
   refreshItem?(token: string, itemId: string, signal?: AbortSignal): Promise<void>;

@@ -47,7 +47,7 @@ const ITEM_TYPES_MAX = 4_096;
 const VERSIONS_MAX = 200;
 const STREAMS_MAX = 64;
 const SUBTITLE_INDEX_MAX = 1023;
-const DELETE_EPISODES_MAX = 5_000;
+const EPISODES_MAX = 5_000;
 const PATH_MAX = 4_096;
 
 export const OWNER_POLICY: RemoteAccountPolicy = Object.freeze({
@@ -1160,6 +1160,20 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
   }
 
   /** Plex deletes the files of the item and of everything under it, never the rest of a folder. */
+  /** Every episode below a series or a season, over pages shorter than asked. */
+  async function episodeRows(token: string, operation: "children" | "allLeaves", ratingKey: string, signal?: AbortSignal): Promise<Record<string, unknown>[]> {
+    const rows: Record<string, unknown>[] = [];
+    for (let total = 1; rows.length < total;) {
+      const page = await requestJson(operation, { ratingKey, start: rows.length, size: PAGE_MAX }, token, signal);
+      const container = containerFrom(page.body, "The Plex episode page");
+      const entries = Array.isArray(container.Metadata) ? container.Metadata.map((raw) => asObject(raw, "The Plex episode row")) : [];
+      total = totalFrom(container, page.headers);
+      if (total > EPISODES_MAX || (!entries.length && rows.length < total)) throw deletionUnclear();
+      rows.push(...entries);
+    }
+    return rows;
+  }
+
   async function deletion(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderDeletion> {
     const key = requiredDigits(itemId, "item id");
     if ((await changeRights(token, accountId, signal)).delete !== "all") throw deletionNotAllowed();
@@ -1178,15 +1192,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
       return { item, episodeIds: [], versions, files, stamp: [stamp] };
     }
     const episodesOf = async (operation: "children" | "allLeaves", ratingKey: string) => {
-      const rows: Record<string, unknown>[] = [];
-      for (let total = 1; rows.length < total;) {
-        const page = await requestJson(operation, { ratingKey, start: rows.length, size: PAGE_MAX }, token, signal);
-        const container = containerFrom(page.body, "The Plex episode page");
-        const entries = Array.isArray(container.Metadata) ? container.Metadata.map((raw) => asObject(raw, "The Plex episode row")) : [];
-        total = totalFrom(container, page.headers);
-        if (total > DELETE_EPISODES_MAX || (!entries.length && rows.length < total)) throw deletionUnclear();
-        rows.push(...entries);
-      }
+      const rows = await episodeRows(token, operation, ratingKey, signal);
       if (!rows.length) throw deletionUnclear();
       return rows.map((entry) => ({ id: requiredDigits(entry.ratingKey, "item id"), ...filesOf(entry) }));
     };
@@ -1254,14 +1260,16 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
   }
 
   /** Two titles of a library matched to the same one become a single title with the files of both. */
-  async function matchTwin(token: string, rawLibrary: ProviderLibraryScope, item: { id: string; type: string }, match: ProviderMatch, signal?: AbortSignal): Promise<{ id: string } | undefined> {
+  async function matchTwin(token: string, rawLibrary: ProviderLibraryScope, item: { id: string; type: string }, match: ProviderMatch, signal?: AbortSignal): Promise<{ id: string; episodeIds: string[] } | undefined> {
     const library = libraryScope(rawLibrary);
     const container = containerFrom((await requestJson("sectionAll", {
       key: library.remoteId, type: item.type === "movie" ? 1 : 2, sort: "titleSort", start: 0, size: PAGE_MAX, guid: match.guid,
     }, token, signal)).body, "The Plex library page");
     const rows = Array.isArray(container.Metadata) ? container.Metadata.map((raw) => asObject(raw, "The Plex metadata row")) : [];
     const twin = rows.find((row) => row.guid === match.guid && String(row.ratingKey) !== item.id);
-    return twin && { id: requiredDigits(twin.ratingKey, "item id") };
+    if (!twin) return undefined;
+    const episodes = item.type === "series" ? await episodeRows(token, "allLeaves", requiredDigits(item.id, "item id"), signal) : [];
+    return { id: requiredDigits(twin.ratingKey, "item id"), episodeIds: episodes.map((row) => requiredDigits(row.ratingKey, "item id")) };
   }
 
   async function applyMatch(token: string, itemId: string, match: ProviderMatch, signal?: AbortSignal): Promise<void> {

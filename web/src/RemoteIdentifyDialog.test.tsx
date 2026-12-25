@@ -126,6 +126,16 @@ describe("identifying on the media server", () => {
     expect(onDone, "the listing behind is read again").toHaveBeenCalledWith({ outcome: "unknown" });
   });
 
+  it("says it does not know when the answer got lost, and has the listing read again", async () => {
+    apply = () => { throw new TypeError("network"); };
+    await click(rows()[0]!);
+    await click(main()!);
+    expect(card().querySelector("[role=alert]")!.textContent).toContain("did not say");
+    expect(main()).toBeNull();
+    await escape();
+    expect(onDone).toHaveBeenCalledWith({ outcome: "unknown" });
+  });
+
   it("does not close while the server is changing the title", async () => {
     let finish!: (value: Response) => void;
     apply = () => new Promise<Response>((done) => { finish = done; });

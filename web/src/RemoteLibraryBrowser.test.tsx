@@ -10,7 +10,7 @@ import { clearTitleEnrichment } from "./title-enrichment";
 import { clearTitleExtras } from "./title-extras";
 import { emptyViews } from "./views";
 import type { Addon, LibraryView, RemoteCapabilities, RemoteItem, RemoteItemPage, RemoteLibrary, Stream } from "./types";
-import { readPlace, showPlace } from "./page-places";
+import { placesEdition, readPlace, showPlace } from "./page-places";
 
 const capabilities: RemoteCapabilities = { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false };
 const json = (body: unknown, status = 200) =>
@@ -90,6 +90,7 @@ class FakeIntersectionObserver {
   }
 }
 
+let match: () => Response;
 let root: Root;
 let host: HTMLDivElement;
 
@@ -234,6 +235,8 @@ beforeEach(() => {
     }
     if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+\/deletion$/.test(path)) return Promise.resolve(deletion(url, init));
     if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+\/delete$/.test(path)) return Promise.resolve(deleteReply(url, init));
+    if (path.endsWith("/matches")) return Promise.resolve(json({ token: "t", name: "Wrong", type: "movie", server: "Living room", library: "Films", items: [{ id: "0", name: "Right" }] }));
+    if (path.endsWith("/match")) return Promise.resolve(match());
     if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+$/.test(path)) { calls.item.push(url); return Promise.resolve(item(url, init)); }
     if (path.endsWith("/extras")) return Promise.resolve(extrasReply(url, init));
     if (path.endsWith("/film-series")) return Promise.resolve(json({ series: null }));
@@ -3688,5 +3691,49 @@ describe("RemoteLibraryBrowser deleting on the server", () => {
     await click(dialog()!.querySelector("button.primary.danger")!);
     await untilTrue(() => host.querySelector(".episode-card")?.textContent?.includes("Part 2") === true);
     expect(host.querySelector(".library-title-detail .hero h2")!.textContent).toBe("Show");
+  });
+});
+
+describe("identifying on the media server", () => {
+  const can: RemoteCapabilities = { ...capabilities, identify: true, refresh: true };
+  const identify = async () => {
+    await click(host.querySelector('[aria-label="Identify on the media server"]')!);
+    const card = document.querySelector(".remote-identify-card")!;
+    await untilBrowser(() => card.querySelector(".identify-results button") !== null);
+    await click(card.querySelector(".identify-results button")!);
+    await click(card.querySelector("footer .primary")!);
+    await untilBrowser(() => document.querySelector(".remote-identify-card") === null);
+  };
+
+  it("shows the open episode of the right show afterwards", async () => {
+    let right = false;
+    libraries = [library({ capabilities: can })];
+    const show = (): RemoteItem => ({ id: "s1", name: right ? "Right" : "Wrong", type: "series", providerIds: { imdb: right ? "tt2" : "tt1" } });
+    const pilot = (): RemoteItem => ({ id: "e1", name: right ? "Right pilot" : "Wrong pilot", type: "episode", seriesId: "s1", season: 1, episode: 1, providerIds: {} });
+    browse = (url) => json(page(url.searchParams.get("type") === "episode" ? [pilot()] : [show()], { capabilities: can }));
+    item = (url) => json({ item: url.pathname.endsWith("/e1") ? pilot() : show(), capabilities: can });
+    match = () => { right = true; return json({ outcome: "changed", itemId: "s1", name: "Right" }); };
+    await openRootLibrary();
+    await click(tileButtons()[0]!);
+    await untilBrowser(() => host.textContent!.includes("Wrong pilot"));
+    await identify();
+    await untilBrowser(() => host.querySelector(".library-title-detail")?.textContent?.includes("Right pilot") === true);
+    await flush();
+    expect(host.querySelector(".library-title-detail")!.textContent).not.toContain("Wrong");
+  });
+
+  it("does not let Forward bring the wrong title back", async () => {
+    let right = false;
+    libraries = [library({ capabilities: can })];
+    const film = (): RemoteItem => ({ id: "m1", name: right ? "Right" : "Wrong", type: "movie", providerIds: {} });
+    browse = () => json(page([film()], { capabilities: can }));
+    item = () => json({ item: film(), capabilities: can });
+    match = () => { right = true; return json({ outcome: "changed", itemId: "m1", name: "Right" }); };
+    await openRootLibrary();
+    await click(tileButtons()[0]!);
+    const before = placesEdition();
+    await identify();
+    expect(placesEdition()).toBeGreaterThan(before);
+    await untilBrowser(() => host.querySelector(".library-title-detail .hero h2")?.textContent === "Right");
   });
 });

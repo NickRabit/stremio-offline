@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { AppError } from "./errors.js";
 import { log } from "./logger.js";
-import type { ServerTitles } from "./media-server-delete.js";
+import { gatewayGaveUp, type ServerTitles } from "./media-server-delete.js";
 import type { MediaServerAuthority, MediaServerManager, RemoteChange } from "./media-server-manager.js";
 import type { ProviderItem } from "./media-server-provider.js";
 import { isMediaServerError, MediaServerError, type MediaServerKind } from "./media-server-types.js";
@@ -24,7 +24,7 @@ export interface MatchSearch {
 }
 
 /** `joined`: Plex made one title of two, and `itemId` is the one that stayed.
- *  `unknown`: the server did not answer and the title is still as it was. */
+ *  `unknown`: the title is still as it was, and the server may yet change it. */
 export interface MatchResult { outcome: "changed" | "joined" | "not-changed" | "unknown"; itemId?: string; name?: string }
 
 export interface MediaServerMatchingDeps {
@@ -70,6 +70,11 @@ const identityOf = (item: ProviderItem): string => createHash("sha256").update(J
   item.type, item.name, item.year ?? null, item.plexGuid ?? "",
   item.providerIds.imdb ?? "", item.providerIds.tmdb ?? "", item.providerIds.tvdb ?? "",
 ])).digest("hex");
+
+/** Whether the item already is the title that was chosen. */
+const isMatch = (item: ProviderItem, match: ProviderMatch): boolean => match.guid !== undefined
+  ? item.plexGuid === match.guid
+  : Object.entries(match.ids ?? {}).some(([name, id]) => (item.providerIds as Record<string, string | undefined>)[name.toLowerCase()] === id);
 
 /** Telling a media server which title an item is, and asking it to look up what it lacks. */
 export class MediaServerMatching {
@@ -190,10 +195,10 @@ export class MediaServerMatching {
     return `${change.connection.id}:${change.connection.generation}:${identityOf(item)}`;
   }
 
-  private async send(change: RemoteChange, before: ProviderItem, match: ProviderMatch, twin: { id: string } | undefined): Promise<MatchResult> {
+  private async send(change: RemoteChange, before: ProviderItem, match: ProviderMatch, twin: { id: string; episodeIds: string[] } | undefined): Promise<MatchResult> {
     const { provider, token, connection, itemId } = change;
     if (!provider.applyMatch) throw changeNotAllowed();
-    const titles: ServerTitles = { provider: connection.provider, serverId: connection.serverId, itemIds: new Set([itemId]) };
+    const titles: ServerTitles = { provider: connection.provider, serverId: connection.serverId, itemIds: new Set([itemId, ...twin?.episodeIds ?? []]) };
     let sent = false;
     let failure: unknown;
     try {
@@ -221,8 +226,9 @@ export class MediaServerMatching {
     const other = after !== undefined && identityOf(after) !== identityOf(before);
     if (other) await this.records(connection.id, () => this.deps.retitle({ provider: connection.provider, serverId: connection.serverId, item: after }));
     // Choosing the title it already is changes nothing, and the server says yes to that too.
-    if (other || (failure === undefined && after !== undefined)) return { outcome: "changed", itemId, name: after.name };
-    return { outcome: isMediaServerError(failure) && failure.status !== undefined && after !== undefined ? "not-changed" : "unknown" };
+    if (other || (failure === undefined && after !== undefined && isMatch(after, match))) return { outcome: "changed", itemId, name: after.name };
+    const refused = isMediaServerError(failure) && failure.status !== undefined && !gatewayGaveUp(failure.status);
+    return { outcome: refused && after !== undefined ? "not-changed" : "unknown" };
   }
 
   /** The item as it is afterwards. No answer is undefined. */
@@ -234,7 +240,7 @@ export class MediaServerMatching {
       provider.forgetTitles?.();
       try {
         found = await change.look((signal) => provider.detail(token, connection.accountId, itemId, signal));
-        if (identityOf(found) !== identityOf(before) && Object.keys(found.providerIds).length
+        if ((identityOf(found) !== identityOf(before) || isMatch(found, match)) && Object.keys(found.providerIds).length
           && (found.name !== before.name || found.name === match.name)) return found;
       } catch (error) {
         if (isMediaServerError(error) && error.code === "not-found") return "gone";

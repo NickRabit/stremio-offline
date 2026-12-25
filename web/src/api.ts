@@ -22,6 +22,10 @@ export class ApiError extends Error {
     readonly body?: Record<string, unknown>) { super(message); }
 }
 
+/** The request may have reached the server, and nobody said what became of it. */
+export const unanswered = (error: unknown): boolean => error instanceof ApiError && error.messageKey === undefined
+  && (error.status === 0 || error.status === 408 || error.code === "BAD_RESPONSE" || (error.status >= 502 && error.status <= 504));
+
 export class ChildRefusedError extends ApiError {
   constructor() {
     super(t("err.notAllowed"), 403, "CHILD_REFUSED", "err.notAllowed");

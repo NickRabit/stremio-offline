@@ -902,11 +902,11 @@ export class MediaServerPersonal {
   async retitle({ provider, serverId, item }: { provider: MediaServerKind; serverId: string; item: ProviderItem }): Promise<void> {
     if (item.type !== "movie" && item.type !== "series") return;
     const title = remoteTitleOf(item.type, item.providerIds);
-    const next = (record: RemoteMediaRecord): RemoteMediaRecord | undefined => {
+    const next = (record: RemoteMediaRecord, stored: unknown): RemoteMediaRecord | undefined => {
       if (record.provider !== provider || record.serverId !== serverId) return undefined;
       const own = record.itemId === item.id;
       if (!own && record.series?.id !== item.id) return undefined;
-      const { title: _old, ...rest } = record;
+      const { title: _old, ...rest } = stored as RemoteMediaRecord;
       return {
         ...rest,
         ...(own ? { name: item.name } : {}),
@@ -917,7 +917,7 @@ export class MediaServerPersonal {
     for (const key of [...this.seriesTitles.keys()]) if (key.endsWith(`\u0000${item.id}`)) this.seriesTitles.delete(key);
     const touched = (map: Record<string, unknown> | undefined) => Object.entries(map ?? {}).flatMap(([key, value]) => {
       const record = projectableRecord(key, value);
-      const changed = record && next(record);
+      const changed = record && next(record, value);
       return changed ? [[key, changed] as const] : [];
     });
     if (!this.store.users().some((user) => touched(this.mapOf(user.id)).length)) return;

@@ -774,9 +774,10 @@ test("Plex finds a season the server lists on a short second page", async () => 
   assert.deepEqual(made.calls.filter((call) => call.operation === "children" && call.args.ratingKey === "3").map((call) => call.args.start), [0, 1]);
 });
 
-const plexServer = (over: { allow?: unknown; episode?: Record<string, unknown>; children?: Array<Record<string, unknown>>; leaves?: Array<Record<string, unknown>>; movie?: Record<string, unknown>; page?: number } = {}) => transport(({ operation, args }) => {
+const plexServer = (over: { allow?: unknown; episode?: Record<string, unknown>; children?: Array<Record<string, unknown>>; leaves?: Array<Record<string, unknown>>; movie?: Record<string, unknown>; page?: number; held?: Array<Record<string, unknown>> } = {}) => transport(({ operation, args }) => {
   const episode = (id: number) => ({ ratingKey: String(id), guid: `plex://episode/${id}`, type: "episode", title: `E${id}`, Media: [{ id, Part: [{ file: `/media/shows/Show/e${id}.mkv` }] }] });
   switch (operation) {
+    case "sectionAll": return { MediaContainer: { Metadata: over.held ?? [] } };
     case "serverInfo": return { MediaContainer: { size: 0, ...("allow" in over ? over.allow === undefined ? {} : { allowMediaDeletion: over.allow } : { allowMediaDeletion: true }) } };
     case "metadata": return { MediaContainer: { Metadata: [args.ratingKey === "9"
       ? { ratingKey: "9", type: "movie", title: "Heat", guid: "plex://movie/9", Media: [
@@ -847,6 +848,12 @@ test("Plex: another library holds the files by the folders it is made of", async
   await assert.rejects(provider.libraryHolds!("token", "1", { remoteId: "7" }, ["/x"]), { code: "delete-unclear" });
 });
 
+test("Plex: a series about to be joined is known with its episodes", async () => {
+  const guid = "plex://show/0a";
+  const { provider } = plexServer({ page: 2, held: [{ ratingKey: "30", type: "show", title: "Show", guid }] });
+  assert.deepEqual(await provider.matchTwin!("token", { remoteId: "1" }, { id: "3", type: "series" }, { name: "Show", guid }), { id: "30", episodeIds: ["5", "6", "7"] });
+});
+
 test("Plex: a key that is not one number never becomes a delete", async () => {
   const { provider, calls } = plexServer();
   for (const id of ["9,10", "9/../10", "", "abc"]) await assert.rejects(provider.deleteItem!("token", id), { code: "invalid-response" });
@@ -879,7 +886,7 @@ test("Plex: only titles with an address of its own are offered, and the held one
   assert.deepEqual(calls[0]!.args, { ratingKey: "9", title: "tt0017136", year: 1927 });
   assert.deepEqual(await provider.searchMatches!("token", { id: "9", type: "movie" }, { title: "nothing" }), []);
   const library = { remoteId: "1", type: "movie" as const };
-  assert.deepEqual(await provider.matchTwin!("token", library, { id: "9", type: "movie" }, found[0]!), { id: "12" });
+  assert.deepEqual(await provider.matchTwin!("token", library, { id: "9", type: "movie" }, found[0]!), { id: "12", episodeIds: [] });
   assert.equal(await provider.matchTwin!("token", library, { id: "9", type: "movie" }, { name: "x", guid: "plex://movie/00" }), undefined);
   await provider.applyMatch!("token", "9", found[0]!);
   await provider.refreshItem!("token", "9");

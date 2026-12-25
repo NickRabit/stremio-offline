@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { X } from "lucide-react";
-import { api, describeError } from "./api";
+import { api, describeError, unanswered } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { t, useI18n } from "./i18n";
@@ -69,6 +69,7 @@ export function RemoteDeleteDialog({ libraryId, targets, onClose, onDeleted }: {
       setFailure(t(outcome === "unknown" ? "remoteDelete.unknown" : "remoteDelete.kept"));
       if (outcome !== "unknown") setAttempt((value) => value + 1);
     } catch (error) {
+      if (unanswered(error)) { setOver(true); setFailure(t("remoteDelete.unknown")); return; }
       setFailure(describeError(error));
       setAttempt((value) => value + 1);
     } finally {

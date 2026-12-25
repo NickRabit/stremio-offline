@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { usePagePlace } from "./page-places";
+import { placesOutdated, usePagePlace } from "./page-places";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, RefreshCw, Sparkles, Star, Trash2 } from "lucide-react";
@@ -1160,6 +1160,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     if (result.outcome === "joined") { afterDelete(item.id, t("remoteMatch.joined", { name })); return; }
     if (result.outcome === "changed") onNotify?.(t("remoteMatch.done", { name }));
     onPersonalChange?.();
+    placesOutdated();
     snapshots.current = snapshots.current.map((held) => ({ ...held, stale: true }));
     setNonce((value) => value + 1);
     const library = selectedRef.current;
@@ -1168,8 +1169,13 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       if (selectedRef.current?.id !== library.id) return;
       noteAllowed(library.id, item.id, answer);
       setSeries((current) => current?.id === item.id ? answer.item : current);
-      setDetail((current) => current?.id === item.id ? answer.item : current);
-      if (item.type === "series") setEpisodeNonce((value) => value + 1);
+      if (item.type !== "series") { setDetail((current) => current?.id === item.id ? answer.item : current); return; }
+      const open = detailRef.current;
+      if (open?.id !== item.id && open?.seriesId !== item.id) return;
+      // The open episode is of the old title too; the show picks one again.
+      setSources(null); setSourceError(""); setState(null); setStateError("");
+      setDetail(answer.item);
+      setEpisodeNonce((value) => value + 1);
     }).catch(() => undefined);
   };
   const refreshData = (libraryId: string, itemId: string) => {

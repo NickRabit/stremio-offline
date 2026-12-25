@@ -71,7 +71,7 @@ class FakeServer {
   artwork: { bytes: Uint8Array; contentType: string } | undefined;
   rights: ChangeRights = { delete: "all", identify: true, refresh: true };
   matches: ProviderMatch[] = [];
-  twin: { id: string } | undefined;
+  twin: { id: string; episodeIds: string[] } | undefined;
   queries: MatchQuery[] = [];
   applied: Array<[string, ProviderMatch]> = [];
   onApply: ((itemId: string, match: ProviderMatch) => void) | undefined;
@@ -1687,6 +1687,7 @@ test("the answer says what became of the title, whatever the server answered, an
     ["timed out but deleted", timeout, (server) => { delete server.detailOf.m1; }, "gone"],
     ["timed out and still there", timeout, () => undefined, "unknown"],
     ["failed and still there", new MediaServerError("unavailable", "broken", 500), () => undefined, "not-deleted"],
+    ["a proxy gave up waiting", new MediaServerError("unavailable", "gateway", 504), () => undefined, "unknown"],
     ["accepted and still there", undefined, () => undefined, "not-deleted"],
     ["nobody answers any more", timeout, (server) => { server.errors.detail = new MediaServerError("unavailable", "down"); }, "unknown"],
   ];
@@ -1849,12 +1850,15 @@ test("without the right, the switch or the server's leave nothing is identified,
 test("a title the library already holds is joined only when that was agreed to", async () => {
   await withMatching(async (harness, title) => {
     await api(harness.base, `${title.at}/state`, { method: "PATCH", body: { position: 40, duration: 100, mediaSourceId: "v1" } });
-    harness.server.twin = { id: "m9" };
+    harness.server.twin = { id: "m9", episodeIds: ["e1"] };
     harness.server.onApply = () => { delete harness.server.detailOf.m1; };
     const token = await title.token();
     assert.deepEqual(await keyOf(await title.apply({ token, id: "0" })), [409, "err.remoteMatchJoins"]);
-    harness.inUse.add("m1");
-    assert.deepEqual(await keyOf(await title.apply({ token, id: "0", join: true })), [409, "err.remoteDeleteInUse"]);
+    for (const id of ["m1", "e1"]) {
+      harness.inUse.clear();
+      harness.inUse.add(id);
+      assert.deepEqual(await keyOf(await title.apply({ token, id: "0", join: true })), [409, "err.remoteDeleteInUse"], id);
+    }
     assert.deepEqual(harness.server.applied, []);
     harness.inUse.clear();
     assert.deepEqual(await (await title.apply({ token, id: "0", join: true })).json(), { outcome: "joined", itemId: "m9", name: "Aliens" });
@@ -1869,7 +1873,8 @@ test("the answer says what became of the identification, and it is never sent tw
     ["timed out but changed", timeout, named, "changed"],
     ["timed out and as before", timeout, () => undefined, "unknown"],
     ["failed and as before", new MediaServerError("unavailable", "broken", 500), () => undefined, "not-changed"],
-    ["accepted and the same title", undefined, () => undefined, "changed"],
+    ["a proxy gave up waiting", new MediaServerError("unavailable", "gateway", 504), () => undefined, "unknown"],
+    ["accepted and nothing to see yet", undefined, () => undefined, "unknown"],
     ["nobody answers any more", undefined, (server) => { server.errors.detail = new MediaServerError("unavailable", "down"); }, "unknown"],
     ["gone without a title to join", undefined, (server) => { delete server.detailOf.m1; }, "unknown"],
   ];
@@ -1887,6 +1892,52 @@ test("the answer says what became of the identification, and it is never sent tw
     harness.server.onApply = () => undefined;
     harness.server.errors.applyMatch = new MediaServerError("authentication-required", "refused", 401);
     assert.deepEqual(await keyOf(await title.apply({ token, id: "0" })), [403, "err.remoteChangeNotAllowed"]);
+  });
+});
+
+test("choosing the title it already is counts as done", async () => {
+  await withMatching(async (harness, title) => {
+    harness.server.detailOf.m1 = { ...movie("m1", "Aliens"), providerIds: { imdb: "tt0090605" } };
+    const token = await title.token();
+    harness.server.onApply = () => undefined;
+    assert.deepEqual(await (await title.apply({ token, id: "0" })).json(), { outcome: "changed", itemId: "m1", name: "Aliens" });
+  });
+});
+
+test("another connection to the same server does not bring the old title back", async () => {
+  await withMatching(async (harness, title) => {
+    harness.server.detailOf.m1 = { id: "m1", name: "Old show", type: "series", providerIds: { imdb: "tt0000001" } };
+    harness.server.detailOf.e1 = { id: "e1", name: "Pilot", type: "episode", providerIds: {}, seriesId: "m1", season: 1, episode: 1 };
+    harness.server.ancestorsOf.e1 = ["lib-1"];
+    harness.server.accountId = "user-2";
+    const second = await harness.manager.createConnection(authority(admin), { provider: "jellyfin", name: "Second", baseUrl: "http://media.example", allowLan: false, allowLoopback: false, username: "other", password: "pw" });
+    const other = await harness.manager.attachLibrary(authority(admin), second.id, { remoteId: "lib-1" });
+    const watch = async (position: number) => {
+      harness.server.accountId = "user-2";
+      assert.equal((await api(harness.base, `/api/remote-libraries/${other.id}/items/e1/state`, { method: "PATCH", body: { position, duration: 1000 } })).status, 200);
+      harness.server.accountId = "user-1";
+    };
+    const stored = () => (Object.values(harness.store.userData(ADA).remoteMedia ?? {}) as Array<{ title?: { id: string } }>).map((record) => record.title?.id);
+    await watch(10);
+    assert.deepEqual(stored(), ["tt0000001"]);
+    assert.equal((await title.apply({ token: await title.token(), id: "0" })).status, 200);
+    assert.deepEqual(stored(), ["tt0090605"]);
+    await watch(20);
+    assert.deepEqual(stored(), ["tt0090605"]);
+  });
+});
+
+test("a new title leaves the rest of a record alone, its days until it is dropped too", async () => {
+  await withMatching(async (harness, title) => {
+    await api(harness.base, `${title.at}/state`, { method: "PATCH", body: { position: 40, duration: 100, mediaSourceId: "v1" } });
+    const orphanedAt = "2026-12-01T00:00:00.000Z";
+    await harness.store.update((state) => {
+      const map = state.userData![ADA]!.remoteMedia as Record<string, Record<string, unknown>>;
+      for (const key of Object.keys(map)) map[key] = { ...map[key], orphanedAt };
+    });
+    await title.apply({ token: await title.token(), id: "0" });
+    const record = Object.values(harness.store.userData(ADA).remoteMedia ?? {})[0] as Record<string, unknown>;
+    assert.deepEqual([record.name, record.position, record.orphanedAt], ["Aliens", 40, orphanedAt]);
   });
 });
 

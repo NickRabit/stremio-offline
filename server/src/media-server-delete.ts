@@ -34,6 +34,9 @@ export interface DeletionPreview {
 export type DeletionOutcome = "deleted" | "gone" | "not-deleted" | "unknown";
 
 /** Titles of one server, whichever connection or library here leads to them. */
+/** What a proxy in front of the server answers when it stopped waiting for it. */
+export const gatewayGaveUp = (status: number): boolean => status === 408 || (status >= 502 && status <= 504);
+
 export interface ServerTitles { provider: MediaServerKind; serverId: string; itemIds: ReadonlySet<string> }
 
 export interface MediaServerDeletionsDeps {
@@ -193,7 +196,7 @@ export class MediaServerDeletions {
     this.deps.forgetSearches(change.connection.id);
     if (there === undefined) return "unknown";
     // Without an answer the server may still be at it: a long series takes longer than a request.
-    const answered = failure === undefined || (isMediaServerError(failure) && failure.status !== undefined);
+    const answered = failure === undefined || (isMediaServerError(failure) && failure.status !== undefined && !gatewayGaveUp(failure.status));
     if (there) return answered ? "not-deleted" : "unknown";
     await this.deps.markGone(titles).catch((error: unknown) =>
       log("WARN", "The records of a deleted media-server title were not updated", { connectionId: change.connection.id, reason: error instanceof Error ? error.message : String(error) }));

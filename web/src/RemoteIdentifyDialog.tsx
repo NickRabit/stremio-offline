@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { Search, X } from "lucide-react";
-import { ApiError, api, describeError } from "./api";
+import { ApiError, api, describeError, unanswered } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { t, useI18n } from "./i18n";
@@ -74,6 +74,7 @@ export function RemoteIdentifyDialog({ libraryId, item, onClose, onDone }: {
       if (result.outcome !== "unknown") setAsked((current) => ({ ...current }));
     } catch (error) {
       if (saidKey(error) === "err.remoteMatchJoins") setJoins(true);
+      else if (unanswered(error)) { setOver(true); setFailure(t("remoteMatch.unknown")); }
       else {
         setFailure(describeError(error));
         if (saidKey(error) === "err.remoteMatchChanged") setAsked((current) => ({ ...current }));

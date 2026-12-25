@@ -403,8 +403,8 @@ cannot identify titles.
   lost connection the item is looked up by its id, not by its library: not found means
   *no longer on the server*, without claiming who deleted it. Found means *not deleted*
   only when the server had answered the delete; otherwise it may still be at it, so that is
-  *unknown*, as is no answer at all. An item that only left the library
-  was not deleted.
+  *unknown*, as is no answer at all. A proxy that gave up waiting (408, 502 to 504) is not an
+  answer of the server. An item that only left the library was not deleted.
 - After success, or when it is no longer on the server, the item is marked as gone
   for every account. That hides it from listings, search, sources and Continue watching
   and keeps the watch history. The star of an identified title belongs to the catalogue
@@ -422,11 +422,16 @@ cannot identify titles.
   leave this app, and a client cannot send its own.
 - Before it is applied the item is read again. When it is no longer the one the search was for,
   nothing is sent.
-- Afterwards the item is read again and says what became of it. No answer and the same title as
-  before is *unknown*; it is never sent twice.
+- Before two are joined, neither the title nor any of its episodes may be playing or being copied.
+- Afterwards the item is read again and says what became of it. The same title as before is
+  *unknown*, also when the server said yes, because it may still be at it; only choosing the title
+  it already is counts as done. It is never sent twice.
+- What is held about the title is dropped for every connection to that server, not only for the
+  one that changed it.
 - A server takes one change at a time from this app, a delete included, so that no title is joined
   between the last look at its files and their delete.
-- The records of every account take over the new name and ids. Plex titles of old agents, whose
+- The records of every account take over the new name and ids. A star is adopted by the new title and
+  stays with the old one too. Plex titles of old agents, whose
   address does not start with `plex://`, are not offered.
 - A refresh runs on the server in the background, so the interface says *requested*.
 

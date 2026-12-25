@@ -112,8 +112,8 @@ account has to be an administrator of the server.
   Jellyfin and Emby keep two titles. Emby 4.9 shows them as versions of one, but deleting takes
   only the files of the title it was asked for.
 - Positions and watched marks here stay with the title, under its new name. When Plex joined two,
-  the position in the title that went away is not carried over. A star given under the old, wrong
-  title stays with that one and has to be taken off by hand.
+  the position in the title that went away is not carried over. A star moves on to the
+  right title, and the wrong one keeps it too until somebody takes it off.
 - **Look up missing data** asks the server to fill in what the title lacks, of a series with all its
   episodes. Nothing that is there is replaced. It goes on in the background, and what it found
   shows the next time the title is opened. On Emby the connected account need not be an

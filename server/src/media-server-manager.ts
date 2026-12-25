@@ -2335,21 +2335,31 @@ export class MediaServerManager {
     });
   }
 
-  /** Forgets what is held about titles that are gone. Everything else of the connection, the
+  /** Two connections may lead to one server, under different accounts. */
+  private connectionsBeside(connectionId: string): ReadonlySet<string> {
+    const connections = this.store.mediaConnections();
+    const own = connections.find((connection) => connection.id === connectionId);
+    return new Set([connectionId, ...connections.filter((entry) => own && entry.provider === own.provider && entry.serverId === own.serverId).map((entry) => entry.id)]);
+  }
+
+  /** Forgets what is held about titles that are gone from the server. Everything else, the
    *  playback of other titles above all, stays. */
   forgetTitles(connectionId: string, itemIds: ReadonlySet<string>): void {
-    for (const [key, proof] of [...this.proofs]) if (proof.connectionId === connectionId && itemIds.has(proof.itemId)) this.proofs.delete(key);
-    for (const [key, proof] of [...this.originalProofs]) if (proof.connectionId === connectionId && itemIds.has(proof.itemId)) this.originalProofs.delete(key);
-    for (const [key, live] of [...this.livePlaybackAdmissions]) if (live.connectionId === connectionId && itemIds.has(live.itemId)) this.livePlaybackAdmissions.delete(key);
+    const beside = this.connectionsBeside(connectionId);
+    for (const [key, proof] of [...this.proofs]) if (beside.has(proof.connectionId) && itemIds.has(proof.itemId)) this.proofs.delete(key);
+    for (const [key, proof] of [...this.originalProofs]) if (beside.has(proof.connectionId) && itemIds.has(proof.itemId)) this.originalProofs.delete(key);
+    for (const [key, live] of [...this.livePlaybackAdmissions]) if (beside.has(live.connectionId) && itemIds.has(live.itemId)) this.livePlaybackAdmissions.delete(key);
     this.forgetTitleData(connectionId);
   }
 
-  /** Forgets what titles of the connection were like, and nothing about who may play them. */
+  /** Forgets what titles of the server were like, and nothing about who may play them. */
   forgetTitleData(connectionId: string): void {
-    this.dropPreviews(connectionId);
-    this.dropMetadata(connectionId);
-    this.index.invalidateConnection(connectionId);
-    this.runtimes.get(connectionId)?.provider.forgetTitles?.();
+    for (const id of this.connectionsBeside(connectionId)) {
+      this.dropPreviews(id);
+      this.dropMetadata(id);
+      this.index.invalidateConnection(id);
+      this.runtimes.get(id)?.provider.forgetTitles?.();
+    }
   }
 
   /** The legacy one-page episode list. It is a thin wrapper over `browseDirectory`: one
