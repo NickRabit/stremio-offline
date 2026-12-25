@@ -14,6 +14,17 @@ from .subtitles import Subtitles
 START_WAIT = 60
 
 
+class Film(xbmc.Player):
+    """Knows whether a film came to its own end or was stopped."""
+
+    def __init__(self):
+        super().__init__()
+        self.ended = False
+
+    def onPlayBackEnded(self):
+        self.ended = True
+
+
 class Left(Exception):
     """The person left while a title was being opened."""
 
@@ -42,7 +53,7 @@ def choose_source(session, target):
 
 
 def play(session, card, chosen=None, start=None):
-    """Plays `card["target"]`. `chosen` is a source as `model.source` makes it, `start` a position
+    """Plays `card["target"]`; True when it played to its end. `chosen` is a source as `model.source` makes it, `start` a position
     in seconds; without them the person is asked."""
     client, target = session.client, card["target"]
     if chosen:
@@ -112,20 +123,23 @@ def play(session, card, chosen=None, start=None):
         tag.setTitle(" ".join(part for part in (card["name"], card["under"]) if part))
         if direct and start:
             item.setProperty("StartOffset", str(start))
-        player = xbmc.Player()
+        player = Film()
         asked = time.time()
         player.play(address, item)
         started = watch(session, player, address, report, asked, opened, settings)
     finally:
+        session.ending = True
         report.finish()
     if not started and not session.closing:
         say(text(32030))
+    return started and player.ended
 
 
 def watch(session, player, address, report, asked, opened, settings):
     """Follows the film until it ends. False when it never began."""
     began = None
-    told = False
+    told = seen = False
+    away = 0
     while not monitor.abortRequested():
         if session.closing and began is None:
             player.stop()
@@ -147,7 +161,16 @@ def watch(session, player, address, report, asked, opened, settings):
                 note_film(opened, settings)
             full = duration if opened.get("mode") == "direct" else opened.get("duration") or 0
             report.tick(now, position, full, xbmc.getCondVisibility("Player.Paused"))
+            # Kodi plays on behind the windows when the person leaves the picture. Here that means stop.
+            if xbmc.getCondVisibility("Window.IsActive(fullscreenvideo)"):
+                seen, away = True, 0
+            elif seen and not xbmc.getCondVisibility("System.ScreenSaverActive | System.DPMSActive"):
+                away += 1
+                if away > 1:
+                    player.stop()
         elif began is not None:
+            # The word that it ended can come a moment after the picture is gone.
+            monitor.waitForAbort(0.3)
             return True
         elif now - asked > START_WAIT or (now - asked > 5 and not player.isPlaying() and not xbmc.getCondVisibility("Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)")):
             player.stop()

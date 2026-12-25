@@ -15,6 +15,8 @@ class Session:
         self.art = art
         self.busy = threading.Lock()
         self.film = None
+        self.ending = False
+        self.waiting = threading.Lock()
         self.closing = False
         self.result = "close"
         self._windows = []
@@ -39,15 +41,33 @@ class Session:
             window.close()
 
     def play(self, wanted, chosen=None, start=None, after=None):
-        """Plays in the background, one film at a time. `after` runs in the worker once it ends."""
-        if self.busy.acquire(False):
-            threading.Thread(target=self._play, args=(wanted, chosen, start, after), daemon=True).start()
+        """Plays in the background, one film at a time; a new one stops the one that plays.
+        `after(ended)` runs in the worker once it is over."""
+        if not self.opening() and self.waiting.acquire(False):
+            threading.Thread(target=self._take_over, args=(wanted, chosen, start, after), daemon=True).start()
 
-    def _play(self, wanted, chosen, start, after):
+    def opening(self):
+        """True while a film is on its way to the screen; another one has to wait."""
+        return self.busy.locked() and not self.film and not self.ending
+
+    def _take_over(self, wanted, chosen, start, after):
         try:
-            play(self, wanted, chosen, start)
-            if after and not self.closing:
-                after()
+            if self.film:
+                xbmc.Player().stop()
+            free = self.busy.acquire(timeout=20)
+        finally:
+            self.waiting.release()
+        if not free:
+            return
+        self.ending = False
+        ended = self._play(wanted, chosen, start)
+        if after and ended is not None and not self.closing:
+            after(ended)
+
+    def _play(self, wanted, chosen, start):
+        """Whether the film played to its end, or None when it did not get that far."""
+        try:
+            return bool(play(self, wanted, chosen, start))
         except Left:
             pass
         except ApiError as error:
@@ -61,4 +81,5 @@ class Session:
                 say(text(32033) % type(error).__name__)
         finally:
             self.film = None
+            self.ending = False
             self.busy.release()

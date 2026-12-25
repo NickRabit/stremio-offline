@@ -285,6 +285,11 @@ class Client:
             return order[5:]
         return order if order in ("size-desc", "size-asc", "addon") else (profiles[0] if profiles else "size-desc")
 
+    def still_watching(self):
+        """After how many episodes in a row to ask whether anybody watches; 0 is never."""
+        wanted = str(self.json("/api/settings").get("stillWatching") or "3")
+        return 0 if wanted == "off" else int(wanted) if wanted.isdigit() else 3
+
     def saved_titles(self):
         """The titles with a star; `key` is "type:id"."""
         return self.json("/api/watchlist")

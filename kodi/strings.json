@@ -23,7 +23,6 @@
   "32021": ["Refresh", "Obnovit"],
   "32022": ["Diagnostics", "Diagnostika"],
   "32023": ["Sign out", "Odhlásit"],
-  "32024": ["Back to the film", "Zpět k filmu"],
   "32025": ["This trial version plays films, episodes and library files. Series pages, folders and external libraries come later.", "Tahle zkušební verze přehraje filmy, díly a soubory z knihovny. Stránky seriálů, složky a externí knihovny přijdou později."],
   "32026": ["No source to play was found", "Nenašel se žádný zdroj k přehrání"],
   "32027": ["Choose a source", "Vyber zdroj"],
@@ -66,5 +65,10 @@
   "32066": ["No catalogue is available", "Žádný katalog není k dispozici"],
   "32067": ["Searching…", "Hledám…"],
   "32068": ["Some addons did not answer", "Některé doplňky neodpověděly"],
-  "32069": ["New search", "Nové hledání"]
+  "32069": ["New search", "Nové hledání"],
+  "32070": ["Films", "Filmy"],
+  "32071": ["Series", "Seriály"],
+  "32072": ["Next episode", "Další díl"],
+  "32073": ["Still watching?", "Pořád sleduješ?"],
+  "32074": ["Starts in %d s", "Začne za %d s"]
 }

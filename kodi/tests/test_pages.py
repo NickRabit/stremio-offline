@@ -11,6 +11,7 @@ fake_kodi.install()
 from lib.api import ApiError  # noqa: E402
 from lib.browse import CataloguePage, SearchPage  # noqa: E402
 from lib.home import Home  # noqa: E402
+from lib import playing, session  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
 
 
@@ -31,6 +32,9 @@ class Session:
 
     def leave(self, result):
         self.left, self.closing = result, True
+
+    def opening(self):
+        return False
 
     def play(self, wanted, chosen=None, start=None, after=None):
         self.played.append((wanted, chosen, start))
@@ -167,6 +171,39 @@ class TitlePageTest(unittest.TestCase):
         self.assertTrue(until(lambda: page.session.played))
         self.assertEqual(page.session.played[0][2], 300)
 
+    def test_an_episode_that_ended_leads_to_the_next_one_until_nobody_answers(self):
+        fake_kodi.Countdown.cancel = False
+        offers = [{**SOURCE, "kind": "remote", "sourceId": "x", "stableKey": "x", "addonKey": "other"},
+                  {**SOURCE, "kind": "remote", "sourceId": "y", "stableKey": "y", "addonKey": "a"}]
+        page = title(SHOW, sources=[{**offers[1], "stableKey": "k1"}], still_watching=3)
+        self.settled(page)
+        page.onClick(21)
+        self.assertTrue(until(lambda: len(page.session.played) == 1))
+        page.client.answers["sources"] = offers
+        for count in (2, 3):
+            page.played(True)
+            self.assertTrue(until(lambda: len(page.session.played) == count))
+        self.assertEqual([one[0]["progressKey"][-3:] + one[1]["id"] for one in page.session.played], ["1:1y", "1:2y", "1:3y"])
+        fake_kodi.Dialog.answers[:] = [False]
+        page.played(True)
+        self.assertTrue(until(lambda: not fake_kodi.Dialog.answers))
+        fake_kodi.Dialog.answers[:] = [True]
+        page.played(True)
+        self.assertTrue(until(lambda: len(page.session.played) == 4))
+        self.assertEqual(page.session.played[3][0]["progressKey"], "series:tt2:2:1")
+
+    def test_a_stopped_episode_or_a_cancelled_countdown_starts_nothing(self):
+        page = title(SHOW, still_watching=0)
+        self.settled(page)
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
+        page.played(False)
+        fake_kodi.Countdown.cancel = True
+        page.played(True)
+        time.sleep(0.1)
+        fake_kodi.Countdown.cancel = False
+        self.assertEqual(len(page.session.played), 1)
+
     def test_a_failed_title_can_be_tried_again_and_a_lost_sign_in_leaves(self):
         answers = [ApiError(502, "x", "Down"), {"name": "Name"}]
         page = title(FILM, meta=lambda *args: answers.pop(0))
@@ -282,3 +319,72 @@ class HomeTest(unittest.TestCase):
         started.append(1)
         page.onInit()
         self.assertTrue(until(lambda: [row["id"] for row in page.shown] == ["resume", "recent"]))
+
+
+class PlayingTest(unittest.TestCase):
+    def follow(self, conditions):
+        """Runs `watch` over a film; every step says which conditions hold, and the last one ends the film."""
+        steps, ticks = list(conditions), []
+
+        class Player:
+            stopped = False
+
+            def isPlayingVideo(self):
+                return bool(steps) and not self.stopped
+
+            isPlaying = isPlayingVideo
+
+            def getPlayingFile(self):
+                return "film"
+
+            def getTime(self):
+                return 10
+
+            def getTotalTime(self):
+                return 100
+
+            def stop(self):
+                self.stopped = True
+
+        player, real = Player(), playing.xbmc.getCondVisibility
+        playing.xbmc.getCondVisibility = lambda what: bool(steps) and any(one in what for one in steps[0])
+        playing.monitor.waitForAbort = lambda seconds: steps and steps.pop(0) and False
+        report = type("Report", (), {"tick": lambda self, *args: ticks.append(args)})()
+        try:
+            self.assertTrue(playing.watch(Session(None), player, "film", report, time.time(), {"mode": "direct"}, {}))
+        finally:
+            playing.xbmc.getCondVisibility = real
+            del playing.monitor.waitForAbort
+        return player.stopped
+
+    def test_leaving_the_picture_stops_the_film(self):
+        self.assertTrue(self.follow([["fullscreenvideo"], ["fullscreenvideo"], ["-"], ["-"], ["-"]]))
+
+    def test_the_screen_saver_a_blink_and_a_film_not_yet_on_screen_do_not(self):
+        self.assertFalse(self.follow([["-"], ["-"], ["-"], ["fullscreenvideo"], ["-"], ["fullscreenvideo"], ["ScreenSaverActive"], ["ScreenSaverActive"], ["ScreenSaverActive"], ["fullscreenvideo"]]))
+
+
+class SessionTest(unittest.TestCase):
+    def test_a_new_film_takes_over_and_one_that_opens_is_left_alone(self):
+        real, gate, begun, over = session.play, threading.Event(), [], []
+
+        def play(own, wanted, chosen, start):
+            begun.append(wanted)
+            gate.wait(3)
+            gate.clear()
+            return wanted == "b"
+
+        session.play = play
+        session.xbmc.Player = type("Player", (), {"stop": lambda self: gate.set()})
+        try:
+            own = session.Session(None, None)
+            own.play("a", after=over.append)
+            self.assertTrue(until(own.opening))
+            own.play("ignored")
+            own.film = "address"
+            own.play("b", after=over.append)
+            self.assertTrue(until(lambda: begun == ["a", "b"]))
+            gate.set()
+            self.assertTrue(until(lambda: over == [False, True] and not own.busy.locked()))
+        finally:
+            session.play, session.xbmc.Player = real, object

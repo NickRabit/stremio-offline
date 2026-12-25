@@ -74,7 +74,7 @@ class Dialog:
     def select(self, *args, **more):
         return Dialog.answers.pop(0)
 
-    contextmenu = input = select
+    contextmenu = input = yesno = select
 
     def ok(self, title, words):
         Dialog.said.append(words)
@@ -88,6 +88,18 @@ class Progress:
 
     def close(self):
         Progress.open -= 1
+
+
+class Countdown(Progress):
+    """The dialog with Cancel; `cancel` presses it."""
+
+    cancel = False
+
+    def update(self, *args):
+        pass
+
+    def iscanceled(self):
+        return Countdown.cancel
 
 
 class Addon:
@@ -107,7 +119,7 @@ def install():
     xbmc.convertLanguage = lambda language, form: {"cze": "cs", "ces": "cs", "cs": "cs", "eng": "en", "en": "en"}.get(language, "")
     xbmc.Monitor = type("Monitor", (), {"abortRequested": lambda self: False, "waitForAbort": lambda self, s: False})
     xbmc.Player = object
-    gui.WindowXML, gui.ListItem, gui.Dialog, gui.DialogProgressBG = WindowXML, ListItem, Dialog, Progress
+    gui.WindowXML, gui.ListItem, gui.Dialog, gui.DialogProgressBG, gui.DialogProgress = WindowXML, ListItem, Dialog, Progress, Countdown
     addon.Addon = Addon
     vfs.translatePath = lambda path: path
     sys.modules.update(xbmc=xbmc, xbmcgui=gui, xbmcaddon=addon, xbmcvfs=vfs)

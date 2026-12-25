@@ -102,8 +102,9 @@ def _progress_key(raw, target):
     return "%s:%s" % (target[1], target[2])
 
 
-def rows(home, titles):
-    """The rows of one Home answer that have something to show, in the server's order."""
+def rows(home, titles, kinds=None):
+    """The rows of one Home answer that have something to show, in the server's order. `kinds` names
+    films and series: an addon often calls both of its catalogues the same."""
     out = []
     for entry in home.get("order") or []:
         row = (home.get("rows") or {}).get(entry.get("id"))
@@ -114,6 +115,9 @@ def rows(home, titles):
             title = entry.get("title") or titles.get(entry["id"], "")
             if row.get("title"):
                 title = "%s · %s" % (title, row["title"]) if title else row["title"]
+            kind = (kinds or {}).get((str(entry["id"]).split(":") + ["", ""])[2]) if str(entry["id"]).startswith("catalog:") else None
+            if kind:
+                title = "%s · %s" % (title, kind)
             out.append({"id": entry["id"], "title": title, "wide": entry["id"] in WIDE_ROWS, "cards": cards})
     return out
 
@@ -137,7 +141,7 @@ def source(raw, rule=None):
     name = hints.get("filename") or raw.get("title") or raw.get("name") or ""
     where = raw.get("libraryName") or raw.get("addonName") or ""
     return {
-        "id": raw["sourceId"], "stableKey": raw.get("stableKey"), "addonKey": raw.get("addonKey"),
+        "id": raw["sourceId"], "group": hints.get("bingeGroup"), "local": raw.get("kind") == "library", "stableKey": raw.get("stableKey"), "addonKey": raw.get("addonKey"),
         "label": " · ".join(part for part in first + [where, size(hints.get("videoSize"))] if part) or str(name).split("\n")[0],
         "fits": ((raw.get("rules") or {}).get(rule) or {}).get("status"),
         "detail": str(name).replace("\n", " "),
@@ -170,6 +174,20 @@ def pick(sources, stable_key=None):
         if found:
             return found
     return None
+
+
+def follow(sources, before, stable_key=None):
+    """The source of the next episode: the one played there last, else one like `before` that does
+    not break the rule, else what Play would start."""
+    if stable_key and any(one["stableKey"] == stable_key for one in sources):
+        return pick(sources, stable_key)
+    if before and before.get("addonKey") and not before.get("local"):
+        same = [one for one in sources if one["addonKey"] == before["addonKey"] and one["fits"] != "breaks"]
+        group = before.get("group")
+        found = next((one for one in same if group and one["group"] == group), None) or pick(same)
+        if found:
+            return found
+    return pick(sources)
 
 
 PASSTHROUGH = (("ac3", "ac3passthrough"), ("eac3", "eac3passthrough"), ("dts", "dtspassthrough"), ("truehd", "truehdpassthrough"))

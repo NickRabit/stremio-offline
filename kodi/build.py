@@ -13,7 +13,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from lib import picture  # noqa: E402
-from skin import browse, home, pair, title  # noqa: E402
+from skin import browse, home, icons, pair, title  # noqa: E402
 
 ADDON = "script.stremio.offline"
 def write_po(folder, language, column):
@@ -40,6 +40,7 @@ def build(out):
     shutil.copy(HERE.parent / "LICENSE", root / "LICENSE.txt")
     for name, page in (("home", home), ("pair", pair), ("title", title), ("browse", browse)):
         (skin / ("stremio-%s.xml" % name)).write_text(page.xml(), "utf-8")
+    icons.write(media)
     (media / "white.png").write_bytes(picture.png(8, 8, lambda x, y: (255, 255, 255, 255)))
     (media / "frame.png").write_bytes(picture.png(24, 24, lambda x, y: (255, 255, 255, 255 if min(x, y, 23 - x, 23 - y) < 5 else 0)))
     (media / "shade.png").write_bytes(picture.png(96, 54, lambda x, y: (255, 255, 255, int(255 * min(1, x / 60) * min(1, (53 - y) / 30)))))

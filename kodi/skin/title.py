@@ -18,17 +18,30 @@ def _backdrop_list():
             '<focusedlayout width="1" height="1">%s</focusedlayout></control>') % (layout, layout)
 
 
+def _icon(own, name, _, more="", on=None):
+    """A square button. `on` is the condition that shows its filled picture."""
+    textures = "".join("<%s>icon-%s%s.png</%s>" % (tag, name, state, tag) for tag, state in (("texturefocus", "-focus"), ("texturenofocus", "")))
+    if on:
+        textures += "".join("<%s>icon-%s-on%s.png</%s>" % (tag, name, state, tag) for tag, state in (("alttexturefocus", "-focus"), ("alttexturenofocus", "")))
+        textures += "<usealttexture>%s</usealttexture>" % on
+    kind = "togglebutton" if on else "button"
+    return '<control type="%s" id="%d"><width>76</width><height>76</height>%s<label></label>%s</control>' % (kind, own, textures, more)
+
+
+def _caption(own, words):
+    """What the focused icon does, written right of the icons."""
+    return label(0, 0, 700, 76, "font13", MUTED, words, "<aligny>center</aligny><visible>Control.HasFocus(%d)</visible>" % own)
+
+
 def _actions():
-    parts = [
-        button(21, 0, 0, 300, 76, "$INFO[Window.Property(play)]"),
-        button(22, 0, 0, 300, 76, "$ADDON[%s 32042]" % ADDON,
-               "<visible>String.IsEqual(Window.Property(resume),1)</visible>"),
-        button(23, 0, 0, 220, 76, "$ADDON[%s 32043]" % ADDON),
-        button(24, 0, 0, 380, 76, "$INFO[Window.Property(star)]",
-               "<visible>!String.IsEmpty(Window.Property(star))</visible>"),
-        button(25, 0, 0, 340, 76, "$INFO[Window.Property(mark)]",
-               "<visible>!String.IsEmpty(Window.Property(mark))</visible>"),
-    ]
+    icons = (
+        (22, "restart", "$ADDON[%s 32042]" % ADDON, "<visible>String.IsEqual(Window.Property(resume),1)</visible>", None),
+        (23, "sources", "$ADDON[%s 32043]" % ADDON, "", None),
+        (24, "star", "$INFO[Window.Property(star)]", "<visible>!String.IsEmpty(Window.Property(star))</visible>", "String.IsEqual(Window.Property(starred),1)"),
+        (25, "seen", "$INFO[Window.Property(mark)]", "<visible>!String.IsEmpty(Window.Property(mark))</visible>", "String.IsEqual(Window.Property(marked),1)"),
+    )
+    parts = [button(21, 0, 0, 320, 76, "$INFO[Window.Property(play)]")]
+    parts += [_icon(*icon) for icon in icons] + [_caption(own, words) for own, _, words, _, _ in icons]
     return ('<control type="group"><height>100</height><control type="grouplist" id="20"><left>0</left><top>0</top><width>%d</width><height>76</height>'
             '<orientation>horizontal</orientation><itemgap>10</itemgap><onup>20</onup><ondown>70</ondown>%s</control></control>') % (
         WIDTH, "".join(parts))

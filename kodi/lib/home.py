@@ -32,14 +32,15 @@ class Home(RowsPage):
         began = time.time()
         first = self.client.home()
         names = {row: text(number) for row, number in ROW_NAMES.items()}
+        kinds = {"movie": text(32070), "series": text(32071)}
         order = [entry["id"] for entry in first.get("order") or [] if entry["id"] != "confirm"]
-        ready = {row["id"]: row for row in model.rows(first, names)}
+        ready = {row["id"]: row for row in model.rows(first, names, kinds)}
         have = first.get("rows") or {}
         facts["first answer"] = "%d ms" % ((time.time() - began) * 1000)
 
         def later(row):
             try:
-                return model.rows(self.client.home([row]), names)
+                return model.rows(self.client.home([row]), names, kinds)
             except ApiError as error:
                 if error.status == 401:
                     raise
@@ -70,7 +71,7 @@ class Home(RowsPage):
     def returned(self):
         self.work(self._refresh_resume)
 
-    def played(self):
+    def played(self, ended=False):
         self._refresh_resume(self.turn)
 
     def _refresh_resume(self, turn):
@@ -96,14 +97,10 @@ class Home(RowsPage):
             self.menu()
 
     def menu(self):
-        playing = self.session.film is not None and xbmc.Player().isPlayingVideo()
-        choices = [("film", 32024)] if playing else []
-        choices += [("close", 32020), ("refresh", 32021), ("facts", 32022), ("signout", 32023)]
+        choices = [("close", 32020), ("refresh", 32021), ("facts", 32022), ("signout", 32023)]
         at = xbmcgui.Dialog().select("Stremio Offline", [text(number) for _, number in choices])
         chosen = choices[at][0] if at >= 0 else None
-        if chosen == "film":
-            xbmc.executebuiltin("ActivateWindow(fullscreenvideo)")
-        elif chosen in ("close", "signout"):
+        if chosen in ("close", "signout"):
             self.session.leave(chosen)
         elif chosen == "refresh":
             self.load()

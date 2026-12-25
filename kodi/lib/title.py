@@ -11,9 +11,11 @@ import xbmcgui
 from . import model, title_model
 from .api import ApiError
 from .page import RETRY, RowsPage
-from .shell import BACK, explain, say, text
+from .shell import BACK, explain, monitor, say, text
 
 UNSTARRED, STARRED = 32056, 32057
+# Seconds before the next episode starts; milliseconds before "Still watching?" gives up.
+NEXT_WAIT, STILL_WAIT = 8, 600000
 
 
 class TitlePage(RowsPage):
@@ -45,6 +47,8 @@ class TitlePage(RowsPage):
         self._refreshing_turn = None
         self._refresh_again = False
         self._season_lock = threading.RLock()
+        self._last = None
+        self._in_row = 0
 
     def start(self):
         self.load()
@@ -202,7 +206,11 @@ class TitlePage(RowsPage):
             return
         key = "%s:%s" % (self.kind, self.title_id)
         wanted = any(isinstance(one, dict) and one.get("key") == key for one in data)
+        self._write_star(wanted)
+
+    def _write_star(self, wanted):
         self.setProperty("star", text(STARRED if wanted else UNSTARRED))
+        self.setProperty("starred", "1" if wanted else "")
 
     def _show_ready(self, turn):
         if not self.current(turn):
@@ -270,6 +278,7 @@ class TitlePage(RowsPage):
 
     def _write_mark(self, watched):
         self.setProperty("mark", text(32045) if watched else text(32044))
+        self.setProperty("marked", "1" if watched else "")
 
     def _update_properties(self):
         if self.kind != "series":
@@ -383,7 +392,7 @@ class TitlePage(RowsPage):
 
     def _claim_start(self):
         with self._lock:
-            if self._starting_turn == self.turn or self.session.busy.locked():
+            if self._starting_turn == self.turn or self.session.opening():
                 return None
             self._starting_turn = self.turn
             return self.turn
@@ -397,9 +406,10 @@ class TitlePage(RowsPage):
         turn = self._claim_start()
         if turn is None:
             return
+        self._in_row = 0
         self.work(self._load_and_play, beginning, episode)
 
-    def _load_and_play(self, turn, beginning, episode):
+    def _load_and_play(self, turn, beginning, episode, before=None):
         try:
             if not self.current(turn):
                 return
@@ -423,7 +433,7 @@ class TitlePage(RowsPage):
             if not self.current(turn):
                 return
             stable = position.get("stableKey") if isinstance(position, dict) else None
-            chosen = model.pick(sources, stable)
+            chosen = model.follow(sources, before, stable)
             if chosen:
                 self._start_chosen(target, chosen, start, position)
             elif sources:
@@ -442,6 +452,7 @@ class TitlePage(RowsPage):
         card = title_model.play_card(
             self.kind, self.title_id, target["name"], target["poster"], position,
             season=target["season"], episode=target["episode"], episode_name=target["episode_name"])
+        self._last = (target["season"], target["episode"], source)
         self.session.play(card, chosen=source, start=start, after=self.played)
 
     def _begin_sources(self):
@@ -516,10 +527,11 @@ class TitlePage(RowsPage):
 
     def _click_source(self):
         index = self.getControl(80).getSelectedPosition()
-        if not self._panel_target or not 0 <= index < len(self.sources) or self.session.busy.locked():
+        if not self._panel_target or not 0 <= index < len(self.sources) or self.session.opening():
             return
         target, source, start = self._panel_target, self.sources[index], self._panel_start
         self._close_panel(21)
+        self._in_row = 0
         self._start_chosen(target, source, start)
 
     def _toggle_star(self):
@@ -527,10 +539,10 @@ class TitlePage(RowsPage):
         if not old:
             return
         wanted = old == text(UNSTARRED)
-        self.setProperty("star", text(STARRED if wanted else UNSTARRED))
-        self.work(self._save_star, wanted, old)
+        self._write_star(wanted)
+        self.work(self._save_star, wanted)
 
-    def _save_star(self, turn, wanted, old):
+    def _save_star(self, turn, wanted):
         meta = self.meta or {}
         try:
             self.client.save_title(
@@ -540,7 +552,7 @@ class TitlePage(RowsPage):
             if error.status == 401:
                 raise
             if self.current(turn):
-                self.setProperty("star", old)
+                self._write_star(not wanted)
                 say(explain(error))
 
     def _toggle_watched(self):
@@ -585,8 +597,48 @@ class TitlePage(RowsPage):
     def returned(self):
         self._queue_refresh()
 
-    def played(self):
+    def played(self, ended=False):
         self._queue_refresh()
+        if ended and self.kind == "series" and self._last:
+            self.work(self._go_on, *self._last)
+
+    def _go_on(self, turn, season, episode, source):
+        """Offers the next episode and plays it, unless the person says no."""
+        episode = title_model.after(self.meta or {}, season, episode)
+        if not episode or not self.current(turn):
+            return
+        known, most = self._optional(self.client.still_watching)
+        most = most if known else 3
+        if not self.current(turn):
+            return
+        details = self._episode_details(*episode) or {}
+        words = " · ".join(part for part in ("S%02dE%02d" % episode, details.get("name")) if part)
+        if most and self._in_row + 1 >= most:
+            if not xbmcgui.Dialog().yesno(text(32073), words, autoclose=STILL_WAIT):
+                return
+            self._in_row = 0
+        else:
+            if not self._count_down(turn, words):
+                return
+            self._in_row += 1
+        claimed = self._claim_start() if self.current(turn) else None
+        if claimed is not None:
+            self.next_episode = episode
+            self._load_and_play(claimed, False, episode, source)
+
+    def _count_down(self, turn, words):
+        """False when the person stopped it."""
+        box = xbmcgui.DialogProgress()
+        box.create(text(32072), words)
+        try:
+            for step in range(NEXT_WAIT * 5):
+                if box.iscanceled() or not self.current(turn) or monitor.abortRequested():
+                    return False
+                box.update(step * 100 // (NEXT_WAIT * 5), words + "\n" + text(32074) % (NEXT_WAIT - step // 5))
+                xbmc.sleep(200)
+            return not box.iscanceled()
+        finally:
+            box.close()
 
     def _queue_refresh(self):
         with self._lock:
@@ -674,7 +726,7 @@ class TitlePage(RowsPage):
         if not 0 <= at < len(found):
             return
         episode = (season, found[at]["episode"])
-        if self.session.busy.locked():
+        if self.session.opening():
             return
         self.next_episode = episode
         self._update_properties()

@@ -141,6 +141,18 @@ def _position_target(position, series_id):
     return season, episode
 
 
+def after(meta, season, episode, today=None):
+    """The episode that follows, or None at the end or before its release. Specials lead nowhere."""
+    today = date.today().isoformat() if today is None else today
+    if season == 0:
+        return None
+    regular = [(number, one) for number in seasons(meta) if number != 0 for one in episodes(meta, number)]
+    at = next((at for at, (number, one) in enumerate(regular) if (number, one["episode"]) == (season, episode)), None)
+    if at is None or at + 1 >= len(regular) or _future(regular[at + 1][1], today):
+        return None
+    return regular[at + 1][0], regular[at + 1][1]["episode"]
+
+
 def next_up(meta, watched, positions, series_id, wanted=None, today=None):
     today = date.today().isoformat() if today is None else today
     wanted = _pair(wanted)

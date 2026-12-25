@@ -84,8 +84,8 @@ class Page(xbmcgui.WindowXML):
         else:
             say(text(32025))
 
-    def played(self):
-        """A film started from this page has ended. Runs in a worker."""
+    def played(self, ended=False):
+        """A film started from this page is over; `ended` when it played to its end. Runs in a worker."""
 
 
 class RowsPage(Page):
