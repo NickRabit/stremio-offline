@@ -421,6 +421,29 @@ it("a refused grant leaves the checkbox as it was and reports why", async () => 
   expect(host.querySelector<HTMLInputElement>('input[aria-label="Films is visible to this account"]')?.checked).toBe(false);
 });
 
+it("takes a deleted account off the list even when the list cannot be read again", async () => {
+  vi.stubGlobal("confirm", () => true);
+  const onNotify = vi.fn();
+  const onError = vi.fn();
+  await mount({
+    session: admin,
+    users: [account({ id: "usr_00000002", username: "bob", role: "user" }), account()],
+    onNotify, onError,
+  });
+  const answering = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  let deleted = false;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") { deleted = true; return new Response(null, { status: 204 }); }
+    return deleted ? json({ error: "offline" }, 502) : answering(url, init);
+  });
+  await clickText("Edit");
+  await clickText("Delete account");
+  await flush();
+  expect(onNotify).toHaveBeenCalledTimes(1);
+  expect(onError).toHaveBeenCalled();
+  expect(host.textContent).not.toContain("bob");
+});
+
 it("the delete confirmation names all three outcomes", async () => {
   const confirmMock = vi.fn((_message?: string) => false);
   vi.stubGlobal("confirm", confirmMock);

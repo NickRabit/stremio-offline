@@ -206,7 +206,8 @@ export class HomeCatalogCache {
 
   private store(key: string, items: MetaItem[]) {
     this.entries.delete(key);
-    this.entries.set(key, { items, at: this.now() });
+    // An empty shelf is often an addon whose own source is down, so it is never taken as fresh.
+    this.entries.set(key, { items, at: items.length ? this.now() : this.now() - this.freshMs - 1 });
     while (this.entries.size > this.maxEntries) {
       const oldest = this.entries.keys().next();
       if (oldest.done) break;

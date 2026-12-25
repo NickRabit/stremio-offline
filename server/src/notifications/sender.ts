@@ -52,6 +52,8 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 const timestamp = (value: number) => new Date(value).toISOString();
 
+const STOP_GRACE_MS = 1_000;
+
 interface DueDelivery {
   id: string;
   destination: string;
@@ -73,6 +75,7 @@ export class NotificationSender {
   private readonly newId: () => string;
   private timer: ReturnType<typeof setInterval> | undefined;
   private running: Promise<void> | undefined;
+  private stopping = false;
 
   constructor(deps: NotificationSenderDeps) {
     this.deps = deps;
@@ -82,6 +85,7 @@ export class NotificationSender {
 
   start(): void {
     if (this.timer || !this.deps.database) return;
+    this.stopping = false;
     this.timer = setInterval(() => {
       void this.runOnce().catch((error) => {
         log("WARN", "Notification sender pass failed", { reason: messageOf(error) });
@@ -90,10 +94,19 @@ export class NotificationSender {
     this.timer.unref?.();
   }
 
-  async stop(): Promise<void> {
+  /** Waits for the message on its way, not for the rest of the pass, and not for long: a shutdown
+   *  has a few seconds in all, and what was not sent waits in the database for the next start. */
+  async stop(graceMs = STOP_GRACE_MS): Promise<void> {
+    this.stopping = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = undefined;
-    await this.running;
+    if (!this.running) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([
+      this.running.catch(() => undefined),
+      new Promise<void>((resolve) => { timer = setTimeout(resolve, graceMs); }),
+    ]);
+    clearTimeout(timer);
   }
 
   async recover(): Promise<void> {
@@ -145,6 +158,7 @@ export class NotificationSender {
       [timestamp(now)],
     );
     for (const delivery of deliveries) {
+      if (this.stopping) return;
       try {
         await this.deliver(database, delivery);
       } catch (error) {

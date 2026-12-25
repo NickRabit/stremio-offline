@@ -7,9 +7,10 @@ import { AppError } from "../errors.js";
 import { images } from "../images.js";
 import { activityItems, calendarFeed, calendarItems, CALENDAR_MAX_SPAN_MS, downloadEligibility, parseFollowDefaults, undatedCalendarItems, type Follow, type FollowAutoDownload, type FollowEpisode, type FollowService, type FollowStore } from "../follows.js";
 import { libraryVisible, type LibraryRecord, type Viewer } from "../libraries.js";
-import type { UserPrefs, WatchedMarker } from "../store.js";
+import type { UserPrefs } from "../store.js";
 import type { DownloadTargetSettings, MetaItem } from "../types.js";
 import { feedTokenMatches, type FollowDefaults, type UserData, type UserRecord } from "../users.js";
+import { watchedUpTo } from "../progress-series.js";
 import { ForbiddenError } from "../roles.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 import { createSelectionParser } from "./downloads.js";
@@ -20,7 +21,6 @@ export interface FollowDeps extends RouteContext {
   followStore: FollowStore;
   prefsOf(req?: express.Request): UserPrefs;
   nestedHidden(library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean;
-  markersOf(data: UserData): Record<string, WatchedMarker>;
   dataOf(req: express.Request): UserData;
   updateData(req: express.Request | undefined, mutate: (data: UserData) => void): Promise<void>;
   posterOf(value: unknown): string | undefined;
@@ -188,7 +188,7 @@ export function calendarFeedHandler(deps: CalendarFeedDeps): express.RequestHand
 }
 
 export function registerFollowRoutes(app: express.Application, deps: FollowDeps): void {
-  const { store, followStore, follows, currentUser, dataOf, updateData, nestedHidden, markersOf, posterOf, cachedMeta, prefsOf, defaultDownloadLibrary } = deps;
+  const { store, followStore, follows, currentUser, dataOf, updateData, nestedHidden, posterOf, cachedMeta, prefsOf, defaultDownloadLibrary } = deps;
   const parseSelection = createSelectionParser({ store, currentUser, cachedMeta, nestedHidden, prefsOf, defaultDownloadLibrary });
 
   /** The follow the caller owns, or nothing. A follow owned by somebody else answers
@@ -303,6 +303,23 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
       || (body.retention !== undefined && body.retention !== null))) {
       throw new ForbiddenError();
     }
+    // Judged before anything is stored, so a refused change leaves nothing behind.
+    // Retention opts the follow in on its own; a non-administrator may not turn it on, and a
+    // film has nothing to delete. `null` clears it and is allowed for anyone.
+    let retention: FollowAutoDownload["retention"] | null | undefined;
+    if ("retention" in body) {
+      if (body.retention === null) {
+        retention = null;
+      } else {
+        const item = typeof body.retention === "object" && body.retention ? body.retention as Record<string, unknown> : {};
+        const afterWatchedDays = Number(item.afterWatchedDays);
+        if (follow.type === "movie" || !RETENTION_DAYS.includes(afterWatchedDays as 1 | 7 | 30)) {
+          throw new AppError("The followed series is missing a type, an id or a name.", "err.followInvalid");
+        }
+        if (owner.role !== "admin") throw new AppError("Only an administrator can delete watched episodes automatically.", "err.followRetentionAdmin", 403);
+        retention = { afterWatchedDays: afterWatchedDays as 1 | 7 | 30 };
+      }
+    }
     if ("autoDownload" in body) {
       const raw = body.autoDownload;
       if (raw === null) {
@@ -384,22 +401,6 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
         await follows.setAutoDownload(follow.id, owner.id, value);
       }
     }
-    // Retention opts the follow in on its own; a non-administrator may not turn it on, and a
-    // film has nothing to delete. `null` clears it and is allowed for anyone.
-    let retention: FollowAutoDownload["retention"] | null | undefined;
-    if ("retention" in body) {
-      if (body.retention === null) {
-        retention = null;
-      } else {
-        const item = typeof body.retention === "object" && body.retention ? body.retention as Record<string, unknown> : {};
-        const afterWatchedDays = Number(item.afterWatchedDays);
-        if (follow.type === "movie" || !RETENTION_DAYS.includes(afterWatchedDays as 1 | 7 | 30)) {
-          throw new AppError("The followed series is missing a type, an id or a name.", "err.followInvalid");
-        }
-        if (owner.role !== "admin") throw new AppError("Only an administrator can delete watched episodes automatically.", "err.followRetentionAdmin", 403);
-        retention = { afterWatchedDays: afterWatchedDays as 1 | 7 | 30 };
-      }
-    }
     const updated = await followStore.update(follow.id, (current) => {
       if (typeof body.enabled === "boolean") current.enabled = body.enabled;
       if (retention !== undefined && current.autoDownload) {
@@ -426,11 +427,8 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
 
   app.get("/api/follows/new-episodes", (req, res) => {
     const owner = viewerOf(currentUser(req));
-    const markers = markersOf(dataOf(req));
-    res.json({ items: follows.newEpisodes(owner.id, (metaId) => {
-      const marker = markers[metaId];
-      return marker ? { season: marker.season, episode: marker.episode } : undefined;
-    }).map((item) => ({ ...item, poster: images.proxied(item.poster) })) });
+    const data = dataOf(req);
+    res.json({ items: follows.newEpisodes(owner.id, (metaId) => watchedUpTo(data, metaId)).map((item) => ({ ...item, poster: images.proxied(item.poster) })) });
   });
 
   app.get("/api/follows/by-meta/:type/:id", (req, res) => {
@@ -443,8 +441,7 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
   app.get("/api/follows/:id/episodes", (req, res) => {
     const follow = owned(req, String(req.params.id));
     const now = Date.now();
-    const marker = markersOf(dataOf(req))[follow.metaId];
-    const watched = marker ? { season: marker.season, episode: marker.episode } : undefined;
+    const watched = watchedUpTo(dataOf(req), follow.metaId);
     const episodes = Object.values(follow.episodes)
       .map((episode) => ({
         key: episode.key, season: episode.season, episode: episode.episode,

@@ -49,7 +49,7 @@ import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-d
 import { chooseStorageMode } from "./storage/storage-mode.js";
 import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, type UserData, type UserRecord } from "./users.js";
 import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
-import type { ProgressSeries } from "./progress-series.js";
+import { watchedUpTo, type ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
 import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
@@ -93,7 +93,7 @@ import { probe } from "./probe.js";
 import { createLibraryFileFacts, type LibraryFileStamp } from "./library-file-facts.js";
 import { createLibraryProbe, type LibraryHealth } from "./library-probe.js";
 import { LibraryAutoScan } from "./library-autoscan.js";
-import { watchLibrary } from "./library-watch.js";
+import { LibraryWatches, watchLibrary } from "./library-watch.js";
 import { ART_VARIANTS, ArtworkQueue, artNames, artOutput, artVariantKey, artworkBesideMedia, BACKDROP_OUTPUT, episodeArtName, fileMayUseFolderArtwork, findArtwork, type FolderListing, framePosition, galleryVariant, GALLERY_SIZE, pickArtwork, pictureShape, readFolderListing, POSTER_OUTPUT, saveBackdropPicture, saveFrame, savePicture, takePicture, saveGalleryPicture, type ArtShape, type ArtVariant, type Picture, type PictureOutcome, type PosterOutcome } from "./artwork.js";
 import {
   DEVICE_COOKIE, envCredentials, INTERNAL_TOKEN, parseCookies, readSession, secretEquals, sessionUserId,
@@ -1718,12 +1718,17 @@ const storeRefreshed = async (outcomes: RefreshOutcome[]) => {
 // changed interval takes effect without rescheduling anything.
 const AUTO_REFRESH_FIRST_MS = 30_000;
 const AUTO_REFRESH_CHECK_MS = 15 * 60_000;
+let autoRefreshing = false;
 const autoRefresh = async () => {
+  if (autoRefreshing) return;
   if (!autoRefreshEnabled() || !refreshDue(store.addonsRefreshedAt(), store.settings().addonRefreshHours)) return;
-  const targets = store.addons().filter((addon) => addon.enabled);
-  const outcomes = await refreshManifests(targets, loadAddon);
-  await storeRefreshed(outcomes);
-  await store.update((state) => { state.addonsRefreshedAt = new Date().toISOString(); });
+  autoRefreshing = true;
+  try {
+    const targets = store.addons().filter((addon) => addon.enabled);
+    const outcomes = await refreshManifests(targets, loadAddon);
+    await storeRefreshed(outcomes);
+    await store.update((state) => { state.addonsRefreshedAt = new Date().toISOString(); });
+  } finally { autoRefreshing = false; }
 };
 if (autoRefreshEnabled() && !testInstance()) {
   setTimeout(() => {
@@ -1942,11 +1947,20 @@ const refreshLibraryHealth = async (read?: { stale?: boolean }) => {
     libraryHealth.set(library.id, health);
   });
   if (changed) invalidateLibrary();
+  libraryWatches.refresh();
   return libraryHealth;
 };
 /** Skipped by the walk, the scan and the sweep; never removed, its metadata stays. */
 const walkableLibraries = () =>
   store.libraries().filter((library) => library.enabled && !libraryHealth.get(library.id)?.unreachable);
+let libraryChanged = () => {};
+const libraryWatches = new LibraryWatches(walkableLibraries, (library) => watchLibrary(library.root, () => {
+  invalidateLibrary();
+  // The check walks every library it may, so one it would leave out has no reason to start it.
+  const current = libraryFor(store.libraries(), library.id);
+  if (current && automaticMetadataEnabled(current)) libraryChanged();
+},
+  { nfo: () => readsNfo(libraryFor(store.libraries(), library.id)) }));
 /** The key as a library file stores it. Keys of another library are not ours to write. */
 const relativeKeyIn = (libraryId: string, key: string) => {
   const parsed = parseLibraryPath(key);
@@ -3388,10 +3402,7 @@ const followService = new FollowService({
     return config ? tmdbMovieReleases(metaId, config) : null;
   },
   // The marker key is the series meta id, the same one `newEpisodes` reads.
-  watched: (ownerUserId, metaId) => {
-    const marker = (store.userData(ownerUserId).watchedSeries as Record<string, WatchedMarker> | undefined)?.[metaId];
-    return marker ? { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt } : undefined;
-  },
+  watched: (ownerUserId, metaId) => watchedUpTo(store.userData(ownerUserId), metaId),
   explicitlyUnwatched: (ownerUserId, metaId, season, episode) => {
     const identity = titleIdentity("series", metaId);
     const rows = watchedItemsOf(store.userData(ownerUserId));
@@ -3435,7 +3446,7 @@ const followService = new FollowService({
 queue.setRemovalGuard((job, reason) => followService.jobRemoving(job, reason));
 queue.setClearCompletedGuard((jobs) => followService.jobsClearing(jobs));
 
-registerFollowRoutes(app, { ...routeContext, follows: followService, followStore, nestedHidden, prefsOf, markersOf, dataOf, updateData, posterOf, cachedMeta, defaultDownloadLibrary: downloadDefaultLibrary });
+registerFollowRoutes(app, { ...routeContext, follows: followService, followStore, nestedHidden, prefsOf, dataOf, updateData, posterOf, cachedMeta, defaultDownloadLibrary: downloadDefaultLibrary });
 
 // The file operations on library items live in `library-actions.ts`; these bindings keep the
 // call sites and the route dependency objects unchanged.
@@ -3790,9 +3801,8 @@ const libraryAutoScan = new LibraryAutoScan({
   busy: () => playbackBusy() || libraryWritingNow() || renameRecovery.hasUnresolved()
     || (store.settings().libraryScanPauseOnDownload && queue.list().some((job) => job.status === "checking" || job.status === "downloading")),
   watch: (onChange) => {
-    const watches = walkableLibraries().map((library) => watchLibrary(library.root, () => { invalidateLibrary(); onChange(); },
-      { nfo: () => readsNfo(libraryFor(store.libraries(), library.id)) }));
-    return { active: watches.some((watch) => watch.active), close: () => { for (const watch of watches) watch.close(); } };
+    libraryChanged = onChange;
+    return libraryWatches.start();
   },
   ...(Number.isFinite(autoScanIntervalMs) ? { intervalMs: autoScanIntervalMs } : {}),
 });

@@ -228,6 +228,26 @@ test.describe("layout invariants", () => {
     await page.unrouteAll({ behavior: "wait" });
   });
 
+  test("the menu keeps long labels whole in other languages", async ({ page }) => {
+    for (const language of ["de", "ru", "fr"]) {
+      for (const [path, field] of [["**/api/auth/me", "language"], ["**/api/settings", "uiLanguage"]] as const) {
+        await page.route(path, async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({ response, json: { ...await response.json(), [field]: language } });
+        });
+      }
+      await page.goto("/");
+      await expect(page.locator("html")).toHaveAttribute("lang", new RegExp(`^${language}`));
+      await expect(page.locator("aside.sidebar nav button").first()).toBeVisible();
+      const cut = await page.locator("aside.sidebar nav button > span").evaluateAll((labels) => labels
+        .filter((label) => label.getClientRects().length > 0 && getComputedStyle(label).whiteSpace !== "nowrap")
+        .filter((label) => label.scrollWidth > label.clientWidth + 1 || label.scrollHeight > label.clientHeight + 2)
+        .map((label) => label.textContent));
+      expect(cut, `labels cut in ${language}`).toEqual([]);
+      await page.unrouteAll({ behavior: "wait" });
+    }
+  });
+
   test("navigation follows the 700px breakpoint", async ({ page }, testInfo) => {
     await openView(page, "Katalog");
     const width = page.viewportSize()!.width;

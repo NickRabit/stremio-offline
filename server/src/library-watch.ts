@@ -10,6 +10,37 @@ export interface LibraryWatch {
   close(): void;
 }
 
+/** The watches of all libraries, kept in step with what there is to watch: a library added later,
+ *  moved to another folder, or on a disk that came back is watched without a restart. */
+export class LibraryWatches<T extends { id: string; root: string }> {
+  private readonly held = new Map<string, { root: string; watch: LibraryWatch }>();
+  private armed = false;
+
+  constructor(private readonly libraries: () => T[], private readonly open: (library: T) => LibraryWatch) {}
+
+  start(): LibraryWatch {
+    this.armed = true;
+    this.refresh();
+    const active = () => [...this.held.values()].some((held) => held.watch.active);
+    return { get active() { return active(); }, close: () => this.close() };
+  }
+
+  /** Cheap when nothing changed. A folder that refused to be watched is not asked again until its
+   *  library goes away and returns. */
+  refresh(): void {
+    if (!this.armed) return;
+    const now = new Map(this.libraries().map((library) => [library.id, library]));
+    for (const [id, held] of this.held) if (now.get(id)?.root !== held.root) { held.watch.close(); this.held.delete(id); }
+    for (const [id, library] of now) if (!this.held.has(id)) this.held.set(id, { root: library.root, watch: this.open(library) });
+  }
+
+  private close(): void {
+    this.armed = false;
+    for (const held of this.held.values()) held.watch.close();
+    this.held.clear();
+  }
+}
+
 /** Folders a NAS or the system keeps beside the films: Synology's @eaDir holds a
  *  folder for every video, #recycle the deleted ones. Nothing in them is a title. */
 export const skippedFolder = (name: string) => name.startsWith(".") || name.startsWith("@") || name.startsWith("#");
