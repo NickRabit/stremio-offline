@@ -101,4 +101,10 @@ test("furthestWatched takes the furthest of a title's ids", () => {
   const marks: Record<string, { season: number; episode: number }> = { tt1: { season: 1, episode: 9 }, "tmdb:1": { season: 2, episode: 1 } };
   assert.deepEqual(furthestWatched(["tt1", "tmdb:1", "none"], (id) => marks[id]), { season: 2, episode: 1 });
   assert.equal(furthestWatched(["none"], (id) => marks[id]), undefined);
+
+  // Watched again under the other id: the time watched episodes are deleted after starts anew.
+  const old = "2026-01-01T00:00:00.000Z"; const again = "2026-02-01T00:00:00.000Z";
+  const times = (season: number) => furthestWatched(["tt1", "tmdb:1"], (id) => id === "tt1" ? { season: 5, episode: 1, updatedAt: old } : { season, episode: 1, updatedAt: again });
+  assert.deepEqual(times(5), { season: 5, episode: 1, updatedAt: again });
+  assert.deepEqual(times(1), { season: 5, episode: 1, updatedAt: again });
 });

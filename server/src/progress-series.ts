@@ -64,17 +64,20 @@ export function watchedUpTo(
 }
 
 /** The same over every id one title goes by: a show followed under one of them may have been watched
- *  under another. The furthest answers, and the first of two equal ones. */
-export function furthestWatched<T extends { season: number; episode: number }>(
+ *  under another. The furthest place answers with the latest time any of them was watched, because
+ *  watched episodes are deleted a while after that time and a rewatch has to put it off. */
+export function furthestWatched<T extends { season: number; episode: number; updatedAt?: string }>(
   ids: readonly string[],
   watched: (id: string) => T | undefined,
 ): T | undefined {
   let furthest: T | undefined;
+  let latest = "";
   for (const id of ids) {
     const at = watched(id);
+    if (at?.updatedAt && at.updatedAt > latest) latest = at.updatedAt;
     if (at && (!furthest || at.season > furthest.season || (at.season === furthest.season && at.episode > furthest.episode))) furthest = at;
   }
-  return furthest;
+  return furthest?.updatedAt ? { ...furthest, updatedAt: latest } : furthest;
 }
 
 /** The marker moved to an episode that has another one after it, so it is no longer the end. */
