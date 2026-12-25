@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.ui.catalog
 
+import cz.stremiooffline.tv.ui.retrying
 import cz.stremiooffline.tv.ui.genreLabeler
 import cz.stremiooffline.tv.ui.runtimeLabel
 import androidx.compose.ui.platform.LocalConfiguration
@@ -692,10 +693,15 @@ fun CatalogDetailScreen(
       }
       return@LaunchedEffect
     }
-    if (isSeries) {
-      entries = runCatching { api.progressList() }.getOrDefault(entries)
-    } else {
-      movieProgress = runCatching { api.progress(ProgressKey.of(streamType, meta.id)) }.getOrNull()
+    // A server away for a moment must not turn Resume back into Play from the start.
+    try {
+      if (isSeries) {
+        retrying { api.progressList() }?.let { entries = it }
+      } else {
+        retrying { listOfNotNull(api.progress(ProgressKey.of(streamType, meta.id))) }?.let { movieProgress = it.firstOrNull() }
+      }
+    } catch (_: ApiError) {
+      // Refused: what is on screen stays.
     }
   }
 

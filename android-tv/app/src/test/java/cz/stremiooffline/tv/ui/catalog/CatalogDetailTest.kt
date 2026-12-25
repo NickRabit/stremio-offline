@@ -36,6 +36,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.mutableIntStateOf
+import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.LibraryDto
@@ -1691,6 +1692,32 @@ class CatalogDetailTest {
     compose.onNodeWithText("Resume").assertIsDisplayed()
     press(Key.DirectionCenter)
     assertEquals(true, played.last().resume)
+  }
+
+  @Test
+  fun `a server away when the player returns does not forget the position`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    api.progressValues["movie:tt1"] = ProgressDto(38.6, 120.0)
+    val token = mutableIntStateOf(0)
+    compose.setContent {
+      CatalogDetailScreen(
+        api = api,
+        args = movieArgs(),
+        imageUrl = { null },
+        onPlay = { played += it },
+        onBack = {},
+        restoreToken = token.intValue,
+      )
+    }
+    compose.waitForIdle()
+    compose.onNodeWithText("Resume").assertIsDisplayed()
+
+    api.progressFailure = ApiError(ApiFailure.Unreachable)
+    compose.runOnIdle { token.intValue = 1 }
+    compose.waitForIdle()
+    compose.onNodeWithText("Resume").assertIsDisplayed()
   }
 
   @Test

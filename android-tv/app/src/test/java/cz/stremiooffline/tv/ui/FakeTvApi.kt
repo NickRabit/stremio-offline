@@ -132,6 +132,7 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   var pages: MutableMap<String?, BrowseResult> = mutableMapOf()
   var progressValues: MutableMap<String, ProgressDto> = mutableMapOf()
+  var progressFailure: ApiError? = null
   var watchedAnswers: MutableMap<String, WatchedTitleDto> = mutableMapOf()
   val watchedTitleCalls: MutableList<Pair<String, String>> = mutableListOf()
   val markWatchedCalls: MutableList<MarkWatchedDto> = mutableListOf()
@@ -616,6 +617,7 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   override suspend fun progress(key: String): ProgressDto? {
     progressRequests += key
+    progressFailure?.let { throw it }
     return progressValues[key]
   }
 
