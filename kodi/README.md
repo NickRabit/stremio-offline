@@ -9,6 +9,7 @@ related titles, seasons and episodes, addon subtitles, and playing in Kodi's own
   several in a row Kodi asks whether you are still watching, by the account's setting.
 - Sources are looked for as soon as a title page opens. Every library and addon is
   asked at once, and the list fills as they answer.
+- OK on an episode chooses it. Play, Sources and Watched then belong to that episode.
 - Home reads Continue watching and Favourites again on every return.
 
 Not there yet: a password sign-in, the add-on's own settings, and languages other than

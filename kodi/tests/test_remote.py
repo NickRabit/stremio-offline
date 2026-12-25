@@ -317,6 +317,35 @@ class TitleTest(unittest.TestCase):
         self.assertEqual(opened([other, {"kind": "remote", "libraryId": "lib", "itemId": "e32"}]), "S03E02 · Part")
         self.assertEqual(set(asked), {"show", "e31", "e32"})
 
+    def test_a_chosen_episode_brings_its_own_sources_and_its_position_is_read_again(self):
+        episodes = [item("e%d%d" % (season, number), "episode", "Part", season=season, episode=number) for season in (1, 2) for number in (1, 2)]
+        at = {"e12": 0}
+
+        def remote_state(library_id, item_id):
+            return {"position": at.get(item_id, 0), "duration": 1000, "watched": False}
+
+        page = self.open({"name": "Show", "page": ("remote", "lib", "show")}, remote_item=item("show", "series", "Show"),
+                         remote_episodes={"items": episodes}, remote_state=remote_state, remote_resume={"items": []},
+                         remote_sources=lambda library_id, item_id: [stream(name + item_id, item_id, name + item_id) for name in "ab"])
+        self.ready(page)
+        page.getControl(71).at = 1
+        page.onClick(71)
+        self.assertEqual((page.getProperty("play"), page.getFocusId(), page.session.played), ("Play S01E02", 21, []))
+        page.onClick(23)
+        self.assertTrue(until(lambda: page.getFocusId() == 80 and len(page.sources) == 2))
+        page.getControl(80).at = 1
+        wanted = page.sources[1]["id"]
+        page.onClick(80)
+        self.assertEqual((page.session.played[0][0]["target"], page.session.played[0][1]["id"]), (("remote", "lib", "e12"), wanted))
+        page.getControl(70).at = 1
+        page.setFocusId(70)
+        page.work(page._season_changed)
+        self.assertTrue(until(lambda: page._season_shown == 2))
+        at["e12"] = 300
+        page.played()
+        self.assertTrue(until(lambda: page.getProperty("play") == "Resume 5:00"), page.properties)
+        self.assertEqual(page.getProperty("next"), "S01E02 · Part")
+
     def test_a_film_whose_position_cannot_be_read_does_not_open(self):
         def remote_state(library_id, item_id):
             raise ApiError(503, "x", "Away")

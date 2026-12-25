@@ -138,6 +138,10 @@ actions.
 - *Favourite* and *Watched*.
 
 A series then has its seasons and an episode row, with the next episode in view.
+OK on an episode chooses it and moves to *Play*, as in the Android TV app. *Play*,
+*Sources* and *Watched* then mean that episode until it is watched. The sources panel
+names the episode it is for.
+
 Below are the rows the server sends in `GET /api/meta/:type/:id/extras`: related
 titles, collection, studio, cast. Film-series parts come from
 `/api/meta/:type/:id/film-series`. The card shape comes from the server.

@@ -139,6 +139,8 @@ class TitlePageTest(unittest.TestCase):
         self.assertTrue(until(lambda: page.getControl(71).items[0].label == "S01E01"))
         page.getControl(71).at = 1
         page.onClick(71)
+        self.assertEqual((page.getProperty("next"), page.getFocusId(), page.session.played), ("S01E02", 21, []))
+        page.onClick(21)
         self.assertTrue(until(lambda: page.session.played))
         self.assertEqual(page.session.played[0][0]["progressKey"], "series:tt2:1:2")
 
@@ -173,8 +175,61 @@ class TitlePageTest(unittest.TestCase):
         self.settled(page)
         page.getControl(71).at = 1
         page.onClick(71)
+        self.assertTrue(until(lambda: page.getProperty("play") == "Resume 5:00" and page.getProperty("resume")))
+        page.onClick(21)
         self.assertTrue(until(lambda: page.session.played))
         self.assertEqual(page.session.played[0][2], 300)
+
+    def pick(self, page, at):
+        page.getControl(71).at = at
+        page.onClick(71)
+
+    def test_the_sources_are_those_of_the_chosen_episode(self):
+        asked = []
+
+        def sources(kind, own):
+            asked.append(own)
+            return [{**SOURCE, "sourceId": own + name, "stableKey": name} for name in "ab"]
+        page = title(SHOW, sources=sources)
+        self.settled(page)
+        self.assertTrue(until(lambda: asked == ["tt2:1:1"]))
+        self.pick(page, 2)
+        self.assertTrue(until(lambda: asked == ["tt2:1:1", "tt2:1:3"]))
+        self.assertEqual(page.getProperty("play"), "Play S01E03")
+        page.onClick(23)
+        self.assertTrue(until(lambda: page.getFocusId() == 80 and len(page.sources) == 2))
+        self.assertEqual(page.getProperty("panelFor"), "S01E03")
+        page.getControl(80).at = 1
+        page.onClick(80)
+        wanted, chosen, _ = page.session.played[0]
+        self.assertEqual((wanted["progressKey"], chosen["id"]), ("series:tt2:1:3", "tt2:1:3b"))
+        self.assertEqual(len(asked), 2)
+
+    def test_the_chosen_episode_stays_until_it_is_watched(self):
+        page = title(SHOW)
+        self.settled(page)
+        self.pick(page, 1)
+        page.onInit()
+        self.assertTrue(until(lambda: page._refreshing_turn is None))
+        self.assertEqual(page.getProperty("next"), "S01E02")
+        page.client.answers["watched"] = {"enabled": True, "episodes": [{"season": 1, "episode": 2, "watched": True}],
+                                          "pointer": {"season": 1, "episode": 2}}
+        page.played(False)
+        self.assertTrue(until(lambda: page.getProperty("next") == "S01E03"))
+
+    def test_another_episode_chosen_during_the_search_stops_the_start(self):
+        gate = threading.Event()
+        page = title(SHOW, sources=lambda kind, own: gate.wait(3) and [SOURCE])
+        self.settled(page)
+        page.onClick(21)
+        self.pick(page, 2)
+        self.assertTrue(until(lambda: page._starting_turn is None))
+        gate.set()
+        time.sleep(0.1)
+        self.assertEqual(page.session.played, [])
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
+        self.assertEqual(page.session.played[0][0]["progressKey"], "series:tt2:1:3")
 
     def test_an_episode_that_ended_leads_to_the_next_one_until_nobody_answers(self):
         fake_kodi.Countdown.cancel = False

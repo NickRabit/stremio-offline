@@ -102,10 +102,11 @@ def _panel():
                   "<align>center</align><visible>String.IsEqual(Window.Property(panelState),empty)</visible>")
     return ('<control type="group"><left>1120</left><top>0</top><width>800</width><height>1080</height>'
             '<visible>String.IsEqual(Window.Property(panel),1)</visible>'
-            '%s%s%s%s%s%s%s</control>') % (
+            '%s%s%s%s%s%s%s%s</control>') % (
         image(0, 0, 800, 1080, "white.png", attributes=' colordiffuse="%s"' % PANEL),
         image(0, 0, 4, 1080, "white.png", attributes=' colordiffuse="%s"' % ACCENT),
-        label(40, 70, 720, 50, "font45", TEXT, "$ADDON[%s 32043]" % ADDON),
+        label(40, 38, 720, 50, "font45", TEXT, "$ADDON[%s 32043]" % ADDON),
+        label(40, 94, 720, 34, "font12", ACCENT, "$INFO[Window.Property(panelFor)]"),
         listing, loading, more, empty)
 
 
