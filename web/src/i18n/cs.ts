@@ -3364,7 +3364,7 @@ export const cs: Catalog = {
   "users.catalogue": "Procházení katalogů",
   "users.catalogueHint": "Navíc katalogy a zdroje doplňků zaškrtnutých pro tento účet. Doplňky se podle věku nefiltrují.",
   "users.childOff": "Vypnout",
-  "users.childOffConfirm": "Vypnout dětský účet u {name}? Znovu bude smět to, co dovoluje jeho role: {roles}.",
+  "users.childOffConfirm": "Vypnout dětský účet {name}? Znovu bude smět to, co dovoluje jeho role: {roles}.",
   "users.childBadge": "Dítě",
   "users.unlock": "Při přepnutí na tento profil vyžadovat",
   "users.unlockNone": "Nic",

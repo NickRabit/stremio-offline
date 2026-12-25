@@ -95,7 +95,7 @@ function RoleDialog({ role, onClose, onSaved }: { role: AccountRole | null; onCl
         <h2>{title}</h2>
         <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={onClose}><X/></button>
       </div>
-      <div className="dialog-body user-edit-section">
+      <div className="dialog-body"><div className="user-edit-section">
         <label className="user-edit-field"><span>{t("roles.name")}</span>
           <input value={name} maxLength={40} autoFocus disabled={busy} onChange={(event) => setName(event.target.value)}/></label>
         <div className="user-edit-switches">
@@ -105,7 +105,7 @@ function RoleDialog({ role, onClose, onSaved }: { role: AccountRole | null; onCl
             <span><strong>{t(label)}</strong><small>{t(hint)}</small></span>
           </label>)}
         </div>
-      </div>
+      </div></div>
       <footer className="dialog-foot">
         {error && <p className="login-error" role="alert">{error}</p>}
         {role && role.accounts.length + role.libraries.length > 0 && <p className="identify-hint">{t("roles.changesNow")}</p>}

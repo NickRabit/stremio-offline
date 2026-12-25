@@ -3302,7 +3302,7 @@ export const sk: Catalog = {
   "users.catalogue": "Prehliadanie katalógov",
   "users.catalogueHint": "Navyše katalógy a zdroje doplnkov zaškrtnutých pre tento účet. Doplnky sa podľa veku nefiltrujú.",
   "users.childOff": "Vypnúť",
-  "users.childOffConfirm": "Vypnúť detský účet pre {name}? Znova bude smieť to, čo dovoľuje jeho rola: {roles}.",
+  "users.childOffConfirm": "Vypnúť detský účet {name}? Znova bude smieť to, čo dovoľuje jeho rola: {roles}.",
   "users.childBadge": "Dieťa",
   "users.unlock": "Pri prepnutí na tento profil vyžadovať",
   "users.unlockNone": "Nič",

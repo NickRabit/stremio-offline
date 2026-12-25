@@ -441,13 +441,13 @@ test.describe("layout invariants", () => {
     const grantee = {
       id: "user-1", username: "příjemce", role: "user", disabled: false, mustChangePassword: false,
       createdAt: "2026-01-01T00:00:00.000Z", permissions: { downloadToLibrary: false, downloadToDevice: true },
-      libraries: 0, addons: 0,
+      roleId: "viewer", libraryRoles: [], libraries: 0, addons: 0,
     };
     const libraries = Array.from({ length: 16 }, (_, index) => ({
       id: `lib_${(index + 1).toString(16).padStart(8, "0")}`, name: `Knihovna ${index + 1}`, type: "mixed",
       root: `/library/${index + 1}`, enabled: true, order: index, addedAt: "2026-01-01T00:00:00.000Z",
       writeArtwork: false, unreachable: false, readOnly: false, defaultMovie: false, defaultSeries: false,
-      titles: 0, files: 0, bytes: 0,
+      titles: 0, files: 0, bytes: 0, visibleTo: index % 2 ? [] : ["user-1"],
     }));
     // Enough that the list must overflow even on the roomiest viewport: the point of the
     // check is what a list too long for its pane does, and sixteen now fit on a desktop.
@@ -473,7 +473,7 @@ test.describe("layout invariants", () => {
     const viewport = page.viewportSize()!;
     const body = dialog.locator(".dialog-body");
 
-    for (const pane of ["Účet", "Knihovny", "Doplňky", "Stahování"]) {
+    for (const pane of ["Účet", "Knihovny", "Doplňky"]) {
       await dialog.getByRole("tab", { name: new RegExp(`^${pane}`) }).click();
       const box = (await card.boundingBox())!;
       expect(box.y, `${testInfo.project.name}: the ${pane} pane starts above the screen`).toBeGreaterThanOrEqual(-1);
