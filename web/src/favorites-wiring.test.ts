@@ -133,8 +133,9 @@ describe("a star and a follow name the add-on the title came from", () => {
   });
 
   it("hands the add-on to the follow it creates", () => {
-    expect(app).toContain("...(detailAddonKey ? { addonKey: detailAddonKey } : {}) })} aria-label={t(\"follow.follow\")}");
-    expect(app).toContain("const addonKey = panelAddonKey(selectedStream?.addonKey); setFollowStart(addonKey ? { ...selected, addonKey } : selected);");
+    expect(app).toContain("...(detailAddonKey ? { addonKey: detailAddonKey } : {}) }}\n      offer=");
+    expect(app).toMatch(/const panelFollowTitle = [\s\S]{0,80}?const addonKey = panelAddonKey\(selectedStream\?\.addonKey\);[\s\S]{0,300}?\.\.\.\(addonKey \? \{ addonKey \} : \{\}\)/);
+    expect(app).toContain("<FollowChip title={panelFollowTitle(selected)}");
     expect(app).toContain("...(followStart.addonKey ? { addonKey: followStart.addonKey } : {}) }, onFollowed");
   });
 });

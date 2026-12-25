@@ -148,3 +148,78 @@ test("a file detail's Folder action highlights that file in its parent", async (
 
   await expect(file.locator(".browse-focus-mark")).toBeVisible();
 });
+
+test("a local series is followed from its own library detail", async ({ page, request }) => {
+  type Follow = { id: string; metaId: string; type: string; name: string };
+  const follows = async () => ((await (await request.get("/api/follows")).json()) as { follows: Follow[] }).follows;
+  try {
+    await page.goto("/");
+    await goToView(page, "Knihovna");
+    await page.locator(`[data-path="${series.folder}"] .library-open`).click();
+    const detail = page.locator(".library-local-detail");
+    await expect(detail.locator(".episode-card")).toBeVisible();
+
+    await detail.getByRole("button", { name: "Sledovat", exact: true }).click();
+    const setup = page.getByRole("dialog", { name: "Sledovat seriál" });
+    await setup.getByRole("radio", { name: /Automaticky stahovat nové díly/ }).check();
+    // The start may be a chosen episode, so the dialog knows the show's episodes here too.
+    await setup.getByRole("radio", { name: "Od vybraného dílu" }).check();
+    await expect(setup.getByLabel("Epizody").locator("option")).toHaveText(["S01E01", "S01E02"]);
+    await setup.getByRole("radio", { name: /Jen upozorňovat na nové díly/ }).check();
+    await setup.getByRole("button", { name: "Sledovat", exact: true }).click();
+    await expect(setup).toBeHidden();
+    await expect.poll(async () => (await follows()).map(({ type, metaId }) => ({ type, metaId })))
+      .toEqual([{ type: "series", metaId: series.id }]);
+
+    // Another episode of the show keeps the chip, and it opens the follow's own settings.
+    const chip = detail.getByRole("button", { name: "Sledujete", exact: true });
+    await expect(chip).toBeVisible();
+    await detail.locator(".episode-list button", { hasText: "01×02" }).click();
+    await expect(detail.locator(".episode-card")).toContainText("01×02");
+    await chip.click();
+    const dialog = page.getByRole("dialog", { name: "Sledování seriálu" });
+    await expect(dialog).toBeVisible();
+    await dialog.locator("footer.dialog-foot .primary").click();
+    await expect(dialog).toHaveCount(0);
+
+    // Unfollowed, it is offered again, and following anew does not bring the settings back.
+    await chip.click();
+    await dialog.getByRole("button", { name: "Přestat sledovat" }).click();
+    await page.locator(".confirm-card .dialog-foot .primary").click();
+    await expect(dialog).toHaveCount(0);
+    await detail.getByRole("button", { name: "Sledovat", exact: true }).click();
+    await setup.getByRole("radio", { name: /Jen upozorňovat na nové díly/ }).check();
+    await setup.getByRole("button", { name: "Sledovat", exact: true }).click();
+    await expect(chip).toBeVisible();
+    await expect(setup).toBeHidden();
+    await expect(dialog).toHaveCount(0);
+  } finally {
+    for (const follow of await follows()) await request.delete(`/api/follows/${follow.id}`);
+  }
+});
+
+test("a series followed before its metadata came keeps its poster and episodes", async ({ page, request }) => {
+  let release = () => undefined as void;
+  const held = new Promise<void>((done) => { release = done; });
+  await page.route((url) => url.pathname.startsWith("/api/meta/series/"), async (route) => { await held; await route.continue(); });
+  try {
+    await page.goto("/");
+    await goToView(page, "Knihovna");
+    await page.locator(`[data-path="${series.folder}"] .library-open`).click();
+    await page.locator(".library-local-detail").getByRole("button", { name: "Sledovat", exact: true }).click();
+    const setup = page.getByRole("dialog", { name: "Sledovat seriál" });
+    await setup.getByRole("radio", { name: /Automaticky stahovat nové díly/ }).check();
+    await setup.getByRole("radio", { name: "Od vybraného dílu" }).check();
+    release();
+    await expect(setup.getByLabel("Epizody").locator("option")).toHaveText(["S01E01", "S01E02"]);
+    await setup.getByRole("radio", { name: /Jen upozorňovat na nové díly/ }).check();
+    const sent = page.waitForRequest((candidate) => candidate.method() === "POST" && new URL(candidate.url()).pathname === "/api/follows");
+    await setup.getByRole("button", { name: "Sledovat", exact: true }).click();
+    expect((await sent).postDataJSON()).toMatchObject({ id: series.id, poster: expect.stringMatching(/.+/) });
+    await expect(setup).toBeHidden();
+  } finally {
+    release();
+    const { follows } = await (await request.get("/api/follows")).json() as { follows: Array<{ id: string }> };
+    for (const follow of follows) await request.delete(`/api/follows/${follow.id}`);
+  }
+});

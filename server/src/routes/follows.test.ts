@@ -102,6 +102,7 @@ const mount = async (options: {
   addons?: unknown[];
   sourceProfiles?: StoredSourceProfile[];
   defaultDownloadLibrary?: (kind: "movie" | "series") => LibraryRecord | undefined;
+  titleIdentity?: FollowDeps["titleIdentity"];
 } = {}): Promise<Harness> => {
   const dir = mkdtempSync(path.join(tmpdir(), "routes-follows-"));
   const store = new FollowStore(dir);
@@ -197,6 +198,7 @@ const mount = async (options: {
     posterOf: (value) => (value === undefined || value === null ? undefined : String(value)),
     cachedMeta: async () => null,
     defaultDownloadLibrary: options.defaultDownloadLibrary ?? ((kind) => defaultDownloadLibrary(libraries, settings, kind)),
+    ...(options.titleIdentity ? { titleIdentity: options.titleIdentity } : {}),
   };
   const app = express();
   app.use(express.json());
@@ -244,6 +246,29 @@ const api = (base: string, pathname: string, init: { method?: string; body?: unk
   });
 
 const keyOf = async (response: Response) => ((await response.json()) as { messageKey?: string }).messageKey;
+
+test("a title followed under one id is found and not followed again under another", async () => {
+  const h = await mount({
+    titleIdentity: (_type, id) => id === "tmdb:42" ? { canonical: "tt42", aliases: [id] }
+      : id === "tt42" ? { canonical: id, aliases: ["tmdb:42"] } : { canonical: id, aliases: [] },
+  });
+  try {
+    const follow = (id: string) => api(h.base, "/api/follows", { method: "POST", as: "A", body: { type: "series", id, name: "Show" } });
+    const lookup = async (id: string) => ((await (await api(h.base, `/api/follows/by-meta/series/${id}`, { as: "A" })).json()) as { follow: { id: string } | null }).follow?.id;
+    const first = await (await follow("tt42")).json() as { id: string };
+    assert.equal(await lookup("tmdb:42"), first.id);
+    assert.equal(((await (await follow("tmdb:42")).json()) as { id: string }).id, first.id);
+    assert.equal(h.store.listForOwner(ADA).length, 1);
+    assert.equal(await lookup("tt43"), undefined);
+
+    // The other way round: the media server's id was followed first.
+    await api(h.base, `/api/follows/${first.id}`, { method: "DELETE", as: "A" });
+    const second = await (await follow("tmdb:42")).json() as { id: string };
+    assert.equal(await lookup("tt42"), second.id);
+  } finally {
+    await h.close();
+  }
+});
 
 test("a follow belongs to the account that made it", async () => {
   const h = await mount();

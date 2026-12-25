@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, Suspense, TouchEvent as ReactTouchEvent, UIEvent, WheelEvent as ReactWheelEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, BarChart3, Bell, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListPlus, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X, WifiOff } from "lucide-react";
+import { ArrowDown, BarChart3, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListPlus, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X, WifiOff } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { addonsSectionFor, openSettingsSection } from "./settings-sections";
@@ -39,6 +39,7 @@ import { SuggestionsDialog } from "./SuggestionsDialog";
 import { SeriesDownloadDialog, usableProfile } from "./SeriesDownloadDialog";
 import { SeriesBulkDialog } from "./SeriesBulkDialog";
 import { FollowDialog, toEpisodes } from "./FollowDialog";
+import { FollowChip, followKey, TitleFollows, type FollowTitle } from "./title-follow";
 import { FollowingPage } from "./FollowingPage";
 import { ListsPage } from "./ListsPage";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
@@ -670,15 +671,17 @@ export function App() {
   const [follows, setFollows] = useState<FollowView[]>([]);
   const [followsRead, setFollowsRead] = useState<"pending" | "ready" | "failed">("pending");
   const [newEpisodes, setNewEpisodes] = useState<NewEpisode[]>([]);
-  const [detailFollow, setDetailFollow] = useState<FollowView | null>(null);
-  const [followDialogOpen, setFollowDialogOpen] = useState(false);
-  const [detailFollowOpen, setDetailFollowOpen] = useState(false);
+  /** The follows the details asked about, shared by every one of them through `FollowChip`. */
+  const [titleFollows, setTitleFollows] = useState<Record<string, FollowView | null>>({});
+  /** The followed title whose settings are open. */
+  const [followManaged, setFollowManaged] = useState<FollowTitle | null>(null);
+  const managedFollow = followManaged ? titleFollows[followKey(followManaged)] ?? null : null;
   /** The series whose Follow chip was pressed: how to follow it is asked before anything is saved. */
-  const [followStart, setFollowStart] = useState<(Meta & { addonKey?: string }) | null>(null);
+  const [followStart, setFollowStart] = useState<FollowTitle | null>(null);
   // A dialog that saves into a library reads the list again as it opens: the one read at sign-in
   // fails quietly on a slow or resumed connection, and a stale empty list offered no library at
   // all until the page was reloaded.
-  const savesToLibrary = Boolean(bulkDownload) || Boolean(seriesBulk) || Boolean(followStart) || followDialogOpen || detailFollowOpen || Boolean(movePath);
+  const savesToLibrary = Boolean(bulkDownload) || Boolean(seriesBulk) || Boolean(followStart) || Boolean(followManaged) || Boolean(movePath);
   useEffect(() => { if (savesToLibrary) void refreshLibraries(); }, [savesToLibrary]);
   const [libraryFavorites, setLibraryFavorites] = useState<string[]>([]);
   const [localPoster, setLocalPoster] = useState<string | undefined>(undefined);
@@ -1988,8 +1991,7 @@ export function App() {
     .then(([list, items]) => { setFollows(list); setNewEpisodes(items); setFollowsRead("ready"); })
     .catch(() => setFollowsRead((current) => current === "ready" ? current : "failed"));
   const applyFollowChange = (id: string, follow: FollowView | null) => {
-    setDetailFollow((current) => current && current.id === id ? follow : current);
-    setCatalogueFollow((current) => current && current.id === id ? follow : current);
+    setTitleFollows((current) => Object.fromEntries(Object.entries(current).map(([key, known]) => [key, known?.id === id ? follow : known])));
     setFollows((current) => follow
       ? (current.some((item) => item.id === id) ? current.map((item) => item.id === id ? follow : item) : [...current, follow])
       : current.filter((item) => item.id !== id));
@@ -1998,11 +2000,12 @@ export function App() {
     if (viewRef.current === "home") home.refresh(["episodes"]);
   };
   /** Following from the detail hero: the chip switches state and the Library rows catch up. */
-  const followed = (item: Meta, follow: FollowView) => {
+  const learnFollow = (title: Pick<FollowTitle, "type" | "id">, follow: FollowView | null) =>
+    setTitleFollows((current) => ({ ...current, [followKey(title)]: follow }));
+  const followed = (item: FollowTitle, follow: FollowView) => {
     // The chip of the title on screen switches at once; `applyFollowChange` only replaces a
-    // follow the detail already holds, and this one did not exist a moment ago.
-    if (selectedIdRef.current === item.id) setDetailFollow(follow);
-    if (catalogueDetail?.id === item.id) setCatalogueFollow(follow);
+    // follow already known, and this one did not exist a moment ago.
+    learnFollow(item, follow);
     applyFollowChange(follow.id, follow);
     notify(t("follow.followed"));
     // The server checks a new follow straight away; its episodes land a moment later.
@@ -2461,27 +2464,28 @@ export function App() {
     if (view === "favorites") void favoritesList.refresh();
     if (view === "resume") void resumeList.refresh();
   }, [playerOpen]);
-  // The follow of the title on screen. A slow answer for a title that is already gone is
-  // dropped; a failure leaves the chip in the not-followed state and never blocks the detail.
   const selectedIdRef = useRef<string | null>(null);
   const selectedStreamRef = useRef<Stream | null>(null);
   selectedStreamRef.current = selectedStream;
   selectedIdRef.current = selected?.id ?? null;
-  const followLoadedFor = useRef<string | null>(null);
+  // A detail that is followed before its metadata came, or that never reads any, knows neither
+  // the episodes to choose a start from nor the poster the follow keeps.
   useEffect(() => {
-    const item = selected;
-    if (!item || !(item.type === "series" || item.type === "movie" || item.videos?.length)) { setDetailFollow(null); followLoadedFor.current = null; return; }
-    if (child && !childCatalogue) { setDetailFollow(null); followLoadedFor.current = null; return; }
-    const wanted = item.id;
-    // Metadata that arrives later only adds `videos` to the same title, which must not drop
-    // the follow the chip already shows: only a different title resets it.
-    if (followLoadedFor.current !== wanted) { setDetailFollow(null); followLoadedFor.current = wanted; }
-    let stale = false;
-    api.followByMeta(item.type || "series", wanted).then((follow) => {
-      if (!stale && selectedIdRef.current === wanted) setDetailFollow(follow);
-    }).catch(() => { if (!stale && selectedIdRef.current === wanted) setDetailFollow(null); });
-    return () => { stale = true; };
-  }, [selected?.id, selected?.type, selected?.videos?.length]);
+    if (!followStart || (followStart.poster && (followStart.type === "movie" || followStart.videos?.length))) return;
+    let live = true;
+    const { type, id } = followStart;
+    api.meta(type, id, settings.uiLanguage)
+      .then((meta) => {
+        if (!live || !meta) return;
+        setFollowStart((current) => current?.id !== id ? current : {
+          ...current,
+          ...(!current.videos?.length && meta.videos?.length ? { videos: meta.videos } : {}),
+          ...(!current.poster && meta.poster ? { poster: meta.poster } : {}),
+        });
+      })
+      .catch(() => undefined);
+    return () => { live = false; };
+  }, [followStart?.type, followStart?.id]);
   useEffect(() => {
     if (!browse) return;
     // Every listed entry carries its own favourite flag; collecting them is enough.
@@ -4017,7 +4021,6 @@ export function App() {
   const [detailRead, setDetailRead] = useState<{ meta: Meta | null; target: CatalogueDetailTarget; pending: boolean; playable: boolean } | null>(null);
   const [detailSource, setDetailSource] = useState<Stream | null>(null);
   const [detailSourcePicked, setDetailSourcePicked] = useState(false);
-  const [catalogueFollow, setCatalogueFollow] = useState<FollowView | null>(null);
   const detailType = catalogueDetail?.type;
   const detailId = catalogueDetail?.id;
   useEffect(() => {
@@ -4034,17 +4037,6 @@ export function App() {
       .catch(() => { if (live) setDetailTrailer(null); });
     return () => { live = false; };
   }, [detailType, detailId, settings.uiLanguage]);
-  // The follow belongs to the title the shared detail holds, read while it is open. The rest of
-  // the detail's own state is dropped where the title changes, in `openCatalogueDetail`: an effect
-  // here would run after the detail's first report and throw that report away.
-  useEffect(() => {
-    if (!catalogueDetail) return;
-    if (child && !childCatalogue) { setCatalogueFollow(null); return; }
-    const { type, id } = catalogueDetail;
-    let live = true;
-    api.followByMeta(type, id).then((follow) => { if (live) setCatalogueFollow(follow); }).catch(() => undefined);
-    return () => { live = false; };
-  }, [detailType, detailId]);
   /** The saved position of the episode the shared detail is on, shown for the row it has chosen. */
   const detailProgress = useMemo(() => {
     if (!detailRead || !detailSource) return undefined;
@@ -4107,9 +4099,9 @@ export function App() {
   /** Drops what was read for the title on screen. The same title opened again, from its own cast say,
    *  keeps it: nothing would read it a second time. */
   const forgetTitleUnless = (next: { type: string; id: string }) => {
-    setDetailFollowOpen(false);
+    setFollowManaged(null);
     if (catalogueDetail?.type === next.type && catalogueDetail.id === next.id) return;
-    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false); setCatalogueFollow(null);
+    setDetailRead(null); setDetailSource(null); setDetailSourcePicked(false);
   };
   const openCatalogueDetail = (
     target: Omit<CatalogueDetailTarget, "type"> & { type: string },
@@ -4192,7 +4184,7 @@ export function App() {
     detailStack.current = [];
     pendingCatalogueScroll.current = null;
     setCatalogueDetail(null);
-    setDetailSource(null); setDetailFollowOpen(false);
+    setDetailSource(null); setFollowManaged(null);
   };
   /** The title on screen, with the episode the detail last reported written over the one it was
    *  opened on. Back restores that episode; a film has none, so its target is stored as it is. */
@@ -4822,10 +4814,13 @@ export function App() {
   const detailChips = catalogueDetail ? <TitleChips
     kind={t(catalogueDetail.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")}
     onTrailer={setTrailerOpen} secureMode={settings.secureMode}
-    trailing={catalogueFollow
-      ? <button className="follow-chip on" aria-label={t("follow.following")} title={t("follow.following")} onClick={() => setDetailFollowOpen(true)}><BellRing/><span className="follow-chip-label">{t("follow.following")}</span>{catalogueFollow.autoDownload && <span className="follow-chip-download" aria-hidden="true" title={t("follow.autoOnHint")}><Download/></span>}</button>
-      : (catalogueDetail.type === "series" || (detailRead !== null && !detailRead.pending && !detailRead.playable))
-        && <button className="follow-chip" onClick={() => setFollowStart({ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}), ...(detailRead?.meta?.videos ? { videos: detailRead.meta.videos } : {}), ...(detailAddonKey ? { addonKey: detailAddonKey } : {}) })} aria-label={t("follow.follow")} title={t("follow.follow")}><Bell/><span className="follow-chip-label">{t("follow.follow")}</span></button>}/> : undefined;
+    trailing={<FollowChip
+      title={{ type: catalogueDetail.type, id: catalogueDetail.id, name: catalogueDetail.name, ...(catalogueDetail.poster ? { poster: catalogueDetail.poster } : {}), ...(detailRead?.meta?.videos ? { videos: detailRead.meta.videos } : {}), ...(detailAddonKey ? { addonKey: detailAddonKey } : {}) }}
+      offer={catalogueDetail.type === "series" || (detailRead !== null && !detailRead.pending && !detailRead.playable)}/>}/> : undefined;
+  const panelFollowTitle = (item: Meta): FollowTitle => {
+    const addonKey = panelAddonKey(selectedStream?.addonKey);
+    return { type: item.type || "series", id: item.id, name: item.name, ...(item.poster ? { poster: item.poster } : {}), ...(item.videos ? { videos: item.videos } : {}), ...(addonKey ? { addonKey } : {}) };
+  };
   const panelExtras = useTitleExtras(child ? undefined : selected?.type, child ? undefined : selected?.id);
 
   const localLibraryDetailProps = (
@@ -4952,6 +4947,7 @@ export function App() {
   return <ChildModeProvider child={child} catalogue={childCatalogue}>
   <LiveTvProvider account={session!.username} enabled={!restricted}>
   <PartyProvider account={session!.username} child={child} enabled={!restricted} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
+  <TitleFollows.Provider value={{ known: titleFollows, learn: learnFollow, start: setFollowStart, manage: setFollowManaged }}>
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow, ...(bulkDownloadAllowed && !child ? { downloadFilmSeries: setFilmSeriesDownload } : {}) }}>
   <div className={`app-shell${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
@@ -5243,7 +5239,7 @@ export function App() {
             <div className="detail-primary"><DetailHero className={selected.videos?.length ? "series-hero" : ""} background={selected.background}
               gallery={panelGallery.length > 0 ? <button className={`gallery-open ${panelGallery[0].shape}`} onClick={() => presentGallery(panelGallery, panelRef)} title={t("gallery.openHint")}><img src={panelGallery[0].url} alt="" onError={hideBroken}/><span><Images/> {panelGallery.length > 1 ? t("gallery.stillCount", { count: panelGallery.length }) : t("gallery.enlarge")}</span></button> : undefined}
               chips={<TitleChips leading={<><button className={`watch-star ${inWatchlist(selected.type, selected.id) ? "on" : ""}`} title={t(inWatchlist(selected.type, selected.id) ? "favorite.remove" : "favorite.add")}
-                onClick={() => void toggleWatchlist(selected, panelAddonKey(selectedStream?.addonKey))}><Star/></button>{!child && (selected.type === "movie" || selected.type === "series") && <button className="list-chip" aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={() => setAddToListTitle({ type: selected.type as "movie" | "series", id: selected.id, name: selected.name, ...(selected.year ? { year: String(selected.year) } : {}), ...(selected.poster ? { poster: selected.poster } : {}), origin: { kind: "catalog" as const } })}><ListPlus/></button>}{(selected.type === "series" || selected.type === "movie" || Boolean(selected.videos?.length)) && (detailFollow ? <button className="follow-chip on" aria-label={t("follow.following")} title={t("follow.following")} onClick={() => setFollowDialogOpen(true)}><BellRing/><span className="follow-chip-label">{t("follow.following")}</span>{detailFollow.autoDownload && <span className="follow-chip-download" aria-hidden="true" title={t("follow.autoOnHint")}><Download/></span>}</button> : (selected.type !== "movie" || movieHasNoSource) && <button className="follow-chip" onClick={() => { const addonKey = panelAddonKey(selectedStream?.addonKey); setFollowStart(addonKey ? { ...selected, addonKey } : selected); }} aria-label={t("follow.follow")} title={t("follow.follow")}><Bell/><span className="follow-chip-label">{t("follow.follow")}</span></button>)}</>} kind={t(selected.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")} age={panelAge} trailer={titleTrailer} onTrailer={setTrailerOpen} secureMode={settings.secureMode}
+                onClick={() => void toggleWatchlist(selected, panelAddonKey(selectedStream?.addonKey))}><Star/></button>{!child && (selected.type === "movie" || selected.type === "series") && <button className="list-chip" aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={() => setAddToListTitle({ type: selected.type as "movie" | "series", id: selected.id, name: selected.name, ...(selected.year ? { year: String(selected.year) } : {}), ...(selected.poster ? { poster: selected.poster } : {}), origin: { kind: "catalog" as const } })}><ListPlus/></button>}{(selected.type === "series" || selected.type === "movie" || Boolean(selected.videos?.length)) && <FollowChip title={panelFollowTitle(selected)} offer={selected.type !== "movie" || movieHasNoSource}/>}</>} kind={t(selected.type === "series" ? "catalog.oneSeries" : "catalog.oneMovie")} age={panelAge} trailer={titleTrailer} onTrailer={setTrailerOpen} secureMode={settings.secureMode}
                 {...(selected.type === "movie" || selected.type === "series" ? { trailing: <button type="button" className="detail-info" aria-label={t("catalog.openDetail")} title={t("catalog.openDetail")} onClick={openSelectedDetail}><Info/></button> } : {})}/>}
               copy={<><h2>{selected.name}</h2>{selectedFactText && <p className="meta-line">{selectedFactText}</p>}<DetailRatings imdb={panelScores.imdb} tmdb={panelScores.tmdb} tmdbVotes={panelScores.tmdbVotes} rottenTomatoes={panelScores.rottenTomatoes} metacritic={panelScores.metacritic} letterboxd={panelScores.letterboxd} {...(panelScores.links ? { links: panelScores.links } : {})} sites={titleLinks}/><DetailDescription text={selected.description} loading={metaLoading} identityKey={selected.id} skeleton={skeletonLines}/></>}/></div>
 
@@ -5843,10 +5839,8 @@ export function App() {
       onQueued={seriesBulkQueued} onClose={() => setSeriesBulk(null)}/>}
     {filmSeriesDownload && <FilmSeriesDownloadDialog request={filmSeriesDownload} libraries={libraries} {...(settings.downloadSourceProfile ? { downloadSourceProfileId: settings.downloadSourceProfile } : {})}
       onQueued={filmSeriesQueued} onClose={() => setFilmSeriesDownload(null)}/>}
-    {followDialogOpen && detailFollow && <FollowDialog follow={detailFollow} videos={selected?.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(detailFollow.id, updated)} onClose={() => setFollowDialogOpen(false)} onNotify={notify}/>}
-    {detailFollowOpen && catalogueFollow && catalogueDetail && <FollowDialog follow={catalogueFollow} videos={detailRead?.meta?.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(catalogueFollow.id, updated)} onClose={() => setDetailFollowOpen(false)} onNotify={notify}/>}
-    {followStart && <SeriesDownloadDialog type={followStart.type || "series"} label={followStart.name} title={followStart.name} episodes={followStart.type === "movie" ? [{ id: followStart.id }] : toEpisodes(followStart.videos
-      ?? (catalogueDetail?.id === followStart.id ? detailRead?.meta?.videos : selected?.id === followStart.id ? selected.videos : undefined))} libraries={libraries}
+    {followManaged && managedFollow && <FollowDialog follow={managedFollow} videos={followManaged.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(managedFollow.id, updated)} onClose={() => setFollowManaged(null)} onNotify={notify}/>}
+    {followStart && <SeriesDownloadDialog type={followStart.type} label={followStart.name} title={followStart.name} episodes={followStart.type === "movie" ? [{ id: followStart.id }] : toEpisodes(followStart.videos)} libraries={libraries}
       canRetain={session!.role === "admin"}
       downloadSourceProfileId={settings.downloadSourceProfile}
       followSourceProfileId={settings.followSourceProfile}
@@ -5859,6 +5853,7 @@ export function App() {
     {(message || error) && <div role={error ? "alert" : "status"} className={`toast ${error ? "error" : messageWarns ? "warn" : ""}`}>{error || message}<button aria-label={t("common.close")} title={t("common.close")} onClick={() => {setError("");setMessage("");}}><X aria-hidden="true"/></button></div>}
   </div>
   </TitleExtrasActions.Provider>
+  </TitleFollows.Provider>
   </PartyProvider>
   </LiveTvProvider>
   </ChildModeProvider>;

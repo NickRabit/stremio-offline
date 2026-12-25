@@ -27,6 +27,8 @@ export interface FollowDeps extends RouteContext {
   cachedMeta(type: string, id: string, language?: string, viewer?: Viewer): Promise<MetaItem | null>;
   /** The library a rule with no library of its own lands in, resolved as the queue resolves it. */
   defaultDownloadLibrary(kind: "movie" | "series"): LibraryRecord | undefined;
+  /** The ids one title goes by: a media server may know a show only by its TMDB id. */
+  titleIdentity?(type: "movie" | "series", id: string): { canonical: string; aliases: string[] };
 }
 
 interface FollowEpisodeView { season: number; episode: number; title?: string; released?: string; releasedSource?: "addon" | "tmdb"; dateUncertain?: boolean }
@@ -200,6 +202,16 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
     return follow;
   };
 
+  /** The follow of a title under any id it goes by, the asked one first. */
+  const followOf = (ownerUserId: string, type: string, metaId: string): Follow | undefined => {
+    const identity = type === "movie" || type === "series" ? deps.titleIdentity?.(type, metaId) : undefined;
+    for (const id of new Set([metaId, ...(identity ? [identity.canonical, ...identity.aliases] : [])])) {
+      const follow = followStore.findByMeta(ownerUserId, type, id);
+      if (follow) return follow;
+    }
+    return undefined;
+  };
+
   app.get("/api/follows", (req, res) => {
     const owner = viewerOf(currentUser(req));
     const now = Date.now();
@@ -287,7 +299,7 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
     const name = String(req.body?.name ?? "").trim();
     if (!type || !metaId || !name || (type !== "series" && type !== "movie")) throw new AppError("The followed series is missing a type, an id or a name.", "err.followInvalid");
     const addonKey = typeof req.body?.addonKey === "string" ? req.body.addonKey.trim() : "";
-    const follow = await followStore.create({ ownerUserId: owner.id, type, metaId, name, poster: posterOf(req.body?.poster), ...(addonKey ? { addonKey } : {}) }, Date.now());
+    const follow = followOf(owner.id, type, metaId) ?? await followStore.create({ ownerUserId: owner.id, type, metaId, name, poster: posterOf(req.body?.poster), ...(addonKey ? { addonKey } : {}) }, Date.now());
     // The first check runs now rather than at the next tick, so the episodes are known
     // while the person who just followed is still looking.
     void follows.check(follow.id, "schedule").catch(() => undefined);
@@ -433,7 +445,7 @@ export function registerFollowRoutes(app: express.Application, deps: FollowDeps)
 
   app.get("/api/follows/by-meta/:type/:id", (req, res) => {
     const owner = viewerOf(currentUser(req));
-    const follow = followStore.findByMeta(owner.id, String(req.params.type), String(req.params.id));
+    const follow = followOf(owner.id, String(req.params.type), String(req.params.id));
     // Not following is an ordinary answer for every series detail, not a failure to log.
     res.json({ follow: follow ? followView(follow, Date.now()) : null });
   });

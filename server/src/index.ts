@@ -3507,7 +3507,7 @@ const followService = new FollowService({
 queue.setRemovalGuard((job, reason) => followService.jobRemoving(job, reason));
 queue.setClearCompletedGuard((jobs) => followService.jobsClearing(jobs));
 
-registerFollowRoutes(app, { ...routeContext, follows: followService, followStore, nestedHidden, prefsOf, dataOf, updateData, posterOf, cachedMeta, defaultDownloadLibrary: downloadDefaultLibrary });
+registerFollowRoutes(app, { ...routeContext, follows: followService, followStore, nestedHidden, prefsOf, dataOf, updateData, posterOf, cachedMeta, defaultDownloadLibrary: downloadDefaultLibrary, titleIdentity });
 
 // The file operations on library items live in `library-actions.ts`; these bindings keep the
 // call sites and the route dependency objects unchanged.

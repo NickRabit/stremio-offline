@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { RemoteLibraryBrowser } from "./RemoteLibraryBrowser";
+import { TitleFollows } from "./title-follow";
 import { ChildModeProvider } from "./child-mode";
 import { clearRemoteMosaicCache } from "./remote-mosaic";
 import { rememberedRootCount, rememberRoots, resetRememberedRoots } from "./remote-roots-memory";
@@ -675,6 +676,32 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
     expect(host.querySelector(".episode-card")!.textContent).toContain("Episode Four");
     expect(calls.browse.some((url) => url.searchParams.get("parentId") === "show" && url.searchParams.get("type") === "episode")).toBe(true);
+  });
+
+  it("offers to follow an identified series, and nothing for one no catalogue knows", async () => {
+    const start = vi.fn();
+    const open = async (show: RemoteItem) => {
+      const episode: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };
+      browse = (url) => json(page(url.searchParams.get("type") === "episode" ? [episode] : [show]));
+      item = (url) => json({ item: url.pathname.endsWith("/show") ? show : episode, capabilities });
+      const { props } = await render({});
+      await act(async () => { root.render(<TitleFollows.Provider value={{ known: {}, learn: () => undefined, start, manage: () => undefined }}>
+        <ChildModeProvider child={false} catalogue={false}><RemoteLibraryBrowser {...props}/></ChildModeProvider>
+      </TitleFollows.Provider>); });
+      await flush();
+      await click(host.querySelector(".remote-libraries button.library-open")!);
+      await click(tileButtons()[0]!);
+      await untilBrowser(() => host.querySelector(".episode-card"));
+    };
+    await open({ id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } });
+    // The open episode stands for its show: that is what is followed.
+    await click(host.querySelector(".follow-chip")!);
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ type: "series", id: "tt7000", name: "Show" }));
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open({ id: "show", name: "Home video", type: "series", providerIds: {} });
+    expect(host.querySelector(".follow-chip")).toBeNull();
   });
 
   it("keeps the server resume card order for a series without a catalogue identity", async () => {
