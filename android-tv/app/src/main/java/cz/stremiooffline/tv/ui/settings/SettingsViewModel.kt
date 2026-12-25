@@ -91,6 +91,8 @@ sealed interface HomeLayoutState {
     /** Set by a rejected write: the panel shows it and the rows are back where the server had them. */
     val failure: ApiFailure? = null,
     val message: String? = null,
+    /** False until the server has answered once: there is nothing to arrange or reset yet. */
+    val known: Boolean = true,
   ) : HomeLayoutState
 }
 
@@ -130,6 +132,9 @@ class SettingsViewModel(
   /** The last arrangement the server accepted, so a rejected write can go back to it. */
   private var savedHomeRows: List<HomeLayoutRow> = emptyList()
   private var savedHomeLayout: HomeLayoutDto = HomeLayoutDto()
+  private var homeLayoutKnown = false
+  /** Counts the edits, so a read that started before one does not undo it. */
+  private var homeEdits = 0
   private var pendingHomeLayout: HomeLayoutDto? = null
   private var hasPendingHomeLayout = false
   /** The arrangement that arrived while a PATCH was in flight; only the newest one is kept. */
@@ -237,11 +242,20 @@ class SettingsViewModel(
   /** Reads everything the account may arrange. Only a server without the route offers nothing;
    *  any other failure keeps what the server last accepted and says why, to be retried. */
   private suspend fun loadHomeLayout(failure: ApiFailure? = null, message: String? = null) {
-    homeLayout = try {
+    val edits = homeEdits
+    val read = readHomeLayout(failure, message)
+    // An edit made while the answer was on its way is newer than the answer.
+    val draft = homeLayout as? HomeLayoutState.Ready
+    homeLayout = if (edits != homeEdits && draft != null) draft.copy(failure = failure, message = message) else read
+  }
+
+  private suspend fun readHomeLayout(failure: ApiFailure?, message: String?): HomeLayoutState =
+    try {
       val answer = api.homeLayout()
       val rows = answer.rows.filter { it.added }.map { HomeLayoutRow(it.id, it.kind, it.label, it.shown) }
       savedHomeRows = rows
       savedHomeLayout = answer.layout
+      homeLayoutKnown = true
       HomeLayoutState.Ready(rows = rows, layout = answer.layout, failure = failure, message = message)
     } catch (cancelled: CancellationException) {
       throw cancelled
@@ -254,10 +268,10 @@ class SettingsViewModel(
           layout = savedHomeLayout,
           failure = failure ?: error.failure,
           message = message ?: error.serverMessage,
+          known = homeLayoutKnown,
         )
       }
     }
-  }
 
   /** The show/hide action flips the row's mark; `confirm` is the same switch and nothing more. */
   fun toggleHomeRow(id: String) {
@@ -299,12 +313,13 @@ class SettingsViewModel(
 
   /** Reset to default clears the whole arrangement with a `null`. */
   fun resetHomeLayout() {
-    val ready = homeLayout as? HomeLayoutState.Ready ?: return
+    val ready = (homeLayout as? HomeLayoutState.Ready)?.takeIf { it.known } ?: return
     val rows = ready.rows.map { it.copy(shown = true) }
     draftHomeLayout(ready.copy(rows = rows, layout = HomeLayoutDto(), failure = null, message = null), clear = true)
   }
 
   private fun draftHomeLayout(next: HomeLayoutState.Ready, clear: Boolean) {
+    homeEdits += 1
     homeLayout = next.copy(changeSeq = next.changeSeq + 1)
     pendingHomeLayout = if (clear) null else next.layout
     hasPendingHomeLayout = true

@@ -1137,8 +1137,11 @@ open class FakeTvApi : TvApi, ProfileApi {
     return homeHandler(rows)
   }
 
+  var homeLayoutGate: CompletableDeferred<Unit>? = null
+
   override suspend fun homeLayout(): HomeLayoutResponseDto {
     homeLayoutRequests += 1
+    homeLayoutGate?.await()
     homeLayoutFailure?.let { throw ApiError(it, serverMessage = homeLayoutFailureMessage) }
     return homeLayoutValue
   }

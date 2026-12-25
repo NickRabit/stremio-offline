@@ -2,6 +2,7 @@
 
 package cz.stremiooffline.tv.ui.settings
 
+import kotlinx.coroutines.CompletableDeferred
 import android.content.Context
 import android.content.Intent
 import androidx.activity.ComponentActivity
@@ -396,6 +397,40 @@ class HomeLayoutPanelTest {
     compose.goToSetting(TagSettingsRowHomeLayout)
     press(Key.DirectionCenter)
     compose.onNodeWithTag(homeLayoutRowTag("resume")).assertIsFocused()
+  }
+
+  @Test
+  fun `an arrangement never read offers no reset, and its rows take the focus once it comes`() {
+    val api = fake()
+    api.homeLayoutFailure = ApiFailure.Unreachable
+    mount(api)
+    val gate = CompletableDeferred<Unit>()
+    api.homeLayoutGate = gate
+    openPanel()
+    compose.onNodeWithTag(TagHomeLayoutReset).assertDoesNotExist()
+    compose.onNodeWithTag(TagHomeLayoutError).assertExists()
+
+    api.homeLayoutFailure = null
+    gate.complete(Unit)
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeLayoutRowTag("resume")).assertIsFocused()
+  }
+
+  @Test
+  fun `an edit made before the opening read answers is kept and saved`() {
+    val api = fake()
+    mount(api)
+    val gate = CompletableDeferred<Unit>()
+    api.homeLayoutGate = gate
+    openPanel()
+    openActions()
+    press(Key.DirectionCenter)
+    gate.complete(Unit)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeLayoutRowTag("resume")).assertTextContains(context.getString(R.string.tv_home_layout_hidden), substring = true)
+    save()
+    assertEquals(listOf("resume"), api.homeLayoutPatches.single()!!.hidden)
   }
 
   @Test
