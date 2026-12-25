@@ -39,6 +39,7 @@ const harness = (options: {
   carveOuts?: ReadonlySet<string>;
   units?: TitleUnit[] | (() => TitleUnit[]);
   nfo?: LibraryActionDeps["nfo"];
+  relocated?: LibraryActionDeps["relocated"];
 } = {}) => {
   const calls = {
     relocate: [] as Array<{ from: string; to: string; pin: boolean; unit?: string }>,
@@ -94,6 +95,7 @@ const harness = (options: {
     },
     nfo: options.nfo ?? { videoGone: async () => undefined, emptyFolder: async () => undefined, mark: () => undefined },
     setLibraryOpsWriting: () => undefined,
+    ...(options.relocated ? { relocated: options.relocated } : {}),
   };
   return { actions: createLibraryActions(deps), calls };
 };
@@ -800,10 +802,13 @@ test("remapPersonalState keeps the later progress row and deduplicates favourite
       [`file:${to}`]: { position: 90, duration: 100, title: "Test", path: to, updatedAt },
     },
   } as unknown as UserData;
+  const heard: string[][] = [];
   await harness({
+    relocated: async (...places) => { heard.push(places); },
     progressOf: (value) => value.progress as ReturnType<LibraryActionDeps["progressOf"]>,
     updateEveryData: async (mutate) => { mutate(targetNewer); },
   }).actions.remapPersonalState(from, to);
+  assert.deepEqual(heard, [[from, to]], "whoever follows files hears of it");
   assert.equal((targetNewer.progress as Record<string, { position: number }>)[`file:${to}`]?.position, 90);
   assert.deepEqual(targetNewer.favorites, [to]);
 

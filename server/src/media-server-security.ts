@@ -898,7 +898,8 @@ export interface BuiltRequest {
   deadlineMs?: number;
 }
 
-const LOOK_PATHS_MAX = 200;
+/** So many places a server is asked to look at in one request. */
+export const LOOK_PATHS_MAX = 200;
 const PLACE_ROWS = { titles: "Movie,Series,MusicVideo", episodes: "Episode", all: "Movie,Series,Episode,MusicVideo,Video", files: "Movie,Episode,MusicVideo" } as const;
 
 const PLAY_SESSION_ID = /^[0-9a-f]{32}$/;

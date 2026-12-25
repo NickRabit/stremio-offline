@@ -2433,6 +2433,7 @@ export const it: Catalog = {
   "err.remoteMovePlaceHeld": "Un altro titolo ha appena lasciato quel posto e il server non lo sa ancora. Riprova tra qualche minuto.",
   "err.remoteMoveSameName": "L’elemento si chiama già così.",
   "err.remoteLinkMismatch": "Queste due librerie non contengono gli stessi file. Almeno tre devono coincidere per posizione e dimensione.",
+  "err.remoteLinkUnclear": "Gli stessi file sono anche in un’altra cartella, per esempio in un backup. Non è chiaro quale usi il server, quindi le librerie non sono state collegate.",
   "err.hostUnavailable": "{host} non risponde. Riprova tra {seconds} secondi.",
   "err.offline": "Il server al momento non ha connessione a internet. Si possono riprodurre solo i file locali.",
   "detail.offlineResume": "Riprendi dalla copia locale da {time}",

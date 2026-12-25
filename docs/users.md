@@ -129,7 +129,8 @@ on a NAS.
 An administrator sets it up in **Settings → Libraries**: tick **Allow changes on this server** at the
 connection, open the library of the server and pick the **Library with the same files**. The app
 compares the two before it accepts the choice. At least three files have to agree in their place and
-size, and at least four out of five of those it compares. The setting is not part of a backup.
+size, and at least four out of five of those it compares. When another folder holds copies of the same
+files, a backup for example, and nothing tells the two apart, the choice is refused. The setting is not part of a backup.
 When the folders on the server change later, tick **Compare the files again** there and save.
 
 A film or a series then has **Move** and **Rename** in its detail and its menu. An episode has them
@@ -146,7 +147,7 @@ in its menu where the library is browsed by folders. The account needs **Manage 
   of every account here move on to it; the app knows it by its new place, not by its name. What the
   server itself remembered about the title can be lost there. Until the server shows the title,
   it cannot be deleted, identified or moved again from here, and no other title can come to the
-  place it left.
+  place it left. When its files are moved on in the local library meanwhile, the app looks for it there.
 - A series put into the folder of another series becomes a part of that one. Its episodes keep
   their records, but its favourite and rating are not given to the other series.
 - The dialog warns when the server probably does not look into the chosen folder. The title then

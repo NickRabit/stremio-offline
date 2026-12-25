@@ -2525,6 +2525,7 @@ export const en = {
   "err.remoteMovePlaceHeld": "Another title has just left that place, and the server does not know yet. Try again in a few minutes.",
   "err.remoteMoveSameName": "The item already has this name.",
   "err.remoteLinkMismatch": "These two libraries do not hold the same files. At least three files have to match in place and size.",
+  "err.remoteLinkUnclear": "The same files are in another folder too, a backup for example. It is not clear which one the server uses, so the libraries were not linked.",
   "err.pairInvalid": "This code is invalid or no longer available.",
   "err.pairChanged": "The confirmation is no longer valid. Check the code again.",
   "err.pairBusy": "Too many devices are waiting. Try again later.",

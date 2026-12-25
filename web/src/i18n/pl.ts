@@ -2435,6 +2435,7 @@ export const pl: Catalog = {
   "err.remoteMovePlaceHeld": "Inny tytuł właśnie opuścił to miejsce, a serwer jeszcze o tym nie wie. Spróbuj ponownie za kilka minut.",
   "err.remoteMoveSameName": "Element ma już taką nazwę.",
   "err.remoteLinkMismatch": "Te dwie biblioteki nie mają tych samych plików. Co najmniej trzy muszą się zgadzać położeniem i rozmiarem.",
+  "err.remoteLinkUnclear": "Te same pliki są też w innym folderze, na przykład w kopii zapasowej. Nie wiadomo, z którego korzysta serwer, więc biblioteki nie zostały połączone.",
   "err.hostUnavailable": "{host} nie odpowiada. Spróbuj ponownie za {seconds} s.",
   "err.offline": "Serwer nie ma teraz połączenia z internetem. Można odtwarzać tylko pliki lokalne.",
   "detail.offlineResume": "Kontynuuj z lokalnej kopii od {time}",

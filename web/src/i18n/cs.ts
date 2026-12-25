@@ -2523,6 +2523,7 @@ export const cs: Catalog = {
   "err.remoteMovePlaceHeld": "Z tohoto místa právě odešel jiný titul a server o tom ještě neví. Zkuste to za pár minut.",
   "err.remoteMoveSameName": "Položka už se takhle jmenuje.",
   "err.remoteLinkMismatch": "V těchhle dvou knihovnách nejsou stejné soubory. Umístěním a velikostí se musí shodovat aspoň tři.",
+  "err.remoteLinkUnclear": "Stejné soubory jsou i v jiné složce, třeba v záloze. Není jasné, kterou z nich server používá, proto se knihovny nepropojily.",
   "err.pairInvalid": "Tento kód není platný nebo již není dostupný.",
   "err.pairChanged": "Potvrzení již není platné. Ověřte kód znovu.",
   "err.pairBusy": "Na přihlášení čeká příliš mnoho zařízení. Zkuste to později.",

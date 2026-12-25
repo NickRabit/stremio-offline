@@ -2435,6 +2435,7 @@ export const sk: Catalog = {
   "err.remoteMovePlaceHeld": "Z tohto miesta práve odišiel iný titul a server o tom ešte nevie. Skúste to o pár minút.",
   "err.remoteMoveSameName": "Položka sa už takto volá.",
   "err.remoteLinkMismatch": "V týchto dvoch knižniciach nie sú rovnaké súbory. Umiestnením a veľkosťou sa musia zhodovať aspoň tri.",
+  "err.remoteLinkUnclear": "Rovnaké súbory sú aj v inom priečinku, napríklad v zálohe. Nie je jasné, ktorý z nich server používa, preto sa knižnice neprepojili.",
   "err.hostUnavailable": "{host} neodpovedá. Skúste to znova o {seconds} s.",
   "err.offline": "Server teraz nemá pripojenie k internetu. Prehrať sa dajú len miestne súbory.",
   "detail.offlineResume": "Pokračovať z miestnej kópie od {time}",
