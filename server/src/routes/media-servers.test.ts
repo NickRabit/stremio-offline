@@ -15,6 +15,7 @@ import { MediaResources, ResourceError } from "../media-resources.js";
 import { MediaServerManager } from "../media-server-manager.js";
 import { remoteIdsMatch } from "../media-server-match.js";
 import { MediaServerMarks } from "../media-server-marks.js";
+import { ratingOf, withRating } from "../title-rating.js";
 import { MediaServerMatching } from "../media-server-match-title.js";
 import type { ChangeRights, MatchQuery, ProviderMatch } from "../remote-matching.js";
 import { MediaServerDeletions, type ServerTitles } from "../media-server-delete.js";
@@ -24,7 +25,7 @@ import type { MediaServerProvider, ProviderItem, ProviderLibrary, ProviderTarget
 import { MediaServerSources } from "../media-server-sources.js";
 import { MediaServerSecrets } from "../media-server-secrets.js";
 import type { MediaServerTransport } from "../media-server-security.js";
-import { MediaServerError, remoteProgressKey, type MediaServerKind, type MediaServerKindCapabilities } from "../media-server-types.js";
+import { keepsFavorites, keepsRatings, MediaServerError, remoteProgressKey, type MediaServerKind, type MediaServerKindCapabilities } from "../media-server-types.js";
 import type { LibraryCandidate, LibraryCandidateSource } from "../library-candidates.js";
 import { roleMiddleware } from "../roles.js";
 import type { ProviderDeletion } from "../remote-deletion.js";
@@ -77,7 +78,7 @@ class FakeServer {
   applied: Array<[string, ProviderMatch]> = [];
   onApply: ((itemId: string, match: ProviderMatch) => void) | undefined;
   refreshed: string[] = [];
-  marks: Array<[string, string, boolean]> = [];
+  marks: Array<[string, string, boolean | number | null]> = [];
   deletion: Partial<ProviderDeletion> = {};
   /** Remote library ids whose folders meet what a delete takes. */
   holding: string[] = [];
@@ -144,6 +145,7 @@ const provider = (server: FakeServer): MediaServerProvider => ({
     await server.run("applyMatch");
   },
   setMark: async (_token, _account, itemId, mark, on) => { await server.run("setMark"); server.marks.push([itemId, mark, on]); },
+  setRating: async (_token, _account, itemId, rating) => { await server.run("setMark"); server.marks.push([itemId, "rating", rating]); },
   refreshItem: async (_token, itemId) => { server.refreshed.push(itemId); await server.run("refreshItem"); },
   deletion: async (_token, _account, itemId) => {
     await server.run("deletion");
@@ -213,6 +215,7 @@ interface Harness {
   marks: MediaServerMarks;
   /** Added to the clock the marks are sent by. */
   later: { ms: number };
+  personal: MediaServerPersonal;
   loseAccess(): void;
   close(): Promise<void>;
 }
@@ -221,6 +224,7 @@ const mount = async (options: {
   remoteMatchTimeoutMs?: number;
   capabilities?: (kind: MediaServerKind) => MediaServerKindCapabilities;
   mosaicComposer?: typeof composeMosaic;
+  provider?: MediaServerKind;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-media-servers-"));
   const users = [admin, bob];
@@ -351,14 +355,14 @@ const mount = async (options: {
   const base = `http://127.0.0.1:${port}`;
 
   const connection = await manager.createConnection(authority(admin), {
-    provider: "jellyfin", name: "Media", baseUrl: "http://media.example", allowLan: false, allowLoopback: false, username: "reader", password: "pw",
+    provider: options.provider ?? "jellyfin", name: "Media", baseUrl: "http://media.example", allowLan: false, allowLoopback: false, username: "reader", password: "pw",
   });
   const library = await manager.attachLibrary(authority(admin), connection.id, { remoteId: "lib-1" });
   await manager.patchLibrary(authority(admin), library.id, { allowedUsers: [BOB] });
   stateWrites = 0;
 
   return {
-    base, store, server, candidates, manager, playbackReports, connectionId: connection.id, libraryId: library.id, inUse, marks, later,
+    base, store, server, candidates, manager, playbackReports, connectionId: connection.id, libraryId: library.id, inUse, marks, later, personal: remotePersonal,
     get searchesDropped() { return searchesDropped; },
     get stateWrites() { return stateWrites; },
     loseAccess: () => { lost = true; },
@@ -1628,6 +1632,55 @@ test("a mark changed while it is being sent is sent again, and a withdrawn choic
     await hold("detail", () => harness.manager.patchConnection(authority(admin), harness.connectionId, { marksFrom: null }));
     assert.equal(harness.server.marks.length, 2);
   });
+});
+
+test("a rating belongs to the title, is sent from either side of it and survives without an identity", async () => {
+  await withHarness(async (harness) => {
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { marksFrom: BOB });
+    harness.server.detailOf.m1 = { ...movie("m1", "Alien"), providerIds: { imdb: "tt0078748" } };
+    harness.server.detailOf.m2 = movie("m2", "Home video");
+    harness.server.ancestorsOf.m2 = ["lib-1"];
+    harness.server.detailOf.e1 = { id: "e1", name: "e1", type: "episode", providerIds: {}, seriesId: "s1", season: 1, episode: 1 };
+    harness.server.ancestorsOf.e1 = ["lib-1"];
+    const rating = async (id: string) => (await (await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/${id}/state`, { user: BOB })).json() as { rating?: number }).rating;
+
+    assert.equal((await (await setMarks(harness, "m1", { rating: 8 })).json() as { rating?: number }).rating, 8);
+    await setMarks(harness, "m2", { rating: 3 });
+    assert.equal((await setMarks(harness, "e1", { rating: 3 })).status, 400);
+    for (const bad of [0, 11, 2.5, "8"]) assert.equal((await setMarks(harness, "m1", { rating: bad })).status, 400);
+    assert.equal(ratingOf(harness.store.userData(BOB).ratings, "movie", ["tt0078748"]), 8);
+    assert.deepEqual([await rating("m1"), await rating("m2")], [8, 3]);
+    await harness.marks.deliver();
+    assert.deepEqual(harness.server.marks.toSorted(), [["m1", "rating", 8], ["m2", "rating", 3]]);
+
+    const writes = harness.stateWrites;
+    await setMarks(harness, "m1", { rating: 8 });
+    assert.equal(harness.stateWrites, writes, "the same rating again is no write");
+
+    await harness.store.update((state) => {
+      const data = structuredClone(state.userData![BOB]!);
+      data.ratings = withRating(data.ratings, "movie", ["tt0078748", "tmdb:348"], null);
+      harness.personal.noteRating(data, "movie", ["tt0078748", "tmdb:348"], BOB);
+      state.userData = { ...state.userData, [BOB]: data };
+    });
+    assert.equal(await rating("m1"), undefined);
+    await harness.marks.deliver();
+    assert.deepEqual(harness.server.marks.slice(2), [["m1", "rating", null]]);
+
+    harness.server.detailOf.m2 = { ...harness.server.detailOf.m2!, providerIds: { imdb: "tt0000001" } };
+    assert.equal(await rating("m2"), 3, "a title identified later keeps it");
+  });
+});
+
+test("a server without favourites or ratings is sent only what it keeps", async () => {
+  const harness = await mount({ provider: "emby" });
+  try {
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { marksFrom: BOB });
+    await setMarks(harness, "m1", { rating: 8 });
+    await setMarks(harness, "m1", { favorite: true });
+    assert.deepEqual(waiting(harness), ["favorite"]);
+    assert.deepEqual([keepsFavorites("plex"), keepsRatings("plex"), keepsFavorites("jellyfin"), keepsRatings("jellyfin")], [false, true, true, true]);
+  } finally { await harness.close(); }
 });
 
 test("an account that no longer sees the library or is switched off sends nothing", async () => {

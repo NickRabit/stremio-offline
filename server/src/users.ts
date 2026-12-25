@@ -133,6 +133,8 @@ export interface UserData {
   watchedSeries: Record<string, unknown>;
   watchedTitles: Record<string, unknown>;
   titleStatus?: Record<string, unknown>;
+  /** What the account gave films and series, 1 to 10. Shape pinned in title-rating.ts. */
+  ratings?: Record<string, unknown>;
   /** Watched state per film and episode. Key: watchedItemKey(kind, titleId, season, episode). */
   watched?: Record<string, unknown>;
   /** Per series, the episode up to which the account counted as having seen everything

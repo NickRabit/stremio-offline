@@ -2344,13 +2344,15 @@ export class MediaServerManager {
     const { connection, library } = chosen();
     const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     const { provider, token } = session;
-    if (!provider.setMark) throw notFound("The media server keeps no such mark.");
+    if (!provider.setMark || !provider.setRating) throw notFound("The media server keeps no such mark.");
     // Emby answers a mark of a title it does not have with a failure of the server.
     const item = await this.upstream(connection, request, () => provider.detail(token, connection.accountId, mark.itemId, request));
     if (mark.guid !== undefined && item.plexGuid !== mark.guid) throw notFound("Another title has that id now.");
     await this.upstream(connection, request, () => {
       if (!this.sameConnection(chosen().connection, connection)) throw stale();
-      return provider.setMark!(token, connection.accountId, mark.itemId, mark.mark, mark.on, request);
+      return mark.mark === "rating"
+        ? provider.setRating!(token, connection.accountId, mark.itemId, mark.rating ?? null, request)
+        : provider.setMark!(token, connection.accountId, mark.itemId, mark.mark, mark.on, request);
     });
   }
 

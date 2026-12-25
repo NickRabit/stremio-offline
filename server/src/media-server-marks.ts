@@ -2,13 +2,15 @@ import { log } from "./logger.js";
 import type { MediaServerAuthority, MediaServerManager } from "./media-server-manager.js";
 import { isMediaServerError, type MediaConnectionRecord } from "./media-server-types.js";
 
-export type RemoteMark = "favorite" | "watched";
+export type RemoteMark = "favorite" | "watched" | "rating";
 
 /** One mark on its way to a server. `rows` are the records it settles, with the time each was
  *  made, so a mark changed while it was being sent stays to be sent. */
 export interface UnsentMark {
   mark: RemoteMark;
+  /** For a rating, whether there is one. */
   on: boolean;
+  rating?: number;
   itemId: string;
   remoteLibraryId: string;
   libraryUuid?: string;
@@ -40,7 +42,7 @@ const EVERY_MARK = new Set(["timeout", "unavailable", "busy", "rate-limited", "a
 /** Signing in again gives a connection a new start. */
 const heldKey = ({ id, generation }: MediaConnectionRecord): string => `${id}:${generation}`;
 
-/** Writes the favourites and watched marks of the one account chosen for a connection to its
+/** Writes the favourites, watched marks and ratings of the one account chosen for a connection to its
  *  server. What waits is kept with the account's own records, so a restart loses nothing. */
 export class MediaServerMarks {
   private readonly clock: () => number;

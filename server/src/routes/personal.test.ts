@@ -216,6 +216,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     titleStatusOf: (data) => (data.titleStatus ?? {}) as Record<string, StoredTitleStatus>,
     remotePersonal: {
       clearTitleFavorites: (_data: unknown, typeId: string) => { clearedTitles.push(typeId); },
+      noteRating: () => undefined,
       forgetTitlePositions: async (_userId: string | undefined, keys: ReadonlySet<string>) => { forgottenTitles.push([...keys]); },
       cards: async (_authority: unknown, options: { filter: string; skip?: number; limit?: number }) => {
         remoteCalls.push({ filter: options.filter, skip: options.skip ?? 0, limit: options.limit ?? 60 });
@@ -817,6 +818,25 @@ test("PUT /api/title-status writes once, resolves aliases and lets newer activit
   const cleared = await api(harness.base, path, { method: "PUT", user: ALICE, body: { status: null } });
   assert.deepEqual(await cleared.json(), { enabled: true, status: "watching", explicit: false });
   assert.equal("movie:tt0133093" in harness.data(ALICE).titleStatus!, false);
+});
+
+test("a rating is kept with the account under every id of the title and written only when it changes", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const rate = (rating: unknown, id = "tmdb:603", type = "movie") => api(harness.base, `/api/title-rating/${type}/${id}`, { method: "PUT", user: ALICE, body: { rating } });
+  const read = async (id: string, type = "movie") => (await api(harness.base, `/api/title-rating/${type}/${id}`, { user: ALICE })).json();
+  assert.deepEqual(await read("tmdb:603"), { enabled: true, rating: null });
+  assert.deepEqual(await (await rate(8)).json(), { enabled: true, rating: 8 });
+  await rate(8);
+  assert.equal(harness.mutations, 1);
+  assert.deepEqual(await read("tt0133093"), { enabled: true, rating: 8 });
+  assert.deepEqual(await read("tt0133093", "series"), { enabled: true, rating: null });
+  await rate(3, "tt0133093");
+  assert.equal(Object.keys(harness.data(ALICE).ratings!).length, 1);
+  for (const bad of [0, 11, 7.5, "8", undefined]) assert.equal((await rate(bad)).status, 400);
+  assert.equal((await rate(5, "tt1", "person")).status, 400);
+  assert.deepEqual(await (await rate(null)).json(), { enabled: true, rating: null });
+  assert.deepEqual(harness.data(ALICE).ratings, {});
 });
 
 test("PUT /api/title-status restamps the same status once a later play overrode it", async (t) => {

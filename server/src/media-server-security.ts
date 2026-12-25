@@ -21,6 +21,7 @@ import { noteProviderCall, type ProviderCallKind } from "./provider-stats.js";
 import type { PlexDevOverrides } from "./plex-dev.js";
 import { plexDevOverrides } from "./plex-dev.js";
 import { plexVocabulary } from "./plex-vocabulary.js";
+import { isTitleRating } from "./title-rating.js";
 
 /** Requests the metadata transport is allowed to make, with the exact argument fields each
  *  one accepts. Anything else -- a raw path, a header, a stream or artwork URL -- is refused. */
@@ -59,6 +60,8 @@ export interface MediaServerOperationArgs {
   refreshItem: { itemId: string };
   /** One mark of the signed-in account itself, set or taken off. */
   mark: { userId: string; itemId: string; mark: "favorite" | "watched"; on: boolean };
+  /** The account's own rating of an item, 1 to 10; without one it is taken off. Jellyfin only. */
+  rate: { userId: string; itemId: string; rating?: number };
 }
 export type MediaServerOperationName = keyof MediaServerOperationArgs;
 
@@ -848,6 +851,7 @@ const ARGUMENT_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   applyMatch: ["itemId", "name", "year", "ids", "image", "source"],
   refreshItem: ["itemId"],
   mark: ["userId", "itemId", "mark", "on"],
+  rate: ["userId", "itemId", "rating"],
 };
 
 const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
@@ -875,6 +879,7 @@ const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   applyMatch: ["itemId", "name", "ids"],
   refreshItem: ["itemId"],
   mark: ["userId", "itemId", "mark", "on"],
+  rate: ["userId", "itemId"],
 };
 
 export interface BuiltRequest {
@@ -1232,6 +1237,13 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
         Recursive: "true", MetadataRefreshMode: "FullRefresh", ImageRefreshMode: "FullRefresh", ReplaceAllMetadata: "false", ReplaceAllImages: "false",
       });
       return { method: "POST", url: `${baseUrl}/Items/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}/Refresh?${query.toString()}` };
+    }
+    case "rate": {
+      const itemId = encodeURIComponent(pathSegment(args.itemId, "itemId"));
+      const item = `${baseUrl}/Users/${encodeURIComponent(pathSegment(args.userId, "userId"))}/Items/${itemId}`;
+      if (args.rating === undefined) return { method: "DELETE", url: `${item}/Rating` };
+      if (!isTitleRating(args.rating)) throw invalid("The media-server rating is malformed.");
+      return { method: "POST", url: `${item}/UserData`, body: JSON.stringify({ Rating: args.rating }) };
     }
     case "mark": {
       if ((args.mark !== "favorite" && args.mark !== "watched") || typeof args.on !== "boolean") throw invalid("The media-server mark is malformed.");
@@ -1591,7 +1603,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
         throw statusFailure(response.status, new Headers(response.headers));
       }
       if (operation === "playing" || operation === "playingProgress" || operation === "playingStopped" || operation === "logout" || operation === "deleteItem"
-        || operation === "applyMatch" || operation === "refreshItem" || operation === "mark") {
+        || operation === "applyMatch" || operation === "refreshItem" || operation === "mark" || operation === "rate") {
         void response.body?.cancel().catch(() => undefined);
         return { body: null, headers: new Headers(response.headers) };
       }

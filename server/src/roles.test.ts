@@ -80,6 +80,8 @@ const ALLOWED: Array<[string, string]> = [
   ["POST", "/watched"],
   ["GET", "/title-status/movie/tt1254207"],
   ["PUT", "/title-status/movie/tt1254207"],
+  ["GET", "/title-rating/movie/tt1254207"],
+  ["PUT", "/title-rating/movie/tt1254207"],
   ["GET", "/library/favorites"],
   ["GET", "/favorites"],
   ["GET", "/resume"],
@@ -356,6 +358,8 @@ const CHILD_ALLOWED_PATHS: Array<[string, string]> = [
   ["POST", "/watched"],
   ["GET", "/title-status/movie/tt1254207"],
   ["PUT", "/title-status/movie/tt1254207"],
+  ["GET", "/title-rating/movie/tt1254207"],
+  ["PUT", "/title-rating/movie/tt1254207"],
   ["GET", "/library/favorites"],
   ["GET", "/favorites"],
   ["GET", "/resume"],
@@ -638,9 +642,8 @@ test("USER_ALLOWED matches every allowed path and holds no orphan rule", () => {
   }
 });
 
-test("ordinary and child accounts may read and set a title status", () => {
-  for (const method of ["GET", "PUT"]) {
-    const path = "/title-status/movie/tt1254207";
+test("ordinary and child accounts may read and set a title status and a rating", () => {
+  for (const [method, path] of ["GET", "PUT"].flatMap((method) => [[method, "/title-status/movie/tt1254207"], [method, "/title-rating/movie/tt1254207"]] as const)) {
     assert.equal(isUserAllowed(method, path), true);
     assert.equal(isChildAllowed(method, path, false), true);
   }

@@ -1287,6 +1287,10 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     await requestJson("watched", { ratingKey: requiredDigits(itemId, "item id"), on }, token, signal);
   }
 
+  async function setRating(token: string, _accountId: string, itemId: string, rating: number | null, signal?: AbortSignal): Promise<void> {
+    await requestJson("rate", { ratingKey: requiredDigits(itemId, "item id"), ...(rating === null ? {} : { rating }) }, token, signal);
+  }
+
   function forgetTitles(): void {
     metadataCache.clear();
     indexes.clear();
@@ -1336,6 +1340,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     applyMatch,
     refreshItem,
     setMark,
+    setRating,
     forgetTitles,
   };
 }
