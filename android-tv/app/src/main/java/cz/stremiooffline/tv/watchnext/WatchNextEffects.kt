@@ -8,14 +8,19 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import cz.stremiooffline.tv.data.ResumeFilter
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.diagnostics.AppLog
+import cz.stremiooffline.tv.ui.REFRESH_RETRY_MS
 import cz.stremiooffline.tv.ui.home.HomeAction
 import cz.stremiooffline.tv.ui.home.actionFor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -36,14 +41,23 @@ fun WatchNextEffects(
     onDispose { scope.cancel() }
   }
 
+  var publishing by remember { mutableStateOf<Job?>(null) }
   fun publish() {
-    scope.launch {
-      WatchNextPublisher.publish(context, api)
+    publishing?.cancel()
+    publishing = scope.launch {
+      for (wait in listOf(0L) + REFRESH_RETRY_MS) {
+        delay(wait)
+        if (WatchNextPublisher.publish(context, api)) break
+      }
     }
   }
 
-  LaunchedEffect(Unit) {
-    publish()
+  // On entry, and every time the app comes back: the launcher keeps what was published last.
+  val lifecycle = LocalLifecycleOwner.current.lifecycle
+  DisposableEffect(lifecycle) {
+    val observer = LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_START) publish() }
+    lifecycle.addObserver(observer)
+    onDispose { lifecycle.removeObserver(observer) }
   }
 
   var wasPlayerOpen by remember { mutableStateOf(playerOpen) }

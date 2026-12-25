@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cz.stremiooffline.tv.data.ApiError
+import cz.stremiooffline.tv.ui.REFRESH_RETRY_MS
 import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.HomeCard
 import cz.stremiooffline.tv.data.HomeResponseDto
@@ -25,10 +26,6 @@ import kotlinx.coroutines.launch
 /** The web's rule for a catalogue row that came back before the addon answered. */
 const val PARTIAL_RETRY_MS = 2_500L
 const val PARTIAL_RETRIES = 3
-
-/** When a refresh that failed over rows still on screen is asked again on its own. A television back
- *  from standby has no network for the first seconds. */
-val REFRESH_RETRY_MS = listOf(3_000L, 10_000L, 30_000L)
 
 sealed interface RowContent {
   /** A catalogue row that has not come within a row of focus yet. */

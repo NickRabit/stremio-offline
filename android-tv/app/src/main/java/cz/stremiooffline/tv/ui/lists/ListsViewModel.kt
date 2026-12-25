@@ -9,8 +9,11 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ListItemView
+import cz.stremiooffline.tv.data.ListResponse
 import cz.stremiooffline.tv.data.ListSummary
 import cz.stremiooffline.tv.data.ListsApi
+import cz.stremiooffline.tv.ui.readAgain
+import cz.stremiooffline.tv.ui.retrying
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -38,6 +41,7 @@ class ListsViewModel(private val api: ListsApi) : ViewModel() {
   private var started = false
   private var overviewJob: Job? = null
   private var detailJob: Job? = null
+  private var refreshJob: Job? = null
   private var pinJob: Job? = null
 
   fun start() {
@@ -51,9 +55,43 @@ class ListsViewModel(private val api: ListsApi) : ViewModel() {
       start()
       return
     }
-    state.opened?.let {
-      loadDetail(it.id)
-    } ?: loadOverview()
+    val opened = state.opened
+    refreshJob?.cancel()
+    refreshJob = when {
+      opened == null && state.lists.isEmpty() -> null.also { loadOverview() }
+      opened == null -> viewModelScope.launch { refreshOverview() }
+      state.items.isEmpty() -> null.also { loadDetail(opened.id) }
+      else -> viewModelScope.launch { refreshDetail(opened.id) }
+    }
+  }
+
+  /** What is on screen stays until the answer lands; only a refusal takes it away. */
+  private suspend fun refreshOverview() {
+    if (state.loading) return
+    try {
+      val answer = retrying { api.lists() } ?: return
+      state = state.copy(lists = answer.lists, available = answer.available, failed = false)
+    } catch (error: ApiError) {
+      state = state.copy(failed = true, failure = error)
+    }
+  }
+
+  private suspend fun refreshDetail(id: String) {
+    try {
+      val pages = retrying {
+        readAgain({ state.items.size }, { it: ListResponse -> it.items.size }) { skip -> api.list(id, offset = skip, limit = PAGE) }
+      } ?: return
+      val list = pages.last().list
+      state = state.copy(
+        opened = list,
+        lists = state.lists.map { if (it.id == list.id) list else it },
+        items = pages.flatMap { it.items }.distinctBy { it.type to it.id },
+        total = pages.last().total,
+        detailFailed = false,
+      )
+    } catch (_: ApiError) {
+      state = state.copy(items = emptyList(), total = 0, detailFailed = true)
+    }
   }
 
   fun retry() {
@@ -67,6 +105,7 @@ class ListsViewModel(private val api: ListsApi) : ViewModel() {
 
   fun closeList() {
     detailJob?.cancel()
+    refreshJob?.cancel()
     state = state.copy(
       opened = null,
       items = emptyList(),
@@ -140,6 +179,7 @@ class ListsViewModel(private val api: ListsApi) : ViewModel() {
 
   private fun loadOverview() {
     overviewJob?.cancel()
+    refreshJob?.cancel()
     state = state.copy(loading = true, failed = false, failure = null)
     overviewJob = viewModelScope.launch {
       try {
@@ -160,6 +200,7 @@ class ListsViewModel(private val api: ListsApi) : ViewModel() {
 
   private fun loadDetail(id: String) {
     detailJob?.cancel()
+    refreshJob?.cancel()
     state = state.copy(
       items = emptyList(),
       total = 0,

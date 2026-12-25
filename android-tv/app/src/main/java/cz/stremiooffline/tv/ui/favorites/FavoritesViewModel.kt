@@ -12,6 +12,8 @@ import cz.stremiooffline.tv.data.FavoriteFilter
 import cz.stremiooffline.tv.data.FavoriteItemDto
 import cz.stremiooffline.tv.data.FavoritesApi
 import cz.stremiooffline.tv.data.FavoritesPage
+import cz.stremiooffline.tv.ui.readAgain
+import cz.stremiooffline.tv.ui.retrying
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -20,6 +22,8 @@ data class FavoritesState(
   val filter: FavoriteFilter = FavoriteFilter.All,
   val items: List<FavoriteItemDto> = emptyList(),
   val total: Int = 0,
+  /** Entries read so far, the ones this app does not know included. */
+  val loaded: Int = 0,
   val loading: Boolean = true,
   val loadingMore: Boolean = false,
   val error: Boolean = false,
@@ -38,6 +42,7 @@ class FavoritesViewModel(private val api: FavoritesApi) : ViewModel() {
   var selectedKey by mutableStateOf("")
 
   private var job: Job? = null
+  private var refreshJob: Job? = null
   private var started = false
 
   fun start() {
@@ -56,10 +61,19 @@ class FavoritesViewModel(private val api: FavoritesApi) : ViewModel() {
   fun refresh() {
     val filter = state.filter
     if (state.loading) return
-    job?.cancel()
-    job = viewModelScope.launch {
-      val page = pageOrNull(filter, 0) ?: return@launch
-      state = state.copy(items = page.items, total = page.total, loading = false, loadingMore = false, error = false, partial = page.partial)
+    refreshJob?.cancel()
+    refreshJob = viewModelScope.launch {
+      val pages = try {
+        retrying { readAgain({ state.loaded }, FavoritesPage::received) { skip -> api.favorites(filter, limit = PAGE, skip = skip) } }
+      } catch (_: ApiError) {
+        null
+      } ?: return@launch
+      state = state.copy(
+        items = pages.flatMap { it.items }.distinctBy { it.key },
+        total = pages.last().total,
+        loaded = pages.sumOf { it.received },
+        error = false, partial = pages.any { it.partial },
+      )
     }
   }
 
@@ -68,12 +82,12 @@ class FavoritesViewModel(private val api: FavoritesApi) : ViewModel() {
   }
 
   fun loadMore() {
-    if (state.loading || state.loadingMore || state.items.size >= state.total) return
+    if (state.loading || state.loadingMore || state.loaded >= state.total) return
     state = state.copy(loadingMore = true)
     job = viewModelScope.launch {
       try {
-        val page = api.favorites(state.filter, limit = PAGE, skip = state.items.size)
-        state = state.copy(items = state.items + page.items, total = page.total.coerceAtLeast(state.total), loadingMore = false, partial = state.partial || page.partial)
+        val page = api.favorites(state.filter, limit = PAGE, skip = state.loaded)
+        state = state.copy(items = (state.items + page.items).distinctBy { it.key }, loaded = state.loaded + page.received, total = page.total.coerceAtLeast(state.total), loadingMore = false, partial = state.partial || page.partial)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: ApiError) {
@@ -84,13 +98,14 @@ class FavoritesViewModel(private val api: FavoritesApi) : ViewModel() {
 
   private fun load(filter: FavoriteFilter) {
     job?.cancel()
-    state = state.copy(filter = filter, items = emptyList(), total = 0, loading = true, loadingMore = false, error = false, partial = false)
+    refreshJob?.cancel()
+    state = state.copy(filter = filter, items = emptyList(), total = 0, loaded = 0, loading = true, loadingMore = false, error = false, partial = false)
     job = viewModelScope.launch {
       val page = pageOrNull(filter, 0)
       state = if (page == null) {
         state.copy(loading = false, error = true)
       } else {
-        state.copy(items = page.items, total = page.total, loading = false, error = false, partial = page.partial)
+        state.copy(items = page.items, total = page.total, loaded = page.received, loading = false, error = false, partial = page.partial)
       }
     }
   }
