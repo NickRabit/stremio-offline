@@ -12,6 +12,7 @@ from .home import Home
 from .pairing import Pairing
 from .session import Session
 from .shell import ADDON, ART, FOLDER, PROFILE, explain, monitor, say, text
+from .subtitles import FOLDER as SUBTITLES
 
 
 def connect():
@@ -87,5 +88,6 @@ def main():
             except ApiError:
                 pass
             client.forget()
-            shutil.rmtree(ART, ignore_errors=True)
+            for folder in (ART, SUBTITLES):
+                shutil.rmtree(folder, ignore_errors=True)
             return
