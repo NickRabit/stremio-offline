@@ -3132,6 +3132,34 @@ test("a move by hand right after one of this app is followed, though a scan know
   });
 });
 
+test("a list written before the title's own places were kept still follows it, and a disk that fails stops no move", async () => {
+  await withMoves(async (harness, title) => {
+    await star(harness, "m1");
+    await title.send("move", { paths: title.paths, target: `${LOCAL}/Kids` });
+    await harness.local.finish([{ path: title.paths[0]!, to: movedTo }]);
+    await harness.local.pass();
+    await harness.moves.stop();
+    harness.local.timers.length = 0;
+    const file = path.join(harness.local.dir, "remote-moves.json");
+    const state = JSON.parse(await readFile(file, "utf8")) as { moves: Array<{ moved: { own?: unknown } }> };
+    assert.ok(state.moves[0]!.moved.own);
+    delete state.moves[0]!.moved.own;
+    await writeFile(file, JSON.stringify(state));
+    const after = harness.local.again();
+    await after.load();
+    await after.start();
+    harness.local.onDisk.has = () => { throw new Error("EIO"); };
+    await after.relocated(title.paths[0]!, `${LOCAL}/Nowhere`);
+    harness.local.onDisk = new Set();
+    await after.relocated(movedTo, `${LOCAL}/Old/Alien (1979)`);
+    harness.server.asked.length = 0;
+    harness.local.timers.pop()!.work();
+    await after.followUp();
+    assert.deepEqual(harness.server.asked[0], { paths: ["/srv/films/Old/Alien (1979)"], gone: false });
+    await after.stop();
+  });
+});
+
 test("a title that comes back is awaited as if it had just moved, and is followed further", async () => {
   await withMoves(async (harness, title) => {
     await star(harness, "m1");

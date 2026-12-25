@@ -160,6 +160,8 @@ export class MediaServerMoves {
       const { version, moves } = JSON.parse(state.raw) as { version?: unknown; moves?: unknown };
       if (version !== 1 || !Array.isArray(moves)) throw new Error("shape");
       this.moves = (moves as PendingMove[]).filter((move) => typeof move?.id === "string" && Array.isArray(move.files));
+      // Written before the title's own places were kept: those the server was asked about stand in.
+      for (const { moved } of this.moves) if (moved) moved.own ??= [...moved.gone, ...moved.came].map(({ path: place }) => ({ path: place, key: "" }));
       this.stored = state.raw;
     } catch {
       const kept = await preserveDamaged(this.deps.file, state.raw);
@@ -309,8 +311,17 @@ export class MediaServerMoves {
   }
 
   /** Something of a local library is at another place now, whoever moved it: a title the server has
-   *  not shown yet may have gone along, and is looked for there from now on. */
+   *  not shown yet may have gone along, and is looked for there from now on. Never fails: the files
+   *  have moved, and the rest of what follows them must not stop here. */
   async relocated(from: string, to: string): Promise<void> {
+    try {
+      await this.goAlong(from, to);
+    } catch (error) {
+      log("WARN", "The new place of a moved media-server title could not be noted", { reason: reasonOf(error) });
+    }
+  }
+
+  private async goAlong(from: string, to: string): Promise<void> {
     let touched = false;
     for (const move of this.moves) {
       const { moved } = move;
@@ -356,8 +367,8 @@ export class MediaServerMoves {
       this.looks.delete(move.id);
     }
     if (!touched) return;
-    await this.save().catch((error: unknown) => log("WARN", "The new place of a moved media-server title could not be saved", { reason: reasonOf(error) }));
     this.schedule();
+    await this.save();
   }
 
   private drop(move: PendingMove): void {
