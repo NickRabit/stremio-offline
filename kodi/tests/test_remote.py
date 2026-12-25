@@ -97,15 +97,16 @@ class LibraryTest(unittest.TestCase):
         self.assertTrue(until(lambda: len(page.cards) == 34 and page.done and not page._busy))
         self.assertEqual(calls[2], (True, None, "c2"))
 
-    def test_a_page_that_adds_nothing_new_is_the_last(self):
+    def test_a_page_that_adds_nothing_new_is_passed_and_a_repeated_cursor_is_the_end(self):
         pages = [{"items": [item("t%d" % n, "movie", "T%d" % n) for n in range(5)], "cursor": "c"},
                  {"items": [item("t0", "movie", "T0"), item("t5", "movie", "T5")], "cursor": "d"},
                  {"items": [item("t5", "movie", "Again")], "cursor": "e"},
-                 {"items": [item("t6", "movie", "Too far")]}]
+                 {"items": [item("t6", "movie", "Behind it")], "cursor": "e"},
+                 {"items": [item("t7", "movie", "Too far")]}]
         page = self.open(library(), lambda *args: pages.pop(0))
         self.assertTrue(until(lambda: page.done and not page._busy))
-        self.assertEqual([one["id"] for one in page.cards], ["t0", "t1", "t2", "t3", "t4", "t5"])
-        self.assertEqual([one["id"] for one in pages[0]["items"]], ["t6"])
+        self.assertEqual([one["id"] for one in page.cards], ["t0", "t1", "t2", "t3", "t4", "t5", "t6"])
+        self.assertEqual([one["id"] for one in pages[0]["items"]], ["t7"])
 
     def test_titles_and_folders_and_plex_and_a_folder(self):
         seen = []
@@ -294,6 +295,33 @@ class TitleTest(unittest.TestCase):
                            remote_episodes={"items": episodes}, remote_state=remote_state, remote_sources=remote_sources)
         self.ready(season)
         self.assertEqual(season.getProperty("next"), "S01E02 · Part 2")
+
+    def test_a_series_opens_where_the_account_is_and_what_ended_counts_as_watched(self):
+        episodes = [item("e%d%d" % (season, number), "episode", "Part", season=season, episode=number) for season in (1, 2, 3) for number in (1, 2)]
+        done = {"e11": 990, "e31": 990}
+        asked = []
+
+        def remote_state(library_id, item_id):
+            asked.append(item_id)
+            return {"favorite": False, "watched": False, "position": done.get(item_id, 0), "duration": 1000, "updatedAt": "2020"}
+
+        def opened(cards):
+            page = self.open({"name": "Show", "page": ("remote", "lib", "show")}, remote_item=item("show", "series", "Show"),
+                             remote_episodes={"items": episodes}, remote_state=remote_state, remote_resume=cards)
+            self.ready(page)
+            return page.getProperty("next")
+        self.assertEqual(opened([]), "S01E02 · Part")
+        del asked[:]
+        done["e32"] = 300
+        other = {"kind": "remote", "libraryId": "other", "itemId": "e21"}
+        self.assertEqual(opened([other, {"kind": "remote", "libraryId": "lib", "itemId": "e32"}]), "S03E02 · Part")
+        self.assertEqual(set(asked), {"show", "e31", "e32"})
+
+    def test_a_film_whose_position_cannot_be_read_does_not_open(self):
+        def remote_state(library_id, item_id):
+            raise ApiError(503, "x", "Away")
+        page = self.open({"name": "Movie", "page": ("remote", "lib", "m1")}, remote_item=item("m1", "movie", "Movie"), remote_state=remote_state)
+        self.assertTrue(until(lambda: page.getProperty("state") == "failed"))
 
     def test_states_are_fetched_six_at_a_time_for_the_season_on_screen(self):
         episodes = [item("e%d" % number, "episode", "Part %d" % number, season=1, episode=number) for number in range(1, 9)]

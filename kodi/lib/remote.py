@@ -1,6 +1,7 @@
 """Libraries of Jellyfin, Emby and Plex, and one film or series from them."""
 
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 
 import xbmc
@@ -116,7 +117,7 @@ class RemoteLibraryPage(GridPage):
                 self.setProperty("state", "ready")
                 self.focus_list()
                 first = False
-            if not cursor or not fresh:
+            if not cursor or cursor == self.cursor:
                 self.done = True
                 return
             self.cursor = cursor
@@ -131,6 +132,7 @@ class RemoteView:
         self.client, self.library_id, self.item_id = client, library_id, item_id
         self.alive = lambda: True
         self.fetch_lock = threading.Lock()
+        self.kept = {}
         self.episodes, self.by_pair, self.states = [], {}, {}
         self.subject = self.subject_state = self.opened = self.wanted = self.season = None
         self.kind = self.title_id = ""
@@ -164,6 +166,14 @@ class RemoteView:
         if not self._keep_subject(series["id"]) or not self._all_episodes():
             return False
         season = self._opened_season()
+        if season is None and not self.opened:
+            try:
+                pair = remote_model.resumed(self.client.remote_resume(), self.library_id, self.by_pair)
+            except ApiError as error:
+                if error.status == 401:
+                    raise
+                pair = None
+            season = pair[0] if pair else None
         if season is not None and not self.load_season(season):
             return False
         self.wanted = self._wanted()
@@ -192,8 +202,9 @@ class RemoteView:
         return True
 
     def _keep_subject(self, item_id):
-        state = self._one(item_id)
-        if state is False:
+        # A failure stops the page: without its position a film would start over and lose it.
+        state = self.client.remote_state(self.library_id, item_id)
+        if not self.alive():
             return False
         self.subject_state = state if isinstance(state, dict) else None
         return True
@@ -240,8 +251,8 @@ class RemoteView:
                     self.by_pair[pair] = item_id
                     fresh.append(item)
             self.episodes.extend(fresh)
-            cursor = page.get("cursor") if isinstance(page, dict) else None
-            if not cursor or not fresh:
+            before, cursor = cursor, page.get("cursor") if isinstance(page, dict) else None
+            if not cursor or cursor == before:
                 return True
         return False
 
@@ -268,7 +279,7 @@ class RemoteView:
             while pending:
                 if not self.alive():
                     return False
-                batch, pending = pending[:6], pending[6:]
+                batch, pending, asked = pending[:6], pending[6:], time.monotonic()
                 pool = ThreadPoolExecutor(max_workers=6)
                 futures = [pool.submit(self._read, item_id) for item_id in batch]
                 try:
@@ -278,7 +289,7 @@ class RemoteView:
                             raise error
                         if not self.alive():
                             return False
-                        if error is None and isinstance(state, dict):
+                        if error is None and isinstance(state, dict) and self.kept.get(item_id, 0) < asked:
                             self.states[item_id] = state
                 finally:
                     unfinished = any(not future.done() for future in futures)
@@ -387,6 +398,8 @@ class RemoteClient:
             base.update(state if isinstance(state, dict) else patch)
             self.view.subject_state = base
             return
+        # An answer asked for before this change is older than it.
+        self.view.kept[item_id] = time.monotonic()
         base = dict(self.view.states.get(item_id) or {})
         base.update(state if isinstance(state, dict) else patch)
         self.view.states[item_id] = base
@@ -430,7 +443,7 @@ class RemoteTitlePage(TitlePage):
 
     def _align_season(self, turn):
         """The season on screen can move once the states of the first guess are known."""
-        for _ in range(2):
+        for _ in range(6):
             if not self.current(turn):
                 return False
             self._recompute_next(self.wanted)

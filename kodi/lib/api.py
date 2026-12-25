@@ -329,6 +329,10 @@ class Client:
         asked = {name: value for name, value in (("limit", 100), ("cursor", cursor)) if value}
         return self.json(self._remote(library, "items", item, "episodes") + "?" + urlencode(asked), timeout=40)
 
+    def remote_resume(self):
+        """What the account has in progress on media servers, newest first."""
+        return self.json("/api/remote-libraries/personal?filter=resume&limit=60", timeout=20).get("items") or []
+
     def remote_sources(self, library, item):
         return self.json(self._remote(library, "items", item, "sources"), timeout=40).get("streams") or []
 

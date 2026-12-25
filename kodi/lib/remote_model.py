@@ -207,7 +207,7 @@ def position_rows(title_id, episodes, states, season):
         if not isinstance(episode, dict) or episode.get("season") != season or not _whole(episode.get("episode")):
             continue
         state = _state(states, episode.get("id"))
-        if not state or state.get("watched") is True:
+        if not state or finished(state):
             continue
         position = _seconds(state.get("position"))
         if not position:
@@ -227,7 +227,7 @@ def watched_view(episodes, states, movie_state):
         if not isinstance(episode, dict) or not _whole(episode.get("season")) or not _whole(episode.get("episode")):
             continue
         state = _state(states, episode.get("id"))
-        if not state or state.get("watched") is not True:
+        if not finished(state):
             continue
         found.append({"season": episode["season"], "episode": episode["episode"], "watched": True})
         updated = state.get("updatedAt") or ""
@@ -238,6 +238,15 @@ def watched_view(episodes, states, movie_state):
     if pointer:
         view["pointer"] = pointer
     return view
+
+
+def resumed(cards, library_id, by_pair):
+    """The season and episode in progress among `by_pair`, from the account's list, newest first."""
+    pairs = {item_id: pair for pair, item_id in by_pair.items()}
+    for card in cards or []:
+        if isinstance(card, dict) and card.get("libraryId") == library_id and card.get("itemId") in pairs:
+            return pairs[card["itemId"]]
+    return None
 
 
 def next_in_season(episodes, states, season):
