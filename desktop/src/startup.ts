@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { ServerProfile } from "./connection-file.js";
-import { renameWithRetry } from "./fs-retry.js";
+import { readTextWithRetry, renameWithRetry } from "./fs-retry.js";
 import type { ProbeFailure } from "./status.js";
 
 /** What the app connects to: the backend it runs itself, or a saved server profile. */
@@ -26,7 +26,7 @@ const readTarget = (value: unknown): Target | null => {
 export async function readStartupChoice(dir: string): Promise<Target | null> {
   let text: string;
   try {
-    text = await readFile(path.join(dir, STARTUP_FILE), "utf8");
+    text = await readTextWithRetry(path.join(dir, STARTUP_FILE));
   } catch {
     return null;
   }

@@ -2685,6 +2685,7 @@ export const en = {
   "desktop.invalidName": "Give the server a name of up to 80 characters.",
   "desktop.invalidAddress": "Enter an address like http://192.168.1.20:8090.",
   "desktop.saveFailed": "The server could not be saved.",
+  "desktop.settingNotSaved": "The setting could not be saved, so nothing changed.",
   "desktop.sectionThisMac": "This Mac",
   "desktop.sectionThisMacText": "The server the app runs itself.",
   "desktop.localRunning": "Running",

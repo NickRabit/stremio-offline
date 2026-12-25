@@ -2589,6 +2589,7 @@ export const ptBR: Catalog = {
   "desktop.invalidName": "Dê ao servidor um nome de até 80 caracteres.",
   "desktop.invalidAddress": "Insira um endereço como http://192.168.1.20:8090.",
   "desktop.saveFailed": "O servidor não pôde ser salvo.",
+  "desktop.settingNotSaved": "Não foi possível salvar o ajuste, então nada mudou.",
   "desktop.sectionThisMac": "Este Mac",
   "desktop.sectionThisMacText": "O servidor que o aplicativo executa.",
   "desktop.localRunning": "Em execução",

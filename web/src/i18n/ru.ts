@@ -2591,6 +2591,7 @@ export const ru: Catalog = {
   "desktop.invalidName": "Дайте серверу имя длиной до 80 символов.",
   "desktop.invalidAddress": "Введите адрес вида http://192.168.1.20:8090.",
   "desktop.saveFailed": "Сервер не удалось сохранить.",
+  "desktop.settingNotSaved": "Не удалось сохранить настройку, ничего не изменилось.",
   "desktop.sectionThisMac": "Этот Мак",
   "desktop.sectionThisMacText": "Сервер, который приложение запускает само.",
   "desktop.localRunning": "Работает",

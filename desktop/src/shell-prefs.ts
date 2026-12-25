@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { renameWithRetry } from "./fs-retry.js";
+import { readTextWithRetry, renameWithRetry } from "./fs-retry.js";
 
 export const SHELL_PREFS_FILE = "shell-prefs.json";
 
@@ -32,7 +32,7 @@ const defaults = (): ShellPrefs => ({ locale: null, checkUpdates: true, trayNoti
 export async function readShellPrefs(dir: string): Promise<ShellPrefs> {
   let text: string;
   try {
-    text = await readFile(path.join(dir, SHELL_PREFS_FILE), "utf8");
+    text = await readTextWithRetry(path.join(dir, SHELL_PREFS_FILE));
   } catch {
     return defaults();
   }

@@ -2589,6 +2589,7 @@ export const es: Catalog = {
   "desktop.invalidName": "Asigne al servidor un nombre de hasta 80 caracteres.",
   "desktop.invalidAddress": "Ingrese una dirección como http://192.168.1.20:8090.",
   "desktop.saveFailed": "No se pudo guardar el servidor.",
+  "desktop.settingNotSaved": "No se pudo guardar el ajuste, así que no ha cambiado nada.",
   "desktop.sectionThisMac": "Esta Mac",
   "desktop.sectionThisMacText": "El servidor que ejecuta la aplicación.",
   "desktop.localRunning": "En ejecución",

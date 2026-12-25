@@ -2,7 +2,9 @@ import type { StatusFetch } from "./status.js";
 
 /** The requests after which the page may be signed in as somebody else. `GET /api/auth/me` is
  *  deliberately absent: the lock's own probe asks it, and must not wake itself. */
-const ACCOUNT_PATHS = new Set(["/api/auth/login", "/api/auth/logout", "/api/auth/setup", "/api/profiles/switch"]);
+const ACCOUNT_PATHS = new Set([
+  "/api/auth/login", "/api/auth/login/code", "/api/auth/pair/poll", "/api/auth/logout", "/api/auth/setup", "/api/profiles/switch",
+]);
 
 /** URL filters for `webRequest.onCompleted`; the origin is compared when the request arrives. */
 export const ACCOUNT_REQUEST_FILTERS = [...ACCOUNT_PATHS].map((path) => `*://*${path}`);
