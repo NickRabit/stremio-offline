@@ -390,6 +390,9 @@ test("a Plex title is identified only by an address Plex itself uses", async () 
   await transport.requestJson("searchMatches", { ratingKey: "12", title: "A & B", year: 1927 }, "tok");
   await transport.requestJson("applyMatch", { ratingKey: "12", guid, name: "A & B" }, "tok");
   await transport.requestJson("refreshItem", { ratingKey: "12" }, "tok");
+  await transport.requestJson("lookAgain", { key: "3", path: "/films/A & B" }, "tok");
+  await transport.requestJson("lookAgain", { key: "3" }, "tok");
+  await assert.rejects(transport.requestJson("lookAgain", { key: "3", path: "films" }, "tok"), { code: "invalid-input" });
   await transport.requestJson("watched", { ratingKey: "12", on: true }, "tok");
   await transport.requestJson("watched", { ratingKey: "12", on: false }, "tok");
   await transport.requestJson("rate", { ratingKey: "12", rating: 8 }, "tok");
@@ -399,6 +402,8 @@ test("a Plex title is identified only by an address Plex itself uses", async () 
     "GET /library/metadata/12/matches?manual=1&title=A+%26+B&year=1927",
     "PUT /library/metadata/12/match?guid=plex%3A%2F%2Fmovie%2F5d7768244de0ee001fcc7fed&name=A+%26+B",
     "PUT /library/metadata/12/refresh",
+    "GET /library/sections/3/refresh?path=%2Ffilms%2FA+%26+B",
+    "GET /library/sections/3/refresh",
     "PUT /:/scrobble?key=12&identifier=com.plexapp.plugins.library",
     "PUT /:/unscrobble?key=12&identifier=com.plexapp.plugins.library",
     "PUT /:/rate?key=12&identifier=com.plexapp.plugins.library&rating=8",

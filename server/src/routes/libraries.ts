@@ -532,6 +532,7 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
     await store.update((state) => {
       assertStillAdmin(state.users ?? [], actor);
       state.libraries = (state.libraries ?? []).filter((library) => library.id !== target.id);
+      for (const remote of state.remoteLibraries ?? []) if (remote.folderLink?.libraryId === target.id) delete remote.folderLink;
       const kept = activeDeparted(state.departed ?? []).filter((entry) => entry.id !== target.id);
       state.departed = forget ? kept : [...kept, { id: target.id, root: realRoot, removedAt: new Date().toISOString() }].slice(-DEPARTED_MAX);
       if (state.settings) {

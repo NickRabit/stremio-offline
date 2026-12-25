@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { placesOutdated, usePagePlace } from "./page-places";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, RefreshCw, Sparkles, Star, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderInput, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Pencil, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, RefreshCw, Sparkles, Star, Trash2 } from "lucide-react";
 import { ApiError, api, describeError, saveToDevice, type ShuffleItem } from "./api";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { useChildMode } from "./child-mode";
@@ -12,6 +12,7 @@ import { localeTag, t, useI18n } from "./i18n";
 import { clampMediaServerSort, mediaServerLabel, memberMediaServerSorts, type MediaServerSort } from "./media-server-kinds";
 import { LibraryItem, LibraryItemMenu } from "./library-item";
 import { RemoteDeleteDialog, type RemoteDeleteTarget } from "./RemoteDeleteDialog";
+import { RemoteMoveDialog, type RemoteMoveKind } from "./RemoteMoveDialog";
 import { RemoteIdentifyDialog } from "./RemoteIdentifyDialog";
 import { LibraryTile } from "./library-tile";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
@@ -92,6 +93,10 @@ interface Props {
   downloadLibraries: LibraryView[];
   /** A copy was queued here: the app refreshes its downloads and shows the toast. */
   onDownloadQueued?: () => void;
+  /** Whether the account may move files in a local library. */
+  mayManageFiles?: (library: LibraryView) => boolean;
+  /** A job of the local library's queue was started from here. */
+  onLibraryJob?: (id: string) => void;
   /** Opens the shared rules dialog for a title with an exact bulk-route target. */
   onCatalogueDownload?: (stream: Stream, detail: CatalogueDetailTarget) => void;
   onSeriesBulk?: (request: RemoteBulkRequest) => void;
@@ -265,7 +270,7 @@ const versionKey = (stream: Stream) => stream.name?.trim() ?? "";
 const episodeOrder = (left: RemoteItem, right: RemoteItem) =>
   (left.season ?? 0) - (right.season ?? 0) || (left.episode ?? 0) - (right.episode ?? 0) || left.name.localeCompare(right.name);
 
-export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, fromSearch = false, initialTarget, onPersonalChange, uiLanguage, secureMode, hideSpoilers, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort }: Props) {
+export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLanguage, subtitleLanguage, secondSubtitleLanguage, subtitleMenuPreferredOnly, onError, libraryTileShape, onToggleLibraryShape, views, onPersistPrefs, onOpenChange, compact, onCompactChange, fromSearch = false, initialTarget, onPersonalChange, uiLanguage, secureMode, hideSpoilers, onTrailer, onGallery, resetSignal, downloadLibraries, onDownloadQueued, mayManageFiles = () => false, onLibraryJob, onCatalogueDownload, onSeriesBulk, onNotify, accountScope = "", addons = [], realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort }: Props) {
   useI18n();
   const { child } = useChildMode();
   // The listing effect must not restart when the shape changes. It still warms only the
@@ -339,6 +344,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   /** What each item read so far lets this account change on its server. */
   const [allowed, setAllowed] = useState<Record<string, RemoteCapabilities>>({});
   const [identifying, setIdentifying] = useState<{ libraryId: string; item: RemoteItem } | null>(null);
+  const [moving, setMoving] = useState<{ kind: RemoteMoveKind; libraryId: string; itemId: string; label: string } | null>(null);
   const [deleting, setDeleting] = useState<{ libraryId: string; targets: RemoteDeleteTarget[] } | null>(null);
   /** The last known state of each item, so a tile keeps its badges across a re-render. */
   const [itemStates, setItemStates] = useState<Record<string, RemoteItemState>>({});
@@ -494,7 +500,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     setMenuError("");
     setMenuLoading(true);
     setMenuBusy(false);
-    if (library.capabilities.delete || library.capabilities.identify) void api.remoteItem(library.id, item.id, controller.signal)
+    if (library.capabilities.delete || library.capabilities.identify || library.capabilities.move) void api.remoteItem(library.id, item.id, controller.signal)
       .then((answer) => { if (!controller.signal.aborted) noteAllowed(library.id, item.id, answer); })
       .catch(() => undefined);
     // One read per open, never a state call for every tile in the listing.
@@ -1150,10 +1156,20 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   /** The film or the whole show the detail stands for: identifying and refreshing are about it. */
   const wholeTitle = series ?? (detail?.type === "episode" ? null : detail);
   /** Offered while the server has not answered yet, and gone once it says no. */
-  const titleChange = (what: "identify" | "refresh"): { offered: boolean; ready: boolean } => {
+  const titleChange = (what: "identify" | "refresh" | "move", title = wholeTitle): { offered: boolean; ready: boolean } => {
     if (!selected?.capabilities[what] || !detail) return { offered: false, ready: false };
-    const answer = wholeTitle ? allowed[stateKey(selected.id, wholeTitle.id)] : undefined;
+    const answer = title ? allowed[stateKey(selected.id, title.id)] : undefined;
     return { offered: !answer || answer[what] === true, ready: answer?.[what] === true };
+  };
+  /** An episode of an open show goes with the show, one opened by itself alone. */
+  const movable = wholeTitle ?? detail;
+  const startMove = (kind: RemoteMoveKind, item: RemoteItem) => {
+    if (selected) setMoving({ kind, libraryId: selected.id, itemId: item.id, label: item.type === "episode" ? episodeTitle(item) : item.name });
+  };
+  const afterMoveQueued = (jobId: string) => {
+    onNotify?.(t("remoteMove.queued"));
+    onLibraryJob?.(jobId);
+    if (detail) returnToListing();
   };
   const afterIdentify = (item: RemoteItem, result: RemoteMatchResult) => {
     setIdentifying(null);
@@ -2137,6 +2153,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           onClick={() => { closeMenu(); setIdentifying({ libraryId: selected.id, item }); }}><Sparkles/> {t("library.identify")}</button>}
         {selected && allowed[stateKey(selected.id, item.id)]?.refresh && <button
           onClick={() => { closeMenu(); refreshData(selected.id, item.id); }}><RefreshCw/> {t("remoteRefresh.action")}</button>}
+        {selected && allowed[stateKey(selected.id, item.id)]?.move && <>
+          <button onClick={() => { closeMenu(); startMove("rename", item); }}><Pencil/> {t("library.rename")}</button>
+          <button onClick={() => { closeMenu(); startMove("move", item); }}><FolderInput/> {t("library.move")}</button>
+        </>}
         {selected && allowed[stateKey(selected.id, item.id)]?.delete && <button className="danger"
           onClick={() => { closeMenu(); setDeleting({ libraryId: selected.id, targets: [{ id: item.id, label: item.name }] }); }}><Trash2/> {t("common.delete")}</button>}
       </LibraryItemMenu>
@@ -2353,6 +2373,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               onRefreshData: () => { if (wholeTitle) refreshData(selected!.id, wholeTitle.id); },
               refreshDataDisabled: !titleChange("refresh").ready,
             } : {})}
+            {...(titleChange("move", movable).offered ? {
+              onRename: () => { if (movable) startMove("rename", movable); },
+              onMove: () => { if (movable) startMove("move", movable); },
+              moveDisabled: !titleChange("move", movable).ready,
+            } : {})}
             {...(selected!.capabilities.delete ? {
               onDelete: () => setDeleting({ libraryId: selected!.id, targets: deleteTargets() }),
               deleteDisabled: !deleteTargets().length,
@@ -2447,6 +2472,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     {addToListOpen && listTitle && <AddToListDialog title={listTitle} onClose={() => setAddToListOpen(false)}/>}
     {identifying && <RemoteIdentifyDialog libraryId={identifying.libraryId} item={identifying.item} onClose={() => setIdentifying(null)} onDone={(result) => afterIdentify(identifying.item, result)}/>}
     {deleting && <RemoteDeleteDialog libraryId={deleting.libraryId} targets={deleting.targets} onClose={() => setDeleting(null)} onDeleted={afterDelete}/>}
+    {moving && <RemoteMoveDialog key={`${moving.kind}:${moving.itemId}`} {...moving} libraries={downloadLibraries} mayWrite={mayManageFiles} onClose={() => setMoving(null)} onQueued={afterMoveQueued}/>}
     {rowListTitle && <AddToListDialog title={rowListTitle} onClose={() => setRowListTitle(null)}/>}
     {saveRequest && <NativeLibrarySaveDialog
       key={`${saveRequest.item.id}:${saveRequest.knownSources ? "known" : "lazy"}`}

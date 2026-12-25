@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { access, mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { appUrl } from "../../playwright.config";
 import { checkDetailActions, detailArtwork } from "./detail-layout";
@@ -26,11 +26,13 @@ async function remoteLibraries(page: Page, options: {
   deletion?: (itemId: string) => Record<string, unknown>;
   /** What identifying a title does; its presence also allows it. */
   identify?: (itemId: string, body: Record<string, unknown>) => Record<string, unknown>;
+  /** Where the title is in the linked local library; the move itself runs in the real queue. */
+  placement?: () => Record<string, unknown> & { paths: string[] };
 } = {}) {
   const deletes: Array<{ itemId: string; body: unknown }> = [];
   const refreshed: string[] = [];
   const states = new Map<string, Record<string, unknown>>();
-  const allowed = { ...capabilities, ...(options.deletion ? { delete: true } : {}), ...(options.identify ? { identify: true, refresh: true } : {}) };
+  const allowed = { ...capabilities, ...(options.deletion ? { delete: true } : {}), ...(options.identify ? { identify: true, refresh: true } : {}), ...(options.placement ? { move: true, rename: true } : {}) };
   const requests: URL[] = [];
   let sources = 0;
   await page.route("**/remote-test-art/*.svg", async (route) => {
@@ -77,6 +79,14 @@ async function remoteLibraries(page: Page, options: {
     } else if (options.deletion && url.pathname.endsWith("/delete")) {
       deletes.push({ itemId: url.pathname.split("/").at(-2)!, body: route.request().postDataJSON() });
       body = { outcome: "deleted" };
+    } else if (options.placement && url.pathname.endsWith("/placement")) {
+      body = options.placement();
+    } else if (options.placement && /\/(move|rename)$/.test(url.pathname)) {
+      const { paths, target, name } = route.request().postDataJSON() as { paths: string[]; target?: string; name?: string };
+      const queued = await page.request.post("/api/library/ops", { data: name === undefined
+        ? { op: "move", items: paths, target } : { op: "rename", items: paths, names: { [paths[0]!]: name } } });
+      expect(queued.status(), await queued.text()).toBeLessThan(300);
+      body = await queued.json();
     } else if (options.identify && url.pathname.endsWith("/matches")) {
       body = { token: "once", name: "Film One", type: "movie", server: "Living room", library: "Remote clips", items: [
         { id: "0", name: "Metropolis", year: 1927, source: "TheMovieDb", overview: "A city of two halves.", poster: "/remote-test-art/1.svg" },
@@ -552,6 +562,52 @@ for (const width of [390, 1280]) {
     expect(remote.deletes).toEqual([{ itemId: "m1", body: { token: "once", title: "film one" } }]);
     await expect(panel.locator(".browse-item")).toHaveCount(1);
     await expect(panel.locator(".browse-item")).toContainText("Film Two");
+  });
+}
+
+for (const width of [390, 1280]) {
+  test(`a remote film is moved and renamed in the linked local library at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const local = localLibraryIds[1]!;
+    const title = `Film One ${width}`;
+    let at = title;
+    await mkdir(path.join(localOtherRoot, title), { recursive: true });
+    await mkdir(path.join(localOtherRoot, `Archive ${width}`), { recursive: true });
+    await writeFile(path.join(localOtherRoot, title, "film.mp4"), new Uint8Array([0]));
+    await remoteLibraries(page, {
+      items: () => [{ id: "m1", name: "Film One", type: "movie", providerIds: {} }, { id: "m2", name: "Film Two", type: "movie", providerIds: {} }],
+      placement: () => ({ name: "Film One", type: "movie", server: "Living room", library: "Remote clips", paths: [`${local}/${at}`], folder: true, others: 2, rename: true, sees: [`${local}/Elsewhere`] }),
+    });
+    await page.locator(".remote-libraries .browse-item.library").filter({ hasText: "Remote clips" }).getByRole("button").click();
+    const panel = page.locator(".remote-browse-panel");
+    await panel.locator(".browse-item").filter({ hasText: "Film One" }).locator(".library-open").click();
+    await panel.locator(".library-detail-actions").screenshot({ path: `e2e/.tmp/remote-move-actions-${width}.png` });
+    await panel.getByRole("button", { name: "Přesunout", exact: true }).click();
+    const move = page.getByRole("dialog");
+    await expect(move).toContainText("Ve složce jsou ještě 2 videa");
+    await move.getByRole("button", { name: `Archive ${width}` }).click();
+    await expect(move).toContainText("Living room se do téhle složky nejspíš nedívá");
+    const confirm = move.getByRole("button", { name: "Přesunout sem" });
+    await expect(confirm).toBeEnabled();
+    await expect(confirm).toBeInViewport();
+    const card = (await move.locator(".move-card").boundingBox())!;
+    expect(card.x).toBeGreaterThanOrEqual(0);
+    expect(card.x + card.width).toBeLessThanOrEqual(width);
+    await page.screenshot({ path: `e2e/.tmp/remote-move-${width}.png` });
+    await confirm.click();
+    await expect(move).toHaveCount(0);
+    await expect(page.getByText("Titul pak může na serveru minutu dvě chybět.")).toBeVisible();
+    at = `Archive ${width}/${title}`;
+    await expect.poll(() => access(path.join(localOtherRoot, at, "film.mp4")).then(() => true, () => false)).toBe(true);
+    await panel.locator(".browse-item").filter({ hasText: "Film One" }).locator(".browse-menu").click();
+    await page.getByRole("button", { name: "Přejmenovat", exact: true }).click();
+    const rename = page.getByRole("dialog");
+    await expect(rename.getByRole("textbox")).toHaveValue(title);
+    await rename.getByRole("textbox").fill(`Metropolis ${width}`);
+    await page.screenshot({ path: `e2e/.tmp/remote-rename-${width}.png` });
+    await rename.getByRole("button", { name: "Přejmenovat", exact: true }).click();
+    await expect(rename).toHaveCount(0);
+    await expect.poll(() => access(path.join(localOtherRoot, `Archive ${width}/Metropolis ${width}/film.mp4`)).then(() => true, () => false)).toBe(true);
   });
 }
 

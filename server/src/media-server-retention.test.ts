@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   REMOTE_HISTORY_RETENTION_MS,
+  carryMovedTitles,
   connectionScope,
   forgetRemovedHistory,
   historySweepPending,
@@ -251,4 +252,51 @@ test("a title deleted from its server leaves only what was watched, under a key 
   markRemovedHistory(state, connectionScope(connection()), NOW, { connectionIds: [connection().id] });
   assert.equal(purgeExpiredHistory(state, NOW + REMOTE_HISTORY_RETENTION_MS), true);
   assert.deepEqual(Object.keys(rowsOf(state, ADA)), [elsewhere.key], "it goes with the rest of the server's history");
+});
+
+test("the records of a moved title follow it to its new id, for every account of the server", () => {
+  const key = (itemId: string, accountId = "account-1") => remoteProgressKey({ provider: "jellyfin", serverId: "server-1", accountId, itemId });
+  const at = { remoteLibraryId: "remote-2", sources: new Map([["v1", "w1"]]) };
+  const items = new Map([["m1", { ...at, id: "n1" }], ["e1", { ...at, id: "f1", seriesId: "show2" }], ["show", { ...at, id: "show2" }]]);
+  const film = row({ favorite: true, position: 40, mediaSourceId: "v1", unsent: { favorite: "2026-01-01T00:00:00.000Z" } });
+  const episode = row({ itemId: "e1", type: "episode", series: { id: "show", name: "Show", season: 1, episode: 1 }, watched: true, mediaSourceId: "gone" });
+  const kept = row({ itemId: "m3" });
+  const elsewhere = row({ serverId: "server-2" });
+  const all = Object.fromEntries([film, episode, kept, elsewhere].map((entry) => [entry.key as string, entry]));
+  const other = row({ accountId: "account-2", watched: true });
+  const state = mount({ [ADA]: { ...all }, [BOB]: { [other.key as string]: other } });
+  state.userData![ADA]!.ratings = {
+    [`movie:${key("m1")}`]: { value: 8, updatedAt: "2026-01-01T00:00:00.000Z", ids: [key("m1")] },
+    "movie:tt1": { value: 5, updatedAt: "2026-01-01T00:00:00.000Z", ids: ["tt1", key("m3")] },
+  };
+  assert.equal(carryMovedTitles(state, { provider: "jellyfin", serverId: "server-1", items }), true);
+  const rows = rowsOf(state, ADA) as Record<string, Record<string, unknown>>;
+  assert.deepEqual(Object.keys(rows).sort(), [key("n1"), key("f1"), kept.key, elsewhere.key].sort());
+  assert.deepEqual(rows[key("n1")], { ...film, key: key("n1"), itemId: "n1", remoteLibraryId: "remote-2", mediaSourceId: "w1" });
+  assert.deepEqual([rows[key("f1")]!.series, rows[key("f1")]!.watched, rows[key("f1")]!.mediaSourceId], [{ id: "show2", name: "Show", season: 1, episode: 1 }, true, undefined]);
+  assert.deepEqual(Object.keys(rowsOf(state, BOB)), [key("n1", "account-2")]);
+  assert.deepEqual(state.userData![ADA]!.ratings, {
+    [`movie:${key("n1")}`]: { value: 8, updatedAt: "2026-01-01T00:00:00.000Z", ids: [key("n1")] },
+    "movie:tt1": { value: 5, updatedAt: "2026-01-01T00:00:00.000Z", ids: ["tt1", key("m3")] },
+  });
+  assert.equal(carryMovedTitles(state, { provider: "jellyfin", serverId: "server-1", items }), false, "doing it again after a restart changes nothing");
+});
+
+test("a moved title somebody opened at its new place already keeps the later play and every mark", () => {
+  const old = row({ favorite: true, position: 40 });
+  const opened = row({ itemId: "n1", position: 70, watched: true, updatedAt: "2026-02-01T00:00:00.000Z" });
+  const state = mount({ [ADA]: { [old.key as string]: old, [opened.key as string]: opened } });
+  const items = new Map([["m1", { id: "n1", remoteLibraryId: "remote-1", sources: new Map() }]]);
+  assert.equal(carryMovedTitles(state, { provider: "jellyfin", serverId: "server-1", items }), true);
+  assert.deepEqual(rowsOf(state, ADA), { [opened.key as string]: { ...opened, favorite: true } });
+});
+
+test("a Plex title that kept its number in another library is known there", () => {
+  const at = { provider: "plex", itemId: "7" };
+  const plexKey = (libraryNamespace: string) => remoteProgressKey({ provider: "plex", serverId: "server-1", accountId: "account-1", itemId: "7", libraryNamespace });
+  const film = { ...row({ ...at, libraryUuid: "a", remoteGuid: "plex://movie/1", favorite: true }), key: plexKey("a") };
+  const state = mount({ [ADA]: { [film.key]: film } });
+  const items = new Map([["7", { id: "7", remoteLibraryId: "2", libraryUuid: "b", guid: "plex://movie/1", sources: new Map() }]]);
+  assert.equal(carryMovedTitles(state, { provider: "plex", serverId: "server-1", items }), true);
+  assert.deepEqual(rowsOf(state, ADA), { [plexKey("b")]: { ...film, key: plexKey("b"), libraryUuid: "b", remoteLibraryId: "2" } });
 });

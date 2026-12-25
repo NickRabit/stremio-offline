@@ -4484,3 +4484,6 @@ body:has(.player-party-says) .toast{top:calc(132px + env(safe-area-inset-top,0px
 .remote-delete-field{display:grid;gap:6px;overflow-wrap:anywhere}
 .remote-delete-field>span{font-size:13px}
 .remote-delete-field>:is(input,select){width:100%;min-width:0;min-height:44px}
+.remote-move-notes{display:grid;gap:8px;overflow-wrap:anywhere}
+.remote-move-notes p{margin:0;line-height:1.5}
+.remote-move-notes .notice{padding:10px 12px;font-size:13px}

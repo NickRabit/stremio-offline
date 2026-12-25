@@ -42,6 +42,7 @@ let pinGets: string[];
 let changesReply: "all" | "some" | "none" = "all";
 let identifies = true;
 /** A PATCH the test wants refused, keyed on the row it names. */
+let refuseLink = false;
 let refusePatch: ((id: string) => Response | undefined) | undefined;
 
 beforeEach(() => {
@@ -55,6 +56,7 @@ beforeEach(() => {
   pinPolls = [];
   pinGets = [];
   refusePatch = undefined;
+  refuseLink = false;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), "http://localhost");
     const method = init?.method ?? "GET";
@@ -92,6 +94,14 @@ beforeEach(() => {
       return json(connections[0]);
     }
     if (method === "GET" && url.pathname.endsWith("/changes")) return json({ delete: changesReply, identify: identifies, refresh: true });
+    const link = /^\/api\/remote-libraries\/([^/]+)\/folder-link$/.exec(url.pathname);
+    if (link && method === "PUT") {
+      patches.push({ url: url.pathname, body: body as Record<string, unknown> });
+      if (refuseLink) return json({ error: "x", messageKey: "err.remoteLinkMismatch" }, 409);
+      const { libraryId } = body as { libraryId: string | null };
+      libraryRows = libraryRows.map(({ linkedLibraryId: _before, ...row }) => row.id === link[1] && libraryId ? { ...row, linkedLibraryId: libraryId } : row);
+      return json(libraryRows[0]);
+    }
     const patch = /^\/api\/remote-libraries\/([^/]+)$/.exec(url.pathname);
     if (patch && method === "PATCH") {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : {};
@@ -172,8 +182,37 @@ describe("RemoteLibraryDialog", () => {
       en["mediaServer.grantsHeading"],
       en["library.presentationHeading"],
       en["save.toLibrary"],
+      en["mediaServer.linkHeading"],
       en["library.actionsHeading"],
     ]);
+  });
+
+  it("links the local library with the same files before anything else, and keeps a refusal in the dialog", async () => {
+    connections = [connection({ allowChanges: true })];
+    const rows = [localLibrary({ id: "lib_1", name: "My films" }), localLibrary({ id: "lib_2", name: "Read only", readOnly: true })];
+    refuseLink = true;
+    const dialog = await render(rows);
+    expect(host.textContent).toContain(en["mediaServer.moveNone"]);
+    const select = [...dialog.querySelectorAll("label")].find((node) => node.textContent?.includes(en["mediaServer.linkLibrary"]))!.querySelector("select")!;
+    expect([...select.options].map((option) => option.textContent)).toEqual([en["mediaServer.linkNone"], "My films"]);
+    await selectOption(select, "lib_1");
+    await click(saveButton());
+    expect(patches, "nothing else is saved").toEqual([{ url: "/api/remote-libraries/rlib_a/folder-link", body: { libraryId: "lib_1" } }]);
+    expect(dialog.querySelector('[role="alert"]')!.textContent).toBe(en["err.remoteLinkMismatch"]);
+    refuseLink = false;
+    await click(saveButton());
+    expect(patches.map(({ url }) => url)).toEqual(["/api/remote-libraries/rlib_a/folder-link", "/api/remote-libraries/rlib_a/folder-link", "/api/remote-libraries/rlib_a"]);
+    expect(document.querySelector(".library-edit-card")).toBeNull();
+    expect(host.textContent).toContain(en["mediaServer.moveLinked"]);
+  });
+
+  it("compares the files of a linked library again when asked", async () => {
+    libraryRows = libraryRows.map((row) => ({ ...row, linkedLibraryId: "lib_1" }));
+    const dialog = await render([localLibrary({ id: "lib_1", name: "My films" })]);
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+    await click([...dialog.querySelectorAll("label")].find((node) => node.textContent?.includes(en["mediaServer.linkAgain"]))!.querySelector("input")!);
+    await click(saveButton());
+    expect(patches[0]).toEqual({ url: "/api/remote-libraries/rlib_a/folder-link", body: { libraryId: "lib_1" } });
   });
 
   it("saves the shared display settings and the browse mode", async () => {

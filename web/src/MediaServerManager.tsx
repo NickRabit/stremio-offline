@@ -54,7 +54,7 @@ function Dialog({ title, cardClass, bodyClass, footerClass, onClose, children, f
 }
 
 /** What the switch allows, and what the account the app is signed in with may do on the server. */
-function ServerChanges({ connection }: { connection: MediaServerConnection }) {
+function ServerChanges({ connection, linked }: { connection: MediaServerConnection; linked: boolean }) {
   const on = connection.allowChanges === true && connection.status === "available";
   const [allowed, setAllowed] = useState<RemoteChangeRights | null>(null);
   useEffect(() => {
@@ -67,7 +67,7 @@ function ServerChanges({ connection }: { connection: MediaServerConnection }) {
   if (!connection.allowChanges) return null;
   return <p className="identify-hint">{t("mediaServer.allowChangesHint")}{allowed && <> <span role="status">{t(
     allowed.delete === "all" ? "mediaServer.deleteAll" : allowed.delete === "some" ? "mediaServer.deleteSome"
-      : connection.provider === "plex" ? "mediaServer.deleteNonePlex" : "mediaServer.deleteNone")}{!allowed.identify && ` ${t("mediaServer.identifyNone")}`}</span></>}</p>;
+      : connection.provider === "plex" ? "mediaServer.deleteNonePlex" : "mediaServer.deleteNone")}{!allowed.identify && ` ${t("mediaServer.identifyNone")}`}</span></>} {t(linked ? "mediaServer.moveLinked" : "mediaServer.moveNone")}</p>;
 }
 
 const Checkbox = ({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: (value: boolean) => void; children: ReactNode }) =>
@@ -244,7 +244,7 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
           </label>}
         </div>
         {connection.marksFrom && <p className="identify-hint">{t("mediaServer.marksHint")}{connection.provider === "plex" ? ` ${t("mediaServer.marksPlex")}` : connection.provider === "emby" ? ` ${t("mediaServer.marksEmby")}` : ""}</p>}
-        <ServerChanges connection={connection}/>
+        <ServerChanges connection={connection} linked={libraries.some((library) => library.connectionId === connection.id && library.linkedLibraryId !== undefined)}/>
         <footer className="library-admin-footer">
           <button disabled={busy} onClick={(event) => { openDialog(event.currentTarget); setDiscovering(connection); }}><Library/> {t("mediaServer.libraries")}</button>
           <button disabled={busy} onClick={(event) => { openDialog(event.currentTarget); setRenaming(connection); }}><Pencil/> {t("mediaServer.rename")}</button>
@@ -312,7 +312,13 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
     </FormDialog>}
     {editing && <RemoteLibraryDialog library={editing} provider={editing.provider ?? providerOf(editing.connectionId)?.provider} serverKinds={kinds} serverName={providerOf(editing.connectionId)?.name ?? ""} localLibraries={localLibraries} users={users} usersError={usersError} busy={busy} error={dialogError}
       onRetryUsers={() => void loadUsers()} onClose={() => setEditing(null)}
-      onSave={(patch) => runDialog(async () => { await api.updateRemoteLibrary(editing.id, patch); await reload(); onChanged?.(); })}
+      onSave={(patch, linkedLibraryId) => runDialog(async () => {
+        // First, because only this one can be refused for what is on the disks.
+        if (linkedLibraryId !== undefined) await api.linkRemoteLibrary(editing.id, linkedLibraryId);
+        await api.updateRemoteLibrary(editing.id, patch);
+        await reload();
+        onChanged?.();
+      })}
       onRequestRemove={() => requestRemoveLibrary(editing)}/>}
     {removing && <RemoveDialog removal={removing} kinds={kinds} busy={busy} error={dialogError} onDismiss={dismissRemoval} onConfirm={confirmRemoval}/>}
   </div>;
@@ -698,7 +704,7 @@ const sameSettings = (left: AddonDownloadSettings, right: AddonDownloadSettings)
 function RemoteLibraryDialog({ library, provider, serverKinds, serverName, localLibraries, users, usersError, busy, error, onRetryUsers, onClose, onSave, onRequestRemove }: {
   library: AdminRemoteLibrary; provider: string | undefined; serverKinds: readonly MediaServerKindCapabilities[] | undefined; serverName: string; localLibraries: LibraryView[]; users: UserAccount[] | null; usersError: string; busy: boolean; error: string;
   onRetryUsers: () => void; onClose: () => void;
-  onSave: (patch: { name: string; enabled: boolean; showOnHome: boolean; showInContinueWatching: boolean; allowedUsers: string[]; browseMode: RemoteBrowseMode; mosaic: boolean; showInFavorites: boolean; showInSearch: boolean; downloadLibraryId?: string | null; downloadSettings?: AddonDownloadSettings | null }) => Promise<boolean>;
+  onSave: (patch: { name: string; enabled: boolean; showOnHome: boolean; showInContinueWatching: boolean; allowedUsers: string[]; browseMode: RemoteBrowseMode; mosaic: boolean; showInFavorites: boolean; showInSearch: boolean; downloadLibraryId?: string | null; downloadSettings?: AddonDownloadSettings | null }, linkedLibraryId?: string | null) => Promise<boolean>;
   onRequestRemove: () => void;
 }) {
   const browseModes = browseModesFor(serverKinds, provider);
@@ -713,7 +719,12 @@ function RemoteLibraryDialog({ library, provider, serverKinds, serverName, local
     browseMode: storedBrowse,
     allowedUsers: new Set(library.allowedUsers),
     downloadSettings: initialRemoteDownloadSettings(library),
+    linked: library.linkedLibraryId ?? "",
+    compareAgain: false,
   }));
+  const linkKept = draft.linked !== "" && draft.linked === library.linkedLibraryId;
+  const linkChanged = draft.linked !== (library.linkedLibraryId ?? "") || (linkKept && draft.compareAgain);
+  const linkable = localLibraries.filter((candidate) => candidate.id === library.linkedLibraryId || (candidate.enabled && !candidate.readOnly && !candidate.unreachable));
   const stored = initialRemoteDownloadSettings(library);
   const storageChanged = !sameSettings(draft.downloadSettings, stored);
   // A typed remote library shows its one applicable kind section; a mixed one shows Films and
@@ -734,7 +745,7 @@ function RemoteLibraryDialog({ library, provider, serverKinds, serverName, local
     || draft.mosaic !== (library.mosaic !== false) || draft.showInFavorites !== (library.showInFavorites !== false)
     || draft.showInSearch !== (library.showInSearch !== false)
     || draft.browseMode !== storedBrowse
-    || storageChanged
+    || storageChanged || linkChanged
     || [...draft.allowedUsers].sort().join(",") !== [...library.allowedUsers].sort().join(",");
 
   const toggleUser = (id: string, on: boolean) => setDraft((current) => {
@@ -756,7 +767,7 @@ function RemoteLibraryDialog({ library, provider, serverKinds, serverName, local
           // rewrites -- a rule that names a library that has since become unavailable. A storage
           // edit saves the new rules and clears the legacy handle in the same patch.
           ...(storageChanged ? { downloadSettings: draft.downloadSettings, downloadLibraryId: null } : {}),
-        }).then((done) => { if (done) onClose(); })}>{t("library.saveChanges")}</button>
+        }, linkChanged ? draft.linked || null : undefined).then((done) => { if (done) onClose(); })}>{t("library.saveChanges")}</button>
     </>}>
     <section className="library-edit-section">
       <div className="library-picker-section-head"><h3>{t("library.detailsHeading")}</h3></div>
@@ -814,6 +825,20 @@ function RemoteLibraryDialog({ library, provider, serverKinds, serverName, local
       <DownloadRuleEditor settings={draft.downloadSettings} libraries={localLibraries} disabled={busy}
         kinds={kinds} {...(defaultLibraryIds ? { defaultLibraryIds } : {})} onChange={changeRule}/>
       <p className="identify-hint">{t("mediaServer.downloadLibraryHint")}</p>
+    </section>
+    <section className="library-edit-section">
+      <div className="library-picker-section-head"><h3>{t("mediaServer.linkHeading")}</h3></div>
+      <div className="library-picker-fields"><label><span>{t("mediaServer.linkLibrary")}</span>
+        <select value={linkable.some((candidate) => candidate.id === draft.linked) ? draft.linked : ""} disabled={busy} onChange={(event) => setDraft((current) => ({ ...current, linked: event.target.value }))}>
+          <option value="">{t("mediaServer.linkNone")}</option>
+          {linkable.map((candidate) => <option key={candidate.id} value={candidate.id}>{candidate.name}</option>)}
+        </select>
+      </label></div>
+      <p className="identify-hint">{t("mediaServer.linkHint")}</p>
+      {linkKept && <>
+        <Checkbox checked={draft.compareAgain} disabled={busy} onChange={(compareAgain) => setDraft((current) => ({ ...current, compareAgain }))}>{t("mediaServer.linkAgain")}</Checkbox>
+        <p className="identify-hint">{t("mediaServer.linkAgainHint")}</p>
+      </>}
     </section>
     <section className="library-edit-section">
       <div className="library-picker-section-head"><h3>{t("library.actionsHeading")}</h3></div>

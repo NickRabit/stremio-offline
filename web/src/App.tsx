@@ -5309,6 +5309,7 @@ export function App() {
           uiLanguage={settings.uiLanguage} secureMode={settings.secureMode} onTrailer={setTrailerOpen}
           onGallery={presentGallery} resetSignal={libraryReset}
           downloadLibraries={libraries} onDownloadQueued={() => { notify(t("downloads.queued")); void loadDownloads(); }}
+          mayManageFiles={(library) => libraryRights.inLibrary("manageFiles", library)} onLibraryJob={(id) => void trackQueuedOp(id)}
           onCatalogueDownload={(stream, detail) => openCatalogueDownload(detail, stream, false)}
           {...(bulkDownloadAllowed ? { onSeriesBulk: setSeriesBulk } : {})}
           onNotify={notify}

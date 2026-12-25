@@ -57,8 +57,10 @@ adapters; do not introduce an externally installable plugin framework.
   never switch an active player because another group arrives.
 - Remote libraries are read-only for media management, except for deleting,
   identifying and refreshing a title where the administrator allows it (see
-  [roles-permissions-spec.md](roles-permissions-spec.md#part-b-changes-on-media-servers)). Hide
-  filesystem rename, move and artwork writes. They cannot be download
+  [roles-permissions-spec.md](roles-permissions-spec.md#part-b-changes-on-media-servers)). Rename
+  and move are offered only through a local library with the same files (see
+  [Moves in a shared folder](roles-permissions-spec.md#moves-in-a-shared-folder)). Hide
+  artwork writes. They cannot be download
   destinations. Remote-source downloads to a local library/device are deferred;
   generic remote-stream eligibility must not accidentally enable them.
 - Disconnected libraries remain visible to authorized users with an unavailable

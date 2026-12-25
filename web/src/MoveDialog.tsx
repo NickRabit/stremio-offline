@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useDialogFocus } from "./dialog-focus";
 import { X } from "lucide-react";
 import { api, describeError } from "./api";
@@ -12,10 +12,14 @@ const parentOf = (folder: string) => folder.includes("/") ? folder.slice(0, fold
  *  one level up or into the folder next door -- is a couple of clicks away. With more than one
  *  library the same dialog crosses between them: the picked library's own tree is then walked,
  *  and only the libraries that take this kind of title are offered. */
-export function MoveDialog({ path, paths, copy = false, label, itemType, libraries = [], mayWrite = () => true, onClose, onQueued }:
+export function MoveDialog({ path, paths, copy = false, label, itemType, libraries = [], mayWrite = () => true, note, start, onClose, onQueued }:
   { path: string; label: string; itemType?: "movie" | "series"; libraries?: LibraryView[];
     /** Whether the account may put files into a library. */
     mayWrite?: (library: LibraryView) => boolean;
+    /** Said over the folders, about the one that is open. */
+    note?: (folder: string) => ReactNode;
+    /** Queues the move, when it is not the ordinary one of the library. */
+    start?: (folder: string) => Promise<{ id: string }>;
     paths?: string[]; copy?: boolean; onClose: () => void; onQueued?: (id: string) => void }) {
   const dialog = useRef<HTMLDivElement>(null);
   useDialogFocus(dialog);
@@ -75,7 +79,7 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
     try {
       // One item and many take the same road: the move itself runs in the queue, and the
       // dialog is out of the way the moment the job is accepted rather than when it is done.
-      const queued = await api.startLibraryOp({ op: copy ? "copy" : "move", items: paths?.length ? paths : [path], target: folder });
+      const queued = await (start ? start(folder) : api.startLibraryOp({ op: copy ? "copy" : "move", items: paths?.length ? paths : [path], target: folder }));
       onQueued?.(queued.id);
       onClose();
     } catch (value) { setError(describeError(value)); setBusy(false); }
@@ -93,6 +97,7 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
           onClick={() => pick(qualified ? library.id : "")}>{library.name}</button>)}
       </div>}
       <div className="dialog-body" inert={busy}>
+        {note?.(folder)}
         <FolderBrowser libraries={libraries} folder={folder} onFolder={pick} onError={setFolderError} disabledPaths={moving} forFiles/>
       </div>
       <footer className="dialog-foot">
