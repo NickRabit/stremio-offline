@@ -121,6 +121,37 @@ class RemoteFolderNavigationTest {
   }
 
   @Test
+  fun `Back from a folder deep in a long level returns to that folder`() {
+    val api = FakeTvApi()
+    api.remoteLibrariesValue = listOf(RemoteLibraryDto(id = "rlibA", name = "Server", provider = "emby", type = "mixed"))
+    api.remoteBrowsePages["rlibA||"] = RemoteItemsPageDto(items = (0..59).map { folder("f$it", "Folder $it") }, total = 60)
+    (0..59).forEach { api.remoteBrowsePages["rlibA|f$it|"] = RemoteItemsPageDto(items = listOf(movie("m$it", "Film")), total = 1) }
+    scenario.onActivity { activity ->
+      host = activity
+      activity.setContent { RemoteLibraryRoute(api = api, segment = LibrarySegment.Servers, onOpenItem = { _, _, _, _ -> }) }
+    }
+    compose.waitUntil(5_000) { api.remoteLibrariesCalls > 0 }
+    compose.waitForIdle()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitUntil(5_000) { api.remoteBrowseRequests.isNotEmpty() }
+    compose.waitForIdle()
+    repeat(6) {
+      compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+      compose.waitForIdle()
+    }
+    compose.onNodeWithTag(remoteItemTag("f0")).assertDoesNotExist()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitUntil(5_000) { api.remoteBrowseRequests.size == 2 }
+    val opened = api.remoteBrowseRequests.last().parentId!!
+    compose.waitForIdle()
+    compose.onNodeWithTag(remoteItemTag("m" + opened.removePrefix("f"))).assertIsFocused()
+
+    host!!.onBackPressedDispatcher.onBackPressed()
+    compose.waitForIdle()
+    compose.onNodeWithTag(remoteItemTag(opened)).assertIsFocused()
+  }
+
+  @Test
   fun `loading a nested folder retains content focus until its page arrives`() {
     val api = FakeTvApi()
     api.remoteLibrariesValue = listOf(RemoteLibraryDto(id = "rlibA", name = "Server", provider = "emby", type = "mixed"))

@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import android.widget.Toast
+import cz.stremiooffline.tv.ui.retrying
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.DetailApi
@@ -104,7 +105,7 @@ internal class WatchMarks(
     val ticket = ++sequence
     scope.launch {
       try {
-        accept(ticket, api.watchedTitle(type, id))
+        retrying { api.watchedTitle(type, id) }?.let { accept(ticket, it) }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: ApiError) {

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { renameWithRetry } from "./fs-retry.js";
+import { readTextWithRetry, renameWithRetry } from "./fs-retry.js";
 
 export const SETTINGS_FILE = "local-settings.json";
 
@@ -43,7 +43,7 @@ const settingsFromStored = (body: unknown): LocalSettings => {
 export async function readLocalSettings(dir: string): Promise<LocalSettings> {
   let text: string;
   try {
-    text = await readFile(path.join(dir, SETTINGS_FILE), "utf8");
+    text = await readTextWithRetry(path.join(dir, SETTINGS_FILE));
   } catch {
     return defaultLocalSettings();
   }

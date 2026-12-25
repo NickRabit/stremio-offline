@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.ui.library
 
+import cz.stremiooffline.tv.ui.retrying
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -47,7 +48,16 @@ internal fun RemoteSeriesBulkHost(
     data = null
     failure = null
     try {
-      val libraries = loadDestinations()
+      // A server away for a moment is asked again by itself; the panel says so meanwhile.
+      val libraries = retrying {
+        try {
+          loadDestinations()
+        } catch (error: ApiError) {
+          failure = error
+          throw error
+        }
+      } ?: return@LaunchedEffect
+      failure = null
       val settings = try {
         api.settings()
       } catch (cancelled: CancellationException) {

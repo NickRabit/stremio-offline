@@ -290,6 +290,21 @@ class TitleDownloadPanelTest {
   }
 
   @Test
+  fun `Back waits while the panel is asking for the download`() {
+    val api = movieApi()
+    val gate = kotlinx.coroutines.CompletableDeferred<Unit>()
+    api.bulkDownloadGate = gate
+    mountMovie(api)
+    openPanel()
+    chooseRule("smaller")
+    back()
+    compose.onNodeWithTag(TagTitleDownloadPanel).assertExists()
+    gate.complete(Unit)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagTitleDownloadPanel).assertDoesNotExist()
+  }
+
+  @Test
   fun `Back closes the panel and returns to the download button`() {
     val api = movieApi()
     mountMovie(api)

@@ -1,5 +1,7 @@
 package cz.stremiooffline.tv.ui.catalog
 
+import cz.stremiooffline.tv.ui.components.WhenServerReturns
+import androidx.compose.ui.focus.onFocusChanged
 import cz.stremiooffline.tv.ui.genreLabeler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -142,6 +144,19 @@ fun CatalogScreen(
     if (!present && items.isNotEmpty()) runCatching { gridFocus.requestFocus() }
   }
 
+  // Try again goes as soon as it is pressed; the remote waits on the chip meanwhile.
+  var retryHeld by remember { mutableStateOf(false) }
+  fun tryAgain() {
+    if (retryHeld) runCatching { (if (state.catalogs.isEmpty()) searchFocus else catalogFocus).requestFocus() }
+    viewModel.retry()
+  }
+  WhenServerReturns(
+    api = api,
+    key = "${state.catalogIndex}|${state.genre}",
+    away = state.error && state.away,
+    read = !state.loading && !state.error,
+  ) { tryAgain() }
+
   Box(modifier.fillMaxSize()) {
     Column(
       modifier = Modifier.fillMaxSize().padding(start = Tokens.SafeX, top = Tokens.SafeY, end = Tokens.SafeX),
@@ -194,7 +209,7 @@ fun CatalogScreen(
       Box(Modifier.weight(1f).fillMaxWidth()) {
         when {
           state.loading -> ShimmerCards()
-          state.error -> CatalogError(onRetry = { viewModel.retry() })
+          state.error -> CatalogError(onRetry = { tryAgain() }, onHeld = { retryHeld = it })
           else -> PosterGrid(
             items = state.items,
             imageUrl = imageUrl,
@@ -288,7 +303,7 @@ fun CatalogScreen(
 }
 
 @Composable
-private fun CatalogError(onRetry: () -> Unit) {
+private fun CatalogError(onRetry: () -> Unit, onHeld: (Boolean) -> Unit) {
   Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
     Column(verticalArrangement = Arrangement.spacedBy(11.dp), horizontalAlignment = Alignment.CenterHorizontally) {
       Text(stringResource(R.string.detail_row_failed), color = Tokens.Muted, fontSize = 12.sp)
@@ -296,7 +311,7 @@ private fun CatalogError(onRetry: () -> Unit) {
         text = stringResource(R.string.tv_try_again),
         onClick = onRetry,
         kind = FocusButtonKind.Primary,
-        modifier = Modifier.testTag(TagCatalogRetry),
+        modifier = Modifier.testTag(TagCatalogRetry).onFocusChanged { onHeld(it.isFocused) },
       )
     }
   }

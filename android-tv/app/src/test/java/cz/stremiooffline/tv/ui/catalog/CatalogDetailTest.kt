@@ -36,6 +36,7 @@ import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.compose.ui.Modifier
 import androidx.compose.runtime.mutableIntStateOf
+import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.LibraryDto
@@ -1694,6 +1695,121 @@ class CatalogDetailTest {
   }
 
   @Test
+  fun `a server away when the player returns does not forget the position`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    api.progressValues["movie:tt1"] = ProgressDto(38.6, 120.0)
+    val token = mutableIntStateOf(0)
+    compose.setContent {
+      CatalogDetailScreen(
+        api = api,
+        args = movieArgs(),
+        imageUrl = { null },
+        onPlay = { played += it },
+        onBack = {},
+        restoreToken = token.intValue,
+      )
+    }
+    compose.waitForIdle()
+    compose.onNodeWithText("Resume").assertIsDisplayed()
+
+    api.progressFailure = ApiError(ApiFailure.Unreachable)
+    compose.runOnIdle { token.intValue = 1 }
+    compose.waitForIdle()
+    compose.onNodeWithText("Resume").assertIsDisplayed()
+  }
+
+  /** Two films one after the other on the same screen, as a related title opens. */
+  private fun mountTwo(api: FakeTvApi, token: () -> Int = { 0 }): () -> Unit {
+    val second = mutableStateOf(false)
+    compose.setContent {
+      CatalogDetailScreen(
+        api = api,
+        args = if (second.value) movieArgs().copy(meta = MetaDto(id = "tt2", type = "movie", name = "Other")) else movieArgs(),
+        imageUrl = { null },
+        onPlay = { played += it },
+        onBack = {},
+        restoreToken = token(),
+      )
+    }
+    compose.waitForIdle()
+    return {
+      compose.runOnIdle { second.value = true }
+      compose.waitForIdle()
+    }
+  }
+
+  private fun twoFilms(): FakeTvApi {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    api.streamsValues["movie:tt2"] = listOf(stream("s2", name = "FullHD"))
+    return api
+  }
+
+  @Test
+  fun `a position read before Forget does not come back after it`() {
+    val api = twoFilms()
+    api.progressValues["movie:tt1"] = ProgressDto(38.6, 120.0)
+    val token = mutableIntStateOf(0)
+    mountTwo(api) { token.intValue }
+    val slow = CompletableDeferred<Unit>()
+    api.progressGate = slow
+    compose.runOnIdle { token.intValue = 1 }
+    compose.waitForIdle()
+    api.progressGate = null
+
+    focusFromLeft(TagCatalogForget)
+    press(Key.DirectionCenter)
+    press(Key.DirectionDown)
+    press(Key.DirectionCenter)
+    compose.onNodeWithText("Resume").assertDoesNotExist()
+    slow.complete(Unit)
+    compose.waitForIdle()
+    compose.onNodeWithText("Resume").assertDoesNotExist()
+  }
+
+  @Test
+  fun `forgetting that ends late leaves the title opened since alone`() {
+    val api = twoFilms()
+    api.progressValues["movie:tt1"] = ProgressDto(38.6, 120.0)
+    api.progressValues["movie:tt2"] = ProgressDto(50.0, 120.0)
+    val gate = CompletableDeferred<Unit>()
+    api.forgetGate = gate
+    val openSecond = mountTwo(api)
+    focusFromLeft(TagCatalogForget)
+    press(Key.DirectionCenter)
+    press(Key.DirectionDown)
+    press(Key.DirectionCenter)
+    assertEquals(1, api.forgetCalls.size)
+
+    openSecond()
+    focusOn(TagCatalogFavourite)
+    gate.complete(Unit)
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagCatalogFavourite).assertIsFocused()
+    compose.onNodeWithText("Resume").assertIsDisplayed()
+  }
+
+  @Test
+  fun `a title still being marked watched does not block the next one`() {
+    val api = twoFilms()
+    val gate = CompletableDeferred<Unit>()
+    api.progressSaveGate = gate
+    val openSecond = mountTwo(api)
+    focusOn(TagCatalogMarkWatched)
+    press(Key.DirectionCenter)
+
+    openSecond()
+    focusOn(TagCatalogMarkWatched)
+    press(Key.DirectionCenter)
+    gate.complete(Unit)
+    compose.waitForIdle()
+    assertEquals(2, api.progressSaves.size)
+  }
+
+  @Test
   fun `entering a series does not request the series id`() {
     val api = seriesApi()
     api.metaValues["series:tt1"] = seriesMeta(v1())
@@ -2325,6 +2441,81 @@ class CatalogDetailTest {
     compose.waitForIdle()
 
     compose.onNodeWithTag(TagCatalogForget).assertDoesNotExist()
+  }
+
+  @Test
+  fun `backing out of Forget returns the remote to its button`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    api.progressValues["movie:tt1"] = ProgressDto(38.6, 120.0)
+    mount(api, movieArgs())
+    compose.waitForIdle()
+
+    focusFromLeft(TagCatalogForget)
+    press(Key.DirectionCenter)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagCatalogForgetPanel).assertDoesNotExist()
+    compose.onNodeWithTag(TagCatalogForget).assertIsFocused()
+  }
+
+  @Test
+  fun `OK twice on Mark watched stores it once`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    api.streamsValues["movie:tt1"] = listOf(stream("s1", name = "FullHD"))
+    val gate = CompletableDeferred<Unit>()
+    api.progressSaveGate = gate
+    mount(api, movieArgs())
+    compose.waitForIdle()
+
+    focusOn(TagCatalogMarkWatched)
+    press(Key.DirectionCenter)
+    press(Key.DirectionCenter)
+    gate.complete(Unit)
+    compose.waitForIdle()
+    assertEquals(1, api.progressSaves.size)
+  }
+
+  @Test
+  fun `a star still on its way neither moves to the next title nor is lost by leaving`() {
+    val api = FakeTvApi()
+    api.settingsValue = settings()
+    val gate = CompletableDeferred<Unit>()
+    api.watchlistGate = gate
+    var answered = 0
+    api.watchlistAnswer = { answered++; true }
+    val second = mutableStateOf(false)
+    val open = mutableStateOf(true)
+    compose.setContent {
+      if (open.value) CatalogDetailScreen(
+        api = api,
+        args = if (second.value) movieArgs().copy(meta = MetaDto(id = "tt2", type = "movie", name = "Other")) else movieArgs(),
+        imageUrl = { null },
+        onPlay = { played += it },
+        onBack = {},
+      )
+    }
+    compose.waitForIdle()
+    focusOn(TagCatalogFavourite)
+    press(Key.DirectionCenter)
+    compose.onNodeWithTag(TagCatalogFavourite).assertTextContains("★")
+
+    compose.runOnIdle { second.value = true }
+    compose.waitForIdle()
+    gate.complete(Unit)
+    compose.waitForIdle()
+    assertEquals(1, answered)
+    compose.onNodeWithTag(TagCatalogFavourite).assertTextContains("☆")
+
+    val leaving = CompletableDeferred<Unit>()
+    api.watchlistGate = leaving
+    focusOn(TagCatalogFavourite)
+    press(Key.DirectionCenter)
+    compose.runOnIdle { open.value = false }
+    compose.waitForIdle()
+    leaving.complete(Unit)
+    compose.waitUntil(5_000) { answered == 2 }
   }
 
   @Test

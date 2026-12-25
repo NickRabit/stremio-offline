@@ -2591,6 +2591,7 @@ export const sk: Catalog = {
   "desktop.invalidName": "Zadajte názov servera s dĺžkou maximálne 80 znakov.",
   "desktop.invalidAddress": "Zadajte adresu ako http://192.168.1.20:8090.",
   "desktop.saveFailed": "Server sa nepodarilo uložiť.",
+  "desktop.settingNotSaved": "Nastavenie sa nepodarilo uložiť, nič sa nezmenilo.",
   "desktop.sectionThisMac": "Tento Mac",
   "desktop.sectionThisMacText": "Server, ktorý aplikácia spúšťa sama.",
   "desktop.localRunning": "Beží",
