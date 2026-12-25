@@ -164,16 +164,23 @@ class SettingsViewModel(
   }
 
   private var listsJob: Job? = null
+  private var historyChanges = 0
 
-  /** What the pickers offer and what the search history holds. The history changes while the app
-   *  runs, so it is read whenever the screen opens; the rest until it has been read once. */
+  /** What the pickers offer and what the search history holds. The source profiles and the history
+   *  change while the app runs, so they are read whenever the screen opens; the rest until it has
+   *  been read once. */
   fun readLists() {
     if (listsJob?.isActive == true) return
     listsJob = viewModelScope.launch {
       if (languages.isEmpty()) launch { readOrNull { api.languages() }?.let { languages = it } }
-      if (sourceProfiles.isEmpty()) launch { readOrNull { api.sourceProfiles() }?.let { sourceProfiles = it } }
+      launch { readOrNull { api.sourceProfiles() }?.let { sourceProfiles = it } }
       if (state.serverVersion == null) launch { readOrNull { api.serverVersion() }?.let { state = state.copy(serverVersion = it) } }
-      launch { readOrNull { api.searchState() }?.let { searchState = it } }
+      launch {
+        val changes = historyChanges
+        val read = readOrNull { api.searchState() } ?: return@launch
+        // An answer from before the history was cleared would bring it back.
+        if (changes == historyChanges) searchState = read
+      }
     }
   }
 
@@ -217,15 +224,22 @@ class SettingsViewModel(
 
   /** Empties the account's search history, shared with the web. */
   fun clearSearchHistory() {
+    val before = searchState
+    historyChanges += 1
+    // Its row goes at once, before the remote can step on it and lose its place with the answer.
+    searchState = before?.copy(recent = emptyList())
     viewModelScope.launch {
       val next = try {
         api.clearSearchHistory()
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
+        historyChanges += 1
+        searchState = before
         state = state.copy(error = error.failure)
         return@launch
       }
+      historyChanges += 1
       searchState = next
       historyCleared += 1
     }
@@ -246,16 +260,22 @@ class SettingsViewModel(
     val read = readHomeLayout(failure, message)
     // An edit made while the answer was on its way is newer than the answer.
     val draft = homeLayout as? HomeLayoutState.Ready
-    homeLayout = if (edits != homeEdits && draft != null) draft.copy(failure = failure, message = message) else read
+    if (edits != homeEdits && draft != null) {
+      homeLayout = draft.copy(failure = failure, message = message)
+      return
+    }
+    if (read is HomeLayoutState.Ready && read.known) {
+      savedHomeRows = read.rows
+      savedHomeLayout = read.layout
+      homeLayoutKnown = true
+    }
+    homeLayout = read
   }
 
   private suspend fun readHomeLayout(failure: ApiFailure?, message: String?): HomeLayoutState =
     try {
       val answer = api.homeLayout()
       val rows = answer.rows.filter { it.added }.map { HomeLayoutRow(it.id, it.kind, it.label, it.shown) }
-      savedHomeRows = rows
-      savedHomeLayout = answer.layout
-      homeLayoutKnown = true
       HomeLayoutState.Ready(rows = rows, layout = answer.layout, failure = failure, message = message)
     } catch (cancelled: CancellationException) {
       throw cancelled

@@ -787,10 +787,14 @@ open class FakeTvApi : TvApi, ProfileApi {
     catalogDeleteHandler(id)
   }
 
+  var searchStateGate: CompletableDeferred<Unit>? = null
+
   override suspend fun searchState(): SearchStateDto {
     searchStateCalls += 1
     searchStateFailure?.let { throw ApiError(it) }
-    return searchStateValue
+    val answer = searchStateValue
+    searchStateGate?.await()
+    return answer
   }
 
   /** Mirrors the server: trims, dedupes, caps at twenty and ignores a query while saving is off. */
