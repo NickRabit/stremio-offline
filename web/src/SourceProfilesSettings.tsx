@@ -158,7 +158,11 @@ export function SourceProfilesSettings({ languages, titleKey = "rules.title", hi
     setProfiles(loaded.profiles); setAddons(loaded.addons); setRemoteLibraries(loaded.remoteLibraries); setLoadError("");
     return loaded;
   };
-  const changed = async () => { await refresh(); onChanged?.(); };
+  const changed = async () => {
+    // The change is stored and its dialog gone, so the page itself says the rules could not be read.
+    await refresh().catch((error) => setLoadError(describeError(error)));
+    onChanged?.();
+  };
   useEffect(() => {
     let stale = false;
     setLoading(true); setLoadError("");

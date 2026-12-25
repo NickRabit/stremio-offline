@@ -71,9 +71,15 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
     });
   };
 
+  /** After a change that is already stored: a list that cannot be read is told as just that, or the
+   *  change would be reported as refused and asked for again. */
+  const reread = async () => {
+    await load().catch(onError);
+    onChanged?.();
+  };
   const patch = async (library: LibraryView, body: Parameters<typeof api.updateLibrary>[1], done = t("library.updated")) => {
     setBusy(true);
-    try { await api.updateLibrary(library.id, body); await load(); onChanged?.(); onNotify(done); return true; }
+    try { await api.updateLibrary(library.id, body); onNotify(done); await reread(); return true; }
     catch (error) { onError(error); return false; }
     finally { setBusy(false); }
   };
@@ -96,15 +102,14 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
       for (const [position, library] of next.entries()) {
         if (library.order !== position) await api.updateLibrary(library.id, { order: position });
       }
-      await load();
-      onChanged?.();
+      await reread();
     } catch (error) { onError(error); }
     finally { setBusy(false); }
   };
   const remove = async (library: LibraryView, forget: boolean) => {
     if (!await askConfirm(t(forget ? "library.removeForgetConfirm" : "library.removeConfirm", { name: library.name }), t("common.remove"))) return false;
     setBusy(true);
-    try { await api.deleteLibrary(library.id, forget); placesOutdated(); await load(); onChanged?.(); onNotify(t("library.removed")); return true; }
+    try { await api.deleteLibrary(library.id, forget); placesOutdated(); onNotify(t("library.removed")); await reread(); return true; }
     catch (error) { onError(error); return false; }
     finally { setBusy(false); }
   };
@@ -170,7 +175,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
       onRemove={async (forget) => { if (await remove(editing, forget)) setEditing(null); }}/>
     }
     {picker && <RootPicker reroot={picker.reroot} onClose={() => setPicker(null)} onError={onError} onLibrariesChanged={onChanged}
-      onDone={async (message) => { setPicker(null); const rows = await load(); const updated = rows.find((row) => row.id === picker.reroot?.id); if (updated) setEditing(updated); onChanged?.(); onNotify(message); }}/>
+      onDone={async (message) => { setPicker(null); onNotify(message); const rows = await load().catch((error): LibraryView[] => { onError(error); return []; }); const updated = rows.find((row) => row.id === picker.reroot?.id); if (updated) setEditing(updated); onChanged?.(); }}/>
     }
     {splitting && <LibrarySplitDialog library={splitting} onError={onError} onClose={() => setSplitting(null)}
       onApplied={() => { readAll(); onChanged?.(); }}/>}
@@ -437,8 +442,10 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
       const library = reroot
         ? await api.updateLibrary(reroot.id, { root: selected, ...(pendingCreate ? { create: true } : {}) })
         : await api.createLibrary({ name: name.trim(), type, root: selected, autoScanMetadata, ...(readNfo ? { readNfo } : {}), ...(pendingCreate ? { create: true } : {}) });
-      if (scanNow) await api.startLibraryScan({ libraryId: library.id });
+      // The library is there by now: a scan that could not start is no reason to make it again.
+      const refused = scanNow ? await api.startLibraryScan({ libraryId: library.id }).then(() => null, (error: unknown) => ({ error })) : null;
       onDone(t(reroot ? "library.rerooted" : "library.created"));
+      if (refused) onError(refused.error);
     } catch (value) { applying.current = false; setError(describeError(value)); setBusy(false); }
   };
 

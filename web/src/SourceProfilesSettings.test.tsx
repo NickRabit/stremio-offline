@@ -491,6 +491,16 @@ it("keeps stale-revision reload handling and patches rules", async () => {
   expect(patches[0]).toMatchObject({ name: "Living room", rules: custom.parameters });
 });
 
+it("says so on the page when the rules cannot be read again after a change", async () => {
+  await mount([preset, custom], () => json(custom));
+  const answering = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  await clickText("Delete", host.querySelector(`[data-profile-id="${CUSTOM}"]`)!);
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => !init?.method || init.method === "GET" ? json({ error: "The server is away." }, 502) : answering(url, init));
+  await act(async () => { dialog().querySelector<HTMLButtonElement>('button[type="submit"]')!.click(); });
+  await flush();
+  expect(host.querySelector(".settings-load")?.textContent).toContain("The server is away.");
+});
+
 it("tells the caller after a rule was duplicated or deleted, so sort options reload", async () => {
   const onChanged = vi.fn();
   await mount([preset, custom], () => json(custom), remotes, onChanged);

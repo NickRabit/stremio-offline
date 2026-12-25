@@ -186,6 +186,38 @@ it("adds a library that reads NFO files from its first scan", async () => {
   expect(posted).toEqual([{ name: "Downloads", type: "mixed", root: "/downloads", autoScanMetadata: true, readNfo: true }]);
 });
 
+it("closes over a library that was made even when its scan could not start", async () => {
+  const posted: Record<string, unknown>[] = [];
+  await openPicker(posted);
+  const answering = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => String(url).includes("scan") && init?.method === "POST"
+    ? json({ error: "A scan is already running." }, 409) : answering(url, init));
+  await clickIn(picker(), "Use this folder");
+  await fillIn(picker(), "Name", "Downloads");
+  await clickIn(picker(), "Add library");
+  await vi.waitFor(() => expect(picker()).toBeNull());
+  expect(posted).toHaveLength(1);
+});
+
+it("tells a stored change apart from a list that could not be read again", async () => {
+  const onError = vi.fn();
+  const onNotify = vi.fn();
+  let stored = false;
+  fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+    if (init?.method === "DELETE") { stored = true; return new Response(null, { status: 204 }); }
+    return stored ? json({ error: "offline" }, 502) : json([library(), library({ id: "lib_second", name: "Second" })]);
+  });
+  vi.stubGlobal("confirm", () => true);
+  await act(async () => { root.render(<LibraryManager onError={onError} onNotify={onNotify}/>); });
+  await vi.waitFor(() => expect(host.querySelector('button[aria-label="Edit library"], .library-admin-row button')).not.toBeNull());
+  await openEditor();
+  const remove = [...document.querySelectorAll("button")].find((entry) => entry.classList.contains("danger"))!;
+  await act(async () => { remove.click(); });
+  await vi.waitFor(() => expect(onError).toHaveBeenCalled());
+  expect(onNotify).toHaveBeenCalledTimes(1);
+  await vi.waitFor(() => expect(document.querySelector(".library-edit-card")).toBeNull());
+});
+
 it("keeps automatic lookup separate from the immediate metadata scan", async () => {
   const posted: Record<string, unknown>[] = [];
   const scans: Record<string, unknown>[] = [];
