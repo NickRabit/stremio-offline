@@ -1,9 +1,10 @@
 """The catalogue and the search, on one grid."""
 
+from lib.browse_model import COLUMNS
+
 from .base import CARD, GAP, LEFT, MUTED, TEXT, WIDTH, backdrop, button, card, label, states, window
 
 LIST = 100
-COLUMNS = 8
 ITEM_WIDTH = 180 + GAP
 ITEM_HEIGHT = CARD + 60
 

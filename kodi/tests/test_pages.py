@@ -9,6 +9,7 @@ from . import fake_kodi
 fake_kodi.install()
 
 from lib.api import ApiError  # noqa: E402
+from lib.browse import CataloguePage, SearchPage  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
 
 
@@ -173,3 +174,58 @@ class TitlePageTest(unittest.TestCase):
         self.settled(page)
         page = title(FILM, extras=ApiError(401, "x", "Out"))
         self.assertTrue(until(lambda: page.session.left == "auth"))
+
+
+def film(number):
+    return {"type": "movie", "id": "tt%d" % number, "name": "Film %d" % number}
+
+
+MOVE = type("Action", (), {"getId": lambda self: 4})()
+
+
+class BrowsePagesTest(unittest.TestCase):
+    def test_a_catalogue_grows_until_it_ends(self):
+        def catalogue(addon, kind, own, skip, genre):
+            return [film(n) for n in range(skip, min(skip + 40, 100))]
+
+        page = CataloguePage(session=Session(Client(
+            catalogues=[{"addonKey": "a", "addonName": "A", "type": "movie", "id": "c", "name": "C", "extra": [{"name": "skip"}]}], catalogue=catalogue)))
+        page.onInit()
+        self.assertTrue(until(lambda: len(page.cards) == 40 and not page._busy))
+        grid = page.getControl(100)
+        for count in (80, 100):
+            grid.at = len(page.cards) - 1
+            page.onAction(MOVE)
+            self.assertTrue(until(lambda: len(page.cards) == count and not page._busy))
+        self.assertEqual([item.label for item in grid.items], ["Film %d" % n for n in range(100)])
+        grid.at = 99
+        page.onAction(MOVE)
+        self.assertTrue(until(lambda: page.done and not page._busy))
+
+    def test_a_search_keeps_the_place_and_ends_its_session(self):
+        polls = [{"changed": True, "revision": 2, "snapshot": {"revision": 2, "state": "partial", "items": [film(1), film(2)]}},
+                 {"changed": False, "revision": 2, "snapshot": None},
+                 {"changed": True, "revision": 3, "snapshot": {"revision": 3, "state": "complete", "items": [film(3), film(1), film(2)], "failed": 1}}]
+        ready = threading.Event()
+
+        def poll(own, revision):
+            if len(polls) == 1:
+                ready.wait(3)
+            return polls.pop(0)
+
+        fake_kodi.Dialog.answers[:] = ["film"]
+        page = SearchPage(session=Session(Client(search_start={"id": "s", "snapshot": {"revision": 1, "state": "partial", "items": []}}, search_poll=poll)))
+        page.onInit()
+        self.assertTrue(until(lambda: len(page.cards) == 2 and len(polls) == 1))
+        page.getControl(100).at = 1
+        ready.set()
+        self.assertTrue(until(lambda: len(page.cards) == 3 and not page._busy))
+        self.assertEqual((page.getControl(100).at, page.getProperty("note")), (2, "Some addons did not answer"))
+        page.close()
+        self.assertTrue(until(lambda: ("search_end", "s") in page.client.asked))
+
+    def test_a_server_without_sessions_answers_at_once(self):
+        fake_kodi.Dialog.answers[:] = ["film"]
+        page = SearchPage(session=Session(Client(search_start=ApiError(404, "x", "No"), search={"items": [film(1)]})))
+        page.onInit()
+        self.assertTrue(until(lambda: len(page.cards) == 1 and page.getFocusId() == 100))

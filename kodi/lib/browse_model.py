@@ -4,7 +4,7 @@ import secrets
 
 from .model import title_card
 
-COLUMNS = 8
+COLUMNS = 9
 SLOT = 16
 _SLOT_MARKS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 

@@ -1,7 +1,7 @@
 # Kodi client: specification
 
-Status: step 1, a [trial add-on](../kodi/README.md), is built and waits for a real
-box. Written on 2026-12-25 against 0.8.77, after trials in Kodi 21.2. The
+Status: steps 1 and 2 are built as a [trial add-on](../kodi/README.md) and wait for a
+real box. Written on 2026-12-25 against 0.8.77, after trials in Kodi 21.2. The
 [roadmap](roadmap.md) owns the priority; this file owns the scope and the contracts. The screens are drawn in the
 [prototype](kodi-client-prototype/index.html).
 
@@ -39,11 +39,9 @@ own library.
 5. **Nothing the account cannot do is shown.** A child account sees what the server
    allows it, and a removed grant disappears on the next load.
 
-Video and subtitles already follow rule 1. Artwork follows it only in secure mode,
-which is on by default; with it off the server hands out the outside address of a
-picture. Step 2 therefore needs a small server change: a client can ask for
-proxied artwork whatever the setting. Until then the add-on shows a placeholder
-instead of an outside address.
+Video and subtitles already follow rule 1. Artwork follows it in secure mode, which is
+on by default. The add-on also sends `X-Artwork: proxied`, and the server then hands it
+its own picture links whatever the setting.
 
 Rule 1 also has a price: the whole film passes through the NAS, so the NAS and the
 network between it and the box carry its full bitrate. A cable is the safe choice
@@ -252,16 +250,18 @@ nothing.
 
 ## How it is built
 
-One Python add-on in `kodi/script.stremio.offline/`, with the standard library only.
+One Python add-on in `kodi/`, with the standard library only.
 
 | Part | What it does |
 | --- | --- |
-| `api` | Requests, cookie, time limits, error keys. No Kodi imports, so it is tested with plain Python. |
-| `model` | Reads server answers into cards, titles and sources. Ignores unknown fields. |
-| `artwork` | Downloads pictures with the cookie into a limited folder, visible cards first. |
-| `playback` | One play from start to delete, pings and position. |
-| `windows` | The screens. |
-| `main` | Starts, signs in, opens Home, waits for the end of playback. |
+| `api` | Requests, cookie, time limits, error keys. |
+| `model`, `title_model`, `browse_model` | Read server answers into cards, titles and sources, and decide. |
+| `art`, `subtitles` | Download pictures and subtitles with the cookie. |
+| `playback`, `playing` | One play from start to delete, pings and position. |
+| `page`, `home`, `title`, `browse`, `pairing` | The screens; their XML comes from `kodi/skin/`. |
+| `session`, `app` | Open pages over each other, sign in and out, wait for the end of playback. |
+
+The first two rows import nothing from Kodi, so plain Python tests them.
 
 - A window callback never waits for the network. Workers fetch, the window fills
   its lists with one `addItems()` per row.
@@ -311,7 +311,11 @@ for it and ignores a seek, so a seek has to ask the server for a new start.
 The trial add-on also ran in Kodi 21.2 on an Android TV emulator, installed through
 Kodi's menus, and in Kodi 21.3 on a Mac, where HDR10 decodes in hardware.
 
-**Not tried:** Jellyfin, Emby and Plex in Kodi (read in the code only), series, and
+**Step 2.** The title page, seasons and episodes, sources, addon subtitles, catalogues
+with genres and further pages, and search ran in Kodi 21.2 against a made-up addon,
+also with secure mode off.
+
+**Not tried:** Jellyfin, Emby and Plex in Kodi (read in the code only), and
 anything on a real box.
 
 ## Vero 4K+
@@ -336,7 +340,7 @@ Each step ends with something that can be tried on the Vero.
 | 0 | Server fix for seeking | In 0.8.77 |
 | 1 | **Trial on the Vero:** sign-in, Home with real rows, one film | Moving in rows feels smooth, a 4K HDR film plays as well as in Kodi alone, passthrough and the remote work. Otherwise stop here. |
 | 2 | Artwork always through the server. Home, catalogue, search, film detail with related rows, sources, playback, position | A film started on the Vero continues on the web, and the other way round |
-| 3 | Series, next episode, watched state | Three episodes in a row with no input |
+| 3 | The next episode by itself (seasons, episodes and the watched state came with step 2) | Three episodes in a row with no input |
 | 4 | Local libraries, then Jellyfin, Emby and Plex | One film and one series from each kind, position in our app and on the media server |
 | 5 | Failure states, all languages, settings, zip and update repository | Installed on a clean Kodi from the zip, then updated |
 | 6 | Skip intro and recap | |

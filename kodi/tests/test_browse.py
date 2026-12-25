@@ -83,11 +83,11 @@ class OfferTest(unittest.TestCase):
 
 class PageTest(unittest.TestCase):
     def test_the_last_two_rows_ask_for_the_next_page(self):
-        self.assertFalse(near_end(3, 20))
-        self.assertTrue(near_end(4, 20))
+        self.assertFalse(near_end(1, 20))
+        self.assertTrue(near_end(2, 20))
         self.assertTrue(near_end(0, 8))
-        self.assertTrue(near_end(0, 16))
-        self.assertFalse(near_end(0, 17))
+        self.assertTrue(near_end(0, 18))
+        self.assertFalse(near_end(0, 19))
         for odd in ((-1, 10), (0, 0), (True, 8), (0, True), ("4", 20), (None, 8), (1, None)):
             self.assertFalse(near_end(*odd), odd)
 
