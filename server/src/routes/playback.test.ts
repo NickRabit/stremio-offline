@@ -7,7 +7,7 @@ import net from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import { gunzipSync } from "node:zlib";
 import express from "express";
 import type { AirPlayAccess } from "../airplay-access.js";
@@ -403,6 +403,24 @@ test("subtitle sync maps busy and superseded runner errors to the translated 409
     assert.equal(response.status, 409);
     assert.deepEqual(await response.json(), { error: error.message, messageKey, code });
   }
+});
+
+test("a native player that asks for it gets an address that needs no cookie, and no other player does", async (t) => {
+  const granted: string[] = [];
+  const access = {
+    create: (id: string) => { granted.push(id); },
+    remove: () => undefined,
+    url: (id: string, url: string) => (granted.includes(id) ? `${url}?airplay=${TOKEN}` : url),
+  } as unknown as AirPlayAccess;
+  const harness = await mount(undefined, { airplayAccess: access, playbackResponse: (value) => ({ ...value, url: access.url(value.id, value.url) }) });
+  t.after(harness.close);
+  const start = async (capabilities: Record<string, unknown>) => {
+    const response = await api(harness.base, "/api/playback", { method: "POST", user: "ada", body: { capabilities } });
+    assert.equal(response.status, 201);
+    return (await response.json() as { url: string }).url;
+  };
+  assert.equal(await start({ containers: ["mkv"] }), "/api/playback/pb_started/0/master.m3u8");
+  assert.equal(await start({ containers: ["mkv"], airplay: true }), `/api/playback/pb_started/0/master.m3u8?airplay=${TOKEN}`);
 });
 
 test("POST /api/playback validates and normalizes the offered addon subtitle languages", async (t) => {
@@ -2893,6 +2911,75 @@ test("a player that drops its read and asks again from where it stopped is serve
   assert.deepEqual(first, file.subarray(0, at));
   assert.deepEqual(host.ranges, ["bytes=0-"], "the second read did not go back to the host");
 });
+
+/** A host whose film is asked for by a player that leaves its first read open and unread, as Kodi
+ *  does. Resolves with where the server's read of the source stopped. */
+const heldFilm = async (t: TestContext, oneConnection: boolean) => {
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  const file = filmBytes(48 * 1024 * 1024);
+  const ranges: string[] = [];
+  const refused: string[] = [];
+  let open = 0;
+  const host = http.createServer(async (req, res) => {
+    const range = String(req.headers.range ?? "");
+    for (let waited = 0; oneConnection && open > 0 && waited < 300; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
+    if (oneConnection && open > 0) { refused.push(range); return void res.writeHead(429).end(); }
+    open += 1;
+    res.once("close", () => { open -= 1; });
+    ranges.push(range);
+    const start = Number(/^bytes=(\d+)-/.exec(range)?.[1] ?? 0);
+    res.writeHead(206, { "content-type": "video/mp4", etag: '"film"', "content-length": file.length - start, "content-range": `bytes ${start}-${file.length - 1}/${file.length}` });
+    res.end(file.subarray(start));
+  });
+  host.listen(0, "127.0.0.1");
+  await once(host, "listening");
+  t.after(() => { delete process.env.ALLOW_PRIVATE_ADDONS; host.closeAllConnections(); host.close(); });
+  const reads = roomyReads();
+  const harness = await mount(new RemoteReadAhead(), { sharedReads: reads });
+  t.after(harness.close);
+  const resourceId = registry.mediaStream({ url: `http://127.0.0.1:${(host.address() as AddressInfo).port}/film.mp4` } as StreamItem, ADA).resourceId;
+  const first = await new Promise<http.IncomingMessage>((resolve, reject) => {
+    http.get(`${harness.base}/api/media/${resourceId}`, { agent: false, headers: { "x-user": "ada", range: "bytes=0-" } }, resolve).on("error", reject);
+  });
+  first.pause();
+  const MIB = 1024 * 1024;
+  const furthest = () => { let at = 0; while (reads.covers(`${resourceId}:`, at + 64 * 1024)) at += 64 * 1024; return at; };
+  // It stands still once the player's side is full and the read is as far ahead as it may be.
+  let edge = -1;
+  for (let same = 0; same < 5;) { await new Promise((resolve) => setTimeout(resolve, 20)); const now = furthest(); same = now === edge && now > 4 * MIB ? same + 1 : 0; edge = now; }
+  const parked = edge - MIB;
+  assert.ok(parked < 40 * MIB, `parked at ${parked}`);
+  const get = (from: number) => fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: `bytes=${from}-` }, signal: AbortSignal.timeout(5_000) });
+  return { file, ranges, refused, first, parked, get };
+};
+
+for (const oneConnection of [false, true]) {
+  const source = oneConnection ? "a source that allows one connection" : "a source";
+  test(`a second read just past where a paused one stopped gets its bytes from ${source}`, { timeout: 20_000 }, async (t) => {
+    const { file, ranges, refused, first, parked, get } = await heldFilm(t, oneConnection);
+    const from = parked + 512 * 1024;
+    const second = await get(from);
+    assert.equal(second.status, 206);
+    assert.ok(Buffer.from(await second.arrayBuffer()).equals(file.subarray(from)));
+    assert.deepEqual(ranges, ["bytes=0-", `bytes=${from}-`]);
+    assert.deepEqual(refused, []);
+    const parts: Buffer[] = [];
+    for await (const part of first) parts.push(part as Buffer);
+    assert.ok(Buffer.concat(parts).equals(file), "the paused read still gets the whole film");
+  });
+
+  test(`a second read that catches up with a paused one goes on from ${source} without a gap`, { timeout: 20_000 }, async (t) => {
+    const { file, ranges, refused, first, parked, get } = await heldFilm(t, oneConnection);
+    const from = parked - 2 * 1024 * 1024;
+    const second = await get(from);
+    assert.equal(second.headers.get("content-length"), String(file.length - from));
+    assert.ok(Buffer.from(await second.arrayBuffer()).equals(file.subarray(from)));
+    assert.equal(ranges.length, 2);
+    assert.ok(Number(/=(\d+)-/.exec(ranges[1]!)![1]) > from, "only the rest was asked for");
+    assert.deepEqual(refused, []);
+    first.destroy();
+  });
+}
 
 test("a bounded probe beside the main read is answered from it, with exactly the range it asked for", async (t) => {
   const harness = await mount(new RemoteReadAhead(), { sharedReads: roomyReads() });

@@ -34,7 +34,7 @@ import { requestIsAway } from "../home-network.js";
 import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, Superseded, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
-import { SharedReadUnusable, asAnswered, breakCounter, versionOf, type KeptStart, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
+import { SharedReadHeld, SharedReadUnusable, asAnswered, breakCounter, versionOf, type KeptStart, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
 import { compatible, continues, identityOf, inherited, merged, parseContentRange, validated, type ContentRange, type SourceIdentity } from "../source-identity.js";
 import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
@@ -302,28 +302,55 @@ const pipeShared = async (res: express.Response, read: SharedRead, reader: Share
   }
 };
 
-/** Answers a request from a read of the source that is already open, or returns false, with the
- *  request detached and nothing sent, when that read cannot answer it after all. */
+/** How long a joined read waits on a reader that has stopped before it asks the source itself.
+ *  Long enough for the close of a read the player has just dropped to arrive first. */
+const SHARED_HELD_MS = 250;
+
+/** Answers a request from a read of the source that is already open. "unused": the request is
+ *  detached with nothing sent, because that read cannot answer it after all. Otherwise
+ *  what was sent before another reader held the read back; the caller goes on from there. */
 const serveShared = async (
   res: express.Response, joined: { read: SharedRead; reader: SharedReader }, start: number, end: number | undefined,
-): Promise<boolean> => {
+): Promise<"served" | "unused" | { sent: number; answer: SharedReadAnswer }> => {
   const { read, reader } = joined;
   let answer: SharedReadAnswer;
   try { answer = await read.ready; }
-  catch { read.detach(reader); return false; }
+  catch { read.detach(reader); return "unused"; }
   const last = Math.min(end ?? answer.size - 1, answer.size - 1);
   if (start > last || last > answer.end || !read.holds(reader.position) || read.closed || read.failed !== undefined) {
     read.detach(reader);
-    return false;
+    return "unused";
   }
-  if (res.destroyed) { read.detach(reader); return true; }
-  res.status(206);
-  if (answer.contentType) res.setHeader("content-type", servedMediaType(answer.contentType));
-  res.setHeader("accept-ranges", "bytes");
-  res.setHeader("content-range", `bytes ${start}-${last}/${answer.size}`);
-  res.setHeader("content-length", String(last - start + 1));
-  await pipeShared(res, read, reader, last);
-  return true;
+  if (res.destroyed) { read.detach(reader); return "served"; }
+  let sent = 0;
+  try {
+    for await (const piece of read.read(reader, last, SHARED_HELD_MS)) {
+      if (res.destroyed) return "served";
+      if (!sent) {
+        res.status(206);
+        if (answer.contentType) res.setHeader("content-type", servedMediaType(answer.contentType));
+        res.setHeader("accept-ranges", "bytes");
+        res.setHeader("content-range", `bytes ${start}-${last}/${answer.size}`);
+        res.setHeader("content-length", String(last - start + 1));
+      }
+      sent += piece.length;
+      if (!res.write(piece) && !await waitForDrainOrClose(res)) return "served";
+    }
+    // Ended early only for a request that has left: detaching it is what stops the read above.
+    if (!res.destroyed) res.end();
+    return "served";
+  } catch (error) {
+    if (!(error instanceof SharedReadHeld) || res.destroyed) {
+      if (!res.writableEnded) res.destroy();
+      return "served";
+    }
+    read.detach(reader);
+    // A source that allows one connection would turn the next request away.
+    read.suspend();
+    return sent ? { sent, answer } : "unused";
+  } finally {
+    read.detach(reader);
+  }
 };
 
 /** Resolves true once `pause` is over, or false as soon as the response closes. */
@@ -1464,15 +1491,22 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       const joined = sharedReads.join(cacheKey, start, sharedRange[2] ? Number(sharedRange[2]) : undefined, currentIdentity());
       // A request that leaves while it waits for bytes must not keep the read alive.
       if (joined) res.once("close", () => joined.read.detach(joined.reader));
-      if (joined && await serveShared(res, joined, start, sharedRange[2] ? Number(sharedRange[2]) : undefined)) {
+      const outcome = joined ? await serveShared(res, joined, start, sharedRange[2] ? Number(sharedRange[2]) : undefined) : "unused";
+      if (outcome === "served") {
         log("DEBUG", "Served a read from the source read already open", { req: req.id, range: askedRange });
         return;
+      }
+      if (typeof outcome === "object") {
+        alreadySent = outcome.sent;
+        sentIdentity = outcome.answer.identity;
+        sentGeneration = outcome.answer.generation;
+        log("DEBUG", "Another reader held the shared read back, asking the source for the rest", { req: req.id, range: askedRange, bytes: alreadySent });
       }
       if (res.destroyed || res.writableEnded) return;
       // Only an open-ended read opens one: a bounded probe asks the source for its 64 KiB and no
       // more, so a main read that joined it would wait for nothing it could use.
       const askedEnd = sharedRange[2] ? Number(sharedRange[2]) : undefined;
-      if (askedEnd === undefined || askedEnd - start + 1 > PROBE_BYTES) {
+      if (!alreadySent && (askedEnd === undefined || askedEnd - start + 1 > PROBE_BYTES)) {
         const webkit = webkitPlayer(req);
         // The bytes just before the read come from a block of their own, asked for once the read
         // itself has its answer: the read's first byte then waits on the source's answer alone,

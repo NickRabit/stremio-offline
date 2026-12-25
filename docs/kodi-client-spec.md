@@ -60,11 +60,12 @@ Lists, favourites, following and the download queue come later.
 - **Sign-in.** `POST /api/auth/pair/start`, then `POST /api/auth/pair/poll` no
   more often than the returned `interval`. Polling every second got `429` in
   the trial.
-- **Session.** The cookie is accepted for the API, images, subtitles and media.
-  Kodi sends it when the address ends with `|Cookie=<percent-encoded value>`.
+- **Session.** The add-on keeps the cookie and uses it only in its own requests.
+  Kodi's player and image loader never get it.
 - **Capabilities.** Declare `containers`, `audioDecode`, `audioPassthrough`,
   `subtitles` and `deepColor` as the TV app does. The server then hands over the
-  original file. `audioPassthrough` must follow Kodi's audio settings.
+  original file. Add `airplay: true` for an address without the cookie.
+  `audioPassthrough` must follow Kodi's audio settings.
 - **Playback.** `POST /api/playback`, a ping every 30 s, also while paused, and
   `DELETE /api/playback/:id` at the end. `subtitleIds` returns the subtitle
   addresses the player can open.
@@ -93,33 +94,35 @@ Worked:
 - the position saved on the server, and the film then in Continue watching,
 - playback and seeking of a file from the local library.
 
-Found:
+Found, and dealt with on the server:
 
-1. **A seek can stop playback for about 20 seconds.** It happened in 7 of the 10
+1. **A seek could stop playback for about 20 seconds.** It happened in 7 of the 10
    plays of an addon source that Kodi read from our server, and in none of the 4
-   plays straight from the source. It depends on timing: with a logging proxy in
-   between, 6 plays out of 6 were fine. Kodi keeps its first read open but stops
-   taking data from it, and opens a second one further on. When the second starts
-   less than 1 MiB past what has arrived, `SharedRemoteReads` attaches it to the
-   first. That read is held back by the paused reader, so neither moves until
-   Kodi gives up. The same happens without Kodi in a script with two readers.
-   The library file did not go through this code.
-2. **The session cookie ends up in Kodi's log.** When a read fails, Kodi writes
+   plays straight from the source. Kodi keeps its first read open but stops
+   taking data from it, and opens a second one further on. `SharedRemoteReads`
+   attached the second to the first, which was held back by the paused reader, so
+   neither moved until Kodi gave up. Fixed in 0.8.76: a read held back for 250 ms
+   asks the source for the rest itself, and the paused read lets go of its
+   connection until its player takes data again.
+2. **The session cookie ended up in Kodi's log.** When a read fails, Kodi writes
    the whole address with the cookie, also with debug logging off. People post
-   these logs on forums, and the session lasts 30 days.
+   these logs on forums, and the session lasts 30 days. The player must not get
+   the cookie at all; see [The player and the cookie](#the-player-and-the-cookie).
 
-## Before the first version
+The trial was repeated with both: 8 plays, 8 seeks without a stop, and no
+cookie in the log.
 
-Two changes on the server, each useful on its own:
+## The player and the cookie
 
-1. A read must not join a shared read that is held back by another reader and
-   does not have the wanted bytes yet. It asks the source itself. The test has
-   one paused and one moving reader. Sources that allow one connection need a
-   decision: let go of the paused read first.
-2. A media address valid for one playback only, so the account's cookie never
-   goes to the player. `AirPlayAccess` already does this for AirPlay and the
-   addon for Stremio and Nuvio. Artwork needs an answer too: the add-on can
-   fetch it itself and hand Kodi a local file.
+- Send `airplay: true` among the playback capabilities. The server already has
+  this for AirPlay: the returned address then carries a token for that one
+  playback, and Kodi needs no cookie to read it. The token stops working when
+  the playback ends, and after 12 hours at the latest. It can still appear in
+  Kodi's log.
+- The add-on downloads addon subtitles and artwork itself, with the cookie in its
+  own requests, and hands Kodi local files. Subtitles were tried this way,
+  artwork was not. Clear the files on sign-out and keep the artwork cache small.
+- Never build an address with `|Cookie=`.
 
 ## Vero 4K+ limits
 
@@ -136,7 +139,7 @@ passthrough or the remote. Those need the box.
 
 ## Delivery
 
-1. The two server changes above.
+1. The server fix for seeking. Done in 0.8.76.
 2. A trial on the Vero: one screen with rows, one 4K HDR film, passthrough, the
    remote. Stop here if the rows are slow or playback is worse than Kodi alone.
 3. Sign-in, Home, search, title detail with related rows, sources, playback and

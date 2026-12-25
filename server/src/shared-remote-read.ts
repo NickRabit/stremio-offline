@@ -15,6 +15,11 @@ export class SharedReadUnusable extends Error {
   constructor() { super("The source read cannot be shared."); }
 }
 
+/** The next byte waits on another reader that has stopped taking its own (see `SharedRead.read`). */
+export class SharedReadHeld extends Error {
+  constructor() { super("Another reader holds the shared source read back."); }
+}
+
 export interface SharedReadAnswer {
   /** The whole file's length. */
   size: number;
@@ -230,9 +235,15 @@ export class SharedRead {
     this.notify();
   }
 
-  /** Lets go of the source while nobody follows the read; what it holds stays. */
+  /** Whether the source waits for the slowest reader to move on. */
+  get heldBack(): boolean {
+    return this.readers.size > 0 && this.answer !== undefined && this.filled <= this.answer.end && this.filled - this.floor() > this.limits.ahead;
+  }
+
+  /** Lets go of the source while nobody follows the read, or while a reader that has stopped
+   *  holds it back; what it holds stays. */
   suspend(): boolean {
-    if (this.closed || this.readers.size || !this.answer || this.filled > this.answer.end) return false;
+    if (this.closed || (this.readers.size && !this.heldBack) || !this.answer || this.filled > this.answer.end) return false;
     if (this.suspended && !this.resuming) return false;
     this.suspended = true;
     this.suspensions += 1;
@@ -272,8 +283,11 @@ export class SharedRead {
     this.notify();
   }
 
-  /** The bytes from the reader's position through `last`, as they arrive. */
-  async *read(reader: SharedReader, last: number): AsyncGenerator<Buffer> {
+  /** The bytes from the reader's position through `last`, as they arrive. With `heldMs`, a reader
+   *  kept waiting that long by another one gets SharedReadHeld: Kodi leaves its first read open and
+   *  unread while it waits for a second one further on, and neither would ever move. */
+  async *read(reader: SharedReader, last: number, heldMs?: number): AsyncGenerator<Buffer> {
+    let heldSince: number | undefined;
     while (reader.position <= last) {
       // The request went away while it waited; detach() woke it to say so.
       if (!this.readers.has(reader)) return;
@@ -283,6 +297,7 @@ export class SharedRead {
         const piece = this.cut(this.head, this.start, reader.position, Math.min(this.headEnd, last + 1, reader.position + MAX_PIECE));
         reader.position += piece.length;
         this.notify();
+        heldSince = undefined;
         yield piece;
         continue;
       }
@@ -290,11 +305,24 @@ export class SharedRead {
         const piece = this.slice(reader.position, Math.min(this.filled, last + 1, reader.position + MAX_PIECE));
         reader.position += piece.length;
         this.notify();
+        heldSince = undefined;
         yield piece;
         continue;
       }
       if (this.failed !== undefined) throw this.failed;
-      await new Promise<void>((resolve) => { this.waiting.add(resolve); });
+      if (heldMs === undefined || !this.heldBack) {
+        heldSince = undefined;
+        await new Promise<void>((resolve) => { this.waiting.add(resolve); });
+        continue;
+      }
+      heldSince ??= Date.now();
+      const left = heldSince + heldMs - Date.now();
+      if (left <= 0) throw new SharedReadHeld();
+      await new Promise<void>((resolve) => {
+        const timer = setTimeout(() => { this.waiting.delete(done); resolve(); }, left);
+        const done = () => { clearTimeout(timer); resolve(); };
+        this.waiting.add(done);
+      });
     }
   }
 
@@ -365,7 +393,7 @@ export class SharedRead {
         if (this.suspended) {
           quiet();
           // Asked again only once a request wants more than is here.
-          while (!this.closed && !this.wanted()) await new Promise<void>((resolve) => { this.waiting.add(resolve); });
+          while (!this.closed && (!this.wanted() || this.heldBack)) await new Promise<void>((resolve) => { this.waiting.add(resolve); });
           if (this.closed) return;
           const mark = this.suspensions;
           let next: AsyncIterable<Uint8Array>;
@@ -528,13 +556,12 @@ export class SharedRemoteReads {
 
   /** A read of `key` that can answer a request starting at `offset`, with that request attached. */
   join(key: string, offset: number, end?: number, current?: SourceIdentity): { read: SharedRead; reader: SharedReader } | undefined {
-    for (const read of this.reads.get(key) ?? []) {
-      if (!read.covers(offset, end, current)) continue;
-      // The others nobody follows let go first: this one may have to ask the source again.
-      this.letGo(key, read);
-      return { read, reader: read.attach(offset, end) };
-    }
-    return undefined;
+    const covering = (this.reads.get(key) ?? []).filter((read) => read.covers(offset, end, current));
+    const read = covering.find((candidate) => !candidate.heldBack) ?? covering[0];
+    if (!read) return undefined;
+    // The others nobody follows let go first: this one may have to ask the source again.
+    this.letGo(key, read);
+    return { read, reader: read.attach(offset, end) };
   }
 
   /** Every read of `key` nobody follows, but `keep`, lets go of its source: a request is about to
