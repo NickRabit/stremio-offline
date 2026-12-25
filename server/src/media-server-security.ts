@@ -57,6 +57,8 @@ export interface MediaServerOperationArgs {
   searchMatches: { itemId: string; type: "movie" | "series"; name?: string; year?: number; imdb?: string };
   applyMatch: { itemId: string; name: string; year?: number; ids: Record<string, string>; image?: string; source?: string };
   refreshItem: { itemId: string };
+  /** One mark of the signed-in account itself, set or taken off. */
+  mark: { userId: string; itemId: string; mark: "favorite" | "watched"; on: boolean };
 }
 export type MediaServerOperationName = keyof MediaServerOperationArgs;
 
@@ -845,6 +847,7 @@ const ARGUMENT_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   searchMatches: ["itemId", "type", "name", "year", "imdb"],
   applyMatch: ["itemId", "name", "year", "ids", "image", "source"],
   refreshItem: ["itemId"],
+  mark: ["userId", "itemId", "mark", "on"],
 };
 
 const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
@@ -871,6 +874,7 @@ const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   searchMatches: ["itemId", "type"],
   applyMatch: ["itemId", "name", "ids"],
   refreshItem: ["itemId"],
+  mark: ["userId", "itemId", "mark", "on"],
 };
 
 export interface BuiltRequest {
@@ -1229,6 +1233,14 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
       });
       return { method: "POST", url: `${baseUrl}/Items/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}/Refresh?${query.toString()}` };
     }
+    case "mark": {
+      if ((args.mark !== "favorite" && args.mark !== "watched") || typeof args.on !== "boolean") throw invalid("The media-server mark is malformed.");
+      const list = args.mark === "favorite" ? "FavoriteItems" : "PlayedItems";
+      return {
+        method: args.on ? "POST" : "DELETE",
+        url: `${baseUrl}/Users/${encodeURIComponent(pathSegment(args.userId, "userId"))}/${list}/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}`,
+      };
+    }
   }
 }
 
@@ -1579,7 +1591,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
         throw statusFailure(response.status, new Headers(response.headers));
       }
       if (operation === "playing" || operation === "playingProgress" || operation === "playingStopped" || operation === "logout" || operation === "deleteItem"
-        || operation === "applyMatch" || operation === "refreshItem") {
+        || operation === "applyMatch" || operation === "refreshItem" || operation === "mark") {
         void response.body?.cancel().catch(() => undefined);
         return { body: null, headers: new Headers(response.headers) };
       }

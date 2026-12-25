@@ -3,7 +3,8 @@ import { remoteLibraryVisibleTo } from "./media-server-access.js";
 import type { RemoteHomeCard } from "./home.js";
 import { requestItemId, type MediaServerAuthority, type MediaServerDetail, type MediaServerManager } from "./media-server-manager.js";
 import type { ProviderItem, ProviderItemType } from "./media-server-provider.js";
-import { capabilitiesOf, progressIdentity, remoteArtworkPath, remoteProgressKey } from "./media-server-types.js";
+import type { RemoteMark, UnsentMark } from "./media-server-marks.js";
+import { capabilitiesOf, keepsFavorites, progressIdentity, remoteArtworkPath, remoteProgressKey } from "./media-server-types.js";
 import {
   isMediaServerKind,
   MEDIA_SERVER_LIMITS,
@@ -64,6 +65,8 @@ interface RemoteMediaRecord {
    *  Backdrop. Only presence is stored; the URL asks for the current picture. */
   thumbPresent?: true;
   updatedAt: string;
+  /** Marks the server has not been told about yet, with the time each was made. */
+  unsent?: Partial<Record<RemoteMark, string>>;
 }
 
 interface Captured {
@@ -387,6 +390,14 @@ const validRecord = (value: unknown): RemoteMediaRecord | undefined => {
   if (record.primaryAbsent === true) stored.primaryAbsent = true;
   if (record.backdropAbsent === true) stored.backdropAbsent = true;
   if (record.thumbPresent === true) stored.thumbPresent = true;
+  const waiting = record.unsent as Partial<Record<RemoteMark, unknown>> | null | undefined;
+  if (typeof waiting === "object" && waiting !== null) {
+    const unsent = Object.fromEntries(MARKS.flatMap((mark) => {
+      const at = safeString(waiting[mark], 64);
+      return at === undefined ? [] : [[mark, at]];
+    }));
+    if (Object.keys(unsent).length) stored.unsent = unsent;
+  }
   return stored;
 };
 
@@ -428,6 +439,35 @@ const sameCapture = (left: Captured, right: Captured): boolean =>
 const recordAttachedTo = (record: RemoteMediaRecord, library: RemoteLibraryRecord): boolean =>
   record.remoteLibraryId === library.remoteId
   && (record.libraryUuid === undefined || record.libraryUuid === library.remoteUuid);
+
+const MARKS: readonly RemoteMark[] = ["favorite", "watched"];
+
+/** A star here belongs to the show, so the show gets it there too. */
+const markTarget = (record: RemoteMediaRecord, mark: RemoteMark): string =>
+  mark === "favorite" && record.type === "episode" ? record.series?.id ?? record.itemId : record.itemId;
+
+const ofConnection = (record: RemoteMediaRecord, connection: MediaConnectionRecord): boolean =>
+  record.provider === connection.provider && record.serverId === connection.serverId && record.accountId === connection.accountId;
+
+/** Notes the marks that changed between two versions of an account's records and that a server
+ *  is to be told about. Answers whether there are any. */
+const noteUnsent = (connections: readonly MediaConnectionRecord[], userId: string, before: Record<string, unknown>, after: Record<string, unknown>): boolean => {
+  const chosen = connections.filter((connection) => connection.marksFrom === userId);
+  if (!chosen.length) return false;
+  let noted = false;
+  const at = new Date().toISOString();
+  for (const [key, value] of Object.entries(after)) {
+    if (value === before[key]) continue;
+    const record = projectableRecord(key, value);
+    if (!record || !chosen.some((connection) => ofConnection(record, connection))) continue;
+    const old = projectableRecord(key, before[key]);
+    const changed = MARKS.filter((mark) => record[mark] !== (old?.[mark] ?? false) && (mark !== "favorite" || keepsFavorites(record.provider)));
+    if (!changed.length) continue;
+    after[key] = { ...record, unsent: { ...record.unsent, ...Object.fromEntries(changed.map((mark) => [mark, at])) } };
+    noted = true;
+  }
+  return noted;
+};
 
 const unstarTitle = (
   map: Record<string, unknown>,
@@ -476,6 +516,9 @@ export class MediaServerPersonal {
    *  write, because the reading waits on the library's units. */
   constructor(private readonly store: Store, private readonly manager: MediaServerManager,
     private readonly titleOfPath?: () => Promise<(path: string) => string | undefined>) {}
+
+  /** Called when a mark waits for its server. */
+  onUnsent?: () => void;
 
   private currentActor(authority: MediaServerAuthority): UserRecord {
     authority.assertCurrent();
@@ -679,6 +722,7 @@ export class MediaServerPersonal {
           ({ watchlist, favorites } = unstarTitle(map, data, built.title, pathTitle));
         }
       }
+      if (noteUnsent(next.mediaConnections ?? [], resolved.userId, this.mapOf(resolved.userId, next), map)) this.onUnsent?.();
       next.userData = { ...(next.userData ?? {}), [resolved.userId]: { ...data, remoteMedia: map, watchlist, favorites } };
       state = stateOf(validRecord(map[resolved.key]) ?? built, watchlist);
     };
@@ -875,7 +919,7 @@ export class MediaServerPersonal {
 
   /** Clears the star of one title's remote records, inside a write the caller already has open:
    *  the title's own star is the one the catalogues and the library keep. */
-  clearTitleFavorites(data: UserData, typeId: string): void {
+  clearTitleFavorites(data: UserData, typeId: string, userId?: string): void {
     const map = { ...(data.remoteMedia ?? {}) };
     let touched = false;
     for (const [key, value] of Object.entries(map)) {
@@ -884,7 +928,55 @@ export class MediaServerPersonal {
       map[key] = { ...record, favorite: false };
       touched = true;
     }
-    if (touched) data.remoteMedia = map;
+    if (!touched) return;
+    if (userId && noteUnsent(this.store.mediaConnections(), userId, data.remoteMedia ?? {}, map)) this.onUnsent?.();
+    data.remoteMedia = map;
+  }
+
+  /** The marks of an account that its server has not been told about, one for each title there. */
+  unsent(userId: string, connection: MediaConnectionRecord): UnsentMark[] {
+    const records = Object.entries(this.mapOf(userId)).flatMap(([key, value]) => {
+      const record = projectableRecord(key, value);
+      return record && ofConnection(record, connection) ? [record] : [];
+    });
+    const marks = new Map<string, UnsentMark>();
+    for (const record of records) {
+      for (const mark of MARKS) {
+        const at = record.unsent?.[mark];
+        if (at === undefined) continue;
+        const itemId = markTarget(record, mark);
+        const id = `${mark}\u0000${itemId}`;
+        const found = marks.get(id) ?? {
+          mark, itemId, remoteLibraryId: record.remoteLibraryId, rows: [],
+          on: records.some((other) => other[mark] && markTarget(other, mark) === itemId),
+          ...(record.libraryUuid === undefined ? {} : { libraryUuid: record.libraryUuid }),
+          ...(record.remoteGuid === undefined || itemId !== record.itemId ? {} : { guid: record.remoteGuid }),
+        };
+        found.rows.push({ key: record.key, at });
+        marks.set(id, found);
+      }
+    }
+    return [...marks.values()];
+  }
+
+  /** Forgets that marks wait, except those changed since. */
+  async settle(userId: string, mark: RemoteMark, rows: UnsentMark["rows"]): Promise<void> {
+    await this.store.update((state) => {
+      const data = state.userData?.[userId];
+      if (!data) return false;
+      const map = this.mapOf(userId, state);
+      let changed = false;
+      for (const { key, at } of rows) {
+        const record = map[key] as RemoteMediaRecord | undefined;
+        if (record?.unsent?.[mark] !== at) continue;
+        const { unsent, ...rest } = record;
+        const { [mark]: _sent, ...waiting } = unsent!;
+        map[key] = Object.keys(waiting).length ? { ...rest, unsent: waiting } : rest;
+        changed = true;
+      }
+      if (!changed) return false;
+      state.userData = { ...state.userData, [userId]: { ...data, remoteMedia: map } };
+    });
   }
 
   /** Takes titles that were deleted from their server out of every account's records. */
@@ -1086,6 +1178,7 @@ export class MediaServerPersonal {
       if (patch.duration !== undefined) record.duration = patch.duration;
       if (patch.mediaSourceId !== undefined) record.mediaSourceId = patch.mediaSourceId;
     }
+    if (previous?.unsent) record.unsent = previous.unsent;
     if (title) record.title = title;
     else if (previous?.title) record.title = previous.title;
     if (patch.favorite !== undefined) record.favorite = patch.favorite;

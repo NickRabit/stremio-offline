@@ -1282,6 +1282,11 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     await requestJson("refreshItem", { ratingKey: requiredDigits(itemId, "item id") }, token, signal);
   }
 
+  async function setMark(token: string, _accountId: string, itemId: string, mark: "favorite" | "watched", on: boolean, signal?: AbortSignal): Promise<void> {
+    if (mark !== "watched") throw new MediaServerError("invalid-input", "Plex keeps no favourites.");
+    await requestJson("watched", { ratingKey: requiredDigits(itemId, "item id"), on }, token, signal);
+  }
+
   function forgetTitles(): void {
     metadataCache.clear();
     indexes.clear();
@@ -1330,6 +1335,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     matchTwin,
     applyMatch,
     refreshItem,
+    setMark,
     forgetTitles,
   };
 }

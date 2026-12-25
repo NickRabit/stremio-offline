@@ -568,6 +568,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       // A left-behind id is a dangling reference, and ids are never reused.
       sweepGrants(state, id);
       dropLibraryRoles(state, id);
+      for (const connection of state.mediaConnections ?? []) if (connection.marksFrom === id) delete connection.marksFrom;
       removeAccountFromDevices(state, id, Date.now());
     }));
     // Before its destinations go with the account.

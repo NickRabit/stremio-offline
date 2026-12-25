@@ -6,7 +6,9 @@ import { remoteLibraryVisibleTo } from "./media-server-access.js";
 import { ResourceError } from "./media-resources.js";
 import { isRemoteContentRef, remoteSecretStamp, type RemoteContentRef } from "./media-server-reference.js";
 import { isRemoteDownloadReference, takesRemoteCopy, type RemoteDownloadReference } from "./media-server-download.js";
+import type { UnsentMark } from "./media-server-marks.js";
 import {
+  dropUnsentMarks,
   connectionScope,
   forgetRemovedHistory,
   historySweepPending,
@@ -277,7 +279,7 @@ const PLEX_CREATE_KEYS = ["provider", "pin", "resource", "connection", "allowLan
 const PLEX_REAUTHENTICATE_KEYS = ["pin", "connection"];
 const ATTACH_KEYS = ["remoteId", "name", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch"];
 const LIBRARY_PATCH_KEYS = ["name", "enabled", "order", "showOnHome", "showInContinueWatching", "allowedUsers", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadLibraryId", "downloadSettings"];
-const CONNECTION_PATCH_KEYS = ["name", "enabled", "allowChanges"];
+const CONNECTION_PATCH_KEYS = ["name", "enabled", "allowChanges", "marksFrom"];
 const BROWSE_QUERY_KEYS = ["limit", "cursor", "search", "type"];
 const EPISODE_QUERY_KEYS = ["limit", "cursor"];
 const DIRECTORY_QUERY_KEYS = ["parentId", "mode", "limit", "cursor", "search", "type", "sort", "order"];
@@ -1235,7 +1237,8 @@ export class MediaServerManager {
     const name = record.name === undefined ? undefined : boundedString(record.name, MEDIA_SERVER_LIMITS.name, "name");
     const enabled = record.enabled === undefined ? undefined : bool(record.enabled, "enabled");
     const allowChanges = record.allowChanges === undefined ? undefined : bool(record.allowChanges, "allowChanges");
-    if (name === undefined && enabled === undefined && allowChanges === undefined) throw invalid("The media-server connection change names nothing to change.");
+    const marksFrom = record.marksFrom === undefined || record.marksFrom === null ? record.marksFrom : boundedString(record.marksFrom, MEDIA_SERVER_LIMITS.upstreamId, "marksFrom");
+    if (name === undefined && enabled === undefined && allowChanges === undefined && marksFrom === undefined) throw invalid("The media-server connection change names nothing to change.");
     return this.adminMutation(async () => {
       let updated!: MediaConnectionRecord;
       let generationChanged = false;
@@ -1246,6 +1249,12 @@ export class MediaServerManager {
         if (name !== undefined) connection.name = name;
         if (allowChanges === true) connection.allowChanges = true;
         else if (allowChanges === false) delete connection.allowChanges;
+        if (marksFrom !== undefined && (marksFrom ?? undefined) !== connection.marksFrom) {
+          if (marksFrom !== null && !findUserById(state.users ?? [], marksFrom)) throw invalid("That account does not exist.");
+          // Only a mark made from now on is sent.
+          dropUnsentMarks(state, connection);
+          if (marksFrom === null) delete connection.marksFrom; else connection.marksFrom = marksFrom;
+        }
         if (enabled !== undefined && enabled !== connection.enabled) {
           if (enabled && !connection.secretRef) throw invalid("That media-server connection has no stored credential yet.");
           connection.enabled = enabled;
@@ -1262,7 +1271,7 @@ export class MediaServerManager {
         this.invalidateRuntime(connectionId);
         await this.invalidateContent({ connectionId });
       }
-      log("INFO", "Media-server connection updated", { actor: actor.username, connectionId, ...(allowChanges === undefined ? {} : { allowChanges }) });
+      log("INFO", "Media-server connection updated", { actor: actor.username, connectionId, ...(allowChanges === undefined ? {} : { allowChanges }), ...(marksFrom === undefined ? {} : { marksFrom }) });
       return this.adminConnectionView(updated);
     });
   }
@@ -2319,6 +2328,30 @@ export class MediaServerManager {
       send: (work) => this.net(this.liveRuntime(connection), this.lifetime.signal, () => { stillMay(); return work(this.lifetime.signal); }),
       look: (work) => this.net(this.liveRuntime(connection), this.lifetime.signal, () => work(this.lifetime.signal)),
     };
+  }
+
+  /** Writes one mark of the account chosen for the connection to its server. */
+  async sendMark(authority: MediaServerAuthority, connectionId: string, mark: UnsentMark): Promise<void> {
+    const request = this.requestSignal(undefined);
+    const chosen = () => {
+      const user = this.currentActor(authority, request);
+      const connection = this.requireConnection(connectionId);
+      const library = this.store.remoteLibraries().find((candidate) => candidate.connectionId === connection.id
+        && candidate.remoteId === mark.remoteLibraryId && (mark.libraryUuid === undefined || candidate.remoteUuid === mark.libraryUuid));
+      if (connection.marksFrom !== user.id || !library) throw notFound("That mark is not for this server.");
+      return { connection, library: this.requireVisibleLibrary(user, library.id) };
+    };
+    const { connection, library } = chosen();
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
+    const { provider, token } = session;
+    if (!provider.setMark) throw notFound("The media server keeps no such mark.");
+    // Emby answers a mark of a title it does not have with a failure of the server.
+    const item = await this.upstream(connection, request, () => provider.detail(token, connection.accountId, mark.itemId, request));
+    if (mark.guid !== undefined && item.plexGuid !== mark.guid) throw notFound("Another title has that id now.");
+    await this.upstream(connection, request, () => {
+      if (!this.sameConnection(chosen().connection, connection)) throw stale();
+      return provider.setMark!(token, connection.accountId, mark.itemId, mark.mark, mark.on, request);
+    });
   }
 
   /** The other libraries attached here from the same server where the account may not change

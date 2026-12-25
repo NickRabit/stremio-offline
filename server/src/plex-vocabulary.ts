@@ -38,6 +38,7 @@ export interface PlexOperationArgs {
   searchMatches: { ratingKey: string; title: string; year?: number };
   applyMatch: { ratingKey: string; guid: string; name: string; year?: number };
   refreshItem: { ratingKey: string };
+  watched: { ratingKey: string; on: boolean };
   photo: {
     ratingKey: string;
     imageType: "Primary" | "Backdrop" | "Thumb";
@@ -248,6 +249,13 @@ const serverJson = <O extends keyof PlexOperationArgs>(operation: O, args: PlexO
       const checked = plainObject(args);
       onlyKeys(checked, ["ratingKey"]);
       return { method: "PUT", url: `/library/metadata/${ratingKey(checked.ratingKey)}/refresh`, token: "required" };
+    }
+    case "watched": {
+      const checked = plainObject(args);
+      onlyKeys(checked, ["ratingKey", "on"]);
+      if (typeof checked.on !== "boolean") throw invalid("The Plex watched mark is malformed.");
+      const query = new URLSearchParams({ key: ratingKey(checked.ratingKey), identifier: "com.plexapp.plugins.library" });
+      return { method: "PUT", url: `/:/${checked.on ? "scrobble" : "unscrobble"}?${query.toString()}`, token: "required" };
     }
     case "photo": {
       const checked = plainObject(args);

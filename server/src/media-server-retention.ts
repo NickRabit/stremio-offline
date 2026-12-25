@@ -122,6 +122,15 @@ const inScope = (row: StoredRemoteRow, scope: RemovedRemoteScope): boolean =>
   && (scope.remoteLibraryId === undefined || row.remoteLibraryId === scope.remoteLibraryId)
   && (scope.remoteUuid === undefined || row.libraryUuid === undefined || row.libraryUuid === scope.remoteUuid);
 
+/** Forgets which marks still wait for the server of a connection, for every account. */
+export function dropUnsentMarks(state: RemoteHistoryState, connection: { provider: string; serverId: string; accountId: string }): void {
+  forEachRow(state, (row, map, key) => {
+    if (row.provider !== connection.provider || row.serverId !== connection.serverId || row.accountId !== connection.accountId) return;
+    const { unsent, ...rest } = map[key] as Record<string, unknown>;
+    if (unsent !== undefined) map[key] = rest;
+  });
+}
+
 /** Takes titles deleted from a server out of the records of every account: what was watched
  *  stays as history, everything else goes. */
 export function releaseGoneTitles(state: RemoteHistoryState, titles: { provider: string; serverId: string; itemIds: ReadonlySet<string> }, now: number): boolean {

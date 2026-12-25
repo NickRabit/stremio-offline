@@ -622,7 +622,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       data.watchlist = all;
       if (starredPaths.size) data.favorites = data.favorites.filter((path) => !starredPaths.has(path));
       // The title's star is one: clearing it clears the media-server records that stand for it.
-      if (!wanted) remotePersonal.clearTitleFavorites(data, key);
+      if (!wanted) remotePersonal.clearTitleFavorites(data, key, currentUser(req)?.id);
     });
     res.json({ key, favorite: wanted });
   }));

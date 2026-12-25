@@ -390,10 +390,14 @@ test("a Plex title is identified only by an address Plex itself uses", async () 
   await transport.requestJson("searchMatches", { ratingKey: "12", title: "A & B", year: 1927 }, "tok");
   await transport.requestJson("applyMatch", { ratingKey: "12", guid, name: "A & B" }, "tok");
   await transport.requestJson("refreshItem", { ratingKey: "12" }, "tok");
+  await transport.requestJson("watched", { ratingKey: "12", on: true }, "tok");
+  await transport.requestJson("watched", { ratingKey: "12", on: false }, "tok");
   const expected = [
     "GET /library/metadata/12/matches?manual=1&title=A+%26+B&year=1927",
     "PUT /library/metadata/12/match?guid=plex%3A%2F%2Fmovie%2F5d7768244de0ee001fcc7fed&name=A+%26+B",
     "PUT /library/metadata/12/refresh",
+    "PUT /:/scrobble?key=12&identifier=com.plexapp.plugins.library",
+    "PUT /:/unscrobble?key=12&identifier=com.plexapp.plugins.library",
   ];
   assert.deepEqual(requests, expected);
   for (const bad of ["imdb://tt0017136", "plex://episode/5d77", "plex://movie/../9", "http://127.0.0.1/", ""]) {

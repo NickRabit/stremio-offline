@@ -193,6 +193,7 @@ import { reconcilePendingSignIns } from "./sign-in-issuance.js";
 import { consumeLegacySeed, migrateRememberedAccounts } from "./remembered-accounts-migration.js";
 import { MediaServerMatching } from "./media-server-match-title.js";
 import { MediaServerDeletions, type ServerTitles } from "./media-server-delete.js";
+import { MediaServerMarks } from "./media-server-marks.js";
 import { MediaServerPersonal } from "./media-server-personal.js";
 import { MediaServerPlaybackReporter, closePlaybackReporting } from "./media-server-playing.js";
 import { MediaServerPlaybackGuard, readMediaServerPlaybackConfig } from "./media-server-playback.js";
@@ -1301,6 +1302,18 @@ const mediaServerGuard = new MediaServerPlaybackGuard({
   revocations,
 }, readMediaServerPlaybackConfig());
 mediaServerGuard.start();
+const mediaServerMarks = new MediaServerMarks({
+  connections: () => store.mediaConnections(),
+  mediaServers,
+  unsent: (userId, connection) => mediaServerPersonal.unsent(userId, connection),
+  settle: (userId, mark, rows) => mediaServerPersonal.settle(userId, mark, rows),
+  authorityOf: playbackAuthority,
+});
+// A copy of an instance must not write to the servers of the real one.
+if (!testInstance()) {
+  mediaServerPersonal.onUnsent = () => mediaServerMarks.kick();
+  mediaServerMarks.start();
+}
 
 /** The re-check half: whether the request may still be answered. `session` means it no
  *  longer signs anybody in, `rights` that what it asked for was taken away while it waited. */
@@ -3406,7 +3419,7 @@ const setLibraryFavorite = async (relative: string, wanted: boolean, userId: str
     } else {
       delete watchlist[identity];
       // The title's star is one: clearing it clears the media-server records that stand for it.
-      mediaServerPersonal.clearTitleFavorites(data, identity);
+      mediaServerPersonal.clearTitleFavorites(data, identity, owner.id);
     }
     data.watchlist = watchlist;
   });
@@ -4602,7 +4615,7 @@ const flushDatabaseStores = async () => { await Promise.allSettled(databaseFlush
 const trackerShutdown = async () => {
   trackerScrobbler.stop();
   trackerConnect.stop();
-  await Promise.all([trackerWorker.stop(), trackerSync.stop()]);
+  await Promise.all([trackerWorker.stop(), trackerSync.stop(), mediaServerMarks.stop()]);
 };
 const shutdown = createShutdown({
   inFlight,

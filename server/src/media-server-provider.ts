@@ -260,6 +260,8 @@ export interface MediaServerProvider {
   applyMatch?(token: string, itemId: string, match: ProviderMatch, signal?: AbortSignal): Promise<void>;
   /** Asks the server to look up what the item lacks. It answers before it has done so. */
   refreshItem?(token: string, itemId: string, signal?: AbortSignal): Promise<void>;
+  /** Sets or takes off one mark of the connected account. Plex has no favourites. */
+  setMark?(token: string, accountId: string, itemId: string, mark: "favorite" | "watched", on: boolean, signal?: AbortSignal): Promise<void>;
   /** Drops what the provider itself keeps about the server's titles. */
   forgetTitles?(): void;
 }
@@ -1495,9 +1497,13 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     await transport.requestJson("refreshItem", { itemId }, token, signal);
   }
 
+  async function setMark(token: string, accountId: string, itemId: string, mark: "favorite" | "watched", on: boolean, signal?: AbortSignal): Promise<void> {
+    await transport.requestJson("mark", { userId: accountId, itemId, mark, on }, token, signal);
+  }
+
   return {
     verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, titlesWithPerson, inLibrary, versions, playbackInfo, reportPlayback,
-    changeRights, deletion, libraryHolds, deleteItem, searchMatches, applyMatch, refreshItem,
+    changeRights, deletion, libraryHolds, deleteItem, searchMatches, applyMatch, refreshItem, setMark,
   };
 }
 

@@ -14,6 +14,7 @@ import { messageKeyOf } from "../errors.js";
 import { MediaResources, ResourceError } from "../media-resources.js";
 import { MediaServerManager } from "../media-server-manager.js";
 import { remoteIdsMatch } from "../media-server-match.js";
+import { MediaServerMarks } from "../media-server-marks.js";
 import { MediaServerMatching } from "../media-server-match-title.js";
 import type { ChangeRights, MatchQuery, ProviderMatch } from "../remote-matching.js";
 import { MediaServerDeletions, type ServerTitles } from "../media-server-delete.js";
@@ -76,6 +77,7 @@ class FakeServer {
   applied: Array<[string, ProviderMatch]> = [];
   onApply: ((itemId: string, match: ProviderMatch) => void) | undefined;
   refreshed: string[] = [];
+  marks: Array<[string, string, boolean]> = [];
   deletion: Partial<ProviderDeletion> = {};
   /** Remote library ids whose folders meet what a delete takes. */
   holding: string[] = [];
@@ -141,6 +143,7 @@ const provider = (server: FakeServer): MediaServerProvider => ({
     else server.detailOf[itemId] = { ...server.detailOf[itemId]!, name: match.name, providerIds: { imdb: match.ids!.Imdb! } };
     await server.run("applyMatch");
   },
+  setMark: async (_token, _account, itemId, mark, on) => { await server.run("setMark"); server.marks.push([itemId, mark, on]); },
   refreshItem: async (_token, itemId) => { server.refreshed.push(itemId); await server.run("refreshItem"); },
   deletion: async (_token, _account, itemId) => {
     await server.run("deletion");
@@ -207,6 +210,9 @@ interface Harness {
   /** Titles somebody plays or copies right now. */
   inUse: Set<string>;
   searchesDropped: number;
+  marks: MediaServerMarks;
+  /** Added to the clock the marks are sent by. */
+  later: { ms: number };
   loseAccess(): void;
   close(): Promise<void>;
 }
@@ -279,6 +285,17 @@ const mount = async (options: {
   const resources = new MediaResources();
   const mediaSources = new MediaServerSources(store, manager, resources);
   const remotePersonal = new MediaServerPersonal(store, manager);
+  const later = { ms: 0 };
+  const marks = new MediaServerMarks({
+    connections: () => store.mediaConnections(),
+    mediaServers: manager,
+    unsent: (userId, connection) => remotePersonal.unsent(userId, connection),
+    settle: (userId, mark, rows) => remotePersonal.settle(userId, mark, rows),
+    authorityOf: (userId) => { const user = store.users().find((candidate) => candidate.id === userId); return user && authority(user); },
+    clock: () => Date.now() + later.ms,
+    setTimer: () => undefined,
+  });
+  marks.start();
   const inUse = new Set<string>();
   let searchesDropped = 0;
   const running = new Set<string>();
@@ -341,7 +358,7 @@ const mount = async (options: {
   stateWrites = 0;
 
   return {
-    base, store, server, candidates, manager, playbackReports, connectionId: connection.id, libraryId: library.id, inUse,
+    base, store, server, candidates, manager, playbackReports, connectionId: connection.id, libraryId: library.id, inUse, marks, later,
     get searchesDropped() { return searchesDropped; },
     get stateWrites() { return stateWrites; },
     loseAccess: () => { lost = true; },
@@ -1481,6 +1498,151 @@ test("a removal keeps the history unless the exact flag forgets it", async () =>
     assert.equal((await api(harness.base, `/api/media-servers/${harness.connectionId}?forget=true`, { method: "DELETE" })).status, 204);
     assert.equal((harness.store.userData(ADA).remoteMedia as Record<string, unknown>)[key], undefined, "forget removes it at once");
     assert.deepEqual(harness.store.remoteLibraries(), [], "together with the connection's libraries");
+  });
+});
+
+const setMarks = (harness: Harness, itemId: string, body: unknown, user = BOB) =>
+  api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/${itemId}/state`, { method: "PATCH", user, body });
+const waiting = (harness: Harness, user = BOB) => Object.values(harness.store.userData(user).remoteMedia ?? {})
+  .flatMap((record) => Object.keys((record as { unsent?: object }).unsent ?? {}));
+
+test("only the marks of the chosen account made from then on reach the media server", async () => {
+  await withHarness(async (harness) => {
+    await setMarks(harness, "m1", { watched: true });
+    const patch = (body: unknown, user = ADA) => api(harness.base, `/api/media-servers/${harness.connectionId}`, { method: "PATCH", user, body });
+    assert.equal((await patch({ marksFrom: "nobody" })).status, 400);
+    assert.equal((await patch({ marksFrom: BOB }, BOB)).status, 403);
+    assert.equal((await (await patch({ marksFrom: BOB })).json() as { marksFrom?: string }).marksFrom, BOB);
+
+    await setMarks(harness, "m1", { favorite: true }, ADA);
+    await setMarks(harness, "m1", { position: 30, duration: 100, mediaSourceId: "v1", final: true });
+    await harness.marks.deliver();
+    assert.deepEqual(harness.server.marks, [], "nothing older, nobody else, no position");
+
+    await setMarks(harness, "m1", { favorite: true });
+    assert.deepEqual(waiting(harness), ["favorite"]);
+    await harness.marks.deliver();
+    await setMarks(harness, "m1", { watched: false });
+    await setMarks(harness, "m1", { favorite: false });
+    await setMarks(harness, "m1", { favorite: true });
+    await harness.marks.deliver();
+    assert.deepEqual(harness.server.marks, [["m1", "favorite", true], ["m1", "favorite", true], ["m1", "watched", false]]);
+    assert.deepEqual(waiting(harness), []);
+    const writes = harness.stateWrites;
+    await harness.marks.deliver();
+    assert.equal(harness.stateWrites, writes, "with nothing to send nothing is written");
+
+    await setMarks(harness, "m1", { favorite: false });
+    assert.equal((await (await patch({ marksFrom: null })).json() as { marksFrom?: string }).marksFrom, undefined);
+    await patch({ marksFrom: BOB });
+    await harness.marks.deliver();
+    assert.equal(harness.server.marks.length, 3, "switching off forgets what waited");
+  });
+});
+
+test("a star made on an episode stars its show on the media server, once and for as long as any of them has it", async () => {
+  await withHarness(async (harness) => {
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { marksFrom: BOB });
+    harness.server.detailOf.s1 = { id: "s1", name: "Show", type: "series", providerIds: {} };
+    harness.server.ancestorsOf.s1 = ["lib-1"];
+    for (const id of ["e1", "e2"]) {
+      harness.server.detailOf[id] = { id, name: id, type: "episode", providerIds: {}, seriesId: "s1", seriesName: "Show", season: 1, episode: Number(id[1]) };
+      harness.server.ancestorsOf[id] = ["lib-1"];
+      await setMarks(harness, id, { favorite: true });
+    }
+    await harness.marks.deliver();
+    assert.deepEqual(harness.server.marks, [["s1", "favorite", true]]);
+    await setMarks(harness, "e1", { watched: true });
+    await setMarks(harness, "e1", { favorite: false });
+    await harness.marks.deliver();
+    assert.deepEqual(harness.server.marks.slice(1), [["s1", "favorite", true], ["e1", "watched", true]]);
+  });
+});
+
+test("a mark the media server did not take waits longer each time and never changes here", async () => {
+  await withHarness(async (harness) => {
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { marksFrom: BOB });
+    harness.server.errors.setMark = new MediaServerError("unavailable", "down");
+    await setMarks(harness, "m1", { favorite: true });
+    const tries = () => harness.server.calls.filter((call) => call === "setMark").length;
+    await harness.marks.deliver();
+    await harness.marks.deliver();
+    assert.equal(tries(), 1, "not before its time");
+    harness.later.ms = 61_000;
+    await harness.marks.deliver();
+    harness.later.ms = 130_000;
+    await harness.marks.deliver();
+    assert.equal(tries(), 2, "the second wait is longer");
+    assert.deepEqual(waiting(harness), ["favorite"]);
+    assert.equal((await (await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1/state`, { user: BOB })).json() as { favorite: boolean }).favorite, true);
+    harness.later.ms = 300_000;
+    delete harness.server.errors.setMark;
+    await harness.marks.deliver();
+    assert.deepEqual(harness.server.marks, [["m1", "favorite", true]]);
+    assert.deepEqual(waiting(harness), []);
+
+    harness.server.errors.setMark = new MediaServerError("unavailable", "down");
+    await setMarks(harness, "m1", { favorite: false });
+    harness.later.ms = 8 * 86_400_000;
+    await harness.marks.deliver();
+    assert.deepEqual(waiting(harness), [], "after a week it is given up");
+  });
+});
+
+test("one title the server refuses does not hold the others, and a title that is gone is forgotten", async () => {
+  await withHarness(async (harness) => {
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { marksFrom: BOB });
+    harness.server.detailOf.m2 = movie("m2", "Heat");
+    harness.server.ancestorsOf.m2 = ["lib-1"];
+    await setMarks(harness, "m1", { favorite: true });
+    await setMarks(harness, "m2", { favorite: true });
+    delete harness.server.detailOf.m1;
+    await harness.marks.deliver();
+    assert.deepEqual(harness.server.marks, [["m2", "favorite", true]]);
+    assert.deepEqual(waiting(harness), []);
+  });
+});
+
+test("a mark changed while it is being sent is sent again, and a withdrawn choice stops it", async () => {
+  await withHarness(async (harness) => {
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { marksFrom: BOB });
+    const hold = async (op: string, meanwhile: () => Promise<unknown>) => {
+      let release!: () => void;
+      let entered!: () => void;
+      const reached = new Promise<void>((resolve) => { entered = resolve; });
+      harness.server.nudge = { op, wait: new Promise<void>((resolve) => { release = resolve; }), entered };
+      const sending = harness.marks.deliver();
+      await reached;
+      harness.server.nudge = undefined;
+      await meanwhile();
+      release();
+      await sending;
+    };
+    await setMarks(harness, "m1", { watched: true });
+    await hold("setMark", () => setMarks(harness, "m1", { watched: false }));
+    assert.deepEqual(waiting(harness), ["watched"]);
+    await harness.marks.deliver();
+    assert.deepEqual(harness.server.marks, [["m1", "watched", true], ["m1", "watched", false]]);
+
+    await setMarks(harness, "m1", { watched: true });
+    await hold("detail", () => harness.manager.patchConnection(authority(admin), harness.connectionId, { marksFrom: null }));
+    assert.equal(harness.server.marks.length, 2);
+  });
+});
+
+test("an account that no longer sees the library or is switched off sends nothing", async () => {
+  await withHarness(async (harness) => {
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { marksFrom: BOB });
+    await setMarks(harness, "m1", { favorite: true });
+    await harness.manager.patchLibrary(authority(admin), harness.libraryId, { allowedUsers: [] });
+    await harness.marks.deliver();
+    assert.deepEqual([harness.server.marks, waiting(harness)], [[], []]);
+
+    await harness.manager.patchLibrary(authority(admin), harness.libraryId, { allowedUsers: [BOB] });
+    await setMarks(harness, "m1", { favorite: false });
+    await harness.store.update((state) => { state.users!.find((user) => user.id === BOB)!.disabled = true; });
+    await harness.marks.deliver();
+    assert.deepEqual([harness.server.marks, waiting(harness)], [[], ["favorite"]]);
   });
 });
 
