@@ -409,6 +409,19 @@ class SettingsScreenTest {
     press(Key.DirectionRight)
     press(Key.DirectionCenter)
     assertEquals(1, api.clearHistoryCalls)
+    compose.onNodeWithTag(TagSettingsRowClearHistory).assertDoesNotExist()
+    focusRow(TagSettingsRowHideSpoilers)
+  }
+
+  @Test
+  fun `a held OK flips a switch once`() {
+    val api = fake()
+    mount(api)
+    compose.goToSetting(TagSettingsRowHideSpoilers)
+
+    compose.onRoot().performKeyInput { keyDown(Key.DirectionCenter); advanceEventTime(1_500); keyUp(Key.DirectionCenter) }
+    compose.waitForIdle()
+    assertEquals(1, api.settingFlagPatches.size)
   }
 
   @Test

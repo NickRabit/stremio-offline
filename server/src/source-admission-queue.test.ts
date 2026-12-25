@@ -1916,12 +1916,15 @@ test("revocation during final publication withdraws the Travel file", async () =
             return true;
           }
         };
-        await waitFor(queue, async () => await absent(published) && await absent(publishedSubtitle));
+        // The files are missing before the rename as well, so the job has to settle first.
+        await waitFor(queue, async () =>
+          queue.get(added.id)?.status === (revocation === "permission" ? "paused" : undefined)
+          && await absent(published) && await absent(publishedSubtitle));
         await assert.rejects(stat(published), { code: "ENOENT" });
         await assert.rejects(stat(publishedSubtitle), { code: "ENOENT" });
         assert.equal(queue.snapshot().jobs.some((job) => job.status === "completed"), false);
         if (revocation === "permission") {
-          assert.equal(queue.get(added.id)?.status, "paused");
+          assert.equal(queue.get(added.id)?.pauseReason, "permission");
         } else {
           assert.equal(queue.get(added.id), undefined);
         }

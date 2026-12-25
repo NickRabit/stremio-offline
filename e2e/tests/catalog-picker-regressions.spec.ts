@@ -1,5 +1,6 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { catalogTrigger, openCatalogPicker, scopeTrigger } from "./catalog-picker";
+import { reload } from "./nav";
 
 const test = base.extend({
   page: async ({ page }, use) => {
@@ -63,7 +64,7 @@ test("a reload starts the catalogue over on the default choices", async ({ page 
   // Closing the picker steps back to the catalogue's own history entry, which would cancel a reload
   // under way.
   await expect.poll(() => page.evaluate(() => Number(history.state?.inside ?? 0))).toBe(1);
-  await page.reload();
+  await reload(page);
   await expect(catalogTrigger(page)).toHaveText(first!);
   await expect(scopeTrigger(page)).toContainText(/Společné hledání|Shared search/);
 });
@@ -122,7 +123,7 @@ test("All browses both typed resources, retries failed pages and is where a relo
   await expect(types.getByRole("button", { name: "Seriály", exact: true })).toBeVisible();
   await types.getByRole("button", { name: "Seriály", exact: true }).click();
   await expect(tile(page, "movie 2")).toHaveCount(0);
-  await page.reload();
+  await reload(page);
   await expect(all).toHaveAttribute("aria-pressed", "true");
   const picker = await openCatalogPicker(page);
   await picker.getByRole("combobox").fill("Netflix");

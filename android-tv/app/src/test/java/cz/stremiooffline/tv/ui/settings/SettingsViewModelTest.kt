@@ -1,5 +1,9 @@
 package cz.stremiooffline.tv.ui.settings
 
+import cz.stremiooffline.tv.data.SourceProfileDto
+import cz.stremiooffline.tv.data.SearchStateDto
+import cz.stremiooffline.tv.data.RecentSearchDto
+import cz.stremiooffline.tv.data.LanguageDto
 import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.HomeLayoutDto
 import cz.stremiooffline.tv.data.HomeLayoutEntryDto
@@ -95,6 +99,95 @@ class SettingsViewModelTest {
     assertNull(viewModel.state.error)
     assertEquals("cs", viewModel.state.subtitleLanguage)
     assertEquals(2, api.settingsCalls)
+  }
+
+  @Test
+  fun `the pickers get their languages after an outage that outlasted the first tries`() = runTest(dispatcher) {
+    val api = fake()
+    val offered = listOf(LanguageDto("cs", "Czech"))
+    api.languagesValue = offered
+    api.languagesFailure = ApiFailure.Unreachable
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertTrue(viewModel.languages.isEmpty())
+
+    api.languagesFailure = null
+    viewModel.readLists()
+    advanceUntilIdle()
+    assertEquals(offered, viewModel.languages)
+  }
+
+  @Test
+  fun `a history read before it was cleared does not bring it back`() = runTest(dispatcher) {
+    val api = fake()
+    api.searchStateValue = SearchStateDto(recent = listOf(RecentSearchDto("Heat", "now")))
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    val gate = CompletableDeferred<Unit>()
+    api.searchStateGate = gate
+    viewModel.readLists()
+    runCurrent()
+
+    viewModel.clearSearchHistory()
+    runCurrent()
+    gate.complete(Unit)
+    advanceUntilIdle()
+    assertTrue(viewModel.searchState!!.recent.isEmpty())
+  }
+
+  @Test
+  fun `source profiles added while the app runs are offered on the next visit`() = runTest(dispatcher) {
+    val api = fake()
+    api.sourceProfilesValue = listOf(SourceProfileDto(id = "rule:first"))
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    val profiles = listOf(SourceProfileDto(id = "rule:added"))
+    api.sourceProfilesValue = profiles
+
+    viewModel.readLists()
+    advanceUntilIdle()
+    assertEquals(profiles, viewModel.sourceProfiles)
+  }
+
+  @Test
+  fun `a late read does not become what a failed save goes back to`() = runTest(dispatcher) {
+    val api = fake()
+    val rows = listOf("resume", "favorites").map { HomeLayoutEntryDto(id = it, kind = "builtin", label = it, shown = true, added = true) }
+    api.homeLayoutValue = HomeLayoutResponseDto(rows = rows, layout = HomeLayoutDto(order = listOf("resume", "favorites")))
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    val gate = CompletableDeferred<Unit>()
+    api.homeLayoutGate = gate
+    viewModel.refreshHomeLayout()
+    runCurrent()
+    viewModel.toggleHomeRow("resume")
+    viewModel.flushHomeLayout()
+    runCurrent()
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    api.homeLayoutPatchFailure = ApiFailure.Unreachable
+    api.homeLayoutFailure = ApiFailure.Unreachable
+    viewModel.toggleHomeRow("favorites")
+    viewModel.flushHomeLayout()
+    advanceUntilIdle()
+    val shown = (viewModel.homeLayout as HomeLayoutState.Ready).rows.associate { it.id to it.shown }
+    assertEquals(mapOf("resume" to false, "favorites" to true), shown)
+  }
+
+  @Test
+  fun `a history that could not be cleared says so`() = runTest(dispatcher) {
+    val api = fake()
+    api.searchStateValue = SearchStateDto(recent = listOf(RecentSearchDto("Heat", "now")))
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    api.searchStateFailure = ApiFailure.Unreachable
+
+    viewModel.clearSearchHistory()
+    advanceUntilIdle()
+    assertEquals(ApiFailure.Unreachable, viewModel.state.error)
+    assertEquals(0, viewModel.historyCleared)
+    assertEquals(1, viewModel.searchState!!.recent.size)
   }
 
   @Test

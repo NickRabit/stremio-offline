@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { addonManifest } from "../../playwright.config";
 import { catalogTrigger, scopeTrigger } from "./catalog-picker";
+import { reload } from "./nav";
 
 const placeholder = "Hledat v katalozích a knihovnách…";
 
@@ -143,7 +144,7 @@ test("Search remembers a query and drops it under the field the way the Catalog 
     await box.press("ArrowDown");
     await box.press("Shift+Delete");
     await expect(list).toHaveCount(0);
-    await page.reload();
+    await reload(page);
     await (await openSearch(page)).focus();
     await expect(page.locator("#search-all-suggestions")).toHaveCount(0);
   } finally {

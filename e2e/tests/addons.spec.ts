@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openSettings } from "./nav";
+import { openSettings, reload } from "./nav";
 
 // The stored manifest is what decides which catalogues are offered and which addons
 // are asked for streams, so both the per-addon button and the one for the whole list
@@ -71,7 +71,7 @@ test.describe("addons", () => {
     await interval.selectOption("0");
     await expect(page.getByText("Nastavení uloženo.")).toBeVisible();
 
-    await page.reload();
+    await reload(page);
     await openSettings(page, "Doplňky");
     await expect(page.getByRole("combobox", { name: "Jak často se obnovují manifesty" })).toHaveValue("0");
 

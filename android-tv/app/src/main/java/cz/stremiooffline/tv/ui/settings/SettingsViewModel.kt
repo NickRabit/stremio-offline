@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.ui.settings
 
+import cz.stremiooffline.tv.ui.retrying
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
 import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
 import androidx.compose.runtime.getValue
@@ -90,6 +91,8 @@ sealed interface HomeLayoutState {
     /** Set by a rejected write: the panel shows it and the rows are back where the server had them. */
     val failure: ApiFailure? = null,
     val message: String? = null,
+    /** False until the server has answered once: there is nothing to arrange or reset yet. */
+    val known: Boolean = true,
   ) : HomeLayoutState
 }
 
@@ -129,6 +132,9 @@ class SettingsViewModel(
   /** The last arrangement the server accepted, so a rejected write can go back to it. */
   private var savedHomeRows: List<HomeLayoutRow> = emptyList()
   private var savedHomeLayout: HomeLayoutDto = HomeLayoutDto()
+  private var homeLayoutKnown = false
+  /** Counts the edits, so a read that started before one does not undo it. */
+  private var homeEdits = 0
   private var pendingHomeLayout: HomeLayoutDto? = null
   private var hasPendingHomeLayout = false
   /** The arrangement that arrived while a PATCH was in flight; only the newest one is kept. */
@@ -155,6 +161,33 @@ class SettingsViewModel(
         delay(wait)
       }
     }
+  }
+
+  private var listsJob: Job? = null
+  private var historyChanges = 0
+
+  /** What the pickers offer and what the search history holds. The source profiles and the history
+   *  change while the app runs, so they are read whenever the screen opens; the rest until it has
+   *  been read once. */
+  fun readLists() {
+    if (listsJob?.isActive == true) return
+    listsJob = viewModelScope.launch {
+      if (languages.isEmpty()) launch { readOrNull { api.languages() }?.let { languages = it } }
+      launch { readOrNull { api.sourceProfiles() }?.let { sourceProfiles = it } }
+      if (state.serverVersion == null) launch { readOrNull { api.serverVersion() }?.let { state = state.copy(serverVersion = it) } }
+      launch {
+        val changes = historyChanges
+        val read = readOrNull { api.searchState() } ?: return@launch
+        // An answer from before the history was cleared would bring it back.
+        if (changes == historyChanges) searchState = read
+      }
+    }
+  }
+
+  private suspend fun <T : Any> readOrNull(read: suspend () -> T): T? = try {
+    retrying(read)
+  } catch (_: ApiError) {
+    null
   }
 
   private fun showSettings(settings: SettingsResponse) {
@@ -191,14 +224,22 @@ class SettingsViewModel(
 
   /** Empties the account's search history, shared with the web. */
   fun clearSearchHistory() {
+    val before = searchState
+    historyChanges += 1
+    // Its row goes at once, before the remote can step on it and lose its place with the answer.
+    searchState = before?.copy(recent = emptyList())
     viewModelScope.launch {
       val next = try {
         api.clearSearchHistory()
       } catch (cancelled: CancellationException) {
         throw cancelled
-      } catch (_: ApiError) {
+      } catch (error: ApiError) {
+        historyChanges += 1
+        searchState = before
+        state = state.copy(error = error.failure)
         return@launch
       }
+      historyChanges += 1
       searchState = next
       historyCleared += 1
     }
@@ -215,11 +256,26 @@ class SettingsViewModel(
   /** Reads everything the account may arrange. Only a server without the route offers nothing;
    *  any other failure keeps what the server last accepted and says why, to be retried. */
   private suspend fun loadHomeLayout(failure: ApiFailure? = null, message: String? = null) {
-    homeLayout = try {
+    val edits = homeEdits
+    val read = readHomeLayout(failure, message)
+    // An edit made while the answer was on its way is newer than the answer.
+    val draft = homeLayout as? HomeLayoutState.Ready
+    if (edits != homeEdits && draft != null) {
+      homeLayout = draft.copy(failure = failure, message = message)
+      return
+    }
+    if (read is HomeLayoutState.Ready && read.known) {
+      savedHomeRows = read.rows
+      savedHomeLayout = read.layout
+      homeLayoutKnown = true
+    }
+    homeLayout = read
+  }
+
+  private suspend fun readHomeLayout(failure: ApiFailure?, message: String?): HomeLayoutState =
+    try {
       val answer = api.homeLayout()
       val rows = answer.rows.filter { it.added }.map { HomeLayoutRow(it.id, it.kind, it.label, it.shown) }
-      savedHomeRows = rows
-      savedHomeLayout = answer.layout
       HomeLayoutState.Ready(rows = rows, layout = answer.layout, failure = failure, message = message)
     } catch (cancelled: CancellationException) {
       throw cancelled
@@ -232,10 +288,10 @@ class SettingsViewModel(
           layout = savedHomeLayout,
           failure = failure ?: error.failure,
           message = message ?: error.serverMessage,
+          known = homeLayoutKnown,
         )
       }
     }
-  }
 
   /** The show/hide action flips the row's mark; `confirm` is the same switch and nothing more. */
   fun toggleHomeRow(id: String) {
@@ -277,12 +333,13 @@ class SettingsViewModel(
 
   /** Reset to default clears the whole arrangement with a `null`. */
   fun resetHomeLayout() {
-    val ready = homeLayout as? HomeLayoutState.Ready ?: return
+    val ready = (homeLayout as? HomeLayoutState.Ready)?.takeIf { it.known } ?: return
     val rows = ready.rows.map { it.copy(shown = true) }
     draftHomeLayout(ready.copy(rows = rows, layout = HomeLayoutDto(), failure = null, message = null), clear = true)
   }
 
   private fun draftHomeLayout(next: HomeLayoutState.Ready, clear: Boolean) {
+    homeEdits += 1
     homeLayout = next.copy(changeSeq = next.changeSeq + 1)
     pendingHomeLayout = if (clear) null else next.layout
     hasPendingHomeLayout = true
@@ -571,22 +628,8 @@ class SettingsViewModel(
   // Last, so that everything the first answers touch is there.
   init {
     readSettings()
-    viewModelScope.launch {
-      languages = runCatching { api.languages() }.getOrDefault(emptyList())
-      sourceProfiles = runCatching { api.sourceProfiles() }.getOrDefault(emptyList())
-      val version = runCatching { api.serverVersion() }.getOrNull()
-      state = state.copy(serverVersion = version)
-    }
+    readLists()
     viewModelScope.launch { loadHomeLayout() }
-    viewModelScope.launch {
-      searchState = try {
-        api.searchState()
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: ApiError) {
-        null
-      }
-    }
   }
 
   companion object {

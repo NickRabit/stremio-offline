@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { chooseCatalog } from "./catalog-picker";
+import { reload } from "./nav";
 
 const openFullDetail = async (page: Page) => {
   await page.goto("/");
@@ -26,7 +27,7 @@ test("watched marks survive a reload and can clear the whole series", async ({ p
   await expect(first.locator(".episode-watched")).toBeVisible();
   await expect(second.locator(".episode-watched")).toBeVisible();
 
-  await page.reload();
+  await reload(page);
   detail = await openFullDetail(page);
   await expect(detail.locator(".catalogue-episodes .episode-list button").filter({ hasText: "První díl" }).locator(".episode-watched")).toBeVisible();
   await expect(detail.locator(".catalogue-episodes .episode-list button").filter({ hasText: "Druhý díl" }).locator(".episode-watched")).toBeVisible();

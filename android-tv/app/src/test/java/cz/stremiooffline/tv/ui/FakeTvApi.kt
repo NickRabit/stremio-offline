@@ -787,10 +787,14 @@ open class FakeTvApi : TvApi, ProfileApi {
     catalogDeleteHandler(id)
   }
 
+  var searchStateGate: CompletableDeferred<Unit>? = null
+
   override suspend fun searchState(): SearchStateDto {
     searchStateCalls += 1
     searchStateFailure?.let { throw ApiError(it) }
-    return searchStateValue
+    val answer = searchStateValue
+    searchStateGate?.await()
+    return answer
   }
 
   /** Mirrors the server: trims, dedupes, caps at twenty and ignores a query while saving is off. */
@@ -810,6 +814,7 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   override suspend fun clearSearchHistory(): SearchStateDto {
     clearHistoryCalls += 1
+    searchStateFailure?.let { throw ApiError(it) }
     searchStateValue = searchStateValue.copy(recent = emptyList())
     return searchStateValue
   }
@@ -907,7 +912,10 @@ open class FakeTvApi : TvApi, ProfileApi {
     return settingsValue
   }
 
+  var languagesFailure: ApiFailure? = null
+
   override suspend fun languages(): List<LanguageDto> {
+    languagesFailure?.let { throw ApiError(it) }
     languagesGate?.let { withContext(currentCoroutineContext()) { it.await() } }
     return languagesValue
   }
@@ -1133,8 +1141,11 @@ open class FakeTvApi : TvApi, ProfileApi {
     return homeHandler(rows)
   }
 
+  var homeLayoutGate: CompletableDeferred<Unit>? = null
+
   override suspend fun homeLayout(): HomeLayoutResponseDto {
     homeLayoutRequests += 1
+    homeLayoutGate?.await()
     homeLayoutFailure?.let { throw ApiError(it, serverMessage = homeLayoutFailureMessage) }
     return homeLayoutValue
   }

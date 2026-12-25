@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { PublicDownload } from "../../server/src/api-types";
 import { resetViews } from "./library-tools";
+import { reload } from "./nav";
 
 const viewsSaved = (page: Page) =>
   page.waitForResponse((response) => new URL(response.url()).pathname === "/api/views" && response.request().method() === "PATCH");
@@ -25,7 +26,7 @@ test("the library keeps its sort and its layout across a reload", async ({ page,
     await expect(page.locator(".browse-rows")).toBeVisible();
     await saved;
 
-    await page.reload();
+    await reload(page);
     await page.getByRole("button", { name: "Knihovna", exact: true }).click();
     await expect(page.getByRole("combobox", { name: "Řazení", exact: true })).toHaveValue("size");
     await expect(page.locator(".browse-rows")).toBeVisible();
@@ -67,7 +68,7 @@ test("the queue keeps its sort, filter and page size across a section switch and
   await expect(tools.getByRole("combobox", { name: "Položek na stránce", exact: true })).toHaveValue("50");
   await expect(page.getByLabel("Hledat název nebo cestu")).toHaveValue("");
 
-  await page.reload();
+  await reload(page);
   await page.getByRole("button", { name: "Stahování", exact: true }).click();
   await filters.click();
   await expect(tools.getByRole("combobox", { name: "Řadit podle", exact: true })).toHaveValue("titleSort");
@@ -85,6 +86,6 @@ test("the catalogue sort is still only for the visit", async ({ page }) => {
   await sorting.selectOption("year");
   await expect(sorting).toHaveValue("year");
 
-  await page.reload();
+  await reload(page);
   await expect(page.getByRole("combobox", { name: "Řazení katalogu", exact: true })).toHaveValue("default");
 });
