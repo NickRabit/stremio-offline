@@ -94,7 +94,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
-    try { await api.addAddon(url, role); setUrl(""); setAdding(false); await onChanged(); onNotify(t("addons.added")); }
+    try { await api.addAddon(url, role); setUrl(""); setAdding(false); onNotify(t("addons.added")); await onChanged(); }
     catch (error) { onError(error); }
     finally { setBusy(false); }
   };
@@ -103,6 +103,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     catch (error) { onError(error); }
   };
   const move = async (addon: Addon, direction: -1 | 1) => {
+    setOrderBusy(true);
     try {
       if (manages) await api.moveAddon(addon.key, direction);
       else {
@@ -113,6 +114,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
       await onChanged();
     }
     catch (error) { onError(error); }
+    finally { setOrderBusy(false); }
   };
   const moveResource = async (resource: "catalogs" | "search", addon: Addon, direction: -1 | 1) => {
     const current = orderData?.[resource];
@@ -166,7 +168,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     return <div className="addon-group" key={group.key}>
       <div className="subhead"><h3>{group.title}</h3><span>{group.text}</span></div>
       <div className="addon-grid">{visible.map((addon) => <AddonRow key={addon.key} addon={addon} manage={manages} personal={personal}
-        index={group.ordered ? group.list.indexOf(addon) : -1} total={group.list.length} reorderable={group.ordered && !needle}
+        index={group.ordered ? group.list.indexOf(addon) : -1} total={group.list.length} reorderable={group.ordered && !needle && !orderBusy}
         onToggle={(enabled) => void toggle(addon, enabled)} onMove={(direction) => void move(addon, direction)}
         onEdit={() => setEditingKey(addon.key)}/>)}</div>
     </div>;
@@ -398,8 +400,9 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     if (accessChanged) patch.allowedUsers = draft.allowedUsers;
     if (storageChanged) patch.downloadSettings = draft.downloadSettings;
     await api.updateAddon(addon.key, patch);
-    await onChanged();
+    // Saved by now: a list that cannot be read again is told, and is no reason to save once more.
     onNotify(t("addons.updated"));
+    await onChanged().catch(onError);
     onClose();
   });
   const refresh = () => run(async () => {
@@ -419,7 +422,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
   });
   const remove = async () => {
     if (!await askConfirm(t("addons.removeConfirm", { name: addon.manifest.name }), t("common.remove"))) return;
-    void run(async () => { await api.deleteAddon(addon.key); await onChanged(); onNotify(t("addons.removed")); onRemoved(); });
+    void run(async () => { await api.deleteAddon(addon.key); onNotify(t("addons.removed")); await onChanged().catch(onError); onRemoved(); });
   };
 
   const behaviourCheck = (key: "globalSearch" | "showInContinueWatching", labelText: string, hint: string) =>
