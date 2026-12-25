@@ -22,18 +22,18 @@ def _option(focused, height, tall):
     lines = "".join(label(24, top, INNER - 60, 36, "font25_title", color, "$INFO[ListItem.Label]", "<visible>%s</visible>" % when)
                     for color, when in ((TEXT, plain), (MUTED, dim)))
     if tall:
-        lines += ('<control type="textbox"><left>24</left><top>52</top><width>%d</width><height>56</height><font>font10</font><textcolor>%s</textcolor>'
-                  '<label>$INFO[ListItem.Label2]</label></control>') % (INNER - 60, MUTED)
+        lines += ('<control type="textbox"><left>24</left><top>52</top><width>%d</width><height>%d</height><font>font10</font><textcolor>%s</textcolor>'
+                  '<label>$INFO[ListItem.Label2]</label></control>') % (INNER - 60, height - 68, MUTED)
     return frame + lines + image(INNER - 26, (height - 8 - 32) // 2, 32, 32, "icon-check.png", "<visible>!String.IsEmpty(ListItem.Property(on))</visible>", tint(ACCENT2))
 
 
 def panel():
-    layouts, tall = "", "String.IsEqual(Window.Property(side.tall),1)"
+    layouts = ""
     for focused in (False, True):
         tag = "focusedlayout" if focused else "itemlayout"
-        for high, height in ((True, 124), (False, 72)):
+        for high, height in ((2, 148), (1, 108), (0, 72)):
             layouts += '<%s width="%d" height="%d" condition="%s">%s</%s>' % (
-                tag, INNER + 24, height, tall if high else "!" + tall, _option(focused, height, high), tag)
+                tag, INNER + 24, height, "String.IsEqual(Window.Property(side.tall),%d)" % high, _option(focused, height, high), tag)
     listing = ('<control type="list" id="%d"><left>36</left><top>140</top><width>%d</width><height>750</height><orientation>vertical</orientation>'
                '<scrolltime tween="quadratic">180</scrolltime><visible>!String.IsEmpty(Window.Property(side.ready))</visible>%s</control>') % (LIST, INNER + 24, layouts)
     # Holds the focus while there is nothing to choose from yet.

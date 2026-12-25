@@ -8,6 +8,8 @@ import xbmcgui
 LIST, HOLD = 90, 89
 # The list's height, with a note under it and without one.
 TALL, SHORT = 890, 750
+# What fits on one line under a choice; a list with more gets taller rows.
+LINE_LETTERS = 44
 
 
 def option(label, do=None, under="", on=False, keep=False, off=False):
@@ -95,7 +97,7 @@ class Side:
             options = menu.options or []
             self.setProperty("side.title", menu.title)
             self.setProperty("side.note", menu.note or "")
-            self.setProperty("side.tall", "1" if any(one["under"] for one in options) else "")
+            self.setProperty("side.tall", str(max((1 + (len(one["under"]) > LINE_LETTERS) if one["under"] else 0 for one in options), default=0)))
             self.setProperty("side.busy", "1" if menu.options is None else "")
             self.setProperty("side.ready", "1" if options else "")
             self.setProperty("side", "1")
