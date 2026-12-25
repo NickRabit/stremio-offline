@@ -25,7 +25,7 @@ import { log } from "../logger.js";
 import { remoteLibraryVisibleTo } from "../media-server-access.js";
 import { listsEpisode, markersOwingRow, nextEpisodeOf, orderedEpisodeRefs, type EpisodeRef } from "../next-episode.js";
 import { fileProgressKeys, newestProgress, titleProgressKey } from "../progress-identity.js";
-import { groupSeriesProgress, seriesOf, type ProgressSeries } from "../progress-series.js";
+import { groupSeriesProgress, markersToAsk, movedBack, seriesOf, type ProgressSeries } from "../progress-series.js";
 import { groupResumeRows } from "../resume-group.js";
 import { defaultSearchState, parseRecordBody, parseSearchPreferencesPatch, parseSearchState, publicSearchState, withRecorded, withoutQuery, type SearchState } from "../search-state.js";
 import type { RemoteProgressWriter, StoredProgress, UserPrefs, WatchedMarker, WatchlistEntry } from "../store.js";
@@ -835,7 +835,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const closed = addonsClosed(req);
     const rows = (options.addonFilter ? grouped.filter((row) => !row.addonKey || allowed.has(row.addonKey)) : grouped)
       .filter((row) => !closed || playsOwnFile(row));
-    const over: string[] = [];
+    const ends = new Map<string, boolean>();
     const language = prefsOf(req).uiLanguage;
     // A marker remembers which addon the show came from. One the caller may no longer use
     // has no row here: showing it would offer a next episode from a source this account is
@@ -847,7 +847,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       .filter(() => !closed);
     const owed = options.markerLimit === undefined
       ? owing
-      : [...owing].sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt) || a[0].localeCompare(b[0])).slice(0, options.markerLimit);
+      : markersToAsk(owing, options.markerLimit, Date.now());
     let partial = false;
     const pending = await Promise.all(owed.map(async ([id, marker]): Promise<ProgressRow | undefined> => {
       // The six-hour cache answers most of these. An addon that stays quiet answers null,
@@ -859,7 +859,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       if (meta === LOOKUP_TIMEOUT) { partial = true; return undefined; }
       if (!meta) return undefined;
       const next = nextEpisodeOf(meta.videos, marker);
-      if (!next) { if (listsEpisode(meta.videos, marker)) over.push(id); return undefined; }
+      if (Boolean(marker.ended) === Boolean(next) && (next || listsEpisode(meta.videos, marker))) ends.set(id, !next);
+      if (!next) return undefined;
       return {
         key: `series:${id}:${next.season}:${next.episode}`,
         position: 0, duration: 0,
@@ -870,10 +871,14 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         updatedAt: marker.updatedAt,
       };
     }));
-    // A show that ran out of episodes leaves Continue watching for good.
-    if (over.length) await updateData(req, (fresh) => {
+    // A show that ran out of episodes has no row, but its marker stays: it says how far the show was
+    // watched to whoever keeps episodes ahead, and brings the row back with the next season.
+    if (ends.size) await updateData(req, (fresh) => {
       const markers = { ...markersOf(fresh) };
-      for (const id of over) delete markers[id];
+      for (const [id, ended] of ends) {
+        const marker = markers[id];
+        if (marker) markers[id] = { ...movedBack(marker, marker.season, marker.episode), ...(ended ? { ended: true as const } : {}) };
+      }
       fresh.watchedSeries = markers;
     });
     const items = [...rows, ...pending.filter((row) => row !== undefined)]
@@ -1180,7 +1185,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
             : list.filter((entry) => entry.season > 0);
           const at = ordered.findIndex((entry) => same(entry, earliest));
           const previous = at > 0 ? ordered[at - 1] : undefined;
-          if (previous) markers[pointerKey] = { ...marker, season: previous.season, episode: previous.episode };
+          if (previous) markers[pointerKey] = movedBack(marker, previous.season, previous.episode);
           else delete markers[pointerKey];
           data.watchedSeries = markers;
         }
@@ -1285,8 +1290,12 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         });
       }
     }
+    // The very beginning says nothing: the row and the marker stay as they are, so a title opened for
+    // a moment, or started over and left again, does not lose its place.
+    const tooEarly = !finished && duration > 0 && position < PROGRESS_MIN_SECONDS;
     const applyReport = (data: UserData): number => {
       let queued = 0;
+      if (tooEarly) return queued;
       const all = { ...progressOf(data) };
       for (const legacyKey of legacy) delete all[legacyKey];
       if (resolved.file && resolved.title) delete all[`file:${resolved.file}`];
@@ -1323,16 +1332,14 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       };
       const series = seriesOf(key, record);
       const markers = { ...markersOf(data) };
-      const tooEarly = duration > 0 && position < PROGRESS_MIN_SECONDS;
-      // A report that leaves a row beats the marker of the show it belongs to, so the next episode
-      // of a finished one never stands beside the episode being watched now. One too early to leave
-      // a row takes nothing: an episode opened for a moment would otherwise lose the show its place.
-      if (series && !shuffle && (finished || !tooEarly)) delete markers[series.id];
-      // Neither an almost-finished title nor the very beginning is worth keeping. A finished
-      // episode leaves the show's next one behind instead of nothing at all.
-      if (finished || tooEarly) {
+      // Any report beats the marker of the show it belongs to, so the next episode of a
+      // finished one never stands beside the episode being watched now.
+      if (series && !shuffle) delete markers[series.id];
+      // An almost-finished title is not worth keeping. A finished episode leaves the show's
+      // next one behind instead of nothing at all.
+      if (finished) {
         delete all[key];
-        if (finished && series && !shuffle) markers[series.id] = {
+        if (series && !shuffle) markers[series.id] = {
           name: series.name, poster: record.poster, addonKey: record.addonKey,
           season: series.season, episode: series.episode, updatedAt: record.updatedAt,
         };
@@ -1482,7 +1489,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       const season = entry.listed!.season!;
       const episode = entry.listed!.episode!;
       if (!marker || !markerCovers(marker, { season, episode })) continue;
-      if (marker.season === season && episode > 1) markers[id] = { ...marker, episode: episode - 1 };
+      if (marker.season === season && episode > 1) markers[id] = movedBack(marker, marker.season, episode - 1);
       else delete markers[id];
     }
     data.progress = stored;
@@ -1540,7 +1547,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         const season = resolved.listed!.season!;
         const episode = resolved.listed!.episode!;
         if (marker && markerCovers(marker, { season, episode })) {
-          if (marker.season === season && episode > 1) markers[id] = { ...marker, episode: episode - 1 };
+          if (marker.season === season && episode > 1) markers[id] = movedBack(marker, marker.season, episode - 1);
           else delete markers[id];
         }
       }

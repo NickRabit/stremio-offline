@@ -50,12 +50,43 @@ export function watchedUpTo(
   id: string,
 ): { season: number; episode: number; updatedAt?: string } | undefined {
   const marker = (data.watchedSeries as Record<string, { season: number; episode: number; updatedAt?: string }> | undefined)?.[id];
-  if (marker) return { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt };
   let open: { season: number; episode: number; at: string } | undefined;
   for (const [key, row] of Object.entries((data.progress ?? {}) as Record<string, { title: string; updatedAt: string; series?: ProgressSeries }>)) {
     const series = seriesOf(key, row);
     if (series?.id !== id || series.season < 1 || (open && open.at >= row.updatedAt)) continue;
     open = { season: series.season, episode: series.episode - 1, at: row.updatedAt };
   }
-  return open && { season: open.season, episode: open.episode };
+  // A tracker or a mark made by hand may leave a marker behind the episode being watched.
+  const further = open && (!marker || open.season > marker.season || (open.season === marker.season && open.episode > marker.episode));
+  // The time says from when watched episodes may be deleted; a show with nothing finished has none.
+  if (open && further) return { season: open.season, episode: open.episode, ...(marker && { updatedAt: open.at }) };
+  return marker && { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt };
+}
+
+/** The marker moved to an episode that has another one after it, so it is no longer the end. */
+export function movedBack<T extends { season: number; episode: number; ended?: true }>(
+  marker: T,
+  season: number,
+  episode: number,
+): Omit<T, "ended"> {
+  const { ended: _ended, ...rest } = marker;
+  return { ...rest, season, episode };
+}
+
+const ENDED_LOOKUPS = 4;
+
+/** The shows whose next episode is looked up when only `limit` may be: the newest ones that still
+ *  have one, and a few of those that had run out, others every hour, so a new season is noticed. */
+export function markersToAsk<T extends { updatedAt: string; ended?: true }>(
+  owing: ReadonlyArray<[string, T]>,
+  limit: number,
+  now: number,
+): Array<[string, T]> {
+  const sorted = [...owing].sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt) || a[0].localeCompare(b[0]));
+  if (sorted.length <= limit) return sorted;
+  const ended = sorted.filter(([, marker]) => marker.ended);
+  const running = sorted.filter(([, marker]) => !marker.ended).slice(0, limit - Math.min(ENDED_LOOKUPS, ended.length));
+  const room = limit - running.length;
+  const from = ended.length > room ? (Math.floor(now / 3_600_000) * room) % ended.length : 0;
+  return [...running, ...[...ended.slice(from), ...ended.slice(0, from)].slice(0, room)];
 }

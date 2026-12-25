@@ -23,7 +23,7 @@ import { registerPersonalRoutes, type PersonalDeps } from "./personal.js";
 
 type WatchlistEntry = { type: string; id: string; name: string; poster?: string; addedAt: string };
 type StoredProgress = { position: number; duration: number; title: string; path?: string; poster?: string; addonKey?: string; series?: { id: string; name: string; season: number; episode: number }; remote?: { libraryId: string; itemId: string; mediaSourceId: string }; stableKey?: string; updatedAt: string };
-type WatchedMarker = { name: string; poster?: string; addonKey?: string; season: number; episode: number; updatedAt: string };
+type WatchedMarker = { name: string; poster?: string; addonKey?: string; season: number; episode: number; updatedAt: string; ended?: true };
 
 const ALICE = "usr_00000001";
 const BOB = "usr_00000002";
@@ -1117,7 +1117,7 @@ test("POST /api/watched walks the pointer back and then removes it", async (t) =
   t.after(harness.close);
   t.after(useWatchMeta());
   harness.data(ALICE).watchedSeries = {
-    tt1: { name: "Show", season: 2, episode: 3, updatedAt: "2026-01-01T00:00:00.000Z" },
+    tt1: { name: "Show", season: 2, episode: 3, updatedAt: "2026-01-01T00:00:00.000Z", ended: true },
   };
 
   assert.equal((await api(harness.base, "/api/watched", {
@@ -2465,9 +2465,11 @@ test("opening the next episode for a moment does not lose the show", async (t) =
   assert.equal((harness.data(ALICE).watchedSeries?.tt0000001 as WatchedMarker | undefined)?.episode, 3, "the next episode is still offered");
   await report(4, 600);
   assert.equal(harness.data(ALICE).watchedSeries?.tt0000001, undefined, "a real start takes the place of the offer");
+  await report(4, 5);
+  assert.equal((harness.data(ALICE).progress["series:tt0000001:1:4"] as { position: number }).position, 600, "started over and left again");
 });
 
-test("a show leaves Continue watching only when its own listing ends", async (t) => {
+test("a show is taken for finished only when its own listing ends", async (t) => {
   const harness = await mount([filmLibrary]);
   t.after(harness.close);
   t.after(() => { metaAnswer = null; });
@@ -2475,7 +2477,7 @@ test("a show leaves Continue watching only when its own listing ends", async (t)
   harness.data(ALICE).watchedSeries = { tt0000001: marker };
   const kept = async () => {
     await (await api(harness.base, "/api/progress", { user: ALICE })).json();
-    return Boolean(harness.data(ALICE).watchedSeries?.tt0000001);
+    return !(harness.data(ALICE).watchedSeries?.tt0000001 as { ended?: true }).ended;
   };
 
   metaAnswer = { type: "series", id: "tt0000001", name: "Show" } as typeof metaAnswer;
@@ -2521,7 +2523,7 @@ test("forgetting an unbound episode walks its local marker back or removes it", 
   });
   const markerId = `local:${folder}`;
   const marker = { name: "Local", season: 1, episode: 3, updatedAt: "2024-01-01T00:00:00.000Z" };
-  harness.data(ALICE).watchedSeries = { [markerId]: marker };
+  harness.data(ALICE).watchedSeries = { [markerId]: { ...marker, ended: true } };
 
   const removed = await api(harness.base, `/api/progress/${encodeURIComponent(`file:${file(3)}`)}`, {
     method: "DELETE", user: ALICE,
@@ -2529,7 +2531,7 @@ test("forgetting an unbound episode walks its local marker back or removes it", 
   assert.equal(removed.status, 204);
   assert.deepEqual(harness.data(ALICE).watchedSeries?.[markerId], { ...marker, episode: 2 });
 
-  harness.data(ALICE).watchedSeries = { [markerId]: marker };
+  harness.data(ALICE).watchedSeries = { [markerId]: { ...marker, ended: true } };
   const forgotten = await api(harness.base, "/api/progress/forget", {
     method: "POST", user: ALICE, body: { keys: [`file:${file(3)}`] },
   });
