@@ -495,6 +495,11 @@ class HomeScreenTest {
     token.value = 1
     compose.waitForIdle()
     compose.onNodeWithTag(homeCardTag("a")).assertIsFocused()
+
+    serve(api, order("resume"), mapOf("resume" to row(resumeFile("b", "Second"))))
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(REFRESH_RETRY_MS.first() + 100))
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("b")).assertExists()
   }
 
   @Test

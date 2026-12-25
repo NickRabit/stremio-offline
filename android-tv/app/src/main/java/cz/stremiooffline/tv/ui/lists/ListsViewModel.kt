@@ -77,6 +77,9 @@ class ListsViewModel(private val api: ListsApi) : ViewModel() {
   }
 
   private suspend fun refreshDetail(id: String) {
+    // A page on its way was counted from the list as it was.
+    detailJob?.cancel()
+    state = state.copy(loadingMore = false)
     try {
       val pages = retrying {
         readAgain({ state.items.size }, { it.items.size }, ListResponse::total) { skip -> api.list(id, offset = skip, limit = PAGE) }

@@ -59,6 +59,9 @@ class ResumeViewModel(private val api: ResumeApi) : ViewModel() {
   fun refresh() {
     val filter = state.filter
     if (state.loading) return
+    // A page on its way was counted from the list as it was.
+    job?.cancel()
+    state = state.copy(loadingMore = false)
     refreshJob?.cancel()
     refreshJob = viewModelScope.launch {
       val pages = try {
