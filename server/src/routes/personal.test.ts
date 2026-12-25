@@ -2452,6 +2452,25 @@ test("an unbound series remembers its last finished episode", async (t) => {
   assert.deepEqual(metaLookups, [], "a local marker never asks the catalogue for a next episode");
 });
 
+test("a show leaves Continue watching only when its own listing ends", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  t.after(() => { metaAnswer = null; });
+  const marker = { name: "Show", season: 1, episode: 2, updatedAt: "2026-12-01T00:00:00.000Z" };
+  harness.data(ALICE).watchedSeries = { tt0000001: marker };
+  const kept = async () => {
+    await (await api(harness.base, "/api/progress", { user: ALICE })).json();
+    return Boolean(harness.data(ALICE).watchedSeries?.tt0000001);
+  };
+
+  metaAnswer = { type: "series", id: "tt0000001", name: "Show" } as typeof metaAnswer;
+  assert.equal(await kept(), true, "an answer without episodes says nothing");
+  metaAnswer = { type: "series", id: "tt0000001", name: "Show", videos: [{ id: "tt0000001:0:1", season: 0, episode: 1 }] } as typeof metaAnswer;
+  assert.equal(await kept(), true, "nor does one that misses the season");
+  metaAnswer = { type: "series", id: "tt0000001", name: "Show", videos: [1, 2].map((episode) => ({ id: `tt0000001:1:${episode}`, season: 1, episode })) } as typeof metaAnswer;
+  assert.equal(await kept(), false, "the last episode of the listing ends the show");
+});
+
 test("forgetting a position because the episode was marked seen keeps the show's pointer", async (t) => {
   const harness = await mount([filmLibrary]);
   t.after(harness.close);

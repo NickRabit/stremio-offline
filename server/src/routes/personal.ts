@@ -23,7 +23,7 @@ import { compareEpisodes, localSeriesId, markerCovers } from "../local-series.js
 import { libraryFor, libraryPath, libraryPathVisible, parseLibraryPath, posixBase, showsInContinueWatching, showsInFavorites, showsOnHome, type LibraryRecord, type Viewer } from "../libraries.js";
 import { log } from "../logger.js";
 import { remoteLibraryVisibleTo } from "../media-server-access.js";
-import { markersOwingRow, nextEpisodeOf, orderedEpisodeRefs, type EpisodeRef } from "../next-episode.js";
+import { listsEpisode, markersOwingRow, nextEpisodeOf, orderedEpisodeRefs, type EpisodeRef } from "../next-episode.js";
 import { fileProgressKeys, newestProgress, titleProgressKey } from "../progress-identity.js";
 import { groupSeriesProgress, seriesOf, type ProgressSeries } from "../progress-series.js";
 import { groupResumeRows } from "../resume-group.js";
@@ -859,7 +859,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       if (meta === LOOKUP_TIMEOUT) { partial = true; return undefined; }
       if (!meta) return undefined;
       const next = nextEpisodeOf(meta.videos, marker);
-      if (!next) { over.push(id); return undefined; }
+      if (!next) { if (listsEpisode(meta.videos, marker)) over.push(id); return undefined; }
       return {
         key: `series:${id}:${next.season}:${next.episode}`,
         position: 0, duration: 0,

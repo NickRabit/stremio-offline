@@ -63,6 +63,11 @@ export function nextEpisodeOf(
   return { season: next.season, episode: next.episode, ...(id ? { id } : {}), ...(name ? { name } : {}) };
 }
 
+/** Whether the listing covers the watched episode itself. An answer put together while a provider was
+ *  away may hold no episodes, or none of that season, and says nothing about what comes next. */
+export const listsEpisode = (videos: ShowVideo[] | undefined, watched: EpisodeRef): boolean =>
+  orderedEpisodes(videos).some((entry) => entry.season === watched.season && entry.episode >= watched.episode);
+
 /** The markers that may still owe a Continue watching row: those whose series has no
  *  row of its own yet. */
 export function markersOwingRow<T>(
