@@ -1,5 +1,7 @@
 package cz.stremiooffline.tv.ui.library
 
+import cz.stremiooffline.tv.ui.components.WhenServerReturns
+import androidx.compose.runtime.key
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
@@ -414,6 +416,16 @@ fun RemoteLibraryRoute(
     runCatching { requester.requestFocus() }
   }
 
+  // Only under the remote: the rows take the focus when they arrive, and must not pull it off the rail.
+  var held by remember { mutableStateOf(false) }
+  val failure = if (level == null) state.librariesError else level.state.error
+  WhenServerReturns(
+    api = api,
+    key = levelKey,
+    away = failure == RemoteErrorKind.Offline && segment == LibrarySegment.Servers && held && backEnabled,
+    read = failure == null && !state.librariesLoading && level?.state?.loading != true,
+  ) { viewModel.retry() }
+
   // The type chip opens the Catalog's side panel; closing it hands the remote back to the chip.
   val typeFocus = remember { FocusRequester() }
   var typePanel by remember { mutableStateOf(false) }
@@ -425,7 +437,7 @@ fun RemoteLibraryRoute(
 
   // Embedded, the Library section already applied its own safe padding around this half; standalone
   // the half brings its own, so a screen entered from elsewhere is not glued to the edges.
-  Box(modifier.then(if (embedded) Modifier else Modifier.padding(start = Tokens.SafeX, top = Tokens.SafeY, end = Tokens.SafeX))) {
+  Box(modifier.onFocusChanged { held = it.hasFocus }.then(if (embedded) Modifier else Modifier.padding(start = Tokens.SafeX, top = Tokens.SafeY, end = Tokens.SafeX))) {
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
       if (copyNotice != null && copyRequest == null) {
         Text(copyNotice!!, color = Tokens.Red, fontSize = 11.sp, modifier = Modifier.padding(bottom = 6.dp))
@@ -835,7 +847,10 @@ private fun ItemGrid(
   val loadingMore = level.state.loadingMore
   BoxWithConstraints(Modifier.fillMaxSize()) {
     val columns = (((maxWidth.value + 18f) / if (isEpisodes) 208f else 128f).toInt()).coerceAtLeast(1)
-    val grid = rememberLazyGridState()
+    // Every level scrolls on its own, and a return starts at the card that opened the level left.
+    val grid = key(level.key) {
+      rememberLazyGridState(initialFirstVisibleItemIndex = items.indexOfFirst { it.id == selected }.coerceAtLeast(0))
+    }
     SettleOnReturn(grid, restoreToken, selected)
     LazyVerticalGrid(
       state = grid,

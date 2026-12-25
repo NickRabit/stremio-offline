@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.ui.library
 
+import cz.stremiooffline.tv.ui.retrying
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -307,14 +308,14 @@ class RemoteLibraryViewModel(private val api: RemoteLibraryApi) : ViewModel() {
     cancelLoads()
   }
 
-  /** The servers half came back into view: the picker reads again, and an open level reloads its
-   *  first page rather than showing a page that was left half-loaded. */
+  /** The servers half came back into view: the picker reads again, and so does an open level, over
+   *  the rows it already has. */
   fun onShown() {
     loadLibraries()
     val level = state.current ?: return
     // Opened from the All grid a moment ago: its first page is already on the way.
     if (level.state.loading && listJob?.isActive == true) return
-    reload(level)
+    if (level.state.items.isEmpty() || level.state.error != null) reload(level) else refresh(level)
   }
 
   fun retry() {
@@ -375,6 +376,31 @@ class RemoteLibraryViewModel(private val api: RemoteLibraryApi) : ViewModel() {
     request(currentLevel(level) ?: return, cursor = null, append = false)
   }
 
+  /** Reads the first page again while the rows stay. The pages after it are kept as long as the
+   *  first one still holds the same titles. */
+  private fun refresh(level: RemoteLevel) {
+    val mine = ++itemsEpoch
+    listJob?.cancel()
+    listJob = viewModelScope.launch {
+      try {
+        val page = retrying { read(level, cursor = null) } ?: return@launch
+        if (mine != itemsEpoch) return@launch
+        val items = presentable(level, page.items)
+        updateItems(level) {
+          if (it.items.take(items.size).map(RemoteItemDto::id) == items.map(RemoteItemDto::id) && it.items.size > items.size) {
+            it.copy(items = items + it.items.drop(items.size), total = page.total)
+          } else {
+            it.copy(items = items, nextCursor = page.cursor, total = page.total, appendError = null, staleCursor = false)
+          }
+        }
+      } catch (cancelled: CancellationException) {
+        throw cancelled
+      } catch (error: Throwable) {
+        if (mine == itemsEpoch) updateItems(level) { it.copy(items = emptyList(), nextCursor = null, error = kindOf(error)) }
+      }
+    }
+  }
+
   /** Empties a level and sets it loading, so a search, a filter change or a retry starts clean. */
   private fun clearForLoad(level: RemoteLevel, change: (RemoteItemsState) -> RemoteItemsState) {
     updateItems(level) {
@@ -391,31 +417,33 @@ class RemoteLibraryViewModel(private val api: RemoteLibraryApi) : ViewModel() {
     }
   }
 
+  private suspend fun read(level: RemoteLevel, cursor: String?) = when (level) {
+    is RemoteLevel.Episodes -> api.remoteBrowse(
+      libraryId = level.libraryId,
+      limit = BROWSE_LIMIT,
+      cursor = cursor,
+      type = EPISODE_TYPE,
+      parentId = level.itemId,
+      mode = TITLES_MODE,
+    )
+    is RemoteLevel.Directory -> api.remoteBrowse(
+      libraryId = level.libraryId,
+      limit = BROWSE_LIMIT,
+      cursor = cursor,
+      search = level.state.search.ifEmpty { null },
+      type = level.state.type.wire,
+      parentId = level.parentId,
+      mode = level.mode,
+    )
+  }
+
   /** Reads one page for [level]; the answer is applied only if its epoch is still current. */
   private fun request(level: RemoteLevel, cursor: String?, append: Boolean) {
     val mine = ++itemsEpoch
     listJob?.cancel()
     listJob = viewModelScope.launch {
       try {
-        val page = when (level) {
-          is RemoteLevel.Episodes -> api.remoteBrowse(
-            libraryId = level.libraryId,
-            limit = BROWSE_LIMIT,
-            cursor = cursor,
-            type = EPISODE_TYPE,
-            parentId = level.itemId,
-            mode = TITLES_MODE,
-          )
-          is RemoteLevel.Directory -> api.remoteBrowse(
-            libraryId = level.libraryId,
-            limit = BROWSE_LIMIT,
-            cursor = cursor,
-            search = level.state.search.ifEmpty { null },
-            type = level.state.type.wire,
-            parentId = level.parentId,
-            mode = level.mode,
-          )
-        }
+        val page = read(level, cursor)
         if (mine != itemsEpoch) return@launch
         val items = presentable(level, page.items)
         updateItems(level) {

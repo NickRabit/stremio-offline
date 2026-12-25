@@ -339,7 +339,7 @@ class LibraryViewModel(
 
   private fun cancelRequests() {
     requestEpoch++
-    if (state.appendFailed) state = state.copy(appendFailed = false)
+    if (state.appendFailed || state.loadingMore) state = state.copy(appendFailed = false, loadingMore = false)
     job?.cancel()
     job = null
     pollJob?.cancel()

@@ -446,6 +446,29 @@ class LibraryViewModelTest {
   }
 
   @Test
+  fun `a folder opened while the list above it pages still pages itself`() = runTest(dispatcher) {
+    val slow = CompletableDeferred<Unit>()
+    val api = object : FakeTvApi() {
+      override suspend fun browse(path: String?, limit: Int, skip: Int, query: String): BrowseResult {
+        if (path == null && skip > 0) slow.await()
+        val rows = (1..72).map { folder("${path.orEmpty()}/F$it", "F$it") }
+        return BrowseResult(path.orEmpty(), rows.drop(skip).take(limit), rows.size, false)
+      }
+    }
+    val viewModel = LibraryViewModel(api)
+    viewModel.start()
+    advanceUntilIdle()
+    viewModel.loadMore()
+    runCurrent()
+    viewModel.open("Shows", "Shows")
+    advanceUntilIdle()
+
+    viewModel.loadMore()
+    advanceUntilIdle()
+    assertEquals(72, viewModel.state.current!!.items.size)
+  }
+
+  @Test
   fun `a refresh the server missed is asked again on its own`() = runTest(dispatcher) {
     var rows: List<BrowseItem> = listOf(folder("Shows/F1", "F1"))
     var away = false
