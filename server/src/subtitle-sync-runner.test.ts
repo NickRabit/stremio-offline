@@ -153,7 +153,19 @@ const heldExtract = () => {
   return { extract, entered, release, signals, calls: () => calls };
 };
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 10));
+/** Waits for the state itself: a request reads, hashes and looks in the cache before it is queued,
+ *  and a busy machine takes any time for that. */
+const until = async (reached: () => boolean) => {
+  while (!reached()) await new Promise((resolve) => setImmediate(resolve));
+};
+
+const queue = (runner: SubtitleSyncRunner) => runner as unknown as {
+  running?: { subscribers: Set<unknown> };
+  waiting?: object;
+};
+const joined = (runner: SubtitleSyncRunner, subscribers: number) =>
+  until(() => queue(runner).running?.subscribers.size === subscribers);
+const queued = (runner: SubtitleSyncRunner) => until(() => queue(runner).waiting !== undefined);
 
 test("a library source is measured once, cached, and served from the cache without extraction", async (t) => {
   let extracts = 0;
@@ -197,7 +209,7 @@ test("one measurement runs, one waits, and a third distinct request is busy", as
   const first = harness.runner.run(harness.request({ sessionId: "session-a" }), new AbortController().signal);
   await held.entered;
   const second = harness.runner.run(harness.request({ sessionId: "session-b", subtitleKey: "sub-b" }), new AbortController().signal);
-  await tick();
+  await queued(harness.runner);
   await assert.rejects(
     harness.runner.run(harness.request({ sessionId: "session-c", subtitleKey: "sub-c" }), new AbortController().signal),
     SyncBusy,
@@ -214,11 +226,10 @@ test("a duplicate joins the running measurement and survives one subscriber leav
   const first = harness.runner.run(harness.request(), left.signal);
   await held.entered;
   const second = harness.runner.run(harness.request(), right.signal);
-  await tick();
+  await joined(harness.runner, 2);
   left.abort();
-  await tick();
-  assert.equal(held.signals[0]!.aborted, false);
   assert.deepEqual(await first, { outcome: "unsure" });
+  assert.equal(held.signals[0]!.aborted, false);
   held.release();
   const answer = await second;
   assert.equal(answer.outcome, "shifted");
@@ -232,13 +243,11 @@ test("a different subtitle for the same session supersedes every old subscriber 
   const oldOneRejected = assert.rejects(oldOne, SyncSuperseded);
   await held.entered;
   const oldTwo = harness.runner.run(harness.request({ subtitleKey: "old" }), new AbortController().signal);
-  await tick();
+  await joined(harness.runner, 2);
   const oldTwoRejected = assert.rejects(oldTwo, SyncSuperseded);
   const replacement = harness.runner.run(harness.request({ subtitleKey: "new" }), new AbortController().signal);
-  await tick();
   await oldOneRejected;
   await oldTwoRejected;
-  await tick();
   assert.equal(held.signals[0]!.aborted, true);
   assert.equal((await replacement).outcome, "shifted");
 });
@@ -289,13 +298,14 @@ test("a grant revoked while the measurement runs refuses right before the write"
 
 test("the runner waits while another conversion is still starting", async (t) => {
   let starting = true;
+  let asked = 0;
   let extracts = 0;
   const harness = await setup(t, {
-    starting: () => starting,
+    starting: () => { asked += 1; return starting; },
     extract: async (...args) => { extracts += 1; return syntheticExtract(...args); },
   });
   const pending = harness.runner.run(harness.request(), new AbortController().signal);
-  await tick();
+  await until(() => asked > 0);
   assert.equal(extracts, 0);
   starting = false;
   const answer = await pending;
@@ -313,7 +323,8 @@ test("FFmpeg decodes each window on one thread, set as an input option", () => {
 });
 
 test("an older choice still reading its subtitle cannot supersede the newer one", async (t) => {
-  const harness = await setup(t);
+  const held = heldExtract();
+  const harness = await setup(t, { extract: held.extract });
   let releaseOld!: () => void;
   const oldRead = new Promise<void>((resolve) => { releaseOld = resolve; });
   const older = harness.runner.run(harness.request({
@@ -322,9 +333,10 @@ test("an older choice still reading its subtitle cannot supersede the newer one"
   }), new AbortController().signal);
   const olderRejected = assert.rejects(older, SyncSuperseded);
   const newer = harness.runner.run(harness.request({ subtitleKey: "new" }), new AbortController().signal);
-  await tick();
+  await held.entered;
   releaseOld();
   await olderRejected;
+  held.release();
   assert.equal((await newer).outcome, "shifted");
 });
 
@@ -336,8 +348,11 @@ test("the deadline and a stopped session also end the preparation", async (t) =>
   assert.deepEqual(settled, { outcome: "unsure" });
 
   const stopped = await setup(t);
-  const pending = stopped.runner.run(stopped.request({ resolveLibraryFile: () => never }), new AbortController().signal);
-  await tick();
+  let looking = false;
+  const pending = stopped.runner.run(stopped.request({
+    resolveLibraryFile: () => { looking = true; return never; },
+  }), new AbortController().signal);
+  await until(() => looking);
   stopped.stop("session-a");
   const answer = await Promise.race([pending, new Promise((resolve) => setTimeout(() => resolve("pending"), 200))]);
   assert.deepEqual(answer, { outcome: "unsure" });
@@ -369,7 +384,7 @@ test("with the queue full, a session's new choice still stops its own old measur
   const ownRejected = assert.rejects(own, SyncSuperseded);
   await held.entered;
   const other = harness.runner.run(harness.request({ sessionId: "session-b", subtitleKey: "b" }), new AbortController().signal);
-  await tick();
+  await queued(harness.runner);
   const replacement = harness.runner.run(harness.request({ sessionId: "session-a", subtitleKey: "new" }), new AbortController().signal);
   await ownRejected;
   assert.equal(held.signals[0]!.aborted, true);
