@@ -55,6 +55,11 @@ class TitlePage(RowsPage):
         self._picks = 0
         self._picked_position = None
         self._reads = 0
+        self._raw_sources = []
+        self._source_order = ""
+        self._source_profiles = []
+        self._source_filters = {"sort": "", "addon": "", "language": ""}
+        self._source_choices = {}
 
     def start(self):
         self.load()
@@ -80,6 +85,11 @@ class TitlePage(RowsPage):
         self._panel_target = None
         self._picked = None
         self._picked_position = None
+        self._raw_sources = []
+        self._source_order = ""
+        self._source_profiles = []
+        self._source_filters = {"sort": "", "addon": "", "language": ""}
+        self._source_choices = {}
         self.setProperty("kind", self.kind)
         self.setProperty("state", "loading")
         self.setProperty("count", tv("sources_heading"))
@@ -550,7 +560,7 @@ class TitlePage(RowsPage):
                 self._start_chosen(target, chosen, start, beginning)
             elif sources:
                 if self._aim_panel(claim, target):
-                    self._show_panel(turn, target, sources, start)
+                    self._show_panel(turn, target, raws, start)
             else:
                 say(text(32026))
         except ApiError as error:
@@ -621,13 +631,17 @@ class TitlePage(RowsPage):
             try:
                 search = self._search(target)
                 order = self.client.source_order()
+                self._source_order = order
+                self._source_profiles = self.client.source_profiles() or []
+                if not self._source_filters["sort"]:
+                    self._source_filters["sort"] = order
                 raws, done = [], False
                 self.setProperty("panelMore", "1")
                 while not done and self.current(turn) and self._panel_target is target:
                     done, known = search.done, len(raws)
                     raws = search.wait(known)
                     if len(raws) != known or done:
-                        self._show_panel(turn, target, model.arrange(raws, order), start, done)
+                        self._show_panel(turn, target, raws, start, done)
             except ApiError as error:
                 if error.status == 401:
                     raise
@@ -685,10 +699,51 @@ class TitlePage(RowsPage):
             self.setProperty("panel", "1")
             return True
 
-    def _show_panel(self, turn, target, sources, start, done=True):
+    @staticmethod
+    def _profile_name(one):
+        known = {
+            "rules.preset.balanced": "32111", "rules.preset.best": "32112",
+            "rules.preset.smaller": "32113", "rules.preset.myLanguage": "32114",
+            "rules.preset.uhd": "32115", "rules.preset.maximum": "32116",
+        }
+        return str(one.get("name") or text(known[one.get("nameKey")]) if one.get("nameKey") in known
+                   else one.get("name") or one.get("id") or "")
+
+    def _filter_choices(self, sources):
+        profile_ids = {one.get("id") for one in self._source_profiles if isinstance(one, dict)}
+        sorting = [(one.get("id"), self._profile_name(one)) for one in self._source_profiles
+                   if isinstance(one, dict) and one.get("id")]
+        if self._source_order and self._source_order not in profile_ids and self._source_order not in ("size-desc", "size-asc", "addon"):
+            sorting.insert(0, (self._source_order, text(32101)))
+        sorting += [(one, text(name)) for one, name in (("size-desc", 32102), ("size-asc", 32103), ("addon", 32104))
+                    if one not in profile_ids]
+        options = model.source_filter_options(sources)
+        addons = [("", text(32106))] + [
+            (one["key"], text(32107) if one["label"] == "local" else
+             tv("media_server_source_badge") if one["label"] == "remote" else "%s · %d" % (one["label"], one["count"]))
+            for one in options["addons"]
+        ]
+        languages = [("", text(32109))] + [(one["key"], one["label"]) for one in options["languages"]] if options["languages"] else []
+        return {"sort": sorting, "addon": addons, "language": languages}
+
+    def _panel_sources(self, raws, done):
+        sorted_sources = model.arrange(raws, self._source_filters["sort"] or self._source_order or "addon")
+        self._source_choices = self._filter_choices(sorted_sources)
+        visible = model.filter_sources(sorted_sources, self._source_filters["addon"], self._source_filters["language"])
+        choices = self._source_choices
+        for key, title in (("sort", 32100), ("addon", 32105), ("language", 32108)):
+            found = next((label for value, label in choices.get(key, []) if value == self._source_filters[key]), "")
+            self.setProperty("filter" + key.title(), "%s · %s" % (text(title), found) if found and len(sorted_sources) > 1 else "")
+        self.setProperty("filterCount", text(32110) % (len(visible), len(sorted_sources))
+                         if len(visible) != len(sorted_sources) and len(sorted_sources) > 1 else "")
+        return visible
+
+    def _show_panel(self, turn, target, raws, start, done=True):
         """Lists `sources`; more of them may come until `done`, and the chosen one stays chosen."""
         if not self.current(turn):
             return
+        self._raw_sources = list(raws)
+        sources = self._panel_sources(self._raw_sources, done)
         items = []
         for source in sources:
             item = xbmcgui.ListItem(source.get("label") or "", source.get("detail") or "", offscreen=True)
@@ -718,6 +773,17 @@ class TitlePage(RowsPage):
             xbmc.sleep(50)
             if self.current(turn) and self._panel_target is target:
                 self.setFocusId(80)
+
+    def _filter_panel(self, which):
+        choices = self._source_choices.get(which) or []
+        if not choices or self._panel_target is None:
+            return
+        title = text({"sort": 32100, "addon": 32105, "language": 32108}[which])
+        at = xbmcgui.Dialog().select(title, [label for _, label in choices])
+        if at < 0 or at >= len(choices):
+            return
+        self._source_filters[which] = choices[at][0]
+        self._show_panel(self.turn, self._panel_target, self._raw_sources, self._panel_start, not self.getProperty("panelMore"))
 
     def _close_panel(self, focus=23):
         with self._panel_lock:
@@ -959,6 +1025,8 @@ class TitlePage(RowsPage):
             self._click_episode()
         elif control == 80:
             self._click_source()
+        elif control in (81, 82, 83):
+            self._filter_panel({81: "sort", 82: "addon", 83: "language"}[control])
         else:
             card = self.clicked_card(control)
             if card:

@@ -141,11 +141,26 @@ def rail(right):
     """The way to every page. `right` leads back to the content."""
     items = "".join('<control type="group" id="%d"><width>76</width><height>72</height>%s%s</control>' % (
         own + 10, "<visible>String.IsEmpty(Window.Property(%s))</visible>" % hidden if hidden else "", _rail_item(own, icon, right)) for own, icon, hidden in SECTIONS)
+    account = _account_item(right)
     return "".join((
         image(0, 0, RAIL, 1080, "veil-side.png", attributes=tint(BACKGROUND)), image(28, 54, 64, 64, "special://home/addons/%s/resources/media/icon.png" % ADDON),
         '<control type="grouplist" id="40"><left>22</left><top>174</top><width>76</width><height>740</height><orientation>vertical</orientation><itemgap>14</itemgap>'
         '%s</control>' % items,
-        '<control type="group"><left>22</left><top>954</top>%s</control>' % _rail_item(43, "menu", right)))
+        '<control type="group"><left>22</left><top>954</top>%s</control>' % account))
+
+
+def _account_item(right):
+    """The signed-in account at the foot of the rail, with its face or its initial."""
+    own, focus, here = 43, "Control.HasFocus(43)", "String.IsEqual(Window.Property(here),43)"
+    button = ('<control type="button" id="43"><width>76</width><height>72</height><label></label>'
+              '<texturefocus%s>round.png</texturefocus><texturenofocus></texturenofocus>%s</control>') % (tint(PANEL, 16), right)
+    face = image(19, 17, 38, 38, "round.png", "<visible>String.IsEmpty(Window.Property(account.avatar))</visible>",
+                 tint("$INFO[Window.Property(account.color)]", 16))
+    face += label(19, 21, 38, 28, "font13", "FFFFFFFF", "$INFO[Window.Property(account.initial)]",
+                  "<align>center</align><visible>String.IsEmpty(Window.Property(account.avatar))</visible>")
+    face += image(19, 17, 38, 38, "$INFO[Window.Property(account.avatar)]",
+                  '<visible>String.IsNotEmpty(Window.Property(account.avatar))</visible><aspectratio scalediffuse="false">scale</aspectratio>')
+    return button + image(0, 0, 76, 72, "round-focus.png", "<visible>%s</visible>" % focus, tint(ACCENT2, 20)) + face
 
 
 def to_rail():

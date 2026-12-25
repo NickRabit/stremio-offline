@@ -39,6 +39,9 @@ class Backend:
     def source_order(self):
         return "addon"
 
+    def source_profiles(self):
+        return self.real.source_profiles()
+
     def still_watching(self):
         return self.real.still_watching()
 
@@ -188,6 +191,7 @@ class RemoteView:
         if not self._keep_subject(series["id"]) or not self._all_episodes():
             return False
         season = self._opened_season()
+        resumed = None
         if season is None and not self.opened:
             try:
                 pair = remote_model.resumed(self.client.remote_resume(), self.library_id, self.by_pair)
@@ -195,10 +199,11 @@ class RemoteView:
                 if error.status == 401:
                     raise
                 pair = None
-            season = pair[0] if pair else None
+            if pair:
+                resumed = season = pair
         if season is not None and not self.load_season(season):
             return False
-        self.wanted = self._wanted()
+        self.wanted = self._wanted() or resumed
         extra = self.by_pair.get(self.wanted) if self.wanted else None
         if extra and extra not in self.states:
             state = self._one(extra)

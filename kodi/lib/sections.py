@@ -1,6 +1,7 @@
 """The rail on the left, the same on Home and on every page it leads to."""
 
 import time
+from urllib.parse import quote
 
 import xbmcgui
 
@@ -10,6 +11,19 @@ from .shell import BACK, MENU, text, tv
 SEARCH, HOME, CATALOGUE, LIBRARIES, MORE, RESUME, FAVOURITES, LISTS = 41, 45, 42, 44, 43, 46, 47, 48
 RAIL = (SEARCH, HOME, CATALOGUE, LIBRARIES, RESUME, FAVOURITES, LISTS, MORE)
 LEAVE_WAIT = 2
+PROFILE_COLORS = ("FF9B3F36", "FF8A5A2B", "FF477A48", "FF2F7474", "FF3B63A0", "FF704C9B", "FF9A3F6E", "FF666B75")
+
+
+def _profile(account):
+    name = str(account.get("username") or "").strip()
+    avatar = account.get("avatar") if isinstance(account.get("avatar"), dict) else {}
+    picture = ""
+    if avatar.get("kind") == "preset" and avatar.get("id"):
+        picture = "/avatars/%s.svg" % quote(str(avatar["id"]), safe="")
+    elif avatar.get("kind") == "custom" and avatar.get("url"):
+        picture = str(avatar["url"])
+    color = PROFILE_COLORS[sum(ord(one) for one in name.casefold()) % len(PROFILE_COLORS)]
+    return name[:1].upper(), picture, color
 
 
 def page_of(own):
@@ -31,11 +45,17 @@ class Railed:
 
     def draw_rail(self):
         self.setProperty("here", str(self.HERE))
+        initial, picture, color = _profile(getattr(self.session, "account", None) or {})
+        picture = self.session.client.url(picture) if picture else None
+        self.setProperty("account.initial", initial)
+        self.setProperty("account.avatar", picture or "")
+        self.setProperty("account.color", color)
         for name, on in getattr(self.session, "limits", {}).items():
             self.setProperty(name, "1" if on else "")
 
     def limit(self, account):
         """A child sees fewer sections, as on the TV."""
+        self.session.account = account if isinstance(account, dict) else {}
         child = bool(account.get("child"))
         self.session.limits = {"child": child, "nocatalogue": child and account.get("catalogue") is not True}
         self.draw_rail()

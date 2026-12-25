@@ -63,5 +63,22 @@
   "32080": ["Library", "Knihovna"],
   "32081": ["Folders", "Složky"],
   "32082": ["All titles", "Všechny tituly"],
-  "32083": ["%d titles", "Počet titulů: %d"]
+  "32083": ["%d titles", "Počet titulů: %d"],
+  "32100": ["Sort", "Řazení"],
+  "32101": ["Recommended", "Doporučené"],
+  "32102": ["Largest first", "Od největšího"],
+  "32103": ["Smallest first", "Od nejmenšího"],
+  "32104": ["By add-on priority", "Podle priority doplňků"],
+  "32105": ["Source", "Zdroj"],
+  "32106": ["All sources", "Všechny zdroje"],
+  "32107": ["Local files", "Lokální soubory"],
+  "32108": ["Language", "Jazyk"],
+  "32109": ["Any", "Libovolný"],
+  "32110": ["%s of %s sources", "%s z %s zdrojů"],
+  "32111": ["Balanced", "Vyvážené"],
+  "32112": ["Best quality", "Nejlepší kvalita"],
+  "32113": ["Smaller files", "Menší soubory"],
+  "32114": ["My language only", "Jen můj jazyk"],
+  "32115": ["4K", "4K"],
+  "32116": ["4K Maximum", "4K Maximum"]
 }

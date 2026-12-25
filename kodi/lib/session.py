@@ -25,6 +25,7 @@ class Session:
         self.closing = False
         self.result = "close"
         self._windows = []
+        self.account = None
 
     def show(self, kind, xml, **about):
         """Opens a window and returns once the person has left it: None, or the section they chose in

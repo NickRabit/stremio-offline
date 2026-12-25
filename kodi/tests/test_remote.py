@@ -316,6 +316,22 @@ class TitleTest(unittest.TestCase):
         self.assertEqual(opened([other, {"kind": "remote", "libraryId": "lib", "itemId": "e32"}]), "S03E02 · Part")
         self.assertEqual(set(asked), {"show", "e31", "e32"})
 
+    def test_a_failed_earlier_state_does_not_replace_the_episode_under_way(self):
+        episodes = [item("e1", "episode", "One", season=1, episode=1),
+                    item("e2", "episode", "Two", season=1, episode=2)]
+
+        def remote_state(library_id, item_id):
+            if item_id == "e1":
+                raise ApiError(503, "x", "Away")
+            return {"position": 300, "duration": 1000, "watched": False}
+
+        page = self.open({"name": "Show", "page": ("remote", "lib", "show")},
+                         remote_item=item("show", "series", "Show"),
+                         remote_episodes={"items": episodes}, remote_state=remote_state,
+                         remote_resume=[{"libraryId": "lib", "itemId": "e2", "season": 1, "episode": 2}])
+        self.ready(page)
+        self.assertEqual(page.getProperty("next"), "S01E02 · Two")
+
     def test_a_chosen_episode_brings_its_own_sources_and_its_position_is_read_again(self):
         episodes = [item("e%d%d" % (season, number), "episode", "Part", season=season, episode=number) for season in (1, 2) for number in (1, 2)]
         at = {"e12": 0}

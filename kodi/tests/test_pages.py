@@ -109,7 +109,7 @@ class TitlePageTest(unittest.TestCase):
         page = title(FILM, sources=[{**SOURCE, "kind": "remote", "rules": {"r": {"status": "breaks", "rank": [1]}}}])
         self.settled(page)
         page.onClick(21)
-        self.assertTrue(until(lambda: page.getFocusId() == 80))
+        self.assertTrue(until(lambda: page.getFocusId() == 80), page.properties)
         page.onClick(80)
         self.assertEqual((page.session.played[0][1]["id"], page.getFocusId(), page.getProperty("panel")), ("s1", 21, ""))
 
@@ -596,6 +596,38 @@ class SourcesTest(unittest.TestCase):
         self.assertEqual(page.getControl(80).getSelectedPosition(), 1)
         page.onClick(80)
         self.assertEqual(page.session.played[0][1]["id"], "s1")
+
+    def test_source_filters_narrow_and_reorder_the_panel(self):
+        local = {**SOURCE, "sourceId": "local", "stableKey": "local", "audioLanguages": ["en"],
+                 "behaviorHints": {"videoSize": 1_000_000_000}}
+        remote = {**SOURCE, "sourceId": "remote", "stableKey": "remote", "kind": "remote",
+                  "addonName": "", "remoteItem": {"libraryId": "lib", "itemId": "m1"}, "audioLanguages": ["en"],
+                  "behaviorHints": {"videoSize": 2_000_000_000}}
+        addon = {**SOURCE, "sourceId": "addon", "stableKey": "addon", "kind": "remote",
+                 "addonName": "Alpha", "audioLanguages": ["cs"], "behaviorHints": {"videoSize": 3_000_000_000}}
+        client = Client(meta={"name": "Name"}, extras={}, film_series={}, positions=[], watched={}, saved_titles=[],
+                        source_order="best", source_profiles=[{"id": "best", "name": "Best"}], sources=[local, remote, addon])
+        page = TitlePage(session=Session(client), card=FILM)
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
+        page.onClick(23)
+        self.assertTrue(until(lambda: page.getFocusId() == 80 and len(page.sources) == 3),
+                        (page.properties, page.sources, fake_kodi.Dialog.said))
+        self.assertEqual(page.getProperty("filterSort"), "Sort · Best")
+        self.assertTrue(page.getProperty("filterAddon"))
+        fake_kodi.Dialog.answers[:] = [1]
+        page.onClick(81)
+        self.assertEqual([one["id"] for one in page.sources], ["addon", "remote", "local"])
+        fake_kodi.Dialog.answers[:] = [1]
+        page.onClick(82)
+        self.assertEqual([one["id"] for one in page.sources], ["addon"])
+        self.assertEqual(page.getProperty("filterCount"), "1 of 3 sources")
+        fake_kodi.Dialog.answers[:] = [2]
+        page.onClick(82)
+        self.assertEqual([one["id"] for one in page.sources], ["local"])
+        fake_kodi.Dialog.answers[:] = [1]
+        page.onClick(82)
+        self.assertEqual([one["id"] for one in page.sources], ["addon"])
 
 
 class LibrariesTest(unittest.TestCase):

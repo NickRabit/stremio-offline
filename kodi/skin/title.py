@@ -106,8 +106,6 @@ def _series():
 
 def _rows():
     out = "".join(base.row(index, rows=ROWS, up=71, width=WIDTH) for index in range(ROWS))
-    # The cards keep room around them to grow; the row moves left by it, so names start under the title.
-    out = out.replace('<control type="group"><height>', '<control type="group"><left>-%d</left><height>' % base.MARGIN_X)
     return out.replace("<onup>71</onup>", '<onup condition="%s">71</onup><onup>21</onup>' % SERIES)
 
 
@@ -123,20 +121,34 @@ def _panel_layout(focused):
 
 
 def _panel():
-    listing = ('<control type="list" id="80"><left>20</left><top>140</top><width>760</width><height>840</height>'
+    listing = ('<control type="list" id="80"><left>20</left><top>210</top><width>760</width><height>770</height>'
                '<orientation>vertical</orientation><scrolltime tween="quadratic">180</scrolltime>'
+               '<onup condition="!String.IsEmpty(Window.Property(filterSort))">81</onup><onup>21</onup>'
                '<itemlayout width="760" height="112">%s</itemlayout>'
                '<focusedlayout width="760" height="112">%s</focusedlayout></control>') % (
         _panel_layout(False), _panel_layout(True))
+    chips = ""
+    for own, prop in ((81, "filterSort"), (82, "filterAddon"), (83, "filterLanguage")):
+        chips += ('<control type="button" id="%d"><width>232</width><height>56</height><align>center</align><aligny>center</aligny>'
+                  '<font>font12</font><textcolor>%s</textcolor><focusedcolor>FFFFFFFF</focusedcolor><label>$INFO[Window.Property(%s)]</label>'
+                  '<visible>!String.IsEmpty(Window.Property(%s))</visible><texturefocus%s>round-soft.png</texturefocus>'
+                  '<texturenofocus%s>round.png</texturenofocus></control>') % (
+            own, TEXT, prop, prop,
+            tint(ACCENT, 16), tint(PANEL, 16))
+    filters = ('<control type="grouplist" id="85"><left>40</left><top>132</top><width>720</width><height>56</height>'
+               '<orientation>horizontal</orientation><itemgap>8</itemgap><ondown>80</ondown>'
+               '<visible>!String.IsEmpty(Window.Property(filterSort))</visible>%s</control>') % chips
+    count = label(40, 190, 720, 22, "font10", MUTED, "$INFO[Window.Property(filterCount)]",
+                  '<align>right</align><visible>!String.IsEmpty(Window.Property(filterCount))</visible>')
     state = "String.IsEqual(Window.Property(panelState),%s)"
     loading = label(40, 480, 720, 50, "font13", MUTED, "$ADDON[%s 32034]" % ADDON, "<align>center</align><visible>%s</visible>" % (state % "loading"))
     more = label(40, 1000, 720, 40, "font12", MUTED, "$ADDON[%s 32034]" % ADDON, "<visible>%s + %s</visible>" % (IS % "panelMore", state % "ready"))
     empty = label(40, 480, 720, 50, "font13", MUTED, "$ADDON[%s 32052]" % ADDON, "<align>center</align><visible>%s</visible>" % (state % "empty"))
     return ('<control type="group"><left>1120</left><top>0</top><width>800</width><height>1080</height><visible>%s</visible>'
-            '%s%s%s%s%s%s%s%s</control>') % (
+            '%s%s%s%s%s%s%s%s%s%s</control>') % (
         IS % "panel", image(0, 0, 800, 1080, "white.png", attributes=tint(PANEL)), image(0, 0, 2, 1080, "white.png", attributes=tint(base.LINE)),
         label(40, 38, 720, 50, "font45_title", TEXT, "$INFO[Window.Property(count)]"), label(40, 94, 720, 34, "font12", ACCENT, "$INFO[Window.Property(panelFor)]"),
-        listing, loading, more, empty)
+        filters, count, listing, loading, more, empty)
 
 
 def xml():

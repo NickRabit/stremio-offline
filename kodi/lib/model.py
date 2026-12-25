@@ -261,11 +261,20 @@ def source(raw, rule=None):
     first += [label for label, pattern in (("Dolby Vision", r"\b(dv|dovi|dolby.?vision)\b"), ("HDR", r"\bhdr(10\+?)?\b")) if re.search(pattern, text, re.I)]
     name = hints.get("filename") or raw.get("title") or raw.get("name") or ""
     where = raw.get("libraryName") or raw.get("addonName") or ""
+    remote = raw.get("remoteItem") if isinstance(raw.get("remoteItem"), dict) else None
+    languages = []
+    for one in list(raw.get("audioLanguages") or []) + list(raw.get("subtitleLanguages") or []):
+        value = str(one or "").strip().lower()
+        if value and value not in languages:
+            languages.append(value)
     return {
-        "id": raw["sourceId"], "remote": raw["remoteItem"] if isinstance(raw.get("remoteItem"), dict) else None, "path": raw.get("localPath"), "group": hints.get("bingeGroup"), "local": raw.get("kind") == "library", "stableKey": raw.get("stableKey"), "addonKey": raw.get("addonKey"),
+        "id": raw["sourceId"], "remote": remote, "path": raw.get("localPath"), "group": hints.get("bingeGroup"), "local": raw.get("kind") == "library", "stableKey": raw.get("stableKey"), "addonKey": raw.get("addonKey"),
         "label": " · ".join(part for part in first + [where, size(hints.get("videoSize"))] if part) or str(name).split("\n")[0],
         "fits": ((raw.get("rules") or {}).get(rule) or {}).get("status"),
         "detail": str(name).replace("\n", " "),
+        "addon": str(raw.get("addonName") or ""), "where": str(where or ""),
+        "remoteLibrary": str((remote or {}).get("libraryId") or raw.get("libraryId") or ""),
+        "languages": languages,
     }
 
 
@@ -285,6 +294,45 @@ def arrange(raws, order):
             verdict = (raw.get("rules") or {}).get(rule)
             return [0] + list(verdict.get("rank") or []) if verdict else [1]
     return [one for raw, one in sorted(made, key=lambda pair: (rank(pair[0]), 0 if pair[1]["local"] else 1 if pair[1]["remote"] else 2))]
+
+
+def filter_sources(sources, addon="", language=""):
+    """The rows a sources panel shows for its addon and language choices."""
+    found = []
+    for one in sources or []:
+        if addon == "local" and not one.get("local"):
+            continue
+        if addon.startswith("remote:") and one.get("remoteLibrary") != addon[7:]:
+            continue
+        if addon.startswith("addon:") and one.get("addon") != addon[6:]:
+            continue
+        if language and language not in (one.get("languages") or []):
+            continue
+        found.append(one)
+    return found
+
+
+def source_filter_options(sources):
+    """The addon and language choices present in the sources the server offered."""
+    groups = {}
+    languages = {}
+    for one in sources or []:
+        if one.get("local"):
+            key, label = "local", "local"
+        elif one.get("remoteLibrary"):
+            key, label = "remote:" + one["remoteLibrary"], "remote"
+        elif one.get("addon"):
+            key, label = "addon:" + one["addon"], one["addon"]
+        else:
+            continue
+        groups.setdefault(key, {"key": key, "label": label, "count": 0})["count"] += 1
+        for code in one.get("languages") or []:
+            languages[code] = languages.get(code, 0) + 1
+    return {
+        "addons": sorted(groups.values(), key=lambda one: (-one["count"], one["label"].casefold())),
+        "languages": [{"key": code, "label": code.upper(), "count": count}
+                      for code, count in sorted(languages.items(), key=lambda pair: (-pair[1], pair[0]))],
+    }
 
 
 def origin_row(sources, origin):

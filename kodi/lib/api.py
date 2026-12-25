@@ -64,6 +64,7 @@ class Client:
         self.timeout = timeout
         self._lock = threading.Lock()
         self._cookies = {}
+        self._source_profile_list = None
         self._opener = urllib.request.build_opener(_SameOriginOnly)
         if cookie_file and os.path.exists(cookie_file):
             try:
@@ -298,10 +299,16 @@ class Client:
     def source_order(self):
         """The account's source order: a rule's id, "size-desc", "size-asc" or "addon"."""
         order = str(self.json("/api/settings").get("streamSort") or "")
-        profiles = [one.get("id") for one in self.json("/api/source-profiles").get("profiles") or []]
+        self._source_profile_list = self.json("/api/source-profiles").get("profiles") or []
+        profiles = [one.get("id") for one in self._source_profile_list]
         if order.startswith("rule:") and order[5:] in profiles:
             return order[5:]
         return order if order in ("size-desc", "size-asc", "addon") else (profiles[0] if profiles else "size-desc")
+
+    def source_profiles(self):
+        if self._source_profile_list is None:
+            self._source_profile_list = self.json("/api/source-profiles").get("profiles") or []
+        return self._source_profile_list
 
     def still_watching(self):
         """After how many episodes in a row to ask whether anybody watches; 0 is never."""
