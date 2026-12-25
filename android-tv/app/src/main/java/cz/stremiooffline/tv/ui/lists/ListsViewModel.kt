@@ -79,7 +79,7 @@ class ListsViewModel(private val api: ListsApi) : ViewModel() {
   private suspend fun refreshDetail(id: String) {
     try {
       val pages = retrying {
-        readAgain({ state.items.size }, { it: ListResponse -> it.items.size }) { skip -> api.list(id, offset = skip, limit = PAGE) }
+        readAgain({ state.items.size }, { it.items.size }, ListResponse::total) { skip -> api.list(id, offset = skip, limit = PAGE) }
       } ?: return
       val list = pages.last().list
       state = state.copy(

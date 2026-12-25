@@ -23,8 +23,10 @@ internal suspend fun <T : Any> retrying(refresh: suspend () -> T): T? {
 }
 
 /** Reads again as many entries as are on screen, so that coming back keeps the place in a long list. */
-internal suspend fun <P> readAgain(loaded: () -> Int, received: (P) -> Int, read: suspend (skip: Int) -> P): List<P> {
+internal suspend fun <P> readAgain(loaded: () -> Int, received: (P) -> Int, total: (P) -> Int, read: suspend (skip: Int) -> P): List<P> {
   val pages = mutableListOf(read(0))
-  while (received(pages.last()) > 0 && pages.sumOf(received) < loaded()) pages += read(pages.sumOf(received))
+  while (received(pages.last()) > 0 && pages.sumOf(received) < minOf(loaded(), total(pages.last()))) {
+    pages += read(pages.sumOf(received))
+  }
   return pages
 }

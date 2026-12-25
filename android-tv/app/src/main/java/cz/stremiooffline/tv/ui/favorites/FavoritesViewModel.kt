@@ -64,7 +64,7 @@ class FavoritesViewModel(private val api: FavoritesApi) : ViewModel() {
     refreshJob?.cancel()
     refreshJob = viewModelScope.launch {
       val pages = try {
-        retrying { readAgain({ state.loaded }, FavoritesPage::received) { skip -> api.favorites(filter, limit = PAGE, skip = skip) } }
+        retrying { readAgain({ state.loaded }, FavoritesPage::received, FavoritesPage::total) { skip -> api.favorites(filter, limit = PAGE, skip = skip) } }
       } catch (_: ApiError) {
         null
       } ?: return@launch

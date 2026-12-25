@@ -62,7 +62,7 @@ class ResumeViewModel(private val api: ResumeApi) : ViewModel() {
     refreshJob?.cancel()
     refreshJob = viewModelScope.launch {
       val pages = try {
-        retrying { readAgain({ state.loaded }, ResumePage::received) { skip -> api.resume(filter, limit = PAGE, skip = skip) } }
+        retrying { readAgain({ state.loaded }, ResumePage::received, ResumePage::total) { skip -> api.resume(filter, limit = PAGE, skip = skip) } }
       } catch (_: ApiError) {
         null
       } ?: return@launch
