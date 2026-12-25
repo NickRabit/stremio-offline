@@ -157,4 +157,15 @@ describe("AddToListDialog", () => {
     expect(host.textContent).toContain("Lists cannot be stored on this server right now.");
     expect(host.querySelector('.add-to-list-new')).toBeNull();
   });
+
+  it("says the lists could not be read and reads them again", async () => {
+    vi.mocked(api.lists).mockRejectedValueOnce(new Error("The server is not answering."));
+    await render();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("The server is not answering.");
+    expect(host.textContent).not.toContain("cannot be saved");
+    await act(async () => { [...host.querySelectorAll("button")].find((item) => item.textContent === "Try again")!.click(); });
+    await flush();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(checkbox("Favourites")?.checked).toBe(true);
+  });
 });

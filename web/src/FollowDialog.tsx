@@ -56,12 +56,15 @@ export function FollowDialog({ follow, videos, libraries, canRetain = false, dow
   const { child } = useChildMode();
   const [current, setCurrent] = useState(follow);
   const [episodes, setEpisodes] = useState<FollowEpisodeRow[]>([]);
+  const [episodesError, setEpisodesError] = useState("");
+  const [episodesTry, setEpisodesTry] = useState(0);
   const [checking, setChecking] = useState(false);
   const [setupOpen, setSetupOpen] = useState(false);
   const [loadingMeta, setLoadingMeta] = useState(false);
   const [loadedVideos, setLoadedVideos] = useState<SetupEpisode[] | null>(null);
   // The setup dialog closes on Escape on its own, so the lower dialog must not also hear it.
   const setupOpenRef = useRef(setupOpen);
+  const setupSaved = useRef(false);
   setupOpenRef.current = setupOpen;
 
   const apply = (next: FollowView) => { setCurrent(next); onChanged(next); };
@@ -71,9 +74,11 @@ export function FollowDialog({ follow, videos, libraries, canRetain = false, dow
 
   useEffect(() => {
     let stale = false;
-    api.followEpisodes(follow.id).then((rows) => { if (!stale) setEpisodes(rows); }).catch(() => undefined);
+    setEpisodesError("");
+    api.followEpisodes(follow.id).then((rows) => { if (!stale) setEpisodes(rows); })
+      .catch((error) => { if (!stale) setEpisodesError(describeError(error)); });
     return () => { stale = true; };
-  }, [follow.id]);
+  }, [follow.id, episodesTry]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !setupOpenRef.current) onClose(); };
@@ -105,6 +110,8 @@ export function FollowDialog({ follow, videos, libraries, canRetain = false, dow
   };
   const closeSetup = () => {
     setSetupOpen(false);
+    // A saved setup came back with its own answer; another read could only bring an older one.
+    if (setupSaved.current) { setupSaved.current = false; return; }
     void api.followByMeta(current.type, current.metaId)
       .then((refreshed) => { if (refreshed) apply(refreshed); })
       .catch(() => undefined);
@@ -153,7 +160,7 @@ export function FollowDialog({ follow, videos, libraries, canRetain = false, dow
   const shownEpisodes = episodes
     .filter((row) => row.download || row.eligibility !== "outside")
     .sort((left, right) => right.season - left.season || right.episode - left.episode);
-  const showEpisodes = !isMovie && (Boolean(auto) || episodes.some((row) => row.download));
+  const showEpisodes = !isMovie && (Boolean(auto) || Boolean(episodesError) || episodes.some((row) => row.download));
   const movie = current.movie;
   const movieLine = !isMovie ? "" : movie?.released
     ? `${movie.dateUncertain ? "≈ " : ""}${t("follow.movieRelease", { date: formatDay(movie.released) })}`
@@ -198,6 +205,7 @@ export function FollowDialog({ follow, videos, libraries, canRetain = false, dow
           </section>}
           {showEpisodes && <section className="bulk-section">
             <div className="bulk-section-head"><ListVideo/><div><h3>{t("follow.episodesHeading")}</h3></div></div>
+            {episodesError && <><p className="login-error" role="alert">{episodesError}</p><button type="button" className="secondary" onClick={() => setEpisodesTry((count) => count + 1)}>{t("common.retry")}</button></>}
             {shownEpisodes.map((row) => {
               const state = row.download?.state;
               const canSkip = state === "reserved" || state === "queued" || state === "waiting";
@@ -233,7 +241,7 @@ export function FollowDialog({ follow, videos, libraries, canRetain = false, dow
       followSourceProfileId={followSourceProfileId}
       onRememberDownloadSourceProfile={onRememberDownloadSourceProfile}
       onRememberFollowSourceProfile={onRememberFollowSourceProfile}
-      follow={{ followId: current.id, ...(current.autoDownload ? { initial: current.autoDownload } : {}) }}
+      follow={{ followId: current.id, ...(current.autoDownload ? { initial: current.autoDownload } : {}), onFollowed: (saved) => { setupSaved.current = true; apply(saved); } }}
       onClose={closeSetup}/>}
   </>;
 }

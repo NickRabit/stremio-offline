@@ -48,7 +48,8 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   useDialogViewport(dialog);
   const remote = !("media" in request);
   const [profiles, setProfiles] = useState<SourceProfile[] | null>(null);
-  const [profilesFailed, setProfilesFailed] = useState(false);
+  const [profilesError, setProfilesError] = useState("");
+  const [profilesTry, setProfilesTry] = useState(0);
   const [profileId, setProfileId] = useState("");
   const [scope, setScope] = useState<"season" | "series">(request.scope);
   const [season, setSeason] = useState<number | undefined>(request.scope === "season" ? request.season : undefined);
@@ -74,6 +75,8 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const prepareAbort = useRef<AbortController | null>(null);
   const cache = useRef(new Map<string, BulkPrepareResponse>());
   const forcePrepare = useRef(false);
+  // What earlier attempts of the same request already queued, so a retry goes on from there.
+  const queued = useRef(new Map<string, { ids: Set<string>; added: number; skipped: number }>());
   const catalogueAttempt = useRef<string | null>(null);
   const profile = profiles?.find((candidate) => candidate.id === profileId);
   const catalogueId = remote ? resolvedCatalogueId : undefined;
@@ -87,7 +90,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
 
   useEffect(() => {
     let live = true;
-    const controller = new AbortController();
+    setProfilesError("");
     void api.sourceProfiles()
       .then((items) => {
         if (!live) return;
@@ -96,9 +99,9 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
         const preferred = resolveSourceProfile(offered, downloadSourceProfileId, false);
         if (preferred) setProfileId(preferred.id);
       })
-      .catch(() => { if (live) { setProfiles([]); setProfilesFailed(true); } });
-    return () => { live = false; controller.abort(); };
-  }, [downloadSourceProfileId]);
+      .catch((error) => { if (live) setProfilesError(describeError(error)); });
+    return () => { live = false; };
+  }, [downloadSourceProfileId, profilesTry]);
 
   useEffect(() => {
     if (!remote || sourceMode !== "catalogue" || !catalogueId || catalogueMeta) return;
@@ -228,12 +231,13 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const filtered = useMemo(() => (answer?.episodes ?? [])
     .filter((episode) => inScope(episode, scope, season, includeSpecials))
     .sort(episodeOrder), [answer, scope, season, includeSpecials]);
-  const ready = filtered.filter((episode) => episode.status === "ready");
+  const sent = queued.current.get(prepareKey)?.ids;
+  const ready = filtered.filter((episode) => episode.status === "ready" && !sent?.has(episode.id));
   const skipped = filtered.filter((episode) => episode.status !== "ready");
   const counts = {
     ready: ready.length,
     inTarget: filtered.filter((episode) => episode.status === "inTarget").length,
-    queued: filtered.filter((episode) => episode.status === "queued").length,
+    queued: filtered.filter((episode) => episode.status === "queued" || (episode.status === "ready" && sent?.has(episode.id))).length,
     unreleased: filtered.filter((episode) => episode.status === "unreleased").length,
     unnumbered: filtered.filter((episode) => episode.status === "unnumbered" || episode.status === "invalid").length,
   };
@@ -268,10 +272,10 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
     setCommitting(true);
     setCommitError("");
     setAddedBeforeError(0);
+    const kept = queued.current.get(prepareKey) ?? { ids: new Set<string>(), added: 0, skipped: 0 };
+    queued.current.set(prepareKey, kept);
     setDone(0);
     setTotal(ready.length);
-    let added = 0;
-    let skippedCount = 0;
     try {
       for (let offset = 0; offset < ready.length; offset += 500) {
         const batch = ready.slice(offset, offset + 500).map((episode) => ({
@@ -282,16 +286,17 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
           ...(librarySource && episode.remoteItemId ? { remoteItemId: episode.remoteItemId } : {}),
         }));
         const result = await api.downloadBulk(preparedOrigin?.title ?? request.title, "series", batch, selection, media, target ?? undefined, origin);
-        added += result.added;
-        skippedCount += result.skipped;
-        setDone(Math.min(ready.length, offset + batch.length));
+        kept.added += result.added;
+        kept.skipped += result.skipped;
+        for (const episode of batch) kept.ids.add(episode.id);
+        setDone(offset + batch.length);
       }
       rememberTarget("series", target);
-      onQueued(added, skippedCount);
+      onQueued(kept.added, kept.skipped);
       onClose();
     } catch (error) {
       setCommitError(describeError(error));
-      setAddedBeforeError(added);
+      setAddedBeforeError(kept.added);
       setCommitting(false);
     }
   };
@@ -308,7 +313,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
         <div><span className="bulk-eyebrow">{request.title}</span><h2 id="series-bulk-title">{t("seriesBulk.title")}</h2></div>
         <button type="button" className="icon-button" aria-label={t("common.close")} disabled={committing} onClick={close}><X/></button>
       </div>
-      <div className="dialog-body bulk-body">
+      <div className="dialog-body bulk-body" inert={committing}>
         <section className="bulk-section">
           <div className="bulk-section-head"><ListOrdered/><div><h3>{t("seriesBulk.what")}</h3></div></div>
           <div className="bulk-strategy" role="radiogroup" aria-label={t("seriesBulk.what")}>
@@ -354,7 +359,8 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
         <section className="bulk-section">
           <div className="bulk-section-head"><ListFilter/><div><h3>{t("rules.title")}</h3></div></div>
           {profiles === null && <p className="identify-hint">{t("common.loading")}</p>}
-          {(profilesFailed || profiles?.length === 0) && <p className="identify-hint follow-warning">{t("rules.unavailable")}</p>}
+          {profilesError && <><p className="login-error" role="alert">{profilesError}</p><button type="button" className="secondary" onClick={() => setProfilesTry((count) => count + 1)}>{t("common.retry")}</button></>}
+          {profiles?.length === 0 && <p className="identify-hint follow-warning">{t("rules.unavailable")}</p>}
           {profiles && profiles.length > 0 && <div className="bulk-strategy rules-choice" role="radiogroup" aria-label={t("rules.title")}>
             {profiles.map((candidate) => <label key={candidate.id} className={profileId === candidate.id ? "selected" : ""}>
               <input type="radio" name="series-bulk-rules" value={candidate.id} checked={profileId === candidate.id} onChange={() => setProfileId(candidate.id)}/>
