@@ -77,7 +77,11 @@ server. This cannot be undone, and there is no bin here to take them from.
 - **Jellyfin and Emby delete the whole folder of a film that has one of its own**, with
   every version, the subtitles and whatever else lies in it. The dialog names the folder
   and the title has to be typed. The same goes for a season and a series.
-- Plex deletes only the files of the title.
+- A film in a folder with others loses its own file, and on Jellyfin and Emby also the files
+  beside it with the same name, such as subtitles.
+- Plex deletes only the files of the title, and a folder that is left empty.
+- After a film with several versions is deleted, Jellyfin and Emby can go on listing one of
+  them until their next scan.
 - A folder that holds other titles too is refused, and so is a title whose files cannot be
   told. Delete such a title on the server itself.
 - A title that somebody plays or copies from here at the moment is refused as well.
