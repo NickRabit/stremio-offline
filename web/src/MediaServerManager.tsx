@@ -720,8 +720,10 @@ function RemoteLibraryDialog({ library, provider, serverKinds, serverName, local
     allowedUsers: new Set(library.allowedUsers),
     downloadSettings: initialRemoteDownloadSettings(library),
     linked: library.linkedLibraryId ?? "",
+    compareAgain: false,
   }));
-  const linkChanged = draft.linked !== (library.linkedLibraryId ?? "");
+  const linkKept = draft.linked !== "" && draft.linked === library.linkedLibraryId;
+  const linkChanged = draft.linked !== (library.linkedLibraryId ?? "") || (linkKept && draft.compareAgain);
   const linkable = localLibraries.filter((candidate) => candidate.id === library.linkedLibraryId || (candidate.enabled && !candidate.readOnly && !candidate.unreachable));
   const stored = initialRemoteDownloadSettings(library);
   const storageChanged = !sameSettings(draft.downloadSettings, stored);
@@ -833,6 +835,10 @@ function RemoteLibraryDialog({ library, provider, serverKinds, serverName, local
         </select>
       </label></div>
       <p className="identify-hint">{t("mediaServer.linkHint")}</p>
+      {linkKept && <>
+        <Checkbox checked={draft.compareAgain} disabled={busy} onChange={(compareAgain) => setDraft((current) => ({ ...current, compareAgain }))}>{t("mediaServer.linkAgain")}</Checkbox>
+        <p className="identify-hint">{t("mediaServer.linkAgainHint")}</p>
+      </>}
     </section>
     <section className="library-edit-section">
       <div className="library-picker-section-head"><h3>{t("library.actionsHeading")}</h3></div>

@@ -1292,7 +1292,12 @@ const mediaServerMoves = new MediaServerMoves({
   wirePath: (key) => wirePath(key),
   busy: (items) => libraryPathBusy(items),
   enqueue: (operation) => libraryOps.enqueue(operation),
+  exists: async (key) => {
+    const place = await resolveLibraryPath(store.libraries(), key);
+    return place !== undefined && fileExists(place.absolute);
+  },
   queued: (moveId) => libraryOps.holdsRemoteMove(moveId),
+  retried: (moveId) => libraryOps.retriesRemoteMove(moveId),
   inUse: remoteTitlesInUse,
   carry: (titles) => mediaServerPersonal.carryMoved(titles),
   settled: () => { remoteSearchesChanged(); mediaServerMarks.kick(); },
@@ -4186,14 +4191,16 @@ const libraryOps = new LibraryOps({
     // that a restart interrupted is finished without it, so the files and the state agree. The
     // server's own jobs name nobody.
     const asks = operation.ownerUserId ? libraryOpAsks(operation, item) : undefined;
-    const change: LibraryChange = asks ? {
-      stillMay: await libraryRights.prepare({ id: operation.ownerUserId! }, asks),
+    const remoteMove = "remoteMove" in operation ? operation.remoteMove : undefined;
+    const mayHere = asks && await libraryRights.prepare({ id: operation.ownerUserId! }, asks);
+    const change: LibraryChange = mayHere ? {
+      stillMay: () => {
+        mayHere();
+        if (remoteMove) mediaServerMoves.assertMayRun(remoteMove);
+      },
       by: changedBy(findUserById(store.users(), operation.ownerUserId!)),
     } : {};
-    if (!journal.recorded) {
-      if ("remoteMove" in operation && operation.remoteMove) mediaServerMoves.assertMayRun(operation.remoteMove);
-      change.stillMay?.();
-    }
+    if (!journal.recorded) change.stillMay?.();
     libraryOpsWriting = operation.op === "move" || operation.op === "copy" || operation.op === "delete" || operation.op === "rename";
     try {
       if (operation.op === "move" || operation.op === "copy") {
@@ -4212,7 +4219,7 @@ const libraryOps = new LibraryOps({
           return { to: destination.key };
         }
         await journal.record({ from: item, to: destination.key });
-        await renameEntry(resolved.key, name, operation.ownerUserId ? { id: operation.ownerUserId } : undefined, { queued: true });
+        await renameEntry(resolved.key, name, operation.ownerUserId ? { id: operation.ownerUserId } : undefined, { queued: true, stillMay: change.stillMay });
         return { to: destination.key };
       }
       if (operation.op === "delete") await deleteLibraryItem(item, change);

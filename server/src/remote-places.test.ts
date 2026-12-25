@@ -3,7 +3,7 @@ import { test } from "node:test";
 import type { MediaServerTransport } from "./media-server-security.js";
 import { createMediaServerProvider } from "./media-server-provider.js";
 import { MediaServerError, type MediaServerKind } from "./media-server-types.js";
-import { folderToLook, isServerPath, localPlace, pairFiles, proveFolders, seesPlace, serverPlace, type PlacedFile } from "./remote-places.js";
+import { folderToLook, isServerPath, localPlace, pairFiles, placeKey, proveFolders, seesPlace, serverPlace, spreadSample, type PlacedFile } from "./remote-places.js";
 
 const file = (path: string, size = path.length * 1000) => ({ path, size });
 const here = (relative: string, size: number) => ({ relative, size });
@@ -45,6 +45,44 @@ test("Windows paths and decomposed names are the same places", () => {
   assert.equal(folderToLook({ path: "D:\\Films\\Heat\\Heat.mkv", folder: false }), "D:\\Films\\Heat");
 });
 
+test("a folder linked inside another one keeps its own name on the server", () => {
+  const inner = ["A/a.mkv", "B/b.mkv", "C/c.mkv"];
+  const outer = [...inner, "D/d.mkv"];
+  const folders = proveFolders(
+    [...outer.map((name, index) => file(`/data/films/${name}`, 100 + index)), ...inner.map((name, index) => file(`/documentaries/${name}`, 200 + index))],
+    [...outer.map((name, index) => here(`films/${name}`, 100 + index)), ...inner.map((name, index) => here(`docs/${name}`, 200 + index))]);
+  assert.deepEqual(folders?.map(({ remote, local }) => [remote, local]), [["/data", ""], ["/documentaries", "docs"]]);
+  assert.equal(serverPlace(link(folders), "docs/X/x.mkv"), "/documentaries/X/x.mkv");
+  assert.equal(serverPlace(link(folders), "films/X/x.mkv"), "/data/films/X/x.mkv");
+});
+
+test("a server that mounts folders at its very root is linked too", () => {
+  const folders = proveFolders(films.map((name, index) => file(`/movies/${name}`, 100 + index)), films.map((name, index) => here(`movies/${name}`, 100 + index)));
+  assert.deepEqual(folders, [{ remote: "/", local: "", seen: "movies" }]);
+  assert.equal(localPlace(link(folders), "/movies/Loose.mkv"), "movies/Loose.mkv");
+  assert.equal(serverPlace(link(folders), "movies/Kids"), "/movies/Kids");
+});
+
+test("a library at the root of a Windows disk, and names that differ only in letter case", () => {
+  const names = ["A/a.mkv", "B/b.mkv", "C/c.mkv"];
+  const folders = proveFolders(names.map((name, index) => file(`D:\\${name.replace("/", "\\")}`, 100 + index)), names.map((name, index) => here(name, 100 + index)));
+  assert.equal(folders?.[0]?.remote, "D:");
+  assert.equal(serverPlace(link(folders), "A/a.mkv"), "D:\\A\\a.mkv");
+  assert.equal(localPlace(link(folders), "D:\\A\\a.mkv"), "A/a.mkv", "the local library is told apart by case");
+  assert.equal(folderToLook({ path: "D:\\a.mkv", folder: false }), "D:\\");
+  assert.equal(placeKey("D:\\Films\\HEAT.mkv"), placeKey("d:\\films\\Heat.mkv"));
+  assert.notEqual(placeKey("/films/HEAT.mkv"), placeKey("/films/Heat.mkv"));
+});
+
+test("a sample is read from all over a long list", async () => {
+  const read = async (total: number) => {
+    const starts: number[] = [];
+    await spreadSample(4, 10, async (start) => { starts.push(start); return { rows: [start], total }; });
+    return starts;
+  };
+  assert.deepEqual([await read(5), await read(25), await read(1000)], [[0], [0, 10, 20], [0, 330, 660, 990]]);
+});
+
 test("only whole paths of a server may be asked about", () => {
   for (const path of ["/media/a b", "\\\\nas\\films", "C:/films"]) assert.equal(isServerPath(path), true, path);
   for (const path of ["", "films/a", "/a\nb", `/${"a".repeat(5000)}`, 7]) assert.equal(isServerPath(path), false);
@@ -57,6 +95,8 @@ test("episodes that share a file are told apart by their numbers", () => {
     [episode("y", "1x2", "/t/one.mkv"), episode("x", "1x1", "/t/one.mkv")],
     (path) => path.replace("/s/", "/t/"));
   assert.deepEqual(pairs.map(({ from, to }) => [from.itemId, to.itemId]), [["a", "x"], ["b", "y"]]);
+  const film = (itemId: string, size?: number): PlacedFile => ({ itemId, type: "movie", path: "/t/one.mkv", ...(size === undefined ? {} : { size }) });
+  assert.deepEqual([film("n", 7), film("n", 8), film("n")].map((to) => pairFiles([film("o", 7)], [to], (path) => path).length), [1, 0, 1], "another size is another film");
 });
 
 /** Answers each request with what `answer` returns and keeps what was asked. */
@@ -102,6 +142,20 @@ test("Jellyfin: a moved series is found by its folder, a renamed episode in its 
   assert.equal((await jellyfin.findPlaced!("token", "user", library, ["/s/Show B/1.mkv"], { type: "episode", seriesId: "new" })).length, 1);
   assert.deepEqual(asked.map(([, args]) => args.parentId), ["new"]);
   assert.equal((await jellyfin.findPlaced!("token", "user", library, ["/s/Show B/1.mkv"], { type: "episode", seriesId: "gone" })).length, 1);
+});
+
+test("Jellyfin: a show listed without its episodes is read by the server again, and found the next time", async () => {
+  let read = false;
+  const { provider: jellyfin, asked } = provider("jellyfin", (operation, args) => {
+    if (operation === "refreshItem") { read = true; return {}; }
+    if (args.rows === "titles") return page([{ Id: "new", Type: "Series", Path: "/s/Show B" }]);
+    return page(read ? [{ Id: "e1", Type: "Episode", SeriesId: "new", ParentIndexNumber: 1, IndexNumber: 1, Path: "/s/Show B/1.mkv", MediaSources: [source("e1", "/s/Show B/1.mkv")] }] : []);
+  });
+  const find = () => jellyfin.findPlaced!("token", "user", { remoteId: "shows" }, ["/s/Show B/1.mkv"], { type: "episode" });
+  assert.deepEqual(await find(), []);
+  assert.deepEqual(asked.at(-1), ["refreshItem", { itemId: "new" }]);
+  assert.equal((await find()).length, 1);
+  assert.equal(asked.filter(([operation]) => operation === "refreshItem").length, 1);
 });
 
 const plexRow = (ratingKey: string, path: string, guid: string) => ({ ratingKey, type: "movie", title: "Heat", guid, Media: [{ Part: [{ id: Number(ratingKey) * 10, file: path, size: 5 }] }] });

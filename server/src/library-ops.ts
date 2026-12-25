@@ -170,12 +170,7 @@ export class LibraryOps {
         : job);
     }
     for (const job of this.jobs) {
-      const last = job.results.at(-1);
-      const retryStorageWrite = job.errorKey === "err.libraryArtworkWrite" ||
-        (job.operation.op === "move" && job.errorKey === "err.libraryMetadataWrite");
-      if (job.status !== "failed" || !retryStorageWrite ||
-          !job.step || last?.path !== job.step.item || last.errorKey !== job.errorKey ||
-          job.operation.items[job.done + job.failed - 1] !== job.step.item) continue;
+      if (!this.retriedAtStart(job)) continue;
       job.results.pop();
       job.failed -= 1;
       job.status = "paused";
@@ -193,6 +188,16 @@ export class LibraryOps {
       if (job.notifyPending && isTerminal(job.status)) await this.finish(job);
     }
     this.pump();
+  }
+
+  /** Whether the last item failed only on writing about it, so the next start finishes the job. */
+  private retriedAtStart(job: StoredJob): boolean {
+    const last = job.results.at(-1);
+    const retryStorageWrite = job.errorKey === "err.libraryArtworkWrite" ||
+      (job.operation.op === "move" && job.errorKey === "err.libraryMetadataWrite");
+    return job.status === "failed" && retryStorageWrite && job.step !== undefined
+      && last?.path === job.step.item && last.errorKey === job.errorKey
+      && job.operation.items[job.done + job.failed - 1] === job.step.item;
   }
 
   holdsArtwork(libraryId: string): boolean {
@@ -247,10 +252,16 @@ export class LibraryOps {
       });
   }
 
-  /** Whether a job of that media-server title still runs, or has not reported its end yet. */
+  /** Whether a job of that media-server title still runs, or has not reported its end yet. When
+   *  the jobs could not be read, nobody knows, so nothing may be forgotten. */
   holdsRemoteMove(id: string): boolean {
-    return this.jobs.some(({ operation, status, notifyPending }) => (operation.op === "move" || operation.op === "rename")
-      && operation.remoteMove === id && (!isTerminal(status) || notifyPending === true));
+    return this.unreadable || this.jobs.some(({ operation, status, notifyPending }) => (operation.op === "move" || operation.op === "rename")
+      && operation.remoteMove === id && (!isTerminal(status) || notifyPending === true)) || this.retriesRemoteMove(id);
+  }
+
+  /** Whether a job of that title failed and the next start tries it again. */
+  retriesRemoteMove(id: string): boolean {
+    return this.jobs.some((job) => (job.operation.op === "move" || job.operation.op === "rename") && job.operation.remoteMove === id && this.retriedAtStart(job));
   }
 
   /** The folders a `reroot` job that has not finished moves between, as absolute paths: the root

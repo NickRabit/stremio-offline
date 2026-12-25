@@ -14,7 +14,7 @@ import {
   deletionNotAllowed, deletionShared, deletionUnclear, insidePlace, placesMeet, remoteFolder, samePlace,
   type ProviderDeletion,
 } from "./remote-deletion.js";
-import { placeKey, REMOTE_PATH_MAX, type PlacedFile, type PlaceHint, type PlaceToLook } from "./remote-places.js";
+import { placeKey, REMOTE_PATH_MAX, spreadSample, type PlacedFile, type PlaceHint, type PlaceToLook } from "./remote-places.js";
 import { imdbNumber, internetPicture, MATCH_ID_NAME, MATCH_IDS_MAX, type ChangeRights, type MatchQuery, type ProviderMatch } from "./remote-matching.js";
 import type { VideoCodec, VideoRange } from "./source-policy.js";
 
@@ -302,7 +302,8 @@ const PERSON_IDS_MAX = 10;
 const PLACES_PAGE = 200;
 /** A row with its file versions and their streams may take tens of kilobytes. */
 const FILES_PAGE = 40;
-const SAMPLE_FILES = 200;
+/** A sample of a library: pages from all over it, because rows come sorted by name. */
+const SAMPLE_PAGES = 10;
 const FIND_TITLES_MAX = 50_000;
 const DELETE_EPISODES_MAX = 5_000;
 const LIBRARY_LOCATIONS_MAX = 16;
@@ -1504,13 +1505,21 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
   async function placedFiles(token: string, accountId: string, parentId: string, max: number, signal?: AbortSignal): Promise<PlacedFile[]> {
     const found: PlacedFile[] = [];
     for (let startIndex = 0; startIndex < max;) {
-      const page = asObject(await transport.requestJson("places", { userId: accountId, parentId, rows: "files", startIndex, limit: FILES_PAGE }, token, signal), "The media-server file page");
-      if (!Array.isArray(page.Items) || page.Items.length > FILES_PAGE) throw invalidResponse("The media-server file page has no usable item array.");
-      for (const raw of page.Items) found.push(...filesOf(asObject(raw, "The media-server file row")));
-      startIndex += page.Items.length;
-      if (!page.Items.length || startIndex >= (optionalSafeInt(page.TotalRecordCount) ?? 0)) break;
+      const { files, rows, total } = await filesPage(token, accountId, parentId, startIndex, signal);
+      found.push(...files);
+      startIndex += rows;
+      if (!rows || startIndex >= total) break;
     }
     return found;
+  }
+
+  async function filesPage(token: string, accountId: string, parentId: string, startIndex: number, signal?: AbortSignal): Promise<{ files: PlacedFile[]; rows: number; total: number }> {
+    const page = asObject(await transport.requestJson("places", { userId: accountId, parentId, rows: "files", startIndex, limit: FILES_PAGE }, token, signal), "The media-server file page");
+    if (!Array.isArray(page.Items) || page.Items.length > FILES_PAGE) throw invalidResponse("The media-server file page has no usable item array.");
+    return {
+      files: page.Items.flatMap((raw) => filesOf(asObject(raw, "The media-server file row"))),
+      rows: page.Items.length, total: optionalSafeInt(page.TotalRecordCount) ?? 0,
+    };
   }
 
   async function placement(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderPlacement> {
@@ -1525,7 +1534,18 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
   }
 
   const placeSample = (token: string, accountId: string, library: ProviderLibraryScope, signal?: AbortSignal): Promise<PlacedFile[]> =>
-    placedFiles(token, accountId, library.remoteId, SAMPLE_FILES, signal);
+    spreadSample(SAMPLE_PAGES, FILES_PAGE, async (start) => {
+      const { files, total } = await filesPage(token, accountId, library.remoteId, start, signal);
+      return { rows: files, total };
+    });
+
+  /** The files of a show that has just appeared. Jellyfin can list an identified show without its
+   *  episodes until it reads the show once more, so it is asked to; the next look finds them. */
+  async function showFiles(token: string, accountId: string, id: string, signal?: AbortSignal): Promise<PlacedFile[]> {
+    const files = await placedFiles(token, accountId, id, DELETE_EPISODES_MAX, signal);
+    if (!files.length) await refreshItem(token, id, signal).catch((error: unknown) => { if (!(error instanceof MediaServerError)) throw error; });
+    return files;
+  }
 
   async function findPlaced(token: string, accountId: string, library: ProviderLibraryScope, paths: readonly string[], hint: PlaceHint, signal?: AbortSignal): Promise<PlacedFile[]> {
     const wanted = new Set(paths.map(placeKey));
@@ -1548,7 +1568,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
         const id = optionalString(row.Id, MEDIA_SERVER_LIMITS.upstreamId);
         if (path === undefined || id === undefined) continue;
         const key = placeKey(path);
-        const files = row.Type === "Series" ? [...wanted].some((place) => place.startsWith(`${key}/`)) && await placedFiles(token, accountId, id, DELETE_EPISODES_MAX, signal)
+        const files = row.Type === "Series" ? [...wanted].some((place) => place.startsWith(`${key}/`)) && await showFiles(token, accountId, id, signal)
           : wanted.has(key) && filesOf(await rawDetail(token, accountId, id, signal));
         if (files && take(files)) return [...found.values()];
       }

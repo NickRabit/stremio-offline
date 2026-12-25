@@ -43,6 +43,7 @@ interface Harness {
   stored: () => LibraryRecord[];
   userGrants: () => RootGrant[];
   allGrants: () => RootGrant[];
+  remoteLibraries: Array<{ id: string; folderLink?: { libraryId: string } }>;
   settings(): { defaultMovieLibrary: string; defaultSeriesLibrary: string };
   /** How many writes are waiting for `releaseWrites`, so a test can interleave two of them. */
   pendingWrites(): number;
@@ -75,7 +76,7 @@ const mount = async (
   let sessionReads: number | undefined;
   // `users` lives in the state, not only behind `store.users()`: a mutator reads the state,
   // and the write-time role check is one of the things that does.
-  const state = { libraries: records, users: [admin, ordinary], grants: [] as RootGrant[], departed, settings: { defaultMovieLibrary: "", defaultSeriesLibrary: "" } };
+  const state = { libraries: records, users: [admin, ordinary], grants: [] as RootGrant[], departed, settings: { defaultMovieLibrary: "", defaultSeriesLibrary: "" }, remoteLibraries: [] as Harness["remoteLibraries"] };
   const viewed: Harness["viewed"] = [];
   const enqueued: unknown[] = [];
   const invalidated: string[] = [];
@@ -184,6 +185,7 @@ const mount = async (
     seenForgotten,
     fingerprintsForgotten,
     itemBusyChecks,
+    remoteLibraries: state.remoteLibraries,
     settings: () => state.settings,
     userGrants: () => state.grants,
     loseSession: (after: number) => { sessionReads = after; },
@@ -501,6 +503,14 @@ test("a library's first-seen index is forgotten only when the removal asks to fo
   assert.equal((await api(harness.base, "/api/libraries/lib_bbbbbbbb?forget=1", { method: "DELETE" })).status, 204);
   assert.deepEqual(harness.seenForgotten, ["lib_bbbbbbbb"]);
   assert.deepEqual(harness.fingerprintsForgotten, ["lib_bbbbbbbb"]);
+});
+
+test("a removed library no longer counts as the one with the files of a media-server library", async (t) => {
+  const harness = await mount([library("lib_aaaaaaaa", 0), library("lib_bbbbbbbb", 1)]);
+  t.after(harness.close);
+  harness.remoteLibraries.push({ id: "one", folderLink: { libraryId: "lib_aaaaaaaa" } }, { id: "two", folderLink: { libraryId: "lib_bbbbbbbb" } });
+  assert.equal((await api(harness.base, "/api/libraries/lib_aaaaaaaa", { method: "DELETE" })).status, 204);
+  assert.deepEqual(harness.remoteLibraries, [{ id: "one" }, { id: "two", folderLink: { libraryId: "lib_bbbbbbbb" } }]);
 });
 
 /** A root the picker would accept: inside the grant, and a real folder. */

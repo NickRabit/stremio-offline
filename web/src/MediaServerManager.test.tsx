@@ -206,6 +206,15 @@ describe("RemoteLibraryDialog", () => {
     expect(host.textContent).toContain(en["mediaServer.moveLinked"]);
   });
 
+  it("compares the files of a linked library again when asked", async () => {
+    libraryRows = libraryRows.map((row) => ({ ...row, linkedLibraryId: "lib_1" }));
+    const dialog = await render([localLibrary({ id: "lib_1", name: "My films" })]);
+    expect((saveButton() as HTMLButtonElement).disabled).toBe(true);
+    await click([...dialog.querySelectorAll("label")].find((node) => node.textContent?.includes(en["mediaServer.linkAgain"]))!.querySelector("input")!);
+    await click(saveButton());
+    expect(patches[0]).toEqual({ url: "/api/remote-libraries/rlib_a/folder-link", body: { libraryId: "lib_1" } });
+  });
+
   it("saves the shared display settings and the browse mode", async () => {
     const dialog = await render();
     await click(byText(".library-check", "Show a mosaic of covers")!);

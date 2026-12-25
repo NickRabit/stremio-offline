@@ -24,7 +24,7 @@ import {
   type RemoteAccountPolicy,
 } from "./media-server-provider.js";
 import { imdbNumber, internetPicture, PLEX_MATCH_GUID, type ChangeRights, type MatchQuery, type ProviderMatch } from "./remote-matching.js";
-import { folderToLook, placeKey, type PlacedFile, type PlaceHint, type PlaceToLook } from "./remote-places.js";
+import { folderToLook, placeKey, spreadSample, type PlacedFile, type PlaceHint, type PlaceToLook } from "./remote-places.js";
 import { deletionNotAllowed, deletionShared, deletionUnclear, placesMeet, type ProviderDeletion } from "./remote-deletion.js";
 import type { MediaServerTransport } from "./media-server-security.js";
 import {
@@ -39,6 +39,8 @@ const VERSION = /^(\d+)\.(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z]+)?$/;
 const DIGITS = /^\d{1,20}$/;
 const STREAM_PATH = /^\/library\/streams\/\d{1,20}$/;
 const PAGE_MAX = 200;
+/** A sample of a library: pages from all over it, because rows come sorted by name. */
+const SAMPLE_PAGES = 4;
 const INDEX_MAX = 20_000;
 const INDEX_TTL_MS = 10 * 60_000;
 /** How long an interrupted index scan may be resumed, counted from its first page. */
@@ -1356,7 +1358,7 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     const library = libraryScope(rawLibrary);
     const section = (await sectionEntries(token, signal)).find((entry) => sectionNumber(entry.key) === library.remoteId && (library.uuid === undefined || entry.uuid === library.uuid));
     if (!section) throw new MediaServerError("not-found", "The Plex library does not exist.");
-    return (await sectionRows(token, library, section.type === "show" ? 4 : 1, 0, undefined, signal)).rows.flatMap(placedFiles);
+    return (await spreadSample(SAMPLE_PAGES, PAGE_MAX, (start) => sectionRows(token, library, section.type === "show" ? 4 : 1, start, undefined, signal))).flatMap(placedFiles);
   }
 
   async function findPlaced(token: string, _accountId: string, rawLibrary: ProviderLibraryScope, paths: readonly string[], hint: PlaceHint, signal?: AbortSignal): Promise<PlacedFile[]> {

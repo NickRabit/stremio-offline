@@ -43,11 +43,18 @@ const FOLDERS_MAX = 16;
 export const moveNotAllowed = () => new MediaServerError("change-not-allowed", "The media server cannot be told about moved files.");
 
 const nfc = (value: string): string => value.normalize("NFC");
+/** The root of a Windows disk without its separator. */
+const DRIVE = /^[A-Za-z]:$/;
 /** Only a path of another system may use a backslash as a separator; elsewhere it is a letter. */
-const separatorOf = (path: string): "/" | "\\" => path.startsWith("/") || !path.includes("\\") ? "/" : "\\";
+const separatorOf = (path: string): "/" | "\\" => path.startsWith("/") || !(path.includes("\\") || DRIVE.test(path)) ? "/" : "\\";
 const partsOf = (path: string): string[] => (separatorOf(path) === "/" ? path.split("/") : path.split(/[/\\]/));
-/** A path of the server in the one form paths are compared in. */
-export const placeKey = (path: string): string => nfc(partsOf(path).join("/"));
+const plainKey = (path: string): string => nfc(partsOf(path).join("/"));
+/** A path of the server in the one form paths are compared in. Windows does not tell letter case apart. */
+export const placeKey = (path: string): string => /^(?:\\\\|[A-Za-z]:)/.test(path) ? plainKey(path).toLowerCase() : plainKey(path);
+
+/** Whether one of two places of a server lies in the other. */
+export const placesMeet = (left: string, right: string): boolean =>
+  under(placeKey(left), placeKey(right)) !== undefined || under(placeKey(right), placeKey(left)) !== undefined;
 
 /** A path a server may be asked about: whole, bounded and without control characters. */
 export const isServerPath = (value: unknown): value is string => typeof value === "string" && value.length <= REMOTE_PATH_MAX
@@ -57,7 +64,8 @@ export const isServerPath = (value: unknown): value is string => typeof value ==
 export const folderToLook = ({ path, folder }: PlaceToLook): string => {
   if (folder) return path;
   const at = path.lastIndexOf(separatorOf(path));
-  return at > 0 ? path.slice(0, at) : path.slice(0, at + 1);
+  const up = path.slice(0, at);
+  return at > 0 && !DRIVE.test(up) ? up : path.slice(0, at + 1);
 };
 
 const under = (path: string, folder: string): string | undefined =>
@@ -65,9 +73,9 @@ const under = (path: string, folder: string): string | undefined =>
 
 /** Where a file of the server is in the linked local library, relative to it. */
 export function localPlace(link: FolderLink, path: string): string | undefined {
-  const key = placeKey(path);
+  const key = plainKey(path);
   for (const { remote, local } of link.folders) {
-    const rest = under(key, placeKey(remote));
+    const rest = under(key, plainKey(remote).replace(/\/$/, ""))?.replace(/^\//, "");
     if (rest) return local ? `${local}/${rest}` : rest;
   }
   return undefined;
@@ -75,11 +83,12 @@ export function localPlace(link: FolderLink, path: string): string | undefined {
 
 /** What the server calls a place of the linked local library. */
 export function serverPlace(link: FolderLink, relative: string): string | undefined {
-  for (const { remote, local } of link.folders) {
+  // One folder of the server may be linked with a part of what another one is: the closest counts.
+  for (const { remote, local } of [...link.folders].sort((left, right) => right.local.length - left.local.length)) {
     const rest = under(nfc(relative), nfc(local));
     if (rest === undefined) continue;
     const separator = separatorOf(remote);
-    return rest === "" ? remote : [remote.endsWith(separator) ? remote.slice(0, -1) : remote, ...rest.split("/")].join(separator);
+    return rest === "" ? DRIVE.test(remote) ? `${remote}${separator}` : remote : [remote.endsWith(separator) ? remote.slice(0, -1) : remote, ...rest.split("/")].join(separator);
   }
   return undefined;
 }
@@ -105,7 +114,7 @@ export function proveFolders(remote: ReadonlyArray<Pick<PlacedFile, "path" | "si
     const name = posixBase(relative);
     byName.set(name, [...byName.get(name) ?? [], { relative, size: file.size }]);
   }
-  const known = [...new Map(remote.flatMap((file) => file.size ? [[placeKey(file.path), file as { path: string; size: number }] as const] : [])).entries()];
+  const known = [...new Map(remote.flatMap((file) => file.size ? [[plainKey(file.path), file as { path: string; size: number }] as const] : [])).entries()];
   const votes = new Map<string, FolderPair>();
   const counts = new Map<string, number>();
   for (const [key, { path, size }] of known) {
@@ -118,7 +127,7 @@ export function proveFolders(remote: ReadonlyArray<Pick<PlacedFile, "path" | "si
       const parts = partsOf(path);
       const folder = parts.slice(0, parts.length - shared).join(separatorOf(path)) || separatorOf(path);
       const pair = { remote: folder, local: here.slice(0, here.length - shared).join("/") };
-      const id = `${placeKey(pair.remote)}\u0000${pair.local}`;
+      const id = `${plainKey(pair.remote)}\u0000${pair.local}`;
       votes.set(id, pair);
       counts.set(id, (counts.get(id) ?? 0) + 1);
     }
@@ -126,8 +135,8 @@ export function proveFolders(remote: ReadonlyArray<Pick<PlacedFile, "path" | "si
   const proved: FolderPair[] = [];
   for (const [id] of [...counts].sort((left, right) => right[1] - left[1])) {
     const pair = votes.get(id)!;
-    const root = placeKey(pair.remote);
-    if (proved.some((other) => under(root, placeKey(other.remote)) !== undefined || under(placeKey(other.remote), root) !== undefined)) continue;
+    const root = plainKey(pair.remote);
+    if (proved.some((other) => under(root, plainKey(other.remote)) !== undefined || under(plainKey(other.remote), root) !== undefined)) continue;
     const inside = known.filter(([key]) => under(key, root === "/" ? "" : root));
     const agreed = inside.filter(([, { path, size }]) => sizes.get(localPlace({ libraryId: "", folders: [pair] }, path) ?? "") === size);
     if (agreed.length < PROOF_FILES || agreed.length < inside.length * PROOF_SHARE) continue;
@@ -138,7 +147,7 @@ export function proveFolders(remote: ReadonlyArray<Pick<PlacedFile, "path" | "si
 }
 
 /** Which new file each old one became, by where it was moved to. A file with several episodes gives
- *  each its own. */
+ *  each its own; one of another size is what lay there before. */
 export function pairFiles(files: readonly PlacedFile[], found: readonly PlacedFile[], placeAfter: (path: string) => string | undefined): Array<{ from: PlacedFile; to: PlacedFile }> {
   const byPath = new Map<string, PlacedFile[]>();
   for (const file of found) byPath.set(placeKey(file.path), [...byPath.get(placeKey(file.path)) ?? [], file]);
@@ -146,6 +155,16 @@ export function pairFiles(files: readonly PlacedFile[], found: readonly PlacedFi
     const after = placeAfter(from.path);
     const rows = after === undefined ? [] : byPath.get(placeKey(after)) ?? [];
     const to = rows.find((row) => row.number === from.number) ?? (rows.length === 1 ? rows[0] : undefined);
-    return to && to.type === from.type ? [{ from, to }] : [];
+    return to && to.type === from.type && (to.size === undefined || from.size === undefined || to.size === from.size) ? [{ from, to }] : [];
   });
+}
+
+/** Reads pages spread over a whole list, the first one always. */
+export async function spreadSample<T>(pages: number, size: number, read: (start: number) => Promise<{ rows: T[]; total: number }>): Promise<T[]> {
+  const first = await read(0);
+  const step = Math.max(size, Math.ceil((first.total - size) / Math.max(1, pages - 1)));
+  const starts = Array.from({ length: pages - 1 }, (_, index) => (index + 1) * step).filter((start) => start < first.total);
+  const found = [...first.rows];
+  for (const start of starts) found.push(...(await read(start)).rows);
+  return found;
 }

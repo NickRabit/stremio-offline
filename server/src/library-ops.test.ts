@@ -909,3 +909,33 @@ test("a re-root keeps both roots covered from its last item until its hook has s
   await once(reader, "end");
   assert.deepEqual(covered, ["/old", "/new"], "both roots stay covered while the finished state is being saved");
 });
+
+test("the queue tells of a media-server title's job that the next start tries again, and forgets nothing it cannot read", async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "stremio-ops-"));
+  const queues: LibraryOps[] = [];
+  try {
+    const run = async (name: string, key: string) => {
+      const seen: boolean[] = [];
+      const queue: LibraryOps = new LibraryOps({
+        file: path.join(dataDir, name), retryMs: 10,
+        execute: async (_operation, _item, _progress, journal) => { await journal.record({ landed: true }); throw new AppError("x", key); },
+        finished: () => { seen.push(queue.retriesRemoteMove("move-1")); },
+      });
+      queues.push(queue);
+      await queue.load();
+      await queue.enqueue({ op: "move", items: ["one"], target: "two", remoteMove: "move-1" });
+      await waitFor(() => seen.length === 1);
+      await queue.settled();
+      return [seen[0], queue.holdsRemoteMove("move-1"), queue.holdsRemoteMove("move-2")];
+    };
+    assert.deepEqual(await run("write.json", "err.libraryArtworkWrite"), [true, true, false]);
+    assert.deepEqual(await run("gone.json", "err.pathMissing"), [false, false, false]);
+
+    const file = path.join(dataDir, "newer.json");
+    await writeFile(file, JSON.stringify({ version: 99, jobs: [] }));
+    const unread = new LibraryOps({ file, retryMs: 10, execute: async () => ({}) });
+    queues.push(unread);
+    await unread.load();
+    assert.equal(unread.holdsRemoteMove("move-1"), true);
+  } finally { await cleanup(dataDir, queues); }
+});

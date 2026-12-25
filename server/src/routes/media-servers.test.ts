@@ -231,6 +231,10 @@ interface LocalSide {
   busy: boolean;
   settled: number;
   dir: string;
+  /** Files and folders on the disk, for a job that did not end well, and whether it runs again. */
+  onDisk: Set<string>;
+  retried: boolean;
+  sleeping?: Promise<void>;
   /** Ends the last job the way the real queue does. */
   finish(results: Array<Partial<OpsResult> & { path: string }>): Promise<void>;
   timers: Array<{ work: () => void; ms: number }>;
@@ -368,7 +372,7 @@ const mount = async (options: {
   const moveTimers: LocalSide["timers"] = [];
   let passed = 0;
   const local: LocalSide = {
-    files: [], units: [], jobs: [], busy: false, settled: 0, dir, timers: moveTimers,
+    files: [], units: [], jobs: [], busy: false, settled: 0, dir, onDisk: new Set(), retried: false, timers: moveTimers,
     finish: async (results) => {
       const { operation, id } = local.jobs.at(-1)!;
       await moves.finished({ id, results: results.map((result) => ({ ok: true, ...result })) } as OpsState, operation);
@@ -395,12 +399,14 @@ const mount = async (options: {
     busy: async () => local.busy ? "busy" : undefined,
     enqueue: async (operation) => { const id = `job-${local.jobs.length + 1}`; local.jobs.push({ id, operation }); return { id }; },
     queued: (moveId) => local.jobs.some(({ operation }) => "remoteMove" in operation && operation.remoteMove === moveId),
+    exists: async (key) => local.onDisk.has(key),
+    retried: () => local.retried,
     inUse: (titles) => [...titles.itemIds].some((id) => inUse.has(id)),
     carry: (titles) => remotePersonal.carryMoved(titles),
     settled: () => { local.settled += 1; },
     administrator: () => { const user = store.users().find(({ role }) => role === "admin"); return user && authority(user); },
     now: () => Date.now() + passed,
-    sleep: async () => undefined,
+    sleep: async () => { await local.sleeping; },
     setTimer: (work, ms) => { moveTimers.push({ work, ms }); },
   });
   const moves = createMoves();
@@ -2782,6 +2788,7 @@ test("a whole series takes its seasons and episodes along; one moved episode lea
     await withMoves(async (harness, title) => {
       const show: ProviderItem = { ...harness.server.detailOf.m1!, id: "show", name: "Show", type: "series" };
       harness.server.detailOf.show = show;
+      harness.server.detailOf.new = { ...show, id: "new" };
       harness.server.detailOf.e1 = { ...show, id: "e1", type: "episode", seriesId: "show", season: 1, episode: 1 };
       for (const id of ["show", "e1"]) harness.server.ancestorsOf[id] = ["lib-1"];
       harness.server.files = [episode("e1", 1, "show", "Show/1.mkv"), episode("e2", 2, "show", "Show/2.mkv")];
@@ -2800,4 +2807,115 @@ test("a whole series takes its seasons and episodes along; one moved episode lea
       assert.equal(harness.local.timers.length, whole ? 1 : 0, "the other episode of the series is still awaited");
     });
   }
+});
+
+const bobsRows = (harness: Harness) => Object.values(harness.store.userData(BOB).remoteMedia ?? {}).map((row) => (row as { itemId: string }).itemId).sort();
+const star = (harness: Harness, item: string) =>
+  api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/${item}/state`, { method: "PATCH", user: BOB, body: { favorite: true } });
+
+test("a job that failed after its files arrived is followed up; one that runs again is waited for", async () => {
+  await withMoves(async (harness, title) => {
+    await star(harness, "m1");
+    const [from, to] = [title.paths[0]!, `${LOCAL}/Kids/Alien (1979)`];
+    const held = () => harness.moves.holds({ provider: "jellyfin", serverId: "server-1", itemIds: new Set(["m1"]) });
+    await title.send("move", { paths: title.paths, target: `${LOCAL}/Kids` });
+    harness.local.onDisk.add(from);
+    harness.local.retried = true;
+    await harness.local.finish([{ path: from, ok: false }]);
+    assert.deepEqual([held(), harness.local.timers.length], [true, 0], "the next start tries again");
+    harness.local.onDisk = new Set([to]);
+    await harness.local.finish([{ path: from, ok: false }]);
+    await harness.local.pass();
+    assert.deepEqual(harness.server.asked.map(({ paths }) => paths), [["/srv/films/Kids/Alien (1979)"], ["/srv/films/Alien (1979)"]]);
+    harness.server.files[0] = placed("n1", "Kids/Alien (1979)/Alien.mkv", 11);
+    await harness.local.pass();
+    assert.deepEqual(bobsRows(harness), ["n1"]);
+  });
+});
+
+test("nothing comes to a place another title has just left, and a file of another size is not taken for it", async () => {
+  await withMoves(async (harness, title) => {
+    await star(harness, "m1");
+    await star(harness, "m3");
+    await title.send("move", { paths: title.paths, target: `${LOCAL}/Kids` });
+    const loose = [`${LOCAL}/Loose.mkv`];
+    const into = () => title.send("move", { paths: loose, target: title.paths[0] }, { item: "m3" });
+    await harness.local.finish([{ path: title.paths[0]!, to: `${LOCAL}/Kids/Alien (1979)` }]);
+    assert.deepEqual(await keyOf(await into()), [409, "err.remoteMovePlaceHeld"], "the server does not know yet");
+    await harness.local.pass();
+    harness.server.files[0] = placed("old", "Kids/Alien (1979)/Alien.mkv", 999);
+    await harness.local.pass();
+    assert.deepEqual(bobsRows(harness), ["m1", "m3"]);
+    harness.server.files[0] = placed("n1", "Kids/Alien (1979)/Alien.mkv", 11);
+    await harness.local.pass();
+    assert.deepEqual(bobsRows(harness), ["m3", "n1"]);
+    assert.equal((await into()).status, 202);
+  });
+});
+
+test("a series put into the folder of another one gives it no favourite of its own", async () => {
+  const episode = (itemId: string, number: number, show: string, file: string): PlacedFile => placed(itemId, file, 20 + number, { type: "episode", number: `1x${number}`, seasonId: `${show}-s1`, seriesId: show });
+  await withMoves(async (harness, title) => {
+    for (const id of ["show", "other"]) {
+      harness.server.detailOf[id] = { ...harness.server.detailOf.m1!, id, name: id, type: "series" };
+      harness.server.ancestorsOf[id] = ["lib-1"];
+    }
+    harness.server.detailOf.e1 = { ...harness.server.detailOf.show!, id: "e1", type: "episode", seriesId: "show", season: 1, episode: 1 };
+    harness.server.ancestorsOf.e1 = ["lib-1"];
+    harness.server.files = [episode("e1", 1, "show", "Show/1.mkv"), episode("o1", 9, "other", "Other/9.mkv")];
+    harness.local.files = [{ relative: `${LOCAL}/Show/1.mkv`, size: 21 }];
+    harness.local.units = [unit("Show", ["Show/1.mkv"], "series")];
+    for (const item of ["show", "e1"]) await star(harness, item);
+    assert.equal((await title.send("move", { paths: [`${LOCAL}/Show`], target: `${LOCAL}/Other` }, { item: "show" })).status, 202);
+    await harness.local.finish([{ path: `${LOCAL}/Show`, to: `${LOCAL}/Other/Show` }]);
+    await harness.local.pass();
+    harness.server.files[0] = episode("f1", 1, "other", "Other/Show/1.mkv");
+    await harness.local.pass();
+    assert.deepEqual(bobsRows(harness), ["f1", "show"]);
+    assert.equal(harness.local.timers.length, 0);
+  });
+});
+
+test("another film of the moved folder keeps its records, and counts when it is being played", async () => {
+  await withMoves(async (harness, title) => {
+    harness.local.files.push({ relative: `${LOCAL}/Alien (1979)/Alien 4K.mkv`, size: 41 }, { relative: `${LOCAL}/Alien (1979)/Extras/Making of.mkv`, size: 5 });
+    harness.server.files.push(placed("m1b", "Alien (1979)/Alien 4K.mkv", 41));
+    addFilm(harness, "m1b");
+    await star(harness, "m1b");
+    harness.inUse.add("m1b");
+    const move = () => title.send("move", { paths: title.paths, target: `${LOCAL}/Kids` });
+    assert.deepEqual(await keyOf(await move()), [409, "err.remoteDeleteInUse"]);
+    harness.inUse.clear();
+    assert.equal((await move()).status, 202);
+    await harness.local.finish([{ path: title.paths[0]!, to: `${LOCAL}/Kids/Alien (1979)` }]);
+    await harness.local.pass();
+    harness.server.files = [placed("n1", "Kids/Alien (1979)/Alien.mkv", 11), placed("n1b", "Kids/Alien (1979)/Alien 4K.mkv", 41)];
+    await harness.local.pass();
+    assert.deepEqual([bobsRows(harness), harness.local.timers.length], [["n1b"], 0]);
+  });
+});
+
+test("a link taken off while the job runs does not lose the title", async () => {
+  await withMoves(async (harness, title) => {
+    await star(harness, "m1");
+    await title.send("move", { paths: title.paths, target: `${LOCAL}/Kids` });
+    await harness.store.update((state) => { delete state.remoteLibraries![0]!.folderLink; });
+    await harness.local.finish([{ path: title.paths[0]!, to: `${LOCAL}/Kids/Alien (1979)` }]);
+    await harness.local.pass();
+    harness.server.files[0] = placed("n1", "Kids/Alien (1979)/Alien.mkv", 11);
+    await harness.local.pass();
+    assert.deepEqual(bobsRows(harness), ["n1"]);
+  });
+});
+
+test("Plex: a shutdown does not wait out the pause between the new place and the old one", async () => {
+  await withMoves(async (harness, title) => {
+    await title.send("move", { paths: title.paths, target: `${LOCAL}/Kids` });
+    await harness.local.finish([{ path: title.paths[0]!, to: `${LOCAL}/Kids/Alien (1979)` }]);
+    harness.local.sleeping = new Promise(() => undefined);
+    harness.local.timers.pop()!.work();
+    while (!harness.server.asked.length) await new Promise((resolve) => setTimeout(resolve, 1));
+    await harness.moves.stop();
+    assert.deepEqual(harness.server.asked.map(({ gone }) => gone), [false], "the next start asks for both again");
+  }, { provider: "plex" });
 });
