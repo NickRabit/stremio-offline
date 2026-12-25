@@ -358,6 +358,21 @@ describe("LocalLibraryDetail file facts", () => {
   });
 });
 
+describe("LocalLibraryDetail version under a rule", () => {
+  it("ranks the opened file by the rule like any other copy", async () => {
+    identityHandler = () => json(identity({ bound: { type: "movie", id: "tt1", name: "Heat" } } as Partial<IdentityPreview>));
+    const ranked = (path: string, rank: number) => ({ ...copy(path, path, 1_000), rules: { balanced: { profileId: "balanced", status: "meets" as const, reasons: [], rank: [rank] } } });
+    for (const [opened, other, wanted] of [[0, 1, "Films/Heat.mkv"], [1, 0, "Films/Other.mkv"]] as const) {
+      copies = () => json([ranked("Films/Heat.mkv", opened), ranked("Films/Other.mkv", other)]);
+      act(() => root.unmount());
+      root = createRoot(host);
+      const { onPlay } = await render(file(), { defaultSort: "rule:balanced" });
+      await click(host.querySelector(".library-detail-play button.primary"));
+      expect(onPlay.mock.calls[0]![0].localPath).toBe(wanted);
+    }
+  });
+});
+
 describe("LocalLibraryDetail poster", () => {
   const poster = () => host.querySelector(".detail-poster img")?.getAttribute("src");
   const show = file({ path: "Show/S01E02.mkv", label: "S01E02.mkv", season: 1, episode: 2, poster: "/frame.jpg" });
@@ -374,6 +389,28 @@ describe("LocalLibraryDetail poster", () => {
     await render(show, { episodes, onGallery: vi.fn(), seriesPoster: "/folder.jpg" });
     expect(poster()).toBe("/folder.jpg");
     await render(show, { episodes, onGallery: vi.fn() });
+    expect(poster()).toBe("/frame.jpg");
+  });
+
+  it("tries the folder's poster when the catalogue's does not load, and stops there", async () => {
+    identityHandler = () => json(identity({ bound: { type: "series", id: "tt9", name: "The Show" } } as Partial<IdentityPreview>));
+    meta = () => json({ id: "tt9", type: "series", name: "The Show", poster: "/show.jpg" });
+    await render(show, { episodes, onGallery: vi.fn(), seriesPoster: "/folder.jpg" });
+    const fail = () => act(async () => { host.querySelector(".detail-poster img")!.dispatchEvent(new Event("error")); });
+    await fail();
+    expect(poster()).toBe("/folder.jpg");
+    await fail();
+    expect(poster()).toBe("/folder.jpg");
+  });
+
+  it("draws no frame of an unseen episode anywhere under spoilers", async () => {
+    const unseen = { ...show, wide: "/wide.jpg" } as LocalDetailItem;
+    await render(unseen, { episodes, onGallery: vi.fn(), hideSpoilers: true });
+    expect(host.innerHTML).not.toContain("/frame.jpg");
+    expect(host.innerHTML).not.toContain("/wide.jpg");
+    await render(unseen, { episodes, onGallery: vi.fn(), hideSpoilers: true, seriesPoster: "/folder.jpg" });
+    expect(poster()).toBe("/folder.jpg");
+    await render(unseen, { episodes, onGallery: vi.fn(), hideSpoilers: true, watchState: { watched: true, onToggle: vi.fn() } });
     expect(poster()).toBe("/frame.jpg");
   });
 

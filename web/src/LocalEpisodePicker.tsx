@@ -11,7 +11,8 @@ const NO_VIDEOS: Video[] = [];
  *  catalogue's own detail, and what the file itself carries where the catalogue has none. */
 export function localEpisode(file: BrowseFile, known: EpisodeFacts, visible: boolean): Pick<PickerEpisode, "title" | "still" | "spareStill" | "overview"> & { title: string; rating?: EpisodeRating } {
   const title = known.title || episodeName(file);
-  const overview = [known.overview, file.description].find((text) => text && text.trim() !== title.trim());
+  const names = [title.trim(), file.catalogName?.trim()];
+  const overview = [known.overview, file.description].find((text) => text && !names.includes(text.trim()));
   const still = known.still ?? file.wide;
   return {
     title,

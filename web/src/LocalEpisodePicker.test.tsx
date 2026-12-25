@@ -3,7 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { clearSeasonRatingsCache } from "./episode-ratings";
 import { setLocale } from "./i18n";
-import { LocalEpisodePicker } from "./LocalEpisodePicker";
+import { LocalEpisodePicker, localEpisode } from "./LocalEpisodePicker";
+import { episodeFacts } from "./season-facts";
 import type { BrowseFile, Video } from "./types";
 
 const file = (season: number, episode: number, over: Partial<BrowseFile> = {}): BrowseFile => ({
@@ -61,6 +62,7 @@ const rows = () => [...host.querySelectorAll(".episode-list button")].map((row) 
 describe("LocalEpisodePicker", () => {
   it("rates the episodes of a season the library holds only in part", async () => {
     await render({});
+    await vi.waitFor(() => expect(rows()[0]!.rating).toBeDefined());
     expect(rows()).toEqual([
       { title: "Title 1", still: "/still-1.jpg", overview: "Overview 1.", rating: "★ 8.1" },
       { title: "Title 3", still: "/still-3.jpg", overview: "Overview 3.", rating: "★ 8.3" },
@@ -89,12 +91,21 @@ describe("LocalEpisodePicker", () => {
       hideSpoilers: true, files: [file(1, 1), file(1, 2), file(1, 3, { progress: { position: 30, duration: 100 } })],
       isWatched: (entry) => entry.episode === 2,
     });
+    await vi.waitFor(() => expect(rows()[1]!.rating).toBeDefined());
     expect(rows()).toEqual([
       { title: "Title 1", still: undefined, overview: undefined, rating: undefined },
       { title: "Title 2", still: "/still-2.jpg", overview: "Overview 2.", rating: "★ 8.2" },
       { title: "Title 3", still: "/still-3.jpg", overview: "Overview 3.", rating: "★ 8.3" },
     ]);
     expect(host.querySelectorAll(".episode-progress")).toHaveLength(1);
+  });
+
+  it("skips a synopsis that only repeats the episode's name, under whichever name it is shown", async () => {
+    const named: Video[] = [{ id: "tt1:1:1", season: 1, episode: 1, title: "Title 1", overview: "Title 1" }];
+    const facts = { ratings: undefined, texts: new Map([["tt1:1:1", { title: "Translated" }]]) };
+    const known = episodeFacts(named, facts, 1, 1);
+    expect(localEpisode(file(1, 1, { description: "The file's synopsis." }), known, true)).toEqual({ title: "Translated", overview: "The file's synopsis." });
+    expect(localEpisode(file(1, 1, { catalogName: "Stored", description: "Stored" }), known, true)).toEqual({ title: "Translated" });
   });
 
   it("draws the file's own picture where the catalogue's does not load, then the number", async () => {

@@ -48,7 +48,9 @@ export function episodeFacts(videos: Video[], facts: SeasonFacts, season: number
   const text = facts.texts?.get(videoKey(video, index));
   const rating = facts.ratings?.get(videoKey(video, index));
   const title = text?.title || video.title || video.name;
-  const overview = text?.overview || video.overview;
+  // Some addons fill the synopsis with the episode's name.
+  const listed = video.overview?.trim() === (video.title || video.name)?.trim() ? undefined : video.overview;
+  const overview = text?.overview || listed;
   return {
     ...(title ? { title } : {}),
     ...(video.thumbnail ? { still: video.thumbnail } : {}),

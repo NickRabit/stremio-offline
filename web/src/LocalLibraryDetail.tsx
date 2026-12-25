@@ -131,6 +131,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const [identity, setIdentity] = useState<IdentityPreview | null>(null);
   const [chooserOpen, setChooserOpen] = useState(false);
   const [addToListOpen, setAddToListOpen] = useState(false);
+  const [failedPoster, setFailedPoster] = useState<string>();
   const [selected, setSelected] = useState<Stream | null>(null);
   /** The source list the detail has already reported a selection for. A null report only counts
    *  once that list is the one on screen, so a list still loading is not a refusal. */
@@ -464,12 +465,16 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const pieces = TitleExtraFacts({ extras: titleExtras.extras, language: uiLanguage, name: title });
   const scores = ratingsFrom(titleExtras.extras, enrichment.meta);
   // Prefer full-resolution backdrops; unmatched files can still use their existing preview.
-  const backdrops = episode && episodes ? [enrichment.meta?.background, item.poster] : [enrichment.meta?.background, item.wide, item.poster];
-  // An episode's own picture is a frame of it; the poster beside a show's title is the show's.
-  const poster = episode ? enrichment.meta?.poster ?? seriesPoster ?? item.poster : item.poster;
+  // An episode's own picture is a frame of it; the poster beside a show's title is the show's, and
+  // the frame stands in only where it gives nothing away.
+  const ownFrame = chosenEpisodeSpoilersVisible ? item.poster : undefined;
+  const cataloguePoster = enrichment.meta?.poster;
+  const poster = !episode ? item.poster
+    : (cataloguePoster !== failedPoster ? cataloguePoster : undefined) ?? seriesPoster ?? ownFrame ?? cataloguePoster;
+  const backdrops = episode && episodes ? [enrichment.meta?.background, ownFrame] : [enrichment.meta?.background, item.wide, item.poster];
   // The corner counts what the opened gallery shows: the file's own artwork, the catalogue's
   // pictures and stills, and the pictures saved with the download.
-  const gallery = mergeGallery(posterAndWide(poster, item.wide), catalogueGalleryImages(enrichment.meta), storedGallery, catalogueStills);
+  const gallery = mergeGallery(posterAndWide(poster, chosenEpisodeSpoilersVisible ? item.wide : undefined), catalogueGalleryImages(enrichment.meta), storedGallery, catalogueStills);
   const listTitle: AddToListTitle | null = !child && bound ? {
     type: bound.type,
     id: bound.id,
@@ -487,6 +492,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     preferLocalCopy
     title={title}
     poster={poster}
+    onPosterFailed={(url) => { if (url === cataloguePoster) setFailedPoster(url); }}
     backdrops={backdrops}
     gallery={gallery}
     {...(onGallery ? { onGallery: (images) => onGallery(images, item.path, bound) } : {})}
