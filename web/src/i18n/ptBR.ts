@@ -2307,6 +2307,7 @@ export const ptBR: Catalog = {
   "err.subtitleStyleShape": "O estilo das legendas deve ser um objeto com as opções conhecidas.",
   "err.lastAdmin": "O último administrador não pode ser removido.",
   "err.libraryNotWritable": "A biblioteca não pode ser gravada.",
+  "err.libraryNoAccess": "O servidor não tem permissão para alterar este item. Verifique as permissões da pasta.",
   "err.libraryReadOnly": "Esta biblioteca é somente leitura. Nada nela pode ser alterado, excluído ou adicionado.",
   "err.libraryReadOnlyMove": "Esta biblioteca é somente leitura, então seus itens não podem ser movidos para fora. Copie-os em vez disso.",
   "err.libraryDefaultReadOnly": "Uma biblioteca somente leitura não pode ser a padrão para downloads.",

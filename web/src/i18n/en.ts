@@ -2393,6 +2393,7 @@ export const en = {
   "err.subtitleStyleShape": "A subtitle style must be an object of the known options.",
   "err.lastAdmin": "The last administrator cannot be removed.",
   "err.libraryNotWritable": "The library cannot be written to.",
+  "err.libraryNoAccess": "The server is not allowed to change this item. Check the permissions of its folder.",
   "err.libraryReadOnly": "This library is read-only. Nothing in it can be changed, deleted or added.",
   "err.libraryReadOnlyMove": "This library is read-only, so its items cannot be moved out. Copy them instead.",
   "err.libraryDefaultReadOnly": "A read-only library cannot be the default for downloads.",

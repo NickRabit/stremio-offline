@@ -2309,6 +2309,7 @@ export const sk: Catalog = {
   "err.subtitleStyleShape": "Štýl titulkov musí byť objekt so známymi možnosťami.",
   "err.lastAdmin": "Posledného správcu nemožno odstrániť.",
   "err.libraryNotWritable": "Do knižnice nie je možné zapisovať.",
+  "err.libraryNoAccess": "Server nemá právo túto položku zmeniť. Skontroluj oprávnenia jej priečinka.",
   "err.libraryReadOnly": "Knižnica je len na čítanie. Nič v nej nemožno meniť, mazať ani do nej pridávať.",
   "err.libraryReadOnlyMove": "Knižnica je len na čítanie, takže z nej nemožno presúvať. Položky namiesto toho skopírujte.",
   "err.libraryDefaultReadOnly": "Knižnica len na čítanie nemôže byť predvolená pre sťahovanie.",

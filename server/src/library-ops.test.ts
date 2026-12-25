@@ -212,6 +212,24 @@ test("finished fires once, with the state the job ended in", async () => {
   } finally { await cleanup(dataDir, queues); }
 });
 
+test("a refusal of the disk is named, not told by its system code", async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "stremio-ops-"));
+  const queues: LibraryOps[] = [];
+  const seen: OpsState[] = [];
+  try {
+    const queue = new LibraryOps({
+      file: path.join(dataDir, "disk.json"), retryMs: 10,
+      execute: async (_operation, item) => { throw Object.assign(new Error(item), { code: item }); },
+      finished: (job) => { seen.push(job); },
+    });
+    queues.push(queue);
+    await queue.load();
+    await queue.enqueue({ op: "delete", items: ["EACCES", "ENOSPC", "EIO"] });
+    await waitFor(() => seen.length === 1);
+    assert.deepEqual(seen[0]?.results.map((result) => result.errorKey), ["err.libraryNoAccess", "err.noSpace", undefined]);
+  } finally { await cleanup(dataDir, queues); }
+});
+
 test("a move that left its original behind says so in its result", async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "stremio-ops-"));
   const queues: LibraryOps[] = [];

@@ -2307,6 +2307,7 @@ export const es: Catalog = {
   "err.subtitleStyleShape": "El estilo de los subtítulos debe ser un objeto con las opciones conocidas.",
   "err.lastAdmin": "El último administrador no se puede eliminar.",
   "err.libraryNotWritable": "No se puede escribir en la biblioteca.",
+  "err.libraryNoAccess": "El servidor no tiene permiso para cambiar este elemento. Revisa los permisos de su carpeta.",
   "err.libraryReadOnly": "Esta biblioteca es de solo lectura. No se puede cambiar, eliminar ni añadir nada en ella.",
   "err.libraryReadOnlyMove": "Esta biblioteca es de solo lectura, así que sus elementos no se pueden mover fuera. Cópielos en su lugar.",
   "err.libraryDefaultReadOnly": "Una biblioteca de solo lectura no puede ser la predeterminada para las descargas.",

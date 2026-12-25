@@ -2391,6 +2391,7 @@ export const cs: Catalog = {
   "err.subtitleStyleShape": "Styl titulků musí být objekt se známými volbami.",
   "err.lastAdmin": "Posledního administrátora nelze odebrat.",
   "err.libraryNotWritable": "Do knihovny nejde zapisovat.",
+  "err.libraryNoAccess": "Server nemá právo tuto položku změnit. Zkontroluj oprávnění její složky.",
   "err.libraryReadOnly": "Knihovna je jen pro čtení. Nic v ní nejde měnit, mazat ani do ní přidávat.",
   "err.libraryReadOnlyMove": "Knihovna je jen pro čtení, takže z ní nejde přesouvat. Položky místo toho zkopírujte.",
   "err.libraryDefaultReadOnly": "Knihovna jen pro čtení nemůže být výchozí pro stahování.",

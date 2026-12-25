@@ -688,4 +688,17 @@ describe("the end of a library operation", () => {
     await until(() => errorText().includes("The disk is full."), "the failure");
     expect(localStorage.getItem("library-ops-pending")).toBeNull();
   });
+
+  it("tells it on another page too, and asks no more once it is told", async () => {
+    localStorage.setItem("library-ops-pending", JSON.stringify(["one"]));
+    let asked = 0;
+    answering(() => { asked += 1; return [failed("one")]; });
+    vi.useFakeTimers();
+    await act(async () => { root.render(<App/>); });
+    await until(() => errorText().includes("The disk is full."), "the failure");
+    expect(host.querySelector("main.view-library")).toBeNull();
+    const told = asked;
+    await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+    expect(asked).toBe(told);
+  });
 });

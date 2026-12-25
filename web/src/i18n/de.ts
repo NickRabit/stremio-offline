@@ -2307,6 +2307,7 @@ export const de: Catalog = {
   "err.subtitleStyleShape": "Ein Untertitelstil muss ein Objekt mit den bekannten Optionen sein.",
   "err.lastAdmin": "Der letzte Administrator kann nicht entfernt werden.",
   "err.libraryNotWritable": "In die Bibliothek kann nicht geschrieben werden.",
+  "err.libraryNoAccess": "Der Server darf dieses Element nicht ändern. Prüfe die Berechtigungen seines Ordners.",
   "err.libraryReadOnly": "Diese Bibliothek ist schreibgeschützt. Darin kann nichts geändert, gelöscht oder hinzugefügt werden.",
   "err.libraryReadOnlyMove": "Diese Bibliothek ist schreibgeschützt, daher können Elemente nicht aus ihr verschoben werden. Kopieren Sie sie stattdessen.",
   "err.libraryDefaultReadOnly": "Eine schreibgeschützte Bibliothek kann nicht der Standard für Downloads sein.",

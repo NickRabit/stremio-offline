@@ -41,6 +41,12 @@ export interface OpsResult {
   sourceLeft?: true;
 }
 
+/** The two refusals of a disk an owner can do something about, in words instead of a system code. */
+const diskErrorKey = (error: unknown): string | undefined => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM" ? "err.libraryNoAccess" : code === "ENOSPC" ? "err.noSpace" : undefined;
+};
+
 export interface OpsJournal {
   /** What `record` stored for this same item before a restart, or undefined. */
   recorded: unknown;
@@ -372,7 +378,7 @@ export class LibraryOps {
       } catch (error) {
         job.failed += 1;
         const reason = error instanceof Error ? error.message : String(error);
-        const errorKey = messageKeyOf(error);
+        const errorKey = messageKeyOf(error) ?? diskErrorKey(error);
         job.results.push({ path: item, ok: false, error: reason, errorKey });
         if (stopsBatch(errorKey)) {
           // Keep the disputed step for inspection, and leave the rest of this batch alone.

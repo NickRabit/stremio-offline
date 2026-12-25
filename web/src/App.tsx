@@ -704,7 +704,7 @@ export function App() {
     setLibraryOps((previous) => sameJson(previous, snapshot.jobs) ? previous : snapshot.jobs);
     return snapshot.jobs;
   };
-  const finishLibraryOp = async (job: LibraryOpsState, reveal = true) => {
+  const finishLibraryOp = async (job: LibraryOpsState, reveal = true, listed = true) => {
     if (finishingOps.current.has(job.id)) return;
     finishingOps.current.add(job.id);
     placesOutdated();
@@ -718,7 +718,7 @@ export function App() {
       // listing follows it there. Any other job only leaves a gap behind.
       const target = job.op === "move" && job.total === 1 && job.failed === 0 ? job.results[0]?.to : undefined;
       if (target && reveal) revealInLibrary(target);
-      else await loadBrowse(browsePath);
+      else if (listed) await loadBrowse(browsePath);
       // How the job ended is said even when what it changed cannot be read again.
       await Promise.all([
         api.progressList().then(setResume),
@@ -2532,10 +2532,12 @@ export function App() {
   useEffect(() => {
     // The library operations queue is administrator-only, reading included: polling it as an
     // ordinary account is a refusal every few seconds for a panel that never shows.
-    if (!ready || view !== "library" || session?.role !== "admin") return;
+    const shown = view === "library";
+    // Elsewhere only the jobs queued here are waited for, so that their end is told wherever the user is.
+    if (!ready || !shown && !pendingOps().length || session?.role !== "admin") return;
     let cancelled = false;
     const tick = async (repeat = false) => {
-      if (repeat && document.hidden) return;
+      if (repeat && document.hidden || !shown && !pendingOps().length) return;
       try {
         const jobs = await api.libraryOps();
         if (cancelled) return;
@@ -2550,7 +2552,7 @@ export function App() {
         setLibraryOps((previous) => sameJson(previous, jobs.jobs) ? previous : jobs.jobs);
         // A failure is told last, or the good news of another job would take it off the screen.
         const bad = ({ job }: { job: LibraryOpsState }) => Number(job.failed > 0 || Boolean(job.error));
-        for (const { job, reveal } of completed.sort((a, b) => bad(a) - bad(b))) await finishLibraryOp(job, reveal && completed.length === 1);
+        for (const { job, reveal } of completed.sort((a, b) => bad(a) - bad(b))) await finishLibraryOp(job, shown && reveal && completed.length === 1, shown);
       } catch { /* operation status is optional chrome */ }
     };
     void tick();

@@ -2309,6 +2309,7 @@ export const pl: Catalog = {
   "err.subtitleStyleShape": "Styl napisów musi być obiektem ze znanymi opcjami.",
   "err.lastAdmin": "Nie można usunąć ostatniego administratora.",
   "err.libraryNotWritable": "Do biblioteki nie można zapisywać.",
+  "err.libraryNoAccess": "Serwer nie ma prawa zmienić tego elementu. Sprawdź uprawnienia jego folderu.",
   "err.libraryReadOnly": "Ta biblioteka jest tylko do odczytu. Nie można w niej niczego zmieniać, usuwać ani dodawać.",
   "err.libraryReadOnlyMove": "Ta biblioteka jest tylko do odczytu, więc nie można z niej przenosić elementów. Zamiast tego je skopiuj.",
   "err.libraryDefaultReadOnly": "Biblioteka tylko do odczytu nie może być domyślna dla pobierania.",
