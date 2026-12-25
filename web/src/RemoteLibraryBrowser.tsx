@@ -302,6 +302,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [shuffleRun, setShuffleRun] = useState<RemoteShuffleRun | null>(null);
   const shuffleRunRef = useRef<RemoteShuffleRun | null>(null);
+  const startingRandom = useRef<string | null>(null);
   const shuffleAbort = useRef<AbortController | null>(null);
   const shuffleReturn = useRef<{
     detail: RemoteItem | null;
@@ -624,14 +625,13 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     const stored = catalogue
       ? api.progressList().catch(() => [])
       : Promise.resolve([]);
-    Promise.all([
-      api.remoteBrowse(library.id, { parentId: series.id, mode: "titles", type: "episode", limit: PAGE_SIZE, signal: controller.signal }),
-      resume,
-      stored,
-    ])
-      .then(async ([page, resumeItems, progressEntries]) => {
+    api.remoteBrowse(library.id, { parentId: series.id, mode: "titles", type: "episode", limit: PAGE_SIZE, signal: controller.signal })
+      .then(async (page) => {
         if (epoch !== episodeEpoch.current) return;
+        // The list is drawn as soon as it is here; only the choice of an episode waits for the positions.
         setEpisodes({ items: page.items, cursor: page.cursor, total: page.total, loading: false, error: "" });
+        const [resumeItems, progressEntries] = await Promise.all([resume, stored]);
+        if (epoch !== episodeEpoch.current) return;
         if (!page.items.length || detailRef.current?.type !== "series" || detailRef.current.id !== series.id) return;
         const mine = resumeItems.filter((card) => card.libraryId === library.id);
         const resumedId = mine.find((card) => page.items.some((episode) => episode.id === card.itemId))?.itemId;
@@ -665,8 +665,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             for (let pageNumber = 0; !catalogueEpisode && cursor && pageNumber < CATALOGUE_EPISODE_PAGE_LIMIT; pageNumber += 1) {
               const next = await api.remoteBrowse(library.id, {
                 parentId: series.id, mode: "titles", type: "episode", limit: PAGE_SIZE, cursor, signal: controller.signal,
-              });
+              }).catch(() => null);
               if (epoch !== episodeEpoch.current || controller.signal.aborted) return;
+              // The episodes already here stay; only the one in progress is not found.
+              if (!next) break;
               catalogueEpisode = next.items.find(matches);
               cursor = next.cursor;
             }
@@ -1759,10 +1761,15 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
 
   const startRandom = async () => {
     const library = selectedRef.current;
+    // A second press would cancel the first one's title and be cancelled by it in turn.
     if (!library) return;
+    const place = `${library.id}/${parentId ?? ""}`;
+    if (startingRandom.current === place) return;
+    startingRandom.current = place;
     endShuffle();
     try {
       const answer = await api.startShuffle({ remote: { libraryId: library.id, ...(parentId === undefined ? {} : { parentId }) } });
+      if (startingRandom.current !== place) { void api.deleteShuffle(answer.id).catch(() => undefined); return; }
       const run: RemoteShuffleRun = {
         id: answer.id,
         libraryId: library.id,
@@ -1771,11 +1778,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         hasPrevious: false,
       };
       const played = await playShuffleItem(library, answer.item, run);
-      if (!played) endShuffle();
+      if (!played && startingRandom.current === place) endShuffle();
     } catch (error) {
+      if (startingRandom.current !== place) return;
       if (error instanceof ApiError && error.status === 404) onNotify?.(t("library.playRandomEmpty"));
       else onError(error);
-    }
+    } finally { if (startingRandom.current === place) startingRandom.current = null; }
   };
 
   const nextRandom = async (): Promise<boolean> => {

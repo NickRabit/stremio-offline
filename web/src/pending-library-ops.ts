@@ -17,4 +17,13 @@ const write = (ids: string[]) => {
 };
 
 export const rememberPendingOp = (id: string) => write([...pendingOps().filter((held) => held !== id), id]);
+/** Jobs an open dialog follows and tells the end of itself. */
+export const watchedOps = new Set<string>();
+export const OPS_LEFT_EVENT = "library-ops-left";
+/** The dialog is gone: whoever listens has to tell the end of the jobs it leaves behind. */
+export const leaveWatchedOps = (ids: string[]) => {
+  if (!ids.length) return;
+  for (const id of ids) watchedOps.delete(id);
+  window.dispatchEvent(new Event(OPS_LEFT_EVENT));
+};
 export const forgetPendingOp = (id: string) => { if (pendingOps().includes(id)) write(pendingOps().filter((held) => held !== id)); };

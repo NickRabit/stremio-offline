@@ -3,6 +3,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { X } from "lucide-react";
 import { api, describeError } from "./api";
+import { forgetPendingOp, leaveWatchedOps, rememberPendingOp, watchedOps } from "./pending-library-ops";
 import { serverText, t, useI18n } from "./i18n";
 import {
   defaultDestinations, eligibleChildren, groupCounts, joinLibraryRoot, movableItems, splitMoveRequests, preselectTarget, sortedItems, summaryLines,
@@ -16,9 +17,12 @@ const STEP_NAME = { 1: "split.stepLibraries", 2: "split.stepItems", 3: "split.st
 
 type Line = { id: string; text: string };
 type Phase = "form" | "progress";
+const POLL_MS = 1500;
+/** How many reads of the queue in a row may fail before the dialog gives up watching. */
+const POLL_MISSES = 4;
 
-export function LibrarySplitDialog({ library, onClose, onApplied }: {
-  library: LibraryView; onClose: () => void; onApplied: () => void;
+export function LibrarySplitDialog({ library, onClose, onApplied, onError }: {
+  library: LibraryView; onClose: () => void; onApplied: () => void; onError?: (error: unknown) => void;
 }) {
   useI18n();
   const overlay = useRef<HTMLDivElement>(null);
@@ -40,6 +44,8 @@ export function LibrarySplitDialog({ library, onClose, onApplied }: {
   const notified = useRef(false);
   const closed = useRef(false);
   const pollTimer = useRef<number | null>(null);
+  /** Moves still under way: once the dialog is closed, the app tells how they ended. */
+  const queued = useRef<string[]>([]);
 
   const stopPolling = () => {
     if (pollTimer.current != null) {
@@ -79,6 +85,7 @@ export function LibrarySplitDialog({ library, onClose, onApplied }: {
     return () => {
       stale = true;
       closed.current = true;
+      leaveWatchedOps(queued.current);
       stopPolling();
     };
   }, [library.id]);
@@ -177,7 +184,8 @@ export function LibrarySplitDialog({ library, onClose, onApplied }: {
           ...(library.readNfo ? { readNfo: true } : {}), ...(library.writeNfo ? { writeNfo: true } : {}),
         });
         markApplied();
-        if (closed.current) return;
+        // Closing the dialog only stops watching: a run that ended here would leave the new
+        // library empty and every title where it was.
         ids[kind] = made.id;
         upsert(`create-${kind}`, t("split.progressCreated", { name }));
       }
@@ -186,23 +194,28 @@ export function LibrarySplitDialog({ library, onClose, onApplied }: {
         markApplied();
         await api.updateLibrary(ids.series, { defaultSeries: true });
         markApplied();
-        if (closed.current) return;
         upsert("settings", t("split.progressSettings"));
       }
       const jobs: Record<"movie" | "series", string[]> = { movie: [], series: [] };
       for (const kind of KINDS) {
         const titles = movableItems(plan, destinations, kind);
         for (const request of splitMoveRequests(titles, ids[kind])) {
-          const queued = await api.startLibraryOp(request);
+          const { id } = await api.startLibraryOp(request);
           markApplied();
-          jobs[kind].push(queued.id);
+          jobs[kind].push(id);
+          queued.current.push(id);
+          // Written down at once: a page reloaded in the middle runs no clean-up.
+          watchedOps.add(id);
+          rememberPendingOp(id);
+          if (closed.current) leaveWatchedOps([id]);
         }
       }
       if (closed.current) return;
       await watchJobs(plan, jobs, { movie: targetName(movie), series: targetName(series) });
     } catch (error) {
-      if (closed.current) return;
-      upsert("failed", t("split.progressStepFailed", { reason: describeError(error) }));
+      const reason = t("split.progressStepFailed", { reason: describeError(error) });
+      if (closed.current) { onError?.(new Error(reason)); return; }
+      upsert("failed", reason);
       setShowRetry(true);
     }
   };
@@ -264,6 +277,8 @@ export function LibrarySplitDialog({ library, onClose, onApplied }: {
       }
       if (!allTerminal) return;
       finished = true;
+      for (const id of queued.current) { forgetPendingOp(id); watchedOps.delete(id); }
+      queued.current = [];
       stopPolling();
       setMoving(false);
       if (failed.length) {
@@ -276,12 +291,17 @@ export function LibrarySplitDialog({ library, onClose, onApplied }: {
       else upsert("done", t("split.done"));
     };
     setMoving(true);
+    let misses = 0;
+    const again = () => { pollTimer.current = window.setTimeout(() => void poll(), POLL_MS); };
     const poll = async () => {
       try {
         await tick();
-        if (!closed.current && !finished) pollTimer.current = window.setTimeout(() => void poll(), 1500);
+        misses = 0;
+        if (!closed.current && !finished) again();
       } catch (error) {
         if (closed.current) return;
+        // The moves run on the server, so one unanswered question says nothing about them.
+        if ((misses += 1) <= POLL_MISSES) { again(); return; }
         setMoving(false);
         upsert("failed", t("split.progressStepFailed", { reason: describeError(error) }));
         setShowRetry(true);
@@ -313,7 +333,10 @@ export function LibrarySplitDialog({ library, onClose, onApplied }: {
           {showRetry && <p className="identify-hint">{t("split.retryHint")}</p>}
           {showRetry && <button type="button" onClick={() => void retry()}>{t("common.retry")}</button>}
         </> : !plan && !loadError ? <p className="identify-hint">{t("split.loading")}</p>
-          : loadError ? <p className="login-error">{loadError}</p>
+          : loadError ? <>
+            <p className="login-error">{loadError}</p>
+            <button type="button" onClick={() => void loadPlan()}>{t("common.retry")}</button>
+          </>
           : plan && step === 1 ? <>
             <p>{t("split.intro", {
               movies: t("split.movieCount", { count: plan.counts.movies }),
