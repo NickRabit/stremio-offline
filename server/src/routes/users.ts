@@ -1,6 +1,7 @@
 import type express from "express";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_SESSION_DAYS, hashPassword, isSessionDays } from "../auth.js";
+import { roleAfterEdit, roleForPermissions } from "../account-roles.js";
 import { removeAccountFromDevices } from "../device-accounts.js";
 import { withholdAddonInstallation } from "../addon-installation.js";
 import { AppError } from "../errors.js";
@@ -184,6 +185,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     if (role === "admin" && child) {
       throw new AppError("An administrator cannot be a child account.", "err.invalidRequest", 400);
     }
+    const permissions = permissionsOf(req.body?.permissions, newUserPermissions());
     const record: UserRecord = {
       id: newUserId(store.users().map((user) => user.id)),
       username,
@@ -193,7 +195,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       child,
       catalogue: child && catalogue,
       createdAt: new Date().toISOString(),
-      permissions: permissionsOf(req.body?.permissions, newUserPermissions()),
+      permissions,
+      roleId: roleForPermissions(permissions),
       permissionsVersion: 0,
     };
     await update(role === "admin" ? { change: "adminCreated", accountId: record.id } : undefined, () => store.update((state) => {
@@ -342,6 +345,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           ...(nextUnlock === undefined ? {} : { unlock: nextUnlock }),
           ...(cutOff ? { secret: randomBytes(32).toString("hex"), revoked: {} } : {}),
           permissions,
+          roleId: roleAfterEdit(user, { role: nextRole, permissions }),
         };
         if (homeList === null) delete next.homeList;
         else if (homeList !== undefined) next.homeList = homeList;

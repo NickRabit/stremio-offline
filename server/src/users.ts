@@ -59,7 +59,12 @@ export interface UserRecord {
   lastSeenAt?: string;
   /** Revoked sessions by identifier; the value is when they would have expired. */
   revoked?: Record<string, number>;
+  /** The role's download rights, written with it. An older server and older clients read this
+   *  copy; see `assignRoles` for the case where they changed it. */
   permissions: UserPermissions;
+  /** The role an ordinary account holds, see account-roles.ts. Kept on an administrator and a
+   *  child too, for whom it is not used while they are one. Absent only before `load()`. */
+  roleId?: string;
   /** Bumped by every change to role, permissions, child flags, disabled, or to any
    *  visibleTo / allowedUsers list this user enters or leaves. A request
    *  captures it and re-checks it before it issues a resource. */
