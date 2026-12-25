@@ -3190,7 +3190,7 @@ const attachBrowseMeta = async <T extends { path: string; kind: string; name?: s
   const backfill = wanted && !options.prewarm && scheduleMetaBackfill(known!.type, known!.id, language);
   // The move dialog offers only the libraries that take what it is about to hand them,
   // and a row without a binding has no kind to compare -- the server stays the backstop.
-  const titled = known && (known.type === "movie" || known.type === "series") ? { titleType: known.type } : {};
+  const titled = known && (known.type === "movie" || known.type === "series") ? { titleType: known.type, titleId: known.id } : {};
   return { item: { ...item, ...safeExtra, ...titled }, backfill };
 };
 

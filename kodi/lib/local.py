@@ -206,12 +206,11 @@ class LocalPage(GridPage):
         fallback = local_model.given_title(raw)
         if fallback and (kind == "file" or fallback["type"] == "movie"):
             return dict(fallback, name=str(raw.get("catalogName") or "")), False
-        ok, info = self._title_info(turn, path)
+        ok, info = (False, {}) if fallback else self._title_info(turn, path)
         if not self.current(turn):
             return None, False
         resolved = local_model.given_title(info) if ok else None
-        title = resolved
-        title = title or fallback
+        title = fallback or resolved
         if not title:
             return None, False
         nested = False

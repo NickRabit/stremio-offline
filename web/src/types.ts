@@ -1031,7 +1031,7 @@ export interface BrowseMeta {
   year?: string; description?: string; catalogName?: string; match?: LibraryMatch; skipLookup?: boolean; skipMosaic?: boolean; suggestion?: MatchSuggestion;
   /** The kind of the title this row is bound to. Absent when nothing is bound, and the
    *  move dialog then offers every library rather than refusing on a guess. */
-  titleType?: "movie" | "series";
+  titleType?: "movie" | "series"; titleId?: string;
 }
 export interface BrowseFolder extends BrowseMeta {
   path: string; name: string; fileCount: number; size: number; poster?: string; wide?: string;
