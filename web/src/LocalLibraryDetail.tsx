@@ -119,6 +119,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const [selected, setSelected] = useState<Stream | null>(null);
   /** The source list the detail has already reported a selection for. A null report only counts
    *  once that list is the one on screen, so a list still loading is not a refusal. */
+  /** The file shown before its other copies came; they must not take the selection from it. */
+  const [shownFirst, setShownFirst] = useState<Stream | null>(null);
   const [decidedSources, setDecidedSources] = useState<Stream[] | null>(null);
   const sourcesRef = useRef(sources);
   sourcesRef.current = sources;
@@ -198,6 +200,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     setSources(null);
     setError("");
     setIdentity(null);
+    setShownFirst(null);
     let enough: number | undefined;
     const run = async () => {
       try {
@@ -214,7 +217,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
           // The other copies are worth a short wait, or the choice of a version would jump under
           // the viewer; a lookup that hangs must not keep a file that is ready from playing.
           const known = direct;
-          if (known) enough = window.setTimeout(() => { if (live()) setSources([known]); }, COPIES_WAIT_MS);
+          if (known) enough = window.setTimeout(() => { if (live()) { setSources([known]); setShownFirst(known); } }, COPIES_WAIT_MS);
           let copies: Stream[] = [];
           try {
             const preview = await api.libraryIdentity(item.path, controller.signal);
@@ -491,6 +494,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     {...(episodeCard ? { episodeCard } : {})}
     {...(onOpenFolder ? { onOpenFolder } : {})}
     sources={sources}
+    {...(shownFirst ? { initialSource: shownFirst } : {})}
     {...(folderSource ? { preferredSource: folderSource } : {})}
     {...(resumeStableKey ? { resumeStableKey } : {})}
     {...(error ? { sourceError: error } : {})}

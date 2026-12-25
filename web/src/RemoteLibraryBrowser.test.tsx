@@ -837,6 +837,25 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(shuffleCalls.starts).toHaveLength(2);
   });
 
+  it("lets Play random in another folder take the place of one still being asked for", async () => {
+    browse = (url) => url.searchParams.get("parentId") === "box"
+      ? json(page([movie("2", "Two")])) : json(page([folder("box", "Box"), movie("1", "One")]));
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    shuffleStart = () => shuffleCalls.starts.length === 1 ? first.promise : second.promise;
+    await openRootLibrary();
+    await click(host.querySelector('button[aria-label="Play random"]')!);
+    await click(tileButtons()[0]!);
+    await click(host.querySelector('button[aria-label="Play random"]')!);
+    expect(shuffleCalls.starts).toHaveLength(2);
+    first.resolve(json({ error: "gone" }, 500));
+    await flush();
+    await click(host.querySelector('button[aria-label="Play random"]')!);
+    expect(shuffleCalls.starts).toHaveLength(2);
+    second.resolve(json({ error: "none" }, 404));
+    await flush();
+  });
+
   it("stops looking for the catalogue episode after twenty additional pages", async () => {
     const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } };
     const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };

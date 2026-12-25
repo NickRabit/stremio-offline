@@ -3,7 +3,7 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { X } from "lucide-react";
 import { api, describeError } from "./api";
-import { rememberPendingOp } from "./pending-library-ops";
+import { forgetPendingOp, leaveWatchedOps, rememberPendingOp, watchedOps } from "./pending-library-ops";
 import { serverText, t, useI18n } from "./i18n";
 import {
   defaultDestinations, eligibleChildren, groupCounts, joinLibraryRoot, movableItems, splitMoveRequests, preselectTarget, sortedItems, summaryLines,
@@ -85,7 +85,7 @@ export function LibrarySplitDialog({ library, onClose, onApplied, onError }: {
     return () => {
       stale = true;
       closed.current = true;
-      queued.current.forEach(rememberPendingOp);
+      leaveWatchedOps(queued.current);
       stopPolling();
     };
   }, [library.id]);
@@ -204,7 +204,10 @@ export function LibrarySplitDialog({ library, onClose, onApplied, onError }: {
           markApplied();
           jobs[kind].push(id);
           queued.current.push(id);
-          if (closed.current) rememberPendingOp(id);
+          // Written down at once: a page reloaded in the middle runs no clean-up.
+          watchedOps.add(id);
+          rememberPendingOp(id);
+          if (closed.current) leaveWatchedOps([id]);
         }
       }
       if (closed.current) return;
@@ -274,6 +277,7 @@ export function LibrarySplitDialog({ library, onClose, onApplied, onError }: {
       }
       if (!allTerminal) return;
       finished = true;
+      for (const id of queued.current) { forgetPendingOp(id); watchedOps.delete(id); }
       queued.current = [];
       stopPolling();
       setMoving(false);

@@ -297,7 +297,7 @@ describe("LocalLibraryDetail discovery", () => {
   it("offers the clicked file when the lookup of its other copies hangs, and adds them once they come", async () => {
     const held = deferred<Response>();
     identityHandler = () => held.promise;
-    copies = () => json([copy("B/Heat.mkv", "Heat.mkv", 3_000_000_000)]);
+    copies = () => json([copy("B/Larger.mkv", "Larger.mkv", 90_000_000_000)]);
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
     try {
       const { props } = await render(file());
@@ -308,7 +308,9 @@ describe("LocalLibraryDetail discovery", () => {
       held.resolve(json(identity({ path: props.item.path, bound: { type: "movie", id: "tt1", name: "Heat" } })));
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(calls.localStreams).toHaveLength(1);
-      expect(play()?.disabled).toBe(false);
+      // The larger copy that came late must not take the place of the file already offered.
+      expect(host.querySelector(".detail-tech")!.textContent).toContain(props.item.path.split("/").at(-1)!);
+      expect(host.querySelector(".detail-tech")!.textContent).not.toContain("Larger.mkv");
     } finally { vi.useRealTimers(); }
   });
 

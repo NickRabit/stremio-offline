@@ -302,7 +302,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [shuffleRun, setShuffleRun] = useState<RemoteShuffleRun | null>(null);
   const shuffleRunRef = useRef<RemoteShuffleRun | null>(null);
-  const startingRandom = useRef(false);
+  const startingRandom = useRef<string | null>(null);
   const shuffleAbort = useRef<AbortController | null>(null);
   const shuffleReturn = useRef<{
     detail: RemoteItem | null;
@@ -1762,11 +1762,14 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const startRandom = async () => {
     const library = selectedRef.current;
     // A second press would cancel the first one's title and be cancelled by it in turn.
-    if (!library || startingRandom.current) return;
-    startingRandom.current = true;
+    if (!library) return;
+    const place = `${library.id}/${parentId ?? ""}`;
+    if (startingRandom.current === place) return;
+    startingRandom.current = place;
     endShuffle();
     try {
       const answer = await api.startShuffle({ remote: { libraryId: library.id, ...(parentId === undefined ? {} : { parentId }) } });
+      if (startingRandom.current !== place) { void api.deleteShuffle(answer.id).catch(() => undefined); return; }
       const run: RemoteShuffleRun = {
         id: answer.id,
         libraryId: library.id,
@@ -1775,11 +1778,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         hasPrevious: false,
       };
       const played = await playShuffleItem(library, answer.item, run);
-      if (!played) endShuffle();
+      if (!played && startingRandom.current === place) endShuffle();
     } catch (error) {
+      if (startingRandom.current !== place) return;
       if (error instanceof ApiError && error.status === 404) onNotify?.(t("library.playRandomEmpty"));
       else onError(error);
-    } finally { startingRandom.current = false; }
+    } finally { if (startingRandom.current === place) startingRandom.current = null; }
   };
 
   const nextRandom = async (): Promise<boolean> => {
