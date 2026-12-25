@@ -4151,8 +4151,7 @@ const libraryOps = new LibraryOps({
         });
         if (unwatch.titles.size) await mediaServerPersonal.forgetTitlePositions(operation.ownerUserId, unwatch.titles);
       } else {
-        change.stillMay?.();
-        await clearGeneratedArt(resolved.key);
+        await clearGeneratedArt(resolved.key, change.stillMay);
         const info = await stat(resolved.absolute);
         (info.isDirectory() ? scheduleFolderArtwork : scheduleFileArtwork)(resolved.key);
       }

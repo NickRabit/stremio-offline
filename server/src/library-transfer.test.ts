@@ -393,3 +393,17 @@ test("a source that goes reports nothing", async () => {
     await assert.rejects(stat(source));
   } finally { await rm(root, { recursive: true, force: true }); }
 });
+
+test("a move or a copy called off at its start leaves both sides as they were", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "transfer-called-off-"));
+  try {
+    await writeFile(path.join(root, "a.mkv"), "video");
+    for (const move of [true, false]) {
+      await assert.rejects(transferLibraryPath(path.join(root, "a.mkv"), path.join(root, "b.mkv"), move, undefined, {
+        starting: () => { throw new Error("withdrawn"); },
+        beforePublish: async () => undefined, beforeSourceRemoval: async () => undefined,
+      }), /withdrawn/);
+      assert.deepEqual(readdirSync(root), ["a.mkv"]);
+    }
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

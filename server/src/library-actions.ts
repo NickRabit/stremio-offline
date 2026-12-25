@@ -51,7 +51,7 @@ export interface LibraryActionDeps {
 
 export interface LibraryActions {
   forgetLibraryPath(key: string): Promise<Set<string>>;
-  clearGeneratedArt(key: string): Promise<void>;
+  clearGeneratedArt(key: string, stillMay?: () => void): Promise<void>;
   remapPersonalState(key: string, nextKey: string): Promise<void>;
   relocateLibraryPath(key: string, nextKey: string, pin?: boolean): Promise<void>;
   relocateArtwork(items: string[], relative: string, nextRelative: string): Promise<void>;
@@ -268,7 +268,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
 
   /** Generated thumbnails of a path and everything under it. A changed binding makes them stale:
    *  the poster of the old title, a season folder's picture, or a frame grabbed while unmatched. */
-  const clearGeneratedArt = async (key: string) => {
+  const clearGeneratedArt = async (key: string, stillMay?: () => void) => {
     // One pass over the keys: a season folder sits between every episode in it and the title, and
     // removing it once per file would be thousands of lookups over a whole series.
     const keys = new Set<string>([key]);
@@ -279,6 +279,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
       // binding makes that one stale exactly like the files' own.
       for (const folder of foldersBetween(key, file.relative)) keys.add(folder);
     }
+    stillMay?.();
     for (const target of keys) await removeGeneratedArt(target);
   };
 
@@ -501,9 +502,8 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     progress: TransferProgress | undefined, journal: OpsJournal | undefined, stillMay?: () => void,
   ) => {
     await journal?.record({ ...step });
-    // Nothing has changed yet, and the write of the journal was the last wait.
-    stillMay?.();
     const result = await transferLibraryPath(source, target, move, progress, {
+      ...(stillMay ? { starting: stillMay } : {}),
       staging: async (name) => {
         step.staging = name;
         await journal?.record({ ...step });

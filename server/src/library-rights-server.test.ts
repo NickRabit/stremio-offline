@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, before, test } from "node:test";
@@ -164,13 +164,19 @@ test("a library role is enough to look after that library, and only that one", a
   assert.deepEqual([...new Set(await rooted("?for=files"))], [films]);
 });
 
-test("a disk's answer reaches an ordinary account without the path on the host", async () => {
+test("a disk's answer reaches an ordinary account without the path on the host", { skip: process.getuid?.() === 0 && "root ignores the permission bits" }, async () => {
   const { cookie } = accounts.manager;
-  await put("films/Taken/One.mkv");
-  const long = "x".repeat(400);
-  const answer = await send(cookie, "POST", "/api/library/folder", { path: libraries.films, name: long });
-  assert.ok(answer.status >= 400);
-  assert.equal(answer.text.includes(workDir), false, answer.text);
+  await put("films/Locked/One.mkv");
+  const locked = path.join(workDir, "media", "films", "Locked");
+  await chmod(locked, 0o555);
+  try {
+    const answer = await send(cookie, "DELETE", `/api/library/item?path=${encodeURIComponent(`${libraries.films}/Locked/One.mkv`)}`);
+    assert.ok(answer.status >= 400, answer.text);
+    assert.equal(answer.text.includes(workDir), false, answer.text);
+    assert.equal(await exists("films/Locked/One.mkv"), true);
+    const asOwner = await send(adminCookie, "DELETE", `/api/library/item?path=${encodeURIComponent(`${libraries.films}/Locked/One.mkv`)}`);
+    assert.ok(asOwner.text.includes(locked), "the disk did refuse, and the administrator is told where");
+  } finally { await chmod(locked, 0o755); }
 });
 
 test("a job covers every item it names, and only its owner sees or stops it", async () => {
