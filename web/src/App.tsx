@@ -115,7 +115,7 @@ import { ViewBoundary } from "./view-boundary";
 import { rememberedStartView, rememberStartView, resolveStartView } from "./start-view";
 import { checkServerVersion, reloadForUpdate, reloadPage, takeUpdateResume, updatePending } from "./app-update";
 import { draftEdits, hasUnsavedDrafts, useUnsavedDraft } from "./unsaved-drafts";
-import { forgetPendingOp, pendingOps, rememberPendingOp } from "./pending-library-ops";
+import { forgetPendingOp, OPS_LEFT_EVENT, pendingOps, rememberPendingOp, watchedOps } from "./pending-library-ops";
 import { viewAllowed } from "./view-allowed";
 import { layoutKey, rememberedLayout, rememberLayout } from "./layout-memory";
 import { rememberedRootCount } from "./remote-roots-memory";
@@ -2532,6 +2532,12 @@ export function App() {
     const timer = window.setInterval(() => void tick(true), 2000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [ready, view, scanning, session?.role]);
+  const [opsLeft, setOpsLeft] = useState(0);
+  useEffect(() => {
+    const left = () => setOpsLeft((count) => count + 1);
+    window.addEventListener(OPS_LEFT_EVENT, left);
+    return () => window.removeEventListener(OPS_LEFT_EVENT, left);
+  }, []);
   const operationsActive = libraryOps.some((job) => job.status === "running" || job.status === "paused");
   useEffect(() => {
     // The library operations queue is administrator-only, reading included: polling it as an
@@ -2548,6 +2554,8 @@ export function App() {
         const completed: Array<{ job: LibraryOpsState; reveal: boolean }> = [];
         const pending = pendingOps();
         for (const job of jobs.jobs) {
+          // An open dialog tells the end of its own jobs; seen here first, the end would be lost to both.
+          if (watchedOps.has(job.id)) continue;
           const previous = opsStatus.current.get(job.id);
           const terminal = job.status === "completed" || job.status === "failed" || job.status === "cancelled";
           if (terminal && (previous ? previous === "running" || previous === "paused" : pending.includes(job.id))) completed.push({ job, reveal: previous !== undefined });
@@ -2565,7 +2573,7 @@ export function App() {
     // notice one -- and slow enough not to ask the server every second for nothing.
     const timer = window.setInterval(() => void tick(true), operationsActive ? 1000 : 5000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [ready, view, session?.role, operationsActive, browsePath]);
+  }, [ready, view, session?.role, operationsActive, browsePath, opsLeft]);
   useEffect(() => { if (ready && view === "library") void loadSuggestionCount(); }, [ready, view, session?.role, scanEpoch]);
   // Confirming the last title takes the button away with it, and a filter nobody can switch
   // off would leave the listing empty for good.
@@ -2897,23 +2905,26 @@ export function App() {
     if (!played) endShuffle();
     return played;
   };
-  const startingRandom = useRef(false);
+  const startingRandom = useRef<string | null>(null);
   const startRandom = async (path: string) => {
     setMenuFor(null);
-    if (startingRandom.current) return;
-    startingRandom.current = true;
+    // A second press would only cancel the first; one in another folder takes its place.
+    if (startingRandom.current === path) return;
+    startingRandom.current = path;
     endShuffle();
     try {
       const answer = await api.startShuffle({ path });
+      if (startingRandom.current !== path) { void api.deleteShuffle(answer.id).catch(() => undefined); return; }
       await playShuffleItem(answer.item, {
         id: answer.id,
         ...(answer.upcoming ? { upcoming: answer.upcoming } : {}),
         hasPrevious: false,
       });
     } catch (error) {
+      if (startingRandom.current !== path) return;
       if (error instanceof ApiError && error.status === 404) notify(t("library.playRandomEmpty"));
       else fail(error);
-    } finally { startingRandom.current = false; }
+    } finally { if (startingRandom.current === path) startingRandom.current = null; }
   };
   const nextRandom = async () => {
     const current = shuffleStateRef.current;

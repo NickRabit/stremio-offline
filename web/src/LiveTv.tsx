@@ -70,12 +70,11 @@ export function LiveTvProvider({ account, enabled, children }: { account: string
   const want = useCallback(() => {
     if (!enabled || Date.now() - readAt.current < FRESH_MS) return;
     readAt.current = Date.now();
-    let left = PROBE_RETRIES_MS.length;
+    let tries = 0;
     const read = () => void api.liveTelevisions().then(({ targets }) => { if (account === current.current) setTelevisions(targets ?? []); }, () => {
       if (account !== current.current) return;
       // Nothing asks again by itself on a page that is already open, and Play on TV would stay away.
-      if (left > 0) retry.current = window.setTimeout(read, PROBE_RETRIES_MS[PROBE_RETRIES_MS.length - left--]);
-      else readAt.current = -Infinity;
+      retry.current = window.setTimeout(read, PROBE_RETRIES_MS[Math.min(tries++, PROBE_RETRIES_MS.length - 1)]);
     });
     read();
   }, [account, enabled]);

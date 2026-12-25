@@ -103,8 +103,12 @@ describe("Play on TV", () => {
       await act(async () => { root.render(<LiveTvProvider account="owner" enabled><Sender request={movie}/></LiveTvProvider>); });
       await rest(0);
       expect(button("send")).toBeUndefined();
-      down = false;
       await rest(5_000);
+      await rest(15_000);
+      await rest(60_000);
+      expect(button("send")).toBeUndefined();
+      down = false;
+      await rest(60_000);
       expect(button("send")).toBeDefined();
     } finally { vi.useRealTimers(); }
   });

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LibrarySplitDialog } from "./LibrarySplitDialog";
 import { folderNameError, joinLibraryRoot } from "./library-split";
+import { watchedOps } from "./pending-library-ops";
 import { t, setLocale } from "./i18n";
 import type { LibraryOpsState, LibraryView, SplitPlan, SplitPlanItem } from "./types";
 
@@ -407,6 +408,28 @@ it("moves the titles even when it is closed while the library is being made, and
   expect(mutating().filter((call) => call.url === "/api/library/ops").map((call) => call.body.target)).toEqual(["lib_late"]);
   expect(JSON.parse(localStorage.getItem("library-ops-pending")!)).toEqual(["job1"]);
   root = createRoot(host);
+});
+
+it("writes a queued job down at once, and crosses it out once the dialog has told its end", async () => {
+  localStorage.clear();
+  let status: "running" | "completed" = "running";
+  await open(planOf({ children: [seriesChild], items: [item({ key: "m1", label: "Alien", kind: "movie" })] }));
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "/api/libraries" && init?.method === "POST") return json(createdLibrary("lib_new", "Films"), 201);
+    if (url === "/api/library/ops" && init?.method === "POST") return json({ id: "job1" });
+    if (url === "/api/library/ops") return json({ jobs: [job({ id: "job1", status, total: 1, done: status === "running" ? 0 : 1 })] });
+    return base(url, init);
+  });
+  await click(t("split.next"));
+  await click(t("split.next"));
+  await click(t("split.start"));
+  await flush(20);
+  expect(localStorage.getItem("library-ops-pending")).toBe('["job1"]');
+  expect(watchedOps.has("job1")).toBe(true);
+  status = "completed";
+  await vi.waitFor(() => expect(localStorage.getItem("library-ops-pending")).toBeNull(), 4_000);
+  expect(watchedOps.has("job1")).toBe(false);
 });
 
 it("joins a library root with the folder name using the parent's separator", () => {

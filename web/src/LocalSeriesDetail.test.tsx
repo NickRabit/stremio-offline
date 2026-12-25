@@ -167,20 +167,20 @@ describe("useLocalSeries", () => {
       await new Promise((done) => setTimeout(done, 0));
       running -= 1;
       const season = Number(path.at(-1));
-      const items = path === "Show" ? [1, 2, 3].map((number) => ({ kind: "folder", path: `Show/Season ${number}`, name: `Season ${number}`, fileCount: 1, size: 1 }))
+      const items = path === "Show" ? Array.from({ length: 9 }, (_, index) => index + 1).map((number) => ({ kind: "folder", path: `Show/Season ${number}`, name: `Season ${number}`, fileCount: 1, size: 1 }))
         : [{ kind: "file", ...episode(`${path}/Show - S0${season}E01 - One.mkv`, season, 1) }];
       return json({ path, items, total: items.length, pending: false });
     }));
     const shown = () => host.querySelectorAll("[data-path]").length;
     await act(async () => { root.render(<SeriesProbe path="Show"/>); });
-    for (let step = 0; step < 6; step += 1) await flush();
-    expect(shown()).toBe(3);
-    expect(most).toBe(3);
+    for (let step = 0; step < 12; step += 1) await flush();
+    expect(shown()).toBe(9);
+    expect(most).toBe(6);
     down = true;
     await act(async () => { root.render(<SeriesProbe path="Show" revision={1}/>); });
     await flush();
     await flush();
-    expect(shown()).toBe(3);
+    expect(shown()).toBe(9);
     expect(host.firstElementChild?.getAttribute("data-error")).toBe("");
   });
 

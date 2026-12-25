@@ -62,14 +62,29 @@ export function episodeName(file: BrowseFile): string {
   return rest || file.label;
 }
 
+/** At most this many folders of one show are read at once: more would only wait in the browser
+ *  with their time already running out. */
+const READS_AT_ONCE = 6;
+type Turn = <T>(read: () => Promise<T>) => Promise<T>;
+const turns = (): Turn => {
+  let running = 0;
+  const waiting: Array<() => void> = [];
+  return async (read) => {
+    if (running >= READS_AT_ONCE) await new Promise<void>((go) => waiting.push(go));
+    else running += 1;
+    try { return await read(); }
+    finally { const next = waiting.shift(); if (next) next(); else running -= 1; }
+  };
+};
+
 /** Every video under a show's folder, its season folders included, read level by level. */
-async function seriesFiles(path: string, depth = 0): Promise<BrowseFile[]> {
+async function seriesFiles(path: string, depth = 0, turn: Turn = turns()): Promise<BrowseFile[]> {
   const found: BrowseFile[] = [];
   for (let skip = 0; ;) {
-    const page = await api.browse({ path, skip, limit: 120 });
+    const page = await turn(() => api.browse({ path, skip, limit: 120 }));
     // The seasons are read side by side: one after another, a long show took a request's time for each.
     const parts = await Promise.all(page.items.map((item) => item.kind === "file" ? [item]
-      : item.kind === "folder" && depth < 3 ? seriesFiles(item.path, depth + 1) : []));
+      : item.kind === "folder" && depth < 3 ? seriesFiles(item.path, depth + 1, turn) : []));
     for (const part of parts) found.push(...part);
     skip += page.items.length;
     if (!page.items.length || skip >= page.total || found.length >= 4000) return found;

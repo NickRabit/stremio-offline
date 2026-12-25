@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "./App";
 import { setLocale } from "./i18n";
+import { leaveWatchedOps, watchedOps } from "./pending-library-ops";
 import type { BrowseItem, BrowseResult, Settings, UserViews } from "./types";
 import { emptyViews } from "./views";
 
@@ -729,6 +730,19 @@ describe("the end of a library operation", () => {
     await openLibrary();
     await until(() => errorText().includes("The disk is full."), "the failure");
     expect(localStorage.getItem("library-ops-pending")).toBeNull();
+  });
+
+  it("tells the end of a job its dialog left behind, even one it has seen finished before", async () => {
+    localStorage.setItem("library-ops-pending", JSON.stringify(["one"]));
+    watchedOps.add("one");
+    let asked = 0;
+    answering(() => { asked += 1; return [failed("one")]; });
+    await openLibrary();
+    await until(() => asked > 0, "the operations read");
+    await flush();
+    expect(errorText()).not.toContain("The disk is full.");
+    await act(async () => { leaveWatchedOps(["one"]); });
+    await until(() => errorText().includes("The disk is full."), "the failure");
   });
 
   it("tells it on another page too, and asks no more once it is told", async () => {
