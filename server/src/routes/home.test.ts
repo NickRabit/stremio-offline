@@ -2698,6 +2698,7 @@ test("a partial remote answer keeps whatever cards did land and marks the page p
   assert.deepEqual(all.items.map((item) => item.kind), ["library", "remote"]);
   assert.equal(all.total, 2);
   assert.equal(all.partial, true);
+  assert.equal((await allRows(harness, ALICE)).favorites!.partial, true, "and so does the shelf on Home");
 });
 
 test("favourites paging crosses the local tail and the remote pages without repeating a card", async (t) => {

@@ -1167,6 +1167,13 @@ test("a plain account cannot turn retention on, and a film has nothing to delete
     const denied = await api(h.base, `/api/follows/${mine.id}`, { method: "PATCH", as: "B", body: { retention: { afterWatchedDays: 7 } } });
     assert.equal(denied.status, 403);
     assert.equal(await keyOf(denied), "err.followRetentionAdmin");
+    const automatic = await (await api(h.base, "/api/follows", { method: "POST", as: "A", body: { type: "series", id: "tt2", name: "Show" } })).json() as { id: string };
+    const refused = await api(h.base, `/api/follows/${automatic.id}`, {
+      method: "PATCH", as: "A",
+      body: { autoDownload: { startMode: "new", selection: { addonKeys: ["stream-addon"], audioLanguage: "en" } }, retention: { afterWatchedDays: 3 } },
+    });
+    assert.equal(refused.status, 400);
+    assert.equal(h.store.get(automatic.id)?.autoDownload, undefined, "a refused change stores nothing");
 
     const film = await (await api(h.base, "/api/follows", { method: "POST", as: "A", body: { type: "movie", id: "tt9", name: "Film" } })).json() as { id: string };
     const rejected = await api(h.base, `/api/follows/${film.id}`, { method: "PATCH", as: "A", body: { retention: { afterWatchedDays: 1 } } });
