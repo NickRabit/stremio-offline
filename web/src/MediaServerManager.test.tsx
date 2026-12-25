@@ -40,6 +40,7 @@ let kindsReply: MediaServerKindCapabilities[] | undefined;
 let pinPolls: Array<"pending" | "expired" | { state: "linked"; resources: PlexResource[] }>;
 let pinGets: string[];
 let changesReply: "all" | "some" | "none" = "all";
+let identifies = true;
 /** A PATCH the test wants refused, keyed on the row it names. */
 let refusePatch: ((id: string) => Response | undefined) | undefined;
 
@@ -90,7 +91,7 @@ beforeEach(() => {
       connections = connections.map((row) => row.id === server[1] ? { ...row, ...(body as object) } : row);
       return json(connections[0]);
     }
-    if (method === "GET" && url.pathname.endsWith("/changes")) return json({ delete: changesReply });
+    if (method === "GET" && url.pathname.endsWith("/changes")) return json({ delete: changesReply, identify: identifies, refresh: true });
     const patch = /^\/api\/remote-libraries\/([^/]+)$/.exec(url.pathname);
     if (patch && method === "PATCH") {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : {};
@@ -647,6 +648,16 @@ describe("deleting on a connected server", () => {
     expect(box().checked).toBe(true);
     await flush();
     expect(host.textContent).toContain(t("mediaServer.deleteSome"));
+    expect(host.textContent).not.toContain(t("mediaServer.identifyNone"));
+  });
+
+  it("says that identifying takes an administrator of the server", async () => {
+    identifies = false;
+    connections = [connection({ allowChanges: true })];
+    await renderManager();
+    await flush();
+    identifies = true;
+    expect(host.textContent).toContain(t("mediaServer.identifyNone"));
   });
 
   it("tells how to allow it on a Plex server that has it switched off", async () => {

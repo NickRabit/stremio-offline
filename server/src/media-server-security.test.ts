@@ -2117,3 +2117,47 @@ test("a delete is never sent again when the server drops it", async () => {
     await fixture?.close();
   }
 });
+
+test("identifying and refreshing send fixed requests and accept an empty answer", async () => {
+  let fixture: Fixture | undefined;
+  try {
+    fixture = await startServer((req, res) => {
+      if (/RemoteSearch\/(Movie|Series)$/.test(req.url ?? "")) return json(res, []);
+      res.statusCode = 204; res.end();
+    });
+    const transport = open(fixture.origin);
+    await transport.requestJson("searchMatches", { itemId: "item-1", type: "movie", name: "Metropolis", year: 1927 }, "tok");
+    await transport.requestJson("searchMatches", { itemId: "item-1", type: "series", imdb: "tt0017136" }, "tok");
+    await transport.requestJson("applyMatch", { itemId: "item 1", name: "Metropolis", year: 1927, ids: { Tmdb: "19" }, image: "https://images.example/p.jpg", source: "TheMovieDb" }, "tok");
+    await transport.requestJson("refreshItem", { itemId: "item-1" }, "tok");
+    assert.deepEqual(fixture.requests.map((request) => `${request.method} ${request.url}`), [
+      "POST /Items/RemoteSearch/Movie",
+      "POST /Items/RemoteSearch/Series",
+      "POST /Items/RemoteSearch/Apply/item%201?ReplaceAllImages=true",
+      "POST /Items/item-1/Refresh?Recursive=true&MetadataRefreshMode=FullRefresh&ImageRefreshMode=FullRefresh&ReplaceAllMetadata=false&ReplaceAllImages=false",
+    ]);
+    assert.deepEqual(fixture.requests.map(({ body }) => body ? JSON.parse(body) : undefined), [
+      { SearchInfo: { Name: "Metropolis", Year: 1927 }, ItemId: "item-1" },
+      { SearchInfo: { ProviderIds: { Imdb: "tt0017136" } }, ItemId: "item-1" },
+      { Name: "Metropolis", ProviderIds: { Tmdb: "19" }, ProductionYear: 1927, ImageUrl: "https://images.example/p.jpg", SearchProviderName: "TheMovieDb" },
+      undefined,
+    ]);
+    const refused: Array<[string, Record<string, unknown>]> = [
+      ["searchMatches", { itemId: "a", type: "episode", name: "x" }],
+      ["searchMatches", { itemId: "a", type: "movie" }],
+      ["searchMatches", { itemId: "a", type: "movie", imdb: "19" }],
+      ["applyMatch", { itemId: "a/b", name: "x", ids: { Tmdb: "1" } }],
+      ["applyMatch", { itemId: "a", name: "x", ids: {} }],
+      ["applyMatch", { itemId: "a", name: "x", ids: { "a/b": "1" } }],
+      ["applyMatch", { itemId: "a", name: "x", ids: { Tmdb: 1 } }],
+      ["refreshItem", { itemId: "a", replace: true }],
+    ];
+    for (const [operation, args] of refused) {
+      await assert.rejects(transport.requestJson(operation as "refreshItem", args as never, "tok"), { code: "invalid-input" }, JSON.stringify(args));
+    }
+    assert.equal(fixture.requests.length, 4);
+    await transport.close();
+  } finally {
+    await fixture?.close();
+  }
+});

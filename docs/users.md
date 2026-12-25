@@ -46,7 +46,7 @@ rows, and sees only the libraries and addons granted to them. A role adds four r
 | --- | --- |
 | **Download to the library** | Queue downloads onto the server. |
 | **Save to this device** | Save allowed content to the device the person is using. |
-| **Edit titles** | Match a file to its title, confirm suggestions, change artwork and the choices about lookups. Where a library writes NFO files, a confirmed match writes one. |
+| **Edit titles** | Match a file to its title, confirm suggestions, change artwork and the choices about lookups. Where a library writes NFO files, a confirmed match writes one. In a library of a media server it covers [identifying titles there](#identifying-on-a-media-server). |
 | **Manage files** | Delete, move, copy and rename files and create folders. A delete takes the favourites and playback positions of everybody for that file with it, and the question before it says so. In a library of a media server it covers [deleting titles there](#deleting-on-a-media-server). |
 
 **Settings → Users → Roles** lists the roles and who holds them, and adds up to 20
@@ -67,7 +67,7 @@ where the file is and where it goes, copying only where it goes.
 A film, an episode, a season or a whole series can be deleted on Jellyfin, Emby and Plex
 from its detail or its menu. It is off until an administrator ticks **Allow changes on
 this server** at the connection in **Settings → Libraries**; the connection then says what the
-connected account may delete there. The action shows only to people with **Manage
+connected account may do there. The action shows only to people with **Manage
 files** in that library, and only where the server would really do it. On Plex,
 **Allow media deletion** has to be on in the server's Library settings.
 
@@ -96,6 +96,29 @@ back. A change on the server in the very moment between the two cannot be caught
 then disappears here from listings and Continue watching; the watch history stays. A star
 also stays when the film or series is one the catalogue knows, because it belongs to the
 title and not to the copy that was deleted.
+
+### Identifying on a media server
+
+When Jellyfin, Emby or Plex took a film or a series for another one, an account with **Edit
+titles** in that library can put it right from the detail or the menu of the title. The same
+switch **Allow changes on this server** has to be on, and on Jellyfin and Emby the connected
+account has to be an administrator of the server.
+
+- The server itself searches, by a name and year or by an IMDb number, and the chosen title is
+  set there. Its name, description and pictures change **for everybody who uses the server**, and
+  so do the episodes of a series. Pictures somebody chose by hand are replaced.
+- **When the library already has that title, Plex makes one title of the two** with the files of
+  both. The dialog says so and asks once more, because deleting that title later deletes them all.
+  Jellyfin and Emby keep two titles. Emby 4.9 shows them as versions of one, but deleting takes
+  only the files of the title it was asked for.
+- Positions and watched marks here stay with the title, under its new name. When Plex joined two,
+  the position in the title that went away is not carried over. A star moves on to the
+  right title, and the wrong one keeps it too until somebody takes it off.
+- **Look up missing data** asks the server to fill in what the title lacks, of a series with all its
+  episodes. Pictures and most of what is there stay, but Plex and Jellyfin 10.10 also put back a
+  name somebody changed by hand and did not lock there. It goes on in the background, and what it found
+  shows the next time the title is opened. On Emby the connected account need not be an
+  administrator for it.
 
 Scanning, adding, removing and setting up a library stay with the administrator,
 and a library manager is never shown where a library lies on the host.
@@ -171,13 +194,15 @@ dialog:
 
 The local and the remote libraries share one **Libraries** pane, one row each,
 the remote rows carrying their provider and type. A remote library is read only:
-this app never renames, moves, deletes or re-scans anything on the Jellyfin or
-Emby server, keeps position and favourites to itself, and an attached library
-arrives administrator-only like a local one. The ticks are the same grant either
-way; a remote tick writes to that library's own account list, so the account's
-other grants are untouched. The credentials that connect to the server are set
-up on the instance's own settings, apart from these grants, and are never shown
-to the accounts.
+unless an administrator allowed changes on its server (see
+[Deleting](#deleting-on-a-media-server) and
+[Identifying](#identifying-on-a-media-server) on a media server), this app
+changes nothing there. It keeps position and favourites to itself, and an
+attached library arrives administrator-only like a local one. The ticks are the
+same grant either way; a remote tick writes to that library's own account list,
+so the account's other grants are untouched. The credentials that connect to the
+server are set up on the instance's own settings, apart from these grants, and
+are never shown to the accounts.
 
 Saving a remote original into a local library requires both the app account’s
 download permission and the native server account’s content-download permission.

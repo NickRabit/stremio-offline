@@ -196,6 +196,9 @@ const TABLE: Record<string, ErrorClassification> = {
   "err.remoteDeleteUnclear": { category: "source", retry: "permanent" },
   "err.remoteDeleteSharedFolder": { category: "source", retry: "permanent" },
   "err.remoteDeleteElsewhere": { category: "configuration", retry: "permanent" },
+  "err.remoteChangeNotAllowed": { category: "configuration", retry: "permanent" },
+  "err.remoteMatchChanged": { category: "source", retry: "action" },
+  "err.remoteMatchJoins": { category: "source", retry: "action" },
   "err.remoteDeleteUnchecked": { category: "source", retry: "manual" },
   "err.traktWatchlistUnsupported": { category: "configuration", retry: "permanent" },
 };

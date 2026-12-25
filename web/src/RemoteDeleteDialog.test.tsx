@@ -64,6 +64,16 @@ const write = async (text: string) => {
 };
 
 describe("deleting on the media server", () => {
+  it("says it does not know when the answer got lost, and offers no second try", async () => {
+    remove = () => { throw new TypeError("network"); };
+    await open();
+    await press();
+    expect(card().querySelector("[role=alert]")!.textContent).toContain("did not say");
+    expect(confirm()).toBeNull();
+    expect(removals).toHaveLength(1);
+    expect(previews).toHaveLength(1);
+  });
+
   it("names the title, its library and server, and deletes with the confirmation it was given", async () => {
     await open();
     expect(card().textContent).toContain("Heavy Trip");

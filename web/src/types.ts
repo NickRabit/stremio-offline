@@ -442,10 +442,19 @@ export interface RemoteDeletion {
   confirmTitle?: string;
 }
 export type RemoteDeletionOutcome = "deleted" | "gone" | "not-deleted" | "unknown";
-/** What a remote library or source may be used for. `delete` on a library only says that its
- *  items are worth asking about; an item's own answer decides. */
+/** What the media server's own search found for a title. `id` is only a place in this answer. */
+export interface RemoteMatches {
+  token: string; name: string; type: "movie" | "series"; server: string; library: string;
+  items: Array<{ id: string; name: string; year?: number; overview?: string; poster?: string; source?: string }>;
+}
+/** `joined`: Plex made one title of two, and `itemId` is the one that stayed. */
+export interface RemoteMatchResult { outcome: "changed" | "joined" | "not-changed" | "unknown"; itemId?: string; name?: string }
+/** What the account the app is signed in with may change on its media server. */
+export interface RemoteChangeRights { delete: "all" | "some" | "none"; identify: boolean; refresh: boolean }
+/** What a remote library or source may be used for. What a library says about changes only means
+ *  that its items are worth asking about; an item's own answer decides. */
 export interface RemoteCapabilities {
-  rename: boolean; move: boolean; delete: boolean; identify: boolean;
+  rename: boolean; move: boolean; delete: boolean; identify: boolean; refresh?: boolean;
   writeArtwork: boolean; downloadToLibrary: boolean; downloadToDevice: boolean;
 }
 /** The member projection of one attached library: no address, no account, no grants. */

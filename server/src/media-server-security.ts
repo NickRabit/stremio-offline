@@ -4,10 +4,11 @@ import { Agent, fetch as undiciFetch } from "undici";
 // undici 8 negotiates HTTP/2 by default. The checked transports stay on HTTP/1.1, as they were
 // with undici 7: streams and ranges through addons and media servers are proven on it, and
 // HTTP/2 is a change of its own, not part of a version update.
+import { MATCH_ID_NAME, MATCH_IDS_MAX } from "./remote-matching.js";
 import { addressRefusal, type AddressPolicy } from "./address-policy.js";
 import {
   MediaServerError,
-  MEDIA_SERVER_DELETE_DEADLINE_MS,
+  MEDIA_SERVER_CHANGE_DEADLINE_MS,
   MEDIA_SERVER_LIMITS,
   isMediaServerKind,
   validateArtworkTag,
@@ -52,6 +53,10 @@ export interface MediaServerOperationArgs {
   /** The rows of a delete check: where each title or episode is on the disk of the server. */
   places: { userId: string; parentId: string; rows: "titles" | "episodes" | "all"; startIndex: number; limit: number };
   deleteItem: { itemId: string };
+  /** The server's own search for the title an item should be. */
+  searchMatches: { itemId: string; type: "movie" | "series"; name?: string; year?: number; imdb?: string };
+  applyMatch: { itemId: string; name: string; year?: number; ids: Record<string, string>; image?: string; source?: string };
+  refreshItem: { itemId: string };
 }
 export type MediaServerOperationName = keyof MediaServerOperationArgs;
 
@@ -837,6 +842,9 @@ const ARGUMENT_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   deleteInfo: ["itemId"],
   places: ["userId", "parentId", "rows", "startIndex", "limit"],
   deleteItem: ["itemId"],
+  searchMatches: ["itemId", "type", "name", "year", "imdb"],
+  applyMatch: ["itemId", "name", "year", "ids", "image", "source"],
+  refreshItem: ["itemId"],
 };
 
 const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
@@ -860,10 +868,13 @@ const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   deleteInfo: ["itemId"],
   places: ["userId", "parentId", "rows", "startIndex", "limit"],
   deleteItem: ["itemId"],
+  searchMatches: ["itemId", "type"],
+  applyMatch: ["itemId", "name", "ids"],
+  refreshItem: ["itemId"],
 };
 
 export interface BuiltRequest {
-  method: "GET" | "POST" | "DELETE";
+  method: "GET" | "POST" | "PUT" | "DELETE";
   url: string;
   body?: string;
   /** What the transport may do with a token for this operation. */
@@ -942,6 +953,24 @@ function playbackFields(args: Record<string, unknown>, progress: boolean): Omit<
     ...(progress && eventName !== undefined ? { eventName: eventName as PlaybackOperationArgs["eventName"] } : {}),
   };
 }
+
+const matchYear = (value: unknown): number | undefined => {
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1800 || value > 3000) throw invalid("The media-server title year is not allowed.");
+  return value;
+};
+const matchText = (value: unknown, max: number): string => {
+  if (typeof value !== "string" || value.length === 0 || value.length > max || CONTROL.test(value)) throw invalid("The media-server title is malformed.");
+  return value;
+};
+const matchIds = (value: unknown): Record<string, string> => {
+  const entries = typeof value === "object" && value !== null && !Array.isArray(value) ? Object.entries(value) : [];
+  if (!entries.length || entries.length > MATCH_IDS_MAX) throw invalid("The media-server title ids are malformed.");
+  return Object.fromEntries(entries.map(([name, id]) => {
+    if (!MATCH_ID_NAME.test(name)) throw invalid("The media-server title ids are malformed.");
+    return [name, matchText(id, 512)];
+  }));
+};
 
 /** Turn a validated operation into the exact request line. The URL is assembled from the
  *  normalized base and encoded segments only, so no raw remote path can bypass this. */
@@ -1165,7 +1194,41 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
       return { method: "GET", url: `${baseUrl}/Users/${encodeURIComponent(pathSegment(args.userId, "userId"))}/Items?${query.toString()}` };
     }
     case "deleteItem":
-      return { method: "DELETE", url: `${baseUrl}/Items/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}`, deadlineMs: MEDIA_SERVER_DELETE_DEADLINE_MS };
+      return { method: "DELETE", url: `${baseUrl}/Items/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}`, deadlineMs: MEDIA_SERVER_CHANGE_DEADLINE_MS };
+    case "searchMatches": {
+      if (args.type !== "movie" && args.type !== "series") throw invalid("The media-server title type is not allowed.");
+      if (args.imdb !== undefined && (typeof args.imdb !== "string" || !/^tt\d{5,12}$/.test(args.imdb))) throw invalid("The IMDb number is malformed.");
+      const year = matchYear(args.year);
+      const info = args.imdb !== undefined
+        ? { ProviderIds: { Imdb: args.imdb } }
+        : { Name: matchText(args.name, 256), ...(year === undefined ? {} : { Year: year }) };
+      return {
+        method: "POST", url: `${baseUrl}/Items/RemoteSearch/${args.type === "movie" ? "Movie" : "Series"}`,
+        body: JSON.stringify({ SearchInfo: info, ItemId: pathSegment(args.itemId, "itemId") }), deadlineMs: MEDIA_SERVER_CHANGE_DEADLINE_MS,
+      };
+    }
+    case "applyMatch": {
+      const year = matchYear(args.year);
+      const body = JSON.stringify({
+        Name: matchText(args.name, 256),
+        ProviderIds: matchIds(args.ids),
+        ...(year === undefined ? {} : { ProductionYear: year }),
+        ...(args.image === undefined ? {} : { ImageUrl: matchText(args.image, 2048) }),
+        ...(args.source === undefined ? {} : { SearchProviderName: matchText(args.source, 128) }),
+      });
+      if (Buffer.byteLength(body, "utf8") > MEDIA_SERVER_LIMITS.requestBody) throw invalid("The media-server title is too large.");
+      return {
+        method: "POST", url: `${baseUrl}/Items/RemoteSearch/Apply/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}?ReplaceAllImages=true`,
+        body, deadlineMs: MEDIA_SERVER_CHANGE_DEADLINE_MS,
+      };
+    }
+    case "refreshItem": {
+      // Everything already there stays; only what is missing is looked up.
+      const query = new URLSearchParams({
+        Recursive: "true", MetadataRefreshMode: "FullRefresh", ImageRefreshMode: "FullRefresh", ReplaceAllMetadata: "false", ReplaceAllImages: "false",
+      });
+      return { method: "POST", url: `${baseUrl}/Items/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}/Refresh?${query.toString()}` };
+    }
   }
 }
 
@@ -1515,7 +1578,8 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
         void response.body?.cancel().catch(() => undefined);
         throw statusFailure(response.status, new Headers(response.headers));
       }
-      if (operation === "playing" || operation === "playingProgress" || operation === "playingStopped" || operation === "logout" || operation === "deleteItem") {
+      if (operation === "playing" || operation === "playingProgress" || operation === "playingStopped" || operation === "logout" || operation === "deleteItem"
+        || operation === "applyMatch" || operation === "refreshItem") {
         void response.body?.cancel().catch(() => undefined);
         return { body: null, headers: new Headers(response.headers) };
       }

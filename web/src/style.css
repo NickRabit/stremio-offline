@@ -4472,6 +4472,7 @@ body:has(.player-party-says) .toast{top:calc(132px + env(safe-area-inset-top,0px
 .remote-delete-name{display:grid;gap:2px}
 .remote-delete-name strong{font-size:16px}
 .remote-delete-name small{color:var(--muted)}
+.remote-identify-overview{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden;margin-top:4px}
 .remote-delete-field{display:grid;gap:6px;overflow-wrap:anywhere}
 .remote-delete-field>span{font-size:13px}
 .remote-delete-field>:is(input,select){width:100%;min-width:0;min-height:44px}

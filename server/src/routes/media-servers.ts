@@ -10,6 +10,7 @@ import { MEDIA_SERVER_LIMITS, MediaServerError, isMediaServerError } from "../me
 import { REMOTE_IMAGE_CACHE_CONTROL, type MediaServerAuthority, type MediaServerManager } from "../media-server-manager.js";
 import { composeMosaic, MosaicCache, mosaicShape } from "../mosaic.js";
 import type { MediaServerDeletions } from "../media-server-delete.js";
+import type { MediaServerMatching } from "../media-server-match-title.js";
 import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.js";
 import { readPlaybackReport, type MediaServerPlaybackReporter } from "../media-server-playing.js";
 import type { MediaServerSources } from "../media-server-sources.js";
@@ -27,6 +28,7 @@ export interface MediaServersDeps extends RouteContext {
   mediaSources: MediaServerSources;
   remotePersonal: MediaServerPersonal;
   deletions: MediaServerDeletions;
+  matching: MediaServerMatching;
   playbackReports: MediaServerPlaybackReporter;
   ownerOf(req: express.Request): ResourceOwner;
   libraryCandidates: LibraryCandidateSource;
@@ -50,6 +52,7 @@ const TEXTS = Object.freeze({
   restricted: "This media-server account has unsupported restrictions.",
   playbackNotAllowed: "The media-server account is not allowed to play this item.",
   noCompatibleStream: "The media server has no compatible direct-play stream for this item.",
+  changeNotAllowed: "The media server does not let the connected account change titles.",
   deleteNotAllowed: "The media server does not let the connected account delete this title.",
   deleteUnclear: "It cannot be told what the media server would delete, so nothing was deleted.",
   deleteSharedFolder: "The media server would delete the whole folder, and other titles are in it. Nothing was deleted.",
@@ -107,6 +110,8 @@ export const toHttpError = (error: MediaServerError): AppError => {
       return new AppError(TEXTS.noCompatibleStream, "err.mediaServerNoCompatibleStream", 422);
     case "bitrate-limit":
       return new AppError(TEXTS.bitrateLimit, "err.mediaServerBitrateLimit", 403);
+    case "change-not-allowed":
+      return new AppError(TEXTS.changeNotAllowed, "err.remoteChangeNotAllowed", 403);
     case "delete-not-allowed":
       return new AppError(TEXTS.deleteNotAllowed, "err.remoteDeleteNotAllowed", 403);
     case "delete-unclear":
@@ -627,6 +632,18 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     assertNoQuery(req.query);
     return deps.deletions.remove(authority, req.params.id, req.params.itemId, body(req), signal);
   }, 200, true));
+  app.post("/api/remote-libraries/:id/items/:itemId/matches", noStore, jsonOnly, handle(async (req, authority, signal) => {
+    assertNoQuery(req.query);
+    return deps.matching.search(authority, req.params.id, req.params.itemId, body(req), signal);
+  }, 200, true));
+  app.post("/api/remote-libraries/:id/items/:itemId/match", noStore, jsonOnly, handle(async (req, authority, signal) => {
+    assertNoQuery(req.query);
+    return deps.matching.apply(authority, req.params.id, req.params.itemId, body(req), signal);
+  }, 200, true));
+  app.post("/api/remote-libraries/:id/items/:itemId/refresh", noStore, handle(async (req, authority, signal) => {
+    assertNoQuery(req.query);
+    return deps.matching.refresh(authority, req.params.id, req.params.itemId, signal);
+  }, 202, true));
   app.post("/api/remote-libraries/:id/items/:itemId/playing", handle(async (req, authority) => {
     assertNoQuery(req.query);
     const report = readPlaybackReport(body(req));

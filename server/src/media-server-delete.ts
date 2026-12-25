@@ -34,6 +34,9 @@ export interface DeletionPreview {
 export type DeletionOutcome = "deleted" | "gone" | "not-deleted" | "unknown";
 
 /** Titles of one server, whichever connection or library here leads to them. */
+/** What a proxy in front of the server answers when it stopped waiting for it. */
+export const gatewayGaveUp = (status: number): boolean => status === 408 || (status >= 502 && status <= 504);
+
 export interface ServerTitles { provider: MediaServerKind; serverId: string; itemIds: ReadonlySet<string> }
 
 export interface MediaServerDeletionsDeps {
@@ -44,6 +47,8 @@ export interface MediaServerDeletionsDeps {
   markGone(titles: ServerTitles): Promise<void>;
   /** Drops what was found before the titles went. */
   forgetSearches(connectionId: string): void;
+  /** The servers a title is being changed on right now. */
+  running: Set<string>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
 }
@@ -73,7 +78,6 @@ const stampOf = (change: RemoteChange, found: ProviderDeletion): string => creat
  *  only when everything read again right before it is the same. */
 export class MediaServerDeletions {
   private readonly snapshots = new Map<string, Snapshot>();
-  private readonly running = new Set<string>();
   private readonly now: () => number;
   private readonly sleep: (ms: number) => Promise<void>;
 
@@ -83,7 +87,7 @@ export class MediaServerDeletions {
   }
 
   async preview(authority: MediaServerAuthority, libraryId: unknown, itemId: unknown, signal?: AbortSignal): Promise<DeletionPreview> {
-    const change = await this.deps.mediaServers.openChange(authority, libraryId, itemId, signal);
+    const change = await this.deps.mediaServers.openChange(authority, "manageFiles", libraryId, itemId, signal);
     const found = await this.read(change);
     const { item } = found;
     const typed = item.type === "season" || item.type === "series" || found.folder !== undefined;
@@ -125,10 +129,10 @@ export class MediaServerDeletions {
     }
     this.snapshots.delete(token as string);
 
-    const change = await this.deps.mediaServers.openChange(authority, libraryId, itemId, signal);
+    const change = await this.deps.mediaServers.openChange(authority, "manageFiles", libraryId, itemId, signal);
     const lock = `${change.connection.provider}\u0000${change.connection.serverId}`;
-    if (this.running.has(lock)) throw new MediaServerError("busy", "Another title of the server is being deleted.");
-    this.running.add(lock);
+    if (this.deps.running.has(lock)) throw new MediaServerError("busy", "Another title of the server is being changed.");
+    this.deps.running.add(lock);
     try {
       const found = await this.read(change);
       if (stampOf(change, found) !== held.stamp) throw changed();
@@ -139,7 +143,7 @@ export class MediaServerDeletions {
       });
       return { outcome };
     } finally {
-      this.running.delete(lock);
+      this.deps.running.delete(lock);
     }
   }
 
@@ -192,7 +196,7 @@ export class MediaServerDeletions {
     this.deps.forgetSearches(change.connection.id);
     if (there === undefined) return "unknown";
     // Without an answer the server may still be at it: a long series takes longer than a request.
-    const answered = failure === undefined || (isMediaServerError(failure) && failure.status !== undefined);
+    const answered = failure === undefined || (isMediaServerError(failure) && failure.status !== undefined && !gatewayGaveUp(failure.status));
     if (there) return answered ? "not-deleted" : "unknown";
     await this.deps.markGone(titles).catch((error: unknown) =>
       log("WARN", "The records of a deleted media-server title were not updated", { connectionId: change.connection.id, reason: error instanceof Error ? error.message : String(error) }));
