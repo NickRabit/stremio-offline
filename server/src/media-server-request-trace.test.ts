@@ -50,6 +50,8 @@ type Operation =
 interface TraceRecord {
   operation: Operation;
   startedAt: number;
+  /** `Date.now()` on arrival: the clock the manager's pacing runs on, which a test may control. */
+  clockAt: number;
   finishedAt?: number;
   retry: boolean;
   failed: boolean;
@@ -131,6 +133,7 @@ class FakeServer {
     const record: TraceRecord = {
       operation,
       startedAt: performance.now(),
+      clockAt: Date.now(),
       retry: this.failed.has(operation),
       failed: false,
       bytes: 0,
@@ -419,6 +422,13 @@ const proofInflight = (harness: Harness): Map<string, { subscribers: number }> =
   (harness.manager as unknown as {
     runtimes: Map<string, { inflight: Map<string, { subscribers: number }> }>;
   }).runtimes.get(harness.connectionId)?.inflight ?? new Map();
+
+const pacingTimerArmed = (harness: Harness): boolean => {
+  const runtime = (harness.manager as unknown as {
+    runtimes: Map<string, Record<"pacer" | "dispatchPacer", { timer: unknown }>>;
+  }).runtimes.get(harness.connectionId);
+  return runtime !== undefined && (runtime.pacer.timer !== undefined || runtime.dispatchPacer.timer !== undefined);
+};
 
 const proofSubscribers = (harness: Harness, operation: string): number | undefined =>
   [...proofInflight(harness)]
@@ -722,13 +732,28 @@ test("the four shared proof reads keep the configured request spacing", async (t
     const ref = contentRef(harness);
     dropRuntime(harness);
     const startedAt = performance.now();
-    await consume(await harness.manager.openOriginal(harness.authority, ref, { method: "GET" }));
+    harness.server.originalDelayMs = 0;
+    // The clock moves only while the pacer holds a request back, so a busy machine that delays an
+    // arrival cannot shorten the next gap.
+    t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() });
+    try {
+      let settled = false;
+      const opening = harness.manager.openOriginal(harness.authority, ref, { method: "GET" }).then(consume);
+      const settle = () => { settled = true; };
+      opening.then(settle, settle);
+      while (!settled) {
+        if (pacingTimerArmed(harness)) t.mock.timers.tick(1);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      await opening;
+    } finally {
+      t.mock.timers.reset();
+    }
     const proofCalls = harness.server.calls.filter((call) =>
       ["item", "ancestors", "versions", "playback-info"].includes(call.operation));
     assert.deepEqual(proofCalls.map((call) => call.operation), ["item", "ancestors", "versions", "playback-info"]);
-    const gaps = proofCalls.slice(1).map((call, index) => call.startedAt - proofCalls[index]!.startedAt);
-    t.diagnostic(`proof-pacing gaps=${gaps.map((gap) => gap.toFixed(2)).join(",")}`);
-    assert.deepEqual(gaps.map((gap) => gap >= 49), [true, true, true]);
+    const gaps = proofCalls.slice(1).map((call, index) => call.clockAt - proofCalls[index]!.clockAt);
+    assert.deepEqual(gaps, [50, 50, 50]);
     diagnostic(t, "proof-paced", startedAt, harness.server.calls);
   }, { networkStartIntervalMs: 50 });
 });
