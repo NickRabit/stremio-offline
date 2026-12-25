@@ -170,4 +170,44 @@ describe("FollowDialog", () => {
     await render({ ...follow, type: "movie", metaId: "tt9", name: "Film", autoDownload: undefined, movie: { releaseKind: "theatrical", theatricalAt: "2026-09-25T23:59:59.999Z", dateUncertain: true } }, []);
     expect(host.textContent).toContain("digital release not announced yet");
   });
+
+  it("says the episodes could not be read and reads them again", async () => {
+    await render();
+    const answers = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    act(() => root.unmount());
+    root = createRoot(host);
+    let failing = true;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => failing && String(url).endsWith("/episodes")
+      ? Promise.resolve(json({ error: "The server is not answering." }, 502)) : answers(url, init));
+    await act(async () => { root.render(<ChildModeProvider child={false} catalogue><FollowDialog follow={follow} libraries={[]} onChanged={() => undefined} onClose={() => undefined} onNotify={() => undefined}/></ChildModeProvider>); });
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("The server is not answering.");
+    failing = false;
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>('[role="alert"] + button')][0]!.click(); });
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelectorAll(".follow-episode").length).toBeGreaterThan(0);
+  });
+
+  it("shows the saved download setup from the save itself, without reading an older one back", async () => {
+    await render();
+    const answers = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+    const saved = { ...follow, revision: follow.revision + 1, autoDownload: { ...follow.autoDownload!, startMode: "new" as const } };
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+      if (String(url) === "/api/source-profiles") return Promise.resolve(json({ profiles: [{
+        id: "balanced", nameKey: "rules.preset.balanced", template: "rules", revision: 1, operations: ["downloadToLibrary"], sizeLimits: {},
+        policy: { schemaVersion: 1, scope: { mode: "allAvailable" }, constraints: { sourceKinds: ["http"], audio: { mode: "preferred", preferred: { preference: "audio" } }, subtitles: { mode: "optional", preferred: { preference: "subtitle" } } }, criteria: [{ kind: "providerOrder", from: "viewer" }], nextEpisode: "profile", existingLocalCopy: "meetsRequirements" },
+      }] }));
+      if (init?.method === "PATCH") return Promise.resolve(json(saved));
+      if (String(url).includes("/by-meta/")) return Promise.resolve(json(follow));
+      if (String(url).includes("/preview")) return Promise.resolve(json({ count: 1 }));
+      return answers(url, init);
+    });
+    const onChanged = vi.fn();
+    await act(async () => { root.render(<ChildModeProvider child={false} catalogue><FollowDialog follow={follow} videos={[{ id: "tt1:1:1", season: 1, episode: 1 }]} libraries={[]} onChanged={onChanged} onClose={() => undefined} onNotify={() => undefined}/></ChildModeProvider>); });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".follow-actions button")!.click(); await new Promise((done) => setTimeout(done, 0)); });
+    await act(async () => { [...host.querySelectorAll<HTMLButtonElement>(".dialog-foot .primary")].at(-1)!.click(); await new Promise((done) => setTimeout(done, 0)); });
+    expect(onChanged).toHaveBeenCalledWith(expect.objectContaining({ revision: saved.revision }));
+    expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/by-meta/"))).toBe(false);
+  });
 });

@@ -86,6 +86,19 @@ it("hands the focus back to a control that was disabled while the form saved", a
   await settle(); expect(document.activeElement).toBe(first);
 });
 
+it("hands the focus back to a control whose part of the dialog was inert while it saved", async () => {
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 5));
+  const last = host.querySelectorAll("button")[3]!;
+  const body = last.parentElement!;
+  last.focus();
+  body.setAttribute("inert", "");
+  await settle();
+  // A browser drops the focus inside an inert part on its own; jsdom does not.
+  last.blur();
+  body.removeAttribute("inert");
+  await vi.waitFor(() => expect(document.activeElement).toBe(last));
+});
+
 it("keeps an all-disabled dialog focused and recovers when a control enables", () => {
   for (const button of host.querySelectorAll("button")) button.disabled = true;
   trigger.focus(); tab(); expect(document.activeElement).toBe(host.querySelector('[role="dialog"]'));

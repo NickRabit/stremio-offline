@@ -118,7 +118,7 @@ import { defaultDownloadSettings } from "./naming.js";
 import { AppError, classifyError, explainedError, failureText, messageKeyOf } from "./errors.js";
 import { applyEnvPasswordReset } from "./env-reset.js";
 import { accessLost, contentOf, Revocations, type AccessClaim, type AccessNeed, type ActiveTransfer, type StopContentOptions } from "./revocation.js";
-import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, oncePerLibrary, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, readsNfo, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer, writesNfo, placed } from "./libraries.js";
+import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, oncePerLibrary, withProbedAccess, parseLibraryPath, downloadingUnder, playingUnder, posixBase, posixDir, posixJoin, readsNfo, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer, writesNfo, placed } from "./libraries.js";
 import { envGrants, grantView, mergeGrants } from "./library-grants.js";
 import { migrateStateFile } from "./library-migrate.js";
 import { LibraryMetaStore } from "./library-meta-store.js";
@@ -4057,10 +4057,13 @@ const libraryOps = new LibraryOps({
       if (libraryHealth.get(library.id)?.unreachable) return "library";
     }
     if (resolved && await playbackUnder(resolved.absolute)) return "playback";
-    if ((operation.op === "move" || operation.op === "copy") && queue.list().some((job) => job.status === "checking" || job.status === "downloading")) {
+    if (operation.op === "move" || operation.op === "copy") {
       const target = await resolveLibraryPath(store.libraries(), operation.target);
-      const writing = await Promise.all(queue.list().filter((job) => job.target && (job.status === "checking" || job.status === "downloading")).map((job) => resolveLibraryPath(store.libraries(), job.target)));
-      if (target && writing.some((job) => job && isInside(job.absolute, target.absolute))) return "download";
+      if (target && await downloadingUnder(store.libraries(), queue.list(), target.absolute)) return "download";
+    }
+    // A download writing inside the item would lose its file under its hands.
+    if (resolved && (operation.op === "move" || operation.op === "delete" || operation.op === "rename")) {
+      if (await downloadingUnder(store.libraries(), queue.list(), resolved.absolute)) return "download";
     }
     return undefined;
   },
@@ -4101,12 +4104,20 @@ const libraryOps = new LibraryOps({
       else if (operation.op === "forget") {
         // Whoever asked: forgetting is a personal act, and the job outlives the request.
         if (!operation.ownerUserId) throw new ResourceError(401, "AUTH_REQUIRED");
+        // A row outlives its file, and its title is marked unwatched as well.
+        const stored = Object.entries(progressOf(store.userData(operation.ownerUserId)))
+          .map(([key, record]) => key.startsWith("file:") ? key.slice(5) : record.path);
+        const files = [...(await libraryFiles({ stale: true })).map((file) => file.relative), ...stored]
+          .filter((file): file is string => Boolean(file && isPathWithin(file, resolved.key)));
+        const unwatch = await personal.unwatchFiles([...new Set(files)]);
         await updateOneData(operation.ownerUserId, (data) => {
+          unwatch.apply(data);
           data.progress = Object.fromEntries(Object.entries(progressOf(data)).filter(([key, record]) => {
             const stored = key.startsWith("file:") ? key.slice(5) : record.path;
             return !stored || !isPathWithin(stored, resolved.key);
           }));
         });
+        if (unwatch.titles.size) await mediaServerPersonal.forgetTitlePositions(operation.ownerUserId, unwatch.titles);
       } else {
         await clearGeneratedArt(resolved.key);
         const info = await stat(resolved.absolute);

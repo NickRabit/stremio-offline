@@ -101,6 +101,8 @@ export interface RecoveryEvidence {
   phase: "moving" | "published";
   sourceIdentity: string;
   publishedIdentity: string | null;
+  /** The name the copy is written under until it is whole. */
+  staging?: string;
 }
 
 export function hasEvidence<T extends Partial<RecoveryEvidence>>(step: T): step is T & RecoveryEvidence {

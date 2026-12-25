@@ -38,6 +38,8 @@ export function FilmSeriesDownloadDialog({ request, libraries, downloadSourcePro
   const [chosen, setChosen] = useState<ReadonlySet<number>>(() => new Set(offered.map((part) => part.tmdbId)));
   const [profiles, setProfiles] = useState<SourceProfile[] | null>(null);
   const [profileId, setProfileId] = useState("");
+  const [rulesError, setRulesError] = useState("");
+  const [rulesTry, setRulesTry] = useState(0);
   const [target, setTarget] = useState<SaveTarget | null>(() => readRememberedTarget("movie", libraries));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -46,13 +48,14 @@ export function FilmSeriesDownloadDialog({ request, libraries, downloadSourcePro
 
   useEffect(() => {
     let live = true;
+    setRulesError("");
     void api.sourceProfiles().then((items) => {
       if (!live) return;
       setProfiles(items.filter(usableProfile));
       setProfileId(resolveSourceProfile(items, downloadSourceProfileId, false)?.id ?? "");
-    }).catch(() => { if (live) setProfiles([]); });
+    }).catch((failure) => { if (live) setRulesError(describeError(failure)); });
     return () => { live = false; };
-  }, [downloadSourceProfileId]);
+  }, [downloadSourceProfileId, rulesTry]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -93,7 +96,7 @@ export function FilmSeriesDownloadDialog({ request, libraries, downloadSourcePro
         <div><span className="bulk-eyebrow">{request.series.name}</span><h2 id="film-series-download-title">{t("filmSeries.downloadTitle")}</h2></div>
         <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={close}><X/></button>
       </div>
-      <div className="dialog-body bulk-body">
+      <div className="dialog-body bulk-body" inert={busy}>
         <section className="bulk-section">
           <div className="bulk-section-head"><Film/><div><h3>{t("filmSeries.which")}</h3></div></div>
           <div className="bulk-strategy" role="group" aria-label={t("filmSeries.which")}>
@@ -109,7 +112,8 @@ export function FilmSeriesDownloadDialog({ request, libraries, downloadSourcePro
         </section>
         <section className="bulk-section">
           <div className="bulk-section-head"><ListFilter/><div><h3>{t("rules.title")}</h3></div></div>
-          {profiles === null && <p className="identify-hint">{t("common.loading")}</p>}
+          {profiles === null && !rulesError && <p className="identify-hint">{t("common.loading")}</p>}
+          {rulesError && <><p className="login-error" role="alert">{rulesError}</p><button type="button" className="secondary" onClick={() => setRulesTry((count) => count + 1)}>{t("common.retry")}</button></>}
           {profiles?.length === 0 && <p className="identify-hint follow-warning">{t("rules.unavailable")}</p>}
           {profiles && profiles.length > 0 && <div className="bulk-strategy rules-choice" role="radiogroup" aria-label={t("rules.title")}>
             {profiles.map((candidate) => <label key={candidate.id} className={profileId === candidate.id ? "selected" : ""}>

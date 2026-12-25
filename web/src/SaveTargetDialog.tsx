@@ -75,7 +75,7 @@ export function SaveTargetDialog({ label, kind, title, season, libraries, rule, 
         <h2>{t("saveTarget.title", { name: label })}</h2>
         <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={onClose}><X/></button>
       </div>
-      <div className="dialog-body">
+      <div className="dialog-body" inert={busy}>
         {children}
         <SaveTargetFields kind={kind} title={title} season={season} libraries={libraries} rule={rule} ruleUnavailable={ruleUnavailable} value={value}
           onChange={(next) => { choiceTouched.current = true; setValue(next); }}/>

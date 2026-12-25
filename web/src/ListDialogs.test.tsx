@@ -149,3 +149,21 @@ describe("list import dialog", () => {
     expect(api.importList).toHaveBeenCalledWith({ text, name: "My watchlist" });
   });
 });
+
+it("imports the file chosen last, also when the one before reads slower", async () => {
+  let slow = (_text: string) => {};
+  const send = vi.spyOn(api, "importList").mockRejectedValue(new Error("stop"));
+  await act(async () => { root.render(<ListImportDialog lists={[]} onClose={() => undefined} onCreated={() => undefined}/>); });
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+  const choose = async (name: string, text: () => Promise<string>) => {
+    const file = new File(["x"], name, { type: "text/csv" });
+    Object.defineProperty(file, "text", { value: text });
+    Object.defineProperty(input, "files", { configurable: true, value: [file] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+  };
+  await choose("first.csv", () => new Promise((done) => { slow = done; }));
+  await choose("second.csv", async () => "second");
+  await act(async () => { slow("first"); });
+  await act(async () => { host.querySelector<HTMLButtonElement>(".dialog-foot .primary")!.click(); });
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ text: "second" }));
+});

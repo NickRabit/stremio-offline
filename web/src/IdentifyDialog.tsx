@@ -40,16 +40,16 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
   const [picked, setPicked] = useState<Row | null>(null);
   const [busy, setBusy] = useState(false);
   const [widening, setWidening] = useState(false);
+  const [applying, setApplying] = useState(false);
   const [error, setError] = useState("");
-  /** The title the trusted search read for the fields in front of the user. Widening the
-   *  search or asking again uses what was typed, not what was found. */
-  const lastQuery = useRef({ title: "", year: "", kind: "movie" as "movie" | "series" });
 
+  // The server may still refuse the title; closing now would hide the message that says so.
+  const close = () => { if (!applying) onClose(); };
   useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") onClose(); };
+    const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !applying) onClose(); };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [applying, onClose]);
 
   // Only the scan's own suggestion is worth preselecting. Highlighting the first
   // row of any result list turns one careless click into a wrong binding.
@@ -77,7 +77,6 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
       setScope(loaded.bound?.episode != null ? "file" : "unit");
       setSeason(loaded.parsed.season != null ? String(loaded.parsed.season) : "");
       setEpisode(loaded.parsed.episode != null ? String(loaded.parsed.episode) : "");
-      lastQuery.current = { title: loaded.parsed.title, year: loaded.parsed.year != null ? String(loaded.parsed.year) : "", kind: nextKind };
       const rows = await searchTrusted(loaded.parsed.title || loaded.parsed.query, nextKind, loaded.parsed.year);
       if (cancelled) return;
       setItems(rows);
@@ -117,7 +116,6 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
     try {
       const parsedYear = Number.parseInt(year.trim(), 10);
       const rows = await searchTrusted(title.trim(), kind, Number.isFinite(parsedYear) ? parsedYear : undefined);
-      lastQuery.current = { title, year, kind };
       setItems(rows);
       setPicked(preselect(rows, identity?.suggestion?.id ?? identity?.bound?.id));
     } catch (value) { setError(describeError(value)); }
@@ -126,14 +124,13 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
 
   /** The wider catalogue search stays available, but only when it is asked for. */
   const searchAddons = async () => {
-    const { title: asked, year: askedYear, kind: askedKind } = lastQuery.current;
-    const query = askedYear.trim() ? `${asked.trim()} ${askedYear.trim()}` : asked.trim();
+    const query = [title.trim(), year.trim()].filter(Boolean).join(" ");
     if (!query) return;
     setBusy(true); setWidening(true); setError("");
     try {
-      const result = await api.search(query, { type: askedKind });
+      const result = await api.search(query, { type: kind });
       setItems(result.items.map((item): Row => ({
-        id: item.id, type: item.type || askedKind, name: item.name, source: "addons",
+        id: item.id, type: item.type || kind, name: item.name, source: "addons",
         ...(item.releaseInfo ? { releaseInfo: String(item.releaseInfo) } : item.year ? { releaseInfo: String(item.year) } : {}),
         ...(item.poster ? { poster: item.poster } : {}),
       })));
@@ -144,7 +141,7 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
 
   const apply = async () => {
     if (!picked) return;
-    setBusy(true); setError("");
+    setBusy(true); setApplying(true); setError("");
     try {
       let operationId: string | undefined;
       if (paths?.length) operationId = (await api.startLibraryOp({ op: "match", items: paths, id: picked.id, type: picked.type || kind })).id;
@@ -153,19 +150,19 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
           ...(wantsEpisode && episode.trim() ? { season: Number(season || 1), episode: Number(episode) } : {}),
         });
       onApplied(operationId);
-    } catch (value) { setError(describeError(value)); setBusy(false); }
+    } catch (value) { setError(describeError(value)); setBusy(false); setApplying(false); }
   };
 
   const canScope = Boolean(identity?.file) && !paths?.length;
   const unitName = identity && identity.key !== identity.path ? identity.key : (identity?.label ?? path);
 
-  return <div className="identify-overlay" ref={overlay} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("library.identify")} onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+  return <div className="identify-overlay" ref={overlay} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("library.identify")} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
     <form className="panel identify-card dialog-split" onSubmit={search}>
       <div className="identify-head">
         <h2>{t(identity?.match === "matched" ? "library.fixMatch" : "library.identify")}</h2>
-        <button type="button" className="icon-button" aria-label={t("common.cancel")} onClick={onClose}><X/></button>
+        <button type="button" className="icon-button" aria-label={t("common.cancel")} disabled={applying} onClick={close}><X/></button>
       </div>
-      <div className="dialog-body">
+      <div className="dialog-body" inert={applying}>
       {identity?.bound?.id && <p className="identify-hint">{t("library.identifyBound", { name: identity.bound.name || identity.bound.id })}</p>}
       {identity?.match === "rejected" && <p className="identify-hint">{t("library.unmatchedLocked")}</p>}
       {canScope && <fieldset className="identify-scope">
@@ -186,9 +183,9 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
       {title.trim() && !widening && <button type="button" className="identify-wider" disabled={busy} onClick={() => void searchAddons()}>
         {t("library.searchMoreCatalogs")}
       </button>}
-      {error && <p className="login-error">{error}</p>}
+      {error && <p className="login-error" role="alert">{error}</p>}
       {busy && !items.length && <p className="identify-hint">{t("common.loading")}</p>}
-      {!busy && !items.length && <p className="identify-hint">{t("library.identifyEmpty")}</p>}
+      {!busy && !error && !items.length && <p className="identify-hint">{t("library.identifyEmpty")}</p>}
       {items.length > 0 && <div className="identify-results">
         {items.map((item) => <button type="button" key={`${item.type}:${item.id}`} className={picked?.id === item.id ? "selected" : ""} onClick={() => setPicked(item)}>
           <span className="identify-poster">{item.poster ? <img src={item.poster} alt="" onError={hideBroken}/> : <span/>}</span>
@@ -219,7 +216,7 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
       </div>}
       </div>
       <footer className="dialog-foot">
-        <button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
+        <button type="button" disabled={applying} onClick={close}>{t("common.cancel")}</button>
         <button type="button" className="primary" disabled={!picked || busy || (wantsEpisode && !episode.trim())} onClick={() => void apply()}>{t("library.identifyApply")}</button>
       </footer>
     </form>

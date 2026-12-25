@@ -115,9 +115,21 @@ describe("SeriesDownloadDialog", () => {
     expect(host.textContent).not.toContain("Subtitle language");
   });
 
-  it.each([["empty", [] as SourceProfile[]], ["failed", new Error("offline")]])
-  ("disables submit when the rule list is %s", async (_label, answer) => {
-    setupFetch(answer);
+  it("reads the download rules again after a failure", async () => {
+    setupFetch(new Error("offline"));
+    await renderDialog();
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
+    expect(host.textContent).not.toContain("Ask an administrator");
+    expect(primary().disabled).toBe(true);
+    setupFetch([balanced]);
+    await act(async () => { [...host.querySelectorAll("button")].find((item) => item.textContent === "Try again")!.click(); });
+    await flush();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(primary().disabled).toBe(false);
+  });
+
+  it("disables submit when the rule list is empty", async () => {
+    setupFetch([]);
     await renderDialog();
     expect(host.textContent).toContain("Download rules are unavailable. Ask an administrator.");
     expect(primary().disabled).toBe(true);

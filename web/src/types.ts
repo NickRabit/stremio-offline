@@ -1112,7 +1112,7 @@ export interface LibraryOpsState {
   pauseReason?: "queue" | "playback" | "download" | "library";
   total: number; done: number; failed: number; bytes: number; bytesTotal: number;
   current?: string; startedAt: string; finishedAt?: string;
-  results: Array<{ path: string; ok: boolean; to?: string; error?: string; errorKey?: string }>;
+  results: Array<{ path: string; ok: boolean; to?: string; error?: string; errorKey?: string; sourceLeft?: boolean }>;
   /** Why a job whose items all went through still failed, such as a re-root that could not switch. */
   error?: string; errorKey?: string; errorVars?: Record<string, string | number>;
 }
