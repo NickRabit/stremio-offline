@@ -101,6 +101,7 @@ server.
   an episode.
 - **Status.** Watching, Planned, Finished or Dropped; see
   [Status per title](users.md#status-per-title).
+- **Rate.** Your own rating from 1 to 10; see [Rating a title](users.md#rating-a-title).
 - **More to watch.** Other parts of the same film series, similar titles, and
   rows an addon supplies, such as more from the same studio. **Show all** beside a
   row opens the rest of it. The film series says which films you have, and

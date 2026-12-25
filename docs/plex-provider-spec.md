@@ -67,12 +67,13 @@ The same contract as Jellyfin and Emby, unchanged:
   and the metadata export carries the chosen address, exactly as for a
   Jellyfin `baseUrl` today. The administrator's own browser opens
   `app.plex.tv` once, to approve the sign-in; nothing else does.
-- **Read only, with exceptions.** Nothing is renamed, moved, rated, scrobbled or
-  re-scanned on the Plex server. A title can be deleted, identified and refreshed where the administrator
+- **Read only, with exceptions.** Nothing is renamed, moved or
+  re-scanned on the Plex server, and it is rated and scrobbled only with the ratings and
+  watched marks of the one account an administrator chose for the connection. A title can be deleted, identified and refreshed where the administrator
   allowed changes for the connection, see
   [roles-permissions-spec.md](roles-permissions-spec.md#part-b-changes-on-media-servers).
 - **History stays here.** Position, watched state and favourites belong to each
-  local account. v1 writes **no** playback state to Plex at all (see
+  local account. Playing writes **no** state to Plex at all (see
   [Watch state](#watch-state)), which is stricter than Jellyfin and Emby today.
 - **The existing local rules hold**: per-library grants, an empty grant list
   meaning administrators only, child accounts seeing only what is ticked for
@@ -620,7 +621,7 @@ rating keys, a provider that reports reusable item ids adds a library
 namespace (the section `uuid`) to the key, so new progress never overwrites an
 orphaned row of the old section; Jellyfin and Emby keys are unchanged.
 
-**Nothing is written to Plex** — no `/:/timeline`, no `/:/scrobble`, no
+**Playing writes nothing to Plex** — no `/:/timeline`, no `/:/scrobble`, no
 `/:/progress`, no `PUT /library/parts/{id}` stream choice. Every one of those
 is stored for the Plex account of the token, which in v1 is the owner's:
 every local account would move the owner's own Continue Watching, mark the
@@ -784,7 +785,7 @@ model is not.
 | Plex Home users and shared servers supported, Plex restrictions enforced by PMS | Owner-only v1, local grants enforced here | One Plex identity serves many local accounts; Plex's restrictions cannot stand in for ours |
 | Plex universal transcoder | Original only, converted by our FFmpeg; the Plex vocabulary has no transcoder operation, so nothing can start (or need to stop) a Plex transcode session | No Plex transcode sessions, no `location` question, no Plex Pass dependency |
 | Track choice saved with `PUT /library/parts/{id}` | Never | Read only: that writes the Plex user's preference |
-| `/:/timeline`, `/:/scrobble`, `/:/unscrobble`; Continue watching from Plex | No writes; local history | History stays here; one owner token would mix every local account into the owner's Plex history |
+| `/:/timeline`, `/:/scrobble`, `/:/unscrobble`; Continue watching from Plex | No writes from playing; local history. `/:/scrobble`, `/:/unscrobble` and `/:/rate` only for a mark made by the one account chosen for the connection (0.8.76) | History stays here; one owner token would mix every local account into the owner's Plex history |
 | Rows of other sections dropped only from Continue watching | Every row checked for its section before use | Per-library grants are the security boundary here |
 
 ## Feature matrix
