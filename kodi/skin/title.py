@@ -96,15 +96,17 @@ def _panel():
         _panel_layout(False), _panel_layout(True))
     loading = label(40, 480, 720, 50, "font13", MUTED, "$ADDON[%s 32034]" % ADDON,
                     "<align>center</align><visible>String.IsEqual(Window.Property(panelState),loading)</visible>")
+    more = label(40, 1000, 720, 40, "font12", MUTED, "$ADDON[%s 32034]" % ADDON,
+                 "<visible>String.IsEqual(Window.Property(panelMore),1) + String.IsEqual(Window.Property(panelState),ready)</visible>")
     empty = label(40, 480, 720, 50, "font13", MUTED, "$ADDON[%s 32052]" % ADDON,
                   "<align>center</align><visible>String.IsEqual(Window.Property(panelState),empty)</visible>")
     return ('<control type="group"><left>1120</left><top>0</top><width>800</width><height>1080</height>'
             '<visible>String.IsEqual(Window.Property(panel),1)</visible>'
-            '%s%s%s%s%s%s</control>') % (
+            '%s%s%s%s%s%s%s</control>') % (
         image(0, 0, 800, 1080, "white.png", attributes=' colordiffuse="%s"' % PANEL),
         image(0, 0, 4, 1080, "white.png", attributes=' colordiffuse="%s"' % ACCENT),
         label(40, 70, 720, 50, "font45", TEXT, "$ADDON[%s 32043]" % ADDON),
-        listing, loading, empty)
+        listing, loading, more, empty)
 
 
 def xml():

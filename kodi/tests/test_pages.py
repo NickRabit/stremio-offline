@@ -12,6 +12,7 @@ from lib.api import ApiError  # noqa: E402
 from lib.browse import CataloguePage, SearchPage  # noqa: E402
 from lib.home import Home  # noqa: E402
 from lib.library import LibrariesPage  # noqa: E402
+from lib.sources import Search, enough  # noqa: E402
 from lib import playing, session  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
 
@@ -28,7 +29,7 @@ def until(true, seconds=3):
 class Session:
     def __init__(self, client):
         self.client, self.closing, self.busy, self.left, self.played = client, False, threading.Lock(), None, []
-        self._windows = []
+        self._windows, self.returns = [], 0
         self.art = type("Art", (), {"put": lambda *args: None})()
 
     def leave(self, result):
@@ -46,6 +47,9 @@ class Client:
 
     def __init__(self, **answers):
         self.answers, self.asked = answers, []
+
+    def source_parts(self, *args):
+        return [lambda: self.sources(*args)]
 
     def __getattr__(self, name):
         def call(*args, **more):
@@ -92,7 +96,7 @@ class TitlePageTest(unittest.TestCase):
         self.assertEqual(page.session.played[1][2], 0)
 
     def test_no_source_and_a_failed_answer_are_said_and_play_works_again(self):
-        answers = [[], ApiError(502, "x", "Down"), [SOURCE]]
+        answers = [[], [], ApiError(502, "x", "Down"), [SOURCE]]
         page = title(FILM, sources=lambda *args: answers.pop(0))
         self.settled(page)
         for count in (1, 2):
@@ -323,7 +327,7 @@ class HomeTest(unittest.TestCase):
 
 
 class PlayingTest(unittest.TestCase):
-    def follow(self, conditions):
+    def follow(self, conditions, at=10, back=None):
         """Runs `watch` over a film; every step says which conditions hold, and the last one ends the film."""
         steps, ticks = list(conditions), []
 
@@ -339,20 +343,27 @@ class PlayingTest(unittest.TestCase):
                 return "film"
 
             def getTime(self):
-                return 10
+                return at
 
             def getTotalTime(self):
-                return 100
+                return at * 10
 
             def stop(self):
                 self.stopped = True
 
         player, real = Player(), playing.xbmc.getCondVisibility
         playing.xbmc.getCondVisibility = lambda what: bool(steps) and any(one in what for one in steps[0])
-        playing.monitor.waitForAbort = lambda seconds: steps and steps.pop(0) and False
+        own = Session(None)
+
+        def step(seconds):
+            if steps:
+                steps.pop(0)
+            own.returns += len(steps) == back
+
+        playing.monitor.waitForAbort = step
         report = type("Report", (), {"tick": lambda self, *args: ticks.append(args)})()
         try:
-            self.assertTrue(playing.watch(Session(None), player, "film", report, time.time(), {"mode": "direct"}, {}))
+            self.assertTrue(playing.watch(own, player, "film", report, time.time(), {"mode": "direct"}, {}))
         finally:
             playing.xbmc.getCondVisibility = real
             del playing.monitor.waitForAbort
@@ -360,6 +371,13 @@ class PlayingTest(unittest.TestCase):
 
     def test_leaving_the_picture_stops_the_film(self):
         self.assertTrue(self.follow([["fullscreenvideo"], ["fullscreenvideo"], ["-"], ["-"], ["-"]]))
+
+    def test_leaving_before_the_first_frame_stops_it_too(self):
+        self.assertTrue(self.follow([["-"], ["fullscreenvideo"], ["-"], ["-"], ["-"]], at=0))
+
+    def test_a_picture_left_too_fast_to_be_seen_stops_the_film_too(self):
+        self.assertTrue(self.follow([["-"]] * 6, at=0, back=4))
+        self.assertFalse(self.follow([["-"]] * 6))
 
     def test_the_screen_saver_a_blink_and_a_film_not_yet_on_screen_do_not(self):
         self.assertFalse(self.follow([["-"], ["-"], ["-"], ["fullscreenvideo"], ["-"], ["fullscreenvideo"], ["ScreenSaverActive"], ["ScreenSaverActive"], ["ScreenSaverActive"], ["fullscreenvideo"]]))
@@ -389,6 +407,61 @@ class SessionTest(unittest.TestCase):
             self.assertTrue(until(lambda: over == [False, True] and not own.busy.locked()))
         finally:
             session.play, session.xbmc.Player = real, object
+
+
+def fail(status):
+    raise ApiError(status, "x", "No")
+
+
+class SourcesTest(unittest.TestCase):
+    def test_all_are_asked_at_once_and_a_failure_hides_nothing(self):
+        gate = threading.Event()
+        search = Search([lambda: [lambda: gate.wait(3) and [1], lambda: [2]], lambda: fail(502)])
+        self.assertTrue(until(lambda: search.raws == [2]))
+        self.assertFalse(search.done)
+        gate.set()
+        self.assertTrue(until(lambda: search.done))
+        self.assertEqual(search.wait(0), [2, 1])
+        self.assertFalse(search.usable)
+
+    def test_nothing_found_and_an_ended_sign_in_are_told(self):
+        for parts in ([lambda: fail(502)], [lambda: [1], lambda: fail(401)]):
+            search = Search(parts)
+            self.assertTrue(until(lambda: search.done))
+            with self.assertRaises(ApiError):
+                search.wait(0)
+
+    def test_play_waits_for_the_slow_ones_unless_a_good_source_is_here(self):
+        def one(fits, key="k"):
+            return {"fits": fits, "stableKey": key}
+        search = Search([lambda: []])
+        self.assertTrue(enough(search, [one(None)], "k"))
+        self.assertFalse(enough(search, [one("meets")], None))
+        search.at -= 6
+        self.assertTrue(enough(search, [one("meets")], None))
+        self.assertFalse(enough(search, [one(None), one("unverified")], "other"))
+
+    def test_the_search_begins_with_the_page_and_the_panel_fills_as_answers_come(self):
+        gate = threading.Event()
+        client = Client(meta={"name": "Name"}, extras={}, film_series={}, positions=[], watched={}, saved_titles=[], source_order="r")
+        asked = []
+
+        def parts(*args):
+            asked.append(args)
+            return [lambda: [SOURCE], lambda: gate.wait(3) and [{**SOURCE, "sourceId": "s2", "localPath": "x"}]]
+        client.source_parts = parts
+        page = TitlePage(session=Session(client), card=FILM)
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
+        self.assertEqual(asked, [("movie", "tt1")])
+        page.onClick(23)
+        self.assertTrue(until(lambda: page.getFocusId() == 80))
+        self.assertEqual(([one["id"] for one in page.sources], page.getProperty("panelMore")), (["s1"], "1"))
+        gate.set()
+        self.assertTrue(until(lambda: [one["id"] for one in page.sources] == ["s2", "s1"] and not page.getProperty("panelMore")))
+        page.onClick(80)
+        self.assertTrue(page.session.played)
+        self.assertEqual(len(asked), 1)
 
 
 class LibrariesTest(unittest.TestCase):

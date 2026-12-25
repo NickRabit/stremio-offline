@@ -1,4 +1,5 @@
 import json
+import json
 import os
 import socket
 import stat
@@ -14,6 +15,7 @@ import build
 from lib import model, picture
 from lib.api import ApiError, Client, normalize_address
 from lib.playback import Report
+from lib.sources import Search
 
 
 class Server:
@@ -141,10 +143,15 @@ class ClientTest(unittest.TestCase):
         self.assertEqual(Client(server.base).status(), {"status": "ok"})
 
     def test_one_failing_half_does_not_hide_the_other_sources(self):
-        server = self.serve({"/api/streams/movie/tt1": (200, {}, [{"sourceId": "s"}])})
-        self.assertEqual(Client(server.base).sources("movie", "tt1"), [{"sourceId": "s"}])
+        server = self.serve({"/api/stream-sources/movie/tt1": (200, {}, [{"key": "a"}]), "/api/streams/movie/tt1?addon=a": (200, {}, [{"sourceId": "s"}])})
+        def found(title_id):
+            search = Search(Client(server.base).source_parts("movie", title_id))
+            while not search.done:
+                search.wait(len(search.raws))
+            return search.wait(0)
+        self.assertEqual(found("tt1"), [{"sourceId": "s"}])
         with self.assertRaises(ApiError):
-            Client(server.base).sources("movie", "tt2")
+            found("tt2")
 
 
 class ModelTest(unittest.TestCase):
@@ -266,7 +273,8 @@ class PackTest(unittest.TestCase):
     def test_the_package_is_whole(self):
         with tempfile.TemporaryDirectory() as folder:
             target = build.build(Path(folder))
-            self.assertEqual(target.name, "script.stremio.offline-0.2.0.zip")
+            version = json.loads((Path(build.HERE).parent / "package.json").read_text("utf-8"))["version"]
+            self.assertEqual(target.name, "script.stremio.offline-%s.zip" % version)
             root = Path(folder) / build.ADDON
             for path in list(root.rglob("*.xml")):
                 xml.dom.minidom.parse(str(path))

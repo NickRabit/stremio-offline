@@ -3,7 +3,6 @@
 
 import argparse
 import json
-import re
 import shutil
 import sys
 import zipfile
@@ -32,8 +31,11 @@ def build(out):
     skin, media = root / "resources/skins/Default/1080i", root / "resources/skins/Default/media"
     for folder in (skin, media, root / "resources/media", root / "lib"):
         folder.mkdir(parents=True)
-    for name in ("addon.xml", "default.py"):
-        shutil.copy(HERE / name, root / name)
+    # The add-on carries the version of the server it is built with, so every release updates it.
+    version = json.loads((HERE.parent / "package.json").read_text("utf-8"))["version"]
+    manifest = (HERE / "addon.xml").read_text("utf-8").replace('version="0.0.0"', 'version="%s"' % version, 1)
+    (root / "addon.xml").write_text(manifest, "utf-8")
+    shutil.copy(HERE / "default.py", root / "default.py")
     for path in (HERE / "lib").glob("*.py"):
         shutil.copy(path, root / "lib" / path.name)
     shutil.copy(HERE.parent / "web/public/icon-512.png", root / "resources/media/icon.png")
@@ -54,7 +56,6 @@ def build(out):
         '<?xml version="1.0" encoding="utf-8"?>\n<settings version="1"><section id="%s"><category id="main" label="32000" help=""><group id="1">'
         '<setting id="server" type="string" label="32000" help=""><level>0</level><default></default><constraints><allowempty>true</allowempty></constraints>'
         '<control type="edit" format="string"><heading>32000</heading></control></setting></group></category></section></settings>\n' % ADDON, "utf-8")
-    version = re.search(r'<addon [^>]*version="([^"]+)"', (HERE / "addon.xml").read_text("utf-8")).group(1)
     target = out / ("%s-%s.zip" % (ADDON, version))
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as pack:
         for path in sorted(root.rglob("*")):

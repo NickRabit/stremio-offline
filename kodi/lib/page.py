@@ -29,6 +29,7 @@ class Page(xbmcgui.WindowXML):
 
     def onInit(self):
         if self.began:
+            self.session.returns += 1
             self.returned()
         else:
             self.began = True

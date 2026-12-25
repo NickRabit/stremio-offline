@@ -12,6 +12,7 @@ from . import model, title_model
 from .api import ApiError
 from .page import RETRY, RowsPage
 from .shell import BACK, explain, say, text
+from .sources import Search, enough
 
 UNSTARRED, STARRED = 32056, 32057
 
@@ -45,7 +46,9 @@ class TitlePage(RowsPage):
         self._refreshing_turn = None
         self._refresh_again = False
         self._season_lock = threading.RLock()
+        self._panel_lock = threading.RLock()
         self._last = None
+        self._searches = {}
 
     def start(self):
         self.load()
@@ -218,6 +221,9 @@ class TitlePage(RowsPage):
             self.wanted = None
             self._fill_seasons(turn)
         self._update_properties()
+        target = self._target()
+        if target:
+            self._search(target)
         self.setProperty("state", "ready")
         xbmc.sleep(50)
         if self.current(turn):
@@ -418,18 +424,21 @@ class TitlePage(RowsPage):
             wait = xbmcgui.DialogProgressBG()
             wait.create("Stremio Offline", text(32034))
             try:
-                raws = self.client.sources(self.kind, target["source_id"])
-                if not self.current(turn):
-                    return
+                stable = position.get("stableKey") if isinstance(position, dict) else None
+                search = self._search(target)
                 order = self.client.source_order()
-                if not self.current(turn):
-                    return
-                sources = model.arrange(raws or [], order)
+                raws, sources = [], []
+                while self.current(turn):
+                    done, known = search.done, len(raws)
+                    raws = search.wait(known)
+                    if len(raws) != known:
+                        sources = model.arrange(raws, order)
+                    if done or enough(search, sources, stable):
+                        break
             finally:
                 wait.close()
             if not self.current(turn):
                 return
-            stable = position.get("stableKey") if isinstance(position, dict) else None
             chosen = model.follow(sources, before, stable)
             if chosen:
                 self._start_chosen(target, chosen, start, position)
@@ -471,29 +480,38 @@ class TitlePage(RowsPage):
             self.getControl(80).reset()
             self.setProperty("panelState", "loading")
             self.setProperty("panel", "1")
+            self._end_start(turn)
+            self._panel_target = target
             try:
-                raws = self.client.sources(self.kind, target["source_id"])
-                if not self.current(turn) or self.getProperty("panel") != "1":
-                    return
+                search = self._search(target)
                 order = self.client.source_order()
-                if not self.current(turn) or self.getProperty("panel") != "1":
-                    return
-                sources = model.arrange(raws or [], order)
+                raws, done = [], False
+                self.setProperty("panelMore", "1")
+                while not done and self.current(turn) and self._panel_target is target:
+                    done, known = search.done, len(raws)
+                    raws = search.wait(known)
+                    if len(raws) != known or done:
+                        self._show_panel(turn, target, model.arrange(raws, order), start, done)
             except ApiError as error:
                 if error.status == 401:
                     raise
-                if not self.current(turn) or self.getProperty("panel") != "1":
-                    return
-                self.clearProperty("panel")
-                self.clearProperty("panelState")
-                say(explain(error))
-                return
-            if self.current(turn) and self.getProperty("panel") == "1":
-                self._show_panel(turn, target, sources, start)
+                if self.current(turn) and self._panel_target is target:
+                    self._close_panel()
+                    say(explain(error))
         finally:
             self._end_start(turn)
 
-    def _show_panel(self, turn, target, sources, start):
+    def _search(self, target):
+        """The search for one film or episode; it runs from the moment the page knows what Play would play."""
+        key = target["source_id"]
+        with self._lock:
+            search = self._searches.get(key)
+            if not search or not search.usable:
+                search = self._searches[key] = Search(self.client.source_parts(self.kind, key))
+            return search
+
+    def _show_panel(self, turn, target, sources, start, done=True):
+        """Lists `sources`; more of them may come until `done`, and the chosen one stays chosen."""
         if not self.current(turn):
             return
         items = []
@@ -504,29 +522,40 @@ class TitlePage(RowsPage):
                 item.setProperty("fits", str(fits))
             items.append(item)
         control = self.getControl(80)
-        control.reset()
-        control.addItems(items)
-        self.sources = sources
-        self._panel_target = target
-        self._panel_start = start
-        self.setProperty("panelState", "ready" if items else "empty")
+        with self._panel_lock:
+            if not done and self._panel_target is not target:
+                return
+            first = self.getFocusId() != 80
+            at = control.getSelectedPosition()
+            kept = self.sources[at]["id"] if not first and at > 0 and at < len(self.sources) else None
+            control.reset()
+            control.addItems(items)
+            self.sources = sources
+            self._panel_target = target
+            self._panel_start = start
+            if kept:
+                control.selectItem(next((at for at, one in enumerate(sources) if one["id"] == kept), 0))
+        self.setProperty("panelState", "ready" if items else "empty" if done else "loading")
+        self.setProperty("panelMore", "" if done else "1")
         self.setProperty("panel", "1")
-        if items:
+        if items and first:
             xbmc.sleep(50)
-            if self.current(turn):
+            if self.current(turn) and self._panel_target is target:
                 self.setFocusId(80)
 
     def _close_panel(self, focus=23):
         self.clearProperty("panel")
         self.clearProperty("panelState")
+        self.clearProperty("panelMore")
         self._panel_target = None
         self.setFocusId(focus)
 
     def _click_source(self):
-        index = self.getControl(80).getSelectedPosition()
-        if not self._panel_target or not 0 <= index < len(self.sources) or self.session.opening():
-            return
-        target, source, start = self._panel_target, self.sources[index], self._panel_start
+        with self._panel_lock:
+            index = self.getControl(80).getSelectedPosition()
+            if not self._panel_target or not 0 <= index < len(self.sources) or self.session.opening():
+                return
+            target, source, start = self._panel_target, self.sources[index], self._panel_start
         self._close_panel(21)
         self.in_row = 0
         self._start_chosen(target, source, start)
@@ -606,6 +635,7 @@ class TitlePage(RowsPage):
             return
         details = self._episode_details(*episode) or {}
         words = " · ".join(part for part in ("S%02dE%02d" % episode, details.get("name")) if part)
+        self._search(self._target(episode))
         if not self.next_wanted(turn, words):
             return
         claimed = self._claim_start() if self.current(turn) else None

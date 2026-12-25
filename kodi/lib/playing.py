@@ -9,6 +9,7 @@ from . import model
 from .api import ApiError
 from .playback import Report
 from .shell import audio_settings, facts, monitor, say, text
+from .sources import Search
 from .subtitles import Subtitles
 
 START_WAIT = 60
@@ -40,7 +41,12 @@ def choose_source(session, target):
     wait = xbmcgui.DialogProgressBG()
     wait.create("Stremio Offline", text(32034))
     try:
-        found = model.arrange(client.sources(target[1], target[2]), client.source_order())
+        search = Search(client.source_parts(target[1], target[2]))
+        order = client.source_order()
+        while not search.done:
+            search.wait(len(search.raws))
+            stay(session)
+        found = model.arrange(search.wait(0), order)
     finally:
         wait.close()
     stay(session)
@@ -138,7 +144,8 @@ def play(session, card, chosen=None, start=None):
 def watch(session, player, address, report, asked, opened, settings):
     """Follows the film until it ends. False when it never began."""
     began = None
-    told = seen = False
+    told = seen = asked_full = False
+    returns = session.returns
     away = 0
     while not monitor.abortRequested():
         if session.closing and began is None:
@@ -150,6 +157,20 @@ def watch(session, player, address, report, asked, opened, settings):
         except RuntimeError:
             ours = False
         now = time.time()
+        # Kodi plays on behind the windows when the person leaves the picture. Here that means stop,
+        # also while the film is still on its way to the first frame.
+        if ours:
+            if xbmc.getCondVisibility("Window.IsActive(fullscreenvideo)"):
+                seen, away = True, 0
+            elif (seen or session.returns != returns) and not xbmc.getCondVisibility("System.ScreenSaverActive | System.DPMSActive"):
+                away += 1
+                if away > 1:
+                    player.stop()
+                    if began is None:
+                        return True
+            elif not asked_full and not seen and began is not None and now - began > 2:
+                asked_full = True
+                xbmc.executebuiltin("ActivateWindow(fullscreenvideo)")
         # A film still being converted has no length yet.
         if ours and (duration > 0 or position > 0):
             if began is None:
@@ -161,13 +182,6 @@ def watch(session, player, address, report, asked, opened, settings):
                 note_film(opened, settings)
             full = duration if opened.get("mode") == "direct" else opened.get("duration") or 0
             report.tick(now, position, full, xbmc.getCondVisibility("Player.Paused"))
-            # Kodi plays on behind the windows when the person leaves the picture. Here that means stop.
-            if xbmc.getCondVisibility("Window.IsActive(fullscreenvideo)"):
-                seen, away = True, 0
-            elif seen and not xbmc.getCondVisibility("System.ScreenSaverActive | System.DPMSActive"):
-                away += 1
-                if away > 1:
-                    player.stop()
         elif began is not None:
             # The word that it ended can come a moment after the picture is gone.
             monitor.waitForAbort(0.3)
@@ -175,7 +189,7 @@ def watch(session, player, address, report, asked, opened, settings):
         elif now - asked > START_WAIT or (now - asked > 5 and not player.isPlaying() and not xbmc.getCondVisibility("Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)")):
             player.stop()
             return False
-        monitor.waitForAbort(0.5)
+        monitor.waitForAbort(0.5 if began else 0.2)
     return began is not None
 
 

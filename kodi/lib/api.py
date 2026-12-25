@@ -183,20 +183,15 @@ class Client:
     def home(self, rows=None):
         return self.json("/api/home" + ("?rows=" + quote(",".join(rows), safe="") if rows else ""), timeout=40)
 
-    def sources(self, kind, title_id):
-        """Library copies first, then what the addons offer. One half may fail."""
+    def source_parts(self, kind, title_id):
+        """What to ask for the sources of a title, for `sources.Search`: the libraries, and each addon by itself."""
         where = "%s/%s" % (quote(kind, safe=""), quote(title_id, safe=""))
-        found, failed = [], None
-        for path in ("/api/local-streams/", "/api/streams/"):
-            try:
-                found += self.json(path + where, timeout=60) or []
-            except ApiError as error:
-                if error.status == 401:
-                    raise
-                failed = failed or error
-        if not found and failed:
-            raise failed
-        return found
+
+        def addon(key):
+            return lambda: self.json("/api/streams/%s?addon=%s" % (where, quote(key, safe="")), timeout=60)
+
+        return [lambda: self.json("/api/local-streams/" + where, timeout=60),
+                lambda: [addon(one["key"]) for one in self.json("/api/stream-sources/" + where, timeout=30) or []]]
 
     def library_source(self, path):
         return self.json("/api/library/source", {"path": path})

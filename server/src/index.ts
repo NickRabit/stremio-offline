@@ -173,6 +173,7 @@ import { registerPlaybackRoutes } from "./routes/playback.js";
 import { registerBackupRoutes } from "./routes/backups.js";
 import { isSettingsImportPath, registerSettingsRoutes } from "./routes/settings.js";
 import { registerTrackerRoutes } from "./routes/trackers.js";
+import { registerKodiRoutes } from "./routes/kodi.js";
 import { AddonMediaTickets, registerTvAddonRoutes } from "./routes/tv-addon.js";
 import { registerUsersRoutes } from "./routes/users.js";
 import { registerAccountRolesRoutes } from "./routes/account-roles.js";
@@ -4445,6 +4446,7 @@ const sendPage = (_req: express.Request, res: express.Response) => {
   res.setHeader("content-security-policy", contentSecurityPolicy());
   res.sendFile("index.html", { root: webRoot });
 };
+registerKodiRoutes(app, path.resolve(webRoot, "../kodi/dist"), pageLimit);
 app.get("/", pageLimit, sendPage);
 app.get("/index.html", pageLimit, sendPage);
 app.use(subtitleRendererPolicy());

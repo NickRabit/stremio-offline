@@ -22,6 +22,7 @@ import { resolveSourceProfile } from "./SeriesDownloadDialog";
 import { SourceProfilesSettings } from "./SourceProfilesSettings";
 import { SourceSortOptions } from "./source-rows";
 import { UserManager } from "./UserManager";
+import { KodiSettings } from "./KodiSettings";
 import { TvAddonSettings } from "./TvAddonSettings";
 import { DiagnosticsCounters } from "./stats-counters";
 import { SignInAttemptsSettings, SignInRulesSettings } from "./SignInRulesSettings";
@@ -959,6 +960,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
       {section === "account" && <>
         <AccountSettings session={session} onSession={onSession} onNotify={onNotify} onError={onError} restricted={restricted}/>
         {!session.child && <TvAddonSettings session={session} restricted={restricted} onNotify={onNotify} onError={onError}/>}
+        {!session.child && <KodiSettings onNotify={onNotify} onError={onError}/>}
         {!session.child && <TraktAccountCard restricted={restricted} trackProgress={settings.trackProgress} admin={admin}
           onOpenServices={() => selectSection("services")} onNotify={onNotify} onError={onError}/>}
       </>}

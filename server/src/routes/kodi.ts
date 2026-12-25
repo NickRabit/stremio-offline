@@ -1,0 +1,121 @@
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { crc32 } from "node:zlib";
+import type express from "express";
+import { requestBase } from "./tv-addon.js";
+
+const ADDON = "script.stremio.offline";
+const REPOSITORY = "repository.stremio.offline";
+const REPOSITORY_VERSION = "1.0.0";
+
+interface KodiAddon { version: string; manifest: string; zip: Buffer; icon: Buffer; sha256: string }
+
+const escapeXml = (value: string): string =>
+  value.replace(/[&<>"]/g, (one) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[one] as string);
+
+/** A zip of a few small files, stored without compression. */
+export const storedZip = (files: Array<[name: string, body: Buffer]>): Buffer => {
+  const parts: Buffer[] = [];
+  const directory: Buffer[] = [];
+  let offset = 0;
+  for (const [name, body] of files) {
+    const label = Buffer.from(name);
+    const about = Buffer.alloc(26);
+    about.writeUInt16LE(20, 0);
+    about.writeUInt16LE(0x21, 8);
+    about.writeUInt32LE(crc32(body), 10);
+    about.writeUInt32LE(body.length, 14);
+    about.writeUInt32LE(body.length, 18);
+    about.writeUInt16LE(label.length, 22);
+    const place = Buffer.alloc(14);
+    place.writeUInt32LE(offset, 10);
+    parts.push(Buffer.from("PK\x03\x04"), about, label, body);
+    directory.push(Buffer.from("PK\x01\x02\x14\x00"), about, place, label);
+    offset += 30 + label.length + body.length;
+  }
+  const index = Buffer.concat(directory);
+  const end = Buffer.alloc(22);
+  end.write("PK\x05\x06", "latin1");
+  end.writeUInt16LE(files.length, 8);
+  end.writeUInt16LE(files.length, 10);
+  end.writeUInt32LE(index.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...parts, index, end]);
+};
+
+/** The add-on the image was built with, or undefined in a build that has none. */
+const readAddon = async (folder: string): Promise<KodiAddon | undefined> => {
+  try {
+    const manifest = (await readFile(path.join(folder, ADDON, "addon.xml"), "utf8")).replace(/^<\?xml[^>]*\?>\s*/, "").trim();
+    const version = /<addon [^>]*version="([\w.+~-]+)"/.exec(manifest)?.[1];
+    if (!version) return undefined;
+    const zip = await readFile(path.join(folder, `${ADDON}-${version}.zip`));
+    const icon = await readFile(path.join(folder, ADDON, "resources/media/icon.png"));
+    return { version, manifest, zip, icon, sha256: createHash("sha256").update(zip).digest("hex") };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+};
+
+/** The repository names the address it was fetched from, so Kodi keeps asking this server. */
+const repositoryManifest = (base: string): string => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<addon id="${REPOSITORY}" name="Stremio Offline Repository" version="${REPOSITORY_VERSION}" provider-name="NickRabit">
+  <extension point="xbmc.addon.repository" name="Stremio Offline Repository">
+    <dir>
+      <info compressed="false">${escapeXml(base)}/kodi/addons.xml</info>
+      <checksum>${escapeXml(base)}/kodi/addons.xml.md5</checksum>
+      <datadir zip="true">${escapeXml(base)}/kodi/</datadir>
+      <hashes>sha256</hashes>
+    </dir>
+  </extension>
+  <extension point="xbmc.addon.metadata">
+    <summary lang="en_GB">Updates from your own Stremio Offline server</summary>
+    <summary lang="cs_CZ">Aktualizace z tvého vlastního serveru Stremio Offline</summary>
+    <description lang="en_GB">Installs the Stremio Offline add-on and keeps it as new as your server.</description>
+    <description lang="cs_CZ">Nainstaluje doplněk Stremio Offline a udržuje ho stejně nový jako tvůj server.</description>
+    <platform>all</platform>
+    <assets><icon>icon.png</icon></assets>
+  </extension>
+</addon>
+`;
+
+/** The Kodi add-on and a repository for it, open to anyone who reaches the server: Kodi has no
+ *  session, and the files hold nothing but the program. */
+export const registerKodiRoutes = (app: express.Express, folder: string, limit: express.RequestHandler): void => {
+  let reading: Promise<KodiAddon | undefined> | undefined;
+  const serve = (address: string, type: string, body: (addon: KodiAddon, base: string) => string | Buffer) =>
+    app.get(address, limit, async (req, res, next) => {
+      try {
+        const addon = await (reading ??= readAddon(folder));
+        const base = requestBase(req);
+        if (!addon || !base) return void res.status(404).setHeader("cache-control", "no-store").type("text").send("Not found");
+        res.setHeader("cache-control", "no-cache").type(type).send(body(addon, base));
+      } catch (error) {
+        reading = undefined;
+        next(error);
+      }
+    });
+  const repositoryZip = `${REPOSITORY}-${REPOSITORY_VERSION}.zip`;
+  const index = (addon: KodiAddon): string => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<addons>\n${addon.manifest}\n</addons>\n`;
+  // Kodi lists the links of this page when the address is added as a source of files.
+  serve("/kodi", "html", () => `<!doctype html><title>Stremio Offline</title><a href="/kodi/${repositoryZip}">${repositoryZip}</a>\n`);
+  serve(`/kodi/${repositoryZip}`, "zip", (addon, base) =>
+    storedZip([[`${REPOSITORY}/addon.xml`, Buffer.from(repositoryManifest(base))], [`${REPOSITORY}/icon.png`, addon.icon]]));
+  serve("/kodi/addons.xml", "xml", index);
+  serve("/kodi/addons.xml.md5", "text", (addon) => createHash("md5").update(index(addon)).digest("hex"));
+  serve(`/kodi/${ADDON}/resources/media/icon.png`, "png", (addon) => addon.icon);
+  app.get(`/kodi/${ADDON}/:file`, limit, async (req, res, next) => {
+    try {
+      const addon = await (reading ??= readAddon(folder));
+      const name = `${ADDON}-${addon?.version}.zip`;
+      if (addon && req.params.file === name) return void res.setHeader("cache-control", "no-cache").type("zip").send(addon.zip);
+      if (addon && req.params.file === `${name}.sha256`) return void res.setHeader("cache-control", "no-cache").type("text").send(`${addon.sha256}  ${name}\n`);
+      res.status(404).setHeader("cache-control", "no-store").type("text").send("Not found");
+    } catch (error) {
+      reading = undefined;
+      next(error);
+    }
+  });
+};
