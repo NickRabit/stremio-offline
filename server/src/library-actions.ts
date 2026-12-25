@@ -376,6 +376,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
       sidecars,
       ...(step.cover !== undefined ? { cover: step.cover } : {}),
       ...(step.unit !== undefined ? { unit: step.unit } : {}),
+      ...(typeof step.staging === "string" ? { staging: step.staging } : {}),
     };
   };
 
@@ -391,6 +392,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     const { sourceIdentity, publishedIdentity } = step;
     return {
       kind: "reroot", phase: step.phase, from: step.from, to: step.to, sourceIdentity, publishedIdentity,
+      ...(typeof step.staging === "string" ? { staging: step.staging } : {}),
     };
   };
 
@@ -498,6 +500,10 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
   ) => {
     await journal?.record({ ...step });
     const result = await transferLibraryPath(source, target, move, progress, {
+      staging: async (name) => {
+        step.staging = name;
+        await journal?.record({ ...step });
+      },
       beforePublish: async (staged) => {
         step.publishedIdentity = await captureTransferIdentity(staged);
         await journal?.record({ ...step });
@@ -618,7 +624,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
     if (recorded) {
       const resumed = await resumeTransfer(recorded, journal);
       if (resumed !== undefined) return resumed;
-      await clearStaging(target.absolute);
+      await clearStaging(target.absolute, recorded.staging);
     }
     if (acrossLibraries) await assertMoveType(resolved.key, folderResolved.library, confirmTypeMismatch);
     const info = await lstat(resolved.absolute, { bigint: true }).catch(() => undefined);
@@ -690,7 +696,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
         if (!owner || path.resolve(owner.root) !== path.resolve(operation.from)) throw recoveryConflict();
         const decision = await reconcileTransfer(recorded, source, target, operation.from, operation.to);
         if (decision === "finish") return { to: toPosix(target) };
-        await clearStaging(target);
+        await clearStaging(target, recorded.staging);
       }
       const sourceIdentity = await captureTransferIdentity(source).catch(() => {
         throw recoveryConflict();

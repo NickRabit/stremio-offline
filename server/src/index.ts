@@ -4103,8 +4103,12 @@ const libraryOps = new LibraryOps({
       else if (operation.op === "forget") {
         // Whoever asked: forgetting is a personal act, and the job outlives the request.
         if (!operation.ownerUserId) throw new ResourceError(401, "AUTH_REQUIRED");
-        const unwatch = await personal.unwatchFiles((await libraryFiles({ stale: true })).map((file) => file.relative)
-          .filter((file) => isPathWithin(file, resolved.key)));
+        // A row outlives its file, and its title is marked unwatched as well.
+        const stored = Object.entries(progressOf(store.userData(operation.ownerUserId)))
+          .map(([key, record]) => key.startsWith("file:") ? key.slice(5) : record.path);
+        const files = [...(await libraryFiles({ stale: true })).map((file) => file.relative), ...stored]
+          .filter((file): file is string => Boolean(file && isPathWithin(file, resolved.key)));
+        const unwatch = await personal.unwatchFiles([...new Set(files)]);
         await updateOneData(operation.ownerUserId, (data) => {
           unwatch.apply(data);
           data.progress = Object.fromEntries(Object.entries(progressOf(data)).filter(([key, record]) => {

@@ -8,6 +8,8 @@ import { log } from "./logger.js";
 
 export type TransferProgress = (bytes: number, total: number) => void;
 interface TransferChecks {
+  /** The staging name is told before anything is written under it, so that a restart can remove it. */
+  staging?(name: string): Promise<void>;
   beforePublish(staged: string): Promise<void>;
   beforeSourceRemoval(): Promise<void>;
 }
@@ -68,21 +70,15 @@ const stagingPath = async (target: string): Promise<string> => {
   throw new Error(`No free staging name is available next to ${target}.`);
 };
 
-/** Removes the half-written copies a stopped server left beside `target`. Only this module names
- *  a file this way, so neither a download's partial nor anything of the owner's is touched; the
- *  caller makes sure no copy to the same name is running. */
-export const clearStaging = async (target: string): Promise<void> => {
-  const directory = path.dirname(target);
+/** Removes the half-written copy a stopped server left beside `target`, by the name its journal
+ *  recorded. A name that is not one this module gives is left alone. */
+export const clearStaging = async (target: string, name: string | undefined): Promise<void> => {
   const own = `${path.basename(target)}.`;
-  const names = await readdir(directory).catch(() => [] as string[]);
-  for (const name of names) {
-    if (!name.startsWith(own) || !/^[0-9a-f]{16}\.part$/.test(name.slice(own.length))) continue;
-    try {
-      await rm(path.join(directory, name), { recursive: true, force: true });
-      log("INFO", "An unfinished copy from before the restart was removed", { file: name });
-    } catch (error) {
-      log("WARN", "An unfinished copy from before the restart could not be removed", { file: name, reason: error instanceof Error ? error.message : String(error) });
-    }
+  if (!name?.startsWith(own) || !/^[0-9a-f]{16}\.part$/.test(name.slice(own.length))) return;
+  try {
+    await rm(path.join(path.dirname(target), name), { recursive: true, force: true });
+  } catch (error) {
+    log("WARN", "An unfinished copy from before the restart could not be removed", { file: name, reason: error instanceof Error ? error.message : String(error) });
   }
 };
 
@@ -227,6 +223,7 @@ export async function transferLibraryPath(
   // is that pre-flight check, and its throw is deliberate.
   const total = await byteSize(source);
   const temporary = await stagingPath(target);
+  await checks?.staging?.(path.basename(temporary));
   const progress = { bytes: 0, total, report };
   try {
     await copyTree(source, temporary, progress);

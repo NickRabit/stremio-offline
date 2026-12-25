@@ -1435,13 +1435,14 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     removedTitle: ReturnType<typeof progressOf>[string] | undefined,
     units: Awaited<ReturnType<typeof libraryUnits>>,
     now: Date,
+    owned = false,
   ) => {
       const movieId = resolved.title?.type === "movie"
         ? resolved.title.id
         : resolved.key.startsWith("movie:") ? resolved.key.slice("movie:".length) : "";
       if (movieId) {
         const ids = catalogueTitleIds("movie", movieId);
-        markItem(data, "movie", ids, 0, 0, false, now);
+        markItem(data, "movie", ids, 0, 0, false, now, owned);
         const titles = { ...watchedOf(data) };
         for (const id of ids) delete titles[`movie:${id}`];
         data.watchedTitles = titles;
@@ -1456,9 +1457,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           series: removedTitle?.series,
         });
         if (derivedSeries && typeof derivedSeries.season === "number" && typeof derivedSeries.episode === "number") {
-          markItem(data, "episode", catalogueTitleIds("series", derivedSeries.id), derivedSeries.season, derivedSeries.episode, false, now);
+          markItem(data, "episode", catalogueTitleIds("series", derivedSeries.id), derivedSeries.season, derivedSeries.episode, false, now, owned);
         } else if (unboundEpisode(resolved)) {
-          markItem(data, "episode", [localSeriesId(resolved.file!, units)], resolved.listed.season, resolved.listed.episode, false, now);
+          markItem(data, "episode", [localSeriesId(resolved.file!, units)], resolved.listed.season, resolved.listed.episode, false, now, owned);
         }
       }
   };
@@ -1495,8 +1496,17 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       titles: forgottenTitles(resolved.map((entry) => entry.key)),
       apply: (data) => {
         const before = progressOf(data);
-        if (watchHistoryEnabled()) for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now);
-        forgetResolved(data, resolved, new Set(resolved.flatMap((entry) => standingKeys(entry, before, records, units))), units);
+        if (watchHistoryEnabled()) {
+          data.watched = { ...watchedItemsOf(data) };
+          for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now, true);
+        }
+        // `standingKeys` for all of them at once: the legacy rows are resolved once, not once a file.
+        const own = new Set(resolved.map((entry) => entry.key));
+        const paths = new Set(resolved.map((entry) => entry.file));
+        const keys = Object.entries(before).filter(([key, row]) => own.has(key) || paths.has(row.path ?? "")
+          || key.startsWith("file:") && (paths.has(key.slice(5)) || own.has(titleProgressKey(key.slice(5), records, units)?.key ?? "")))
+          .map(([key]) => key);
+        forgetResolved(data, resolved, new Set([...own, ...keys]), units);
       },
     };
   };

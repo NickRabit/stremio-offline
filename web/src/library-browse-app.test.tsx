@@ -665,6 +665,11 @@ describe("the end of a library operation", () => {
     expect(errorText()).toContain("The disk is full.");
   });
 
+  it("does not lose a left original behind another job that ended with it", async () => {
+    await watched([job("one", { op: "move", results: [{ path: "Films/A", ok: true, to: "Films/X/A", sourceLeft: true }] }), job("two")]);
+    expect(errorText()).toContain("Moved, but the original could not be deleted");
+  });
+
   it("says how far a stopped operation got", async () => {
     await watched([job("one", { status: "cancelled", done: 1, results: [{ path: "Films/A", ok: true }] })]);
     expect(host.textContent).toContain("Library operation stopped: 1 of 2 items done.");

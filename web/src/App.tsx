@@ -712,7 +712,6 @@ export function App() {
     clearSeasonRatingsCache();
     clearFilmSeriesCache();
     opsStatus.current.set(job.id, job.status);
-    forgetPendingOp(job.id);
     try {
       // A move the user asked for by hand lands somewhere they did not see before, so the
       // listing follows it there. Any other job only leaves a gap behind.
@@ -742,7 +741,11 @@ export function App() {
       else notify(job.status === "cancelled"
         ? t("library.bulkCancelled", { done: job.done, total: job.total })
         : single ? t(single) : t("library.bulkFinished"));
-    } finally { finishingOps.current.delete(job.id); }
+    } finally {
+      // Only now: a page reloaded while the listing was read again still tells the end.
+      forgetPendingOp(job.id);
+      finishingOps.current.delete(job.id);
+    }
   };
   const trackQueuedOp = async (id: string) => {
     opsStatus.current.set(id, "paused");
@@ -2551,7 +2554,8 @@ export function App() {
         }
         setLibraryOps((previous) => sameJson(previous, jobs.jobs) ? previous : jobs.jobs);
         // A failure is told last, or the good news of another job would take it off the screen.
-        const bad = ({ job }: { job: LibraryOpsState }) => Number(job.failed > 0 || Boolean(job.error));
+        const bad = ({ job }: { job: LibraryOpsState }) =>
+          job.failed || job.error ? 3 : job.results.some((result) => result.sourceLeft) ? 2 : job.status === "cancelled" ? 1 : 0;
         for (const { job, reveal } of completed.sort((a, b) => bad(a) - bad(b))) await finishLibraryOp(job, shown && reveal && completed.length === 1, shown);
       } catch { /* operation status is optional chrome */ }
     };

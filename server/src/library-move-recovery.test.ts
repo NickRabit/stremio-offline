@@ -381,15 +381,18 @@ test("a moving record that never landed runs the move from the start", async () 
     // What the interrupted copy had written, beside a download's own partial of the same name.
     const staged = path.join(env.bRoot, `${TARGET_NAME}.0123456789abcdef.part`);
     const download = path.join(env.bRoot, `${TARGET_NAME}.part`);
+    const another = path.join(env.bRoot, `${TARGET_NAME}.fedcba9876543210.part`);
+    await writeFile(another, "half");
     await writeFile(staged, "half");
     await writeFile(download, "half");
     await writeCrashJob(env, {
       phase: "moving", copy: false, from: `${env.a}/${ITEM}`, to: `${env.b}/${TARGET_NAME}`,
       carried: [`${env.a}/${ITEM}`], cover: `${env.a}/Show`, sidecars: [],
-      sourceIdentity, publishedIdentity: null,
+      sourceIdentity, publishedIdentity: null, staging: path.basename(staged),
     });
     await bootAgain(env);
     const job = await finishedJob(env);
+    assert.equal(await exists(another), true, "a partial the journal does not name stays");
     assert.equal(await exists(staged), false, "the unfinished copy is gone");
     assert.equal(await exists(download), true, "a download's partial stays");
     assert.equal(job.status, "completed");

@@ -485,16 +485,21 @@ test("moving the last video leaves the original poster and removes empty descend
 test("marking a selection unwatched clears the watched mark too, not only the position", async () => {
   await put(filmsRoot, "Seen/Seen.mkv");
   await put(filmsRoot, "Kept/Kept.mkv");
+  await put(filmsRoot, "Seen/Gone.mkv");
   const watched = async (id: string) =>
     ((await (await api(`/api/watched/title/movie/${id}`)).json()) as { watched?: boolean }).watched;
-  for (const [name, id] of [["Seen", "tt0000071"], ["Kept", "tt0000072"]] as const) {
-    assert.equal((await api("/api/library/match", { method: "POST", body: { path: `${films}/${name}/${name}.mkv`, type: "movie", id } })).status, 200);
+  for (const [name, id] of [["Seen/Seen", "tt0000071"], ["Kept/Kept", "tt0000072"], ["Seen/Gone", "tt0000073"]] as const) {
+    assert.equal((await api("/api/library/match", { method: "POST", body: { path: `${films}/${name}.mkv`, type: "movie", id } })).status, 200);
     assert.equal((await api("/api/watched", { method: "POST", body: { type: "movie", id, scope: "title", watched: true } })).status, 200);
     assert.equal(await watched(id), true);
   }
+  // A file deleted outside the app leaves its row behind.
+  assert.equal((await reportProgress(`${films}/Seen/Gone.mkv`)).status, 204);
+  await rm(path.join(filmsRoot, "Seen/Gone.mkv"));
   const job = await enqueue({ op: "forget", items: [`${films}/Seen`] });
   assert.equal(job.status, "completed", JSON.stringify(job.results));
   assert.equal(await watched("tt0000071"), false);
+  assert.equal(await watched("tt0000073"), false, "a title whose file is gone");
   assert.equal(await watched("tt0000072"), true, "a title outside the selection keeps its mark");
 });
 
