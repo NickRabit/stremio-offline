@@ -702,7 +702,7 @@ test("a lookup that exceeds the deadline omits its card, marks the row partial a
   assert.deepEqual(Object.keys(harness.data(ALICE).watchedSeries), ["tt1"], "a timeout never deletes the marker");
 });
 
-test("a marker whose show ran out of episodes is deleted, as it is today", async (t) => {
+test("a show that ran out of episodes has no row, and its marker waits for the next one", async (t) => {
   const harness = await mount({ libraries: [library({ id: "lib_00000001", root: "/media" })] });
   t.after(harness.close);
   harness.metaAnswer = { id: "tt1", type: "series", name: "Mine", videos: [{ season: 1, episode: 1, name: "Only" }] } as MetaItem;
@@ -710,7 +710,12 @@ test("a marker whose show ran out of episodes is deleted, as it is today", async
 
   const rows = await allRows(harness, ALICE);
   assert.deepEqual(rows.resume!.items, []);
-  assert.deepEqual(harness.data(ALICE).watchedSeries, {});
+  const marker = { name: "Mine", season: 1, episode: 1, updatedAt: "2024-01-02T00:00:00.000Z" };
+  assert.deepEqual(harness.data(ALICE).watchedSeries, { tt1: { ...marker, ended: true } });
+
+  harness.metaAnswer = { id: "tt1", type: "series", name: "Mine", videos: [{ season: 1, episode: 1, name: "Only" }, { season: 2, episode: 1, name: "Back" }] } as MetaItem;
+  assert.equal((await allRows(harness, ALICE)).resume!.items.length, 1, "the next season brings the row back");
+  assert.deepEqual(harness.data(ALICE).watchedSeries, { tt1: marker });
 });
 
 test("?rows= names which rows come back and an unknown name is ignored", async (t) => {

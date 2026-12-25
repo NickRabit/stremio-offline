@@ -50,12 +50,14 @@ export function watchedUpTo(
   id: string,
 ): { season: number; episode: number; updatedAt?: string } | undefined {
   const marker = (data.watchedSeries as Record<string, { season: number; episode: number; updatedAt?: string }> | undefined)?.[id];
-  if (marker) return { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt };
   let open: { season: number; episode: number; at: string } | undefined;
   for (const [key, row] of Object.entries((data.progress ?? {}) as Record<string, { title: string; updatedAt: string; series?: ProgressSeries }>)) {
     const series = seriesOf(key, row);
     if (series?.id !== id || series.season < 1 || (open && open.at >= row.updatedAt)) continue;
     open = { season: series.season, episode: series.episode - 1, at: row.updatedAt };
   }
-  return open && { season: open.season, episode: open.episode };
+  // A tracker or a mark made by hand may leave a marker behind the episode being watched.
+  const further = open && (!marker || open.season > marker.season || (open.season === marker.season && open.episode > marker.episode));
+  if (open && further) return { season: open.season, episode: open.episode };
+  return marker && { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt };
 }

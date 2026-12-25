@@ -78,4 +78,5 @@ test("watchedUpTo counts everything before the episode being watched", () => {
   assert.equal(watchedUpTo({ progress }, "tt4"), undefined);
   const marker = { season: 3, episode: 6, updatedAt: "2026-12-06T00:00:00.000Z" };
   assert.deepEqual(watchedUpTo({ progress, watchedSeries: { tt1: marker } }, "tt1"), marker, "a finished episode is told by its marker");
+  assert.deepEqual(watchedUpTo({ progress, watchedSeries: { tt1: { ...marker, season: 2 } } }, "tt1"), { season: 3, episode: 4 }, "unless a tracker left it behind");
 });

@@ -2465,9 +2465,11 @@ test("opening the next episode for a moment does not lose the show", async (t) =
   assert.equal((harness.data(ALICE).watchedSeries?.tt0000001 as WatchedMarker | undefined)?.episode, 3, "the next episode is still offered");
   await report(4, 600);
   assert.equal(harness.data(ALICE).watchedSeries?.tt0000001, undefined, "a real start takes the place of the offer");
+  await report(4, 5);
+  assert.equal((harness.data(ALICE).progress["series:tt0000001:1:4"] as { position: number }).position, 600, "started over and left again");
 });
 
-test("a show leaves Continue watching only when its own listing ends", async (t) => {
+test("a show is taken for finished only when its own listing ends", async (t) => {
   const harness = await mount([filmLibrary]);
   t.after(harness.close);
   t.after(() => { metaAnswer = null; });
@@ -2475,7 +2477,7 @@ test("a show leaves Continue watching only when its own listing ends", async (t)
   harness.data(ALICE).watchedSeries = { tt0000001: marker };
   const kept = async () => {
     await (await api(harness.base, "/api/progress", { user: ALICE })).json();
-    return Boolean(harness.data(ALICE).watchedSeries?.tt0000001);
+    return !(harness.data(ALICE).watchedSeries?.tt0000001 as { ended?: true }).ended;
   };
 
   metaAnswer = { type: "series", id: "tt0000001", name: "Show" } as typeof metaAnswer;
