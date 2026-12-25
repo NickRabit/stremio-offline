@@ -18,20 +18,20 @@ def label(left, top, width, height, font, color, words, more=""):
             "<textcolor>%s</textcolor><label>%s</label>%s</control>") % (left, top, width, height, font, color, words, more)
 
 
-def card(width, focused):
+def card(width, focused, height=CARD):
     """One card; the frame sits in the margin around the picture."""
-    parts = [image(6, 6, width, CARD, "white.png", attributes=' colordiffuse="%s"' % PANEL),
-             label(16, 16, width - 20, CARD - 20, "font12", MUTED, "$INFO[ListItem.Label]", "<wrapmultiline>true</wrapmultiline><visible>String.IsEmpty(ListItem.Art(card))</visible>")]
+    parts = [image(6, 6, width, height, "white.png", attributes=' colordiffuse="%s"' % PANEL),
+             label(16, 16, width - 20, height - 20, "font12", MUTED, "$INFO[ListItem.Label]", "<wrapmultiline>true</wrapmultiline><visible>String.IsEmpty(ListItem.Art(card))</visible>")]
     parts[1] = parts[1].replace('type="label"', 'type="textbox"').replace("<wrapmultiline>true</wrapmultiline>", "")
-    parts.append(image(6, 6, width, CARD, "$INFO[ListItem.Art(card)]", "<aspectratio>scale</aspectratio>", ' background="true"'))
-    parts.append(image(6, CARD, width, 6, "$INFO[ListItem.Property(bar)]", "<visible>!String.IsEmpty(ListItem.Property(bar))</visible>"))
+    parts.append(image(6, 6, width, height, "$INFO[ListItem.Art(card)]", "<aspectratio>scale</aspectratio>", ' background="true"'))
+    parts.append(image(6, height, width, 6, "$INFO[ListItem.Property(bar)]", "<visible>!String.IsEmpty(ListItem.Property(bar))</visible>"))
     parts.append(image(width - 34, 14, 32, 32, "watched.png", "<visible>!String.IsEmpty(ListItem.Property(watched))</visible>"))
     if focused:
-        parts.append(image(0, 0, width + 12, CARD + 12, "frame.png", "<visible>Control.HasFocus($LIST)</visible>", ' border="8" colordiffuse="%s"' % ACCENT))
+        parts.append(image(0, 0, width + 12, height + 12, "frame.png", "<visible>Control.HasFocus($LIST)</visible>", ' border="8" colordiffuse="%s"' % ACCENT))
     here = "Control.HasFocus($LIST)"
-    parts.append(label(6, CARD + 16, width, 34, "font12", MUTED, "$INFO[ListItem.Label]", "<visible>!%s</visible>" % here if focused else ""))
+    parts.append(label(6, height + 16, width, 34, "font12", MUTED, "$INFO[ListItem.Label]", "<visible>!%s</visible>" % here if focused else ""))
     if focused:
-        parts.append(label(6, CARD + 16, width, 34, "font12", TEXT, "$INFO[ListItem.Label]", "<visible>%s</visible>" % here))
+        parts.append(label(6, height + 16, width, 34, "font12", TEXT, "$INFO[ListItem.Label]", "<visible>%s</visible>" % here))
     return "".join(parts)
 
 
