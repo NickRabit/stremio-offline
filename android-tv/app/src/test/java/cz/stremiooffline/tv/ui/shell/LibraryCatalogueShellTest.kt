@@ -24,8 +24,11 @@ import cz.stremiooffline.tv.data.BrowseResult
 import cz.stremiooffline.tv.data.LibraryTitleDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.SettingsResponse
+import cz.stremiooffline.tv.data.VideoDto
 import cz.stremiooffline.tv.ui.FakeTvApi
+import cz.stremiooffline.tv.ui.catalog.TagCatalogFollow
 import cz.stremiooffline.tv.ui.catalog.TagCatalogPrimary
+import cz.stremiooffline.tv.ui.catalog.TagFollowDownload
 import cz.stremiooffline.tv.ui.detail.DetailData
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -113,6 +116,40 @@ class LibraryCatalogueShellTest {
 
     scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
     compose.waitUntil(5_000) { focused("It") }
+  }
+
+  @Test
+  fun `a bound series opened from the library offers to follow it with the remote`() {
+    val episodes = listOf(1, 2).map { "Show/Show S01E0$it.mkv" }
+    val api = api().apply {
+      pages[null] = BrowseResult(
+        path = "",
+        items = listOf(BrowseItem.File(path = episodes[1], label = "Show S01E02.mkv", season = 1, episode = 2)),
+        total = 1,
+        pending = false,
+      )
+      episodes.forEach { libraryTitleValues[it] = LibraryTitleDto(type = "series", id = "tt7", name = "Show", videoId = "tt7:1:2") }
+      metaValues["series:tt7"] = MetaDto(
+        id = "tt7",
+        type = "series",
+        name = "Show",
+        videos = listOf(1, 2).map { VideoDto(id = "tt7:1:$it", season = 1, episode = it, title = "Episode $it") },
+      )
+    }
+    mount(api)
+    compose.onNodeWithTag(episodes[1]).assertIsFocused()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitUntil(5_000) {
+      runCatching { compose.onNodeWithTag(TagCatalogFollow).assertExists() }.isSuccess
+    }
+    assertEquals(listOf("series" to "tt7"), api.followByMetaRequests)
+
+    compose.onNodeWithTag(TagCatalogFollow).performSemanticsAction(SemanticsActions.RequestFocus)
+    compose.waitForIdle()
+    compose.onRoot().performKeyInput { pressKey(Key.DirectionCenter) }
+    compose.waitUntil(5_000) {
+      runCatching { compose.onNodeWithTag(TagFollowDownload).assertExists() }.isSuccess
+    }
   }
 
   @Test

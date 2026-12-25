@@ -39,6 +39,7 @@ import { rememberedRootCount, rememberedRoots, rememberRoots } from "./remote-ro
 import { RemoteRootsPlaceholder } from "./RemoteRootsPlaceholder";
 import { pickTileArt } from "./tile-shape";
 import { TitleChips } from "./TitleChips";
+import { FollowChip } from "./title-follow";
 import { catalogueGalleryImages, mergeGallery, posterAndWide, type GalleryImage } from "./gallery-images";
 import { createCompactOnScroll } from "./scroll-fold";
 import { bytes } from "./settings-ui";
@@ -1602,7 +1603,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const detailChips = (item: RemoteItem): ReactNode =>
     <TitleChips
       kind={t(item.type === "movie" ? "catalog.oneMovie" : item.type === "series" ? "catalog.oneSeries" : "episodes.one")}
-      onTrailer={onTrailer} secureMode={secureMode}/>;
+      onTrailer={onTrailer} secureMode={secureMode}
+      trailing={catalogue && <FollowChip title={{ type: catalogue.type, id: catalogue.id, name: item.name,
+        ...(enrichment.meta?.poster ? { poster: enrichment.meta.poster } : {}),
+        ...(enrichment.meta?.videos ? { videos: enrichment.meta.videos } : {}) }}/>}/>;
   /** The metadata line: what the provider normalized, plus the genres it gave. */
   // One facts line on every detail: year, genres, runtime. Size and the added date belong to the
   // version, so the source box carries them.

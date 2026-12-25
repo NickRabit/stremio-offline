@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
+import { reopen } from "./nav";
 
 const file = "Společný film.webm";
 const target = path.join(path.resolve("e2e/.tmp/downloads"), file);
@@ -75,7 +76,7 @@ test("two accounts watch in step although one has a wrong clock and a slow line"
       opened.push(library);
       expect((await request.patch(`/api/libraries/${library.id}`, { data: { visibleTo: [...library.visibleTo, accountId] } })).ok()).toBe(true);
     }
-    await viewer.goto(`/?party=${code}`);
+    await reopen(viewer, `/?party=${code}`);
     await expect(viewer.locator(".party-preview")).toContainText("Společný film");
     await viewer.getByRole("button", { name: "Sledovat tady", exact: true }).click();
     await expect(viewer.locator("video")).toBeVisible();
