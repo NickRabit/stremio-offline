@@ -7,6 +7,7 @@ import { Agent, fetch as undiciFetch } from "undici";
 import { addressRefusal, type AddressPolicy } from "./address-policy.js";
 import {
   MediaServerError,
+  MEDIA_SERVER_DELETE_DEADLINE_MS,
   MEDIA_SERVER_LIMITS,
   isMediaServerKind,
   validateArtworkTag,
@@ -46,6 +47,11 @@ export interface MediaServerOperationArgs {
   playingProgress: PlaybackOperationArgs;
   playingStopped: { itemId: string; mediaSourceId: string; playSessionId: string; positionTicks: number };
   logout: Record<string, never>;
+  /** Emby only: the places on its disk a delete of the item would take. */
+  deleteInfo: { itemId: string };
+  /** The rows of a delete check: where each title or episode is on the disk of the server. */
+  places: { userId: string; parentId: string; rows: "titles" | "episodes" | "all"; startIndex: number; limit: number };
+  deleteItem: { itemId: string };
 }
 export type MediaServerOperationName = keyof MediaServerOperationArgs;
 
@@ -828,6 +834,9 @@ const ARGUMENT_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   playingProgress: ["itemId", "mediaSourceId", "playSessionId", "positionTicks", "isPaused", "eventName"],
   playingStopped: ["itemId", "mediaSourceId", "playSessionId", "positionTicks"],
   logout: [],
+  deleteInfo: ["itemId"],
+  places: ["userId", "parentId", "rows", "startIndex", "limit"],
+  deleteItem: ["itemId"],
 };
 
 const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
@@ -848,17 +857,23 @@ const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   playingProgress: ["itemId", "mediaSourceId", "playSessionId", "positionTicks", "isPaused"],
   playingStopped: ["itemId", "mediaSourceId", "playSessionId", "positionTicks"],
   logout: [],
+  deleteInfo: ["itemId"],
+  places: ["userId", "parentId", "rows", "startIndex", "limit"],
+  deleteItem: ["itemId"],
 };
 
 export interface BuiltRequest {
-  method: "GET" | "POST";
+  method: "GET" | "POST" | "DELETE";
   url: string;
   body?: string;
   /** What the transport may do with a token for this operation. */
   token?: "forbidden" | "required" | "optional";
   /** Operation-owned request headers. Values are fixed by the vocabulary. */
   headers?: Record<string, string>;
+  deadlineMs?: number;
 }
+
+const PLACE_ROWS = { titles: "Movie,Series,MusicVideo", episodes: "Episode", all: "Movie,Series,Episode,MusicVideo,Video" } as const;
 
 const PLAY_SESSION_ID = /^[0-9a-f]{32}$/;
 const POSITION_TICKS_MAX = 100_000_000_000_000;
@@ -1131,6 +1146,26 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
     }
     case "logout":
       return { method: "POST", url: `${baseUrl}/Sessions/Logout` };
+    case "deleteInfo":
+      return { method: "GET", url: `${baseUrl}/Items/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}/DeleteInfo` };
+    case "places": {
+      const rows = args.rows;
+      if (rows !== "titles" && rows !== "episodes" && rows !== "all") throw invalid("The media-server rows are not allowed.");
+      const query = new URLSearchParams();
+      query.set("Recursive", "true");
+      query.set("IncludeItemTypes", PLACE_ROWS[rows]);
+      query.set("Fields", "Path,ParentId,ProviderIds,MediaSourceCount");
+      query.set("EnableImages", "false");
+      query.set("EnableUserData", "false");
+      query.set("CollapseBoxSetItems", "false");
+      query.set("SortBy", "SortName");
+      query.set("ParentId", pathSegment(args.parentId, "parentId"));
+      query.set("StartIndex", String(boundedIndex(args.startIndex, "startIndex", 1_000_000_000) ?? 0));
+      query.set("Limit", String(pageLimit(args.limit)));
+      return { method: "GET", url: `${baseUrl}/Users/${encodeURIComponent(pathSegment(args.userId, "userId"))}/Items?${query.toString()}` };
+    }
+    case "deleteItem":
+      return { method: "DELETE", url: `${baseUrl}/Items/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}`, deadlineMs: MEDIA_SERVER_DELETE_DEADLINE_MS };
   }
 }
 
@@ -1426,7 +1461,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
 
     const controller = new AbortController();
     let timedOut = false;
-    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, DEADLINE_MS);
+    const timeout = setTimeout(() => { timedOut = true; controller.abort(); }, built.deadlineMs ?? DEADLINE_MS);
     const onAbort = () => controller.abort();
     signal?.addEventListener("abort", onAbort, { once: true });
     if (signal?.aborted) controller.abort();
@@ -1470,7 +1505,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
             // The two filmography lookups ask which titles a library holds, as a match does.
             : rawOperation === "persons" || rawOperation === "personItems"
               ? "match"
-              : "info";
+              : rawOperation === "places" ? "directory" : "info";
         noteProviderCall(callKind);
         response = await guard(sendFetch(built.url, { ...init, signal: controller.signal }), controller.signal, isTimedOut);
       } catch (error) {
@@ -1480,7 +1515,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
         void response.body?.cancel().catch(() => undefined);
         throw statusFailure(response.status, new Headers(response.headers));
       }
-      if (operation === "playing" || operation === "playingProgress" || operation === "playingStopped" || operation === "logout") {
+      if (operation === "playing" || operation === "playingProgress" || operation === "playingStopped" || operation === "logout" || operation === "deleteItem") {
         void response.body?.cancel().catch(() => undefined);
         return { body: null, headers: new Headers(response.headers) };
       }

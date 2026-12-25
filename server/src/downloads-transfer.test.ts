@@ -207,6 +207,10 @@ test("a queue reports a transfer only while one is running", async () => {
     await queue.add("Film", { url: `http://127.0.0.1:${port}/film.mp4` });
     await waitFor(queue, () => queue.transferring());
     assert.equal(queue.transferring(), true, "a job in flight is a transfer");
+    assert.equal(queue.hasPending((job) => job.title === "Film"), true);
+    assert.equal(queue.hasPending((job) => job.title === "Another"), false);
+    const { jobs } = queue as unknown as { jobs: DownloadJob[] };
+    assert.equal(queue.hasPending.call({ jobs: [{ ...jobs[0]!, status: "paused" }] }, () => true), false, "a paused one may stay so for ever");
     await waitFor(queue, () => queue.list()[0]?.status === "completed", 30_000);
     assert.equal(queue.transferring(), false, "a finished job is not");
   } finally {

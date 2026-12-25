@@ -191,10 +191,11 @@ import { remoteDownloadAccessible } from "./media-server-download.js";
 import { deviceDescription, SignInHistory } from "./sign-in-history.js";
 import { reconcilePendingSignIns } from "./sign-in-issuance.js";
 import { consumeLegacySeed, migrateRememberedAccounts } from "./remembered-accounts-migration.js";
+import { MediaServerDeletions, type ServerTitles } from "./media-server-delete.js";
 import { MediaServerPersonal } from "./media-server-personal.js";
 import { MediaServerPlaybackReporter, closePlaybackReporting } from "./media-server-playing.js";
 import { MediaServerPlaybackGuard, readMediaServerPlaybackConfig } from "./media-server-playback.js";
-import { isRemoteMediaStream, remoteSecretStamp, type RemoteContentRef } from "./media-server-reference.js";
+import { isRemoteMediaStream, openRemoteContent, remoteSecretStamp, type RemoteContentRef } from "./media-server-reference.js";
 import { MediaServerSources } from "./media-server-sources.js";
 import { MediaServerSecrets } from "./media-server-secrets.js";
 import { TrackerSecrets } from "./tracker-secrets.js";
@@ -1091,7 +1092,7 @@ const airplayRequest = (req: express.Request) => {
 };
 const playbackResponse = <T extends { id: string; url: string }>(value: T): T => ({ ...value, url: airplayAccess.url(value.id, value.url) });
 const activeMedia = new Set<ActiveTransfer>();
-const trackMedia = (owner: ResourceOwner, res: express.Response, resourceId?: string, subject?: { device?: boolean; addonKey?: string; libraryId?: string }) => {
+const trackMedia = (owner: ResourceOwner, res: express.Response, resourceId?: string, subject?: Pick<ActiveTransfer, "device" | "addonKey" | "libraryId" | "remote">) => {
   const active: ActiveTransfer = { owner, res, resourceId, ...(subject ?? {}) };
   activeMedia.add(active);
   res.once("close", () => activeMedia.delete(active));
@@ -1252,6 +1253,34 @@ mediaServers.setContentInvalidator((scope) => {
   catalogSearchSessions?.invalidateContent();
   recheckParties();
   return revocations.stopContent(scope);
+});
+
+const remoteTitlesInUse = ({ provider, serverId, itemIds }: ServerTitles): boolean => {
+  const here = (resourceId: string) => {
+    const stream = mediaResources.streamOf(resourceId);
+    return stream && isRemoteMediaStream(stream) ? openRemoteContent(stream.url) : undefined;
+  };
+  const named = (held: { provider: string; serverId: string; itemId: string } | undefined) =>
+    held !== undefined && held.provider === provider && held.serverId === serverId && itemIds.has(held.itemId);
+  const libraries = store.remoteLibraries();
+  const connections = store.mediaConnections();
+  return [...activeMedia].some((active) => named(active.remote ?? (active.resourceId ? here(active.resourceId) : undefined)))
+    || [...playbackOwners.values()].some((owned) => named(here(owned.resourceId)))
+    || queue.hasPending((job) => named(job.remoteDownload))
+    || playbackReports.plays((libraryId, itemId) => {
+      const connectionId = libraries.find((library) => library.id === libraryId)?.connectionId;
+      const connection = connections.find((candidate) => candidate.id === connectionId);
+      return named(connection && { provider: connection.provider, serverId: connection.serverId, itemId });
+    });
+};
+const mediaServerDeletions = new MediaServerDeletions({
+  mediaServers,
+  inUse: remoteTitlesInUse,
+  markGone: (titles) => mediaServerPersonal.forgetGoneTitles(titles),
+  forgetSearches: () => {
+    searchSessions?.invalidateContent();
+    catalogSearchSessions?.invalidateContent();
+  },
 });
 
 /** Re-authorizes live remote resources on a timer, because an upstream server enforces a
@@ -4301,6 +4330,7 @@ registerMediaServerRoutes(app, {
   mosaics,
   mediaSources: mediaServerSources,
   remotePersonal: mediaServerPersonal,
+  deletions: mediaServerDeletions,
   playbackReports,
   partyRecorder,
   ownerOf,

@@ -456,6 +456,9 @@ export class MediaResources {
     return removed;
   }
 
+  /** What a resource reads, for a check that asks on nobody's behalf. */
+  streamOf(id: string): StreamItem | undefined { return this.entries.get(id)?.stream; }
+
   mediaStream(source: StreamItem, owner: ResourceOwner): { stream: StreamItem; resourceId: string } {
     const resourceId = this.add(source, owner, "media", undefined, true);
     const stream = structuredClone(this.get(resourceId, owner.sid, "media").stream);

@@ -361,3 +361,20 @@ test("development overrides retarget plex.tv and accept an http Plex address", a
     { code: "invalid-input" },
   );
 });
+
+test("a Plex delete names exactly one number", async () => {
+  const requests: Array<{ url: string; method?: string }> = [];
+  const transport = createMediaServerTransport(
+    { baseUrl: `https://${host}:32400`, allowLan: false, allowLoopback: false },
+    { lookupAll, fetch: async (url, init) => { requests.push({ url, method: init.method }); return new Response(null, { status: 200 }); } },
+    plexVocabulary,
+  );
+  await transport.requestJson("deleteItem", { ratingKey: "12" }, "tok");
+  assert.deepEqual(requests, [{ url: `https://${host}:32400/library/metadata/12`, method: "DELETE" }]);
+  for (const ratingKey of ["12,13", "12/children", "../12", "", 12]) {
+    await assert.rejects(transport.requestJson("deleteItem", { ratingKey: ratingKey as string }, "tok"), { code: "invalid-input" });
+  }
+  await assert.rejects(transport.requestJson("deleteItem", { ratingKey: "12" }), { code: "authentication-required" });
+  assert.equal(requests.length, 1);
+  await transport.close();
+});

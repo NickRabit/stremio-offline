@@ -10,6 +10,10 @@ import {
 } from "./media-server-types.js";
 import type { MediaServerTransport } from "./media-server-security.js";
 import { createPlexProvider } from "./plex-provider.js";
+import {
+  deletionNotAllowed, deletionShared, deletionUnclear, insidePlace, placesMeet, remoteFolder, samePlace,
+  type DeletionRight, type ProviderDeletion,
+} from "./remote-deletion.js";
 import type { VideoCodec, VideoRange } from "./source-policy.js";
 
 /** Facts read from a remote account policy. This is not an authorization decision: an unknown
@@ -84,6 +88,8 @@ export interface ProviderItem {
   seriesId?: string;
   /** The series an episode belongs to, as the server names it; no request is needed for it. */
   seriesName?: string;
+  /** The season of an episode, whatever folder its file lies in. */
+  seasonId?: string;
   season?: number;
   episode?: number;
   episodeEnd?: number;
@@ -115,6 +121,8 @@ export interface ProviderItem {
   thumbImageTag?: string;
   /** Internal only: Plex's stable metadata GUID for this row, never projected. */
   plexGuid?: string;
+  /** Internal only: whether the server lets the connected account delete this row. */
+  canDelete?: boolean;
   /** The bounded number of children the row reports, when the server calculates one. */
   childCount?: number;
 }
@@ -237,6 +245,16 @@ export interface MediaServerProvider {
     titles: ReadonlyArray<{ tmdb: string; imdb?: string }>,
     signal?: AbortSignal,
   ): Promise<string[]>;
+  /** What the connected account may delete on the server at all. */
+  deletionRight?(token: string, accountId: string, signal?: AbortSignal): Promise<DeletionRight>;
+  /** What deleting the item would take, read past every cache. Refuses what the server does not
+   *  allow, and a delete whose reach cannot be told or would take another title along. */
+  deletion?(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderDeletion>;
+  /** Whether a library of the server keeps any of `paths`, by the folders it is made of. */
+  libraryHolds?(token: string, accountId: string, library: ProviderLibraryScope, paths: readonly string[], signal?: AbortSignal): Promise<boolean>;
+  deleteItem?(token: string, itemId: string, signal?: AbortSignal): Promise<void>;
+  /** Drops what the provider itself keeps about the server's titles. */
+  forgetTitles?(): void;
 }
 
 const LIBRARIES_MAX = MEDIA_SERVER_LIMITS.libraries;
@@ -257,6 +275,11 @@ const SEASON_MAX = 10_000;
 const MATCH_LIMIT = 200;
 const PERSON_SEARCH_LIMIT = 20;
 const PERSON_IDS_MAX = 10;
+const REMOTE_PATH_MAX = 4096;
+const PLACES_PAGE = 200;
+const DELETE_EPISODES_MAX = 5_000;
+const LIBRARY_LOCATIONS_MAX = 16;
+const LIBRARY_TITLES_MAX = 10_000;
 
 /** Two spellings of one name compare equal across case, composition and spacing. */
 const personName = (value: string): string => value.normalize("NFC").trim().replace(/\s+/gu, " ").toLocaleLowerCase("en");
@@ -395,6 +418,8 @@ function providerItem(raw: unknown): ProviderItem {
   if (seriesId !== undefined) result.seriesId = seriesId;
   const seriesName = optionalString(item.SeriesName, MEDIA_SERVER_LIMITS.name);
   if (seriesName !== undefined) result.seriesName = seriesName;
+  const seasonId = optionalString(item.SeasonId, MEDIA_SERVER_LIMITS.upstreamId);
+  if (seasonId !== undefined) result.seasonId = seasonId;
   const season = optionalSafeInt(item.ParentIndexNumber);
   if (season !== undefined) result.season = season;
   const episode = optionalSafeInt(item.IndexNumber);
@@ -440,6 +465,7 @@ function providerItem(raw: unknown): ProviderItem {
     result.hasBackdropImage = tag !== undefined;
     if (tag !== undefined) result.backdropImageTag = tag;
   }
+  if (typeof item.CanDelete === "boolean") result.canDelete = item.CanDelete;
   const childCount = optionalSafeInt(item.ChildCount);
   if (childCount !== undefined) result.childCount = childCount;
   return result;
@@ -1005,10 +1031,14 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     return page;
   }
 
+  async function rawDetail(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<Record<string, unknown>> {
+    const raw = asObject(await transport.requestJson("detail", { userId: accountId, itemId }, token, signal), "The media-server item");
+    if (raw.Id !== itemId) throw invalidResponse("The media-server detail response is for another item.");
+    return raw;
+  }
+
   async function detail(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderItem> {
-    const item = providerItem(await transport.requestJson("detail", { userId: accountId, itemId }, token, signal));
-    if (item.id !== itemId) throw invalidResponse("The media-server detail response is for another item.");
-    return item;
+    return providerItem(await rawDetail(token, accountId, itemId, signal));
   }
 
   /** The catalogue ids a match may use, most specific first, and the shape each one must have
@@ -1239,7 +1269,180 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     return (await ancestors(token, accountId, itemId, signal)).includes(library.remoteId);
   }
 
-  return { verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, titlesWithPerson, inLibrary, versions, playbackInfo, reportPlayback };
+  interface PlaceRow { id: string; name: string; year?: number; type?: string; path?: string; parentId?: string; versions: number; ids: ReturnType<typeof readProviderIds> }
+
+  async function places(token: string, accountId: string, parentId: string, rows: "titles" | "episodes" | "all", max: number, signal?: AbortSignal): Promise<{ rows: PlaceRow[]; total: number }> {
+    const found: PlaceRow[] = [];
+    for (let startIndex = 0; ;) {
+      const page = asObject(await transport.requestJson("places", { userId: accountId, parentId, rows, startIndex, limit: PLACES_PAGE }, token, signal), "The media-server row page");
+      if (!Array.isArray(page.Items) || page.Items.length > PLACES_PAGE) throw invalidResponse("The media-server row page has no usable item array.");
+      const total = optionalSafeInt(page.TotalRecordCount);
+      if (total === undefined) throw deletionUnclear();
+      for (const raw of page.Items) {
+        const row = asObject(raw, "The media-server row");
+        if (row.LocationType === "Virtual") continue;
+        found.push({
+          id: requiredString(row.Id, MEDIA_SERVER_LIMITS.upstreamId, "item id"),
+          name: optionalString(row.Name, MEDIA_SERVER_LIMITS.name) ?? "",
+          year: optionalSafeInt(row.ProductionYear),
+          type: optionalString(row.Type, 64),
+          path: optionalString(row.Path, REMOTE_PATH_MAX),
+          parentId: optionalString(row.ParentId, MEDIA_SERVER_LIMITS.upstreamId),
+          versions: Math.max(1, optionalSafeInt(row.MediaSourceCount) ?? 1),
+          ids: readProviderIds(row.ProviderIds),
+        });
+      }
+      startIndex += page.Items.length;
+      if (startIndex >= max || startIndex >= total) return { rows: found, total: Math.max(total, startIndex) };
+      if (!page.Items.length) throw deletionUnclear();
+    }
+  }
+
+  async function deletionRight(token: string, accountId: string, signal?: AbortSignal): Promise<DeletionRight> {
+    const user = asObject(await transport.requestJson("user", { userId: accountId }, token, signal), "The account response");
+    if (user.Id !== accountId) throw invalidResponse("The account response is for another user.");
+    const policy = asObject(user.Policy, "The account policy");
+    if (policy.EnableContentDeletion === true) return "all";
+    return Array.isArray(policy.EnableContentDeletionFromFolders) && policy.EnableContentDeletionFromFolders.length > 0 ? "some" : "none";
+  }
+
+  /** The places Emby says it would take. It answers 400 where the account may not delete. */
+  async function namedPlaces(token: string, itemId: string, signal?: AbortSignal): Promise<string[]> {
+    let answer: Record<string, unknown>;
+    try { answer = asObject(await transport.requestJson("deleteInfo", { itemId }, token, signal), "The delete-info response"); }
+    catch (error) {
+      if (error instanceof MediaServerError && (error.status === 400 || error.status === 403)) throw deletionNotAllowed();
+      throw error;
+    }
+    if (!Array.isArray(answer.Paths) || answer.Paths.length === 0 || answer.Paths.length > VERSIONS_MAX) throw deletionUnclear();
+    return answer.Paths.map((path) => requiredString(path, REMOTE_PATH_MAX, "path"));
+  }
+
+  /** Both servers delete the whole folder of a film that has one to itself, and a film also has
+   *  it to itself when the others lie in folders inside it. Those others would go too, although
+   *  the server lists them as titles of their own, so such a delete is refused. */
+  async function deletion(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderDeletion> {
+    const raw = await rawDetail(token, accountId, itemId, signal);
+    const item = providerItem(raw);
+    if (item.type === "folder") throw invalid("A folder of the media server cannot be deleted.");
+    if (raw.CanDelete !== true) throw deletionNotAllowed();
+    const own = optionalString(raw.Path, REMOTE_PATH_MAX);
+    if (own === undefined) throw deletionUnclear();
+    const named = kind === "emby" ? await namedPlaces(token, itemId, signal) : undefined;
+
+    if (item.type === "season" || item.type === "series") {
+      if (named && !(named.length === 1 && samePlace(named[0]!, own))) throw deletionUnclear();
+      const episodesOf = async (id: string) => {
+        const { rows, total } = await places(token, accountId, id, "episodes", DELETE_EPISODES_MAX, signal);
+        if (!rows.length || total > DELETE_EPISODES_MAX || rows.some((row) => row.path === undefined)) throw deletionUnclear();
+        return rows;
+      };
+      const held = await episodesOf(itemId);
+      if (item.type === "season") {
+        const series = item.seriesId === undefined ? undefined : await rawDetail(token, accountId, item.seriesId, signal);
+        const home = optionalString(series?.Path, REMOTE_PATH_MAX);
+        if (home === undefined || !insidePlace(own, home)) throw deletionUnclear();
+        const ids = new Set(held.map((row) => row.id));
+        if ((await episodesOf(item.seriesId!)).some((row) => !ids.has(row.id) && insidePlace(row.path!, own))) throw deletionShared();
+      }
+      // A series put together from several folders loses only one of them.
+      if (held.some((row) => !insidePlace(row.path!, own))) throw deletionUnclear();
+      return {
+        item, folder: own, files: [], episodeIds: held.map((row) => row.id),
+        versions: held.reduce((sum, row) => sum + row.versions, 0),
+        stamp: [own, ...held.map((row) => `${row.id}\u0000${row.path}\u0000${row.versions}`).sort()],
+      };
+    }
+
+    const sources = Array.isArray(raw.MediaSources) ? raw.MediaSources : [];
+    const files = [...new Set([own, ...sources.flatMap((source) => {
+      const path = optionalString((source as { Path?: unknown } | null)?.Path, REMOTE_PATH_MAX);
+      return path === undefined ? [] : [path];
+    })])];
+    const disc = raw.VideoType === "Dvd" || raw.VideoType === "BluRay";
+    const holds = (path: string) => files.some((file) => samePlace(file, path));
+    const answer = (versions: number, folder?: string, alsoIds: string[] = []): ProviderDeletion => ({
+      item, files, episodeIds: [], alsoIds, versions, ...(folder === undefined ? {} : { folder }), stamp: [folder ?? "", ...[...files].sort()],
+    });
+    const parentId = item.parentId;
+    const parent = parentId === undefined ? undefined : await rawDetail(token, accountId, parentId, signal);
+    const parentPath = optionalString(parent?.Path, REMOTE_PATH_MAX);
+    const others = async () => {
+      const { rows, total } = await places(token, accountId, parentId!, "all", PLACES_PAGE, signal);
+      return {
+        rest: rows.filter((row) => row.id !== itemId && !(row.path !== undefined && holds(row.path))),
+        whole: total <= PLACES_PAGE && rows.every((row) => row.path !== undefined),
+      };
+    };
+    const sameTitle = (row: PlaceRow) => row.type === raw.Type && (
+      (["imdb", "tmdb", "tvdb"] as const).some((name) => row.ids[name] !== undefined && row.ids[name] === item.providerIds[name])
+      || (item.type === "movie" && row.name === item.name && row.year === item.year));
+
+    if (named) {
+      if (!disc && named.every(holds)) return answer(files.length);
+      const folder = named[0]!;
+      if (named.length !== 1 || !(samePlace(own, folder) || insidePlace(own, folder))) throw deletionUnclear();
+      if (samePlace(own, folder)) return answer(1, folder);
+      if (parentPath === undefined || !samePlace(parentPath, folder)) throw deletionUnclear();
+      const { rest, whole } = await others();
+      if (!whole) throw deletionUnclear();
+      // Emby may list the versions of one film as films of their own; they go together.
+      if (!rest.every(sameTitle)) throw deletionShared();
+      return answer(files.length + rest.length, folder, rest.map((row) => row.id));
+    }
+    if (item.type === "episode") {
+      if (disc) throw deletionUnclear();
+      return answer(files.length);
+    }
+    if (disc) return answer(1, own);
+    const home = remoteFolder(own);
+    if (parentPath === undefined || !(samePlace(parentPath, home) || insidePlace(home, parentPath))) throw deletionUnclear();
+    // Jellyfin folds a folder that holds one film into the film, so its parent is further up.
+    if (!samePlace(parentPath, home)) return answer(files.length, home);
+    const above = await transport.requestJson("ancestors", { itemId, userId: accountId }, token, signal);
+    if (!Array.isArray(above)) throw invalidResponse("The ancestor response is not an array.");
+    const nearest = (above[0] as { Type?: unknown } | undefined)?.Type;
+    if (nearest === "CollectionFolder") return answer(files.length);
+    if (nearest !== "Folder") throw deletionUnclear();
+    const { rest, whole } = await others();
+    if (rest.some((row) => row.path !== undefined && samePlace(remoteFolder(row.path), home))) return answer(files.length);
+    if (!whole) throw deletionUnclear();
+    if (rest.length) throw deletionShared();
+    return answer(files.length, home);
+  }
+
+  /** The folders a library is made of are told to administrators only, so they are worked out
+   *  from its titles. What cannot be worked out is an error, never a no. */
+  async function libraryHolds(token: string, accountId: string, library: ProviderLibraryScope, paths: readonly string[], signal?: AbortSignal): Promise<boolean> {
+    const { rows, total } = await places(token, accountId, library.remoteId, "titles", LIBRARY_TITLES_MAX, signal);
+    const locations: string[] = [];
+    for (const row of rows) {
+      if (row.path === undefined) throw deletionUnclear();
+      if (locations.some((location) => insidePlace(row.path!, location))) continue;
+      if (locations.length >= LIBRARY_LOCATIONS_MAX) throw deletionUnclear();
+      const above = await transport.requestJson("ancestors", { itemId: row.id, userId: accountId }, token, signal);
+      if (!Array.isArray(above)) throw invalidResponse("The ancestor response is not an array.");
+      const folders = above.filter((entry) => (entry as { Type?: unknown } | null)?.Type === "Folder");
+      const top = optionalString((folders.at(-1) as { Path?: unknown } | undefined)?.Path, REMOTE_PATH_MAX);
+      const location = folders.length
+        ? top && remoteFolder(top)
+        : row.parentId && optionalString((await rawDetail(token, accountId, row.parentId, signal)).Path, REMOTE_PATH_MAX);
+      if (!location || !insidePlace(row.path, location)) throw deletionUnclear();
+      if (paths.some((path) => placesMeet(path, location))) return true;
+      locations.push(location);
+    }
+    if (!locations.length || total > LIBRARY_TITLES_MAX) throw deletionUnclear();
+    return false;
+  }
+
+  async function deleteItem(token: string, itemId: string, signal?: AbortSignal): Promise<void> {
+    await transport.requestJson("deleteItem", { itemId }, token, signal);
+  }
+
+  return {
+    verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, titlesWithPerson, inLibrary, versions, playbackInfo, reportPlayback,
+    deletionRight, deletion, libraryHolds, deleteItem,
+  };
 }
 
 export function createMediaServerProvider(kind: MediaServerKind, transport: MediaServerTransport): MediaServerProvider {

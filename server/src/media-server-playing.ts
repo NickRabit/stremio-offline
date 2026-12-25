@@ -201,6 +201,11 @@ export class MediaServerPlaybackReporter {
     }
   }
 
+  /** Whether somebody plays a title right now, by its library here and its id on the server. */
+  plays(match: (libraryId: string, itemId: string) => boolean): boolean {
+    return [...this.live.values()].some((entry) => match(entry.libraryId, entry.itemId));
+  }
+
   async sweep(): Promise<void> {
     if (this.closed) return;
     const now = this.clock();

@@ -33,7 +33,8 @@ the canonical lower-case path without a trailing slash; variants fail closed.
 | `POST /api/media-servers` | Creates a Jellyfin or Emby connection from exactly `provider`, `name`, `baseUrl`, `allowLan`, `allowLoopback`, `username`, `password`. Any other field is refused before any network call. A body with `provider: "plex"` creates a Plex connection instead, from a linked sign-in: see [Plex sign-in](#plex-sign-in). |
 | `POST /api/media-servers/plex/pins` | Starts a plex.tv sign-in from `{ purpose: "create" }` or `{ purpose: "reauthenticate", connectionId }` and returns a handle and the code to enter on plex.tv. The sign-in belongs to this admin session; a second one from the same session replaces it. |
 | `GET /api/media-servers/plex/pins/:handle` | `pending`, `expired`, or `linked` with the servers the plex.tv account owns. Polls plex.tv at most every two seconds; concurrent polls share one request. No token is ever returned. |
-| `PATCH /api/media-servers/:id` | Changes only `name` and `enabled`. A rename changes nothing derived, so it neither bumps the generation nor throws away live work; toggling `enabled` bumps the generation, cancels staged scans and moves the permission stamp of every ordinary account granted one of its libraries. |
+| `PATCH /api/media-servers/:id` | Changes only `name`, `enabled` and `allowChanges`. `allowChanges` (off by default, left out of every export) lets accounts with **Manage files** delete titles on the server. A rename changes nothing derived, so it neither bumps the generation nor throws away live work; toggling `enabled` bumps the generation, cancels staged scans and moves the permission stamp of every ordinary account granted one of its libraries. |
+| `GET /api/media-servers/:id/changes` | `{ delete: "all" \| "some" \| "none" }` — what the connected account may delete there, read from the server now. |
 | `DELETE /api/media-servers/:id` | Removes the connection and its attached libraries and queues its token file for deletion. Its stored history is kept invisibly for 30 days; `?forget=true` deletes it at once. Once the removal is saved, its token is logged out upstream (`POST /Sessions/Logout`, best effort, at most 5 s) so the server session stops counting against the account's session limit. |
 | `POST /api/media-servers/:id/reauthenticate` | Signs in again with `{ username, password }`; requires the same verified server/account identity. Nothing is logged out: the login reuses the connection's DeviceId, so the server replaces that device's session itself (Emby would end the new token together with the old one). A failed create and a settings restore log out the tokens they abandon; an additive configuration import abandons none. |
 | `GET /api/media-servers/:id/libraries` | `{ items: ProviderLibrary[] }` — the libraries the stored account can currently see. |
@@ -79,7 +80,7 @@ owns and one of its addresses, and the server then:
 3. keeps only the per-server token in the vault. The plex.tv account token is
    discarded once the server list is read.
 
-Plex connections are read-only (`upstreamSignOut: false`): removing one logs
+A Plex connection has no sign-out of its own (`upstreamSignOut: false`): removing one logs
 nothing out on plex.tv or the server. *Sign in again* runs the same sign-in for
 the same server. Plex section UUIDs scope every library, so a library without
 one can neither be attached nor restored. A friend's or managed account has not
@@ -93,7 +94,9 @@ yet been tested against plex.tv.
 | `GET /api/remote-libraries/:id/browse` | Native browsing: `limit` (default 60, 1–200), opaque `cursor`, optional `parentId`, `mode` (`folders`/`titles`), `search`, `type`, `sort` (`name`/`added`/`size`) and `order` (`asc`/`desc`). Reads one provider page, preserving folders in folder mode. Cursors are bound to the actor, library generation and complete browse context. |
 | `GET /api/remote-libraries/:id/preview` | Optional `parentId`; the tile's own tagged poster, or up to four posters from one bounded child page when it has none. A library root reads its own image from the current view list; a season shows no mosaic at all. A disabled mosaic reads no provider pages. |
 | `GET /api/remote-libraries/:id/items` | Bounded browse: `limit` (default 60, 1–200), opaque `cursor`, `search` (≤256 chars, provider search term) and exact `type` (`movie`/`series`/`season`/`episode`). |
-| `GET /api/remote-libraries/:id/items/:itemId` | `{ item, capabilities }` for the current authorized item. |
+| `GET /api/remote-libraries/:id/items/:itemId` | `{ item, capabilities }` for the current authorized item. `capabilities.delete` is true when the right, the connection's switch, the connected account and the server all allow it. |
+| `POST /api/remote-libraries/:id/items/:itemId/deletion` | What a delete would take: the title, server, library, episodes, versions, the last part of the folder that goes whole, the title to type, and a one-time `token` good for five minutes. Changes nothing. |
+| `POST /api/remote-libraries/:id/items/:itemId/delete` | Deletes on the media server with that `token` and, where asked for, the typed `title`. Everything is read again first; the request is sent once and the item looked up afterwards. Answers `{ outcome }`: `deleted`, `gone`, `not-deleted` or `unknown`. |
 | `GET /api/remote-libraries/:id/items/:itemId/episodes` | `limit` and `cursor` only; the parent must be a verified `series` or `season`. |
 | `GET /api/remote-libraries/:id/items/:itemId/sources` | The verified ordinary file versions of one playable item as sealed, source-owned streams. Each carries its external text subtitles as sealed references. No upstream address or token is returned. |
 | `GET /api/remote-libraries/:id/streams/:type/:catalogId` | Optional `name` (≤256 chars, the resolved catalogue or series title). The verified sources behind one exact external id (`ttN`, `tmdb:N`, `tvdb:N`, or a series episode `ttN:S:E`). One bounded provider-id query finds candidates; a movie re-reads each, and an episode reads one series query and one parent-scoped season page. Every candidate is re-read and re-matched before its versions are minted, and an id this app does not match exactly answers `{ streams: [] }` with no upstream work. Any other query key is refused. |
@@ -110,7 +113,8 @@ and a fixed image role. The client loads those paths; a cached provider row can
 never become a client-admitted URL.
 
 Paged browse and episode responses carry `stale: false`; content responses
-carry `capabilities` with every capability false. Unknown or denied libraries
+carry `capabilities` with every capability false except `delete`: on a library it only says that
+the account and the connection allow it. Unknown or denied libraries
 and items answer the same `404 err.libraryNotFound`, so a guessed id tells
 nothing. Malformed item identifiers answer `400 err.invalidRequest`.
 
@@ -360,6 +364,9 @@ place its own text in a response. A rate-limited or busy answer carries a bounde
 | `playback-not-allowed` | 403 | `err.mediaServerPlaybackNotAllowed` |
 | `no-compatible-stream` | 422 | `err.mediaServerNoCompatibleStream` |
 | `bitrate-limit` | 403 | `err.mediaServerBitrateLimit` |
+| `delete-not-allowed` | 403 | `err.remoteDeleteNotAllowed` |
+| `delete-unclear` | 409 | `err.remoteDeleteUnclear` |
+| `delete-shared-folder` | 409 | `err.remoteDeleteSharedFolder` |
 | `authentication-required` | 502 | `err.mediaServerLogin` |
 | `timeout`, `unavailable`, `invalid-response`, `response-too-large`, `unsafe-address` | 502 | `err.mediaServerUnavailable` |
 | `closed`, `cancelled` | 503 | `err.mediaServerUnavailable` |
@@ -419,9 +426,10 @@ this stage does not claim exhaustive remote parental-policy support.
 
 ## What this feature deliberately does not do
 
-- **No item or library mutation reaches the media server.** Rename, move,
-  delete, identify and artwork upload stay out; a remote library and its history
-  are local records only. The only upstream writes are the bounded playback
+- **Only a delete changes anything on the media server**, and only where the administrator
+  allowed it, see [Deleting on a media server](users.md#deleting-on-a-media-server). Rename,
+  move, identify and artwork upload stay out; a remote library and its history
+  are local records only. The other upstream writes are the bounded playback
   session reports (`Sessions/Playing`, `Progress`, `Stopped`).
 - **Nothing is transcoded upstream.** An original file is proxied byte-for-byte
   (ranges included) through the scoped transport, and anything that has to be

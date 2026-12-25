@@ -8,7 +8,7 @@ import type {
   MediaServerVocabulary,
   OriginalMediaRequest,
 } from "./media-server-security.js";
-import { MediaServerError } from "./media-server-types.js";
+import { MEDIA_SERVER_DELETE_DEADLINE_MS, MediaServerError } from "./media-server-types.js";
 
 /** The section listings the provider asks for: a field, ascending unless `:desc`. */
 export const PLEX_SECTION_SORTS = ["titleSort", "titleSort:desc", "addedAt", "addedAt:desc"] as const;
@@ -30,6 +30,10 @@ export interface PlexOperationArgs {
   children: { ratingKey: string; start: number; size: number };
   allLeaves: { ratingKey: string; start: number; size: number };
   metadata: { ratingKey: string };
+  /** The settings the server states about itself, `allowMediaDeletion` among them. */
+  serverInfo: Record<string, never>;
+  /** Exactly one item: the address would take a list, and this app never sends one. */
+  deleteItem: { ratingKey: string };
   photo: {
     ratingKey: string;
     imageType: "Primary" | "Backdrop" | "Thumb";
@@ -208,6 +212,14 @@ const serverJson = <O extends keyof PlexOperationArgs>(operation: O, args: PlexO
       onlyKeys(checked, ["ratingKey"]);
       const key = ratingKey(checked.ratingKey);
       return { method: "GET", url: `/library/metadata/${key}?includeGuids=1`, token: "required" };
+    }
+    case "serverInfo":
+      exactEmpty(args);
+      return { method: "GET", url: "/", token: "required" };
+    case "deleteItem": {
+      const checked = plainObject(args);
+      onlyKeys(checked, ["ratingKey"]);
+      return { method: "DELETE", url: `/library/metadata/${ratingKey(checked.ratingKey)}`, token: "required", deadlineMs: MEDIA_SERVER_DELETE_DEADLINE_MS };
     }
     case "photo": {
       const checked = plainObject(args);

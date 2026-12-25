@@ -22,6 +22,7 @@ import {
   type ProviderVersion,
   type RemoteAccountPolicy,
 } from "./media-server-provider.js";
+import { deletionNotAllowed, deletionShared, deletionUnclear, placesMeet, type DeletionRight, type ProviderDeletion } from "./remote-deletion.js";
 import type { MediaServerTransport } from "./media-server-security.js";
 import {
   isPlexPartPath,
@@ -45,6 +46,8 @@ const ITEM_TYPES_MAX = 4_096;
 const VERSIONS_MAX = 200;
 const STREAMS_MAX = 64;
 const SUBTITLE_INDEX_MAX = 1023;
+const DELETE_EPISODES_MAX = 5_000;
+const PATH_MAX = 4_096;
 
 export const OWNER_POLICY: RemoteAccountPolicy = Object.freeze({
   disabled: false,
@@ -311,12 +314,14 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
       const episode = optionalSafeInt(row.index);
       if (seriesId !== undefined) result.seriesId = seriesId;
       if (seriesName !== undefined) result.seriesName = seriesName;
-      if (parentId !== undefined) result.parentId = parentId;
+      if (parentId !== undefined) { result.parentId = parentId; result.seasonId = parentId; }
       if (season !== undefined) result.season = season;
       if (episode !== undefined) result.episode = episode;
     } else if (type === "season") {
       const parentId = optionalDigits(row.parentRatingKey);
+      const seriesName = optionalString(row.parentTitle, MEDIA_SERVER_LIMITS.name);
       const season = optionalSafeInt(row.index);
+      if (seriesName !== undefined) result.seriesName = seriesName;
       if (parentId !== undefined) result.parentId = parentId;
       if (season !== undefined) result.season = season;
     }
@@ -1147,6 +1152,89 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     return found;
   }
 
+  async function deletionRight(token: string, _accountId: string, signal?: AbortSignal): Promise<DeletionRight> {
+    const container = containerFrom((await requestJson("serverInfo", {}, token, signal)).body, "The Plex server response");
+    return container.allowMediaDeletion === true ? "all" : "none";
+  }
+
+  /** Plex deletes the files of the item and of everything under it, never the rest of a folder. */
+  async function deletion(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderDeletion> {
+    const key = requiredDigits(itemId, "item id");
+    if (await deletionRight(token, accountId, signal) !== "all") throw deletionNotAllowed();
+    const row = metadataRow((await requestJson("metadata", { ratingKey: key }, token, signal)).body, key);
+    const item = mapItem(row);
+    if (!item || item.type === "folder") throw new MediaServerError("not-found", "The Plex item does not exist.");
+    const filesOf = (entry: Record<string, unknown>): { files: string[]; versions: number; stamp: string } => {
+      const media = Array.isArray(entry.Media) ? entry.Media.map((raw) => asObject(raw, "The Plex media entry")) : [];
+      const files = media.flatMap((version) => (Array.isArray(version.Part) ? version.Part : [])
+        .map((part) => requiredString(asObject(part, "The Plex media part").file, PATH_MAX, "file")));
+      if (!files.length) throw deletionUnclear();
+      return { files, versions: media.length, stamp: [String(entry.ratingKey), String(entry.guid ?? ""), ...files].join("\u0000") };
+    };
+    if (item.type === "movie") {
+      const { files, versions, stamp } = filesOf(row);
+      return { item, episodeIds: [], versions, files, stamp: [stamp] };
+    }
+    const episodesOf = async (operation: "children" | "allLeaves", ratingKey: string) => {
+      const rows: Record<string, unknown>[] = [];
+      for (let total = 1; rows.length < total;) {
+        const page = await requestJson(operation, { ratingKey, start: rows.length, size: PAGE_MAX }, token, signal);
+        const container = containerFrom(page.body, "The Plex episode page");
+        const entries = Array.isArray(container.Metadata) ? container.Metadata.map((raw) => asObject(raw, "The Plex episode row")) : [];
+        total = totalFrom(container, page.headers);
+        if (total > DELETE_EPISODES_MAX || (!entries.length && rows.length < total)) throw deletionUnclear();
+        rows.push(...entries);
+      }
+      if (!rows.length) throw deletionUnclear();
+      return rows.map((entry) => ({ id: requiredDigits(entry.ratingKey, "item id"), ...filesOf(entry) }));
+    };
+    /** A file with two episodes in it is two rows on Plex, and deleting one takes the file of both. */
+    const refuseShared = async (ids: ReadonlySet<string>, files: readonly string[]) => {
+      const seriesId = item.type === "season" ? item.parentId : item.seriesId;
+      if (seriesId === undefined) throw deletionUnclear();
+      const all = await episodesOf("allLeaves", seriesId);
+      if ([...ids].some((id) => !all.some((entry) => entry.id === id))) throw deletionUnclear();
+      if (all.some((entry) => !ids.has(entry.id) && entry.files.some((file) => files.includes(file)))) throw deletionShared();
+    };
+    if (item.type === "episode") {
+      const { files, versions, stamp } = filesOf(row);
+      await refuseShared(new Set([key]), files);
+      return { item, episodeIds: [], versions, files, stamp: [stamp] };
+    }
+    const episodes = await episodesOf(item.type === "season" ? "children" : "allLeaves", key);
+    if (item.type === "season") await refuseShared(new Set(episodes.map((episode) => episode.id)), episodes.flatMap((episode) => episode.files));
+    return {
+      item,
+      episodeIds: episodes.map((episode) => episode.id),
+      versions: episodes.reduce((sum, episode) => sum + episode.versions, 0),
+      files: episodes.flatMap((episode) => episode.files),
+      stamp: [String(row.guid ?? ""), ...episodes.map((episode) => episode.stamp).sort()],
+    };
+  }
+
+  async function libraryHolds(token: string, _accountId: string, rawLibrary: ProviderLibraryScope, paths: readonly string[], signal?: AbortSignal): Promise<boolean> {
+    const library = libraryScope(rawLibrary);
+    const container = containerFrom((await requestJson("sections", {}, token, signal)).body, "The Plex library response");
+    const section = (Array.isArray(container.Directory) ? container.Directory : [])
+      .map((raw) => asObject(raw, "The Plex library entry"))
+      .find((entry) => sectionNumber(entry.key) === library.remoteId && (library.uuid === undefined || entry.uuid === library.uuid));
+    if (!Array.isArray(section?.Location) || !section.Location.length) throw deletionUnclear();
+    return section.Location.some((raw) => {
+      const location = requiredString(asObject(raw, "The Plex library folder").path, PATH_MAX, "path");
+      return paths.some((path) => placesMeet(path, location));
+    });
+  }
+
+  async function deleteItem(token: string, itemId: string, signal?: AbortSignal): Promise<void> {
+    await requestJson("deleteItem", { ratingKey: requiredDigits(itemId, "item id") }, token, signal);
+  }
+
+  function forgetTitles(): void {
+    metadataCache.clear();
+    indexes.clear();
+    partialIndexes.clear();
+  }
+
   async function heldTitles(
     token: string,
     accountId: string,
@@ -1181,5 +1269,10 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     subtitlePath,
     findByProviderIds,
     heldTitles,
+    deletionRight,
+    deletion,
+    libraryHolds,
+    deleteItem,
+    forgetTitles,
   };
 }

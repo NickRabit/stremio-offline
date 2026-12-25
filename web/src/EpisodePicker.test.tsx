@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { EpisodeCard, EpisodePicker, type PickerEpisode } from "./EpisodePicker";
+import { EpisodeCard, EpisodePicker, episodePickerSeason, type PickerEpisode } from "./EpisodePicker";
 import type { EpisodeRating } from "./episode-ratings";
 import { setLocale, t } from "./i18n";
 import { BROKEN_RETRY_MS } from "./settings-ui";
@@ -57,6 +57,13 @@ const click = async (element: Element | null) => {
 };
 
 describe("EpisodePicker", () => {
+  it("leaves a chosen season that is gone", () => {
+    const left = episodes.filter((episode) => episode.season !== 2);
+    expect(episodePickerSeason(episodes, null, 2)).toBe(2);
+    expect(episodePickerSeason(left, null, 2)).toBe(1);
+    expect(episodePickerSeason([], null, 2), "the episodes are not loaded yet").toBe(2);
+  });
+
   it("always draws the list with the chosen episode marked", async () => {
     await act(async () => { root.render(<Harness selected="/show/s01e01.mkv"/>); });
 

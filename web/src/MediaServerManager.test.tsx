@@ -39,6 +39,7 @@ let libraryRows: AdminRemoteLibrary[];
 let kindsReply: MediaServerKindCapabilities[] | undefined;
 let pinPolls: Array<"pending" | "expired" | { state: "linked"; resources: PlexResource[] }>;
 let pinGets: string[];
+let changesReply: "all" | "some" | "none" = "all";
 /** A PATCH the test wants refused, keyed on the row it names. */
 let refusePatch: ((id: string) => Response | undefined) | undefined;
 
@@ -83,6 +84,13 @@ beforeEach(() => {
     }
     if (method === "GET" && url.pathname === "/api/media-servers/libraries") return json({ libraries: libraryRows });
     if (method === "GET" && url.pathname === "/api/users") return json([account]);
+    const server = /^\/api\/media-servers\/([^/]+)$/.exec(url.pathname);
+    if (server && method === "PATCH") {
+      patches.push({ url: url.pathname, body: body as Record<string, unknown> });
+      connections = connections.map((row) => row.id === server[1] ? { ...row, ...(body as object) } : row);
+      return json(connections[0]);
+    }
+    if (method === "GET" && url.pathname.endsWith("/changes")) return json({ delete: changesReply });
     const patch = /^\/api\/remote-libraries\/([^/]+)$/.exec(url.pathname);
     if (patch && method === "PATCH") {
       const body = typeof init?.body === "string" ? JSON.parse(init.body) as Record<string, unknown> : {};
@@ -622,5 +630,30 @@ describe("Plex sign-in", () => {
     expect(mode.value).toBe("titles");
     expect(mode.disabled).toBe(true);
     expect(saveButton()).toHaveProperty("disabled", true);
+  });
+});
+
+describe("deleting on a connected server", () => {
+  const box = () => [...host.querySelectorAll<HTMLElement>("label")].find((node) => node.textContent?.includes(t("mediaServer.allowChanges")))!.querySelector<HTMLInputElement>("input")!;
+  const asked = () => (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.filter(([url]) => String(url).endsWith("/changes")).length;
+
+  it("is off until an administrator turns it on, and then says what the account may do", async () => {
+    changesReply = "some";
+    await renderManager();
+    expect(box().checked).toBe(false);
+    expect(asked(), "a server that is only read is not asked").toBe(0);
+    await click(box());
+    expect(patches).toEqual([{ url: "/api/media-servers/mconn_1", body: { allowChanges: true } }]);
+    expect(box().checked).toBe(true);
+    await flush();
+    expect(host.textContent).toContain(t("mediaServer.deleteSome"));
+  });
+
+  it("tells how to allow it on a Plex server that has it switched off", async () => {
+    changesReply = "none";
+    connections = [connection({ provider: "plex", allowChanges: true })];
+    await renderManager();
+    await flush();
+    expect(host.textContent).toContain(t("mediaServer.deleteNonePlex"));
   });
 });

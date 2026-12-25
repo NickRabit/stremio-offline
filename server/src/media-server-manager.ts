@@ -100,6 +100,7 @@ import {
 import { ForbiddenError, assertStillAdmin } from "./roles.js";
 import { PlexSignInStore, notOwner, type PlexLinkedSignIn, type PlexResource } from "./plex-sign-in.js";
 import type { PlexTvOperationArgs } from "./plex-vocabulary.js";
+import type { DeletionRight } from "./remote-deletion.js";
 import type { SearchKindFilter } from "./search-contracts.js";
 import type { State, Store } from "./store.js";
 import type { AddonDownloadSettings, DownloadTargetSettings } from "./types.js";
@@ -172,6 +173,22 @@ export interface MediaServerInvalidationScope {
   connectionId?: string;
   libraryId?: string;
   userId?: string;
+}
+
+/** One change of one title on its server. `send` checks everything again and leaves at once;
+ *  `look` reads afterwards. Neither ends with the request that asked. */
+export interface RemoteChange {
+  itemId: string;
+  user: UserRecord;
+  library: RemoteLibraryRecord;
+  connection: MediaConnectionRecord;
+  provider: MediaServerProvider;
+  token: string;
+  signal: AbortSignal;
+  stillMay(): void;
+  read<T>(work: () => Promise<T>): Promise<T>;
+  send<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+  look<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>;
 }
 
 export interface MediaServerManagerSeams {
@@ -260,7 +277,7 @@ const PLEX_CREATE_KEYS = ["provider", "pin", "resource", "connection", "allowLan
 const PLEX_REAUTHENTICATE_KEYS = ["pin", "connection"];
 const ATTACH_KEYS = ["remoteId", "name", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch"];
 const LIBRARY_PATCH_KEYS = ["name", "enabled", "order", "showOnHome", "showInContinueWatching", "allowedUsers", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadLibraryId", "downloadSettings"];
-const CONNECTION_PATCH_KEYS = ["name", "enabled"];
+const CONNECTION_PATCH_KEYS = ["name", "enabled", "allowChanges"];
 const BROWSE_QUERY_KEYS = ["limit", "cursor", "search", "type"];
 const EPISODE_QUERY_KEYS = ["limit", "cursor"];
 const DIRECTORY_QUERY_KEYS = ["parentId", "mode", "limit", "cursor", "search", "type", "sort", "order"];
@@ -581,6 +598,8 @@ interface CachedRuntime {
   /** Settles when the facts read in progress ends, either way. A caller arriving mid-read waits
    *  for it instead of starting a second chain, whose steps would no longer be in flight to join. */
   factsPending?: Promise<void>;
+  /** What the connected account may delete on the server, for the same short window. */
+  deletes?: { right: DeletionRight; at: number };
 }
 
 /** The remote facts one live session proves. Cached per runtime for a short window -- never the
@@ -1215,7 +1234,8 @@ export class MediaServerManager {
     const record = checkKeys(patch, CONNECTION_PATCH_KEYS, "The media-server connection change");
     const name = record.name === undefined ? undefined : boundedString(record.name, MEDIA_SERVER_LIMITS.name, "name");
     const enabled = record.enabled === undefined ? undefined : bool(record.enabled, "enabled");
-    if (name === undefined && enabled === undefined) throw invalid("The media-server connection change names nothing to change.");
+    const allowChanges = record.allowChanges === undefined ? undefined : bool(record.allowChanges, "allowChanges");
+    if (name === undefined && enabled === undefined && allowChanges === undefined) throw invalid("The media-server connection change names nothing to change.");
     return this.adminMutation(async () => {
       let updated!: MediaConnectionRecord;
       let generationChanged = false;
@@ -1224,6 +1244,8 @@ export class MediaServerManager {
         const connection = (state.mediaConnections ?? []).find((candidate) => candidate.id === connectionId);
         if (!connection) throw notFound("That media-server connection does not exist.");
         if (name !== undefined) connection.name = name;
+        if (allowChanges === true) connection.allowChanges = true;
+        else if (allowChanges === false) delete connection.allowChanges;
         if (enabled !== undefined && enabled !== connection.enabled) {
           if (enabled && !connection.secretRef) throw invalid("That media-server connection has no stored credential yet.");
           connection.enabled = enabled;
@@ -1240,7 +1262,7 @@ export class MediaServerManager {
         this.invalidateRuntime(connectionId);
         await this.invalidateContent({ connectionId });
       }
-      log("INFO", "Media-server connection updated", { actor: actor.username, connectionId });
+      log("INFO", "Media-server connection updated", { actor: actor.username, connectionId, ...(allowChanges === undefined ? {} : { allowChanges }) });
       return this.adminConnectionView(updated);
     });
   }
@@ -1791,6 +1813,7 @@ export class MediaServerManager {
         editMetadata: mayInLibrary(user, "editMetadata", access, this.store.roles()),
         manageFiles: mayInLibrary(user, "manageFiles", access, this.store.roles()),
       };
+      if (connection && this.mayChange(user, library, connection)) result.capabilities = { ...result.capabilities, delete: true };
       const runtime = connection && this.runtimes.get(connection.id);
       const facts = runtime?.session;
       if (connection && runtime?.generation === connection.generation && runtime.secretRef === connection.secretRef
@@ -2207,11 +2230,107 @@ export class MediaServerManager {
     const requested = requestItemId(itemId);
     const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
     const item = await this.verifiedDetail(authority, request, library, connection, session, requested, "cached");
+    const mayDelete = item.type !== "folder" && this.mayChange(user, library, connection)
+      && await this.serverDeletes(connection, session, item, request);
+    this.recheckContent(authority, request, library.id, connection);
     return {
       item: publicRemoteItem(structuredClone(item), library.id),
-      capabilities: READ_ONLY_MEDIA_CAPABILITIES,
+      capabilities: mayDelete ? { ...READ_ONLY_MEDIA_CAPABILITIES, delete: true } : READ_ONLY_MEDIA_CAPABILITIES,
       ...(connection.provider === "plex" && item.plexGuid !== undefined ? { remoteGuid: item.plexGuid } : {}),
     };
+  }
+
+  /** Whether the account may change titles of that library, as far as this app decides it. */
+  private mayChange(user: UserRecord, library: RemoteLibraryRecord, connection: MediaConnectionRecord): boolean {
+    return connection.allowChanges === true && mayInLibrary(user, "manageFiles", libraryAccess(library, user.id, true), this.store.roles());
+  }
+
+  /** Whether the server would delete the item for the connected account. No answer is a no: a
+   *  title still opens, only without the action. */
+  private async serverDeletes(connection: MediaConnectionRecord, session: LiveSession, item: ProviderItem, signal: AbortSignal): Promise<boolean> {
+    if (item.canDelete !== undefined) return item.canDelete;
+    const read = session.provider.deletionRight;
+    if (!read) return false;
+    const runtime = this.liveRuntime(connection);
+    const held = runtime?.deletes;
+    if (held && this.clock() - held.at < SESSION_FACTS_TTL_MS) return held.right === "all";
+    try {
+      const right = await this.upstream(connection, signal, () => read.call(session.provider, session.token, connection.accountId, signal));
+      if (runtime) runtime.deletes = { right, at: this.clock() };
+      return right === "all";
+    } catch (error) {
+      if (signal.aborted) throw error;
+      return false;
+    }
+  }
+
+  /** What the connected account may delete on its server, for the connection's own page. */
+  async connectionChanges(authority: MediaServerAuthority, id: unknown, signal?: AbortSignal): Promise<{ delete: DeletionRight }> {
+    const request = this.requestSignal(signal);
+    this.requireAdmin(authority, request);
+    const connection = this.requireConnection(id);
+    const session = await this.liveSession(authority, connection, {}, request);
+    const read = session.provider.deletionRight;
+    const right = read ? await this.upstream(connection, request, () => read.call(session.provider, session.token, connection.accountId, request)) : "none";
+    this.requireAdmin(authority, request);
+    return { delete: right };
+  }
+
+  /** What a change of one title works with: a session proved just now, and every check that has
+   *  to hold again right before the request leaves. */
+  async openChange(authority: MediaServerAuthority, libraryId: unknown, itemId: unknown, signal?: AbortSignal): Promise<RemoteChange> {
+    const request = this.requestSignal(signal);
+    const user = this.currentActor(authority, request);
+    const library = this.requireVisibleLibrary(user, libraryId);
+    const connection = this.requireConnection(library.connectionId);
+    const id = requestItemId(itemId);
+    const stillMay = (): void => {
+      this.recheckContent(authority, this.lifetime.signal, library.id, connection);
+      const actor = this.currentActor(authority);
+      const fresh = this.requireConnection(connection.id);
+      if (!this.mayChange(actor, this.requireVisibleLibrary(actor, library.id), fresh)) throw new ForbiddenError();
+    };
+    stillMay();
+    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, refresh: true }, request);
+    stillMay();
+    const scope = providerLibraryScope(library);
+    if (!(await this.upstream(connection, request, () => session.provider.inLibrary(session.token, connection.accountId, id, scope, request)))) {
+      throw notFound("That item is not in this library.");
+    }
+    stillMay();
+    return {
+      itemId: id, user, library, connection, provider: session.provider, token: session.token, signal: request, stillMay,
+      read: (work) => this.upstream(connection, request, work),
+      // The change outlives whoever asked for it: a closed page must not leave its end unknown.
+      send: (work) => this.net(this.liveRuntime(connection), this.lifetime.signal, () => { stillMay(); return work(this.lifetime.signal); }),
+      look: (work) => this.net(this.liveRuntime(connection), this.lifetime.signal, () => work(this.lifetime.signal)),
+    };
+  }
+
+  /** The other libraries attached here from the same server where the account may not change
+   *  files, a switched-off or unshared one included. */
+  restrictedLibraries(change: RemoteChange): RemoteLibraryRecord[] {
+    const user = findUserById(this.store.users(), change.user.id);
+    if (user?.role === "admin") return [];
+    const connections = this.store.mediaConnections();
+    return this.store.remoteLibraries().filter((library) => {
+      if (library.id === change.library.id) return false;
+      const connection = connections.find((candidate) => candidate.id === library.connectionId);
+      if (!connection || connection.provider !== change.connection.provider || connection.serverId !== change.connection.serverId) return false;
+      return !user || !mayInLibrary(user, "manageFiles", libraryAccess(library, user.id, this.libraryVisibleTo(connections, library, user)), this.store.roles());
+    });
+  }
+
+  /** Forgets what is held about titles that are gone. Everything else of the connection, the
+   *  playback of other titles above all, stays. */
+  forgetTitles(connectionId: string, itemIds: ReadonlySet<string>): void {
+    for (const [key, proof] of [...this.proofs]) if (proof.connectionId === connectionId && itemIds.has(proof.itemId)) this.proofs.delete(key);
+    for (const [key, proof] of [...this.originalProofs]) if (proof.connectionId === connectionId && itemIds.has(proof.itemId)) this.originalProofs.delete(key);
+    for (const [key, live] of [...this.livePlaybackAdmissions]) if (live.connectionId === connectionId && itemIds.has(live.itemId)) this.livePlaybackAdmissions.delete(key);
+    this.dropPreviews(connectionId);
+    this.dropMetadata(connectionId);
+    this.index.invalidateConnection(connectionId);
+    this.runtimes.get(connectionId)?.provider.forgetTitles?.();
   }
 
   /** The legacy one-page episode list. It is a thin wrapper over `browseDirectory`: one

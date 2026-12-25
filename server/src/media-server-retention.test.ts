@@ -7,6 +7,7 @@ import {
   historySweepPending,
   markRemovedHistory,
   purgeExpiredHistory,
+  releaseGoneTitles,
   retainHistoryOnAttach,
   sweepRemoteHistory,
   type RemoteHistoryState,
@@ -226,4 +227,28 @@ test("a startup sweep starts the countdown for detached legacy rows and then goe
   assert.equal(historySweepPending(state, NOW + DAY), false);
   assert.equal(sweepRemoteHistory(state, NOW + REMOTE_HISTORY_RETENTION_MS), true, "and the detached row runs out thirty days after it was first seen");
   assert.deepEqual(rowsOf(state, ADA), {});
+});
+
+test("a title deleted from its server leaves only what was watched, under a key nothing lists", () => {
+  const film = row({ watched: true, favorite: true, position: 0 });
+  const started = row({ itemId: "m2", position: 40 });
+  const episode = row({ itemId: "e1", type: "episode", series: { id: "show", season: 1, episode: 1 }, watched: true });
+  const kept = row({ itemId: "m3", favorite: true });
+  const elsewhere = row({ serverId: "server-2", watched: true });
+  const all = Object.fromEntries([film, started, episode, kept, elsewhere].map((entry) => [entry.key as string, entry]));
+  const state = mount({ [ADA]: { ...all }, [BOB]: { [started.key as string]: started } });
+  const gone = { provider: "jellyfin", serverId: "server-1", itemIds: new Set(["m1", "m2", "show"]) };
+  assert.equal(releaseGoneTitles(state, gone, NOW), true);
+  assert.deepEqual(rowsOf(state, BOB), {});
+  const rows = rowsOf(state, ADA) as Record<string, Record<string, unknown>>;
+  for (const entry of [film, started, episode]) assert.equal(rows[entry.key as string], undefined);
+  assert.ok(rows[kept.key as string]);
+  assert.ok(rows[elsewhere.key as string]);
+  const history = rows[`${film.key as string}:gone:${NOW}`]!;
+  assert.deepEqual([history.watched, history.favorite, history.position], [true, false, 0]);
+  assert.equal(releaseGoneTitles(state, gone, NOW + 1), false, "a second delete under the same id finds nothing");
+
+  markRemovedHistory(state, connectionScope(connection()), NOW, { connectionIds: [connection().id] });
+  assert.equal(purgeExpiredHistory(state, NOW + REMOTE_HISTORY_RETENTION_MS), true);
+  assert.deepEqual(Object.keys(rowsOf(state, ADA)), [elsewhere.key], "it goes with the rest of the server's history");
 });

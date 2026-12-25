@@ -138,6 +138,7 @@ export interface ActiveTransfer {
   device?: boolean;
   addonKey?: string;
   libraryId?: string;
+  remote?: RemoteContentRef;
 }
 
 /** The queue as a sweep reaches it. A job is owner-bound, not session-bound: sign-out, a

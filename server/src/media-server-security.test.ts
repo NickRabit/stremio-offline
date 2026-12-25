@@ -2073,3 +2073,47 @@ test("logout is counted under its own provider-call kind", async () => {
     await rm(dir, { recursive: true, force: true });
   }
 });
+
+test("a delete names one item, sends no body and accepts an empty answer", async () => {
+  let fixture: Fixture | undefined;
+  try {
+    fixture = await startServer((req, res) => {
+      if (req.method === "DELETE") { res.statusCode = 204; res.end(); return; }
+      json(res, { Paths: ["/media/movies/A"], Items: [], TotalRecordCount: 0 });
+    });
+    const transport = open(fixture.origin);
+    await transport.requestJson("deleteItem", { itemId: "item 1" }, "tok");
+    await transport.requestJson("deleteInfo", { itemId: "item-1" }, "tok");
+    await transport.requestJson("places", { userId: "u", parentId: "p", rows: "episodes", startIndex: 0, limit: 200 }, "tok");
+    assert.equal(fixture.requests[0].method, "DELETE");
+    assert.equal(fixture.requests[0].url, "/Items/item%201");
+    assert.equal(fixture.requests[0].headers["x-emby-token"], "tok");
+    assert.equal(fixture.requests[1].method, "GET");
+    assert.equal(fixture.requests[1].url, "/Items/item-1/DeleteInfo");
+    const query = new URLSearchParams(fixture.requests[2].url.split("?")[1]);
+    assert.equal(query.get("IncludeItemTypes"), "Episode");
+    assert.equal(query.get("Fields"), "Path,ParentId,ProviderIds,MediaSourceCount");
+    for (const itemId of ["a/b", "..", "", "a?b"]) {
+      await assert.rejects(transport.requestJson("deleteItem", { itemId }, "tok"), { code: "invalid-input" });
+    }
+    await assert.rejects(transport.requestJson("deleteItem", { itemId: "a", recursive: true } as never, "tok"), { code: "invalid-input" });
+    await assert.rejects(transport.requestJson("places", { userId: "u", parentId: "p", rows: "Movie" as never, startIndex: 0, limit: 1 }, "tok"), { code: "invalid-input" });
+    assert.equal(fixture.requests.length, 3);
+    await transport.close();
+  } finally {
+    await fixture?.close();
+  }
+});
+
+test("a delete is never sent again when the server drops it", async () => {
+  let fixture: Fixture | undefined;
+  try {
+    fixture = await startServer((req) => { req.socket.destroy(); });
+    const transport = open(fixture.origin);
+    await assert.rejects(transport.requestJson("deleteItem", { itemId: "a" }, "tok"), { code: "unavailable" });
+    assert.equal(fixture.requests.length, 1);
+    await transport.close();
+  } finally {
+    await fixture?.close();
+  }
+});

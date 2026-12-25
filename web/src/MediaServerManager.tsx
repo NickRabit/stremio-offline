@@ -53,6 +53,23 @@ function Dialog({ title, cardClass, bodyClass, footerClass, onClose, children, f
   </div>, document.body);
 }
 
+/** What the switch allows, and what the account the app is signed in with may do on the server. */
+function ServerChanges({ connection }: { connection: MediaServerConnection }) {
+  const on = connection.allowChanges === true && connection.status === "available";
+  const [allowed, setAllowed] = useState<"all" | "some" | "none" | null>(null);
+  useEffect(() => {
+    setAllowed(null);
+    if (!on) return;
+    const controller = new AbortController();
+    api.mediaServerChanges(connection.id, controller.signal).then((answer) => setAllowed(answer.delete), () => undefined);
+    return () => controller.abort();
+  }, [connection.id, connection.generation, on]);
+  if (!connection.allowChanges) return null;
+  return <p className="identify-hint">{t("mediaServer.allowChangesHint")}{allowed && <> <span role="status">{t(
+    allowed === "all" ? "mediaServer.deleteAll" : allowed === "some" ? "mediaServer.deleteSome"
+      : connection.provider === "plex" ? "mediaServer.deleteNonePlex" : "mediaServer.deleteNone")}</span></>}</p>;
+}
+
 const Checkbox = ({ checked, disabled, onChange, children }: { checked: boolean; disabled?: boolean; onChange: (value: boolean) => void; children: ReactNode }) =>
   <label className="library-check">
     <span className="switch"><input type="checkbox" checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)}/><span/></span>
@@ -134,6 +151,8 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
 
   const toggleConnection = (connection: MediaServerConnection) =>
     runList(async () => { await api.updateMediaServer(connection.id, { enabled: !connection.enabled }); await reload(); onChanged?.(); });
+  const allowChanges = (connection: MediaServerConnection, value: boolean) =>
+    runList(async () => { await api.updateMediaServer(connection.id, { allowChanges: value }); await reload(); onChanged?.(); });
   const requestRemove = (removal: Removal) => {
     removeTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     openDialog();
@@ -212,7 +231,9 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
         </div>
         <div className="library-admin-controls">
           <Checkbox checked={connection.enabled} disabled={busy} onChange={() => void toggleConnection(connection)}>{t("mediaServer.enabled")}</Checkbox>
+          <Checkbox checked={connection.allowChanges === true} disabled={busy} onChange={(value) => void allowChanges(connection, value)}>{t("mediaServer.allowChanges")}</Checkbox>
         </div>
+        <ServerChanges connection={connection}/>
         <footer className="library-admin-footer">
           <button disabled={busy} onClick={(event) => { openDialog(event.currentTarget); setDiscovering(connection); }}><Library/> {t("mediaServer.libraries")}</button>
           <button disabled={busy} onClick={(event) => { openDialog(event.currentTarget); setRenaming(connection); }}><Pencil/> {t("mediaServer.rename")}</button>

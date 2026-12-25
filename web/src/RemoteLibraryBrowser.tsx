@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { usePagePlace } from "./page-places";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, Star } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, Star, Trash2 } from "lucide-react";
 import { ApiError, api, describeError, saveToDevice, type ShuffleItem } from "./api";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { useChildMode } from "./child-mode";
@@ -11,6 +11,7 @@ import { formatRuntime } from "./runtime-format";
 import { localeTag, t, useI18n } from "./i18n";
 import { clampMediaServerSort, mediaServerLabel, memberMediaServerSorts, type MediaServerSort } from "./media-server-kinds";
 import { LibraryItem, LibraryItemMenu } from "./library-item";
+import { RemoteDeleteDialog, type RemoteDeleteTarget } from "./RemoteDeleteDialog";
 import { LibraryTile } from "./library-tile";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
 import { namedTitle, tvRequest } from "./live-tv";
@@ -198,6 +199,8 @@ type ListingSnapshot = {
   scrollTop: number;
   /** The folder that was entered from this listing, so focus can return to it. */
   focusId: string;
+  /** A title it lists was deleted, so its cursor no longer fits. */
+  stale?: boolean;
 };
 
 const PAGE_SIZE = 60;
@@ -330,6 +333,9 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const [menuLoading, setMenuLoading] = useState(false);
   const [menuError, setMenuError] = useState("");
   const [menuBusy, setMenuBusy] = useState(false);
+  /** Whether the server would delete an item, for those whose record was read. */
+  const [deletable, setDeletable] = useState<Record<string, boolean>>({});
+  const [deleting, setDeleting] = useState<{ libraryId: string; targets: RemoteDeleteTarget[] } | null>(null);
   /** The last known state of each item, so a tile keeps its badges across a re-render. */
   const [itemStates, setItemStates] = useState<Record<string, RemoteItemState>>({});
   const itemStatesRef = useRef(itemStates);
@@ -458,6 +464,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     itemStatesRef.current = { ...itemStatesRef.current, [stateKey(libraryId, itemId)]: value };
     setItemStates(itemStatesRef.current);
   };
+  const noteDeletable = (libraryId: string, itemId: string, answer: { capabilities: { delete: boolean } }) =>
+    setDeletable((current) => ({ ...current, [stateKey(libraryId, itemId)]: answer.capabilities.delete }));
   /** Dismiss the menu and cancel whatever it was reading; every navigation does this too. */
   const closeMenu = () => {
     menuEpoch.current += 1;
@@ -482,6 +490,9 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     setMenuError("");
     setMenuLoading(true);
     setMenuBusy(false);
+    if (library.capabilities.delete) void api.remoteItem(library.id, item.id, controller.signal)
+      .then((answer) => { if (!controller.signal.aborted) noteDeletable(library.id, item.id, answer); })
+      .catch(() => undefined);
     // One read per open, never a state call for every tile in the listing.
     void api.remoteState(library.id, item.id, controller.signal)
       .then((value) => {
@@ -699,9 +710,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     const itemId = opened.id;
     const controller = new AbortController();
     void api.remoteItem(library.id, itemId, controller.signal)
-      .then(({ item: full }) => {
+      .then((answer) => {
+        const full = answer.item;
         if (!full || full.id !== itemId) return;
         if (epoch !== seriesMetaEpoch.current || controller.signal.aborted || selectedRef.current?.id !== library.id) return;
+        noteDeletable(library.id, itemId, answer);
         setSeries((current) => current?.id === itemId ? mergeDetailMeta(current, full) : current);
         setDetail((current) => current?.type === "series" && current.id === itemId ? mergeDetailMeta(current, full) : current);
       })
@@ -720,9 +733,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     const itemId = opened.id;
     const controller = new AbortController();
     void api.remoteItem(library.id, itemId, controller.signal)
-      .then(({ item: full }) => {
+      .then((answer) => {
+        const full = answer.item;
         if (!full || full.id !== itemId) return;
         if (epoch !== metaEpoch.current || controller.signal.aborted || selectedRef.current?.id !== library.id) return;
+        noteDeletable(library.id, itemId, answer);
         setDetail((current) => current && current.id === itemId ? mergeDetailMeta(current, full) : current);
         if (full.type === "series") setSeries((current) => current?.id === itemId ? mergeDetailMeta(current, full) : current);
       })
@@ -875,8 +890,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     const controller = new AbortController();
     openLibrary(library);
     void api.remoteItem(library.id, target.itemId, controller.signal)
-      .then(({ item }) => {
+      .then((answer) => {
+        const { item } = answer;
         if (epoch !== targetEpoch.current) return;
+        noteDeletable(library.id, item.id, answer);
         arrived.current = { libraryId: library.id, ids: [item.id, ...(item.seriesId ? [item.seriesId] : [])] };
         // This path already read the full record, so the detail effect must not read it again.
         needsDetailMeta.current = false;
@@ -898,7 +915,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         if (item.type !== "episode" || !item.seriesId) return;
         setSeriesLookup(true);
         void api.remoteItem(library.id, item.seriesId, controller.signal)
-          .then(({ item: parent }) => { if (epoch === targetEpoch.current && parent.type === "series") setSeries(parent); })
+          .then((answer) => {
+            if (epoch !== targetEpoch.current || answer.item.type !== "series") return;
+            noteDeletable(library.id, answer.item.id, answer);
+            setSeries(answer.item);
+          })
           .catch(() => undefined)
           .finally(() => { if (epoch === targetEpoch.current) setSeriesLookup(false); });
       })
@@ -1089,6 +1110,39 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     setSeries(null);
     setEpisodeSeason(null);
   };
+  /** What the open title can delete on its server: the picked episode, its season, the show. */
+  const deleteTargets = (): RemoteDeleteTarget[] => {
+    if (!selected || !detail) return [];
+    const may = (id: string | undefined) => id !== undefined && deletable[stateKey(selected.id, id)] === true;
+    const show = series ?? (detail.type === "series" ? detail : null);
+    return [
+      ...(detail.type !== "series" && may(detail.id) ? [{ id: detail.id, label: detail.type === "episode" ? t("remoteDelete.episode", { episode: episodeTitle(detail) }) : detail.name }] : []),
+      ...(detail.type === "episode" && detail.seasonId && may(show?.id) ? [{ id: detail.seasonId, label: t("remoteDelete.season", { season: detail.season ?? 0 }) }] : []),
+      ...(show && may(show.id) ? [{ id: show.id, label: t("remoteDelete.series", { name: show.name }) }] : []),
+    ];
+  };
+  const afterDelete = (itemId: string, said: string) => {
+    setDeleting(null);
+    onNotify?.(said);
+    onPersonalChange?.();
+    const without = (status: Status): Status => status.items.some((item) => item.id === itemId)
+      ? { ...status, items: status.items.filter((item) => item.id !== itemId), total: Math.max(0, status.total - 1) } : status;
+    // A cursor counts the titles before it, so a listing with more pages is read again.
+    const part = Boolean(series && series.id !== itemId);
+    const outdated = (status: Status): boolean => status.cursor !== undefined && (!part || status.items.some((item) => item.id === itemId));
+    snapshots.current = snapshots.current.map((held) => ({ ...held, status: without(held.status), stale: held.stale || outdated(held.status) }));
+    if (outdated(listing)) setNonce((value) => value + 1);
+    else setListing(without);
+    if (!detail) return;
+    if (series && series.id !== itemId) {
+      // The show stays open and picks an episode among those that are left.
+      setSources(null); setSourceError(""); setState(null); setStateError("");
+      setDetail(series);
+      setEpisodeNonce((value) => value + 1);
+      return;
+    }
+    returnToListing();
+  };
   /** The one return path for stepBack, an ancestor breadcrumb and the library root. */
   const returnToAncestor = (depth: number) => {
     closeMenu();
@@ -1106,7 +1160,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     if (library && snapshot && snapshot.libraryId === library.id) {
       // Drop every deeper listing: the ones below this depth belong to a history left behind.
       snapshots.current = snapshots.current.slice(0, depth + 1);
-      pendingRestore.current = snapshot;
+      pendingRestore.current = snapshot.stale ? null : snapshot;
       pendingFocus.current = snapshot.focusId;
       setSearchInput(snapshot.searchInput);
       setQuery(snapshot.query);
@@ -2037,6 +2091,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         {!child && selected && rowListRef(item) && <button onClick={() => { closeMenu(); setRowListTitle(rowListEntry(item, selected.id)); }}><ListPlus/> {t("detail.action.list")}</button>}
         {!child && playable && <button onClick={() => { closeMenu(); if (selectedRef.current) setSaveRequest({ library: saveLibrary(selectedRef.current), item, knownSources: null }); }}><HardDrive/> {t("save.toLibrary")}</button>}
         <button onClick={() => { closeMenu(); onOpen(item); }}>{item.type === "series" ? <><FolderOpen/> {t("library.openFolder")}</> : <><CirclePlay/> {t("mediaServer.versions")}</>}</button>
+        {selected?.capabilities.delete && deletable[stateKey(selected.id, item.id)] && <button className="danger"
+          onClick={() => { closeMenu(); setDeleting({ libraryId: selected.id, targets: [{ id: item.id, label: item.name }] }); }}><Trash2/> {t("common.delete")}</button>}
       </LibraryItemMenu>
     </LibraryItem>;
   };
@@ -2241,6 +2297,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               ? saveLibraryFileToDevice(stream.localPath)
               : saveAddonToDevice({ stream, media: addonMediaSubject(detail, series, addonArtwork()), title: detailTitle(detail) })) } : {})}
             sourceBadge={() => mediaServerLabel(selected!.provider)}
+            {...(selected!.capabilities.delete ? {
+              onDelete: () => setDeleting({ libraryId: selected!.id, targets: deleteTargets() }),
+              deleteDisabled: !deleteTargets().length,
+            } : {})}
           />
           {stateError && <div className="remote-error" role="alert">
             <span>{stateError}</span>
@@ -2329,6 +2389,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       onClose={() => setAddonSave(null)}
       onSubmit={(target) => submitAddonSave(addonSave, target)}/>}
     {addToListOpen && listTitle && <AddToListDialog title={listTitle} onClose={() => setAddToListOpen(false)}/>}
+    {deleting && <RemoteDeleteDialog libraryId={deleting.libraryId} targets={deleting.targets} onClose={() => setDeleting(null)} onDeleted={afterDelete}/>}
     {rowListTitle && <AddToListDialog title={rowListTitle} onClose={() => setRowListTitle(null)}/>}
     {saveRequest && <NativeLibrarySaveDialog
       key={`${saveRequest.item.id}:${saveRequest.knownSources ? "known" : "lazy"}`}

@@ -14,6 +14,7 @@ import { messageKeyOf } from "../errors.js";
 import { MediaResources, ResourceError } from "../media-resources.js";
 import { MediaServerManager } from "../media-server-manager.js";
 import { remoteIdsMatch } from "../media-server-match.js";
+import { MediaServerDeletions, type ServerTitles } from "../media-server-delete.js";
 import { MediaServerPersonal } from "../media-server-personal.js";
 import type { MediaServerPlaybackReporter, PlaybackReport } from "../media-server-playing.js";
 import type { MediaServerProvider, ProviderItem, ProviderLibrary, ProviderTarget, ProviderVersion, RemoteAccountPolicy } from "../media-server-provider.js";
@@ -23,6 +24,7 @@ import type { MediaServerTransport } from "../media-server-security.js";
 import { MediaServerError, remoteProgressKey, type MediaServerKind, type MediaServerKindCapabilities } from "../media-server-types.js";
 import type { LibraryCandidate, LibraryCandidateSource } from "../library-candidates.js";
 import { roleMiddleware } from "../roles.js";
+import type { DeletionRight, ProviderDeletion } from "../remote-deletion.js";
 import { restrictedMiddleware } from "../restricted.js";
 import { SOURCE_PROFILE_IDS } from "../source-profiles.js";
 import { Store } from "../store.js";
@@ -65,6 +67,13 @@ class FakeServer {
   nudge: { op: string; wait: Promise<void>; entered?: () => void } | undefined;
   artworkRequests: Array<Record<string, unknown>> = [];
   artwork: { bytes: Uint8Array; contentType: string } | undefined;
+  rights: DeletionRight = "all";
+  deletion: Partial<ProviderDeletion> = {};
+  /** Remote library ids whose folders meet what a delete takes. */
+  holding: string[] = [];
+  /** Titles the server was told to delete, whatever came of it. */
+  deleted: string[] = [];
+  onDelete: ((itemId: string) => void) | undefined;
 
   async run(operation: string): Promise<void> {
     this.calls.push(operation);
@@ -115,6 +124,20 @@ const provider = (server: FakeServer): MediaServerProvider => ({
     };
   },
   reportPlayback: async () => { throw new Error("unused"); },
+  deletionRight: async () => { await server.run("deletionRight"); return server.rights; },
+  deletion: async (_token, _account, itemId) => {
+    await server.run("deletion");
+    const item = server.detailOf[itemId];
+    if (!item) throw new MediaServerError("not-found", "missing", 404);
+    return structuredClone({ item, episodeIds: [], versions: 1, files: ["/srv/films/Alien/alien.mkv"], stamp: ["one"], ...server.deletion });
+  },
+  libraryHolds: async (_token, _account, library) => { await server.run("libraryHolds"); return server.holding.includes(library.remoteId); },
+  deleteItem: async (_token, itemId) => {
+    server.deleted.push(itemId);
+    if (server.onDelete) server.onDelete(itemId);
+    else delete server.detailOf[itemId];
+    await server.run("deleteItem");
+  },
 });
 
 const transportFor = (server: FakeServer): MediaServerTransport => ({
@@ -164,6 +187,9 @@ interface Harness {
   playbackReports: PlaybackReport[];
   connectionId: string;
   libraryId: string;
+  /** Titles somebody plays or copies right now. */
+  inUse: Set<string>;
+  searchesDropped: number;
   loseAccess(): void;
   close(): Promise<void>;
 }
@@ -236,6 +262,15 @@ const mount = async (options: {
   const resources = new MediaResources();
   const mediaSources = new MediaServerSources(store, manager, resources);
   const remotePersonal = new MediaServerPersonal(store, manager);
+  const inUse = new Set<string>();
+  let searchesDropped = 0;
+  const deletions = new MediaServerDeletions({
+    mediaServers: manager,
+    inUse: (titles: ServerTitles) => [...titles.itemIds].some((id) => inUse.has(id)),
+    markGone: (titles) => remotePersonal.forgetGoneTitles(titles),
+    forgetSearches: () => { searchesDropped += 1; },
+    sleep: async () => undefined,
+  });
   const candidates = fakeCandidates();
   const playbackReports: PlaybackReport[] = [];
   const playbackReporter = {
@@ -249,6 +284,7 @@ const mount = async (options: {
     ...(options.mosaicComposer === undefined ? {} : { mosaicComposer: options.mosaicComposer }),
     mediaSources,
     remotePersonal,
+    deletions,
     playbackReports: playbackReporter,
     ownerOf,
     libraryCandidates: candidates,
@@ -275,7 +311,8 @@ const mount = async (options: {
   stateWrites = 0;
 
   return {
-    base, store, server, candidates, manager, playbackReports, connectionId: connection.id, libraryId: library.id,
+    base, store, server, candidates, manager, playbackReports, connectionId: connection.id, libraryId: library.id, inUse,
+    get searchesDropped() { return searchesDropped; },
     get stateWrites() { return stateWrites; },
     loseAccess: () => { lost = true; },
     close: async () => {
@@ -1414,5 +1451,256 @@ test("a removal keeps the history unless the exact flag forgets it", async () =>
     assert.equal((await api(harness.base, `/api/media-servers/${harness.connectionId}?forget=true`, { method: "DELETE" })).status, 204);
     assert.equal((harness.store.userData(ADA).remoteMedia as Record<string, unknown>)[key], undefined, "forget removes it at once");
     assert.deepEqual(harness.store.remoteLibraries(), [], "together with the connection's libraries");
+  });
+});
+
+/** An administrator allowed changes on the server, and Bob manages the files of the library. */
+const withDeletion = (run: (harness: Harness, title: { preview(user?: string): Promise<Response>; remove(body: unknown, user?: string): Promise<Response>; token(user?: string): Promise<string> }) => Promise<void>) =>
+  withHarness(async (harness) => {
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { allowChanges: true });
+    await harness.store.update((state) => { state.remoteLibraries![0]!.roleOverrides = { [BOB]: "library-manager" }; });
+    const at = `/api/remote-libraries/${harness.libraryId}/items/m1`;
+    const preview = (user = BOB) => api(harness.base, `${at}/deletion`, { method: "POST", user });
+    await run(harness, {
+      preview,
+      remove: (body, user = BOB) => api(harness.base, `${at}/delete`, { method: "POST", user, body }),
+      token: async (user = BOB) => (await (await preview(user)).json() as { token: string }).token,
+    });
+  });
+
+const keyOf = async (response: Response) => [response.status, (await response.json() as { messageKey?: string }).messageKey];
+
+test("a delete shows what goes, happens once, and leaves the title in nobody's lists but in their history", async () => {
+  await withDeletion(async (harness, title) => {
+    const state = `/api/remote-libraries/${harness.libraryId}/items/m1/state`;
+    await api(harness.base, state, { method: "PATCH", user: BOB, body: { watched: true, favorite: true } });
+    await api(harness.base, state, { method: "PATCH", body: { position: 40, duration: 100, mediaSourceId: "v1" } });
+    const shown = await title.preview();
+    assert.equal(shown.headers.get("cache-control")?.includes("no-store"), true);
+    const { token, ...rest } = await shown.json() as { token: string };
+    assert.deepEqual(rest, { name: "Alien", type: "movie", server: "Media", library: "Films", episodes: 0, versions: 1 });
+    assert.deepEqual(harness.server.deleted, []);
+
+    const done = await title.remove({ token });
+    assert.deepEqual([done.status, await done.json()], [200, { outcome: "deleted" }]);
+    assert.deepEqual(harness.server.deleted, ["m1"]);
+    assert.equal(harness.searchesDropped, 1);
+    assert.deepEqual(Object.keys(harness.store.userData(ADA).remoteMedia ?? {}), []);
+    const [kept] = Object.entries(harness.store.userData(BOB).remoteMedia ?? {}) as Array<[string, Record<string, unknown>]>;
+    assert.equal(kept![1].watched, true);
+    assert.equal(kept![1].favorite, false);
+
+    harness.server.detailOf.m1 = movie("m1", "Another film");
+    const reused = await (await api(harness.base, state, { user: BOB })).json() as { watched: boolean; favorite: boolean };
+    assert.deepEqual([reused.watched, reused.favorite], [false, false], "a new title under the id starts clean");
+    assert.equal((await title.remove({ token })).status, 409);
+    assert.deepEqual(harness.server.deleted, ["m1"]);
+  });
+});
+
+test("a whole folder is named by its last part only and the title has to be typed", async () => {
+  await withDeletion(async (harness, title) => {
+    harness.server.deletion = { folder: "/srv/films/Alien (1979)" };
+    const shown = await (await title.preview()).json() as { token: string; folder: string; confirmTitle: string };
+    assert.equal(shown.folder, "Alien (1979)");
+    assert.equal(shown.confirmTitle, "Alien");
+    assert.equal(JSON.stringify(shown).includes("/srv"), false);
+    assert.deepEqual(await keyOf(await title.remove({ token: shown.token })), [400, "err.remoteDeleteTitle"]);
+    assert.deepEqual(await keyOf(await title.remove({ token: shown.token, title: "Aliens" })), [400, "err.remoteDeleteTitle"]);
+    assert.deepEqual(harness.server.deleted, []);
+    assert.equal((await title.remove({ token: shown.token, title: "  alien " })).status, 200);
+  });
+});
+
+test("anything that changed since the dialog refuses the delete", async () => {
+  const changes: Array<[string, (harness: Harness) => void | Promise<unknown>]> = [
+    ["the files", ({ server }) => { server.deletion = { stamp: ["two"] }; }],
+    ["the title", ({ server }) => { server.detailOf.m1 = movie("m1", "Aliens"); }],
+    ["the folder", ({ server }) => { server.deletion = { folder: "/srv/films" }; }],
+    ["another episode", ({ server }) => { server.deletion = { episodeIds: ["e1"] }; }],
+  ];
+  for (const [name, change] of changes) {
+    await withDeletion(async (harness, title) => {
+      const token = await title.token();
+      await change(harness);
+      const answer = await keyOf(await title.remove({ token }));
+      assert.equal(answer[0], 409, name);
+      assert.deepEqual(harness.server.deleted, [], name);
+      assert.equal((await title.remove({ token })).status, 409, `${name}: the token is used up`);
+    });
+  }
+});
+
+test("a confirmation belongs to the account and the title it was shown for", async () => {
+  await withDeletion(async (harness, title) => {
+    const token = await title.token();
+    assert.equal((await title.remove({ token }, ADA)).status, 409);
+    const other = await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m2/delete`, { method: "POST", user: BOB, body: { token } });
+    assert.equal(other.status, 409);
+    for (const body of [{}, { token: "x" }, { token: 1 }, []]) assert.equal((await title.remove(body)).status, 409);
+    assert.deepEqual(harness.server.deleted, []);
+    assert.equal((await title.remove({ token })).status, 200, "a refused stranger does not use it up");
+  });
+});
+
+test("without the right, the switch or the library there is no delete and no offer of one", async () => {
+  const offered = async (harness: Harness, user = BOB) =>
+    (await (await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1`, { user })).json() as { capabilities: { delete: boolean } }).capabilities.delete;
+  await withDeletion(async (harness, title) => {
+    assert.equal(await offered(harness), true);
+    const token = await title.token();
+    await harness.store.update((state) => { delete state.remoteLibraries![0]!.roleOverrides; });
+    assert.equal(await offered(harness), false);
+    assert.equal(await offered(harness, ADA), true);
+    assert.equal((await title.preview()).status, 403);
+    assert.equal((await title.remove({ token })).status, 403);
+
+    const adminToken = await title.token(ADA);
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { allowChanges: false });
+    assert.equal(await offered(harness, ADA), false);
+    assert.equal((await title.preview(ADA)).status, 403);
+    assert.equal((await title.remove({ token: adminToken }, ADA)).status, 403);
+    assert.deepEqual(harness.server.deleted, []);
+  });
+  await withHarness(async (harness) => {
+    assert.equal(harness.store.mediaConnections()[0]!.allowChanges, undefined, "off for a new connection");
+    assert.equal(await offered(harness, ADA), false);
+  });
+});
+
+test("an item or a server that lets nothing go is not offered for deleting", async () => {
+  await withDeletion(async (harness) => {
+    const offered = async () => (await (await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1`)).json() as { item: object; capabilities: { delete: boolean } });
+    harness.server.detailOf.m1 = { ...movie("m1", "Alien"), canDelete: false };
+    const refused = await offered();
+    assert.equal(refused.capabilities.delete, false);
+    assert.equal("canDelete" in refused.item, false);
+  });
+  await withDeletion(async (harness) => {
+    harness.server.rights = "none";
+    const answer = await (await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1`)).json() as { capabilities: { delete: boolean } };
+    assert.equal(answer.capabilities.delete, false);
+    const changes = await api(harness.base, `/api/media-servers/${harness.connectionId}/changes`);
+    assert.deepEqual([changes.status, await changes.json()], [200, { delete: "none" }]);
+    assert.equal((await api(harness.base, `/api/media-servers/${harness.connectionId}/changes`, { user: BOB })).status, 403);
+  });
+});
+
+test("the right withdrawn while the delete waits stops it", async () => {
+  await withDeletion(async (harness, title) => {
+    const token = await title.token();
+    let entered!: () => void;
+    let go!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    harness.server.nudge = { op: "deletion", wait: new Promise<void>((resolve) => { go = resolve; }), entered };
+    const answer = title.remove({ token });
+    await started;
+    await harness.manager.patchConnection(authority(admin), harness.connectionId, { allowChanges: false });
+    go();
+    assert.equal((await answer).status, 403);
+    assert.deepEqual(harness.server.deleted, []);
+  });
+});
+
+test("a title in another library is left to somebody who manages that one too", async () => {
+  await withDeletion(async (harness, title) => {
+    harness.server.libraries.push({ id: "lib-2", name: "Everything", type: "movie" });
+    const other = await harness.manager.attachLibrary(authority(admin), harness.connectionId, { remoteId: "lib-2" });
+    assert.equal((await title.preview()).status, 200, "the other library keeps its files elsewhere");
+    harness.server.holding = ["lib-2"];
+    assert.deepEqual(await keyOf(await title.preview()), [403, "err.remoteDeleteElsewhere"]);
+    assert.equal((await title.preview(ADA)).status, 200);
+    harness.server.errors.libraryHolds = new MediaServerError("delete-unclear", "no titles");
+    harness.server.holding = [];
+    assert.deepEqual(await keyOf(await title.preview()), [409, "err.remoteDeleteUnchecked"]);
+    delete harness.server.errors.libraryHolds;
+    harness.server.holding = ["lib-2"];
+    await harness.store.update((state) => {
+      const library = state.remoteLibraries!.find((entry) => entry.id === other.id)!;
+      library.allowedUsers = [BOB];
+      library.roleOverrides = { [BOB]: "library-manager" };
+    });
+    assert.equal((await title.preview()).status, 200);
+  });
+});
+
+test("a title somebody plays or copies is refused, also when it starts after the dialog", async () => {
+  await withDeletion(async (harness, title) => {
+    const token = await title.token();
+    harness.inUse.add("m1");
+    assert.deepEqual(await keyOf(await title.remove({ token })), [409, "err.remoteDeleteInUse"]);
+    assert.deepEqual(await keyOf(await title.preview()), [409, "err.remoteDeleteInUse"]);
+    assert.deepEqual(harness.server.deleted, []);
+  });
+});
+
+test("the other versions a server lists as titles of their own count as part of the title", async () => {
+  await withDeletion(async (harness, title) => {
+    harness.server.detailOf.m2 = movie("m2", "Alien 4K");
+    harness.server.deletion = { alsoIds: ["m2"] };
+    harness.inUse.add("m2");
+    assert.deepEqual(await keyOf(await title.preview()), [409, "err.remoteDeleteInUse"]);
+    harness.inUse.clear();
+    await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m2/state`, { method: "PATCH", user: ADA, body: { favorite: true } });
+    const token = await title.token();
+    harness.server.deletion = { alsoIds: ["m2", "m3"] };
+    assert.equal((await title.remove({ token })).status, 409, "another version came");
+    harness.server.deletion = { alsoIds: ["m2"] };
+    assert.deepEqual(await (await title.remove({ token: await title.token() })).json(), { outcome: "deleted" });
+    assert.deepEqual(Object.keys(harness.store.userData(ADA).remoteMedia ?? {}), []);
+  });
+});
+
+test("the answer says what became of the title, whatever the server answered, and never sends twice", async () => {
+  const timeout = new MediaServerError("timeout", "too late");
+  const cases: Array<[string, MediaServerError | undefined, (server: FakeServer) => void, string]> = [
+    ["timed out but deleted", timeout, (server) => { delete server.detailOf.m1; }, "gone"],
+    ["timed out and still there", timeout, () => undefined, "unknown"],
+    ["failed and still there", new MediaServerError("unavailable", "broken", 500), () => undefined, "not-deleted"],
+    ["accepted and still there", undefined, () => undefined, "not-deleted"],
+    ["nobody answers any more", timeout, (server) => { server.errors.detail = new MediaServerError("unavailable", "down"); }, "unknown"],
+  ];
+  for (const [name, error, onDelete, outcome] of cases) {
+    await withDeletion(async (harness, title) => {
+      await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m1/state`, { method: "PATCH", user: BOB, body: { favorite: true } });
+      const token = await title.token();
+      harness.server.onDelete = () => onDelete(harness.server);
+      if (error) harness.server.errors.deleteItem = error;
+      assert.deepEqual(await (await title.remove({ token })).json(), { outcome }, name);
+      assert.deepEqual(harness.server.deleted, ["m1"], name);
+      assert.equal(Object.keys(harness.store.userData(BOB).remoteMedia ?? {}).length, outcome === "gone" ? 0 : 1, name);
+    });
+  }
+});
+
+test("a refusal of the server is said as one and does not sign the connection out", async () => {
+  await withDeletion(async (harness, title) => {
+    const token = await title.token();
+    harness.server.onDelete = () => undefined;
+    harness.server.errors.deleteItem = new MediaServerError("authentication-required", "refused", 401);
+    assert.deepEqual(await keyOf(await title.remove({ token })), [403, "err.remoteDeleteNotAllowed"]);
+    const listed = await harness.manager.listConnections(authority(admin));
+    assert.equal(JSON.stringify(listed).includes("reauthentication"), false);
+  });
+});
+
+test("a delete goes on when the browser that asked for it is gone", async () => {
+  await withDeletion(async (harness, title) => {
+    const token = await title.token();
+    let entered!: () => void;
+    let go!: () => void;
+    const started = new Promise<void>((resolve) => { entered = resolve; });
+    harness.server.nudge = { op: "deleteItem", wait: new Promise<void>((resolve) => { go = resolve; }), entered };
+    const leaving = new AbortController();
+    const answer = fetch(`${harness.base}/api/remote-libraries/${harness.libraryId}/items/m1/delete`, {
+      method: "POST", headers: { "content-type": "application/json", "x-user": BOB }, body: JSON.stringify({ token }), signal: leaving.signal,
+    }).catch(() => undefined);
+    await started;
+    leaving.abort();
+    await answer;
+    go();
+    for (let tries = 0; tries < 100 && !harness.searchesDropped; tries += 1) await new Promise((resolve) => { setTimeout(resolve, 10); });
+    assert.equal(harness.searchesDropped, 1);
+    assert.deepEqual(harness.server.deleted, ["m1"]);
   });
 });
