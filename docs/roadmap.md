@@ -86,7 +86,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Home spotlight | A slow slideshow of large pictures at the top of Home from up to three rows the account picks in Settings → Home, a click opening the title, like Stremio's Board Spotlight; web and desktop, never for a child (0.7.229). See [Spotlight](home-spec.md#spotlight). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
 | Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). The owner confirmed it works on a real Samsung TV on 2026-12-10. Since 0.8.55 what is watched there reaches the app's Continue watching; not tried on a real TV yet. See [Samsung TV addon](#samsung-tv-addon). |
-| Proposed | Kodi client | A Kodi add-on for boxes such as the OSMC Vero 4K+: Home, addon catalogues, local and external libraries, title details with related rows, Kodi's own player and one shared position. Most of it worked in a trial with Kodi 21; two server changes come first and the Vero itself is untried. [Specification](kodi-client-spec.md), [summary](#kodi-client). |
+| Proposed | Kodi client | A Kodi add-on for boxes such as the OSMC Vero 4K+: Home, addon catalogues, local and external libraries, title details with related rows, Kodi's own player and one shared position. Most of it worked in a trial with Kodi 21, and the server fix it needed is in 0.8.77. The Vero itself is untried. [Specification](kodi-client-spec.md), [summary](#kodi-client). |
 | Implemented | Addon order per resource | Separate addon orders for sources, catalogs and search, with administrator defaults and ordinary-account overrides, edited in **Settings → Add-ons** (0.7.218). See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only, every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
@@ -865,18 +865,18 @@ CORS, HEAD and byte-range responses on the address the TV actually uses.
 
 ### Kodi client
 
-Proposed on 2026-12-25 for the owner's OSMC Vero 4K+. The
-[specification](kodi-client-spec.md) has the scope, the trial and the steps.
+Proposed on 2026-12-25 for the owner's OSMC Vero 4K+: the counterpart of the
+Android TV app for boxes with Kodi. The [specification](kodi-client-spec.md) has the
+screens, contracts, trials and steps; the
+[prototype](kodi-client-prototype/index.html) shows the screens.
 
-The add-on signs in to our server like the TV app and uses the same contracts,
-so catalogues, local libraries and Jellyfin, Emby and Plex libraries need no
-setup in Kodi. A trial add-on in Kodi 21 showed rows with related titles,
-played a file directly and shared its position. External libraries were not
-tried there.
+Version 1 has Home, catalogues, search, details with related rows, sources,
+local libraries, Jellyfin, Emby and Plex, the next episode and one shared
+position. Everything goes through our server, video and pictures included.
 
-Two server changes come first. A seek can wait about 20 seconds when a
-paused read holds back the one that joined it, and the account's cookie must not
-reach Kodi's log. Then a short trial on the Vero decides whether to go on.
+Two trials in Kodi 21 worked, and the seek that could wait about 20 seconds is
+fixed in 0.8.77. External libraries were not tried in Kodi. The next step is a
+short trial on the Vero, which decides whether to go on.
 
 ### Desktop
 

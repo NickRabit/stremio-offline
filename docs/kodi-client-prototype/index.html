@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kodi client prototype</title>
+<style>
+:root{--bg:#0b0e13;--panel:#151a22;--panel2:#1d2430;--line:#2a3340;--text:#f2f4f8;--muted:#9aa5b5;--accent:#ff5b38;--accent2:#ff8a4c}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#05070a;color:var(--text);font-family:Inter,system-ui,sans-serif;overflow:hidden}
+#fit{position:absolute;left:50%;top:0;transform-origin:0 0}
+#tv{position:relative;width:1920px;height:1080px;background:var(--bg);overflow:hidden}
+#bar{position:absolute;left:0;right:0;bottom:0;height:44px;display:flex;gap:8px;align-items:center;justify-content:center;font-size:14px;color:var(--muted)}
+#bar button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 12px;font:inherit;cursor:pointer}
+#bar button[aria-pressed=true]{border-color:var(--accent)}
+.rail{position:absolute;left:0;top:0;bottom:0;width:112px;background:#0f131a;border-right:1px solid var(--line);padding-top:200px;display:flex;flex-direction:column;gap:20px;align-items:center}
+.rail .f{width:80px;height:80px;border-radius:12px;display:grid;place-items:center;color:var(--muted)}
+.rail .on{color:var(--text);box-shadow:inset 4px 0 var(--accent)}
+.rail svg{width:36px;height:36px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.page{position:absolute;left:112px;right:0;top:0;bottom:0;overflow:hidden}
+.art{position:absolute;right:0;top:0;width:1200px;height:640px;opacity:.5}
+.shade{position:absolute;inset:0;background:linear-gradient(90deg,var(--bg) 35%,transparent),linear-gradient(0deg,var(--bg) 42%,transparent 75%)}
+.head{position:absolute;left:64px;top:64px;width:1100px;height:330px}
+.eye{color:var(--accent2);font-size:22px;margin-bottom:10px}
+h1{font-size:64px;line-height:1.08;margin:0 0 14px;font-weight:700}
+.meta{font-size:24px;color:var(--muted);margin-bottom:14px}
+.syn{font-size:26px;line-height:1.4;max-width:980px}
+.rows{position:absolute;left:0;right:0;top:420px;transition:transform .15s}
+.row{padding-left:64px;margin-bottom:26px}
+.row h2{font-size:28px;font-weight:600;margin:0 0 14px}
+.strip{display:flex;gap:20px;transition:transform .15s}
+.card{flex:none;width:200px;border-radius:8px}
+.card.wide{width:380px}
+.pic{position:relative;height:300px;border-radius:8px;overflow:hidden;display:flex;align-items:flex-end;padding:14px;font-weight:700;font-size:24px;line-height:1.15}
+.wide .pic{height:214px}
+.card span{display:block;height:34px;margin-top:10px;font-size:20px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prog{position:absolute;left:0;bottom:0;height:6px;background:var(--accent)}
+.f{outline:0 solid transparent}
+.f.cur{outline:4px solid var(--accent2);outline-offset:3px}
+.card.cur{outline:0}.card.cur .pic{outline:4px solid var(--accent2);outline-offset:3px}.card.cur span{color:var(--text)}
+.acts{display:flex;gap:16px;margin-top:26px}
+.btn{padding:18px 30px;border-radius:8px;background:var(--panel2);font-size:24px;border:1px solid var(--line)}
+.btn.cur,.rail .cur,.src.cur{background:var(--accent);color:#180a05;outline:0}
+.side{position:absolute;right:0;top:0;bottom:0;width:760px;background:var(--panel);border-left:1px solid var(--line);padding:72px 48px}
+.side h2{font-size:40px;margin:0 0 28px}
+.src{display:block;padding:20px 24px;border-radius:8px;background:var(--panel2);margin-bottom:14px}
+.src b{display:block;font-size:26px;margin-bottom:6px}.src small{font-size:20px;opacity:.8}
+.libs{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;padding:0 64px;position:absolute;top:240px;left:0;right:0}
+.lib{background:var(--panel2);border-radius:10px;padding:36px;height:230px}
+.lib b{font-size:34px;display:block;margin-bottom:12px}.lib small{font-size:22px;color:var(--muted)}
+.mid{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:120px}
+.code{font-size:96px;font-weight:700;letter-spacing:10px;margin:20px 0 28px}
+.qr{width:340px;height:340px;background:#fff;border-radius:12px;display:grid;place-items:center;color:#333;font-size:22px;text-align:center;padding:40px}
+.film{position:absolute;inset:0}
+.next{position:absolute;right:80px;bottom:90px;width:620px;background:var(--panel);border-radius:12px;padding:34px}
+.next h2{margin:0 0 8px;font-size:34px}.next p{font-size:22px;color:var(--muted);margin:0}
+</style>
+</head>
+<body>
+<div id="fit"><div id="tv"></div></div>
+<div id="bar"></div>
+<script>
+const T={en:{home:"Home",lib:"Library",detail:"Title",signin:"Sign-in",next:"Next episode",fail:"Failure",search:"Search",cat:"Catalogue",set:"Settings",resume:"Resume 8:12",play:"Play",start:"From the beginning",src:"Sources",fav:"Favourite",seen:"Watched",cont:"Continue watching",pop:"Open Movies · Popular",rec:"Recently added",rel:"Related titles",coll:"From the same studio",eyeC:"Continue watching",eyeT:"Film · in your library",synA:"A girl looks for the young dragon she once saved, and finds more than she was looking for.",synS:"A film from an open catalogue. The panel follows the card you stand on.",libs:"Libraries",local:"Local library",ext:"Jellyfin",plex:"Plex",films:"Films",series:"Series",family:"Family",docs:"Documentaries",off:"Not answering now",open:"Confirm on your phone",how:"Scan the code, or open Settings, Account, Pair a device on the web.",pass:"Use a password",qr:"QR code with the server address",up:"Next: Episode 4",sec:"Starts in 8 s",now:"Play now",cancel:"Cancel",f1:"The source did not start",f2:"Your position at 8:12 is saved. Try another source.",f3:"Other sources",back:"Back",copy:"Library copy",hint:"Arrows, Enter, Esc"},
+cs:{home:"Domů",lib:"Knihovna",detail:"Titul",signin:"Přihlášení",next:"Další díl",fail:"Chyba",search:"Hledat",cat:"Katalog",set:"Nastavení",resume:"Pokračovat od 8:12",play:"Přehrát",start:"Od začátku",src:"Zdroje",fav:"Oblíbené",seen:"Zhlédnuto",cont:"Pokračovat ve sledování",pop:"Open Movies · Oblíbené",rec:"Naposledy přidané",rel:"Související tituly",coll:"Od stejného studia",eyeC:"Pokračovat ve sledování",eyeT:"Film · v knihovně",synA:"Dívka hledá mládě draka, které kdysi zachránila, a najde víc, než čekala.",synS:"Film z otevřeného katalogu. Popis se mění podle karty, na které stojíš.",libs:"Knihovny",local:"Místní knihovna",ext:"Jellyfin",plex:"Plex",films:"Filmy",series:"Seriály",family:"Rodina",docs:"Dokumenty",off:"Teď neodpovídá",open:"Potvrď na telefonu",how:"Načti kód, nebo na webu otevři Nastavení, Účet, Spárovat zařízení.",pass:"Použít heslo",qr:"QR kód s adresou serveru",up:"Další: 4. díl",sec:"Začne za 8 s",now:"Přehrát hned",cancel:"Zrušit",f1:"Zdroj se nespustil",f2:"Pozice 8:12 je uložená. Zkus jiný zdroj.",f3:"Jiné zdroje",back:"Zpět",copy:"Kopie v knihovně",hint:"Šipky, Enter, Esc"}};
+let lang=(navigator.language||"en").startsWith("cs")?"cs":"en",t=T[lang],stack=[{s:"home",f:0}];
+const N=["Sintel","Big Buck Bunny","Tears of Steel","Elephants Dream","Cosmos Laundromat","Spring","Agent 327","Caminandes","Charge","Sprite Fright","Wing It!","Glass Half"];
+const C=["#7a3b2e,#2c1b2f","#4c7a3a,#1d3324","#2f5a7a,#16202f","#7a6a2f,#2b2415","#5b3a7a,#1f1830","#3a7a6a,#152b28"];
+const bg=i=>`background:linear-gradient(160deg,${C[i%6]})`;
+const card=(i,wide,p)=>`<div class="card f ${wide?"wide":""}" data-i="${i}" data-go="detail"><div class="pic" style="${bg(i)}">${N[i%12]}${p?`<div class="prog" style="width:${p}%"></div>`:""}</div><span>${N[i%12]}</span></div>`;
+const row=(h,a,wide,p)=>`<div class="row" data-row><h2>${h}</h2><div class="strip">${a.map((i,k)=>card(i,wide,p&&[62,25,80,40][k])).join("")}</div></div>`;
+const I={search:'<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',home:'<path d="M4 11 12 4l8 7v9H4z"/>',cat:'<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',lib:'<path d="M4 6h6l2 2h8v11H4z"/>',set:'<path d="M4 7h16M4 12h16M4 17h16"/>'};
+const rail=on=>`<div class="rail" data-row data-rail>${["search","home","cat","lib","set"].map(k=>`<div class="f ${k===on?"on":""}" title="${t[k]}" ${k==="home"||k==="lib"?`data-root="${k}"`:""}><svg viewBox="0 0 24 24">${I[k]}</svg></div>`).join("")}</div>`;
+const head=(eye,title,meta,syn,extra="")=>`<div class="head"><div class="eye">${eye}</div><h1>${title}</h1><div class="meta">${meta}</div><div class="syn">${syn}</div>${extra}</div>`;
+const btn=(x,a="")=>`<div class="btn f" ${a}>${x}</div>`;
+const V={
+home:()=>rail("home")+`<div class="page"><div class="art" style="${bg(0)}"></div><div class="shade"></div><div id="h">${head(t.eyeC,N[0],"2010 · 15 min",t.synA)}</div><div class="rows">${row(t.cont,[0,2,4,9],1,1)}${row(t.pop,[1,2,3,4,5,6,7,8,9,10])}${row(t.rec,[5,7,8,0,3,11])}</div></div>`,
+detail:()=>`<div class="page" style="left:0"><div class="art" style="${bg(0)}"></div><div class="shade"></div>${head(t.eyeT,N[0],"2010 · 15 min · 4K · HDR10 · DTS",t.synA,`<div class="acts" data-row>${btn(t.resume,'data-go="film"')}${btn(t.start,'data-go="film"')}${btn(t.src,'data-go="sources"')}${btn(t.fav)}${btn(t.seen)}</div>`)}<div class="rows" style="top:500px">${row(t.rel,[2,4,5,9,10,3],1)}${row(t.coll,[1,3,7,6,8,11,5])}</div></div>`,
+sources:()=>V.detail().replaceAll(" f ","  ").replaceAll(" f\"","\"").replaceAll("data-row","")+`<div class="side"><h2>${t.src}</h2>${[["4K · HDR10 · DTS",`${t.copy} · 14 GB · EN, CS`],["1080p · E-AC-3","Jellyfin · 6 GB · EN"],["4K · HDR10 · TrueHD","Open Movies · 22 GB · EN"],["1080p · AAC","Open Movies · 2 GB · EN, CS"]].map(x=>`<div class="src f" data-row data-go="film"><b>${x[0]}</b><small>${x[1]}</small></div>`).join("")}</div>`,
+lib:()=>rail("lib")+`<div class="page"><div style="position:absolute;left:64px;top:90px"><h1>${t.libs}</h1></div><div class="libs">${[[t.films,t.local],[t.series,t.local],[t.docs,t.local]].map(l).join("")}</div><div class="libs" style="top:500px">${[[t.films,t.ext],[t.family,t.plex],[t.series,`${t.ext} · ${t.off}`]].map(l).join("")}</div></div>`,
+signin:()=>`<div class="mid"><div style="width:800px"><div class="eye">Stremio Offline</div><h1>${t.open}</h1><div class="code">7KQ4 M2XD</div><div class="syn">${t.how}</div><div class="acts" data-row>${btn(t.pass)}</div></div><div class="qr">${t.qr}</div></div>`,
+film:()=>`<div class="film" style="${bg(2)}"></div>`,
+next:()=>`<div class="film" style="${bg(3)}"></div><div class="next"><h2>${t.up}</h2><p>${t.sec}</p><div class="acts" data-row>${btn(t.now,'data-go="film"')}${btn(t.cancel,'data-back')}</div></div>`,
+fail:()=>`<div class="mid"><div style="width:900px"><h1>${t.f1}</h1><div class="syn">${t.f2}</div><div class="acts" data-row>${btn(t.f3,'data-go="sources"')}${btn(t.back,'data-back')}</div></div></div>`};
+function l(x){return `<div class="lib f"><b>${x[0]}</b><small>${x[1]}</small></div>`}
+const tv=document.getElementById("tv"),top_=()=>stack[stack.length-1];
+const rows=()=>[...tv.querySelectorAll("[data-row],.libs")];
+function draw(){t=T[lang];document.documentElement.lang=lang;const e=top_();tv.innerHTML=V[e.s]();if(!e.pos)e.pos=[rows().findIndex(r=>!r.hasAttribute("data-rail")),0];focus();
+ document.getElementById("bar").innerHTML=["home","detail","lib","signin","next","fail"].map(k=>`<button data-s="${k}" aria-pressed="${e.s===k}">${t[k]}</button>`).join("")+`<button data-lang>${lang==="cs"?"English":"Česky"}</button><span>${t.hint}</span>`}
+const cells=r=>r?(r.matches(".f")?[r]:[...r.querySelectorAll(".f")]):[];
+function focus(){const e=top_(),rs=rows();tv.querySelectorAll(".cur").forEach(x=>x.classList.remove("cur"));const c=cells(rs[e.pos[0]]);if(!c.length)return;e.pos[1]=Math.min(e.pos[1],c.length-1);const x=c[e.pos[1]];x.classList.add("cur");
+ const strip=x.parentElement;if(strip.classList.contains("strip"))strip.style.transform=`translateX(-${Math.min(x.offsetLeft-strip.offsetLeft,Math.max(0,strip.scrollWidth-1700))}px)`;
+ const box=tv.querySelector(".rows"),r=x.closest(".row");if(box){box.style.transform=r?`translateY(-${e.s==="detail"?Math.min(r.offsetTop,120+r.offsetTop):r.offsetTop}px)`:"";box.querySelectorAll(".row").forEach(q=>q.style.visibility=r&&q.offsetTop<r.offsetTop?"hidden":"")}
+ const h=document.getElementById("h");if(h&&r){const i=+x.dataset.i;h.innerHTML=head(r.querySelector("h2").textContent,N[i%12],"15 min",i?t.synS:t.synA);tv.querySelector(".art").style.cssText=bg(i)}}
+function back(){if(stack.length>1)stack.pop();draw()}
+function ok(){const x=tv.querySelector(".cur");if(!x)return top_().s==="film"?back():0;if("back"in x.dataset)return back();if(x.dataset.root){stack=[{s:x.dataset.root}];return draw()}if(x.dataset.go){stack.push({s:x.dataset.go});draw()}}
+onkeydown=k=>{const e=top_(),rs=rows(),railAt=rs.findIndex(r=>r.hasAttribute("data-rail")),inRail=e.pos[0]===railAt&&railAt>=0;let[y,x]=e.pos;
+ if(k.key==="Enter"){k.preventDefault();return ok()}if(k.key==="Escape"||k.key==="Backspace"){k.preventDefault();return back()}
+ if(!k.key.startsWith("Arrow"))return;k.preventDefault();
+ if(inRail){if(k.key==="ArrowDown")x++;if(k.key==="ArrowUp")x=Math.max(0,x-1);if(k.key==="ArrowRight"){y=railAt+1;x=0}}
+ else{if(k.key==="ArrowRight")x++;if(k.key==="ArrowLeft"){if(x)x--;else if(railAt>=0){y=railAt;x=1}}if(k.key==="ArrowDown"&&y<rs.length-1){y++;x=0}if(k.key==="ArrowUp"&&y>railAt+1){y--;x=0}}
+ e.pos=[y,x];focus()};
+document.getElementById("bar").onclick=b=>{const x=b.target.closest("button");if(!x)return;if("lang"in x.dataset)lang=lang==="cs"?"en":"cs";else stack=x.dataset.s==="detail"?[{s:"home"},{s:"detail"}]:x.dataset.s==="next"||x.dataset.s==="fail"?[{s:"home"},{s:"detail"},{s:x.dataset.s}]:[{s:x.dataset.s}];x.blur();draw()};
+tv.onclick=c=>{const f=c.target.closest(".f");if(!f)return;const rs=rows(),y=rs.findIndex(r=>r.contains(f));if(y<0)return;top_().pos=[y,cells(rs[y]).indexOf(f)];focus();ok()};
+onresize=()=>{const s=Math.min(innerWidth/1920,(innerHeight-44)/1080);const f=document.getElementById("fit");f.style.transform=`scale(${s})`;f.style.left=(innerWidth-1920*s)/2+"px"};onresize();draw();
+</script>
+</body>
+</html>
