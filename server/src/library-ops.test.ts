@@ -212,6 +212,48 @@ test("finished fires once, with the state the job ended in", async () => {
   } finally { await cleanup(dataDir, queues); }
 });
 
+test("a refusal of the disk is named, not told by its system code", async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "stremio-ops-"));
+  const queues: LibraryOps[] = [];
+  const seen: OpsState[] = [];
+  try {
+    const queue = new LibraryOps({
+      file: path.join(dataDir, "disk.json"), retryMs: 10,
+      execute: async (_operation, item) => { throw Object.assign(new Error(item), { code: item }); },
+      finished: (job) => { seen.push(job); },
+    });
+    queues.push(queue);
+    await queue.load();
+    await queue.enqueue({ op: "delete", items: ["EACCES", "ENOSPC", "EIO"] });
+    await waitFor(() => seen.length === 1);
+    assert.deepEqual(seen[0]?.results.map((result) => result.errorKey), ["err.libraryNoAccess", "err.noSpace", undefined]);
+  } finally { await cleanup(dataDir, queues); }
+});
+
+test("a move that left its original behind says so in its result", async () => {
+  const dataDir = await mkdtemp(path.join(tmpdir(), "stremio-ops-"));
+  const queues: LibraryOps[] = [];
+  const seen: OpsState[] = [];
+  try {
+    const queue = new LibraryOps({
+      file: path.join(dataDir, "left.json"), retryMs: 10,
+      execute: async (_operation, item, _progress, journal) => {
+        if (item === "one") journal.sourceLeft?.();
+        return { to: `there/${item}` };
+      },
+      finished: (job) => { seen.push(job); },
+    });
+    queues.push(queue);
+    await queue.load();
+    await queue.enqueue({ op: "move", items: ["one", "two"], target: "there" });
+    await waitFor(() => seen.length === 1);
+    assert.deepEqual(seen[0]?.results, [
+      { path: "one", ok: true, to: "there/one", sourceLeft: true },
+      { path: "two", ok: true, to: "there/two" },
+    ]);
+  } finally { await cleanup(dataDir, queues); }
+});
+
 test("finished reports a failure and a cancellation, and the caller is what decides", async () => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "stremio-ops-"));
   const queues: LibraryOps[] = [];

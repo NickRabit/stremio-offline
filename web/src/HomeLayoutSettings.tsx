@@ -47,6 +47,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const pending = useRef<HomeLayoutDraft | null>(null);
   const sequence = useRef(0);
+  const stored = useRef<HomeLayout | null>(null);
   const report = useRef(onError);
   report.current = onError;
 
@@ -56,6 +57,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
       const next = await api.homeLayout();
       // A newer edit bumps the sequence, so an answer that lands after it must not overwrite the draft.
       if (token !== sequence.current) return;
+      stored.current = next.layout;
       setView(next); setDraft(next.layout);
     }
     catch (error) { if (token !== sequence.current) return; setFailed(true); report.current(error); }
@@ -67,8 +69,20 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
     const next = pending.current;
     pending.current = null;
     // A change made just before leaving Settings is sent rather than dropped with the timer.
-    if (next) void api.updateSettings({ homeLayout: next as HomeLayout }).catch(() => undefined);
+    if (next) void api.updateSettings({ homeLayout: next as HomeLayout }).catch((error) => report.current(error));
   }, []);
+
+  /** The switches go back to what the server holds; the write may have reached it all the same. */
+  const refused = (token: number, error: unknown) => {
+    report.current(error);
+    if (token !== sequence.current) return;
+    if (stored.current) setDraft(stored.current);
+    api.homeLayout().then((next) => {
+      if (token !== sequence.current) return;
+      stored.current = next.layout;
+      setView(next); setDraft(next.layout);
+    }, () => undefined);
+  };
 
   /** Shows the change at once and writes it shortly after; the answer is read back so the
    *  arrangement, hidden rows and feeds stay the server's canonical answer. */
@@ -83,7 +97,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
       timer.current = undefined;
       pending.current = null;
       api.updateSettings({ homeLayout: next as HomeLayout })
-        .then(() => { if (token === sequence.current) return load(token); }, (error) => report.current(error))
+        .then(() => { if (token === sequence.current) return load(token); }, (error) => refused(token, error))
         .catch(() => undefined);
     }, HOME_LAYOUT_SAVE_MS);
   };
@@ -95,7 +109,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
     setDraft({ order: [], hidden: [], feeds: [] });
     setFailed(false);
     api.updateSettings({ homeLayout: null })
-      .then(() => { if (token === sequence.current) return load(token); }, (error) => report.current(error))
+      .then(() => { if (token === sequence.current) return load(token); }, (error) => refused(token, error))
       .catch(() => undefined);
   };
 

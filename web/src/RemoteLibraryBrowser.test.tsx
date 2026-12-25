@@ -790,6 +790,72 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(host.querySelector(".episode-card")!.textContent).toContain("Pilot");
   });
 
+  it("keeps the episodes when a later page fails while the one in progress is looked for", async () => {
+    const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } };
+    const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };
+    browse = (url) => url.searchParams.get("type") !== "episode" ? json(page([show]))
+      : url.searchParams.get("cursor") ? json({ error: "offline" }, 502) : json(page([pilot], { cursor: "later" }));
+    item = () => json({ item: pilot, capabilities });
+    addonProgress = (url) => url.pathname === "/api/progress"
+      ? json([{
+        key: "series:tt7000:1:4", position: 600, duration: 1200, title: "Show · S01E04",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+        series: { id: "tt7000", name: "Show", season: 1, episode: 4 },
+      }])
+      : json(null);
+    await openRootLibrary();
+    await click(tileButtons()[0]!);
+    await flush();
+    expect(host.querySelector(".episode-card")?.textContent).toContain("Pilot");
+  });
+
+  it("draws the episodes without waiting for the saved positions", async () => {
+    const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: {} };
+    const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };
+    browse = (url) => json(page([url.searchParams.get("type") === "episode" ? pilot : show]));
+    item = () => json({ item: pilot, capabilities });
+    await openRootLibrary();
+    personal = () => new Promise<Response>(() => undefined);
+    await click(tileButtons()[0]!);
+    await flush();
+    expect(host.textContent).toContain("Pilot");
+  });
+
+  it("asks for one random title however often the button is pressed", async () => {
+    browse = () => json(page([movie("1", "One")]));
+    const answer = deferred<Response>();
+    shuffleStart = () => answer.promise;
+    await openRootLibrary();
+    const button = host.querySelector('button[aria-label="Play random"]')!;
+    await click(button);
+    await click(button);
+    expect(shuffleCalls.start.length + shuffleCalls.starts.length).toBeGreaterThan(0);
+    expect(shuffleCalls.starts).toHaveLength(1);
+    answer.resolve(json({ error: "none" }, 404));
+    await flush();
+    await click(button);
+    expect(shuffleCalls.starts).toHaveLength(2);
+  });
+
+  it("lets Play random in another folder take the place of one still being asked for", async () => {
+    browse = (url) => url.searchParams.get("parentId") === "box"
+      ? json(page([movie("2", "Two")])) : json(page([folder("box", "Box"), movie("1", "One")]));
+    const first = deferred<Response>();
+    const second = deferred<Response>();
+    shuffleStart = () => shuffleCalls.starts.length === 1 ? first.promise : second.promise;
+    await openRootLibrary();
+    await click(host.querySelector('button[aria-label="Play random"]')!);
+    await click(tileButtons()[0]!);
+    await click(host.querySelector('button[aria-label="Play random"]')!);
+    expect(shuffleCalls.starts).toHaveLength(2);
+    first.resolve(json({ error: "gone" }, 500));
+    await flush();
+    await click(host.querySelector('button[aria-label="Play random"]')!);
+    expect(shuffleCalls.starts).toHaveLength(2);
+    second.resolve(json({ error: "none" }, 404));
+    await flush();
+  });
+
   it("stops looking for the catalogue episode after twenty additional pages", async () => {
     const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } };
     const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };

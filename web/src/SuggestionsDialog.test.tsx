@@ -263,3 +263,14 @@ describe("SuggestionsDialog review context", () => {
     expect(host.textContent).not.toContain("Heat");
   });
 });
+
+it("reads the suggestions again after a failure and does not say there are none", async () => {
+  fetchMock.mockResolvedValueOnce(json({ error: "The server is not answering." }, 502)).mockResolvedValue(json(rows));
+  await act(async () => { root.render(<SuggestionsDialog onClose={() => undefined} onChanged={() => undefined} onIdentify={() => undefined}/>); });
+  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain("The server is not answering.");
+  expect(host.textContent).not.toContain("Nothing is waiting");
+  await act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent === "Try again")!.click(); });
+  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+  expect(host.querySelectorAll(".suggestion-row")).toHaveLength(1);
+});

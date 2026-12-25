@@ -115,6 +115,7 @@ import { ViewBoundary } from "./view-boundary";
 import { rememberedStartView, rememberStartView, resolveStartView } from "./start-view";
 import { checkServerVersion, reloadForUpdate, reloadPage, takeUpdateResume, updatePending } from "./app-update";
 import { draftEdits, hasUnsavedDrafts, useUnsavedDraft } from "./unsaved-drafts";
+import { forgetPendingOp, OPS_LEFT_EVENT, pendingOps, rememberPendingOp, watchedOps } from "./pending-library-ops";
 import { viewAllowed } from "./view-allowed";
 import { layoutKey, rememberedLayout, rememberLayout } from "./layout-memory";
 import { rememberedRootCount } from "./remote-roots-memory";
@@ -208,6 +209,8 @@ const legacyLibraryView = (): LibraryViewPrefs | null => {
   } catch { return null; }
 };
 const forgetLegacy = () => { try { for (const key of LEGACY_KEYS) localStorage.removeItem(`library-${key}`); } catch { /* storage may be unavailable */ } };
+
+const TYPED_KEYS = ["tmdbApiKey", "mdblistApiKey", "traktClientId", "realDebridToken"] as const satisfies ReadonlyArray<keyof SettingsPatch>;
 
 const withoutPictures = (item: { poster?: string; wide?: string }): boolean => !item.poster || !item.wide;
 
@@ -493,7 +496,7 @@ export function App() {
   useEffect(() => {
     return onAccountChange(() => {
       clearHomeCache();
-      location.reload();
+      reloadPage();
     });
   }, []);
   const requestViewRef = useRef<(target: View) => void>(() => undefined);
@@ -629,7 +632,7 @@ export function App() {
     return () => { live = false; };
   }, [detailPlaybackId, detailPlaying?.target.type, detailPlaying?.stream.sourceId]);
   const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
+  const [pickedPaths, setPickedPaths] = useState<Set<string>>(() => new Set());
   const [libraryOps, setLibraryOps] = useState<LibraryOpsState[]>([]);
   const [bulkIdentifyPaths, setBulkIdentifyPaths] = useState<string[] | null>(null);
   const [renamePaths, setRenamePaths] = useState<string[] | null>(null);
@@ -690,18 +693,18 @@ export function App() {
    *  remote and local blocks have reflowed, not at the offset the old listing left behind. */
   const pendingRootReset = useRef(false);
 
-  const toggleSelection = (itemPath: string) => setSelectedPaths((current) => {
+  const toggleSelection = (itemPath: string) => setPickedPaths((current) => {
     const next = new Set(current);
     if (next.has(itemPath)) next.delete(itemPath); else if (next.size < 500) next.add(itemPath);
     return next;
   });
-  const leaveSelection = () => { setSelectionMode(false); setSelectedPaths(new Set()); };
+  const leaveSelection = () => { setSelectionMode(false); setPickedPaths(new Set()); };
   const refreshLibraryOps = async () => {
     const snapshot = await api.libraryOps();
     setLibraryOps((previous) => sameJson(previous, snapshot.jobs) ? previous : snapshot.jobs);
     return snapshot.jobs;
   };
-  const finishLibraryOp = async (job: LibraryOpsState) => {
+  const finishLibraryOp = async (job: LibraryOpsState, reveal = true, listed = true) => {
     if (finishingOps.current.has(job.id)) return;
     finishingOps.current.add(job.id);
     placesOutdated();
@@ -713,10 +716,13 @@ export function App() {
       // A move the user asked for by hand lands somewhere they did not see before, so the
       // listing follows it there. Any other job only leaves a gap behind.
       const target = job.op === "move" && job.total === 1 && job.failed === 0 ? job.results[0]?.to : undefined;
-      if (target) revealInLibrary(target);
-      else await loadBrowse(browsePath);
-      await api.progressList().then(setResume);
-      if (!child || childCatalogue) await api.watchlist().then(setWatchlist);
+      if (target && reveal) revealInLibrary(target);
+      else if (listed) await loadBrowse(browsePath);
+      // How the job ended is said even when what it changed cannot be read again.
+      await Promise.all([
+        api.progressList().then(setResume),
+        !child || childCatalogue ? api.watchlist().then(setWatchlist) : undefined,
+      ]).catch(() => undefined);
       // A job the user stopped did not finish the item, so it keeps the plain wording even
       // when it was the only one.
       const single = job.status === "completed" && job.total === 1
@@ -724,16 +730,26 @@ export function App() {
         : undefined;
       // One item that failed has one reason, and the dialog that would have shown it has
       // closed by now: a count of failures would leave the reason nowhere at all.
+      const left = job.results.filter((result) => result.sourceLeft);
       const only = job.total === 1 ? job.results.find((result) => !result.ok) : undefined;
+      const first = job.results.find((result) => !result.ok);
       if (job.error) fail(new ApiError(job.error, 0, undefined, job.errorKey, job.errorVars));
       else if (only) fail(new ApiError(only.error ?? t("library.bulkFinishedFailed", { failed: 1, total: 1 }), 0, undefined, only.errorKey));
-      else notify(job.failed
-        ? t("library.bulkFinishedFailed", { failed: job.failed, total: job.total })
+      else if (first) fail(new Error([t("library.bulkFinishedFailed", { failed: job.failed, total: job.total }),
+        `${first.path.split("/").at(-1)}: ${describeError(new ApiError(first.error ?? "", 0, undefined, first.errorKey))}`].join(" ")));
+      else if (left.length) fail(new Error(t("library.sourceLeft", { count: left.length, name: left[0]!.path.split("/").at(-1)! })));
+      else notify(job.status === "cancelled"
+        ? t("library.bulkCancelled", { done: job.done, total: job.total })
         : single ? t(single) : t("library.bulkFinished"));
-    } finally { finishingOps.current.delete(job.id); }
+    } finally {
+      // Only now: a page reloaded while the listing was read again still tells the end.
+      forgetPendingOp(job.id);
+      finishingOps.current.delete(job.id);
+    }
   };
   const trackQueuedOp = async (id: string) => {
     opsStatus.current.set(id, "paused");
+    rememberPendingOp(id);
     const jobs = await refreshLibraryOps();
     const job = jobs.find((candidate) => candidate.id === id);
     if (job && job.status !== "running" && job.status !== "paused") await finishLibraryOp(job);
@@ -790,8 +806,9 @@ export function App() {
       await api.setFavorite(itemPath, favorite);
       if (localSeries?.path === itemPath) setLocalSeries({ ...localSeries, favorite });
       // One star per title: starring a bound copy stars its title too, so the catalogue's own
-      // list has to be read again for the star to read filled everywhere.
-      if (!child || childCatalogue) setWatchlist(await api.watchlist());
+      // list has to be read again for the star to read filled everywhere. The star is saved by
+      // now, so a list that cannot be read is no failure of it and the listing is read anyway.
+      if (!child || childCatalogue) await api.watchlist().then(setWatchlist).catch(() => undefined);
       await loadBrowse(browsePath);
     } catch (error) { fail(error); }
   };
@@ -1383,6 +1400,10 @@ export function App() {
     scanEpoch,
     fail,
   });
+  /** The picked items the listing shows now. A filter hides the others, and an action must never
+   *  reach an item that is not on the screen; they are back once the filter is cleared. */
+  const selectedPaths = useMemo(() => new Set((browse?.items ?? []).flatMap((item) =>
+    "path" in item && pickedPaths.has(item.path) ? [item.path] : [])), [browse, pickedPaths]);
   const {
     streams, localStreams, localLoading, subtitles, sourcesLoaded, sourcesComplete, sourcesFailed, pendingSources,
     setStreams, setLocalStreams, setLocalLoading, setSubtitles, setSourcesLoaded, setPendingSources,
@@ -1446,10 +1467,12 @@ export function App() {
    *  and writing one of them would replace what is stored. */
   const viewsKnown = useRef(false);
   const earlyCatalog = useRef<Partial<CatalogViewPrefs>>({});
+  const storedCatalog = useRef<CatalogViewPrefs | null>(null);
   const takeStoredViews = (next: UserViews) => {
     const early = earlyCatalog.current;
     earlyCatalog.current = {};
     viewsKnown.current = true;
+    storedCatalog.current = next.catalog;
     viewsRef.current = next;
     setViews(next);
     if (Object.keys(early).length) persistCatalogPrefs(mergeEarlyCatalog(next.catalog, early));
@@ -1469,7 +1492,18 @@ export function App() {
       const body = pendingViews.current;
       pendingViews.current = {};
       const mine = librariesFor.current;
-      api.updateViews(body as Partial<UserViews>).then((next) => { if (mine === librariesFor.current) takeStoredViews(next); }).catch(fail);
+      api.updateViews(body as Partial<UserViews>).then((next) => { if (mine === librariesFor.current) takeStoredViews(next); }).catch((error) => {
+        fail(error);
+        const stored = storedCatalog.current;
+        if (!body.catalog || !stored || mine !== librariesFor.current) return;
+        // Left as asked for, the same choice made again would count as unchanged and never be sent.
+        const back = Object.fromEntries((Object.keys(body.catalog) as (keyof CatalogViewPrefs)[])
+          .filter((key) => !(key in (pendingViews.current.catalog ?? {}))).map((key) => [key, stored[key]]));
+        // A smaller count also shortened the list it counts.
+        if ("recentCount" in back && !("recent" in back)) back.recent = stored.recent;
+        viewsRef.current = withCatalog(viewsRef.current, back);
+        setViews((current) => withCatalog(current, back));
+      });
     }, 300);
   };
   const persistCatalogPrefs = (patch: Partial<CatalogViewPrefs>) => {
@@ -1846,7 +1880,7 @@ export function App() {
       }, meIdentity);
       if (!remaining) setRememberedAccounts(null);
     }
-    finally { location.reload(); }
+    finally { reloadPage(); }
   };
   const applyOwnAvatar = (answer: { avatar: Avatar | null }) => {
     const avatar = answer.avatar ?? undefined;
@@ -1861,6 +1895,7 @@ export function App() {
   };
   const confirmStop = playerOpen || deviceTransfers.some((transfer) => transfer.state === "running");
 
+  const addonReads = useRef(0);
   const refresh = async (selectFirst = false) => {
     if (child && !childCatalogue) {
       setAddons([]);
@@ -1869,9 +1904,12 @@ export function App() {
       return [] as Catalog[];
     }
     setCatalogsFailed(false);
+    const mine = ++addonReads.current;
     const [nextAddons, manifestCatalogs] = await Promise.all([api.addons(), api.catalogs()])
-      .catch((error: unknown) => { setCatalogsFailed(true); throw error; });
+      .catch((error: unknown) => { if (mine === addonReads.current) setCatalogsFailed(true); throw error; });
     const nextCatalogs = browseCatalogs(manifestCatalogs);
+    // Read before a later change: it would put the switch of that change back on screen.
+    if (mine !== addonReads.current) return nextCatalogs;
     setAddons(nextAddons); setCatalogs(nextCatalogs); setCatalogsKnown(true);
     const firstCatalog = nextCatalogs.find(isBrowsable) ?? nextCatalogs[0];
     if ((selectFirst || !selectedCatalog) && firstCatalog) setSelectedCatalog(catalogRefKey(refOf(firstCatalog)));
@@ -2328,6 +2366,10 @@ export function App() {
       const saved = await persistSettings(patch);
       if (saved) { rememberChosenStartView(saved.startView); notify(t("settings.saved")); }
     } catch (e) {
+      // The page switched its language with the choice, before the server had its say.
+      if (patch.uiLanguage !== undefined) setLocale(settings.uiLanguage);
+      // The field a key was typed into reports the failure itself, and keeps the key.
+      if (TYPED_KEYS.some((key) => patch[key] !== undefined)) throw e;
       fail(e);
       if (patch.homeNetworks !== undefined) throw e;
     }
@@ -2482,7 +2524,7 @@ export function App() {
     setBrowseView(prefs.view);
     setBrowseApplied(true);
   }, [viewsReady, scopeKey, views]);
-  useEffect(() => { setSelectionMode(false); setSelectedPaths(new Set()); }, [browsePath]);
+  useEffect(() => { setSelectionMode(false); setPickedPaths(new Set()); }, [browsePath]);
   // Polling only means something while a scan is on; otherwise one look on entry is enough.
   const scanning = libraryScan?.status === "running" || libraryScan?.status === "paused";
   useEffect(() => {
@@ -2507,26 +2549,40 @@ export function App() {
     const timer = window.setInterval(() => void tick(true), 2000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [ready, view, scanning, session?.role]);
+  const [opsLeft, setOpsLeft] = useState(0);
+  useEffect(() => {
+    const left = () => setOpsLeft((count) => count + 1);
+    window.addEventListener(OPS_LEFT_EVENT, left);
+    return () => window.removeEventListener(OPS_LEFT_EVENT, left);
+  }, []);
   const operationsActive = libraryOps.some((job) => job.status === "running" || job.status === "paused");
   useEffect(() => {
     // The library operations queue is administrator-only, reading included: polling it as an
     // ordinary account is a refusal every few seconds for a panel that never shows.
-    if (!ready || view !== "library" || session?.role !== "admin") return;
+    const shown = view === "library";
+    // Elsewhere only the jobs queued here are waited for, so that their end is told wherever the user is.
+    if (!ready || !shown && !pendingOps().length || session?.role !== "admin") return;
     let cancelled = false;
     const tick = async (repeat = false) => {
-      if (repeat && document.hidden) return;
+      if (repeat && document.hidden || !shown && !pendingOps().length) return;
       try {
         const jobs = await api.libraryOps();
         if (cancelled) return;
-        let completed: LibraryOpsState | undefined;
+        const completed: Array<{ job: LibraryOpsState; reveal: boolean }> = [];
+        const pending = pendingOps();
         for (const job of jobs.jobs) {
+          // An open dialog tells the end of its own jobs; seen here first, the end would be lost to both.
+          if (watchedOps.has(job.id)) continue;
           const previous = opsStatus.current.get(job.id);
           const terminal = job.status === "completed" || job.status === "failed" || job.status === "cancelled";
-          if (previous && (previous === "running" || previous === "paused") && terminal) completed = job;
+          if (terminal && (previous ? previous === "running" || previous === "paused" : pending.includes(job.id))) completed.push({ job, reveal: previous !== undefined });
           opsStatus.current.set(job.id, job.status);
         }
         setLibraryOps((previous) => sameJson(previous, jobs.jobs) ? previous : jobs.jobs);
-        if (completed) await finishLibraryOp(completed);
+        // A failure is told last, or the good news of another job would take it off the screen.
+        const bad = ({ job }: { job: LibraryOpsState }) =>
+          job.failed || job.error ? 3 : job.results.some((result) => result.sourceLeft) ? 2 : job.status === "cancelled" ? 1 : 0;
+        for (const { job, reveal } of completed.sort((a, b) => bad(a) - bad(b))) await finishLibraryOp(job, shown && reveal && completed.length === 1, shown);
       } catch { /* operation status is optional chrome */ }
     };
     void tick();
@@ -2534,7 +2590,7 @@ export function App() {
     // notice one -- and slow enough not to ask the server every second for nothing.
     const timer = window.setInterval(() => void tick(true), operationsActive ? 1000 : 5000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [ready, view, session?.role, operationsActive, browsePath]);
+  }, [ready, view, session?.role, operationsActive, browsePath, opsLeft]);
   useEffect(() => { if (ready && view === "library") void loadSuggestionCount(); }, [ready, view, session?.role, scanEpoch]);
   // Confirming the last title takes the button away with it, and a filter nobody can switch
   // off would leave the listing empty for good.
@@ -2863,23 +2919,30 @@ export function App() {
     shuffleStateRef.current = state;
     setShuffleState(state);
     const played = await playLocal(item.title, item.path, undefined, item.season !== undefined, undefined, true, undefined, undefined, true);
-    if (!played) endShuffle();
+    // Another run may have started while this file was being asked for.
+    if (!played && shuffleStateRef.current?.id === state.id) endShuffle();
     return played;
   };
+  const startingRandom = useRef<{ path: string } | null>(null);
   const startRandom = async (path: string) => {
     setMenuFor(null);
+    // A second press would only cancel the first; one in another folder takes its place.
+    if (startingRandom.current?.path === path) return;
+    const mine = startingRandom.current = { path };
     endShuffle();
     try {
       const answer = await api.startShuffle({ path });
+      if (startingRandom.current !== mine) { void api.deleteShuffle(answer.id).catch(() => undefined); return; }
       await playShuffleItem(answer.item, {
         id: answer.id,
         ...(answer.upcoming ? { upcoming: answer.upcoming } : {}),
         hasPrevious: false,
       });
     } catch (error) {
+      if (startingRandom.current !== mine) return;
       if (error instanceof ApiError && error.status === 404) notify(t("library.playRandomEmpty"));
       else fail(error);
-    }
+    } finally { if (startingRandom.current === mine) startingRandom.current = null; }
   };
   const nextRandom = async () => {
     const current = shuffleStateRef.current;
@@ -5034,7 +5097,7 @@ export function App() {
           : !catalogs.length && !catalogsKnown ? <div className="loading" role="status">{t("common.loading")}</div> : !catalogs.length ? (restricted || session!.role !== "admin"
           // An ordinary account seeing no catalogue has not been granted an addon, and
           // cannot add one: the invitation would lead to a screen it may not use.
-          ? <Empty icon={<PackagePlus/>} title={t("onboarding.title")} text={t(restricted ? "restricted.notice" : "onboarding.noneGranted")}/>
+          ? <Empty icon={<PackagePlus/>} title={t("onboarding.noneTitle")} text={t(restricted ? "restricted.notice" : "onboarding.noneGranted")}/>
           : <Onboarding onOpen={() => {
             navigated.current = true;
             openSettingsSection(addonsSectionFor(admin));
@@ -5405,7 +5468,8 @@ export function App() {
         {localDetail ? <LocalLibraryDetail key={localDetail.item.path}
           {...localLibraryDetailProps(localDetail.item, { live: liveLocalItem })}/> : openLocalSeries ? localSeriesState.loading
           ? <div className="loading" role="status">{t("common.loading")}</div>
-          : localSeriesState.error ? <div className="remote-error" role="alert"><span>{localSeriesState.error}</span></div>
+          : localSeriesState.error ? <div className="remote-error" role="alert"><span>{localSeriesState.error}</span>
+            <button type="button" onClick={() => setLocalSeriesRefresh((value) => value + 1)}>{t("common.retry")}</button></div>
           : !localSeriesState.episodes.length ? <p className="identify-hint">{t("mediaServer.noEpisodes")}</p>
           : seriesEpisode ? <>
             {localWatched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}
@@ -5605,14 +5669,15 @@ export function App() {
       {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <div {...underTitle}><FollowingPage covered={Boolean(catalogueDetail)} read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={openCatalogueDetail} onNotify={notify}/></div>}
-      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup, skipMissing) => {
+      {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} addonsMissing={catalogsKnown ? undefined : catalogsFailed ? "failed" : "loading"} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup, skipMissing) => {
         const restored = await api.importSettings(backup, skipMissing);
         setSettings(restored.settings);
         rememberChosenStartView(restored.settings.startView);
         setSelectedCatalog("");
         // Rules that named a library of the machine the backup came from are pointed at this
         // instance's own, or at the default; say how many had to move.
-        await refresh(true);
+        // The backup is restored by now; a catalogue that cannot be read is told on its own.
+        await refresh(true).catch(fail);
         return restored.remapped ? t("settings.importRemapped", { count: restored.remapped }) : undefined;
       }} onNotify={notify} onError={fail}/></Suspense></LazyScreenBoundary>}
       </>}</ViewBoundary>

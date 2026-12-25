@@ -23,9 +23,9 @@ import { compareEpisodes, localSeriesId, markerCovers } from "../local-series.js
 import { libraryFor, libraryPath, libraryPathVisible, parseLibraryPath, posixBase, showsInContinueWatching, showsInFavorites, showsOnHome, type LibraryRecord, type Viewer } from "../libraries.js";
 import { log } from "../logger.js";
 import { remoteLibraryVisibleTo } from "../media-server-access.js";
-import { markersOwingRow, nextEpisodeOf, orderedEpisodeRefs, type EpisodeRef } from "../next-episode.js";
+import { listsEpisode, markersOwingRow, nextEpisodeOf, orderedEpisodeRefs, type EpisodeRef } from "../next-episode.js";
 import { fileProgressKeys, newestProgress, titleProgressKey } from "../progress-identity.js";
-import { groupSeriesProgress, seriesOf, type ProgressSeries } from "../progress-series.js";
+import { groupSeriesProgress, markersToAsk, movedBack, seriesOf, type ProgressSeries } from "../progress-series.js";
 import { groupResumeRows } from "../resume-group.js";
 import { defaultSearchState, parseRecordBody, parseSearchPreferencesPatch, parseSearchState, publicSearchState, withRecorded, withoutQuery, type SearchState } from "../search-state.js";
 import type { RemoteProgressWriter, StoredProgress, UserPrefs, WatchedMarker, WatchlistEntry } from "../store.js";
@@ -45,6 +45,10 @@ import {
   type StoredTitleStatus, type TitleStatusAnswer,
 } from "../title-status.js";
 
+/** The share of a title after which it counts as finished. */
+export const PROGRESS_DONE = 0.94;
+/** A position before this many seconds is not worth keeping. */
+export const PROGRESS_MIN_SECONDS = 30;
 const WATCHLIST_LIMIT = 5_000;
 const TITLE_STATUS_LIMIT = 10_000;
 const WATCHLIST_TYPE_MAX = 40;
@@ -101,6 +105,9 @@ export interface PersonalDeps extends RouteContext {
   /** Whether this device writes for its account; in a party only one of them does. */
   partyRecorder?: (req: express.Request) => { record: boolean; final: boolean };
 }
+
+/** The body of `POST /api/progress`, as a client sent it: every field is checked when it is read. */
+export type ProgressReport = Record<string, any>;
 
 /** What `GET /api/progress` hands the interface: one row per show, already wire-keyed and
  *  with its poster proxied. `partial` is set for Home when a marker lookup timed out. */
@@ -197,7 +204,14 @@ export interface TitleArtworkOptions {
 /** The pieces `registerHomeRoutes` reads from the personal routes instead of reaching into
  *  the store itself, so exactly one place applies the permission rules. */
 export interface PersonalApi {
+  /** Writes one position for the request's account, by the rules of `POST /api/progress`. With
+   *  `trackers: false` a finished title is not passed on to the account's linked trackers;
+   *  with `inheritAddon: false` a row names only the addon the body names. */
+  recordProgress(req: express.Request, body: ProgressReport, options?: { trackers?: boolean; inheritAddon?: boolean }): Promise<void>;
   progressRows(req: express.Request, options?: ProgressRowOptions): Promise<ProgressPage>;
+  /** What marking library files as unwatched does to one account's rows, and the titles whose
+   *  position a media server may hold as well. */
+  unwatchFiles(files: string[]): Promise<{ apply(data: UserData): void; titles: Set<string> }>;
   libraryResumeItems(req: express.Request, options?: ResumeRowOptions): Promise<ResumePage>;
   titleArtwork(req: express.Request, identity: ResumeIdentity, options?: TitleArtworkOptions): Promise<TitleArtwork>;
   favoritesPage(req: express.Request, options?: FavoritesOptions): Promise<FavoritesPage>;
@@ -684,7 +698,6 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
   }));
 
   // Resume list: the position is reported as it goes, and a finished title forgets itself.
-  const PROGRESS_DONE = 0.94;
   /** The client speaks relative paths; a stored progress entry is keyed by the qualified
    *  one. A catalogue title key is not a path and travels untouched. */
   const storedProgressKey = (key: string) => key.startsWith("file:") ? `file:${libraryKey(key.slice(5))}` : key;
@@ -709,6 +722,10 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (!stored.startsWith("file:")) return { key: stored };
     const file = stored.slice(5);
     if (!pathVisible(file, viewerOf(currentUser(req)), store.libraries())) return { key: stored, file };
+    return resolveFileKey(file, described);
+  };
+  const resolveFileKey = async (file: string, described?: BrowseItem): Promise<ResolvedProgressKey> => {
+    const stored = `file:${file}`;
     // A key naming a library that is gone cannot be described; it stays its own file key, so the
     // row stored under it is still read, and removed, as it was before this change.
     const item = described ?? await describeLibraryPath(file, { stale: true }).catch(() => undefined);
@@ -818,7 +835,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const closed = addonsClosed(req);
     const rows = (options.addonFilter ? grouped.filter((row) => !row.addonKey || allowed.has(row.addonKey)) : grouped)
       .filter((row) => !closed || playsOwnFile(row));
-    const over: string[] = [];
+    const ends = new Map<string, boolean>();
     const language = prefsOf(req).uiLanguage;
     // A marker remembers which addon the show came from. One the caller may no longer use
     // has no row here: showing it would offer a next episode from a source this account is
@@ -830,7 +847,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       .filter(() => !closed);
     const owed = options.markerLimit === undefined
       ? owing
-      : [...owing].sort((a, b) => b[1].updatedAt.localeCompare(a[1].updatedAt) || a[0].localeCompare(b[0])).slice(0, options.markerLimit);
+      : markersToAsk(owing, options.markerLimit, Date.now());
     let partial = false;
     const pending = await Promise.all(owed.map(async ([id, marker]): Promise<ProgressRow | undefined> => {
       // The six-hour cache answers most of these. An addon that stays quiet answers null,
@@ -842,7 +859,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       if (meta === LOOKUP_TIMEOUT) { partial = true; return undefined; }
       if (!meta) return undefined;
       const next = nextEpisodeOf(meta.videos, marker);
-      if (!next) { over.push(id); return undefined; }
+      if (Boolean(marker.ended) === Boolean(next) && (next || listsEpisode(meta.videos, marker))) ends.set(id, !next);
+      if (!next) return undefined;
       return {
         key: `series:${id}:${next.season}:${next.episode}`,
         position: 0, duration: 0,
@@ -853,10 +871,14 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         updatedAt: marker.updatedAt,
       };
     }));
-    // A show that ran out of episodes leaves Continue watching for good.
-    if (over.length) await updateData(req, (fresh) => {
+    // A show that ran out of episodes has no row, but its marker stays: it says how far the show was
+    // watched to whoever keeps episodes ahead, and brings the row back with the next season.
+    if (ends.size) await updateData(req, (fresh) => {
       const markers = { ...markersOf(fresh) };
-      for (const id of over) delete markers[id];
+      for (const [id, ended] of ends) {
+        const marker = markers[id];
+        if (marker) markers[id] = { ...movedBack(marker, marker.season, marker.episode), ...(ended ? { ended: true as const } : {}) };
+      }
       fresh.watchedSeries = markers;
     });
     const items = [...rows, ...pending.filter((row) => row !== undefined)]
@@ -1163,7 +1185,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
             : list.filter((entry) => entry.season > 0);
           const at = ordered.findIndex((entry) => same(entry, earliest));
           const previous = at > 0 ? ordered[at - 1] : undefined;
-          if (previous) markers[pointerKey] = { ...marker, season: previous.season, episode: previous.episode };
+          if (previous) markers[pointerKey] = movedBack(marker, previous.season, previous.episode);
           else delete markers[pointerKey];
           data.watchedSeries = markers;
         }
@@ -1173,18 +1195,15 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     res.set("Cache-Control", "no-store");
     res.json(watchedTitleAnswer(dataOf(req), kind, titleId, ids));
   }));
-  app.post("/api/progress", asyncRoute(async (req, res) => {
+  const recordProgress: PersonalApi["recordProgress"] = async (req, body, { trackers = true, inheritAddon = true } = {}) => {
     // With tracking switched off the position is written nowhere.
-    if (!prefsOf(req).trackProgress) return res.status(204).end();
-    const recorder = partyRecorder?.(req);
-    if (recorder?.record === false) return res.status(204).end();
-    if (recorder?.final === false) delete req.body.final;
-    const sent = storedProgressKey(String(req.body.key ?? "").trim());
-    const position = Number(req.body.position) || 0;
-    const duration = Number(req.body.duration) || 0;
-    const shuffle = req.body.shuffle === true;
+    if (!prefsOf(req).trackProgress) return;
+    const sent = storedProgressKey(String(body.key ?? "").trim());
+    const position = Number(body.position) || 0;
+    const duration = Number(body.duration) || 0;
+    const shuffle = body.shuffle === true;
     // The source the position was played from, when the player named one it was handed.
-    const stableKey = typeof req.body.stableKey === "string" && STABLE_SOURCE_KEY.test(req.body.stableKey) ? req.body.stableKey : undefined;
+    const stableKey = typeof body.stableKey === "string" && STABLE_SOURCE_KEY.test(body.stableKey) ? body.stableKey : undefined;
     if (!sent) throw new AppError("Missing title key.", "err.missingTitleKey");
     if (isRemoteProgressKey(sent)) throw new AppError("The item was not found.", "err.itemNotFound", 404);
     // A bound file is stored as its title, so one title keeps one position. The rows the write
@@ -1197,7 +1216,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const legacy = current ? legacyKeysFor(progressOf(current), key, records, units) : [];
     const now = new Date();
     const userId = viewerOf(currentUser(req)).id;
-    const writer = reportedRemote(req.body.remote);
+    const writer = reportedRemote(body.remote);
     const finished = duration > 0 && position / duration > PROGRESS_DONE;
     const historyTarget = (series: ProgressSeries | undefined): {
       target: WatchedTarget;
@@ -1237,7 +1256,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       };
     };
     const previousAtRequest = current ? progressOf(current)[key] : undefined;
-    const titleAtRequest = String(req.body.title ?? previousAtRequest?.title ?? "Video");
+    const titleAtRequest = String(body.title ?? previousAtRequest?.title ?? "Video");
     const boundSeriesAtRequest = resolved.title?.type === "series"
       ? {
         id: resolved.title.id,
@@ -1247,9 +1266,10 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       : previousAtRequest?.series;
     const seriesAtRequest = seriesOf(key, {
       title: titleAtRequest,
-      series: reportedSeries(key, titleAtRequest, req.body.series) ?? boundSeriesAtRequest,
+      series: reportedSeries(key, titleAtRequest, body.series) ?? boundSeriesAtRequest,
     });
     if (watchHistoryEnabled()
+      && trackers
       && !shuffle
       && writer === undefined
       && linkedTrackers(userId).length > 0) {
@@ -1265,18 +1285,22 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           title: titleAtRequest,
           position,
           duration,
-          final: req.body.final === true,
+          final: body.final === true,
           finished,
         });
       }
     }
+    // The very beginning says nothing: the row and the marker stay as they are, so a title opened for
+    // a moment, or started over and left again, does not lose its place.
+    const tooEarly = !finished && duration > 0 && position < PROGRESS_MIN_SECONDS;
     const applyReport = (data: UserData): number => {
       let queued = 0;
+      if (tooEarly) return queued;
       const all = { ...progressOf(data) };
       for (const legacyKey of legacy) delete all[legacyKey];
       if (resolved.file && resolved.title) delete all[`file:${resolved.file}`];
       const previous = all[key];
-      const title = String(req.body.title ?? previous?.title ?? "Video");
+      const title = String(body.title ?? previous?.title ?? "Video");
       // A file the title was read from carries the title's own series row, never the player's
       // idea of one: the binding states the show, and the file names the episode of it.
       const boundSeries = resolved.title?.type === "series"
@@ -1288,7 +1312,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         : previous?.series;
       // The writer is read from this body alone: a write that names no version stores none, so a
       // row a catalogue play overwrote never keeps claiming a media-server version.
-      const filePath = req.body.path ? libraryKey(String(req.body.path)) : resolved.title ? resolved.file : undefined;
+      const filePath = body.path ? libraryKey(String(body.path)) : resolved.title ? resolved.file : undefined;
       // The source this position was played from: the one the player named, else the file or the
       // media-server version the write names. A write that names its source never inherits the
       // previous one, so a switch is always the row's new source, whichever client wrote it.
@@ -1299,9 +1323,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         // A write that names its source takes the path from this body alone, so a row that moved
         // to an addon answer stops claiming the library file it used to be played from.
         path: source ? filePath : previous?.path,
-        poster: posterOf(req.body.poster) ?? previous?.poster,
-        addonKey: typeof req.body.addonKey === "string" ? req.body.addonKey : previous?.addonKey,
-        series: reportedSeries(key, title, req.body.series) ?? boundSeries,
+        poster: posterOf(body.poster) ?? previous?.poster,
+        addonKey: typeof body.addonKey === "string" ? body.addonKey : inheritAddon ? previous?.addonKey : undefined,
+        series: reportedSeries(key, title, body.series) ?? boundSeries,
         ...(writer ? { remote: writer } : {}),
         ...(source ? { stableKey: source } : previous?.stableKey ? { stableKey: previous.stableKey } : {}),
         updatedAt: new Date().toISOString(),
@@ -1311,11 +1335,11 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       // Any report beats the marker of the show it belongs to, so the next episode of a
       // finished one never stands beside the episode being watched now.
       if (series && !shuffle) delete markers[series.id];
-      // Neither an almost-finished title nor the very beginning is worth keeping. A finished
-      // episode leaves the show's next one behind instead of nothing at all.
-      if (finished || (duration > 0 && position < 30)) {
+      // An almost-finished title is not worth keeping. A finished episode leaves the show's
+      // next one behind instead of nothing at all.
+      if (finished) {
         delete all[key];
-        if (finished && series && !shuffle) markers[series.id] = {
+        if (series && !shuffle) markers[series.id] = {
           name: series.name, poster: record.poster, addonKey: record.addonKey,
           season: series.season, episode: series.episode, updatedAt: record.updatedAt,
         };
@@ -1326,7 +1350,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         const season = resolved.listed!.season!;
         const episode = resolved.listed!.episode!;
         if (!marker || compareEpisodes({ season, episode }, marker) > 0) {
-          const poster = posterOf(req.body.poster);
+          const poster = posterOf(body.poster);
           markers[id] = {
             name: id.slice(id.lastIndexOf("/") + 1),
             ...(poster ? { poster } : {}),
@@ -1338,7 +1362,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       }
       if (finished && !shuffle && watchHistoryEnabled()) {
         const tracked = historyTarget(series);
-        if (tracked && recordFinishedPlay(data, tracked.target, now) && writer === undefined) {
+        if (tracked && recordFinishedPlay(data, tracked.target, now) && writer === undefined && trackers) {
           queued += queueTrackerSend(data, linkedTrackers(userId), {
             ...tracked.target,
             aliases: tracked.trackerAliases,
@@ -1371,16 +1395,16 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       && isDeepStrictEqual(outboxOf(before), outboxOf(after));
     // The last report of a playback is judged and written in the store's chain, so a concurrent
     // final whose write failed and rolled back cannot make this one skip its own change.
-    if (req.body.final === true) {
+    if (body.final === true) {
       let queued = 0;
       await updateDataUnlessUnchanged(req, (data) => { queued += applyReport(data); }, unchanged);
       if (queued) trackerQueued(userId);
-      return void res.status(204).end();
+      return;
     }
     const previewCurrent = current ?? dataOf(req);
     const preview = structuredClone(previewCurrent);
     applyReport(preview);
-    if (unchanged(previewCurrent, preview)) return void res.status(204).end();
+    if (unchanged(previewCurrent, preview)) return;
     if (!isDeepStrictEqual(watchedItemsOf(previewCurrent), watchedItemsOf(preview))) {
       let queued = 0;
       await updateDataUnlessUnchanged(req, (data) => { queued += applyReport(data); }, unchanged);
@@ -1390,6 +1414,13 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       await updateDataLater(req, (data) => { queued += applyReport(data); });
       if (queued) trackerQueued(userId);
     }
+  };
+  app.post("/api/progress", asyncRoute(async (req, res) => {
+    if (!prefsOf(req).trackProgress) return res.status(204).end();
+    const recorder = partyRecorder?.(req);
+    if (recorder?.record === false) return res.status(204).end();
+    if (recorder?.final === false) delete req.body.final;
+    await recordProgress(req, req.body);
     res.status(204).end();
   }));
   app.delete("/api/progress", asyncRoute(async (req, res) => {
@@ -1413,13 +1444,14 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     removedTitle: ReturnType<typeof progressOf>[string] | undefined,
     units: Awaited<ReturnType<typeof libraryUnits>>,
     now: Date,
+    owned = false,
   ) => {
       const movieId = resolved.title?.type === "movie"
         ? resolved.title.id
         : resolved.key.startsWith("movie:") ? resolved.key.slice("movie:".length) : "";
       if (movieId) {
         const ids = catalogueTitleIds("movie", movieId);
-        markItem(data, "movie", ids, 0, 0, false, now);
+        markItem(data, "movie", ids, 0, 0, false, now, owned);
         const titles = { ...watchedOf(data) };
         for (const id of ids) delete titles[`movie:${id}`];
         data.watchedTitles = titles;
@@ -1434,11 +1466,58 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           series: removedTitle?.series,
         });
         if (derivedSeries && typeof derivedSeries.season === "number" && typeof derivedSeries.episode === "number") {
-          markItem(data, "episode", catalogueTitleIds("series", derivedSeries.id), derivedSeries.season, derivedSeries.episode, false, now);
+          markItem(data, "episode", catalogueTitleIds("series", derivedSeries.id), derivedSeries.season, derivedSeries.episode, false, now, owned);
         } else if (unboundEpisode(resolved)) {
-          markItem(data, "episode", [localSeriesId(resolved.file!, units)], resolved.listed.season, resolved.listed.episode, false, now);
+          markItem(data, "episode", [localSeriesId(resolved.file!, units)], resolved.listed.season, resolved.listed.episode, false, now, owned);
         }
       }
+  };
+  /** Forgets every stored row the resolved keys stand for, with the pointers they moved. */
+  const forgetResolved = (data: UserData, resolved: ResolvedProgressKey[], keys: Iterable<string>, units: TitleUnit[]) => {
+    const stored = { ...progressOf(data) };
+    const markers = { ...markersOf(data) };
+    for (const key of keys) {
+      const removed = stored[key];
+      delete stored[key];
+      const series = seriesOf(key, { title: removed?.title ?? "", series: removed?.series });
+      if (series) delete markers[series.id];
+    }
+    for (const entry of resolved) {
+      if (!unboundEpisode(entry)) continue;
+      const id = localSeriesId(entry.file!, units);
+      const marker = markers[id];
+      const season = entry.listed!.season!;
+      const episode = entry.listed!.episode!;
+      if (!marker || !markerCovers(marker, { season, episode })) continue;
+      if (marker.season === season && episode > 1) markers[id] = movedBack(marker, marker.season, episode - 1);
+      else delete markers[id];
+    }
+    data.progress = stored;
+    data.watchedSeries = markers;
+  };
+  const unwatchFiles: PersonalApi["unwatchFiles"] = async (files) => {
+    const records = metaStore.qualifiedMeta();
+    const units = await libraryUnits();
+    const resolved: ResolvedProgressKey[] = [];
+    for (const file of files) resolved.push(await resolveFileKey(file));
+    const now = new Date();
+    return {
+      titles: forgottenTitles(resolved.map((entry) => entry.key)),
+      apply: (data) => {
+        const before = progressOf(data);
+        if (watchHistoryEnabled()) {
+          data.watched = { ...watchedItemsOf(data) };
+          for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now, true);
+        }
+        // `standingKeys` for all of them at once: the legacy rows are resolved once, not once a file.
+        const own = new Set(resolved.map((entry) => entry.key));
+        const paths = new Set(resolved.map((entry) => entry.file));
+        const keys = Object.entries(before).filter(([key, row]) => own.has(key) || paths.has(row.path ?? "")
+          || key.startsWith("file:") && (paths.has(key.slice(5)) || own.has(titleProgressKey(key.slice(5), records, units)?.key ?? "")))
+          .map(([key]) => key);
+        forgetResolved(data, resolved, new Set([...own, ...keys]), units);
+      },
+    };
   };
   app.delete("/api/progress/:key", asyncRoute(async (req, res) => {
     if (isRemoteProgressKey(String(req.params.key))) return void res.status(404).end();
@@ -1468,7 +1547,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         const season = resolved.listed!.season!;
         const episode = resolved.listed!.episode!;
         if (marker && markerCovers(marker, { season, episode })) {
-          if (marker.season === season && episode > 1) markers[id] = { ...marker, episode: episode - 1 };
+          if (marker.season === season && episode > 1) markers[id] = movedBack(marker, marker.season, episode - 1);
           else delete markers[id];
         }
       }
@@ -1500,26 +1579,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     await updateData(req, (data) => {
       const before = progressOf(data);
       if (markUnwatched) for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now);
-      const stored = { ...progressOf(data) };
-      const markers = { ...markersOf(data) };
-      for (const key of keys) {
-        const removed = stored[key];
-        delete stored[key];
-        const series = seriesOf(key, { title: removed?.title ?? "", series: removed?.series });
-        if (series) delete markers[series.id];
-      }
-      for (const entry of resolved) {
-        if (!unboundEpisode(entry)) continue;
-        const id = localSeriesId(entry.file!, units);
-        const marker = markers[id];
-        const season = entry.listed!.season!;
-        const episode = entry.listed!.episode!;
-        if (!marker || !markerCovers(marker, { season, episode })) continue;
-        if (marker.season === season && episode > 1) markers[id] = { ...marker, episode: episode - 1 };
-        else delete markers[id];
-      }
-      data.progress = stored;
-      data.watchedSeries = markers;
+      forgetResolved(data, resolved, keys, units);
     });
     const titles = forgottenTitles(keys);
     if (titles.size) await remotePersonal.forgetTitlePositions(currentUser(req)?.id, titles);
@@ -1960,7 +2020,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     return index;
   };
 
-  return { progressRows, libraryResumeItems, titleArtwork, favoritesPage, pathVisible, titleStatusOfIds, droppedTitles, drawnStarKeys: async (req) => {
+  return { recordProgress, progressRows, unwatchFiles, libraryResumeItems, titleArtwork, favoritesPage, pathVisible, titleStatusOfIds, droppedTitles, drawnStarKeys: async (req) => {
     const drawn = new Set<string>();
     await favoritesEntries(req, { onHome: true, drawnStars: drawn });
     return [...drawn];

@@ -306,3 +306,31 @@ test("a cookie-free TV Home uses the bearer account's order and favourites", asy
   assert.equal(await poster.text(), "jak-poster");
   assert.equal(JSON.stringify(metas).includes(second.id), false, "the profile id never reaches a TV catalogue");
 });
+
+test("a position reported by the TV shows in the account's Continue watching", async () => {
+  const installed = await api("/api/tv-addon/installation", { method: "POST", cookie, body: {} });
+  const { manifestUrl } = await installed.json() as { manifestUrl: string };
+  const event = (type: string, id: string, action: string, position: number) => fetch(manifestUrl.replace(
+    /manifest\.json$/, `player/${type}/${encodeURIComponent(id)}/action=${action}&currentTime=${position * 1000}&duration=6000000.json`));
+  const rows = async () => await (await api("/api/progress", { cookie })).json() as Array<{ key: string; position: number; duration: number; title: string; path?: string }>;
+  const paused = await event("movie", "tt1", "pause", 600);
+  assert.equal(paused.status, 200, server.log());
+  assert.deepEqual(await paused.json(), { success: true });
+  assert.deepEqual(await (await event("series", "tt2:1:2", "stop", 900)).json(), { success: true });
+  const kept = await rows();
+  assert.deepEqual(kept.map((row) => [row.key, row.position, row.duration]).sort(), [
+    ["movie:tt1", 600, 6000], ["series:tt2:1:2", 900, 6000],
+  ]);
+  assert.ok(kept.every((row) => row.path?.includes("mkv")), JSON.stringify(kept));
+
+  await event("movie", "tt1", "start", 0);
+  assert.equal((await rows()).find((row) => row.key === "movie:tt1")?.position, 600, "opening the film again keeps the position");
+  await event("movie", "tt1", "stop", 5_900);
+  assert.equal((await rows()).some((row) => row.key === "movie:tt1"), false, "a finished film leaves the row");
+
+  const off = await api("/api/settings", { method: "PATCH", cookie, body: { trackProgress: false } });
+  assert.equal(off.status, 200, `${await off.clone().text()}\n${server.log()}`);
+  assert.deepEqual(await (await event("movie", "tt1", "pause", 700)).json(), { success: false });
+  assert.equal((await rows()).some((row) => row.key === "movie:tt1"), false);
+  await api("/api/settings", { method: "PATCH", cookie, body: { trackProgress: true } });
+});

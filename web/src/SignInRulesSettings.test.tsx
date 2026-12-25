@@ -197,3 +197,16 @@ it("keeps a half-typed reason when another card on the page changes the rules", 
   await act(async () => { await drain(); });
   expect(reason().value).toBe("too many tries");
 });
+
+it("keeps a half-typed reason when the rules cannot be read again", async () => {
+  fetchMock.mockImplementation(attemptsFetch("192.0.2.9"));
+  await renderSecurity();
+  const reason = () => host.querySelector<HTMLInputElement>(".sign-in-rules-settings input[maxlength='200']")!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+  await act(async () => { setter.call(reason(), "too many tries"); reason().dispatchEvent(new Event("input", { bubbles: true })); });
+  fetchMock.mockImplementation(async () => json({ error: "offline" }, 502));
+  await act(async () => { announceSignInRulesChanged(); await drain(); });
+  await act(async () => { await drain(); });
+  expect(reason()?.value).toBe("too many tries");
+  expect(host.querySelector(".sign-in-rules-settings .settings-load"), "and says the rules may be old").not.toBeNull();
+});

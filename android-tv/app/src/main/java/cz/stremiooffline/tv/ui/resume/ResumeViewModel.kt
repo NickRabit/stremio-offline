@@ -12,6 +12,8 @@ import cz.stremiooffline.tv.data.HomeCard
 import cz.stremiooffline.tv.data.ResumeApi
 import cz.stremiooffline.tv.data.ResumeFilter
 import cz.stremiooffline.tv.data.ResumePage
+import cz.stremiooffline.tv.ui.readAgain
+import cz.stremiooffline.tv.ui.retrying
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -20,6 +22,8 @@ data class ResumeState(
   val filter: ResumeFilter = ResumeFilter.All,
   val items: List<HomeCard> = emptyList(),
   val total: Int = 0,
+  /** Entries read so far, the ones this app does not know included. */
+  val loaded: Int = 0,
   val loading: Boolean = true,
   val loadingMore: Boolean = false,
   val error: Boolean = false,
@@ -36,6 +40,7 @@ class ResumeViewModel(private val api: ResumeApi) : ViewModel() {
   var selectedKey by mutableStateOf("")
 
   private var job: Job? = null
+  private var refreshJob: Job? = null
   private var started = false
 
   fun start() {
@@ -54,10 +59,22 @@ class ResumeViewModel(private val api: ResumeApi) : ViewModel() {
   fun refresh() {
     val filter = state.filter
     if (state.loading) return
+    // A page on its way was counted from the list as it was.
     job?.cancel()
-    job = viewModelScope.launch {
-      val page = pageOrNull(filter, 0) ?: return@launch
-      state = state.copy(items = page.items, total = page.total, loading = false, loadingMore = false, error = false)
+    state = state.copy(loadingMore = false)
+    refreshJob?.cancel()
+    refreshJob = viewModelScope.launch {
+      val pages = try {
+        retrying { readAgain({ state.loaded }, ResumePage::received, ResumePage::total) { skip -> api.resume(filter, limit = PAGE, skip = skip) } }
+      } catch (_: ApiError) {
+        null
+      } ?: return@launch
+      state = state.copy(
+        items = pages.flatMap { it.items }.distinctBy { it.key },
+        total = pages.last().total,
+        loaded = pages.sumOf { it.received },
+        error = false,
+      )
     }
   }
 
@@ -66,12 +83,12 @@ class ResumeViewModel(private val api: ResumeApi) : ViewModel() {
   }
 
   fun loadMore() {
-    if (state.loading || state.loadingMore || state.items.size >= state.total) return
+    if (state.loading || state.loadingMore || state.loaded >= state.total) return
     state = state.copy(loadingMore = true)
     job = viewModelScope.launch {
       try {
-        val page = api.resume(state.filter, limit = PAGE, skip = state.items.size)
-        state = state.copy(items = state.items + page.items, total = page.total.coerceAtLeast(state.total), loadingMore = false)
+        val page = api.resume(state.filter, limit = PAGE, skip = state.loaded)
+        state = state.copy(items = (state.items + page.items).distinctBy { it.key }, loaded = state.loaded + page.received, total = page.total.coerceAtLeast(state.total), loadingMore = false)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (_: ApiError) {
@@ -82,13 +99,14 @@ class ResumeViewModel(private val api: ResumeApi) : ViewModel() {
 
   private fun load(filter: ResumeFilter) {
     job?.cancel()
-    state = state.copy(filter = filter, items = emptyList(), total = 0, loading = true, loadingMore = false, error = false)
+    refreshJob?.cancel()
+    state = state.copy(filter = filter, items = emptyList(), total = 0, loaded = 0, loading = true, loadingMore = false, error = false)
     job = viewModelScope.launch {
       val page = pageOrNull(filter, 0)
       state = if (page == null) {
         state.copy(loading = false, error = true)
       } else {
-        state.copy(items = page.items, total = page.total, loading = false, error = false)
+        state.copy(items = page.items, total = page.total, loaded = page.received, loading = false, error = false)
       }
     }
   }

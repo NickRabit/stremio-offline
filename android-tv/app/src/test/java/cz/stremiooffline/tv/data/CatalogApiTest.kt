@@ -354,6 +354,14 @@ class CatalogApiTest {
   }
 
   @Test
+  fun `an addon the server could not read is a failure, not an empty list`() = runTest {
+    server.enqueue(MockResponse().setBody("[]").setHeader("x-source-failed", "1"))
+    val api = client(start())
+
+    assertEquals(ApiFailure.Generic, (runCatching { api.streams("movie", "tt1", "alpha") }.exceptionOrNull() as? ApiError)?.failure)
+  }
+
+  @Test
   fun `streams of an episode encode the colon of its id`() = runTest {
     server.enqueue(MockResponse().setBody("[]"))
     client(start()).streams("series", "tt1:1:2")

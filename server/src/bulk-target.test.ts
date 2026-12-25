@@ -33,6 +33,8 @@ test("flat targets report only videos named for the requested series", async (t)
   await writeFile(path.join(root, "Shows", "Show - S01E03.mkv"), "");
   await writeFile(path.join(root, "Shows", "Show - S01E04.srt"), "");
   await writeFile(path.join(root, "Shows", "Other - S01E04.mkv"), "");
+  await writeFile(path.join(root, "Shows", "Show Trek - S01E05.mkv"), "");
+  await writeFile(path.join(root, "Shows", "Show (2019) - S01E06.mkv"), "");
 
   assert.deepEqual(
     await episodesInTarget({
@@ -40,7 +42,7 @@ test("flat targets report only videos named for the requested series", async (t)
       settings: { subfolder: "Shows", layout: "flat" },
       seriesTitle: "Show",
     }),
-    new Set(["1:3"]),
+    new Set(["1:3", "1:6"]),
   );
 });
 

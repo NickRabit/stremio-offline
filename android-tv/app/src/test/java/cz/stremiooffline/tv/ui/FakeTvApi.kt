@@ -70,6 +70,7 @@ import cz.stremiooffline.tv.data.RemoteItemStatePatch
 import cz.stremiooffline.tv.data.RemoteItemsPageDto
 import cz.stremiooffline.tv.data.RemoteLibraryDto
 import cz.stremiooffline.tv.data.RemotePersonalPage
+import cz.stremiooffline.tv.data.PlayingTracks
 import cz.stremiooffline.tv.data.RemotePlaybackReport
 import cz.stremiooffline.tv.data.RemotePreviewDto
 import cz.stremiooffline.tv.data.SearchStateDto
@@ -132,6 +133,9 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   var pages: MutableMap<String?, BrowseResult> = mutableMapOf()
   var progressValues: MutableMap<String, ProgressDto> = mutableMapOf()
+  var progressFailure: ApiError? = null
+  /** When set, `progress()` answers with what was stored when it was asked, once this completes. */
+  var progressGate: CompletableDeferred<Unit>? = null
   var watchedAnswers: MutableMap<String, WatchedTitleDto> = mutableMapOf()
   val watchedTitleCalls: MutableList<Pair<String, String>> = mutableListOf()
   val markWatchedCalls: MutableList<MarkWatchedDto> = mutableListOf()
@@ -182,6 +186,7 @@ open class FakeTvApi : TvApi, ProfileApi {
   /** Every `forgetProgress()` call in order, so a test can name its keys and flag. */
   var forgetCalls: MutableList<Pair<List<String>, Boolean>> = mutableListOf()
   var forgetFailure: ApiFailure? = null
+  var forgetGate: CompletableDeferred<Unit>? = null
   var libraryFavoriteCalls: MutableList<Pair<String, Boolean>> = mutableListOf()
   var favoriteFailure: ApiFailure? = null
   var favoriteGate: CompletableDeferred<Unit>? = null
@@ -584,6 +589,7 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   override suspend fun forgetProgress(keys: List<String>, unwatched: Boolean) {
     forgetCalls += keys to unwatched
+    forgetGate?.await()
     forgetFailure?.let { throw ApiError(it) }
     keys.forEach { progressValues.remove(it) }
     progressEntries = progressEntries.filterNot { it.key in keys }
@@ -616,7 +622,10 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   override suspend fun progress(key: String): ProgressDto? {
     progressRequests += key
-    return progressValues[key]
+    progressFailure?.let { throw it }
+    val answer = progressValues[key]
+    progressGate?.await()
+    return answer
   }
 
   override suspend fun watchedTitle(type: String, id: String): WatchedTitleDto {
@@ -779,10 +788,14 @@ open class FakeTvApi : TvApi, ProfileApi {
     catalogDeleteHandler(id)
   }
 
+  var searchStateGate: CompletableDeferred<Unit>? = null
+
   override suspend fun searchState(): SearchStateDto {
     searchStateCalls += 1
     searchStateFailure?.let { throw ApiError(it) }
-    return searchStateValue
+    val answer = searchStateValue
+    searchStateGate?.await()
+    return answer
   }
 
   /** Mirrors the server: trims, dedupes, caps at twenty and ignores a query while saving is off. */
@@ -802,6 +815,7 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   override suspend fun clearSearchHistory(): SearchStateDto {
     clearHistoryCalls += 1
+    searchStateFailure?.let { throw ApiError(it) }
     searchStateValue = searchStateValue.copy(recent = emptyList())
     return searchStateValue
   }
@@ -899,7 +913,10 @@ open class FakeTvApi : TvApi, ProfileApi {
     return settingsValue
   }
 
+  var languagesFailure: ApiFailure? = null
+
   override suspend fun languages(): List<LanguageDto> {
+    languagesFailure?.let { throw ApiError(it) }
     languagesGate?.let { withContext(currentCoroutineContext()) { it.await() } }
     return languagesValue
   }
@@ -1125,8 +1142,11 @@ open class FakeTvApi : TvApi, ProfileApi {
     return homeHandler(rows)
   }
 
+  var homeLayoutGate: CompletableDeferred<Unit>? = null
+
   override suspend fun homeLayout(): HomeLayoutResponseDto {
     homeLayoutRequests += 1
+    homeLayoutGate?.await()
     homeLayoutFailure?.let { throw ApiError(it, serverMessage = homeLayoutFailureMessage) }
     return homeLayoutValue
   }
@@ -1467,7 +1487,7 @@ open class FakeTvApi : TvApi, ProfileApi {
   val escalatedTimes: MutableList<Double> = mutableListOf()
 
   /** A forced conversion, as the server answers it: no copy left in the session. */
-  override suspend fun escalatePlayback(id: String, time: Double): PlaybackDescriptorDto {
+  override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?, copy: Boolean): PlaybackDescriptorDto {
     escalatedTimes += time
     return PlaybackDescriptorDto(
       id = id,
@@ -1498,11 +1518,13 @@ open class FakeTvApi : TvApi, ProfileApi {
     final: Boolean,
     shuffle: Boolean,
   ) {
+    progressSaveGate?.await()
     progressSaveFailure?.let { throw ApiError(it) }
     progressSaves += ProgressSave(key, position, duration, title, path, poster, addonKey, remote, stableKey, final, shuffle)
   }
 
   var progressSaveFailure: ApiFailure? = null
+  var progressSaveGate: CompletableDeferred<Unit>? = null
 
   /** Every `saveProgress()` call in order, so a test can name the key and the numbers behind it. */
   val progressSaves: MutableList<ProgressSave> = mutableListOf()

@@ -1,5 +1,7 @@
 package cz.stremiooffline.tv.ui.catalog
 
+import cz.stremiooffline.tv.ui.retrying
+import cz.stremiooffline.tv.ui.sent
 import cz.stremiooffline.tv.ui.genreLabeler
 import cz.stremiooffline.tv.ui.runtimeLabel
 import androidx.compose.ui.platform.LocalConfiguration
@@ -511,6 +513,7 @@ fun CatalogDetailScreen(
     pick.sourcesFailed = false
     pick.sourcesAway = false
     pick.lookupLost = false
+    pick.addonFailed = false
     save.queuedSourceId = null
     notice(null)
     val id = streamVideoId
@@ -591,11 +594,12 @@ fun CatalogDetailScreen(
             } catch (cancelled: CancellationException) {
               throw cancelled
             } catch (error: ApiError) {
-              if (error.serverAway) null else emptyList()
+              if (error.serverAway) pick.lookupLost = true else pick.addonFailed = true
+              emptyList()
             }
             updates.withLock {
-              if (part == null) pick.lookupLost = true
-              if (!part.isNullOrEmpty()) pick.streams = pick.streams + part
+              if (request != pick.localRequest) return@withLock
+              if (part.isNotEmpty()) pick.streams = pick.streams + part
               pick.pendingSources -= 1
               pick.settle()
             }
@@ -691,10 +695,21 @@ fun CatalogDetailScreen(
       }
       return@LaunchedEffect
     }
-    if (isSeries) {
-      entries = runCatching { api.progressList() }.getOrDefault(entries)
-    } else {
-      movieProgress = runCatching { api.progress(ProgressKey.of(streamType, meta.id)) }.getOrNull()
+    // A server away for a moment must not turn Resume back into Play from the start. An answer that
+    // comes late must not touch the title opened since, nor bring back a position changed since.
+    val shown = args.meta.id
+    val key = ProgressKey.of(streamType, meta.id)
+    val writes = ui.progressWrites
+    val current = { pick.titleShown == shown && ui.progressWrites == writes }
+    try {
+      if (isSeries) {
+        retrying { api.progressList() }?.takeIf { current() }?.let { entries = it }
+      } else {
+        retrying { listOfNotNull(api.progress(key)) }?.takeIf { current() }
+          ?.let { movieProgress = it.firstOrNull() }
+      }
+    } catch (_: ApiError) {
+      // Refused: what is on screen stays.
     }
   }
 
@@ -795,7 +810,7 @@ fun CatalogDetailScreen(
   RenewSourcesEffect(
     key = streamsKey,
     origin = renewalOrigin(activeStream),
-    listed = streamVideoId != null && pick.sourcesRead,
+    listed = streamVideoId != null && pick.sourcesSettled,
     busy = pick.sourcesOpen || save.libraryPanelOpen || ui.titleDownload,
   ) {
     streamVideoId == null || renewDetailSources(api, args, streamType, streamVideoId, meta.name, activeStream, access.catalogueCalls, pick, remote, save)
@@ -970,7 +985,7 @@ fun CatalogDetailScreen(
   val playerTitle = if (pick.selectedVideo != null) "$baseTitle · ${episodeLine(pick.selectedVideo!!)}" else baseTitle
   // The stored position of what Play would play, and the one key Mark as unwatched clears: the
   // card's own keys when the detail came from Continue watching, that key otherwise.
-  val forgetKeys: List<String> = if (args.forgetKeys.isNotEmpty() && !ui.forget.done) {
+  val forgetKeys: List<String> = if (args.forgetKeys.isNotEmpty() && ui.forget.done != args.meta.id) {
     args.forgetKeys
   } else {
     listOfNotNull(
@@ -1008,13 +1023,24 @@ fun CatalogDetailScreen(
     }
   }
 
+  // Kept, the position still has its button; removed, it takes the button with it.
+  LaunchedEffect(ui.forget.panelOpen) {
+    if (ui.forget.panelOpen) {
+      ui.forget.wasOpen = true
+    } else if (ui.forget.wasOpen) {
+      ui.forget.wasOpen = false
+      runCatching { (if (ui.forget.busy == args.meta.id) focus.primary else focus.forgetOpener).requestFocus() }
+    }
+  }
+
   // Back on the library panel hands the remote back to the To library button that opened it.
   LaunchedEffect(save.libraryPanelOpen) {
     if (save.libraryPanelOpen) {
       save.libraryWasOpen = true
     } else if (save.libraryWasOpen) {
       save.libraryWasOpen = false
-      runCatching { focus.libraryOpener.requestFocus() }
+      // The button cannot hold the remote while its request runs.
+      runCatching { (if (save.queueBusy) focus.primary else focus.libraryOpener).requestFocus() }
     }
   }
 
@@ -1103,17 +1129,19 @@ fun CatalogDetailScreen(
   fun queueTo(stream: StreamDto, target: DownloadTargetDto?) {
     val media = mediaFor(meta, args, pick.selectedVideo, settings)
     val title = playerTitle
+    val shown = args.meta.id
     save.queueBusy = true
     scope.launch {
       try {
-        val job = api.download(title, stream.sourceId, media, target)
+        val job = sent { api.download(title, stream.sourceId, media, target) }
+        if (pick.titleShown != shown) return@launch
         save.queuedSourceId = stream.sourceId
         notice(if (job.status == "waiting") texts.waiting else texts.queued, CatalogNotice.Success)
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
         // A refusal carries the server's own explanation; the catalogue line is the fallback.
-        notice(error.serverMessage ?: texts.notAllowed.takeIf { error.failure == ApiFailure.Forbidden }, CatalogNotice.Failure)
+        if (pick.titleShown == shown) notice(error.serverMessage ?: texts.notAllowed.takeIf { error.failure == ApiFailure.Forbidden }, CatalogNotice.Failure)
       } finally {
         save.queueBusy = false
       }
@@ -1204,7 +1232,7 @@ fun CatalogDetailScreen(
       }
       // The lookup failed, not the title: Play asks once more and starts when the sources are there.
       // A copy from a media server that did arrive plays without them.
-      pick.sourcesFailed && stream?.playable != true -> {
+      pick.sourcesFailed && !findingSources && stream?.playable != true -> {
         pick.sourcesFailed = false
         pick.sourcesLoaded = false
         pick.sourcesRetry += 1
@@ -1296,19 +1324,26 @@ fun CatalogDetailScreen(
     if (favouriteBusy) return
     favouriteBusy = true
     val wanted = !favourite
+    val shown = args.meta.id
     favourite = wanted
     scope.launch {
       try {
-        favourite = args.backend.setFavourite(api, wanted) ?: run {
-          // The addon is picked as the position's is: the catalogue's, else the source's.
-          val addonKey = args.addonKey ?: activeStream?.addonKey?.takeIf { it.isNotBlank() }
-          api.setWatchlist(args.type, meta.id, meta.name, meta.poster, wanted, addonKey).favorite
+        val stored = sent {
+          args.backend.setFavourite(api, wanted) ?: run {
+            // The addon is picked as the position's is: the catalogue's, else the source's.
+            val addonKey = args.addonKey ?: activeStream?.addonKey?.takeIf { it.isNotBlank() }
+            api.setWatchlist(args.type, meta.id, meta.name, meta.poster, wanted, addonKey).favorite
+          }
         }
+        // Another title may have been opened meanwhile, and the star on screen is its own.
+        if (pick.titleShown == shown) favourite = stored
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        favourite = !wanted
-        notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
+        if (pick.titleShown == shown) {
+          favourite = !wanted
+          notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
+        }
       } finally {
         favouriteBusy = false
         titleStatus.reload()
@@ -1318,14 +1353,23 @@ fun CatalogDetailScreen(
 
   /** Forgets this title's stored positions, then re-reads them so the action turns back to Play. */
   fun forgetNow() {
-    if (ui.forget.busy || forgetKeys.isEmpty()) return
-    ui.forget.busy = true
+    val shown = args.meta.id
+    if (ui.forget.busy == shown || forgetKeys.isEmpty()) return
+    ui.forget.busy = shown
+    ui.progressWrites += 1
     ui.forget.panelOpen = false
     scope.launch {
       try {
-        val handled = args.backend.forget(api, activeStream)
-        if (!handled && args.backend.catalogue) api.forgetProgress(forgetKeys, unwatched = true)
-        ui.forget.done = true
+        val stream = activeStream
+        val keys = forgetKeys
+        val key = ProgressKey.of(streamType, meta.id)
+        sent {
+          val handled = args.backend.forget(api, stream)
+          if (!handled && args.backend.catalogue) api.forgetProgress(keys, unwatched = true)
+        }
+        ui.progressWrites += 1
+        if (pick.titleShown != shown) return@launch
+        ui.forget.done = shown
         if (!args.backend.catalogue) {
           ui.episodeProgress = args.backend.episodeProgress(api)
           pick.localProgress = null
@@ -1341,17 +1385,19 @@ fun CatalogDetailScreen(
         } else if (isSeries) {
           entries = runCatching { api.progressList() }.getOrDefault(entries)
         } else {
-          movieProgress = runCatching { api.progress(ProgressKey.of(streamType, meta.id)) }.getOrNull()
+          val row = runCatching { api.progress(key) }.getOrNull()
+          if (pick.titleShown == shown) movieProgress = row
         }
+        if (pick.titleShown != shown) return@launch
         marks.reload()
         titleStatus.reload()
-        runCatching { focus.primary.requestFocus() }
+        if (pick.titleShown == shown) runCatching { focus.primary.requestFocus() }
       } catch (cancelled: CancellationException) {
         throw cancelled
       } catch (error: ApiError) {
-        notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
+        if (pick.titleShown == shown) notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
       } finally {
-        ui.forget.busy = false
+        if (ui.forget.busy == shown) ui.forget.busy = null
       }
     }
   }
@@ -1657,7 +1703,8 @@ fun CatalogDetailScreen(
         ),
         unwatched = if (forgetKeys.isNotEmpty() || marks.filmUnwatchOnly(forgetKeys)) catalogAction(
           TagCatalogForget, stringResource(R.string.media_server_unwatch), EyeOffIcon,
-          enabled = !ui.forget.busy,
+          enabled = ui.forget.busy != args.meta.id,
+          modifier = Modifier.focusRequester(focus.forgetOpener),
         ) {
           if (marks.filmUnwatchOnly(forgetKeys)) {
             // This button goes once the film reads as unwatched: hand focus to Play first.
@@ -1674,9 +1721,14 @@ fun CatalogDetailScreen(
           stringResource(R.string.media_server_mark_watched),
           EyeIcon,
         ) {
+            val shown = args.meta.id
+            if (ui.watchedBusy == shown) return@catalogAction
+            val key = ProgressKey.of(streamType, meta.id)
+            ui.watchedBusy = shown
+            ui.progressWrites += 1
             scope.launch {
               try {
-                if (
+                sent { if (
                   !args.backend.markWatched(
                     api,
                     activeStream,
@@ -1696,7 +1748,9 @@ fun CatalogDetailScreen(
                     null,
                     final = true,
                   )
-                }
+                } }
+                ui.progressWrites += 1
+                if (pick.titleShown != shown) return@launch
                 if (!args.backend.catalogue) {
                   ui.episodeProgress = runCatching { args.backend.episodeProgress(api) }
                     .getOrDefault(ui.episodeProgress)
@@ -1714,14 +1768,18 @@ fun CatalogDetailScreen(
                 } else if (isSeries) {
                   entries = runCatching { api.progressList() }.getOrDefault(entries)
                 } else {
-                  movieProgress = runCatching { api.progress(ProgressKey.of(streamType, meta.id)) }.getOrNull()
+                  val row = runCatching { api.progress(key) }.getOrNull()
+                  if (pick.titleShown == shown) movieProgress = row
                 }
+                if (pick.titleShown != shown) return@launch
                 marks.reload()
                 titleStatus.reload()
               } catch (cancelled: CancellationException) {
                 throw cancelled
               } catch (error: ApiError) {
-                notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
+                if (pick.titleShown == shown) notice(error.serverMessage ?: texts.actionError, CatalogNotice.Failure)
+              } finally {
+                if (ui.watchedBusy == shown) ui.watchedBusy = null
               }
             }
         } else null,
@@ -2271,9 +2329,11 @@ internal fun seriesEntry(entries: List<ProgressEntryDto>, metaId: String): Progr
  *  limit ART can verify, so each extra local would risk a VerifyError on a real device. */
 private class ForgetState {
   var panelOpen by mutableStateOf(false)
-  var busy by mutableStateOf(false)
-  /** The card's own keys stop counting once they have been forgotten. */
-  var done by mutableStateOf(false)
+  var wasOpen by mutableStateOf(false)
+  /** The title whose positions are being forgotten; another one may be opened meanwhile. */
+  var busy by mutableStateOf<String?>(null)
+  /** The title already forgotten: its card's own keys stop counting. */
+  var done by mutableStateOf<String?>(null)
 }
 
 /** A catalogue series offers season and whole-show downloads whichever source is active. */
@@ -2332,6 +2392,7 @@ private class DetailFocus {
   val libraryOpener = FocusRequester()
   val libraryPanel = FocusRequester()
   val forgetPanel = FocusRequester()
+  val forgetOpener = FocusRequester()
   var actionRowFocused by mutableStateOf(false)
   var toLibraryFocused by mutableStateOf(false)
   var startOverFocused by mutableStateOf(false)
@@ -2355,6 +2416,10 @@ private class DetailUiState {
   val extras = TitleExtrasState()
   /** The ↓ button's panel for this film or the selected episode. */
   var titleDownload by mutableStateOf(false)
+  /** The title being marked watched. */
+  var watchedBusy by mutableStateOf<String?>(null)
+  /** Goes up around every change of a stored position, so that a slow read knows it is out of date. */
+  var progressWrites = 0
 }
 
 /** One remote library's matched versions of the open title or episode, and whether it failed. */
@@ -2411,18 +2476,22 @@ private class SourcePickState {
   var titleShown: String? = null
   var titleReading by mutableStateOf(false)
   val titleRead get() = !titleReading && !titleAway
-  val sourcesRead get() = sourcesLoaded && pendingSources == 0 && !localLoading && !sourcesFailed
+  val sourcesRead get() = sourcesSettled && !sourcesFailed
+  /** Everybody answered, if only with a failure: a copy from a media server still needs renewing. */
+  val sourcesSettled get() = sourcesLoaded && pendingSources == 0 && !localLoading && !sourcesAway
   /** The viewer picked this episode; reading the title again must not move them off it. */
   var episodeChosen = false
   /** A part of the lookup was lost with the server, rather than answered with nothing. */
   var lookupLost = false
+  /** An addon failed while the server was there, so asking again is up to the viewer. */
+  var addonFailed = false
 
   /** Rows that did arrive are worth more than a fresh start, so only an empty lookup has failed. */
   fun settle() {
-    if (!lookupLost || !sourcesLoaded || pendingSources > 0 || localLoading) return
-    if (streams.isNotEmpty() || localStreams.isNotEmpty()) return
+    if (!(lookupLost || addonFailed) || !sourcesLoaded || pendingSources > 0 || localLoading) return
+    if (Streams.offeredStreams(streams).isNotEmpty() || localStreams.isNotEmpty()) return
     sourcesFailed = true
-    sourcesAway = true
+    sourcesAway = lookupLost
   }
   var titleRetry by mutableIntStateOf(0)
   var sourcesRetry by mutableIntStateOf(0)

@@ -59,6 +59,24 @@ const button = (label: string) =>
   [...document.body.querySelectorAll<HTMLButtonElement>("button")].find((candidate) => candidate.textContent?.trim() === label);
 
 describe("PairDeviceDialog", () => {
+  it("stays open until an approval on its way is answered", async () => {
+    const onClose = vi.fn();
+    const onNotify = vi.fn();
+    let answer!: (response: Response) => void;
+    fetchMock.mockImplementation((url: string) => String(url).endsWith("/inspect")
+      ? Promise.resolve(json(preview)) : new Promise<Response>((resolve) => { answer = resolve; }));
+    await mount(onClose, onNotify);
+    await changeCode("abcd-2345");
+    await act(async () => { button("Continue")!.click(); await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { button("Sign in this device")!.click(); });
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    await act(async () => { document.body.querySelector<HTMLElement>("[role=dialog]")!.click(); });
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => { answer(new Response(null, { status: 204 })); });
+    await vi.waitFor(() => expect(onNotify).toHaveBeenCalled());
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it("inspects first and approves only after an explicit click", async () => {
     const onClose = vi.fn();
     const onNotify = vi.fn();

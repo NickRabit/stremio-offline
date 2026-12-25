@@ -74,6 +74,7 @@ class ProfileSwitcherViewModel(
 
   private var resumeStep: SwitcherStep = SwitcherStep.Choose
   private var waitJob: Job? = null
+  private var loadJob: Job? = null
 
   /** Why the list could not be read; an empty row with nothing said is no answer. */
   var loadFailure by mutableStateOf<ApiFailure?>(null)
@@ -88,7 +89,8 @@ class ProfileSwitcherViewModel(
   }
 
   fun load() {
-    viewModelScope.launch {
+    loadJob?.cancel()
+    loadJob = viewModelScope.launch {
       refreshProfiles()
     }
   }

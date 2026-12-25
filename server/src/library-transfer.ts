@@ -8,6 +8,8 @@ import { log } from "./logger.js";
 
 export type TransferProgress = (bytes: number, total: number) => void;
 interface TransferChecks {
+  /** The staging name is told before anything is written under it, so that a restart can remove it. */
+  staging?(name: string): Promise<void>;
   beforePublish(staged: string): Promise<void>;
   beforeSourceRemoval(): Promise<void>;
 }
@@ -66,6 +68,18 @@ const stagingPath = async (target: string): Promise<string> => {
     if (!await exists(candidate)) return candidate;
   }
   throw new Error(`No free staging name is available next to ${target}.`);
+};
+
+/** Removes the half-written copy a stopped server left beside `target`, by the name its journal
+ *  recorded. A name that is not one this module gives is left alone. */
+export const clearStaging = async (target: string, name: string | undefined): Promise<void> => {
+  const own = `${path.basename(target)}.`;
+  if (!name?.startsWith(own) || !/^[0-9a-f]{16}\.part$/.test(name.slice(own.length))) return;
+  try {
+    await rm(path.join(path.dirname(target), name), { recursive: true, force: true });
+  } catch (error) {
+    log("WARN", "An unfinished copy from before the restart could not be removed", { file: name, reason: error instanceof Error ? error.message : String(error) });
+  }
 };
 
 /** The same refusal the caller raises before the copy, so a name lost to another transfer
@@ -209,6 +223,7 @@ export async function transferLibraryPath(
   // is that pre-flight check, and its throw is deliberate.
   const total = await byteSize(source);
   const temporary = await stagingPath(target);
+  await checks?.staging?.(path.basename(temporary));
   const progress = { bytes: 0, total, report };
   try {
     await copyTree(source, temporary, progress);

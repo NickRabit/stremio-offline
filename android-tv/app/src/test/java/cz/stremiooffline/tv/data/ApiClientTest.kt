@@ -493,6 +493,16 @@ class ApiClientTest {
   }
 
   @Test
+  fun `a switch whose answer broke off after the headers still counts`() = runTest {
+    val api = client(start())
+    server.enqueue(
+      MockResponse().setBody("""{"username":"jana","language":"cs"}""" + " ".repeat(200_000))
+        .setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_DURING_RESPONSE_BODY),
+    )
+    assertTrue(api.switchProfile("usr_jana") is SwitchOutcome.Switched)
+  }
+
+  @Test
   fun `switchProfile maps 200 401 403 404 and 429`() = runTest {
     val api = client(start())
 
@@ -956,6 +966,21 @@ class ApiClientTest {
     val request = server.takeRequest()
     assertEquals("/api/playback/p1/track", request.path)
     assertEquals("""{"quality":720,"time":120.0}""", request.body.readUtf8())
+  }
+
+  @Test
+  fun `a conversion that takes over from direct play is told the tracks playing`() = runTest {
+    server.enqueue(MockResponse().setBody(DESCRIPTOR))
+    server.enqueue(MockResponse().setBody(DESCRIPTOR))
+    val client = client(start())
+    client.trackPlayback("p1", TrackChange.Quality(720, 120.0, PlayingTracks(1, null)))
+    client.escalatePlayback("p1", 120.0, PlayingTracks(1, 2), copy = false)
+    server.enqueue(MockResponse().setBody(DESCRIPTOR))
+    client.escalatePlayback("p1", 120.0, null, copy = true)
+
+    assertEquals("""{"quality":720,"time":120.0,"audio":1,"subtitle":null}""", server.takeRequest().body.readUtf8())
+    assertEquals("""{"time":120.0,"audio":1,"subtitle":2}""", server.takeRequest().body.readUtf8())
+    assertEquals("""{"time":120.0,"stalled":true}""", server.takeRequest().body.readUtf8())
   }
 
   @Test

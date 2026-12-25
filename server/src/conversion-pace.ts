@@ -16,6 +16,7 @@ export interface PaceTotals {
 
 export class SourcePace {
   private totals = new Map<string, PaceTotals>();
+  private waits = new Set<{ key: () => string | undefined; since: number }>();
 
   note(key: string, sourceMs: number, readerMs: number, bytes: number) {
     const entry = this.totals.get(key) ?? { sourceMs: 0, readerMs: 0, bytes: 0 };
@@ -23,9 +24,28 @@ export class SourcePace {
     this.totals.set(key, entry);
   }
 
-  read(key: string): PaceTotals { return { ...(this.totals.get(key) ?? { sourceMs: 0, readerMs: 0, bytes: 0 }) }; }
+  /** A wait for the source that has just begun; it counts while it lasts, and the call that comes
+   *  back ends it. The key is asked for late: a read may start before its session is known. */
+  wait(key: () => string | undefined): () => void {
+    const open = { key, since: performance.now() };
+    this.waits.add(open);
+    return () => {
+      const owner = this.waits.delete(open) ? key() : undefined;
+      if (owner) this.note(owner, performance.now() - open.since, 0, 0);
+    };
+  }
 
-  forget(key: string) { this.totals.delete(key); }
+  read(key: string): PaceTotals {
+    const totals = { ...(this.totals.get(key) ?? { sourceMs: 0, readerMs: 0, bytes: 0 }) };
+    for (const open of this.waits) if (open.key() === key) totals.sourceMs += performance.now() - open.since;
+    return totals;
+  }
+
+  forget(key: string) {
+    this.totals.delete(key);
+    // Its readers are only now closing; their waits would bring the entry back for good.
+    for (const open of this.waits) if (open.key() === key) this.waits.delete(open);
+  }
 }
 
 export const sourcePace = new SourcePace();

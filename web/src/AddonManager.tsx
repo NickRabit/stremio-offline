@@ -6,7 +6,7 @@ import { api } from "./api";
 import { copyText } from "./clipboard";
 import { pinnedCatalog } from "./catalog-picker-model";
 import { DownloadRuleEditor } from "./DownloadRuleEditor";
-import { Heading, hideBroken } from "./settings-ui";
+import { Heading, hideBroken, SettingsLoad } from "./settings-ui";
 import { FilterTabs } from "./FilterTabs";
 import { askConfirm } from "./confirm-dialog";
 import { t, useI18n } from "./i18n";
@@ -42,8 +42,8 @@ const cloneDownloadSettings = (value: AddonDownloadSettings): AddonDownloadSetti
 /** The addon page: a summary card per addon and one dialog that owns its settings.
  *  Only the two list actions -- the on/off switch and the priority arrows -- write
  *  straight away; everything else is staged in the dialog and saved in one PATCH. */
-export function AddonManager({ addons, libraries = [], restricted = false, admin = true, child = false, embedded = false, refreshSetting, onChanged, onOrderChanged, onNotify, onError }:
-  { addons: Addon[]; libraries?: LibraryView[]; restricted?: boolean; admin?: boolean; child?: boolean; embedded?: boolean; refreshSetting?: ReactNode; onChanged: () => Promise<void>; onOrderChanged?: () => void; onNotify: (message: string) => void; onError: (error: unknown) => void }) {
+export function AddonManager({ addons, libraries = [], restricted = false, admin = true, child = false, embedded = false, missing, refreshSetting, onChanged, onOrderChanged, onNotify, onError }:
+  { addons: Addon[]; libraries?: LibraryView[]; restricted?: boolean; admin?: boolean; child?: boolean; embedded?: boolean; missing?: "loading" | "failed" | undefined; refreshSetting?: ReactNode; onChanged: () => Promise<void>; onOrderChanged?: () => void; onNotify: (message: string) => void; onError: (error: unknown) => void }) {
   useI18n();
   const [url, setUrl] = useState(""); const [role, setRole] = useState<Addon["role"]>("both");
   const [adding, setAdding] = useState(false);
@@ -53,6 +53,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const [editingKey, setEditingKey] = useState<string | null>(null);
   const [orderView, setOrderView] = useState<"streams" | "catalogs" | "search">("streams");
   const [orderData, setOrderData] = useState<AddonOrdersView | null>(null);
+  const [orderFailed, setOrderFailed] = useState(false);
   const [orderRevision, setOrderRevision] = useState(0);
   const [orderBusy, setOrderBusy] = useState(false);
   useUnsavedDraft(url.trim() !== "", url);
@@ -67,10 +68,13 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   useEffect(() => {
     if (!showOrderTabs) return;
     let alive = true;
+    setOrderFailed(false);
     api.addonOrders().then((next) => {
       if (alive) setOrderData(next);
     }, (error) => {
-      if (alive) onError(error);
+      if (!alive) return;
+      setOrderFailed(true);
+      onError(error);
     });
     return () => { alive = false; };
   }, [addons, showOrderTabs, orderRevision]);
@@ -90,7 +94,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setBusy(true);
-    try { await api.addAddon(url, role); setUrl(""); setAdding(false); await onChanged(); onNotify(t("addons.added")); }
+    try { await api.addAddon(url, role); setUrl(""); setAdding(false); onNotify(t("addons.added")); await onChanged(); }
     catch (error) { onError(error); }
     finally { setBusy(false); }
   };
@@ -99,6 +103,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     catch (error) { onError(error); }
   };
   const move = async (addon: Addon, direction: -1 | 1) => {
+    setOrderBusy(true);
     try {
       if (manages) await api.moveAddon(addon.key, direction);
       else {
@@ -109,6 +114,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
       await onChanged();
     }
     catch (error) { onError(error); }
+    finally { setOrderBusy(false); }
   };
   const moveResource = async (resource: "catalogs" | "search", addon: Addon, direction: -1 | 1) => {
     const current = orderData?.[resource];
@@ -162,7 +168,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     return <div className="addon-group" key={group.key}>
       <div className="subhead"><h3>{group.title}</h3><span>{group.text}</span></div>
       <div className="addon-grid">{visible.map((addon) => <AddonRow key={addon.key} addon={addon} manage={manages} personal={personal}
-        index={group.ordered ? group.list.indexOf(addon) : -1} total={group.list.length} reorderable={group.ordered && !needle}
+        index={group.ordered ? group.list.indexOf(addon) : -1} total={group.list.length} reorderable={group.ordered && !needle && !orderBusy}
         onToggle={(enabled) => void toggle(addon, enabled)} onMove={(direction) => void move(addon, direction)}
         onEdit={() => setEditingKey(addon.key)}/>)}</div>
     </div>;
@@ -176,7 +182,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
   const anyMatch = customResource
     ? customVisible.length > 0
     : groups.some((group) => group.list.some(matches));
-  const customView = customResource && (!customOrder ? <p className="identify-hint">{t("common.loading")}</p> : <div className="addon-group">
+  const customView = customResource && (!customOrder ? <SettingsLoad failed={orderFailed} onRetry={() => setOrderRevision((revision) => revision + 1)}/> : <div className="addon-group">
     <div className="subhead">
       <h3>{t(customResource === "catalogs" ? "addons.orderCatalogs" : "addons.orderSearch")}</h3>
       <span>{t(customResource === "catalogs" ? "addons.orderCatalogsText" : "addons.orderSearchText")}</span>
@@ -209,6 +215,7 @@ export function AddonManager({ addons, libraries = [], restricted = false, admin
     {refreshSetting}
     {manages && adding && form}
     {orderTabs}
+    {missing && !addons.length && <SettingsLoad failed={missing === "failed"} onRetry={() => void onChanged().catch(onError)}/>}
     {contentView}
     {needle && !anyMatch && <p className="identify-hint">{t("addons.filterNoMatch")}</p>}
     {editDialog}
@@ -330,6 +337,9 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
   // The address as the server knows it. Until it arrives the URL field stages nothing.
   const [loadedUrl, setLoadedUrl] = useState("");
   const [accounts, setAccounts] = useState<UserAccount[] | null>(null);
+  /** The address or the accounts could not be read; both are asked for again together. */
+  const [unread, setUnread] = useState(false);
+  const [reads, setReads] = useState(0);
   const [busy, setBusy] = useState(false);
   const [changingAddress, setChangingAddress] = useState(false);
   const [homeSearch, setHomeSearch] = useState("");
@@ -344,21 +354,23 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     || draft.showOnHome !== (addon.showOnHome !== false) || homeCatalogsChanged || accessChanged || storageChanged;
 
   useEffect(() => {
+    if (loadedUrl) return;
     let alive = true;
     api.exportAddon(addon.key)
       .then((full) => { if (!alive) return; const value = String(full.manifestUrl ?? ""); setLoadedUrl(value); setDraft((current) => ({ ...current, url: value })); })
-      .catch((error) => { if (alive) onError(error); });
+      .catch((error) => { if (alive) { setUnread(true); onError(error); } });
     return () => { alive = false; };
-  }, [addon.key]);
+  }, [addon.key, reads]);
   useEffect(() => {
+    if (accounts) return;
     let alive = true;
     api.users().then((rows) => {
       if (alive) setAccounts(rows);
     }, (error) => {
-      if (alive) onError(error);
+      if (alive) { setUnread(true); onError(error); }
     });
     return () => { alive = false; };
-  }, []);
+  }, [reads]);
   useEffect(() => {
     if (changingAddress) addressInput.current?.focus();
   }, [changingAddress]);
@@ -393,8 +405,9 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     if (accessChanged) patch.allowedUsers = draft.allowedUsers;
     if (storageChanged) patch.downloadSettings = draft.downloadSettings;
     await api.updateAddon(addon.key, patch);
-    await onChanged();
+    // Saved by now: a list that cannot be read again is told, and is no reason to save once more.
     onNotify(t("addons.updated"));
+    await onChanged().catch(onError);
     onClose();
   });
   const refresh = () => run(async () => {
@@ -414,7 +427,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
   });
   const remove = async () => {
     if (!await askConfirm(t("addons.removeConfirm", { name: addon.manifest.name }), t("common.remove"))) return;
-    void run(async () => { await api.deleteAddon(addon.key); await onChanged(); onNotify(t("addons.removed")); onRemoved(); });
+    void run(async () => { await api.deleteAddon(addon.key); onNotify(t("addons.removed")); await onChanged().catch(onError); onRemoved(); });
   };
 
   const behaviourCheck = (key: "globalSearch" | "showInContinueWatching", labelText: string, hint: string) =>
@@ -483,6 +496,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
         <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={requestClose}><X/></button>
       </div>
       <div className="dialog-body addon-edit-body">
+        {unread && <SettingsLoad failed onRetry={() => { setUnread(false); setReads((count) => count + 1); }}/>}
         <section className="addon-edit-section">
           <div className="addon-edit-head"><h3>{t("addons.role")}</h3></div>
           <RoleSwitch roles={ROLES.filter((value) => !(addon.essential && value === "source"))} current={draft.role} busy={busy}

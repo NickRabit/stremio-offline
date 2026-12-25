@@ -331,3 +331,47 @@ it("cancelling reports a cancel and never the applied callback", async () => {
   expect(onApplied).not.toHaveBeenCalled();
   expect(fetchMock.mock.calls.some((call) => String(call[0]).includes("/api/library/match"))).toBe(false);
 });
+
+describe("IdentifyDialog when the server refuses", () => {
+  it("stays open until the title is written, and shows a refusal", async () => {
+    let answer = (_response: Response) => {};
+    fetchMock.mockImplementation((url: string) => {
+      if (String(url).includes("/api/library/identity")) return Promise.resolve(json(identity));
+      if (String(url).includes("/api/library/match")) return new Promise<Response>((done) => { answer = done; });
+      return Promise.resolve(json({ items: [{ id: "tt0111958", type: "series", name: "Father Ted", source: "cinemeta" }], total: 1 }));
+    });
+    const onClose = vi.fn();
+    await act(async () => { root.render(<IdentifyDialog path="Father Ted" onClose={onClose} onApplied={vi.fn()}/>); });
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".dialog-foot .primary")!.click(); });
+    await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    await act(async () => { host.querySelector<HTMLElement>(".identify-overlay")!.click(); });
+    expect(onClose).not.toHaveBeenCalled();
+    await act(async () => { answer(json({ error: "The library is read-only." }, 409)); await new Promise((done) => setTimeout(done, 0)); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("The library is read-only.");
+  });
+
+  it("does not say nothing was found when the search failed", async () => {
+    fetchMock.mockImplementation((url: string) => Promise.resolve(String(url).includes("/api/library/identity")
+      ? json(identity) : json({ error: "The server is not answering." }, 502)));
+    await act(async () => { root.render(<IdentifyDialog path="Father Ted" onClose={() => undefined} onApplied={() => undefined}/>); });
+    await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("The server is not answering.");
+    expect(host.querySelectorAll(".dialog-body .identify-hint")).toHaveLength(0);
+  });
+});
+
+it("searches the other addons for the title typed now", async () => {
+  fetchMock.mockImplementation((url: string) => Promise.resolve(json(String(url).includes("/api/library/identity") ? identity
+    : { items: [], total: 0, hasMore: false, cursor: "", sources: 0 })));
+  await act(async () => { root.render(<IdentifyDialog path="Father Ted" onClose={() => undefined} onApplied={() => undefined}/>); });
+  await act(async () => { await new Promise((done) => setTimeout(done, 0)); });
+  const titleInput = host.querySelector<HTMLInputElement>(".dialog-body input")!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(titleInput, "Black Books");
+    titleInput.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent?.includes("Search other addons"))!.click(); });
+  const call = fetchMock.mock.calls.find((entry) => String(entry[0]).includes("/api/search"));
+  expect(String(call?.[0])).toContain("query=Black+Books+1995");
+});

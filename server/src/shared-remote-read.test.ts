@@ -415,3 +415,24 @@ test("a reader inside a long kept start gets it in bounded pieces", async () => 
   assert.ok(largest <= 1024 * KIB, `largest piece ${largest}`);
   joined.read.detach(joined.reader);
 });
+
+for (const [name, apart, whole] of [["far apart", 31_000, true], ["close together", 1_000, false]] as const) {
+  test(`a shared read that breaks more often than it may be picked up, ${name}`, async (t) => {
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const reads = new SharedRemoteReads(limits());
+    const file = film(256 * KIB);
+    const { read, reader } = reads.open("film", 0)!;
+    let asked = 0;
+    const broken = (from: number) => body(file, from, 8 * KIB, from + 16 * KIB).chunks;
+    read.feed(broken(0), { size: file.length, end: file.length - 1, contentType: undefined }, async (from) => {
+      asked += 1;
+      now += apart;
+      return broken(from);
+    }, 3);
+    const got = await collect(read.read(reader, file.length - 1)).catch(() => undefined);
+    if (whole) assert.ok(got?.equals(file));
+    else assert.equal(got, undefined);
+    assert.equal(asked, whole ? 15 : 3);
+  });
+}

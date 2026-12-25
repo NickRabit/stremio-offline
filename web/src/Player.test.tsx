@@ -47,6 +47,7 @@ const hlsMock = vi.hoisted(() => {
   class FakeHls {
     static Events = { MANIFEST_PARSED: "manifestParsed", ERROR: "error", FRAG_BUFFERED: "fragBuffered", DESTROYING: "destroying" };
     static ErrorTypes = { NETWORK_ERROR: "networkError", MEDIA_ERROR: "mediaError" };
+    static ErrorDetails = { MEDIA_SOURCE_REQUIRES_RESET: "mediaSourceRequiresReset", INTERNAL_ABORTED: "aborted" };
     static isSupported = () => mock.supported;
     listeners = new Map<string, Listener[]>();
     startLoadCalls = 0;
@@ -1746,6 +1747,111 @@ describe("Player source switching", () => {
     expect(host.querySelector(".player-error")).toBeNull();
   });
 
+  it("tries the same source again from the keyboard after a start that failed", async () => {
+    const serve = globalThis.fetch;
+    let starts = 0;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (path === "/api/playback" && init?.method === "POST" && (starts += 1) === 1) return Promise.resolve(json({ error: "x", messageKey: "err.sourceNotOpened" }, 400));
+      return serve(input, init);
+    }));
+    await render({ stream: addonRow({ sourceId: "addon-1", name: "4K" }) });
+    await settle();
+    expect(host.querySelector(".player-error")).not.toBeNull();
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })); });
+    await settle();
+    expect(starts).toBe(2);
+    expect(host.querySelector(".player-error")).toBeNull();
+  });
+
+  it("leaves Space and the arrows to a control reached with Tab, and takes them back after a click", async () => {
+    await render();
+    const button = host.querySelector<HTMLButtonElement>(".player-settings-toggle")!;
+    const press = async (key: string, target: Element) => {
+      const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+      await act(async () => { target.dispatchEvent(event); });
+      return event.defaultPrevented;
+    };
+    await press("Tab", document.body);
+    button.focus();
+    expect(await press(" ", button)).toBe(false);
+    expect(document.activeElement).toBe(button);
+    expect(await press("k", button)).toBe(true);
+
+    await press("Tab", document.body);
+    const volume = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+    volume.focus();
+    expect(await press("ArrowRight", volume)).toBe(false);
+
+    await act(async () => { button.dispatchEvent(new Event("pointerdown", { bubbles: true })); });
+    button.focus();
+    expect(await press(" ", button)).toBe(true);
+  });
+
+  it("sends a second track or quality choice only once the first one is answered", async () => {
+    sessionShape = { audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+    await render();
+    await openSettings();
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const choose = (label: string, value: string) => act(async () => {
+      const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await choose("Audio track", "1");
+    await choose("Quality", "720");
+    await flush();
+    expect(trackRequests).toHaveLength(1);
+    heldTrack = null;
+    await act(async () => { release(); });
+    await settle();
+    expect(trackRequests).toHaveLength(2);
+    expect(trackRequests[1]).toMatchObject({ quality: 720 });
+  });
+
+  it("keeps a paused film paused when its sound track changes", async () => {
+    sessionShape = { audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+    let playing = true;
+    vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => !playing);
+    vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => { playing = false; });
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => { playing = true; });
+    await render();
+    await openSettings();
+    playing = true;
+    await act(async () => { document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })); });
+    expect(playing).toBe(false);
+    play.mockClear();
+    const change = async (value: string) => {
+      const select = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+      await act(async () => { select.value = value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+      await settle();
+      await act(async () => { const video = host.querySelector("video")!; for (const name of ["loadedmetadata", "canplay"]) video.dispatchEvent(new Event(name)); });
+    };
+    await change("1");
+    expect(trackRequests).toHaveLength(1);
+    expect(play).not.toHaveBeenCalled();
+  });
+
+  it("makes the seek asked for while a track change was on its way", async () => {
+    sessionShape = { mode: "transcode", url: "/api/playback/sess1/1/master.m3u8", audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+    await render();
+    await openSettings();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    await act(async () => { video.currentTime = 989; video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    let release!: () => void;
+    heldTrack = new Promise<void>((resolve) => { release = resolve; });
+    const select = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+    await act(async () => { select.value = "1"; select.dispatchEvent(new Event("change", { bubbles: true })); });
+    await flush();
+    await seekByArrow(989);
+    expect(seekRequests).toHaveLength(0);
+    heldTrack = null;
+    await act(async () => { release(); });
+    await settle();
+    expect(seekRequests.map((entry) => entry.time)).toEqual([999]);
+  });
+
   it("hands the asked-for position to the next source when the first never started", async () => {
     const playing = addonRow({ sourceId: "addon-1", name: "4K" });
     const other = addonRow({ sourceId: "addon-2", name: "1080p" });
@@ -3204,6 +3310,79 @@ describe("Player sound adjustments", () => {
     expect(soundMock.holds.at(-1)).toBe(false);
   });
 
+  // A move stands the element still by itself, so its own state says nothing about the viewer.
+  for (const [name, wasPlaying] of [["a pause pressed while a seek is on its way holds", true], ["play pressed while a paused film is being moved plays it", false]] as const) {
+    for (const by of ["seek", "audio"] as const) {
+      if (by === "audio" && !wasPlaying) continue;
+      it(`${name} (${by})`, async () => {
+        sessionShape = { mode: "transcode", audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+        let still = true;
+        const tell = (type: string) => host.querySelector("video")?.dispatchEvent(new Event(type, { bubbles: true }));
+        vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(async () => { if (still) { still = false; tell("play"); } });
+        vi.spyOn(HTMLMediaElement.prototype, "pause").mockImplementation(() => { if (!still) { still = true; tell("pause"); } });
+        vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockImplementation(() => still);
+        vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+        const press = async (key: string) => { await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); }); };
+        const button = () => host.querySelector(".play-toggle")!.getAttribute("aria-label");
+        await render();
+        await act(async () => { await host.querySelector("video")!.play(); });
+        if (!wasPlaying) await press("k");
+        expect(still).toBe(!wasPlaying);
+
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        if (by === "seek") { heldSeek = held; await pressArrow(989); await waitUntil(() => seekRequests.length === 1); }
+        else {
+          await openSettings();
+          heldTrack = held;
+          const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+          await act(async () => { audio.value = "1"; audio.dispatchEvent(new Event("change", { bubbles: true })); });
+          await waitUntil(() => trackRequests.length === 1);
+        }
+        expect(button()).toBe(wasPlaying ? "Pause" : "Play");
+        await press("k");
+        expect(button()).toBe(wasPlaying ? "Play" : "Pause");
+        expect(still, "the frame of the old place stays").toBe(true);
+        heldSeek = null; heldTrack = null;
+        await act(async () => { release(); });
+        await settle();
+        await waitUntil(() => still === wasPlaying);
+        expect(button()).toBe(wasPlaying ? "Play" : "Pause");
+      });
+    }
+  }
+
+  for (const mode of ["direct", "transcode"] as const) {
+    it(`goes where the viewer moved while the audio was being switched (${mode})`, async () => {
+      sessionShape = { mode, audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }] };
+      await render();
+      const video = host.querySelector<HTMLVideoElement>("video")!;
+      Object.defineProperty(video, "readyState", { configurable: true, get: () => 4 });
+      await act(async () => {
+        video.currentTime = 100;
+        video.dispatchEvent(new Event("timeupdate", { bubbles: true }));
+      });
+      await openSettings();
+      let release!: () => void;
+      heldTrack = new Promise<void>((resolve) => { release = resolve; });
+      const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+      await act(async () => {
+        audio.value = "1";
+        audio.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      await waitUntil(() => trackRequests.length === 1);
+      await act(async () => { document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); });
+      await settle();
+      expect(seekRequests).toEqual([]);
+
+      heldTrack = null;
+      await act(async () => { release(); });
+      await settle();
+      if (mode === "direct") expect(video.currentTime).toBe(110);
+      else expect(seekRequests.map((request) => request.time)).toEqual([110]);
+    });
+  }
+
   it("never attaches what answers the channel note", async () => {
     trackShape = (body) => body.note ? { url: "/api/playback/sess1/9/master.m3u8", mode: "transcode" } : undefined;
     await render();
@@ -3738,6 +3917,95 @@ describe("Player refused direct stream", () => {
     await refuse();
     expect(escalations).toEqual([]);
     expect(host.querySelector(".player-error")?.textContent).toBe("The browser could not play this stream.");
+  });
+
+  describe("a decoder that refuses the copy through hls.js", () => {
+    const at = async (seconds: number) => {
+      await act(async () => {
+        const video = host.querySelector<HTMLVideoElement>("video")!;
+        video.currentTime = seconds;
+        video.dispatchEvent(new Event("timeupdate", { bubbles: true }));
+      });
+    };
+    // An iPhone fails like this every few seconds: hls.js resets the element by itself, mostly
+    // without calling it fatal, and buffers fine in between.
+    const fail = async (fatal: boolean, details = "mediaSourceRequiresReset") => {
+      const hls = hlsMock.instances.at(-1)!;
+      await act(async () => {
+        hls.emit("fragBuffered", {});
+        hls.emit("error", { fatal, type: "mediaError", details });
+      });
+      for (let i = 0; i < 4; i += 1) await flush();
+    };
+    beforeEach(() => {
+      hlsMock.enabled = true;
+      sessionShape = { mode: "remux", url: "/api/playback/sess1/master.m3u8", playlist: true };
+    });
+
+    for (const [name, fatal, details] of [
+      ["resets it quietly", false, "mediaSourceRequiresReset"],
+      ["calls the reset fatal", true, "mediaSourceRequiresReset"],
+      ["cannot append", true, "bufferAppendError"],
+    ] as const) {
+      it(`transcodes once it fails twice at one place (hls.js ${name})`, async () => {
+        await render();
+        await at(12);
+        await fail(fatal, details);
+        expect(escalations).toEqual([]);
+        await fail(fatal, details);
+        expect(escalationBodies).toHaveLength(1);
+        expect(escalationBodies[0]!.time).toBeCloseTo(12, 1);
+      });
+    }
+
+    // Safari reports an element whose media source it has closed as paused.
+    for (const [name, byViewer] of [["goes on playing", false], ["stays paused for a viewer who paused", true]] as const) {
+      it(`${name} once the transcode is there`, async () => {
+        await render();
+        await at(12);
+        const video = host.querySelector<HTMLVideoElement>("video")!;
+        Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+        if (byViewer) await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true })); });
+        Object.defineProperty(video, "paused", { configurable: true, get: () => true });
+        await fail(false);
+        const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+        await fail(false);
+        await act(async () => { hlsMock.instances.at(-1)!.emit("manifestParsed", {}); });
+        expect(escalationBodies).toHaveLength(1);
+        if (byViewer) expect(play).not.toHaveBeenCalled(); else expect(play).toHaveBeenCalled();
+      });
+    }
+
+    // Safari can stop for good after a single reset: it buffers on and never shows another frame.
+    for (const [name, stands] of [["transcodes when one reset leaves the element standing on its data", true], ["leaves a reset the element plays on after to hls.js", false]] as const) {
+      it(name, async () => {
+        await render();
+        await at(12);
+        const video = host.querySelector<HTMLVideoElement>("video")!;
+        Object.defineProperty(video, "paused", { configurable: true, get: () => false });
+        Object.defineProperty(video, "readyState", { configurable: true, get: () => stands ? 1 : 4 });
+        Object.defineProperty(video, "buffered", { configurable: true, get: () => ({ length: 1, start: () => 12.1, end: () => 60 }) });
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+          await fail(false);
+          await act(async () => { vi.advanceTimersByTime(4_000); });
+          expect(escalations).toEqual([]);
+          if (!stands) video.currentTime = 16;
+          await act(async () => { vi.advanceTimersByTime(20_000); });
+        } finally { vi.useRealTimers(); }
+        for (let i = 0; i < 4; i += 1) await flush();
+        expect(escalations).toHaveLength(stands ? 1 : 0);
+      });
+    }
+
+    it("leaves single failures far apart to hls.js", async () => {
+      await render();
+      for (const place of [12, 90, 300]) {
+        await at(place);
+        await fail(false);
+      }
+      expect(escalations).toEqual([]);
+    });
   });
 
   it("gives up instead of starting the refused stream again when the server forgot the session", async () => {
@@ -4657,7 +4925,7 @@ describe("Player handing over to a television", () => {
   /** Everything that reached the server for the hand-over, in order. */
   let order: string[];
   let result: string;
-  const mount = async (over: Partial<Parameters<typeof Player>[0]> = {}) => {
+  const mount = async (over: Partial<Parameters<typeof Player>[0]> = {}, meanwhile?: () => Promise<void>) => {
     sent = [];
     order = [];
     const inner = globalThis.fetch as typeof fetch;
@@ -4684,8 +4952,10 @@ describe("Player handing over to a television", () => {
       video.dispatchEvent(new Event("timeupdate", { bubbles: true }));
     });
     order = [];
+    await meanwhile?.();
     await click(host.querySelector(".player-tv-toggle")!);
     await settle();
+    if (meanwhile) return { onClose, video };
     await click(document.querySelector(".live-tv-row")!);
     await settle();
     return { onClose, video };
@@ -4700,6 +4970,25 @@ describe("Player handing over to a television", () => {
     // This source has no subtitles; nobody turned them off, so the television looks for its own.
     expect(sent[0]).not.toHaveProperty("subtitle");
     expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("does not start here again when a seek lands while a television is being chosen", async () => {
+    sessionShape = { mode: "transcode" };
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    let release!: () => void;
+    let play!: ReturnType<typeof vi.spyOn>;
+    await mount({}, async () => {
+      vi.spyOn(HTMLMediaElement.prototype, "paused", "get").mockReturnValue(false);
+      heldSeek = new Promise<void>((resolve) => { release = resolve; });
+      await pressArrow(989);
+      await waitUntil(() => seekRequests.length === 1);
+      play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    });
+    heldSeek = null;
+    await act(async () => { release(); });
+    await settle();
+    expect(play).not.toHaveBeenCalled();
+    expect(host.querySelector(".play-toggle")!.getAttribute("aria-label")).toBe("Play");
   });
 
   it("tells the television to show no subtitles when the viewer turned them off", async () => {
@@ -4783,7 +5072,9 @@ describe("Player chapters, segments and next episode", () => {
     await render();
     await openSettings();
     await click(host.querySelector<HTMLButtonElement>(".player-settings-row")!);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Back to playback settings");
     await click(host.querySelector<HTMLButtonElement>('button[aria-label="Back to playback settings"]')!);
+    expect(document.activeElement).toBe(host.querySelector(".player-settings-row"));
     expect(host.querySelector(".player-chapters")).toBeNull();
     expect(host.querySelector('select[aria-label="Speed"]')).not.toBeNull();
 
@@ -5961,6 +6252,33 @@ describe("Player media session", () => {
     paused = true;
     await act(async () => { video.dispatchEvent(new Event("pause", { bubbles: true })); });
     expect(media.session.playbackState).toBe("paused");
+  });
+
+  // The element stands still during a move; a system told "paused" would only offer Play.
+  it("keeps offering the media keys what the viewer asked for while a seek is on its way", async () => {
+    const media = installMediaSession();
+    sessionShape = { mode: "transcode" };
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    await render();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let paused = false;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    vi.spyOn(video, "pause").mockImplementation(() => { if (!paused) { paused = true; video.dispatchEvent(new Event("pause", { bubbles: true })); } });
+    await act(async () => { video.dispatchEvent(new Event("play", { bubbles: true })); });
+    let release!: () => void;
+    heldSeek = new Promise<void>((resolve) => { release = resolve; });
+    await pressArrow(989);
+    await waitUntil(() => seekRequests.length === 1);
+    expect(paused).toBe(true);
+    expect(media.session.playbackState).toBe("playing");
+
+    await act(async () => { media.handlers.get("pause")!({ action: "pause" }); });
+    expect(media.session.playbackState).toBe("paused");
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    heldSeek = null;
+    await act(async () => { release(); });
+    await settle();
+    expect(play).not.toHaveBeenCalled();
   });
 
   it("publishes playing on a play event even when the player already thought it was playing", async () => {

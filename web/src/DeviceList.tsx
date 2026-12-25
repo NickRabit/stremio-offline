@@ -412,6 +412,10 @@ function DeviceRows({ source, list, failed, now, reload, onNotify, onError }: {
   }
   if (!list) return <p className="identify-hint">{t("common.loading")}</p>;
   return <>
+    {failed && <div className="device-load-failed">
+      <p className="login-error">{t("devices.loadFailed")}</p>
+      <button type="button" onClick={() => void reload()}>{t("common.retry")}</button>
+    </div>}
     {!list.persistent && <p className="identify-hint">{t("devices.notPersistent")}</p>}
     {list.devices.length
       ? <ul className="device-list">

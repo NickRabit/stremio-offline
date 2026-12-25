@@ -121,4 +121,15 @@ describe("FilmSeriesDownloadDialog", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(api.downloadFilmSeries).not.toHaveBeenCalled();
   });
+
+  it("reads the download rules again after a failure", async () => {
+    vi.mocked(api.sourceProfiles).mockRejectedValueOnce(new Error("The server is not answering."));
+    await open();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain("The server is not answering.");
+    expect(add().disabled).toBe(true);
+    await act(async () => { [...host.querySelectorAll("button")].find((item) => item.textContent === "Try again")!.click(); });
+    await flush();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(add().disabled).toBe(false);
+  });
 });

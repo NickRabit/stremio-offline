@@ -307,20 +307,19 @@ class PartyPlayerTest {
     key(Key.MediaPlayPause)
     assertEquals(listOf<PartyCommand>(PartyCommand.Resume), api.commands)
     until("runs") { player.isPlaying }
-    pass(3_000)
-    assertEquals(api.now(), place(), 0.15)
+    getsInStep()
 
     key(Key.MediaFastForward)
     key(Key.MediaFastForward)
     until("one seek for the quick steps") { api.commands.any { it is PartyCommand.Seek } }
-    pass(3_000)
+    getsInStep()
     assertEquals(1, api.commands.count { it is PartyCommand.Seek })
-    assertEquals(api.now(), place(), 0.3)
 
     key(Key.MediaPause)
     until("stands") { !player.playWhenReady }
     pass(1_500)
-    assertEquals(api.now(), place(), 0.05)
+    // Closer than this a paused picture is left where it is.
+    assertEquals(api.now(), place(), 0.2)
   }
 
   @Test
@@ -347,8 +346,8 @@ class PartyPlayerTest {
     compose.runOnUiThread { api.change(state = "playing") }
     until("runs") { player.isPlaying }
     pass(8_000)
-    assertEquals(1f, speed())
-    assertEquals(api.now(), place(), 0.15)
+    getsInStep()
+    until("the film's own speed") { player.playbackParameters.speed == 1f }
     // Down to the last row of the panel, which leaves.
     repeat(2) { key(Key.DirectionDown) }
     compose.onNodeWithTag(TagPartyLeave).assertIsFocused()

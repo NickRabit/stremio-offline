@@ -205,6 +205,49 @@ test.describe("layout invariants", () => {
     await expect(dialog).toHaveCount(0);
   });
 
+  test("the add-on editor keeps its switches beside their labels and a long library path inside", async ({ page }) => {
+    await page.route("**/api/libraries", async (route) => {
+      const response = await route.fetch();
+      const libraries = await response.json() as Array<Record<string, unknown>>;
+      await route.fulfill({ response, json: libraries.map((library) => ({ ...library, root: `/volume1/media/${"a-long-folder-name/".repeat(5)}films` })) });
+    });
+    await openView(page, "Nastavení");
+    await openSettingsSection(page, "Doplňky");
+    // Only an add-on with sources has the download rules.
+    await page.locator(".addon-card", { hasText: "E2E doplněk" }).getByRole("button", { name: "Upravit doplněk" }).click();
+    const dialog = page.getByRole("dialog", { name: "Upravit doplněk" });
+    const check = dialog.locator(".addon-behaviour-check").first();
+    const knob = (await check.locator(".switch").boundingBox())!;
+    const label = (await check.locator(".addon-behaviour-copy").boundingBox())!;
+    expect(label.x, "the label stands beside its switch").toBeGreaterThanOrEqual(knob.x + knob.width);
+    const rule = (await dialog.locator(".download-rule").first().boundingBox())!;
+    const folder = (await dialog.locator(".folder-field input").first().boundingBox())!;
+    expect(folder.width, "the subfolder can be read while it is typed").toBeGreaterThan(60);
+    expect(folder.x + folder.width, "the subfolder ends inside its card").toBeLessThanOrEqual(rule.x + rule.width);
+    await dialog.getByRole("button", { name: "Zavřít" }).click();
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
+  test("the menu keeps long labels whole in other languages", async ({ page }) => {
+    for (const language of ["de", "ru", "fr"]) {
+      for (const [path, field] of [["**/api/auth/me", "language"], ["**/api/settings", "uiLanguage"]] as const) {
+        await page.route(path, async (route) => {
+          const response = await route.fetch();
+          await route.fulfill({ response, json: { ...await response.json(), [field]: language } });
+        });
+      }
+      await page.goto("/");
+      await expect(page.locator("html")).toHaveAttribute("lang", new RegExp(`^${language}`));
+      await expect(page.locator("aside.sidebar nav button").first()).toBeVisible();
+      const cut = await page.locator("aside.sidebar nav button > span").evaluateAll((labels) => labels
+        .filter((label) => label.getClientRects().length > 0 && getComputedStyle(label).whiteSpace !== "nowrap")
+        .filter((label) => label.scrollWidth > label.clientWidth + 1 || label.scrollHeight > label.clientHeight + 2)
+        .map((label) => label.textContent));
+      expect(cut, `labels cut in ${language}`).toEqual([]);
+      await page.unrouteAll({ behavior: "wait" });
+    }
+  });
+
   test("navigation follows the 700px breakpoint", async ({ page }, testInfo) => {
     await openView(page, "Katalog");
     const width = page.viewportSize()!.width;

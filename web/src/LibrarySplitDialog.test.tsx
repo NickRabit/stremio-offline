@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LibrarySplitDialog } from "./LibrarySplitDialog";
 import { folderNameError, joinLibraryRoot } from "./library-split";
+import { watchedOps } from "./pending-library-ops";
 import { t, setLocale } from "./i18n";
 import type { LibraryOpsState, LibraryView, SplitPlan, SplitPlanItem } from "./types";
 
@@ -368,11 +369,68 @@ it("reports a polling failure after queueing and leaves the move on the server",
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   await click(t("split.start"));
   await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+  expect(host.textContent, "one unanswered read is no failure").not.toContain(t("split.retryHint"));
+  await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
   expect(host.textContent).toContain(t("split.progressStepFailed", { reason: "offline" }));
   expect(host.textContent).toContain(t("split.retryHint"));
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
-  expect(polls).toBe(2);
+  expect(polls).toBe(6);
+  expect(watchedOps.size, "the jobs are the app's to tell from here").toBe(0);
   expect(mutating().filter(call => call.url === "/api/library/ops")).toHaveLength(1);
+});
+
+it("offers another try when the plan cannot be read", async () => {
+  let down = true;
+  await open(planOf({ items: [item({ key: "m1", label: "Alien", kind: "movie" })] }), parent(), (url) =>
+    down && url.includes("/split-plan") ? json({ error: "offline" }, 502) : undefined);
+  expect(host.textContent).toContain("offline");
+  down = false;
+  await click(t("common.retry"));
+  await flushUntil(() => host.textContent?.includes(t("split.stepLibraries")) ?? false);
+  expect(host.textContent).toContain(t("split.stepLibraries"));
+});
+
+it("moves the titles even when it is closed while the library is being made, and leaves the end to the app", async () => {
+  localStorage.clear();
+  let finishCreate: (response: Response) => void = () => undefined;
+  await open(planOf({ children: [seriesChild], items: [item({ key: "m1", label: "Alien", kind: "movie" })] }));
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "/api/libraries" && init?.method === "POST") return new Promise<Response>((resolve) => { finishCreate = resolve; });
+    if (url === "/api/library/ops" && init?.method === "POST") return json({ id: "job1" });
+    return base(url, init);
+  });
+  await click(t("split.next"));
+  await click(t("split.next"));
+  await click(t("split.start"));
+  await act(async () => { root.unmount(); });
+  await act(async () => { finishCreate(json(createdLibrary("lib_late", "Films"), 201)); await Promise.resolve(); });
+  await flush(20);
+  expect(mutating().filter((call) => call.url === "/api/library/ops").map((call) => call.body.target)).toEqual(["lib_late"]);
+  expect(JSON.parse(localStorage.getItem("library-ops-pending")!)).toEqual(["job1"]);
+  root = createRoot(host);
+});
+
+it("writes a queued job down at once, and crosses it out once the dialog has told its end", async () => {
+  localStorage.clear();
+  let status: "running" | "completed" = "running";
+  await open(planOf({ children: [seriesChild], items: [item({ key: "m1", label: "Alien", kind: "movie" })] }));
+  const base = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => Promise<Response>;
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url === "/api/libraries" && init?.method === "POST") return json(createdLibrary("lib_new", "Films"), 201);
+    if (url === "/api/library/ops" && init?.method === "POST") return json({ id: "job1" });
+    if (url === "/api/library/ops") return json({ jobs: [job({ id: "job1", status, total: 1, done: status === "running" ? 0 : 1 })] });
+    return base(url, init);
+  });
+  await click(t("split.next"));
+  await click(t("split.next"));
+  await click(t("split.start"));
+  await flush(20);
+  expect(localStorage.getItem("library-ops-pending")).toBe('["job1"]');
+  expect(watchedOps.has("job1")).toBe(true);
+  status = "completed";
+  await vi.waitFor(() => expect(localStorage.getItem("library-ops-pending")).toBeNull(), 4_000);
+  expect(watchedOps.has("job1")).toBe(false);
 });
 
 it("joins a library root with the folder name using the parent's separator", () => {

@@ -1,6 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { addonManifest } from "../../playwright.config";
 import { catalogTrigger, chooseCatalog, chooseScope } from "./catalog-picker";
+import { reload } from "./nav";
 
 const delayCatalog = (request: APIRequestContext, catalog: string, ms: number) =>
   request.get(new URL(`/catalog-delay?catalog=${encodeURIComponent(catalog)}&ms=${ms}`, addonManifest).href);
@@ -90,7 +91,7 @@ test.describe("catalog", () => {
     await recent.getByRole("button", { name: "Odebrat z historie" }).click();
     await expect(recent).toHaveCount(0);
     await expect(page.getByRole("heading", { name: "Hledání: seriál" })).toHaveCount(0);
-    await page.reload();
+    await reload(page);
     await box.focus();
     await expect(page.getByRole("listbox", { name: "Návrhy" }).getByRole("option", { name: /^seriál/ })).toHaveCount(0);
   });

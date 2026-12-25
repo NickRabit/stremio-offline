@@ -306,6 +306,8 @@ class SessionViewModel(
 
   fun switchedProfile() {
     val address = store.serverUrl?.let(ServerAddress::parse) ?: return
+    // The cookie is the new profile's from now on; the old one's Home must not wait on screen for it.
+    state = SessionState.Loading
     viewModelScope.launch {
       val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       appContext?.let { WatchNextPublisher.clear(it) }
@@ -344,9 +346,10 @@ class SessionViewModel(
   /** The interface language of this session: /api/auth/me answers it at first, a Settings pick
    *  replaces it. It is the one place the app's language lives, so a locale change cannot
    *  re-apply an older one when the activity is recreated. */
-  fun setLanguage(code: String) {
+  fun setLanguage(code: String, from: ApiClient) {
     val signedIn = state as? SessionState.SignedIn ?: return
-    if (signedIn.language == code) return
+    // A late answer to the account that was here before is not this one's choice.
+    if (signedIn.api !== from || signedIn.language == code) return
     state = signedIn.copy(language = code)
   }
 
@@ -706,7 +709,7 @@ private fun AppContent() {
             }
           },
           onExitApp = { hostActivity?.finish() },
-          onLocale = session::setLanguage,
+          onLocale = { session.setLanguage(it, state.api) },
           onAvatarChanged = session::setAvatar,
         )
       }

@@ -124,6 +124,7 @@ const mount = async (
     onPending?: (count: number) => void | Promise<void>;
     skipPending?: (count: number) => boolean;
     profiles?: StoredSourceProfile[];
+    rememberFails?: true;
     seriesBulk?: {
       name: string;
       catalogueId?: string;
@@ -331,7 +332,7 @@ const mount = async (
     ownerOf: () => ({ userId: ADA, sid: "sid-ada", expiresAt: Number.MAX_SAFE_INTEGER }),
     mediaSource: () => options.media,
     posterOf: (value) => value ? String(value) : undefined,
-    rememberTitle: async (target) => { titles.push(target); },
+    rememberTitle: async (target) => { if (options.rememberFails) throw new Error("disk full"); titles.push(target); },
     titleKey: () => ".",
     saveCatalogPoster: () => undefined,
     libraryKey: (value) => value,
@@ -1893,6 +1894,14 @@ test("POST /api/downloads/:id/move reorders the caller's own job, and an adminis
   t.after(administrator.close);
   assert.equal((await api(administrator.base, "/api/downloads/job-bob/move", { method: "POST", body: { direction: 1 } })).status, 204);
   assert.deepEqual(administrator.moves, [{ id: "job-bob", direction: 1 }]);
+});
+
+test("a queued download is answered as queued though its title could not be stored", async (t) => {
+  const harness = await mount(undefined, { rememberFails: true });
+  t.after(harness.close);
+  const response = await api(harness.base, "/api/downloads", { method: "POST", body: { title: "Film" } });
+  assert.equal(harness.added.length, 1);
+  assert.equal(response.status, 201);
 });
 
 test("POST /api/downloads refuses an account without the library permission and queues nothing", async (t) => {

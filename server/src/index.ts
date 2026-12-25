@@ -49,7 +49,7 @@ import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-d
 import { chooseStorageMode } from "./storage/storage-mode.js";
 import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, type UserData, type UserRecord } from "./users.js";
 import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
-import type { ProgressSeries } from "./progress-series.js";
+import { watchedUpTo, type ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
 import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
@@ -93,7 +93,7 @@ import { probe } from "./probe.js";
 import { createLibraryFileFacts, type LibraryFileStamp } from "./library-file-facts.js";
 import { createLibraryProbe, type LibraryHealth } from "./library-probe.js";
 import { LibraryAutoScan } from "./library-autoscan.js";
-import { watchLibrary } from "./library-watch.js";
+import { LibraryWatches, watchLibrary } from "./library-watch.js";
 import { ART_VARIANTS, ArtworkQueue, artNames, artOutput, artVariantKey, artworkBesideMedia, BACKDROP_OUTPUT, episodeArtName, fileMayUseFolderArtwork, findArtwork, type FolderListing, framePosition, galleryVariant, GALLERY_SIZE, pickArtwork, pictureShape, readFolderListing, POSTER_OUTPUT, saveBackdropPicture, saveFrame, savePicture, takePicture, saveGalleryPicture, type ArtShape, type ArtVariant, type Picture, type PictureOutcome, type PosterOutcome } from "./artwork.js";
 import {
   DEVICE_COOKIE, envCredentials, INTERNAL_TOKEN, parseCookies, readSession, secretEquals, sessionUserId,
@@ -118,7 +118,7 @@ import { defaultDownloadSettings } from "./naming.js";
 import { AppError, classifyError, explainedError, failureText, messageKeyOf } from "./errors.js";
 import { applyEnvPasswordReset } from "./env-reset.js";
 import { accessLost, contentOf, Revocations, type AccessClaim, type AccessNeed, type ActiveTransfer, type StopContentOptions } from "./revocation.js";
-import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, oncePerLibrary, withProbedAccess, parseLibraryPath, playingUnder, posixBase, posixDir, posixJoin, readsNfo, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer, writesNfo, placed } from "./libraries.js";
+import { automaticMetadataEnabled, carveOuts, queuedArtworkKey, isInside, libraryFor, libraryPath, libraryVisible, oncePerLibrary, withProbedAccess, parseLibraryPath, downloadingUnder, playingUnder, posixBase, posixDir, posixJoin, readsNfo, realAncestor, realTarget, relativeWithin, resolveLibraryPath, toFs, toPosix, visibleLibraries, type LibraryRecord, type LibraryType, type RootGrant, type Viewer, writesNfo, placed } from "./libraries.js";
 import { envGrants, grantView, mergeGrants } from "./library-grants.js";
 import { migrateStateFile } from "./library-migrate.js";
 import { LibraryMetaStore } from "./library-meta-store.js";
@@ -1718,12 +1718,17 @@ const storeRefreshed = async (outcomes: RefreshOutcome[]) => {
 // changed interval takes effect without rescheduling anything.
 const AUTO_REFRESH_FIRST_MS = 30_000;
 const AUTO_REFRESH_CHECK_MS = 15 * 60_000;
+let autoRefreshing = false;
 const autoRefresh = async () => {
+  if (autoRefreshing) return;
   if (!autoRefreshEnabled() || !refreshDue(store.addonsRefreshedAt(), store.settings().addonRefreshHours)) return;
-  const targets = store.addons().filter((addon) => addon.enabled);
-  const outcomes = await refreshManifests(targets, loadAddon);
-  await storeRefreshed(outcomes);
-  await store.update((state) => { state.addonsRefreshedAt = new Date().toISOString(); });
+  autoRefreshing = true;
+  try {
+    const targets = store.addons().filter((addon) => addon.enabled);
+    const outcomes = await refreshManifests(targets, loadAddon);
+    await storeRefreshed(outcomes);
+    await store.update((state) => { state.addonsRefreshedAt = new Date().toISOString(); });
+  } finally { autoRefreshing = false; }
 };
 if (autoRefreshEnabled() && !testInstance()) {
   setTimeout(() => {
@@ -1765,6 +1770,7 @@ const SOURCE_RESUMES = 5;
 const SOURCE_QUIET_MS = 20_000;
 const SOURCE_QUIET_HEADER_MS = 6_000;
 const SOURCE_HEADER_MS = 30_000;
+const SOURCE_SILENT_MS = 15_000;
 /** What a cached answer has to repeat to be the same answer. */
 const answerHeaders = (upstream: Response) => Object.fromEntries(
   ["content-type", "content-length", "content-range", "accept-ranges"]
@@ -1941,11 +1947,20 @@ const refreshLibraryHealth = async (read?: { stale?: boolean }) => {
     libraryHealth.set(library.id, health);
   });
   if (changed) invalidateLibrary();
+  libraryWatches.refresh();
   return libraryHealth;
 };
 /** Skipped by the walk, the scan and the sweep; never removed, its metadata stays. */
 const walkableLibraries = () =>
   store.libraries().filter((library) => library.enabled && !libraryHealth.get(library.id)?.unreachable);
+let libraryChanged = () => {};
+const libraryWatches = new LibraryWatches(walkableLibraries, (library) => watchLibrary(library.root, () => {
+  invalidateLibrary();
+  // The check walks every library it may, so one it would leave out has no reason to start it.
+  const current = libraryFor(store.libraries(), library.id);
+  if (current && automaticMetadataEnabled(current)) libraryChanged();
+},
+  { nfo: () => readsNfo(libraryFor(store.libraries(), library.id)) }));
 /** The key as a library file stores it. Keys of another library are not ours to write. */
 const relativeKeyIn = (libraryId: string, key: string) => {
   const parsed = parseLibraryPath(key);
@@ -3387,10 +3402,7 @@ const followService = new FollowService({
     return config ? tmdbMovieReleases(metaId, config) : null;
   },
   // The marker key is the series meta id, the same one `newEpisodes` reads.
-  watched: (ownerUserId, metaId) => {
-    const marker = (store.userData(ownerUserId).watchedSeries as Record<string, WatchedMarker> | undefined)?.[metaId];
-    return marker ? { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt } : undefined;
-  },
+  watched: (ownerUserId, metaId) => watchedUpTo(store.userData(ownerUserId), metaId),
   explicitlyUnwatched: (ownerUserId, metaId, season, episode) => {
     const identity = titleIdentity("series", metaId);
     const rows = watchedItemsOf(store.userData(ownerUserId));
@@ -3434,7 +3446,7 @@ const followService = new FollowService({
 queue.setRemovalGuard((job, reason) => followService.jobRemoving(job, reason));
 queue.setClearCompletedGuard((jobs) => followService.jobsClearing(jobs));
 
-registerFollowRoutes(app, { ...routeContext, follows: followService, followStore, nestedHidden, prefsOf, markersOf, dataOf, updateData, posterOf, cachedMeta, defaultDownloadLibrary: downloadDefaultLibrary });
+registerFollowRoutes(app, { ...routeContext, follows: followService, followStore, nestedHidden, prefsOf, dataOf, updateData, posterOf, cachedMeta, defaultDownloadLibrary: downloadDefaultLibrary });
 
 // The file operations on library items live in `library-actions.ts`; these bindings keep the
 // call sites and the route dependency objects unchanged.
@@ -3789,9 +3801,8 @@ const libraryAutoScan = new LibraryAutoScan({
   busy: () => playbackBusy() || libraryWritingNow() || renameRecovery.hasUnresolved()
     || (store.settings().libraryScanPauseOnDownload && queue.list().some((job) => job.status === "checking" || job.status === "downloading")),
   watch: (onChange) => {
-    const watches = walkableLibraries().map((library) => watchLibrary(library.root, () => { invalidateLibrary(); onChange(); },
-      { nfo: () => readsNfo(libraryFor(store.libraries(), library.id)) }));
-    return { active: watches.some((watch) => watch.active), close: () => { for (const watch of watches) watch.close(); } };
+    libraryChanged = onChange;
+    return libraryWatches.start();
   },
   ...(Number.isFinite(autoScanIntervalMs) ? { intervalMs: autoScanIntervalMs } : {}),
 });
@@ -4056,10 +4067,13 @@ const libraryOps = new LibraryOps({
       if (libraryHealth.get(library.id)?.unreachable) return "library";
     }
     if (resolved && await playbackUnder(resolved.absolute)) return "playback";
-    if ((operation.op === "move" || operation.op === "copy") && queue.list().some((job) => job.status === "checking" || job.status === "downloading")) {
+    if (operation.op === "move" || operation.op === "copy") {
       const target = await resolveLibraryPath(store.libraries(), operation.target);
-      const writing = await Promise.all(queue.list().filter((job) => job.target && (job.status === "checking" || job.status === "downloading")).map((job) => resolveLibraryPath(store.libraries(), job.target)));
-      if (target && writing.some((job) => job && isInside(job.absolute, target.absolute))) return "download";
+      if (target && await downloadingUnder(store.libraries(), queue.list(), target.absolute)) return "download";
+    }
+    // A download writing inside the item would lose its file under its hands.
+    if (resolved && (operation.op === "move" || operation.op === "delete" || operation.op === "rename")) {
+      if (await downloadingUnder(store.libraries(), queue.list(), resolved.absolute)) return "download";
     }
     return undefined;
   },
@@ -4100,12 +4114,20 @@ const libraryOps = new LibraryOps({
       else if (operation.op === "forget") {
         // Whoever asked: forgetting is a personal act, and the job outlives the request.
         if (!operation.ownerUserId) throw new ResourceError(401, "AUTH_REQUIRED");
+        // A row outlives its file, and its title is marked unwatched as well.
+        const stored = Object.entries(progressOf(store.userData(operation.ownerUserId)))
+          .map(([key, record]) => key.startsWith("file:") ? key.slice(5) : record.path);
+        const files = [...(await libraryFiles({ stale: true })).map((file) => file.relative), ...stored]
+          .filter((file): file is string => Boolean(file && isPathWithin(file, resolved.key)));
+        const unwatch = await personal.unwatchFiles([...new Set(files)]);
         await updateOneData(operation.ownerUserId, (data) => {
+          unwatch.apply(data);
           data.progress = Object.fromEntries(Object.entries(progressOf(data)).filter(([key, record]) => {
             const stored = key.startsWith("file:") ? key.slice(5) : record.path;
             return !stored || !isPathWithin(stored, resolved.key);
           }));
         });
+        if (unwatch.titles.size) await mediaServerPersonal.forgetTitlePositions(operation.ownerUserId, unwatch.titles);
       } else {
         await clearGeneratedArt(resolved.key);
         const info = await stat(resolved.absolute);
@@ -4262,7 +4284,7 @@ registerMediaServerRoutes(app, {
   libraryCandidates,
   language: () => prefsOf().uiLanguage,
 });
-registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, subtitleSync, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS });
+registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, subtitleSync, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS });
 registerTvAddonRoutes(app, {
   ...routeContext,
   verifyAccount,
@@ -4300,6 +4322,7 @@ registerTvAddonRoutes(app, {
   languageOf: (id) => store.prefs(id).uiLanguage,
   images,
   home: homeBuilder,
+  recordProgress: personal.recordProgress,
   actAsInstallation,
   libraryKey,
   authorityOf,

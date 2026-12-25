@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ChevronLeft, CirclePlay, KeyRound, Languages, LogOut, ShieldAlert, Smartphone } from "lucide-react";
+import { reloadPage } from "./app-update";
 import { announceAccountChange, api, ApiError, describeError } from "./api";
 import type { DesktopRecoveryKeyStatus, Session, TwoFactorApp, TwoFactorStatus } from "./types";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
@@ -76,7 +77,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
     const next = current && !("setup" in current) && current.username === signedIn.username ? current : signedIn;
     if (adding) {
       clearHomeCache();
-      location.reload();
+      reloadPage();
       return;
     }
     onSession(next);
@@ -165,7 +166,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
         <h2>{t("auth.addAccount")}</h2>
       </div>}
       {brand}
-      <PhoneSignIn onSession={(signedIn) => { if (adding) void finish(signedIn); else onSession(signedIn); }} onCancel={() => setPhone(false)}/>
+      <PhoneSignIn adding={adding} onSession={(signedIn) => { if (adding) void finish(signedIn); else onSession(signedIn); }} onCancel={() => setPhone(false)}/>
     </div>
   </div>;
 
@@ -177,7 +178,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
       <label><span>{t("tmdb.apiKey")}</span>
         <PasswordInput autoComplete="off" spellCheck={false} value={tmdbKey} onChange={(event) => setTmdbKey(event.target.value)}
           aria-label={t("tmdb.keyLabel")} placeholder={t("tmdb.keyPlaceholder")} autoFocus/></label>
-      {error && <p className="login-error">{error}</p>}
+      {error && <p className="login-error" role="alert">{error}</p>}
       <button className="primary" disabled={busy || !tmdbKey.trim()}><KeyRound/> {t("tmdb.saveKey")}</button>
       <button type="button" disabled={busy} onClick={() => void finish(created)}>{t("tmdb.setupSkip")}</button>
     </form>
@@ -224,9 +225,9 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
           <span>{t("auth.remember")}</span></label>}
       </>}
 
-      {error && <p className="login-error">{error}</p>}
+      {error && <p className="login-error" role="alert">{error}</p>}
       <button className="primary" disabled={busy}><KeyRound/> {firstRun ? t("auth.createAccount") : t("auth.signIn")}</button>
-      {challenge && <button type="button" onClick={back}>{t("auth.back")}</button>}
+      {challenge && <button type="button" disabled={busy} onClick={back}>{t("auth.back")}</button>}
       {phoneSignIn && !firstRun && !challenge && !pairCode && <button type="button" className="login-phone" disabled={busy} onClick={() => { setError(""); setPhone(true); }}>
         <Smartphone/> {t("pair.phone")}
       </button>}
@@ -273,7 +274,7 @@ export function PasswordChangeRequired({ session, onSession }: {
 
   const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { await changeAccount(() => api.logout(false, endpoint)); } finally { location.reload(); }
+    try { await changeAccount(() => api.logout(false, endpoint)); } finally { reloadPage(); }
   };
 
   return <div className="login-screen">
@@ -295,7 +296,7 @@ export function PasswordChangeRequired({ session, onSession }: {
 
       {session.twoFactor && <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>}
 
-      {error && <p className="login-error">{error}</p>}
+      {error && <p className="login-error" role="alert">{error}</p>}
       <button className="primary" disabled={busy}><KeyRound/> {t("auth.changeCredentials")}</button>
       <button type="button" onClick={() => void signOut()}><LogOut/> {t("auth.signOut")}</button>
     </form>
@@ -407,7 +408,7 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
 
   const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { await changeAccount(() => api.logout(false, endpoint)); } finally { location.reload(); }
+    try { await changeAccount(() => api.logout(false, endpoint)); } finally { reloadPage(); }
   };
 
   const savePin = async () => {
@@ -642,7 +643,7 @@ export function TwoFactorSetupRequired({ session, onSession }: {
   const [locked, setLocked] = useState(false);
   const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { await changeAccount(() => api.logout(false, endpoint)); } finally { location.reload(); }
+    try { await changeAccount(() => api.logout(false, endpoint)); } finally { reloadPage(); }
   };
   const finish = async () => {
     const current = await api.me().catch(() => null);

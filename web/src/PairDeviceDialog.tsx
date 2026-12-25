@@ -37,6 +37,8 @@ export function PairDeviceDialog({ session, onClose, onNotify, initialCode }: {
   const generation = useRef(0);
   const alive = useRef(true);
   const acting = useRef(false);
+  /** An approval on its way cannot be taken back, so nothing closes the dialog before its answer. */
+  const approving = useRef(false);
   const [code, setCode] = useState(initialCode ?? "");
   const [preview, setPreview] = useState<PairingInspection | null>(null);
   const [busy, setBusy] = useState(false);
@@ -77,7 +79,7 @@ export function PairDeviceDialog({ session, onClose, onNotify, initialCode }: {
     const tick = () => {
       const left = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       setRemaining(left);
-      if (left > 0) return;
+      if (left > 0 || approving.current) return;
       cancelRequest();
       setPreview(null);
       setBusy(false);
@@ -97,6 +99,7 @@ export function PairDeviceDialog({ session, onClose, onNotify, initialCode }: {
   }, [onClose]);
 
   const close = () => {
+    if (approving.current) return;
     cancelRequest();
     onClose();
   };
@@ -150,13 +153,14 @@ export function PairDeviceDialog({ session, onClose, onNotify, initialCode }: {
   };
 
   const approve = () => {
-    if (!preview) return;
+    if (!preview || acting.current) return;
+    approving.current = true;
     void control(async (signal) => {
       await api.approvePairing(preview.code, preview.nonce, signal);
       if (!alive.current || signal.aborted) return;
       onNotify(t("pair.success"));
       onClose();
-    });
+    }).finally(() => { approving.current = false; });
   };
 
   const deny = () => {
@@ -184,7 +188,7 @@ export function PairDeviceDialog({ session, onClose, onNotify, initialCode }: {
     <div className="panel identify-card dialog-split pair-device-card">
       <div className="identify-head">
         <h2>{t("pair.title")}</h2>
-        <button type="button" className="icon-button" aria-label={t("common.close")} onClick={close}><X/></button>
+        <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy && preview !== null} onClick={close}><X/></button>
       </div>
       <div className="dialog-body">
         {!preview ? <>

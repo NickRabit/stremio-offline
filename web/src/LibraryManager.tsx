@@ -31,15 +31,17 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
   const [offer, setOffer] = useState<{ library: LibraryView; plan: SplitPlan } | null>(null);
   const [busy, setBusy] = useState(false);
 
+  // Only the last read decides what the list is said to be.
+  const reads = useRef(0);
   const load = async () => {
+    const mine = ++reads.current;
     setRead((state) => state === "ready" ? state : "pending");
     try {
       const rows = await api.libraries();
-      setLibraries(rows);
-      setRead("ready");
+      if (mine === reads.current) { setLibraries(rows); setRead("ready"); }
       return rows;
     } catch (error) {
-      setRead((state) => state === "ready" ? state : "failed");
+      if (mine === reads.current) setRead("failed");
       throw error;
     }
   };
@@ -71,9 +73,15 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
     });
   };
 
+  /** After a change that is already stored: a list that cannot be read is told as just that, or the
+   *  change would be reported as refused and asked for again. */
+  const reread = async () => {
+    await load().catch(onError);
+    onChanged?.();
+  };
   const patch = async (library: LibraryView, body: Parameters<typeof api.updateLibrary>[1], done = t("library.updated")) => {
     setBusy(true);
-    try { await api.updateLibrary(library.id, body); await load(); onChanged?.(); onNotify(done); return true; }
+    try { await api.updateLibrary(library.id, body); onNotify(done); await reread(); return true; }
     catch (error) { onError(error); return false; }
     finally { setBusy(false); }
   };
@@ -96,15 +104,14 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
       for (const [position, library] of next.entries()) {
         if (library.order !== position) await api.updateLibrary(library.id, { order: position });
       }
-      await load();
-      onChanged?.();
+      await reread();
     } catch (error) { onError(error); }
     finally { setBusy(false); }
   };
   const remove = async (library: LibraryView, forget: boolean) => {
     if (!await askConfirm(t(forget ? "library.removeForgetConfirm" : "library.removeConfirm", { name: library.name }), t("common.remove"))) return false;
     setBusy(true);
-    try { await api.deleteLibrary(library.id, forget); placesOutdated(); await load(); onChanged?.(); onNotify(t("library.removed")); return true; }
+    try { await api.deleteLibrary(library.id, forget); setLibraries((rows) => rows.filter((row) => row.id !== library.id)); placesOutdated(); onNotify(t("library.removed")); await reread(); return true; }
     catch (error) { onError(error); return false; }
     finally { setBusy(false); }
   };
@@ -128,6 +135,7 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
         <button type="button" onClick={() => dismissOffer(offer.library.id)}>{t("split.dismiss")}</button>
       </div>
     </aside>}
+    {libraries.length > 0 && read === "failed" && <SettingsLoad failed onRetry={readAll}/>}
     {libraries.map((library, index) => <article className={`library-admin-row${library.unreachable ? " unreachable" : ""}`} key={library.id}>
       <div className="library-admin-head">
         <div className="library-admin-title">
@@ -170,9 +178,9 @@ export function LibraryManager({ restricted = false, onChanged, onError, onNotif
       onRemove={async (forget) => { if (await remove(editing, forget)) setEditing(null); }}/>
     }
     {picker && <RootPicker reroot={picker.reroot} onClose={() => setPicker(null)} onError={onError} onLibrariesChanged={onChanged}
-      onDone={async (message) => { setPicker(null); const rows = await load(); const updated = rows.find((row) => row.id === picker.reroot?.id); if (updated) setEditing(updated); onChanged?.(); onNotify(message); }}/>
+      onDone={async (message) => { setPicker(null); onNotify(message); const rows = await load().catch((error): LibraryView[] => { onError(error); return []; }); const updated = rows.find((row) => row.id === picker.reroot?.id); if (updated) setEditing(updated); onChanged?.(); }}/>
     }
-    {splitting && <LibrarySplitDialog library={splitting} onClose={() => setSplitting(null)}
+    {splitting && <LibrarySplitDialog library={splitting} onError={onError} onClose={() => setSplitting(null)}
       onApplied={() => { readAll(); onChanged?.(); }}/>}
   </div>;
 }
@@ -437,8 +445,10 @@ function RootPicker({ reroot, onClose, onDone, onError, onLibrariesChanged }:
       const library = reroot
         ? await api.updateLibrary(reroot.id, { root: selected, ...(pendingCreate ? { create: true } : {}) })
         : await api.createLibrary({ name: name.trim(), type, root: selected, autoScanMetadata, ...(readNfo ? { readNfo } : {}), ...(pendingCreate ? { create: true } : {}) });
-      if (scanNow) await api.startLibraryScan({ libraryId: library.id });
+      // The library is there by now: a scan that could not start is no reason to make it again.
+      const refused = scanNow ? await api.startLibraryScan({ libraryId: library.id }).then(() => null, (error: unknown) => ({ error })) : null;
       onDone(t(reroot ? "library.rerooted" : "library.created"));
+      if (refused) onError(refused.error);
     } catch (value) { applying.current = false; setError(describeError(value)); setBusy(false); }
   };
 

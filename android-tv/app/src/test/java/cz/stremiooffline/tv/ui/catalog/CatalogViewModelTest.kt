@@ -64,4 +64,24 @@ class CatalogViewModelTest {
     assertFalse(viewModel.state.hasMore)
     assertEquals(listOf("tt1", "tt2"), viewModel.state.items.map { it.id })
   }
+
+  @Test
+  fun `a failed next page says so, keeps the rows and can be asked for again`() = runTest(dispatcher) {
+    val api = api(listOf(meta("tt1")), listOf(meta("tt2")))
+    val viewModel = CatalogViewModel(api)
+    viewModel.start()
+    advanceUntilIdle()
+
+    api.failCatalog = true
+    viewModel.loadMore()
+    advanceUntilIdle()
+    assertTrue(viewModel.state.appendFailed)
+    assertEquals(listOf("tt1"), viewModel.state.items.map { it.id })
+
+    api.failCatalog = false
+    viewModel.loadMore()
+    advanceUntilIdle()
+    assertFalse(viewModel.state.appendFailed)
+    assertEquals(listOf("tt1", "tt2"), viewModel.state.items.map { it.id })
+  }
 }

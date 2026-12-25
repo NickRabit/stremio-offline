@@ -6,11 +6,13 @@ import android.content.Context
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
@@ -145,6 +147,28 @@ class DownloadsScreenTest {
     advancePoll()
     compose.onNodeWithTag(TagDownloadRow + "second").assertDoesNotExist()
     compose.onNodeWithTag(TagDownloadRow + "first").assertIsFocused()
+  }
+
+  private fun walkTo(id: String) {
+    compose.onNodeWithTag(TagDownloadRow + "j0").performSemanticsAction(SemanticsActions.RequestFocus)
+    repeat(id.removePrefix("j").toInt()) {
+      compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+      compose.waitForIdle()
+    }
+    compose.onNodeWithTag(TagDownloadRow + id).assertIsFocused()
+  }
+
+  @Test
+  fun `a failed job started again takes the remote along to its new place`() {
+    val api = FakeTvApi()
+    val jobs = (0..29).map { job("j$it", status = if (it == 29) "failed" else "downloading", order = it) }
+    api.downloadsValue = DownloadsResponseDto(jobs)
+    mount(api)
+    walkTo("j29")
+
+    api.downloadsValue = DownloadsResponseDto(jobs.map { if (it.id == "j29") it.copy(status = "downloading", order = -1) else it })
+    advancePoll()
+    compose.onNodeWithTag(TagDownloadRow + "j29").assertIsFocused().assertIsDisplayed()
   }
 
   @Test

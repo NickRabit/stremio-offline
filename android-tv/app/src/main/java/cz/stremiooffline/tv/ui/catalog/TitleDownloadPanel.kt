@@ -196,6 +196,8 @@ internal fun TitleDownloadPanel(
   }
 
   fun back() {
+    // Leaving now would drop the answer, and a second try would add it twice.
+    if (busy) return
     if (screen == TitleDownloadScreen.Library) {
       restoreTo = TagTitleDownloadLibrary
       screen = TitleDownloadScreen.Main

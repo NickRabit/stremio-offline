@@ -702,7 +702,7 @@ test("a lookup that exceeds the deadline omits its card, marks the row partial a
   assert.deepEqual(Object.keys(harness.data(ALICE).watchedSeries), ["tt1"], "a timeout never deletes the marker");
 });
 
-test("a marker whose show ran out of episodes is deleted, as it is today", async (t) => {
+test("a show that ran out of episodes has no row, and its marker waits for the next one", async (t) => {
   const harness = await mount({ libraries: [library({ id: "lib_00000001", root: "/media" })] });
   t.after(harness.close);
   harness.metaAnswer = { id: "tt1", type: "series", name: "Mine", videos: [{ season: 1, episode: 1, name: "Only" }] } as MetaItem;
@@ -710,7 +710,12 @@ test("a marker whose show ran out of episodes is deleted, as it is today", async
 
   const rows = await allRows(harness, ALICE);
   assert.deepEqual(rows.resume!.items, []);
-  assert.deepEqual(harness.data(ALICE).watchedSeries, {});
+  const marker = { name: "Mine", season: 1, episode: 1, updatedAt: "2024-01-02T00:00:00.000Z" };
+  assert.deepEqual(harness.data(ALICE).watchedSeries, { tt1: { ...marker, ended: true } });
+
+  harness.metaAnswer = { id: "tt1", type: "series", name: "Mine", videos: [{ season: 1, episode: 1, name: "Only" }, { season: 2, episode: 1, name: "Back" }] } as MetaItem;
+  assert.equal((await allRows(harness, ALICE)).resume!.items.length, 1, "the next season brings the row back");
+  assert.deepEqual(harness.data(ALICE).watchedSeries, { tt1: marker });
 });
 
 test("?rows= names which rows come back and an unknown name is ignored", async (t) => {
@@ -1610,7 +1615,13 @@ test("new episodes are newest first, only the caller's, and carry the title's po
   assert.equal(rows.episodes!.items[1]!.wide, images.proxied(wide));
   assert.equal(harness.metaCalls.filter((call) => call.id === "tt1").length, 1, "one title lookup serves both episodes");
   assert.deepEqual(harness.newEpisodesCalls, [ALICE]);
-  assert.deepEqual(harness.watched?.("tt1"), { season: 1, episode: 1 }, "the row reads the caller's markers");
+  assert.deepEqual({ ...harness.watched?.("tt1"), updatedAt: "" }, { season: 1, episode: 1, updatedAt: "" }, "the row reads the caller's markers");
+
+  // Starting an episode drops the marker of the show; what came before it stays watched.
+  harness.data(ALICE).watchedSeries = {};
+  harness.data(ALICE).progress = { "series:tt1:1:3": { position: 600, duration: 3_000, title: "Show", updatedAt: "2024-03-03T00:00:00.000Z" } };
+  await (await api(harness.base, "/api/home?rows=episodes", ALICE)).json();
+  assert.deepEqual(harness.watched?.("tt1"), { season: 1, episode: 2 });
 });
 
 const homeAddon = (key: string, showOnHome: boolean): AddonRecord => ({
@@ -2692,6 +2703,7 @@ test("a partial remote answer keeps whatever cards did land and marks the page p
   assert.deepEqual(all.items.map((item) => item.kind), ["library", "remote"]);
   assert.equal(all.total, 2);
   assert.equal(all.partial, true);
+  assert.equal((await allRows(harness, ALICE)).favorites!.partial, true, "and so does the shelf on Home");
 });
 
 test("favourites paging crosses the local tail and the remote pages without repeating a card", async (t) => {

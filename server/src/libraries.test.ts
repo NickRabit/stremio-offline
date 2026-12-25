@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { activeDeparted, automaticMetadataEnabled, carveOuts, defaultLibrary, DEPARTED_MAX, departedIdFor, libraryFor, libraryPath, libraryVisible, oncePerLibrary, parseLibraryPath, playingUnder, relativeWithin, resolveLibraryPath, sameFile, showsInContinueWatching, showsInFavorites, showsOnHome, toFs, toPosix, visibleLibraries, withProbedAccess, type DepartedLibrary, type LibraryRecord, queuedArtworkKey } from "./libraries.js";
+import { activeDeparted, automaticMetadataEnabled, carveOuts, defaultLibrary, DEPARTED_MAX, departedIdFor, libraryFor, libraryPath, libraryVisible, oncePerLibrary, parseLibraryPath, downloadingUnder, playingUnder, relativeWithin, resolveLibraryPath, sameFile, showsInContinueWatching, showsInFavorites, showsOnHome, toFs, toPosix, visibleLibraries, withProbedAccess, type DepartedLibrary, type LibraryRecord, queuedArtworkKey } from "./libraries.js";
 
 const library = (over: Partial<LibraryRecord> = {}): LibraryRecord => ({
   id: "lib_ab12cd34", name: "Filmy", type: "movie", root: "/media/filmy", enabled: true,
@@ -234,6 +234,20 @@ test("a playing session is found under the folder an operation wants", async () 
     assert.equal(await playingUnder([only, second], [url], path.join(root, "Other")), false, "a sibling does not");
     assert.equal(await playingUnder([only, second], [undefined, "https://example.test/x.mkv"], path.resolve(root)), false, "only library reads count");
     assert.equal(await playingUnder([only, second], [], path.resolve(root)), false, "nothing playing");
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("a download writing inside an item is seen, a waiting or finished one is not", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "downloading-"));
+  try {
+    await mkdir(path.join(root, "Show"), { recursive: true });
+    const only = library({ root });
+    const at = (status: string) => [{ target: `${only.id}/Show/01.mkv`, status }];
+    assert.equal(await downloadingUnder([only], at("downloading"), path.join(root, "Show")), true);
+    assert.equal(await downloadingUnder([only], at("checking"), path.join(root, "Show/01.mkv")), true, "the file itself counts");
+    assert.equal(await downloadingUnder([only], at("downloading"), path.join(root, "Other")), false);
+    assert.equal(await downloadingUnder([only], at("queued"), path.join(root, "Show")), false);
+    assert.equal(await downloadingUnder([only], at("completed"), path.join(root, "Show")), false);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

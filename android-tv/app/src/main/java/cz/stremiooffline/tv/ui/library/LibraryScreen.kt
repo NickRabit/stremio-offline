@@ -19,6 +19,7 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ import cz.stremiooffline.tv.data.RemoteItemDto
 import cz.stremiooffline.tv.data.LibraryDto
 import cz.stremiooffline.tv.data.MediaDto
 import cz.stremiooffline.tv.data.TvApi
+import cz.stremiooffline.tv.ui.components.AppendError
 import cz.stremiooffline.tv.ui.components.FilmIcon
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.FocusButton
@@ -67,6 +69,7 @@ import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.catalog.FolderIcon
 import cz.stremiooffline.tv.ui.catalog.localShufflePlayTarget
 import cz.stremiooffline.tv.ui.components.SettleOnReturn
+import cz.stremiooffline.tv.ui.components.WhenServerReturns
 import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.PlayTarget
@@ -77,7 +80,9 @@ import cz.stremiooffline.tv.ui.detail.episodeLabel
 import cz.stremiooffline.tv.ui.search.LibrarySearchScope
 import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.android.awaitFrame
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 
 internal const val UNREACHABLE_RECHECK_MS = 30_000L
@@ -85,6 +90,16 @@ const val TagLibraryBreadcrumb = "library_breadcrumb"
 const val TagLibraryAllGrid = "library_all_grid"
 const val TagLibraryShufflePanel = "library_shuffle_panel"
 const val TagLibraryShuffleAction = "library_shuffle_action"
+
+private class FolderOpening {
+  var path = ""
+  var job: Job? = null
+
+  fun cancel() {
+    job?.cancel()
+    job = null
+  }
+}
 
 private data class LibraryShuffleTarget(val path: String, val title: String)
 
@@ -172,6 +187,14 @@ fun LibraryRoute(
       }
     }
   }
+  // Only under the remote: the grid takes the focus when it arrives, and must not pull it off the rail.
+  var held by remember { mutableStateOf(false) }
+  WhenServerReturns(
+    api = api,
+    key = state.current?.path.orEmpty(),
+    away = state.error && state.away && held && backEnabled,
+    read = !state.loading && !state.error,
+  ) { viewModel.retry() }
   val scope = rememberCoroutineScope()
   val selectedPath = viewModel.selectedPath
   val requesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -275,6 +298,10 @@ fun LibraryRoute(
   var consumedSearchReturn by rememberSaveable { mutableIntStateOf(0) }
   // The card that opened each nested page, in page-stack order, so Back can focus it again.
   val openedBy = remember { mutableListOf<String>() }
+  // The folder being read before it opens: another press must not open it twice, and a person who
+  // has gone elsewhere meanwhile must not be taken into it.
+  val opening = remember { FolderOpening() }
+  LaunchedEffect(segment, backEnabled, state.pages.size) { opening.cancel() }
 
   // The filesystem breadcrumb only owns Back while the files half is showing; the remote half
   // pops its own stack through RemoteLibraryRoute below.
@@ -354,8 +381,11 @@ fun LibraryRoute(
   }
 
   fun openFolder(folder: BrowseItem.Folder) {
+    if (opening.path == folder.path && opening.job?.isActive == true) return
+    opening.cancel()
     restoreKey = ""
-    scope.launch {
+    opening.path = folder.path
+    opening.job = scope.launch {
       // A show opens as one series detail with its seasons, the way a media-server series does,
       // rather than as a grid of season folders. A show that cannot be read whole stays a folder.
       if (folder.titleType == "series") {
@@ -366,7 +396,9 @@ fun LibraryRoute(
         }
       }
       val result = runCatching { api.browse(folder.path, limit = LibraryViewModel.PAGE, skip = 0) }.getOrNull()
+      ensureActive()
       if (result == null) {
+        openedBy.add(folder.path.ifEmpty { folder.title })
         viewModel.open(folder.path, folder.title)
         return@launch
       }
@@ -381,7 +413,7 @@ fun LibraryRoute(
     }
   }
 
-  Box(modifier.fillMaxSize()) {
+  Box(modifier.fillMaxSize().onFocusChanged { held = it.hasFocus }) {
     Column(
       modifier = Modifier.fillMaxSize().padding(start = Tokens.SafeX, top = Tokens.SafeY, end = Tokens.SafeX),
       verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -544,7 +576,11 @@ fun LibraryRoute(
             else -> BoxWithConstraints(Modifier.fillMaxSize()) {
               val wideRoots = items.any { it is BrowseItem.Library }
               val columns = (((maxWidth.value + 18f) / if (wideRoots) 378f else 128f).toInt()).coerceAtLeast(1)
-              val grid = rememberLazyGridState()
+              // Every level scrolls on its own, and a return starts at the card that opened the level left.
+              val grid = key(state.pages.size, state.current?.path) {
+                val opener = items.indexOfFirst { item -> restoreKey.isNotEmpty() && item.path.ifEmpty { item.title } == restoreKey }
+                rememberLazyGridState(initialFirstVisibleItemIndex = opener.coerceAtLeast(0))
+              }
               SettleOnReturn(grid, restoreToken, selectedPath)
               LazyVerticalGrid(
                 state = grid,
@@ -566,9 +602,16 @@ fun LibraryRoute(
                     onMenu = { openShuffle(item) },
                     onClick = {
                       when (item) {
-                        is BrowseItem.Library -> viewModel.open(item.path, item.title)
+                        is BrowseItem.Library -> {
+                          opening.cancel()
+                          openedBy.add(key)
+                          viewModel.open(item.path, item.title)
+                        }
                         is BrowseItem.Folder -> openFolder(item)
-                        is BrowseItem.File -> onOpenDetail(DetailData.ofFile(item))
+                        is BrowseItem.File -> {
+                          opening.cancel()
+                          onOpenDetail(DetailData.ofFile(item))
+                        }
                       }
                     },
                     modifier = Modifier
@@ -593,6 +636,7 @@ fun LibraryRoute(
               }
             }
           }
+          if (state.appendFailed) AppendError(onRetry = { viewModel.loadMore() }, modifier = Modifier.align(Alignment.BottomCenter))
         }
       } else {
         RemoteLibraryRoute(

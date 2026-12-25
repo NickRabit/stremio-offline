@@ -1,5 +1,9 @@
 package cz.stremiooffline.tv.ui.settings
 
+import cz.stremiooffline.tv.data.SourceProfileDto
+import cz.stremiooffline.tv.data.SearchStateDto
+import cz.stremiooffline.tv.data.RecentSearchDto
+import cz.stremiooffline.tv.data.LanguageDto
 import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.HomeLayoutDto
 import cz.stremiooffline.tv.data.HomeLayoutEntryDto
@@ -12,6 +16,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -79,6 +84,198 @@ class SettingsViewModelTest {
     assertEquals(listOf("streamSortAway" to "size-asc"), api.settingsPatches)
     assertEquals("rule:balanced", viewModel.state.streamSortAway)
     assertEquals(ApiFailure.Forbidden, viewModel.state.error)
+  }
+
+  @Test
+  fun `a failed first read says so and is tried again`() = runTest(dispatcher) {
+    val api = fake()
+    api.settingsReadFailure = ApiFailure.Unreachable
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    runCurrent()
+    assertEquals(ApiFailure.Unreachable, viewModel.state.error)
+
+    api.settingsReadFailure = null
+    advanceUntilIdle()
+    assertNull(viewModel.state.error)
+    assertEquals("cs", viewModel.state.subtitleLanguage)
+    assertEquals(2, api.settingsCalls)
+  }
+
+  @Test
+  fun `the pickers get their languages after an outage that outlasted the first tries`() = runTest(dispatcher) {
+    val api = fake()
+    val offered = listOf(LanguageDto("cs", "Czech"))
+    api.languagesValue = offered
+    api.languagesFailure = ApiFailure.Unreachable
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertTrue(viewModel.languages.isEmpty())
+
+    api.languagesFailure = null
+    viewModel.readLists()
+    advanceUntilIdle()
+    assertEquals(offered, viewModel.languages)
+  }
+
+  @Test
+  fun `a history read before it was cleared does not bring it back`() = runTest(dispatcher) {
+    val api = fake()
+    api.searchStateValue = SearchStateDto(recent = listOf(RecentSearchDto("Heat", "now")))
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    val gate = CompletableDeferred<Unit>()
+    api.searchStateGate = gate
+    viewModel.readLists()
+    runCurrent()
+
+    viewModel.clearSearchHistory()
+    runCurrent()
+    gate.complete(Unit)
+    advanceUntilIdle()
+    assertTrue(viewModel.searchState!!.recent.isEmpty())
+  }
+
+  @Test
+  fun `source profiles added while the app runs are offered on the next visit`() = runTest(dispatcher) {
+    val api = fake()
+    api.sourceProfilesValue = listOf(SourceProfileDto(id = "rule:first"))
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    val profiles = listOf(SourceProfileDto(id = "rule:added"))
+    api.sourceProfilesValue = profiles
+
+    viewModel.readLists()
+    advanceUntilIdle()
+    assertEquals(profiles, viewModel.sourceProfiles)
+  }
+
+  @Test
+  fun `a late read does not become what a failed save goes back to`() = runTest(dispatcher) {
+    val api = fake()
+    val rows = listOf("resume", "favorites").map { HomeLayoutEntryDto(id = it, kind = "builtin", label = it, shown = true, added = true) }
+    api.homeLayoutValue = HomeLayoutResponseDto(rows = rows, layout = HomeLayoutDto(order = listOf("resume", "favorites")))
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    val gate = CompletableDeferred<Unit>()
+    api.homeLayoutGate = gate
+    viewModel.refreshHomeLayout()
+    runCurrent()
+    viewModel.toggleHomeRow("resume")
+    viewModel.flushHomeLayout()
+    runCurrent()
+    gate.complete(Unit)
+    advanceUntilIdle()
+
+    api.homeLayoutPatchFailure = ApiFailure.Unreachable
+    api.homeLayoutFailure = ApiFailure.Unreachable
+    viewModel.toggleHomeRow("favorites")
+    viewModel.flushHomeLayout()
+    advanceUntilIdle()
+    val shown = (viewModel.homeLayout as HomeLayoutState.Ready).rows.associate { it.id to it.shown }
+    assertEquals(mapOf("resume" to false, "favorites" to true), shown)
+  }
+
+  @Test
+  fun `a history that could not be cleared says so`() = runTest(dispatcher) {
+    val api = fake()
+    api.searchStateValue = SearchStateDto(recent = listOf(RecentSearchDto("Heat", "now")))
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    api.searchStateFailure = ApiFailure.Unreachable
+
+    viewModel.clearSearchHistory()
+    advanceUntilIdle()
+    assertEquals(ApiFailure.Unreachable, viewModel.state.error)
+    assertEquals(0, viewModel.historyCleared)
+    assertEquals(1, viewModel.searchState!!.recent.size)
+  }
+
+  @Test
+  fun `the rows show the account's values without waiting for the language list`() = runTest(dispatcher) {
+    val api = fake()
+    api.languagesGate = CompletableDeferred()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertEquals("cs", viewModel.state.subtitleLanguage)
+  }
+
+  @Test
+  fun `the app takes a new interface language only once the server has it`() = runTest(dispatcher) {
+    val api = fake()
+    api.settingsFailure = ApiFailure.Generic
+    val spoken = mutableListOf<String>()
+    val viewModel = SettingsViewModel(api, onLocale = { spoken += it })
+    advanceUntilIdle()
+
+    viewModel.setUiLanguage("de")
+    advanceUntilIdle()
+
+    assertEquals("en", viewModel.state.uiLanguage)
+    assertFalse("a refused language never reaches the app", "de" in spoken)
+
+    api.settingsFailure = null
+    viewModel.setUiLanguage("de")
+    assertFalse("de" in spoken)
+    advanceUntilIdle()
+    assertEquals("de", spoken.last())
+  }
+
+  @Test
+  fun `a language the server took but could not confirm is applied on the next visit`() = runTest(dispatcher) {
+    val api = fake()
+    val spoken = mutableListOf<String>()
+    val viewModel = SettingsViewModel(api, onLocale = { spoken += it })
+    advanceUntilIdle()
+    viewModel.setUiLanguage("cs")
+    advanceUntilIdle()
+
+    api.settingsFailure = ApiFailure.Unreachable
+    viewModel.setUiLanguage("de")
+    advanceUntilIdle()
+    assertEquals("cs", viewModel.state.uiLanguage)
+    api.settingsFailure = null
+    api.settingsValue = api.settingsValue.copy(uiLanguage = "de")
+
+    viewModel.readSettings()
+    advanceUntilIdle()
+    assertEquals("de", viewModel.state.uiLanguage)
+    assertEquals("de", spoken.last())
+  }
+
+  @Test
+  fun `quick presses are written in order and the newest one stays`() = runTest(dispatcher) {
+    val api = fake()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    val first = CompletableDeferred<Unit>()
+    api.settingsPatchGates[0] = first
+
+    viewModel.setAudioLanguage("de")
+    viewModel.setAudioLanguage("fr")
+    advanceUntilIdle()
+    assertEquals(listOf("audioLanguage" to "de"), api.settingsPatches)
+    assertEquals("fr", viewModel.state.audioLanguage)
+
+    api.settingsPatchFailuresAt[1] = ApiFailure.Generic
+    first.complete(Unit)
+    advanceUntilIdle()
+    assertEquals("the refused press goes back to what the server keeps", "de", viewModel.state.audioLanguage)
+    assertEquals("de", api.settingsValue.audioLanguage)
+  }
+
+  @Test
+  fun `a choice made before the first read answers wins over it`() = runTest(dispatcher) {
+    val api = fake()
+    val read = CompletableDeferred<Unit>()
+    api.settingsReadGate = read
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    runCurrent()
+    api.settingsPatchGates[0] = CompletableDeferred()
+    viewModel.setAudioLanguage("de")
+    read.complete(Unit)
+    advanceUntilIdle()
+    assertEquals("de", viewModel.state.audioLanguage)
+    assertEquals("cs", viewModel.state.subtitleLanguage)
   }
 
   @Test

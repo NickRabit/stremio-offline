@@ -37,7 +37,15 @@ export interface OpsResult {
   to?: string;
   error?: string;
   errorKey?: string;
+  /** A move that landed while its original could not be removed: the item is in both places. */
+  sourceLeft?: true;
 }
+
+/** The two refusals of a disk an owner can do something about, in words instead of a system code. */
+const diskErrorKey = (error: unknown): string | undefined => {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "EACCES" || code === "EPERM" ? "err.libraryNoAccess" : code === "ENOSPC" ? "err.noSpace" : undefined;
+};
 
 export interface OpsJournal {
   /** What `record` stored for this same item before a restart, or undefined. */
@@ -45,6 +53,8 @@ export interface OpsJournal {
   /** Stores `data` for the item now running and resolves once `library-ops.json` is
    *  written. Rejects if the write fails. */
   record(data: unknown): Promise<void>;
+  /** Says that the item was moved but its original stayed where it was. */
+  sourceLeft?(): void;
 }
 
 export interface OpsState {
@@ -332,7 +342,9 @@ export class LibraryOps {
       // The journal is per item: `recorded` is what a run before the crash wrote for this
       // same item, and `record` persists what this run is about to do before it touches
       // the disk. Both hang off the item the pump is walking, not off the job.
+      let sourceLeft = false;
       const journal: OpsJournal = {
+        sourceLeft: () => { sourceLeft = true; },
         recorded: job.step?.item === item ? job.step.data : undefined,
         record: async (data) => {
           job.step = { item, data };
@@ -362,11 +374,11 @@ export class LibraryOps {
           job.bytesTotal = Math.max(baseTotal, baseBytes + Math.max(0, total));
         }, journal);
         job.done += 1;
-        job.results.push({ path: item, ok: true, ...result });
+        job.results.push({ path: item, ok: true, ...result, ...(sourceLeft ? { sourceLeft: true as const } : {}) });
       } catch (error) {
         job.failed += 1;
         const reason = error instanceof Error ? error.message : String(error);
-        const errorKey = messageKeyOf(error);
+        const errorKey = messageKeyOf(error) ?? diskErrorKey(error);
         job.results.push({ path: item, ok: false, error: reason, errorKey });
         if (stopsBatch(errorKey)) {
           // Keep the disputed step for inspection, and leave the rest of this batch alone.

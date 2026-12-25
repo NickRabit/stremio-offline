@@ -113,6 +113,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   const showRemember = !exactSelected && Boolean(remember) && Boolean(profileId) && profileId !== (defaultProfileId ?? "");
   const legacyFollow = Boolean(follow?.followId && initial && !initial.sourceProfile);
   const profilesRequested = useRef(false);
+  const [profilesError, setProfilesError] = useState("");
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape" && !busy) onClose(); };
@@ -152,12 +153,15 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
     setProfileId(chosen.id);
     setProfilesState("ready");
   };
-  useEffect(() => {
-    if (!downloading || profilesRequested.current) return;
+  const readProfiles = () => {
     profilesRequested.current = true;
+    setProfilesError("");
     setProfilesState("loading");
     api.sourceProfiles().then((items) => { if (alive.current) chooseProfile.current(items); })
-      .catch(() => { if (alive.current) setProfilesState("unavailable"); });
+      .catch((failure) => { if (alive.current) { setProfilesState("idle"); setProfilesError(describeError(failure)); } });
+  };
+  useEffect(() => {
+    if (downloading && !profilesRequested.current) readProfiles();
   }, [downloading]);
 
   // The server is asked by the follow's id: the page behind hands over a new object with every redraw.
@@ -226,7 +230,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
             ...(target ? { target } : {}),
           },
         });
-        if (created) follow.onFollowed?.(updated);
+        follow.onFollowed?.(updated);
       } else if (onSubmit) {
         await onSubmit(selection, target ?? undefined);
         if (exactSource) writeSingleChoice(selectedProfile!.id);
@@ -250,7 +254,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   return <div ref={dialog} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-labelledby="bulk-dialog-title" onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <div className="panel identify-card dialog-split bulk-card">
       <div className="identify-head bulk-head"><div><span className="bulk-eyebrow">{label}</span><h2 id="bulk-dialog-title">{dialogTitle}</h2></div><button className="icon-button" aria-label={t("common.cancel")} disabled={busy} onClick={onClose}><X/></button></div>
-      <div className="dialog-body bulk-body">
+      <div className="dialog-body bulk-body" inert={busy}>
         {creating && <section className="bulk-section"><div className="bulk-section-head"><Bell/><div><h3>{t("follow.howHeading")}</h3></div></div>
           <div className="bulk-strategy" role="radiogroup" aria-label={t("follow.howHeading")}>{(child ? ["notify"] as const : ["notify", "download"] as const).map((mode) => <label key={mode} className={followMode === mode ? "selected" : ""}><input type="radio" name="follow-mode" value={mode} checked={followMode === mode} onChange={() => setFollowMode(mode)}/><span><strong>{t(mode === "notify" ? (isMovie ? "follow.movieNotify" : "follow.modeNotify") : (isMovie ? "follow.movieDownload" : "follow.modeDownload"))}</strong><small>{t(mode === "notify" ? (isMovie ? "follow.movieNotifyHint" : "follow.modeNotifyHint") : (isMovie ? "follow.movieDownloadHint" : "follow.modeDownloadHint"))}</small></span></label>)}</div>
         </section>}
@@ -270,6 +274,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
           <section className="bulk-section"><div className="bulk-section-head"><ListFilter/><div><h3>{t("rules.title")}</h3></div></div>
             {legacyFollow && <p className="identify-hint follow-warning">{t("rules.legacyFollowNote")}</p>}
             {profilesState === "loading" && <p className="identify-hint">{t("common.loading")}</p>}
+            {profilesError && <><p className="login-error" role="alert">{profilesError}</p><button type="button" className="secondary" onClick={readProfiles}>{t("common.retry")}</button></>}
             {profilesState === "unavailable" && <p className="identify-hint follow-warning">{t("rules.unavailable")}</p>}
             {(exactSource || profilesState === "ready") && <div className="bulk-strategy rules-choice" role="radiogroup" aria-label={t("rules.title")}>
               {exactSource && <label className={exactSelected ? "selected" : ""}><input type="radio" name="download-rules" value="exact-source" checked={exactSelected} onChange={() => { setExactSelected(true); setRememberProfile(false); }}/><span><strong>{t("rules.selectedSource")}</strong><small>{exactSource.label}</small></span></label>}

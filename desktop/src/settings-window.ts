@@ -19,6 +19,7 @@ export interface SettingsWindowOptions {
 export class SettingsWindow {
   private window: BrowserWindow | null = null;
   private opening: Promise<void> | null = null;
+  private generation = 0;
 
   constructor(private readonly options: SettingsWindowOptions) {}
 
@@ -53,13 +54,17 @@ export class SettingsWindow {
   }
 
   close(): void {
+    // One still being opened must not appear after the window it belongs to has gone.
+    this.generation += 1;
     const window = this.window;
     if (window === null || window.isDestroyed()) return;
     window.close();
   }
 
   private async create(): Promise<void> {
+    const generation = this.generation;
     const saved: WindowState | null = await readWindowState(this.options.userDataDir(), "settings");
+    if (generation !== this.generation) return;
     const restored = restoreBounds(
       saved,
       screen.getAllDisplays().map((display) => display.workArea),

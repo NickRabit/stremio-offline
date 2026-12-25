@@ -378,6 +378,27 @@ describe("Remote library ordering", () => {
   });
 });
 
+it("does not call a saved change failed when only the list cannot be read again", async () => {
+  const original = fetch;
+  let reads = 0;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = new URL(String(input), "http://localhost").pathname;
+    if (path === "/api/media-servers/libraries" && ++reads === 2) return json({ error: "Inventory unavailable" }, 503);
+    if (path === "/api/media-servers/mconn_1" && init?.method === "PATCH") return json(connection({ name: "Attic" }));
+    return original(input, init);
+  }));
+  await renderManager();
+  await click(buttonNamed("Rename")!);
+  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Attic");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  await click(buttonNamed("Save")!);
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+  expect(host.querySelector('.remote-error[role="alert"]')?.textContent).toContain("Inventory unavailable");
+});
+
 it("clears a failed reorder reload after the next successful move", async () => {
   libraryRows = [adminLibrary({ id: "rlib_a", name: "Alpha", order: 0 }), adminLibrary({ id: "rlib_b", name: "Beta", order: 1 })];
   const original = fetch;
@@ -473,6 +494,26 @@ describe("Plex sign-in", () => {
     });
     // Nothing of the new server shows anywhere yet, so the choice of its libraries comes next.
     expect(document.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe(en["mediaServer.discoverTitle"]);
+  });
+
+  it("waits on through a moment without the server", async () => {
+    kindsReply = [serverKind({ kind: "plex", upstreamSignOut: false, browseModes: ["titles"], sorts: ["name", "added"] })];
+    pinPolls = ["pending", { state: "linked", resources: plexResources }];
+    vi.spyOn(window, "open").mockReturnValue(null);
+    await renderManager();
+    const original = fetch;
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (down && String(input).includes("/plex/pins/")) return json({ error: "Bad gateway" }, 502);
+      return original(input, init);
+    }));
+    await click(buttonNamed("Connect server")!);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    await press(buttonNamed("Sign in with Plex")!);
+    expect(document.body.textContent).toContain(en["mediaServer.plexWaiting"]);
+    down = false;
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(document.querySelector('input[name="plex-server"][value="2"]')).not.toBeNull();
   });
 
   it("asks for a new code when the sign-in expires", async () => {

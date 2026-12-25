@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { renameWithRetry } from "./fs-retry.js";
+import { readTextWithRetry, renameWithRetry } from "./fs-retry.js";
 
 const locked = (code: string) => Object.assign(new Error(`rename ${code}`), { code });
 
@@ -58,4 +58,14 @@ test("the wait grows with every attempt", async () => {
   await renameWithRetry("a", "b", { platform: "win32", delayMs: 20, renameImpl });
   assert.equal(calls.length, 3);
   assert.ok(Date.now() - started >= 50, "20 ms after the first failure and 40 ms after the second");
+});
+
+test("a stored file locked on Windows is read again, a missing one is not", async () => {
+  const codes = ["EBUSY", "EPERM"];
+  const readImpl = async () => { const code = codes.shift(); if (code) throw locked(code); return "kept"; };
+  assert.equal(await readTextWithRetry("settings", { platform: "win32", delayMs: 0, readImpl }), "kept");
+  let asked = 0;
+  const missing = async (): Promise<string> => { asked += 1; throw locked("ENOENT"); };
+  await assert.rejects(readTextWithRetry("settings", { platform: "win32", delayMs: 0, readImpl: missing }), /ENOENT/);
+  assert.equal(asked, 1);
 });

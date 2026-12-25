@@ -201,16 +201,20 @@ export function NotificationSettings({ restricted = false, onNotify, onError }: 
   const disableBrowser = async () => {
     if (!browserEndpoint || !browserSubscriptionEndpoint) return;
     setBusy(true);
+    // Either side alone ends the notifications; only when neither let go are they still on.
+    let off = false;
     try {
       setView(await api.removePush(browserSubscriptionEndpoint));
+      off = true;
     } catch (error) {
       onError(error);
-    } finally {
-      try { await unsubscribeThisBrowser(); } catch { /* the server side is already removed */ }
+    }
+    try { await unsubscribeThisBrowser(); off = true; } catch { /* the server side may be removed already */ }
+    if (off) {
       setBrowserEndpoint(null);
       setBrowserSubscriptionEndpoint(null);
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   return <section className="panel settings-section notification-section">

@@ -75,6 +75,19 @@ describe("HomeLayoutSettings", () => {
     expect(labels()).toHaveLength(2);
   });
 
+  it("puts a switch back when the server refused the change", async () => {
+    vi.spyOn(api, "updateSettings").mockRejectedValue(new Error("disk full"));
+    await render();
+    const first = () => host.querySelector<HTMLInputElement>(".home-layout-switch input")!;
+    expect(first().checked).toBe(true);
+    homeLayout.mockRejectedValue(new Error("offline"));
+    await act(async () => { first().click(); });
+    expect(first().checked).toBe(false);
+    await flushSave();
+    expect(first().checked).toBe(true);
+    expect(host.textContent).not.toContain("could not be loaded");
+  });
+
   it("shows the because row's built-in label", async () => {
     homeLayout.mockResolvedValueOnce({
       rows: [
@@ -287,6 +300,16 @@ describe("HomeLayoutSettings", () => {
     mounted = false;
     await act(async () => { root.unmount(); });
     expect(update).toHaveBeenCalledWith({ homeLayout: { order: ["resume", "favorites", "completed", movie], hidden: ["completed", "favorites"], feeds: [] } });
+  });
+
+  it("says that a change sent on leaving was not saved", async () => {
+    vi.spyOn(api, "updateSettings").mockRejectedValue(new Error("offline"));
+    const onError = vi.fn();
+    await act(async () => { root.render(<HomeLayoutSettings disabled={false} onError={onError}/>); });
+    await act(async () => { host.querySelector<HTMLInputElement>('input[aria-label="Show Favourites"]')!.click(); });
+    mounted = false;
+    await act(async () => { root.unmount(); });
+    expect(onError).toHaveBeenCalledTimes(1);
   });
 
   it("does not let a slow reload overwrite a newer edit", async () => {

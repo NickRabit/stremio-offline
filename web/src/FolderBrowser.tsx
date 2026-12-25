@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ChevronRight, CornerLeftUp, FolderOpen, HardDrive } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { ChevronRight, CornerLeftUp, FolderOpen, HardDrive, RotateCw } from "lucide-react";
 import { api, describeError } from "./api";
 import { t } from "./i18n";
 import type { LibraryFolder, LibraryView } from "./types";
@@ -18,21 +18,25 @@ export function FolderBrowser({ libraries, folder, onFolder, onError, disabledPa
   onError: (message: string) => void;
   disabledPaths?: string[];
 }) {
-  const [folders, setFolders] = useState<LibraryFolder[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [answer, setAnswer] = useState<{ place: string; folders: LibraryFolder[]; failed?: boolean } | null>(null);
+  const [attempt, setAttempt] = useState(0);
   // Which libraries this walk may cross decides what a bare path means, so a picker that
   // switches between them has to load again even when the spelling of the path did not change.
   const scope = libraries.map((library) => library.id).join(",");
 
+  const place = `${scope}:${folder}`;
+  // Until the open folder answers, the rows still belong to the one before it.
+  const busy = answer?.place !== place;
+  const failed = !busy && Boolean(answer?.failed);
+  const folders = answer?.folders ?? [];
+
   useEffect(() => {
     let cancelled = false;
-    setBusy(true);
     void api.libraryFolders(folder)
-      .then((result) => { if (!cancelled) { setFolders(result.folders); onError(""); } })
-      .catch((value) => { if (!cancelled) onError(describeError(value)); })
-      .finally(() => { if (!cancelled) setBusy(false); });
+      .then((result) => { if (!cancelled) { setAnswer({ place, folders: result.folders }); onError(""); } })
+      .catch((value) => { if (!cancelled) { setAnswer({ place, folders: [], failed: true }); onError(describeError(value)); } });
     return () => { cancelled = true; };
-  }, [folder, scope, onError]);
+  }, [folder, place, onError, attempt]);
 
   // One library speaks bare paths on the wire, several name the library first.
   const qualified = libraries.length > 1;
@@ -42,7 +46,10 @@ export function FolderBrowser({ libraries, folder, onFolder, onError, disabledPa
   // libraries configured, of which an ordinary account may see fewer than two.
   const root = current && (folder === current.id || folder.startsWith(`${current.id}/`)) ? current.id : "";
   const relative = root ? (folder === root ? "" : folder.slice(root.length + 1)) : folder;
-  const open = (value: string) => onFolder(root ? (value ? `${root}/${value}` : root) : value);
+  // The row that was pressed goes away with its folder; the list keeps the keyboard's place.
+  const list = useRef<HTMLDivElement>(null);
+  const walk = (path: string) => { list.current?.focus({ preventScroll: true }); onFolder(path); };
+  const open = (value: string) => walk(root ? (value ? `${root}/${value}` : root) : value);
   const crumbs = relative ? relative.split("/") : [];
 
   return <>
@@ -53,14 +60,17 @@ export function FolderBrowser({ libraries, folder, onFolder, onError, disabledPa
         <button type="button" onClick={() => open(crumbs.slice(0, index + 1).join("/"))}>{name}</button>
       </span>)}
     </nav>
-    <div className="move-list">
+    <div className="move-list" ref={list} tabIndex={-1}>
       {relative && <button type="button" className="move-up" onClick={() => open(parentOf(relative))}>
         <CornerLeftUp/> {t("library.moveUp")}
       </button>}
-      {folders.map((item) => <button type="button" key={item.path} disabled={disabledPaths.includes(item.path)} onClick={() => onFolder(item.path)}>
+      {folders.map((item) => <button type="button" key={item.path} disabled={busy || disabledPaths.includes(item.path)} onClick={() => walk(item.path)}>
         <FolderOpen/> <span>{item.name}</span> <ChevronRight/>
       </button>)}
-      {!busy && !folders.length && <p className="identify-hint">{t("library.moveNoSubfolders")}</p>}
+      {failed && <button type="button" onClick={() => { list.current?.focus({ preventScroll: true }); setAnswer(null); setAttempt((count) => count + 1); }}>
+        <RotateCw/> <span>{t("common.retry")}</span>
+      </button>}
+      {!busy && !failed && !folders.length && <p className="identify-hint">{t("library.moveNoSubfolders")}</p>}
     </div>
   </>;
 }

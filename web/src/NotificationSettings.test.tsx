@@ -582,6 +582,28 @@ describe("NotificationSettings", () => {
     expect(push.unsubscribeThisBrowser).toHaveBeenCalledTimes(1);
   });
 
+  it("keeps the browser's row when neither the server nor the browser let go of it", async () => {
+    push.currentSubscription.mockResolvedValue({
+      endpoint: "browser-endpoint",
+      options: { applicationServerKey: new Uint8Array([1]) },
+    } as unknown as PushSubscription);
+    push.unsubscribeThisBrowser.mockRejectedValue(new Error("no"));
+    await renderAccount(accountView({
+      channels: { ntfy: false, push: true },
+      vapidPublicKey: "vapid-public",
+      destinations: [pushDestination()],
+    }));
+    const answering = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => init?.method === "DELETE"
+      ? new Response(JSON.stringify({ error: "offline" }), { status: 502, headers: { "content-type": "application/json" } })
+      : answering(input, init));
+    const turnOff = () => [...host.querySelectorAll<HTMLButtonElement>("button")]
+      .find((button) => button.textContent?.trim() === en["notifySettings.browserOff"]);
+    await act(async () => { turnOff()!.click(); await flush(); await flush(); });
+    expect(turnOff()).toBeDefined();
+    expect(turnOff()!.disabled).toBe(false);
+  });
+
   it("explains a blocked browser permission", async () => {
     vi.stubGlobal("Notification", { permission: "denied" });
     await renderAccount(accountView({

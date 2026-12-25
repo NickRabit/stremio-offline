@@ -307,4 +307,16 @@ describe("PersonView", () => {
     });
     expect(host.querySelectorAll("section[data-section='acting'] .browse-item")).toHaveLength(120);
   });
+
+  it("opens the last title asked for when two are clicked", async () => {
+    const { onOpenTitle } = await mount();
+    let resolveTitle!: (value: { id: string }) => void;
+    vi.spyOn(api, "personTitle").mockReturnValue(new Promise((resolve) => { resolveTitle = resolve; }));
+    await act(async () => { tile("Breaking Bad")!.click(); });
+    await act(async () => { tile("Pulp Fiction")!.click(); });
+    await act(async () => { resolveTitle({ id: "tt0903747" }); await flush(); });
+    expect(onOpenTitle).toHaveBeenCalledTimes(1);
+    expect(onOpenTitle).toHaveBeenCalledWith(expect.objectContaining({ id: "tt0110912" }));
+    expect(tile("Breaking Bad")!.disabled).toBe(false);
+  });
 });

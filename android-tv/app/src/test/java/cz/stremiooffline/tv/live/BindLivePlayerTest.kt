@@ -9,6 +9,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.media3.common.MediaItem
+import androidx.media3.common.util.Clock
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
@@ -148,8 +149,9 @@ class BindLivePlayerTest {
           target = PlayTarget(Progress.libraryKey("Show/E1.mkv"), "Show · E1", resume = false, path = "Show/E1.mkv", startAt = startAt),
           onExit = { exits++ },
           sources = sources,
+          // The film runs on the clock of the test; its own one runs ahead on a slow machine.
           createPlayer = { context: Context, _: OkHttpClient, _ ->
-            TestExoPlayerBuilder(context).setMediaSourceFactory(FakeMedia()).build().also { player = it }
+            TestExoPlayerBuilder(context).setClock(Clock.DEFAULT).setMediaSourceFactory(FakeMedia()).build().also { player = it }
           },
         )
       }
@@ -186,6 +188,12 @@ class BindLivePlayerTest {
 
     send(LiveAction.Resume)
     assertTrue(player.playWhenReady)
+  }
+
+  @Test
+  fun `a film opened in the middle never says it stands at its beginning`() {
+    mount(startAt = 500.0)
+    assertEquals(500.0, state()!!.position, 1.0)
   }
 
   @Test

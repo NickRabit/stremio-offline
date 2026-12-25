@@ -147,3 +147,14 @@ test("a suspended monitor measures no pace and does not warn", async () => {
   assert.equal(lines.some((entry) => entry.message === "The conversion is falling behind playback"), false);
   assert.equal(lines.find((entry) => entry.message === "Conversion ended")?.context?.ranSeconds, 30);
 });
+
+test("a wait still open when its session is forgotten leaves nothing behind", () => {
+  const pace = new SourcePace();
+  const arrived = pace.wait(() => "gone");
+  const other = pace.wait(() => "stays");
+  pace.forget("gone");
+  arrived();
+  other();
+  assert.equal(pace.read("gone").sourceMs, 0);
+  assert.ok(pace.read("stays").sourceMs > 0);
+});

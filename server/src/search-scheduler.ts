@@ -123,12 +123,20 @@ export class SearchScheduler {
       entry.state = "done";
       this.entries.delete(entry.id);
       this.settle(entry, "cancelled");
+      this.forgetIdle(entry.job.sessionId);
       return;
     }
     if (entry.state !== "active") return;
     entry.cancelRequested = true;
     this.settle(entry, "cancelled");
     entry.controller?.abort();
+  }
+
+  /** Whose turn is next matters only while a session has work; every search is a new session. */
+  private forgetIdle(sessionId: string): void {
+    for (const entry of this.entries.values()) if (entry.job.sessionId === sessionId) return;
+    this.lastClass.delete(sessionId);
+    for (const sourceClass of CLASSES) this.lastPool.delete(this.sessionClassKey(sessionId, sourceClass));
   }
 
   private classLimit(sourceClass: SearchSourceClass): number {
@@ -260,5 +268,6 @@ export class SearchScheduler {
       else this.poolActive.set(entry.job.poolKey, poolCount);
     }
     this.pump();
+    this.forgetIdle(entry.job.sessionId);
   }
 }

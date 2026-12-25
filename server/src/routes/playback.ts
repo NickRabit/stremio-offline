@@ -34,7 +34,7 @@ import { requestIsAway } from "../home-network.js";
 import type { RangeCache } from "../range-cache.js";
 import { RangeNotSatisfiable, ReadAheadFull, Superseded, UnexpectedAnswer, type OpenRange, type ReadAheadBlock, type RemoteReadAhead } from "../remote-read-ahead.js";
 import { redirectedHeaders, safeFetch, validateRemoteUrl } from "../security.js";
-import { SharedReadUnusable, asAnswered, versionOf, type KeptStart, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
+import { SharedReadUnusable, asAnswered, breakCounter, versionOf, type KeptStart, type SharedRead, type SharedReadAnswer, type SharedReader, type SharedRemoteReads } from "../shared-remote-read.js";
 import { compatible, continues, identityOf, inherited, merged, parseContentRange, validated, type ContentRange, type SourceIdentity } from "../source-identity.js";
 import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
@@ -87,6 +87,7 @@ export interface PlaybackDeps extends RouteContext {
   SOURCE_RETRY_MS: number;
   SOURCE_RESUMES: number;
   SOURCE_HEADER_MS: number;
+  SOURCE_SILENT_MS: number;
   SOURCE_QUIET_HEADER_MS: number;
 }
 
@@ -359,7 +360,9 @@ const readAheadPrefix = async (readAhead: RemoteReadAhead, first: ReadAheadBlock
  *  byte it reached. */
 async function writeBlocks(
   res: express.Response, readAhead: RemoteReadAhead, key: string, first: ReadAheadBlock,
-  position: number, last: number, open: OpenRange, signal: AbortSignal, progress: { position: number; identity?: SourceIdentity } = { position }, maxBlocks = READ_AHEAD_BLOCKS, user?: string,
+  position: number, last: number, open: OpenRange, signal: AbortSignal,
+  /** `waits` hears when the next bytes begin to be waited for and when they have come. */
+  progress: { position: number; identity?: SourceIdentity; waits?: (waiting: boolean) => void } = { position }, maxBlocks = READ_AHEAD_BLOCKS, user?: string,
   /** The blocks after the first reach to `last` in one. */
   restInOne = false,
 ): Promise<number> {
@@ -386,9 +389,11 @@ async function writeBlocks(
     const before = position;
     for await (const piece of readAhead.read(block, position, last + 1, signal)) {
       if (res.destroyed) return position;
+      progress.waits?.(false);
       position += piece.length;
       progress.position = position;
       if (!res.write(piece)) await once(res, "drain", { signal });
+      if (position <= last) progress.waits?.(true);
     }
     // A read that stopped because the client left ends here: taking the block again would loop
     // on it in microtasks and freeze the server (from the fresh Claude review).
@@ -455,8 +460,10 @@ async function sendPatched(req: express.Request, res: express.Response, target: 
 
 export function registerPlaybackRoutes(app: express.Application, deps: PlaybackDeps): void {
   const seekIndexPatches = new SeekIndexPatches();
-  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, subtitleSync, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_QUIET_HEADER_MS } = deps;
+  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, subtitleSync, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS } = deps;
   const refusingSources = new Map<string, number>();
+  /** The session a resource is being started for, until the start answers and it gets its owner. */
+  const startingSessions = new Map<string, string>();
 
   /** The synchronous local guard on a playback session's own resource: a remote original whose
    *  owner proof is no longer current is refused before any body is written. */
@@ -557,6 +564,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (remote) await authorizeShared(stream, owner, controller.signal);
     requireAccess(req, need);
     const prepared = mediaResources.mediaStream(stream, owner);
+    options.onSession = (id) => { startingSessions.set(prepared.resourceId, id); };
     let started;
     const subtitleIds: Record<string, string> = {};
     try {
@@ -588,7 +596,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       finally { mediaResources.remove(prepared.resourceId); }
       if (controller.signal.aborted && res.destroyed) return;
       throw error;
-    }
+    } finally { startingSessions.delete(prepared.resourceId); }
     // Bytes are counted by the proxy or by the library; only the item itself is added here,
     // so that "how much there was" is not limited to downloads.
     void stats.complete(playbackMeta(prepared.stream));
@@ -669,7 +677,11 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const id = String(req.params.id);
     beforeConversion(id);
     const channelLimit = req.body.maxAudioChannels === undefined ? undefined : maxAudioChannels(req.body.maxAudioChannels);
-    const value = await playback.escalate(id, Number(req.body.time) || 0, req.body.stalled === true, channelLimit);
+    const { audio, subtitle } = req.body;
+    const value = await playback.escalate(id, Number(req.body.time) || 0, req.body.stalled === true, channelLimit, {
+      ...(Number.isInteger(audio) ? { audio } : {}),
+      ...(subtitle === null || Number.isInteger(subtitle) ? { subtitle } : {}),
+    });
     guardOwned(id);
     res.json(playbackResponse(value));
   }));
@@ -910,6 +922,42 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // layout check itself reads the file as it is.
     const mp4 = !headerRead && req.method === "GET" ? mp4Patches.get(mp4SourceKey(resource.stream)) : undefined;
     if (mp4) patchResponse(res, mp4);
+    /** FFmpeg waits from the request to the first byte, and through every pick-up, as much as
+     *  between two pieces. One wait at a time; whatever way the answer ends, it ends too. */
+    const sourceWaits = (owner: () => string | undefined) => {
+      let end: (() => void) | undefined;
+      const sourceArrived = () => { end?.(); end = undefined; };
+      const paced = () => owner() ?? startingSessions.get(resource.parent ?? resource.id);
+      const awaitSource = () => { if (internal && !res.destroyed) end ??= sourcePace.wait(paced); };
+      if (internal) res.once("close", sourceArrived);
+      let arrived: number | undefined;
+      /** For a transfer that only says when it waits: the time in between is the reader's. */
+      const waits = (waiting: boolean) => {
+        const reader = internal && arrived !== undefined ? paced() : undefined;
+        if (waiting && reader) sourcePace.note(reader, 0, performance.now() - arrived!, 0);
+        if (waiting) awaitSource(); else sourceArrived();
+        arrived = waiting ? undefined : performance.now();
+      };
+      /** The film as it is, with every wait for its next piece counted. */
+      const counted = (body: ReadableStream<Uint8Array>): ReadableStream<Uint8Array> => {
+        if (!internal) return body;
+        const reader = body.getReader();
+        return new ReadableStream<Uint8Array>({
+          async pull(controller) {
+            waits(true);
+            try {
+              const { done, value } = await reader.read();
+              if (done) return controller.close();
+              const session = paced();
+              if (session) sourcePace.note(session, 0, 0, value.length);
+              controller.enqueue(value);
+            } finally { waits(false); }
+          },
+          cancel: (reason) => reader.cancel(reason),
+        }, { highWaterMark: 0 });
+      };
+      return { awaitSource, sourceArrived, waits, counted };
+    };
     if (isRemoteMediaStream(resource.stream)) {
       // A media-server original is a single file, never a playlist, and it leaves only through
       // the scoped transport: the internal address is never resolved as a URL here.
@@ -924,6 +972,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         res.once("close", () => clearInterval(heartbeat));
       }
       countBytes(res, playbackMeta(resource.stream), ownerNow);
+      const { awaitSource, sourceArrived, waits, counted } = sourceWaits(ownerNow);
       const controller = new AbortController();
       res.on("close", () => { if (!res.writableEnded) controller.abort(); });
       // The body is cancelled without waiting: a source may never settle the cancel promise.
@@ -949,6 +998,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         const asked = wanted[2] ? Number(wanted[2]) : undefined;
         let first: ReadAheadBlock | undefined;
         let ordinary = false;
+        awaitSource();
         try {
           // A block already held was read under an earlier open; the owner is checked again here.
           if (remoteReadAhead.find(key, position)) mediaSources.assertCurrent(resource.stream, owner);
@@ -975,7 +1025,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             return void res.status(416).end();
           }
           try {
-            const progress: { position: number; identity?: SourceIdentity } = { position };
+            const progress = {
+              position, identity: undefined as SourceIdentity | undefined,
+              waits,
+            };
             let broke = false;
             // A block that broke off is picked up from the byte it reached by the transfer below.
             try { await writeBlocks(res, remoteReadAhead, key, first, position, last, open, controller.signal, progress); }
@@ -985,18 +1038,21 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
             if (!broke && position > last) return void res.end();
             // The rest is the film itself, as one ordinary transfer from where the blocks end.
             if (!broke && !await stillReading(res)) return;
+            awaitSource();
             const rest = await open(`bytes=${position}-${asked ?? ""}`, controller.signal);
+            sourceArrived();
             // The rest must start at the next byte of the same version and reach the promised end;
             // anything past it is not sent.
             const answered = parseContentRange(rest.headers.get("content-range"));
             if (rest.status !== 206 || answered?.start !== position || answered.end < last || !rest.body
               || !continues(progress.identity ?? { size: first.size }, identityOf(rest))) { discard(rest.body); res.destroy(); return; }
-            await sendExactly(rest.body, res, last - position + 1, controller.signal);
+            await sendExactly(counted(rest.body), res, last - position + 1, controller.signal);
           } catch { if (!res.writableEnded) res.destroy(); }
           return;
         }
       }
       let upstream: Response;
+      awaitSource();
       try {
         upstream = await mediaSources.open(resource.stream, owner, {
           method: req.method === "HEAD" ? "HEAD" : "GET",
@@ -1005,6 +1061,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       } catch (error) {
         return openFailed(error);
       }
+      sourceArrived();
       if (res.destroyed || res.writableEnded || controller.signal.aborted) { discard(upstream.body); return; }
       try { mediaSources.assertCurrent(resource.stream, owner); }
       catch { discard(upstream.body); throw new ResourceError(404, "RESOURCE_NOT_FOUND"); }
@@ -1024,7 +1081,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       // The stream pipeline on this response is what crosses Node's default of ten `close`
       // listeners. One slot, not a raised global default.
       res.setMaxListeners(res.getMaxListeners() + 1);
-      try { await pipeline(Readable.fromWeb(upstream.body as never), res, { signal: controller.signal }); }
+      try { await pipeline(Readable.fromWeb(counted(upstream.body) as never), res, { signal: controller.signal }); }
       catch { if (res.headersSent) res.destroy(); else throw new AppError("The media server is unavailable.", "err.mediaServerUnavailable", 502); }
       return;
     }
@@ -1060,6 +1117,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // and it lasts the whole film. Asked once up front, it would never be credited to anyone.
     let owner = ownedSession;
     const ownerNow = () => (owner ??= findOwner()) ?? addonPlayback;
+    const { awaitSource, sourceArrived, waits } = sourceWaits(ownerNow);
     if (ownedSession && !opening) {
       playback.touch(ownedSession);
       const heartbeat = setInterval(() => playback.touch(ownedSession), 30_000);
@@ -1275,6 +1333,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       let first: ReadAheadBlock | undefined;
       // Only a source this request has asked itself says where it leads now.
       const askedHere = !remoteReadAhead.find(key, start, user);
+      awaitSource();
       try {
         // A demuxer's block starts at the 64 KiB boundary below what it asked for, which is where
         // a WebKit player asks for the same part of the film.
@@ -1323,7 +1382,9 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           res.setHeader("content-range", `bytes */${first.size}`);
           return void res.status(416).end();
         }
-        const progress: { position: number; identity?: SourceIdentity } = { position: start };
+        const progress: { position: number; identity?: SourceIdentity; waits: (waiting: boolean) => void } = {
+          position: start, waits,
+        };
         let broke = false;
         // A media server's read near the end of the file is kept to its end (see READ_AHEAD_TAIL).
         const tail = internal && !heldRead && last === first.size - 1 && first.size - start <= READ_AHEAD_TAIL;
@@ -1560,6 +1621,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     /** Where the record of the source's versions stood when it was asked (see `superseded` below). */
     let askedAt = remoteReadAhead.mark();
     for (; ; attempt += 1) {
+      awaitSource();
       try {
         upstream = await fetchSource(
           { method: req.method === "HEAD" ? "HEAD" : "GET", headers },
@@ -1707,7 +1769,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
       // A player's reads may already wait on a shared read this one opened: a body that never
       // comes holds them no longer than a source that stops sending would (see SharedRead).
       let sniffed: Awaited<ReturnType<typeof sniffPlaylist>>;
-      try { sniffed = await sniffPlaylist(upstream.body, controller.signal, shared ? sharedReads.limits.silentMs : undefined); }
+      try { sniffed = await sniffPlaylist(upstream.body, controller.signal, shared ? sharedReads.limits.silentMs : internal ? SOURCE_HEADER_MS : undefined); }
       catch (error) {
         shared?.read.refuse();
         if (res.destroyed || res.writableEnded) return;
@@ -1980,12 +2042,28 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // Worth keeping only while it is still short: a longer read is the picture going by.
     let keep: Buffer[] | undefined = req.method === "GET" && !unplaced ? [] : undefined;
     let kept = 0;
-    for (let resumed = 0; ; ) {
+    const broken = breakCounter();
+    // A source may let a connection die without closing it, above all one nobody read from for a
+    // while. Only the wait for the source counts, never the time the player takes.
+    let silent: NodeJS.Timeout | undefined;
+    const unwatch = () => clearTimeout(silent);
+    const watch = () => {
+      unwatch();
+      const current = body as Partial<Readable>;
+      if (expected === undefined || unplaced || !current.destroy) return;
+      silent = setTimeout(() => current.destroy!(new Error("The source stopped sending.")), SOURCE_SILENT_MS);
+    };
+    for (;;) {
       let broke: unknown;
       let waitingSince = performance.now();
+      awaitSource();
       try {
+        watch();
         for await (const chunk of body) {
+          unwatch();
           const arrived = performance.now();
+          const waited = internal ? 0 : arrived - waitingSince;
+          sourceArrived();
           // Never more than was asked for: a source picking the transfer up runs to the end of the
           // file, and a body longer than the length already promised breaks the response itself.
           const piece = expected === undefined ? chunk as Buffer : (chunk as Buffer).subarray(0, expected - delivered);
@@ -1998,11 +2076,14 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
           // Which side this transfer waits on tells a slow source from an FFmpeg that cannot keep up.
           const taken = performance.now();
           const paced = ownerNow();
-          if (paced) sourcePace.note(paced, arrived - waitingSince, taken - arrived, piece.length);
+          if (paced) sourcePace.note(paced, waited, taken - arrived, piece.length);
           waitingSince = taken;
           if (expected !== undefined && delivered >= expected) break;
+          awaitSource();
+          watch();
         }
       } catch (error) { broke = error; }
+      finally { unwatch(); }
       if (res.destroyed || res.writableEnded || controller.signal.aborted) {
         // What it read before it left is what the next one will ask for first.
         if (keep && !alreadySent && delivered && expected !== undefined) {
@@ -2018,15 +2099,15 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         }
         break;
       }
-      if (resumed >= SOURCE_RESUMES || expected === undefined || !short || unplaced) {
+      const resumed = broken(delivered);
+      if (resumed > SOURCE_RESUMES || expected === undefined || !short || unplaced) {
         noteQuiet(resource.parent ?? resource.id);
         log("WARN", "The transfer from the source broke off", {
-          req: req.id, url: raw, range: req.headers.range, delivered, expected, resumed,
+          req: req.id, url: raw, range: req.headers.range, delivered, expected, resumed: resumed - 1,
           reason: broke instanceof Error ? broke.message : broke === undefined ? "it ended early" : String(broke),
         });
         throw broke ?? new Error("The source ended the transfer early.");
       }
-      resumed += 1;
       log("WARN", "The transfer broke off, picking it up where it stopped", { req: req.id, url: raw, at: from + delivered, delivered, expected, resumed });
       // One break is a hiccup and is picked up at once; a host that keeps breaking waits.
       if (resumed > 1) await sleep(SOURCE_RETRY_MS * resumed);

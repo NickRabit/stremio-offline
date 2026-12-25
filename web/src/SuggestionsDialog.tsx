@@ -60,6 +60,8 @@ export function SuggestionsDialog(
   const [rows, setRows] = useState<SuggestionRow[] | null>(null);
   const [busy, setBusy] = useState("");
   const [error, setError] = useState("");
+  const [readFailed, setReadFailed] = useState(false);
+  const [readTry, setReadTry] = useState(0);
   /** The applied row already taken out of the list. A parent that re-renders while the
    *  applied key stays set must not filter and reload again for the same answer. */
   const consumedApplied = useRef<string | null>(null);
@@ -77,17 +79,19 @@ export function SuggestionsDialog(
   useEffect(() => {
     if (!appliedKey || consumedApplied.current === appliedKey) return;
     consumedApplied.current = appliedKey;
-    setRows((current) => (current ?? []).filter((item) => item.key !== appliedKey));
+    setRows((current) => current && current.filter((item) => item.key !== appliedKey));
     onChanged();
   }, [appliedKey, onChanged]);
 
   useEffect(() => {
     let cancelled = false;
+    setReadFailed(false);
+    setError("");
     void api.librarySuggestions(libraryId)
       .then((result) => { if (!cancelled) setRows(result.items); })
-      .catch((value) => { if (!cancelled) { setError(describeError(value)); setRows([]); } });
+      .catch((value) => { if (!cancelled) { setError(describeError(value)); setReadFailed(true); } });
     return () => { cancelled = true; };
-  }, [libraryId]);
+  }, [libraryId, readTry]);
 
   const act = async (row: SuggestionRow, confirm: boolean) => {
     setBusy(row.key); setError("");
@@ -110,8 +114,9 @@ export function SuggestionsDialog(
         <button type="button" className="icon-button" aria-label={t("common.cancel")} onClick={onClose}><X/></button>
       </div>
       <div className="dialog-body">
-      {error && <p className="login-error">{error}</p>}
-      {!rows && <p className="identify-hint">{t("common.loading")}</p>}
+      {error && <p className="login-error" role="alert">{error}</p>}
+      {readFailed && <button type="button" className="secondary" onClick={() => setReadTry((count) => count + 1)}>{t("common.retry")}</button>}
+      {!rows && !readFailed && <p className="identify-hint">{t("common.loading")}</p>}
       {rows && !rows.length && <p className="identify-hint">{t("library.suggestionsEmpty")}</p>}
       {rows && rows.length > 0 && <>
         <p className="identify-hint">{t("library.suggestionsLead")}</p>

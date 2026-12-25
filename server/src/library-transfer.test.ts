@@ -4,7 +4,7 @@ import { chmod, mkdtemp, mkdir, readFile, readlink, rm, stat, symlink, writeFile
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { removeMovedSource, renameAcross, transferLibraryPath } from "./library-transfer.js";
+import { clearStaging, removeMovedSource, renameAcross, transferLibraryPath } from "./library-transfer.js";
 
 test("copy stages a tree and reports byte progress", async () => {
   const root = await mkdtemp(path.join(tmpdir(), "stremio-transfer-"));
@@ -22,6 +22,26 @@ test("copy stages a tree and reports byte progress", async () => {
     assert.deepEqual(progress.at(-1), [10, 10]);
     await assert.rejects(stat(`${target}.part`));
     assert.deepEqual(readdirSync(root).sort(), ["source", "target"]);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("the staging name is told before the copy starts, and only such a name is ever cleared", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "transfer-staging-"));
+  try {
+    await writeFile(path.join(root, "a.mkv"), "video");
+    const target = path.join(root, "b.mkv");
+    let name = "";
+    await transferLibraryPath(path.join(root, "a.mkv"), target, false, undefined, {
+      staging: async (value) => { name = value; assert.equal(await stat(path.join(root, value)).catch(() => undefined), undefined); },
+      beforePublish: async (staged) => { assert.equal(path.basename(staged), name); },
+      beforeSourceRemoval: async () => undefined,
+    });
+    await writeFile(path.join(root, name), "half");
+    for (const other of [undefined, "a.mkv", "../a.mkv", "b.mkv.part"]) await clearStaging(target, other);
+    assert.equal((await stat(path.join(root, "a.mkv"))).isFile(), true);
+    assert.equal((await stat(path.join(root, name))).isFile(), true);
+    await clearStaging(target, name);
+    assert.equal(await stat(path.join(root, name)).catch(() => undefined), undefined);
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 

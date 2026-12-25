@@ -69,6 +69,10 @@ const listVideoFiles = async (
   }
 };
 
+/** The number has to follow the name, or "Star" would claim the episodes of "Star Trek". */
+const namesEpisodeOf = (file: string, series: string): boolean =>
+  file.startsWith(series) && /^[\s._-]*(?:\(?(?:19|20)\d{2}\)?[\s._-]+)?[se]?\d/i.test(file.slice(series.length));
+
 export async function episodesInTarget(input: {
   root: string;
   settings: DownloadTargetSettings;
@@ -90,7 +94,7 @@ export async function episodesInTarget(input: {
   const prefix = input.settings.layout === "flat" ? safeName(input.seriesTitle) : undefined;
   const numbers = new Set<string>();
   for (const file of files) {
-    if (prefix !== undefined && !path.posix.basename(file).startsWith(prefix)) continue;
+    if (prefix !== undefined && !namesEpisodeOf(path.posix.basename(file), prefix)) continue;
     const numbered = episodeNumberOf(file, undefined);
     if (numbered) numbers.add(episodeKey(numbered.season, numbered.episode));
   }

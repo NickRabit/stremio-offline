@@ -107,6 +107,17 @@ const fill = async (value: string, selector = ".profile-pin") => {
 };
 
 describe("ProfileSwitcher", () => {
+  it("offers another try when the accounts could not be read", async () => {
+    profilesMock.mockRejectedValueOnce(new Error("offline"));
+    await mount();
+    const again = [...document.body.querySelectorAll("button")].find((button) => button.textContent === "Try again")!;
+    await act(async () => { again.click(); });
+    expect(document.body.querySelector("[role=dialog]")!.contains(document.activeElement)).toBe(true);
+    expect(document.body.querySelector(".profile-row.current")).not.toBeNull();
+    expect(document.body.querySelector(".login-error")).toBeNull();
+    expect([...document.body.querySelectorAll("button")].some((button) => button.textContent === "Try again")).toBe(false);
+  });
+
   it("marks the current profile without making it selectable", async () => {
     await mount();
 
@@ -461,6 +472,19 @@ describe("ProfileSwitcher", () => {
       name: "stremio-offline-account",
       message: { type: "account-changed" },
     });
+  });
+
+  it("drops a removed account from the list and offers another read when the list did not come back", async () => {
+    profilesMock
+      .mockResolvedValueOnce({ profiles: profiles(), canAdd: false, canSignOut: true, canRemove: true })
+      .mockRejectedValueOnce(new Error("offline"));
+    vi.spyOn(api, "forgetProfile").mockResolvedValue();
+    await mount();
+    await act(async () => { document.body.querySelector<HTMLButtonElement>('[aria-label="Remove Alice from this device"]')!.click(); });
+    await fill("2468");
+    await act(async () => { button("Remove")!.click(); await flush(); });
+    expect(document.body.querySelector(".profile-list")!.textContent).not.toContain("Alice");
+    expect(button("Try again")).toBeTruthy();
   });
 
   it("removes an account after its PIN and refreshes the listed accounts", async () => {

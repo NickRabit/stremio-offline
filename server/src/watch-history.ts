@@ -195,7 +195,8 @@ export function contiguousWatchedEnd(
   return last;
 }
 
-/** Writes a manual mark for one item. */
+/** Writes a manual mark for one item. `owned` says that `data.watched` is already the caller's own
+ *  copy: marking thousands of episodes would otherwise copy the whole history once for each. */
 export function markItem(
   data: UserData,
   kind: WatchedKind,
@@ -204,6 +205,7 @@ export function markItem(
   episode: number,
   watched: boolean,
   now: Date,
+  owned = false,
 ): boolean {
   const read = (): boolean => kind === "movie"
     ? isFilmWatched(data, ids)
@@ -220,7 +222,7 @@ export function markItem(
 
   const key = watchedItemKey(kind, ids[0]!, season, episode);
   const at = now.toISOString();
-  const next = { ...rows };
+  const next = owned ? rows : { ...rows };
   for (const id of ids.slice(1)) delete next[watchedItemKey(kind, id, season, episode)];
   next[key] = watched
     ? {

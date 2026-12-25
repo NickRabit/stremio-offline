@@ -11,6 +11,7 @@ import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.CatalogApi
 import cz.stremiooffline.tv.data.CatalogDto
 import cz.stremiooffline.tv.data.MetaDto
+import cz.stremiooffline.tv.ui.components.serverAway
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -24,6 +25,10 @@ data class CatalogState(
   val loading: Boolean = true,
   val loadingMore: Boolean = false,
   val error: Boolean = false,
+  /** The error on screen is a server that did not answer, so it may go away by itself. */
+  val away: Boolean = false,
+  /** The next page failed; the rows stay and [loadMore] asks again. */
+  val appendFailed: Boolean = false,
 ) {
   val current: CatalogDto? get() = catalogs.getOrNull(catalogIndex)
   val genres: List<String> get() = current?.genreOptions.orEmpty()
@@ -48,8 +53,8 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
       state = state.copy(loading = true, error = false)
       val catalogs = try {
         api.catalogs()
-      } catch (_: ApiError) {
-        state = state.copy(loading = false, error = true)
+      } catch (error: ApiError) {
+        state = state.copy(loading = false, error = true, away = error.serverAway)
         return@launch
       }
       state = state.copy(catalogs = catalogs, catalogIndex = 0, genre = "")
@@ -70,6 +75,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
       loading = true,
       loadingMore = false,
       error = false,
+      appendFailed = false,
     )
     job = viewModelScope.launch { load(reset = true) }
   }
@@ -77,7 +83,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
   fun setGenre(genre: String) {
     if (genre == state.genre) return
     job?.cancel()
-    state = state.copy(genre = genre, items = emptyList(), skip = 0, hasMore = true, loading = true, loadingMore = false, error = false)
+    state = state.copy(genre = genre, items = emptyList(), skip = 0, hasMore = true, loading = true, loadingMore = false, error = false, appendFailed = false)
     job = viewModelScope.launch { load(reset = true) }
   }
 
@@ -94,7 +100,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
       return
     }
     job?.cancel()
-    state = state.copy(items = emptyList(), skip = 0, hasMore = true, loading = true, loadingMore = false, error = false)
+    state = state.copy(items = emptyList(), skip = 0, hasMore = true, loading = true, loadingMore = false, error = false, appendFailed = false)
     job = viewModelScope.launch { load(reset = true) }
   }
 
@@ -103,11 +109,11 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
     val from = if (reset) 0 else state.skip
     val page = try {
       api.catalog(catalog.addonKey, catalog.type, catalog.id, from, state.genre.ifEmpty { null })
-    } catch (_: ApiError) {
+    } catch (error: ApiError) {
       state = if (reset) {
-        state.copy(items = emptyList(), loading = false, loadingMore = false, error = true, hasMore = false)
+        state.copy(items = emptyList(), loading = false, loadingMore = false, error = true, away = error.serverAway, hasMore = false)
       } else {
-        state.copy(loadingMore = false)
+        state.copy(loadingMore = false, appendFailed = true)
       }
       return
     }
@@ -124,6 +130,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
       loading = false,
       loadingMore = false,
       error = false,
+      appendFailed = false,
     )
   }
 

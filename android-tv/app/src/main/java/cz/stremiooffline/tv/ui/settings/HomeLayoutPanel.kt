@@ -2,6 +2,7 @@
 
 package cz.stremiooffline.tv.ui.settings
 
+import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -152,6 +153,13 @@ fun HomeLayoutPanel(
     restoreId = null
   }
 
+  // The rows replace the empty panel that held the focus until the server answered.
+  LaunchedEffect(ready?.known) {
+    if (ready?.known != true || actionId != null) return@LaunchedEffect
+    awaitFrame()
+    runCatching { firstFocus.requestFocus() }
+  }
+
   fun leaveAction() {
     restoreId = actionId
     actionId = null
@@ -165,7 +173,8 @@ fun HomeLayoutPanel(
     initialFocus = firstFocus,
     scroll = false,
   ) {
-    if (ready == null) {
+    if (ready == null || !ready.known) {
+      ready?.failure?.let { HomeLayoutError(ready.message ?: stringResource(it.messageRes())) }
       Box(Modifier.fillMaxSize().focusRequester(firstFocus).focusable())
       return@SidePanel
     }
@@ -218,17 +227,22 @@ fun HomeLayoutPanel(
       val failure = ready.failure
       if (failure != null) {
         item(key = "error") {
-          Text(
-            ready.message ?: stringResource(failure.messageRes()),
-            color = Tokens.Red,
-            fontSize = 11.sp,
-            lineHeight = 16.sp,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp).testTag(TagHomeLayoutError),
-          )
+          HomeLayoutError(ready.message ?: stringResource(failure.messageRes()))
         }
       }
     }
   }
+}
+
+@Composable
+private fun HomeLayoutError(text: String) {
+  Text(
+    text,
+    color = Tokens.Red,
+    fontSize = 11.sp,
+    lineHeight = 16.sp,
+    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp).testTag(TagHomeLayoutError),
+  )
 }
 
 /** One arrangeable row: its label, a shown/hidden mark, and OK to open its actions. */
@@ -248,10 +262,7 @@ private fun HomeLayoutRowView(
       .focusable()
       .semantics(mergeDescendants = true) {}
       .onPreviewKeyEvent { event ->
-        val pressed = event.type == KeyEventType.KeyDown &&
-          (event.key == Key.Enter || event.key == Key.DirectionCenter || event.key == Key.Spacebar)
-        if (pressed) onOpen()
-        pressed
+        event.onOk(onOpen)
       }
       .then(if (focused) Modifier.background(Tokens.Panel2, shape).border(1.5.dp, Tokens.Accent2, shape) else Modifier)
       .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -326,10 +337,7 @@ private fun HomeActionRow(text: String, onClick: () -> Unit, modifier: Modifier 
       .focusable()
       .semantics(mergeDescendants = true) {}
       .onPreviewKeyEvent { event ->
-        val pressed = event.type == KeyEventType.KeyDown &&
-          (event.key == Key.Enter || event.key == Key.DirectionCenter || event.key == Key.Spacebar)
-        if (pressed) onClick()
-        pressed
+        event.onOk(onClick)
       }
       .then(if (focused) Modifier.background(Tokens.Panel2, shape).border(1.5.dp, Tokens.Accent2, shape) else Modifier)
       .padding(horizontal = 12.dp, vertical = 10.dp),
@@ -337,6 +345,15 @@ private fun HomeActionRow(text: String, onClick: () -> Unit, modifier: Modifier 
   ) {
     Text(text, color = Tokens.Text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
   }
+}
+
+/** Runs [action] on the first press of OK. A held key goes on repeating into whatever the press
+ *  opened, so its repeats are taken and do nothing. */
+internal fun KeyEvent.onOk(action: () -> Unit): Boolean {
+  if (type != KeyEventType.KeyDown) return false
+  if (key != Key.Enter && key != Key.DirectionCenter && key != Key.Spacebar) return false
+  if (nativeKeyEvent.repeatCount == 0) action()
+  return true
 }
 
 /** The last row: OK clears the whole arrangement back to the instance default. */
@@ -351,10 +368,7 @@ private fun HomeResetRow(onClick: () -> Unit, modifier: Modifier = Modifier) {
       .focusable()
       .semantics(mergeDescendants = true) {}
       .onPreviewKeyEvent { event ->
-        val pressed = event.type == KeyEventType.KeyDown &&
-          (event.key == Key.Enter || event.key == Key.DirectionCenter || event.key == Key.Spacebar)
-        if (pressed) onClick()
-        pressed
+        event.onOk(onClick)
       }
       .then(if (focused) Modifier.background(Tokens.Panel2, shape).border(1.5.dp, Tokens.Accent2, shape) else Modifier)
       .padding(horizontal = 12.dp, vertical = 10.dp),

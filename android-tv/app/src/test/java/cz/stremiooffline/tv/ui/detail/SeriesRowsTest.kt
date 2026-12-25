@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.ui.detail
 
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.foundation.layout.Column
 import androidx.compose.runtime.remember
 import androidx.compose.ui.focus.FocusRequester
@@ -80,6 +81,35 @@ class SeriesRowsTest {
     mount(tenth)
 
     compose.onNodeWithTag(episodeCardTag(tenth)).assertIsDisplayed().assertIsNotFocused()
+  }
+
+  @Test
+  fun `the season picker follows a season changed by the player`() {
+    val next = VideoDto(id = "s2e1", title = "Next", season = 2, episode = 1)
+    val season = mutableIntStateOf(1)
+    val seasonFocus = FocusRequester()
+    compose.setContent {
+      Column {
+        SeriesRows(
+          videos = videos + next,
+          season = season.intValue,
+          onSeason = {},
+          resumeEpisode = null,
+          focusVideo = null,
+          seriesPosition = 0.0,
+          seriesDuration = 0.0,
+          imageUrl = { it },
+          onSelect = {},
+          focusRequester = remember { FocusRequester() },
+          seasonFocus = seasonFocus,
+          extras = remember { TitleExtrasState() },
+        )
+      }
+    }
+    compose.runOnIdle { season.intValue = 2 }
+    compose.waitForIdle()
+    compose.runOnIdle { seasonFocus.requestFocus() }
+    compose.onNodeWithTag(seasonChipTag(2)).assertIsFocused()
   }
 
   @Test

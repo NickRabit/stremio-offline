@@ -126,7 +126,9 @@ export function PersonView({ person, language, shape, initialScroll, fromTitle, 
   };
 
   const openTitle = (title: PersonTitle) => {
-    if (openingId) return;
+    // The last title asked for is the one that opens.
+    openingAbort.current?.abort();
+    setOpeningId(null);
     if (title.id.startsWith("tt")) {
       onOpenTitle({ type: title.type, id: title.id, name: title.name, ...(title.poster ? { poster: title.poster } : {}) });
       return;
@@ -137,7 +139,6 @@ export function PersonView({ person, language, shape, initialScroll, fromTitle, 
     }
     const key = `${title.type}:${title.id}`;
     setOpeningId(key);
-    openingAbort.current?.abort();
     const controller = new AbortController();
     openingAbort.current = controller;
     void api.personTitle(title.type, title.tmdbId, controller.signal).then((answer) => {

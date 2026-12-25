@@ -518,13 +518,17 @@ class ApiClient(
       .build()
     return try {
       call(request).closing { response ->
-        val body = readBody(response, log = false)
+        // The headers already carry the new profile's cookie, so a lost body does not undo the switch.
+        val body = try {
+          readBody(response, log = false)
+        } catch (error: ApiError) {
+          if (response.isSuccessful) "" else throw error
+        }
         val error = body.decodeOrNull<ErrorBody>()
         when {
           response.isSuccessful -> {
             val parsed = body.decodeOrNull<SwitchProfileResponse>()
-              ?: return@closing SwitchOutcome.Failed(ApiFailure.Generic)
-            SwitchOutcome.Switched(parsed.username, parsed.language)
+            SwitchOutcome.Switched(parsed?.username.orEmpty(), parsed?.language)
           }
           response.code == 401 && error?.messageKey == "err.badPin" -> SwitchOutcome.WrongPin
           response.code == 401 && error?.messageKey == "err.badCredentials" -> SwitchOutcome.WrongPassword
@@ -701,7 +705,7 @@ class ApiClient(
     val query = "?filter=${filter.wire}&limit=$limit&skip=$skip"
     val page = request(Request.Builder().url(address.resolve("/api/favorites$query")).get().build())
       .decode<FavoritesPageDto>() ?: throw ApiError(ApiFailure.Generic)
-    return FavoritesPage(favoriteItems(page), page.total, page.pending, page.partial)
+    return FavoritesPage(favoriteItems(page), page.total, page.pending, page.partial, page.items.size)
   }
 
   override suspend fun lists(): ListsResponse =
@@ -828,7 +832,7 @@ class ApiClient(
     val query = "?filter=${filter.wire}&limit=$limit&skip=$skip"
     val page = request(Request.Builder().url(address.resolve("/api/resume$query")).get().build())
       .decode<ResumePageDto>() ?: throw ApiError(ApiFailure.Generic)
-    return ResumePage(resumeCards(page), page.total, page.pending)
+    return ResumePage(resumeCards(page), page.total, page.pending, page.items.size)
   }
 
   /** Forgets every stored key behind one card in a single owner-scoped write. */
@@ -901,7 +905,9 @@ class ApiClient(
         json.encodeToString(TrackAudioRequest.serializer(), TrackAudioRequest(change.index, change.time))
       }
       is TrackChange.Subtitle -> json.encodeToString(TrackSubtitleRequest.serializer(), TrackSubtitleRequest(change.index, change.time))
-      is TrackChange.Quality -> trackJson.encodeToString(TrackQualityRequest.serializer(), TrackQualityRequest(change.quality, change.time))
+      is TrackChange.Quality -> change.playing?.let {
+        trackJson.encodeToString(TrackQualityPlayingRequest.serializer(), TrackQualityPlayingRequest(change.quality, change.time, it.audio, it.subtitle))
+      } ?: trackJson.encodeToString(TrackQualityRequest.serializer(), TrackQualityRequest(change.quality, change.time))
     }
     return request(Request.Builder().url(address.resolve("/api/playback/$id/track")).post(payload.toRequestBody(mediaType)).build(), playbackClient)
       .decode<PlaybackDescriptorDto>() ?: throw ApiError(ApiFailure.Generic)
@@ -923,8 +929,15 @@ class ApiClient(
     request(Request.Builder().url(address.resolve("/api/playback/$id/status")).get().build(), statusClient)
       .decode<PlaybackStatusDto>()
 
-  override suspend fun escalatePlayback(id: String, time: Double): PlaybackDescriptorDto {
-    val payload = json.encodeToString(TimeRequest.serializer(), TimeRequest(time))
+  override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?, copy: Boolean): PlaybackDescriptorDto {
+    val payload = buildJsonObject {
+      put("time", time)
+      if (copy) put("stalled", true)
+      if (playing != null) {
+        put("audio", playing.audio)
+        put("subtitle", playing.subtitle)
+      }
+    }.toString()
     return request(Request.Builder().url(address.resolve("/api/playback/$id/escalate")).post(payload.toRequestBody(mediaType)).build(), playbackClient)
       .decode<PlaybackDescriptorDto>() ?: throw ApiError(ApiFailure.Generic)
   }
@@ -1218,8 +1231,13 @@ class ApiClient(
   /** One addon's streams; asking each addon on its own keeps the slowest from holding the rest. */
   override suspend fun streams(type: String, id: String, addon: String?): List<StreamDto> {
     val suffix = if (!addon.isNullOrEmpty()) "?addon=" + encode(addon) else ""
-    return request(Request.Builder().url(address.resolve("/api/streams/" + encode(type) + "/" + encode(id) + suffix)).get().build()).decode()
-      ?: emptyList()
+    val started = System.currentTimeMillis()
+    return call(Request.Builder().url(address.resolve("/api/streams/" + encode(type) + "/" + encode(id) + suffix)).get().build()).closing { response ->
+      val body = mappedBody(response, started)
+      // An empty list with this header is the addon's failure, not its answer.
+      if (response.header("x-source-failed") != null) throw ApiError(ApiFailure.Generic)
+      body.decode() ?: emptyList()
+    }
   }
 
   override suspend fun inspect(sourceId: String): InspectionDto {
@@ -1918,6 +1936,9 @@ private data class TrackSubtitleRequest(val subtitle: Int?, val time: Double)
 
 @Serializable
 private data class TrackQualityRequest(val quality: Int?, val time: Double)
+
+@Serializable
+private data class TrackQualityPlayingRequest(val quality: Int?, val time: Double, val audio: Int, val subtitle: Int?)
 
 @Serializable
 private data class ProgressRequest(

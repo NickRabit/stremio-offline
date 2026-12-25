@@ -272,10 +272,14 @@ export function ListImportDialog({ lists, tmdb = true, onClose, onCreated }: {
   const [result, setResult] = useState<Awaited<ReturnType<typeof api.importList>> | null>(null);
   useDialogFocus(overlay, () => { if (!busy) onClose(); });
   const unlinked = lists.filter((list) => list.own && !list.source);
+  const chosenFile = useRef<File | null>(null);
 
   const chooseFile = async (file: File | undefined) => {
     if (!file) return;
+    chosenFile.current = file;
+    setText("");
     const content = await file.text();
+    if (chosenFile.current !== file) return;
     setText(content.trim() ? content : "");
     setResult(null);
     setError(content.trim() ? "" : t("err.listImportFormat"));
