@@ -1323,12 +1323,14 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       };
       const series = seriesOf(key, record);
       const markers = { ...markersOf(data) };
-      // Any report beats the marker of the show it belongs to, so the next episode of a
-      // finished one never stands beside the episode being watched now.
-      if (series && !shuffle) delete markers[series.id];
+      const tooEarly = duration > 0 && position < PROGRESS_MIN_SECONDS;
+      // A report that leaves a row beats the marker of the show it belongs to, so the next episode
+      // of a finished one never stands beside the episode being watched now. One too early to leave
+      // a row takes nothing: an episode opened for a moment would otherwise lose the show its place.
+      if (series && !shuffle && (finished || !tooEarly)) delete markers[series.id];
       // Neither an almost-finished title nor the very beginning is worth keeping. A finished
       // episode leaves the show's next one behind instead of nothing at all.
-      if (finished || (duration > 0 && position < PROGRESS_MIN_SECONDS)) {
+      if (finished || tooEarly) {
         delete all[key];
         if (finished && series && !shuffle) markers[series.id] = {
           name: series.name, poster: record.poster, addonKey: record.addonKey,

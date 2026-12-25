@@ -2452,6 +2452,21 @@ test("an unbound series remembers its last finished episode", async (t) => {
   assert.deepEqual(metaLookups, [], "a local marker never asks the catalogue for a next episode");
 });
 
+test("opening the next episode for a moment does not lose the show", async (t) => {
+  const harness = await mount([filmLibrary]);
+  t.after(harness.close);
+  const report = (episode: number, position: number) => api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: { key: `series:tt0000001:1:${episode}`, position, duration: 3_000, title: "Show", series: { id: "tt0000001", name: "Show", season: 1, episode } },
+  });
+  await report(3, 2_990);
+  assert.equal((harness.data(ALICE).watchedSeries?.tt0000001 as WatchedMarker).episode, 3);
+  await report(4, 5);
+  assert.equal((harness.data(ALICE).watchedSeries?.tt0000001 as WatchedMarker | undefined)?.episode, 3, "the next episode is still offered");
+  await report(4, 600);
+  assert.equal(harness.data(ALICE).watchedSeries?.tt0000001, undefined, "a real start takes the place of the offer");
+});
+
 test("a show leaves Continue watching only when its own listing ends", async (t) => {
   const harness = await mount([filmLibrary]);
   t.after(harness.close);
