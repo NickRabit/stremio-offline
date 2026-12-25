@@ -93,7 +93,7 @@ import { probe } from "./probe.js";
 import { createLibraryFileFacts, type LibraryFileStamp } from "./library-file-facts.js";
 import { createLibraryProbe, type LibraryHealth } from "./library-probe.js";
 import { LibraryAutoScan } from "./library-autoscan.js";
-import { watchLibrary } from "./library-watch.js";
+import { LibraryWatches, watchLibrary } from "./library-watch.js";
 import { ART_VARIANTS, ArtworkQueue, artNames, artOutput, artVariantKey, artworkBesideMedia, BACKDROP_OUTPUT, episodeArtName, fileMayUseFolderArtwork, findArtwork, type FolderListing, framePosition, galleryVariant, GALLERY_SIZE, pickArtwork, pictureShape, readFolderListing, POSTER_OUTPUT, saveBackdropPicture, saveFrame, savePicture, takePicture, saveGalleryPicture, type ArtShape, type ArtVariant, type Picture, type PictureOutcome, type PosterOutcome } from "./artwork.js";
 import {
   DEVICE_COOKIE, envCredentials, INTERNAL_TOKEN, parseCookies, readSession, secretEquals, sessionUserId,
@@ -1941,11 +1941,15 @@ const refreshLibraryHealth = async (read?: { stale?: boolean }) => {
     libraryHealth.set(library.id, health);
   });
   if (changed) invalidateLibrary();
+  libraryWatches.refresh();
   return libraryHealth;
 };
 /** Skipped by the walk, the scan and the sweep; never removed, its metadata stays. */
 const walkableLibraries = () =>
   store.libraries().filter((library) => library.enabled && !libraryHealth.get(library.id)?.unreachable);
+let libraryChanged = () => {};
+const libraryWatches = new LibraryWatches(walkableLibraries, (library) => watchLibrary(library.root, () => { invalidateLibrary(); libraryChanged(); },
+  { nfo: () => readsNfo(libraryFor(store.libraries(), library.id)) }));
 /** The key as a library file stores it. Keys of another library are not ours to write. */
 const relativeKeyIn = (libraryId: string, key: string) => {
   const parsed = parseLibraryPath(key);
@@ -3789,9 +3793,8 @@ const libraryAutoScan = new LibraryAutoScan({
   busy: () => playbackBusy() || libraryWritingNow() || renameRecovery.hasUnresolved()
     || (store.settings().libraryScanPauseOnDownload && queue.list().some((job) => job.status === "checking" || job.status === "downloading")),
   watch: (onChange) => {
-    const watches = walkableLibraries().map((library) => watchLibrary(library.root, () => { invalidateLibrary(); onChange(); },
-      { nfo: () => readsNfo(libraryFor(store.libraries(), library.id)) }));
-    return { active: watches.some((watch) => watch.active), close: () => { for (const watch of watches) watch.close(); } };
+    libraryChanged = onChange;
+    return libraryWatches.start();
   },
   ...(Number.isFinite(autoScanIntervalMs) ? { intervalMs: autoScanIntervalMs } : {}),
 });

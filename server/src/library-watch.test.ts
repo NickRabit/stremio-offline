@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { skippedFolder, watchLibrary } from "./library-watch.js";
+import { LibraryWatches, skippedFolder, watchLibrary } from "./library-watch.js";
 
 /** Controllable stand-ins, so the debounce is tested without waiting for it. */
 const fakeTimers = () => {
@@ -125,4 +125,34 @@ test("an NFO file is news only while the library reads them", async () => {
     watch.close();
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("the watches follow libraries that are added, moved, lost and back", () => {
+  let libraries = [{ id: "a", root: "/a" }];
+  const opened: string[] = [];
+  const closed: string[] = [];
+  const watches = new LibraryWatches(() => libraries, (library) => {
+    opened.push(library.root);
+    return { active: library.root !== "/refused", close: () => { closed.push(library.root); } };
+  });
+  watches.refresh();
+  assert.deepEqual(opened, [], "nothing is watched before the automatic scan is on");
+  const all = watches.start();
+  assert.equal(all.active, true);
+  libraries = [{ id: "a", root: "/a" }, { id: "b", root: "/refused" }];
+  watches.refresh();
+  watches.refresh();
+  assert.deepEqual(opened, ["/a", "/refused"], "each folder is asked once");
+  libraries = [{ id: "a", root: "/moved" }];
+  watches.refresh();
+  assert.deepEqual(closed, ["/a", "/refused"]);
+  libraries = [];
+  watches.refresh();
+  assert.equal(all.active, false);
+  libraries = [{ id: "a", root: "/moved" }];
+  watches.refresh();
+  assert.deepEqual(opened.slice(2), ["/moved", "/moved"], "a disk that came back is watched again");
+  all.close();
+  watches.refresh();
+  assert.equal(opened.length, 4);
 });
