@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { copyFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fixtureLibraryTitles } from "./fixture-library";
-import { goToView, reload } from "./nav";
+import { goToView, reopen } from "./nav";
 
 // A show nothing in the catalogue knows: its marks live under the folder's own series id.
 const unbound = { folder: "Domácí natáčení", files: ["Domácí natáčení S01E01.mkv", "Domácí natáčení S01E02.mkv"] };
@@ -27,7 +27,7 @@ test.beforeEach(async ({ request }) => {
 });
 
 const openShow = async (page: Page, folder: string) => {
-  await page.goto("/");
+  await reopen(page);
   await goToView(page, "Knihovna");
   await page.locator(`[data-path="${folder}"]`).locator(".library-open").click();
   const detail = page.locator(".library-local-detail");
@@ -51,7 +51,6 @@ test("a bound library series keeps its watched marks through a reload", async ({
   // The hero's own button now says the episode on screen is seen.
   await expect(detail.getByRole("button", { name: "Označit jako nezhlédnuté" })).toBeVisible();
 
-  await reload(page);
   detail = await openShow(page, bound.folder);
   await expect(marks()).toHaveCount(2);
 
@@ -61,7 +60,7 @@ test("a bound library series keeps its watched marks through a reload", async ({
 
 test("an unbound library episode is marked under its folder's series and stays marked", async ({ page }) => {
   const openEpisode = async () => {
-    await page.goto("/");
+    await reopen(page);
     await goToView(page, "Knihovna");
     await page.locator(`[data-path="${unbound.folder}"]`).locator(".library-open").click();
     await page.locator(`[data-path="${unbound.folder}/${unbound.files[0]}"]`).locator(".library-open").click();
@@ -73,7 +72,6 @@ test("an unbound library episode is marked under its folder's series and stays m
   await detail.getByRole("button", { name: "Označit jako zhlédnuté" }).click();
   await expect(detail.getByRole("button", { name: "Označit jako nezhlédnuté" })).toBeVisible();
 
-  await reload(page);
   detail = await openEpisode();
   await expect(detail.getByRole("button", { name: "Označit jako nezhlédnuté" })).toBeVisible();
   await detail.getByRole("button", { name: "Označit jako nezhlédnuté" }).click();

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { resetViews } from "../library-tools";
+import { reopen } from "../nav";
 
 test.beforeEach(async ({ request }) => { await resetViews(request); });
 
@@ -143,7 +144,7 @@ test("row menus stay inside the viewport", async ({ page }) => {
 
   for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
-    await page.goto("/");
+    await reopen(page);
     await page.getByRole("button", { name: "Stahování", exact: true }).click();
     for (const section of ["#dl-queued", "#dl-paused"]) {
       const lastRow = page.locator(`${section} .dl-row`).last();
@@ -186,7 +187,7 @@ test("a wrapped status pill never paints over the progress column", async ({ pag
 
   for (const width of [1280, 1100]) {
     await page.setViewportSize({ width, height: 800 });
-    await page.goto("/");
+    await reopen(page);
     await page.getByRole("button", { name: "Stahování", exact: true }).click();
     const queueRow = page.locator('.dl-row[data-id="library-paused"]');
     const pill = await queueRow.locator(".dl-cell-status .dl-pill").boundingBox();
@@ -210,7 +211,7 @@ test("download titles keep enough width at narrow breakpoints", async ({ page })
 
   for (const width of [900, 760, 390]) {
     await page.setViewportSize({ width, height: 800 });
-    await page.goto("/");
+    await reopen(page);
     await page.getByRole("button", { name: "Stahování", exact: true }).click();
     await expect(page.locator(".dl-name").first()).toBeVisible();
     const widths = await page.locator(".dl-name").evaluateAll((names) =>

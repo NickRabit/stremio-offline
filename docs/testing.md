@@ -128,6 +128,11 @@ describing it: a library an account was not granted answers with the same status
 bulk operations, cross-library moves, identification and the trailer overlay have
 specs of their own.
 
+A test that loads the application over a page already showing it uses `reload` or `reopen` from
+`e2e/tests/nav.ts`, and `leave` before it changes the session behind that page. A closed menu or
+dialog steps back in the history a moment later, and the browser then cancels a plain `page.goto`
+or `page.reload` with `net::ERR_ABORTED`.
+
 Restricted mode has a **separate Playwright config** (`playwright.restricted.config.ts`).
 It must not share `e2e/.tmp` or the unlocked session cookie. The fixture
 `e2e/fixtures/restricted-server.mjs` uses `e2e/.tmp-restricted`, app port 8199,

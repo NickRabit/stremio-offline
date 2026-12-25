@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { goToView, openSettings, openSettingsSection, reload } from "./nav";
+import { goToView, openSettings, openSettingsSection, reload, reopen } from "./nav";
 
 test("resume collection includes every existing local file and supports paging and filters", async ({ request }) => {
   const directory = path.resolve("e2e/.tmp/downloads/resume-test");
@@ -114,7 +114,7 @@ test("an addon kept out of Continue watching hides its titles and keeps their po
     await expect.poll(stored).toBe(on);
   };
   const openList = async () => {
-    await expect(() => page.goto("/")).toPass();
+    await reopen(page);
     await goToView(page, "Pokračovat ve sledování");
   };
   try {

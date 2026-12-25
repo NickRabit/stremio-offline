@@ -1,6 +1,6 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { chooseCatalog } from "../catalog-picker";
-import { goToView, menuItem, openSettingsSection } from "../nav";
+import { goToView, menuItem, openSettingsSection, reopen } from "../nav";
 
 // Assertions that hold in every viewport, checked without stored baselines. They
 // catch the class of bug this project keeps shipping -- content escaping the
@@ -12,7 +12,7 @@ const VIEWS = ["Domů", "Katalog", "Knihovna", "Oblíbené", "Pokračovat ve sle
 const COMPACT = ["Domů", "Katalog", "Knihovna", "Stahování", "Více"] as const;
 
 const openView = async (page: Page, name: string) => {
-  await page.goto("/");
+  await reopen(page);
   await goToView(page, name);
   // The bottom bar animates in on small screens; a settled frame keeps the
   // measurements below honest.
@@ -236,7 +236,7 @@ test.describe("layout invariants", () => {
           await route.fulfill({ response, json: { ...await response.json(), [field]: language } });
         });
       }
-      await page.goto("/");
+      await reopen(page);
       await expect(page.locator("html")).toHaveAttribute("lang", new RegExp(`^${language}`));
       await expect(page.locator("aside.sidebar nav button").first()).toBeVisible();
       const cut = await page.locator("aside.sidebar nav button > span").evaluateAll((labels) => labels
