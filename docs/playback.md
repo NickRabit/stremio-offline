@@ -214,7 +214,9 @@ Some sources stop sending without closing the connection. After 15 seconds
 without a byte (10 for a read several requests share), the server drops the
 connection and asks again from the next byte. A player that is not reading, because
 it is paused or its buffer is full, is never taken for a silent source. A transfer
-is given up only when it breaks several times less than 30 seconds apart.
+is given up after five pick-ups; one that brought new bytes and then lasted more
+than 30 seconds starts the count again. A source that cannot go on from the next
+byte is given up at once.
 
 A conversion has 40 seconds to deliver its first segments. If at least 20 of them
 were spent waiting for the source, the source is blamed: no software attempt

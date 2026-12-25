@@ -6254,6 +6254,33 @@ describe("Player media session", () => {
     expect(media.session.playbackState).toBe("paused");
   });
 
+  // The element stands still during a move; a system told "paused" would only offer Play.
+  it("keeps offering the media keys what the viewer asked for while a seek is on its way", async () => {
+    const media = installMediaSession();
+    sessionShape = { mode: "transcode" };
+    vi.spyOn(HTMLMediaElement.prototype, "canPlayType").mockImplementation((type: string) => /mpegurl/i.test(type) ? "maybe" : "");
+    await render();
+    const video = host.querySelector<HTMLVideoElement>("video")!;
+    let paused = false;
+    Object.defineProperty(video, "paused", { configurable: true, get: () => paused });
+    vi.spyOn(video, "pause").mockImplementation(() => { if (!paused) { paused = true; video.dispatchEvent(new Event("pause", { bubbles: true })); } });
+    await act(async () => { video.dispatchEvent(new Event("play", { bubbles: true })); });
+    let release!: () => void;
+    heldSeek = new Promise<void>((resolve) => { release = resolve; });
+    await pressArrow(989);
+    await waitUntil(() => seekRequests.length === 1);
+    expect(paused).toBe(true);
+    expect(media.session.playbackState).toBe("playing");
+
+    await act(async () => { media.handlers.get("pause")!({ action: "pause" }); });
+    expect(media.session.playbackState).toBe("paused");
+    const play = vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue(undefined);
+    heldSeek = null;
+    await act(async () => { release(); });
+    await settle();
+    expect(play).not.toHaveBeenCalled();
+  });
+
   it("publishes playing on a play event even when the player already thought it was playing", async () => {
     const media = installMediaSession();
     await render();

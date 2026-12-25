@@ -2495,7 +2495,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const publish = () => {
       if (!ownsMediaSession(mediaOwnerRef.current)) return;
       const session = mediaSession();
-      if (session) session.playbackState = video ? (video.paused ? "paused" : "playing") : "paused";
+      const plays = seekInFlightRef.current ? movePlaysRef.current : video?.paused === false;
+      if (session) session.playbackState = plays ? "playing" : "paused";
     };
     publish();
     if (!video) return;
