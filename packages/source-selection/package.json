@@ -1,7 +1,7 @@
 {
   "name": "@stremio-offline/source-selection",
   "private": true,
-  "version": "0.8.61",
+  "version": "0.8.64",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",

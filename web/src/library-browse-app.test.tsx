@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { App } from "./App";
 import { setLocale } from "./i18n";
+import { leaveWatchedOps, watchedOps } from "./pending-library-ops";
 import type { BrowseItem, BrowseResult, Settings, UserViews } from "./types";
 import { emptyViews } from "./views";
 
@@ -557,6 +558,43 @@ describe("library browsing", () => {
     await until(() => opPosts === 2 && (host.textContent ?? "").includes("500 of 501 items are being renamed"), "partial queue notice");
     expect(host.textContent).toContain("queue full");
   });
+  it("offers another try when a series cannot be read", async () => {
+    let down = true;
+    const show = { ...folder("Show"), match: "matched", titleType: "series" } as BrowseItem;
+    browseReply = (url) => url.searchParams.get("path") !== "Films/Show" ? json(page([show]))
+      : down ? json({ error: "The disk is away." }, 502)
+        : json(page([{ kind: "file", path: "Films/Show/Show - S01E01 - Pilot.mkv", label: "Show - S01E01 - Pilot", season: 1, episode: 1, size: 1, modified: "2026-01-01" } as BrowseItem]));
+    await openLibrary();
+    await until(() => host.querySelector(".browse-item .library-open") !== null, "library items");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .library-open")!.click(); });
+    await until(() => (host.textContent ?? "").includes("The disk is away."), "the failure");
+    down = false;
+    const retry = [...host.querySelectorAll<HTMLButtonElement>(".remote-error button")].at(-1);
+    expect(retry, "a way to try again").toBeTruthy();
+    await act(async () => { retry!.click(); });
+    await until(() => (host.textContent ?? "").includes("Pilot"), "the episodes");
+  });
+
+  it("draws a saved star even when the watchlist cannot be read again", async () => {
+    let starred = false;
+    browseReply = () => json(page([{ ...folder("Alpha"), favorite: starred } as BrowseItem]));
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = new URL(String(input), "http://test").pathname;
+      if (path === "/api/library/favorite") { starred = true; return json({ path: "Films/Alpha", favorite: true }); }
+      if (path === "/api/watchlist" && starred) return json({ error: "offline" }, 502);
+      return base(input, init);
+    });
+    await openLibrary();
+    await until(() => host.querySelector(".browse-item .browse-menu") !== null, "library items");
+    const star = (label: string) => [...host.querySelectorAll<HTMLButtonElement>(".browse-item button")].find((button) => button.textContent?.trim() === label || button.getAttribute("aria-label") === label);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    await act(async () => { star("Add to favorites")!.click(); });
+    await flush();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    await until(() => star("Remove from favorites") !== undefined, "the filled star");
+  });
+
   it("acts only on the picked items a filter still shows", async () => {
     browseReply = (url) => json(page(["Alpha", "Beta"].filter((name) => name.includes(url.searchParams.get("query") ?? url.searchParams.get("q") ?? "")).map(folder)));
     const base = vi.mocked(fetch).getMockImplementation()!;
@@ -692,6 +730,19 @@ describe("the end of a library operation", () => {
     await openLibrary();
     await until(() => errorText().includes("The disk is full."), "the failure");
     expect(localStorage.getItem("library-ops-pending")).toBeNull();
+  });
+
+  it("tells the end of a job its dialog left behind, even one it has seen finished before", async () => {
+    localStorage.setItem("library-ops-pending", JSON.stringify(["one"]));
+    watchedOps.add("one");
+    let asked = 0;
+    answering(() => { asked += 1; return [failed("one")]; });
+    await openLibrary();
+    await until(() => asked > 0, "the operations read");
+    await flush();
+    expect(errorText()).not.toContain("The disk is full.");
+    await act(async () => { leaveWatchedOps(["one"]); });
+    await until(() => errorText().includes("The disk is full."), "the failure");
   });
 
   it("tells it on another page too, and asks no more once it is told", async () => {

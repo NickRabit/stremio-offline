@@ -422,6 +422,26 @@ describe("ListsPage", () => {
     expect(titleTile("Film 1")).toBeDefined();
   });
 
+  it("offers another try when the titles cannot be read in the new order", async () => {
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+    const read = vi.spyOn(api, "list").mockImplementation(pages(() => many(2)));
+    vi.mocked(api.updateList).mockResolvedValue(list({ sort: "name" }));
+    await render();
+    await open("Weekend");
+    read.mockRejectedValueOnce(new Error("The server is away."));
+    await act(async () => {
+      const select = host.querySelector<HTMLSelectElement>(".list-detail-view select")!;
+      select.value = "name";
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await flush();
+    expect(host.textContent).toContain("The server is away.");
+    await act(async () => { [...host.querySelectorAll("button")].find((entry) => entry.textContent === "Try again")!.click(); });
+    await flush();
+    expect(titleTile("Film 1")).toBeDefined();
+    expect(host.textContent).not.toContain("The server is away.");
+  });
+
   it("counts two removals made at once", async () => {
     vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
     let held = many(3);

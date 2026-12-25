@@ -125,6 +125,19 @@ describe("AccountDevices", () => {
     expect(host.textContent).toContain("only until it restarts");
   });
 
+  it("offers another read under a list that could not be read again", async () => {
+    vi.spyOn(api, "devices").mockResolvedValueOnce({ devices: mine, persistent: true })
+      .mockRejectedValueOnce(new Error("offline")).mockResolvedValue({ devices: mine.slice(0, 1), persistent: true });
+    await act(async () => { root.render(<AccountDevices session={session()} onNotify={() => undefined} onError={() => undefined}/>); });
+    await flush();
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
+    expect(rows()).toHaveLength(3);
+    await click(button(host, "Try again"));
+    expect(rows()).toHaveLength(1);
+    expect(host.textContent).not.toContain("could not be loaded");
+  });
+
   it("ignores a list read that answers after a newer one, so a signed-out device stays gone", async () => {
     let answerStale!: (list: { devices: SignedInDevice[]; persistent: boolean }) => void;
     vi.spyOn(api, "devices")

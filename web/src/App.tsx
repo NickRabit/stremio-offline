@@ -115,7 +115,7 @@ import { ViewBoundary } from "./view-boundary";
 import { rememberedStartView, rememberStartView, resolveStartView } from "./start-view";
 import { checkServerVersion, reloadForUpdate, reloadPage, takeUpdateResume, updatePending } from "./app-update";
 import { draftEdits, hasUnsavedDrafts, useUnsavedDraft } from "./unsaved-drafts";
-import { forgetPendingOp, pendingOps, rememberPendingOp } from "./pending-library-ops";
+import { forgetPendingOp, OPS_LEFT_EVENT, pendingOps, rememberPendingOp, watchedOps } from "./pending-library-ops";
 import { viewAllowed } from "./view-allowed";
 import { layoutKey, rememberedLayout, rememberLayout } from "./layout-memory";
 import { rememberedRootCount } from "./remote-roots-memory";
@@ -806,8 +806,9 @@ export function App() {
       await api.setFavorite(itemPath, favorite);
       if (localSeries?.path === itemPath) setLocalSeries({ ...localSeries, favorite });
       // One star per title: starring a bound copy stars its title too, so the catalogue's own
-      // list has to be read again for the star to read filled everywhere.
-      if (!child || childCatalogue) setWatchlist(await api.watchlist());
+      // list has to be read again for the star to read filled everywhere. The star is saved by
+      // now, so a list that cannot be read is no failure of it and the listing is read anyway.
+      if (!child || childCatalogue) await api.watchlist().then(setWatchlist).catch(() => undefined);
       await loadBrowse(browsePath);
     } catch (error) { fail(error); }
   };
@@ -1466,10 +1467,12 @@ export function App() {
    *  and writing one of them would replace what is stored. */
   const viewsKnown = useRef(false);
   const earlyCatalog = useRef<Partial<CatalogViewPrefs>>({});
+  const storedCatalog = useRef<CatalogViewPrefs | null>(null);
   const takeStoredViews = (next: UserViews) => {
     const early = earlyCatalog.current;
     earlyCatalog.current = {};
     viewsKnown.current = true;
+    storedCatalog.current = next.catalog;
     viewsRef.current = next;
     setViews(next);
     if (Object.keys(early).length) persistCatalogPrefs(mergeEarlyCatalog(next.catalog, early));
@@ -1489,7 +1492,18 @@ export function App() {
       const body = pendingViews.current;
       pendingViews.current = {};
       const mine = librariesFor.current;
-      api.updateViews(body as Partial<UserViews>).then((next) => { if (mine === librariesFor.current) takeStoredViews(next); }).catch(fail);
+      api.updateViews(body as Partial<UserViews>).then((next) => { if (mine === librariesFor.current) takeStoredViews(next); }).catch((error) => {
+        fail(error);
+        const stored = storedCatalog.current;
+        if (!body.catalog || !stored || mine !== librariesFor.current) return;
+        // Left as asked for, the same choice made again would count as unchanged and never be sent.
+        const back = Object.fromEntries((Object.keys(body.catalog) as (keyof CatalogViewPrefs)[])
+          .filter((key) => !(key in (pendingViews.current.catalog ?? {}))).map((key) => [key, stored[key]]));
+        // A smaller count also shortened the list it counts.
+        if ("recentCount" in back && !("recent" in back)) back.recent = stored.recent;
+        viewsRef.current = withCatalog(viewsRef.current, back);
+        setViews((current) => withCatalog(current, back));
+      });
     }, 300);
   };
   const persistCatalogPrefs = (patch: Partial<CatalogViewPrefs>) => {
@@ -1881,6 +1895,7 @@ export function App() {
   };
   const confirmStop = playerOpen || deviceTransfers.some((transfer) => transfer.state === "running");
 
+  const addonReads = useRef(0);
   const refresh = async (selectFirst = false) => {
     if (child && !childCatalogue) {
       setAddons([]);
@@ -1889,9 +1904,12 @@ export function App() {
       return [] as Catalog[];
     }
     setCatalogsFailed(false);
+    const mine = ++addonReads.current;
     const [nextAddons, manifestCatalogs] = await Promise.all([api.addons(), api.catalogs()])
-      .catch((error: unknown) => { setCatalogsFailed(true); throw error; });
+      .catch((error: unknown) => { if (mine === addonReads.current) setCatalogsFailed(true); throw error; });
     const nextCatalogs = browseCatalogs(manifestCatalogs);
+    // Read before a later change: it would put the switch of that change back on screen.
+    if (mine !== addonReads.current) return nextCatalogs;
     setAddons(nextAddons); setCatalogs(nextCatalogs); setCatalogsKnown(true);
     const firstCatalog = nextCatalogs.find(isBrowsable) ?? nextCatalogs[0];
     if ((selectFirst || !selectedCatalog) && firstCatalog) setSelectedCatalog(catalogRefKey(refOf(firstCatalog)));
@@ -2531,6 +2549,12 @@ export function App() {
     const timer = window.setInterval(() => void tick(true), 2000);
     return () => { cancelled = true; window.clearInterval(timer); };
   }, [ready, view, scanning, session?.role]);
+  const [opsLeft, setOpsLeft] = useState(0);
+  useEffect(() => {
+    const left = () => setOpsLeft((count) => count + 1);
+    window.addEventListener(OPS_LEFT_EVENT, left);
+    return () => window.removeEventListener(OPS_LEFT_EVENT, left);
+  }, []);
   const operationsActive = libraryOps.some((job) => job.status === "running" || job.status === "paused");
   useEffect(() => {
     // The library operations queue is administrator-only, reading included: polling it as an
@@ -2547,6 +2571,8 @@ export function App() {
         const completed: Array<{ job: LibraryOpsState; reveal: boolean }> = [];
         const pending = pendingOps();
         for (const job of jobs.jobs) {
+          // An open dialog tells the end of its own jobs; seen here first, the end would be lost to both.
+          if (watchedOps.has(job.id)) continue;
           const previous = opsStatus.current.get(job.id);
           const terminal = job.status === "completed" || job.status === "failed" || job.status === "cancelled";
           if (terminal && (previous ? previous === "running" || previous === "paused" : pending.includes(job.id))) completed.push({ job, reveal: previous !== undefined });
@@ -2564,7 +2590,7 @@ export function App() {
     // notice one -- and slow enough not to ask the server every second for nothing.
     const timer = window.setInterval(() => void tick(true), operationsActive ? 1000 : 5000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [ready, view, session?.role, operationsActive, browsePath]);
+  }, [ready, view, session?.role, operationsActive, browsePath, opsLeft]);
   useEffect(() => { if (ready && view === "library") void loadSuggestionCount(); }, [ready, view, session?.role, scanEpoch]);
   // Confirming the last title takes the button away with it, and a filter nobody can switch
   // off would leave the listing empty for good.
@@ -2893,23 +2919,30 @@ export function App() {
     shuffleStateRef.current = state;
     setShuffleState(state);
     const played = await playLocal(item.title, item.path, undefined, item.season !== undefined, undefined, true, undefined, undefined, true);
-    if (!played) endShuffle();
+    // Another run may have started while this file was being asked for.
+    if (!played && shuffleStateRef.current?.id === state.id) endShuffle();
     return played;
   };
+  const startingRandom = useRef<{ path: string } | null>(null);
   const startRandom = async (path: string) => {
     setMenuFor(null);
+    // A second press would only cancel the first; one in another folder takes its place.
+    if (startingRandom.current?.path === path) return;
+    const mine = startingRandom.current = { path };
     endShuffle();
     try {
       const answer = await api.startShuffle({ path });
+      if (startingRandom.current !== mine) { void api.deleteShuffle(answer.id).catch(() => undefined); return; }
       await playShuffleItem(answer.item, {
         id: answer.id,
         ...(answer.upcoming ? { upcoming: answer.upcoming } : {}),
         hasPrevious: false,
       });
     } catch (error) {
+      if (startingRandom.current !== mine) return;
       if (error instanceof ApiError && error.status === 404) notify(t("library.playRandomEmpty"));
       else fail(error);
-    }
+    } finally { if (startingRandom.current === mine) startingRandom.current = null; }
   };
   const nextRandom = async () => {
     const current = shuffleStateRef.current;
@@ -5435,7 +5468,8 @@ export function App() {
         {localDetail ? <LocalLibraryDetail key={localDetail.item.path}
           {...localLibraryDetailProps(localDetail.item, { live: liveLocalItem })}/> : openLocalSeries ? localSeriesState.loading
           ? <div className="loading" role="status">{t("common.loading")}</div>
-          : localSeriesState.error ? <div className="remote-error" role="alert"><span>{localSeriesState.error}</span></div>
+          : localSeriesState.error ? <div className="remote-error" role="alert"><span>{localSeriesState.error}</span>
+            <button type="button" onClick={() => setLocalSeriesRefresh((value) => value + 1)}>{t("common.retry")}</button></div>
           : !localSeriesState.episodes.length ? <p className="identify-hint">{t("mediaServer.noEpisodes")}</p>
           : seriesEpisode ? <>
             {localWatched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}

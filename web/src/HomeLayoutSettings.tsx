@@ -69,7 +69,7 @@ export function HomeLayoutSettings({ disabled = false, onError }: { disabled?: b
     const next = pending.current;
     pending.current = null;
     // A change made just before leaving Settings is sent rather than dropped with the timer.
-    if (next) void api.updateSettings({ homeLayout: next as HomeLayout }).catch(() => undefined);
+    if (next) void api.updateSettings({ homeLayout: next as HomeLayout }).catch((error) => report.current(error));
   }, []);
 
   /** The switches go back to what the server holds; the write may have reached it all the same. */

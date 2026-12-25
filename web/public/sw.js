@@ -59,6 +59,8 @@ function show(title, body, open, tag) {
   });
 }
 
+const UNREACHABLE = "unreachable";
+
 async function fetchPending() {
   try {
     const subscription = await self.registration.pushManager.getSubscription();
@@ -70,11 +72,13 @@ async function fetchPending() {
       body: JSON.stringify({ endpoint: subscription ? subscription.endpoint : "" }),
     });
     const type = response.headers.get("content-type") || "";
-    if (!response.ok || response.type !== "basic" || !type.includes("application/json")) return null;
+    if (response.status === 401) return null;
+    // Any other refusal says nothing about who is signed in.
+    if (!response.ok || response.type !== "basic" || !type.includes("application/json")) return UNREACHABLE;
     const answer = await response.json();
-    return answer && typeof answer.viewer === "string" && Array.isArray(answer.messages) ? answer : null;
+    return answer && typeof answer.viewer === "string" && Array.isArray(answer.messages) ? answer : UNREACHABLE;
   } catch {
-    return null;
+    return UNREACHABLE;
   }
 }
 
@@ -84,6 +88,7 @@ async function handlePush() {
   const texts = (before && before.texts) || FALLBACK;
   const answer = await fetchPending();
   if (!answer) return show(TITLE, texts.signIn, "home");
+  if (answer === UNREACHABLE) return show(TITLE, texts.something, "home");
   if (answer.messages.length === 0) {
     return show(TITLE, answer.placeholder && typeof answer.placeholder.body === "string" ? answer.placeholder.body : texts.something, "home");
   }
