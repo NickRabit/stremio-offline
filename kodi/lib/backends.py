@@ -385,7 +385,13 @@ class RemoteBackend(Backend):
             item_id = self.view.by_pair.get((season, episode))
         if not item_id:
             raise ApiError(404, "missing", "missing")
-        patch = {"watched": bool(wanted)}
+        if wanted:
+            patch = {"watched": True}
+        else:  # The place goes as well: near the end it alone would count as watched.
+            known = self.view.subject_state if kind == "movie" else self.view.states.get(item_id)
+            patch = {"position": 0, "duration": 0, "final": True}
+            if (known or {}).get("watched") is True:
+                patch["watched"] = False
         state = self.real.save_remote_state(self.view.library_id, item_id, patch)
         self._keep(item_id, patch, state, kind == "movie")
         return self.watched(kind, title_id)

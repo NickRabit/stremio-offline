@@ -226,7 +226,7 @@ class TitleTest(unittest.TestCase):
         page.onClick(25)
         self.assertTrue(until(lambda: fake_kodi.Dialog.said == ["Something went wrong (500)"]))
         self.assertEqual(page.getProperty("mark"), "Unwatched")
-        self.assertIn(("save_remote_state", "lib", "m1", {"watched": False}), page.real.asked)
+        self.assertIn(("save_remote_state", "lib", "m1", {"position": 0, "duration": 0, "final": True, "watched": False}), page.real.asked)
 
     def test_a_series_opened_on_an_episode_or_a_season_and_the_next_one(self):
         episodes = [item("e%d" % number, "episode", "Part %d" % number, season=1, episode=number, premiereDate="2020-01-0%d" % number)
@@ -434,6 +434,23 @@ class LibraryTitleTest(unittest.TestCase):
         self.assertEqual(page.title_id, "tmdb:7")
         page.onClick(21)
         self.assertEqual(self.played(page), (("title", "movie", "tmdb:7"), "web", 900))
+
+    def test_a_servers_version_chosen_for_a_title_goes_on_where_that_server_left_it(self):
+        states = {"position": 700, "duration": 6000, "watched": False, "mediaSourceId": "ms1"}
+        page = self.open({"open": {"type": "movie", "id": "tt9"}, "name": "Card"}, sources=[self.ADDON, stream("own", "m1", "ms1")], remote_state=lambda *own: states)
+        page.onClick(23)
+        self.assertTrue(until(lambda: len(page.sources) == 2 and page.getFocusId() == 80))
+        page.getControl(80).at = [one["id"] for one in page.sources].index("own")
+        page.onClick(80)
+        self.assertEqual(self.played(page), (("title", "movie", "tt9"), "own", 700))
+        page.client.answers["remote_state"] = ApiError(502, "x", "Down")
+        fake_kodi.Dialog.said.clear()
+        page.onClick(23)
+        self.assertTrue(until(lambda: page.getProperty("panel") and len(page.sources) == 2 and page.getFocusId() == 80 and page._panel_target))
+        page.getControl(80).at = [one["id"] for one in page.sources].index("own")
+        page.onClick(80)
+        self.assertTrue(until(lambda: fake_kodi.Dialog.said))
+        self.assertEqual(len(page.session.played), 1)
 
     def test_an_episode_of_a_server_opens_its_series_and_the_next_one_stays_there(self):
         items = {"e2": item("e2", "episode", "Two", season=1, episode=2, seriesId="show"), "show": item("show", "series", "Show", providerIds={"imdb": "tt2"})}

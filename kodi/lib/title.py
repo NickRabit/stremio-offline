@@ -523,6 +523,7 @@ class TitlePage(RowsPage):
             if not target:
                 return
             position = self._position(target["key"])
+            target["position"] = position
             start = 0 if beginning or not self._resumable(position) else self._numbers(position)[0]
             wait = xbmcgui.DialogProgressBG()
             wait.create("Stremio Offline", tv("tv_play_when_ready"))
@@ -546,7 +547,7 @@ class TitlePage(RowsPage):
                 return
             chosen = model.choose(sources, position, origin, before)
             if chosen:
-                self._start_chosen(target, chosen, start, position)
+                self._start_chosen(target, chosen, start, beginning)
             elif sources:
                 if self._aim_panel(claim, target):
                     self._show_panel(turn, target, sources, start)
@@ -568,15 +569,34 @@ class TitlePage(RowsPage):
         remote = origin.get("remote")
         return {"remote": {"libraryId": remote["libraryId"]}} if remote else {}
 
-    def _start_chosen(self, target, source, start, position=None):
+    def _start_chosen(self, target, source, start, beginning=False):
         card = title_model.play_card(
-            self.kind, self.title_id, target["name"], target["poster"], position,
+            self.kind, self.title_id, target["name"], target["poster"], target.get("position"),
             season=target["season"], episode=target["episode"], episode_name=target["episode_name"])
         if not self.client.aim(card, target):
             say(text(32026))
             return
         self._last = (target["season"], target["episode"], source)
-        self.session.play(card, source, start, after=self.played)
+        if source["remote"] and not beginning and not target.get("position"):
+            self.work(self._start_from_its_server, card, source)
+        else:
+            self.session.play(card, source, start, after=self.played)
+
+    def _start_from_its_server(self, turn, card, source):
+        """A version of a media server the title has no position for goes on where that server left it."""
+        ref = source["remote"]
+        try:
+            state = self.client.remote_state(ref["libraryId"], ref["itemId"])
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            # Starting from zero would be told to the server and lose the place there.
+            if self.current(turn):
+                say(explain(error))
+            return
+        state = state if isinstance(state, dict) and state.get("watched") is not True and state.get("mediaSourceId") in (None, ref.get("mediaSourceId")) else {}
+        if self.current(turn):
+            self.session.play(card, source, self._numbers(state)[0] if self._resumable(state) else 0, after=self.played)
 
     def _begin_sources(self):
         claim = self._claim_start()
@@ -593,6 +613,7 @@ class TitlePage(RowsPage):
                 self._show_panel(turn, None, [], 0)
                 return
             position = self._position(target["key"])
+            target["position"] = position
             start = self._numbers(position)[0] if self._resumable(position) else 0
             if not self._aim_panel(claim, target):
                 return
