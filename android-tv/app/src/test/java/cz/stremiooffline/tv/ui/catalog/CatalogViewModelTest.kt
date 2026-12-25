@@ -2,6 +2,7 @@ package cz.stremiooffline.tv.ui.catalog
 
 import cz.stremiooffline.tv.data.CatalogDto
 import cz.stremiooffline.tv.data.MetaDto
+import cz.stremiooffline.tv.ui.CatalogRequest
 import cz.stremiooffline.tv.ui.FakeTvApi
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -26,7 +27,7 @@ class CatalogViewModelTest {
 
   @After fun tearDown() = Dispatchers.resetMain()
 
-  private fun meta(id: String) = MetaDto(id = id, type = "movie", name = id)
+  private fun meta(id: String, type: String = "movie") = MetaDto(id = id, type = type, name = id)
 
   private fun api(vararg pages: List<MetaDto>): FakeTvApi {
     val api = FakeTvApi()
@@ -49,6 +50,26 @@ class CatalogViewModelTest {
 
     assertFalse(viewModel.state.hasMore)
     assertEquals(2, viewModel.state.items.size)
+  }
+
+  @Test
+  fun `a catalogue opened from Home waits for the list and asks only for itself`() = runTest(dispatcher) {
+    val api = FakeTvApi()
+    api.catalogsValue = listOf(
+      CatalogDto(addonKey = "a", addonName = "A", type = "movie", id = "top"),
+      CatalogDto(addonKey = "b", addonName = "B", type = "series", id = "popular"),
+    )
+    api.catalogPages["a"] = listOf(listOf(meta("tt1")))
+    api.catalogPages["b"] = listOf(listOf(meta("tt2", type = "series")))
+    val viewModel = CatalogViewModel(api)
+
+    viewModel.start()
+    viewModel.open(CatalogRef("b", "series", "popular"))
+    advanceUntilIdle()
+
+    assertEquals("b", viewModel.state.current?.addonKey)
+    assertEquals(listOf(CatalogRequest("b", "series", "popular", 0, null)), api.catalogRequests)
+    assertEquals(listOf("tt2"), viewModel.state.items.map { it.id })
   }
 
   @Test

@@ -20,14 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.foundation.layout.size
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -36,18 +29,17 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.tv.material3.Text
-import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
 import cz.stremiooffline.tv.data.TitleExtrasDto
 import cz.stremiooffline.tv.data.TitleRowDto
 import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.ui.components.CardRowInset
+import cz.stremiooffline.tv.ui.components.RelatedShowAllCard
 import cz.stremiooffline.tv.ui.components.TvSpinner
 import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.CancellationException
@@ -305,7 +297,6 @@ private fun AddonRow(
 ) {
   if (entry.load == AddonRowLoad.Failed || (entry.load == AddonRowLoad.Ready && entry.items.isEmpty())) return
   val heading = addonRowHeading(entry.row) ?: return
-  val showAll = stringResource(R.string.detail_row_show_all)
   val opener = LocalAddonRowOpener.current
   val rows = state.addonRows
 
@@ -382,22 +373,12 @@ private fun AddonRow(
     if (entry.row.more != null && opener != null) {
       val focusKey = addonRowShowAllKey(entry.index)
       item(key = "show-all") {
-        RelatedCard(
-          title = RelatedTitleDto(name = showAll),
-          imageUrl = null,
+        RelatedShowAllCard(
+          shape = entry.shape,
           onClick = { opener(entry.row, focusKey) },
           modifier = Modifier.focusRequester(entry.requester(focusKey)),
-          shape = entry.shape,
-          label = showAll,
           tag = addonRowShowAllTag(entry.index),
-          face = {
-            androidx.tv.material3.Icon(
-              ShowAllIcon,
-              contentDescription = null,
-              tint = Tokens.Text,
-              modifier = Modifier.align(Alignment.Center).size(40.dp).testTag(addonRowShowAllIconTag(entry.index)),
-            )
-          },
+          iconTag = addonRowShowAllIconTag(entry.index),
         )
       }
     }
@@ -420,24 +401,3 @@ internal fun sharedPosterShape(metas: List<MetaDto>): String? {
 
 internal fun TitleExtrasDto.addonRows(): List<TitleRowDto> =
   rows.filter { it.kind in addonRowKinds }.take(3)
-
-internal val ShowAllIcon: ImageVector = ImageVector.Builder(
-  name = "ShowAll",
-  defaultWidth = 24.dp,
-  defaultHeight = 24.dp,
-  viewportWidth = 24f,
-  viewportHeight = 24f,
-).apply {
-  path(
-    stroke = SolidColor(Color.White),
-    strokeLineWidth = 2f,
-    strokeLineCap = StrokeCap.Round,
-    strokeLineJoin = StrokeJoin.Round,
-  ) {
-    moveTo(5f, 12f)
-    lineTo(19f, 12f)
-    moveTo(13f, 6f)
-    lineTo(19f, 12f)
-    lineTo(13f, 18f)
-  }
-}.build()

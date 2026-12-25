@@ -79,7 +79,6 @@ import cz.stremiooffline.tv.catalog.Languages
 import cz.stremiooffline.tv.catalog.Streams
 import cz.stremiooffline.tv.data.LibraryTitleDto
 import cz.stremiooffline.tv.data.RelatedTitleDto
-import cz.stremiooffline.tv.data.RowMoreDto
 import cz.stremiooffline.tv.data.AudioFactsDto
 import cz.stremiooffline.tv.data.FilmSeriesDto
 import cz.stremiooffline.tv.data.StreamDto
@@ -93,6 +92,7 @@ import cz.stremiooffline.tv.episodeCode
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.catalog.formatSize
 import cz.stremiooffline.tv.ui.catalog.sourceGroupName
+import cz.stremiooffline.tv.ui.components.RelatedShowAllCard
 import cz.stremiooffline.tv.ui.sessionImageLoader
 import cz.stremiooffline.tv.ui.theme.Tokens
 import java.text.DateFormat
@@ -881,10 +881,21 @@ fun TitleExtrasRows(
         if (showsRelatedAll && relatedMore != null && rowOpener != null) {
           item(key = RELATED_SHOW_ALL_KEY) {
             RelatedShowAllCard(
-              more = relatedMore,
               shape = extras.relatedShape,
-              onClick = rowOpener,
+              onClick = {
+                rowOpener(
+                  TitleRowDto(
+                    kind = "related",
+                    name = "",
+                    items = emptyList(),
+                    more = relatedMore,
+                    shape = extras.relatedShape,
+                  ),
+                  RELATED_SHOW_ALL_KEY,
+                )
+              },
               modifier = Modifier.focusRequester(relatedShowAllFocus),
+              tag = RELATED_SHOW_ALL_KEY,
             )
           }
         }
@@ -901,44 +912,6 @@ fun TitleExtrasRows(
       )
     }
   }
-}
-
-@Composable
-private fun RelatedShowAllCard(
-  more: RowMoreDto,
-  shape: String?,
-  onClick: (TitleRowDto, String) -> Unit,
-  modifier: Modifier = Modifier,
-) {
-  val showAll = stringResource(R.string.detail_row_show_all)
-  RelatedCard(
-    title = RelatedTitleDto(name = showAll),
-    imageUrl = null,
-    onClick = {
-      onClick(
-        TitleRowDto(
-          kind = "related",
-          name = "",
-          items = emptyList(),
-          more = more,
-          shape = shape,
-        ),
-        RELATED_SHOW_ALL_KEY,
-      )
-    },
-    modifier = modifier,
-    shape = shape,
-    label = showAll,
-    tag = RELATED_SHOW_ALL_KEY,
-    face = {
-      Icon(
-        ShowAllIcon,
-        contentDescription = null,
-        tint = Tokens.Text,
-        modifier = Modifier.align(Alignment.Center).size(40.dp),
-      )
-    },
-  )
 }
 
 fun Modifier.downIntoExtras(state: TitleExtrasState): Modifier = onPreviewKeyEvent { event ->

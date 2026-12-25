@@ -17,10 +17,21 @@ import cz.stremiooffline.tv.data.episodeNameText
 import cz.stremiooffline.tv.data.yearText
 import cz.stremiooffline.tv.playback.Progress
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
+import cz.stremiooffline.tv.ui.catalog.CatalogRef
 import cz.stremiooffline.tv.ui.catalog.RemoteItemRef
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.detail.RemoteDetailData
+import java.net.URLDecoder
+import java.nio.charset.StandardCharsets
+
+enum class HomeSectionTarget { Resume, Favorites, Library, Downloads }
+
+sealed interface HomeShowAllTarget {
+  data class Section(val section: HomeSectionTarget) : HomeShowAllTarget
+
+  data class Catalog(val catalogue: CatalogRef) : HomeShowAllTarget
+}
 
 /** What OK on a Home card asks the shell to do. */
 sealed interface HomeAction {
@@ -35,6 +46,50 @@ sealed interface HomeAction {
 
   /** A remote media-server card: the shell opens its playable detail. */
   data class OpenRemote(val data: RemoteDetailData) : HomeAction
+
+  data class OpenSection(val target: HomeSectionTarget) : HomeAction
+
+  data class OpenCatalogSection(val catalogue: CatalogRef) : HomeAction
+}
+
+/** The web's `showAllTarget`, limited to sections this app has and the account may open. */
+fun showAllTarget(
+  rowId: String,
+  hasMore: Boolean,
+  child: Boolean = false,
+  catalogue: Boolean = true,
+): HomeShowAllTarget? {
+  if (rowId.startsWith("catalog:")) {
+    if (!catalogue) return null
+    return catalogRef(rowId)?.let(HomeShowAllTarget::Catalog)
+  }
+  val section = when (rowId) {
+    "resume" -> HomeSectionTarget.Resume
+    "favorites" -> HomeSectionTarget.Favorites
+    "recent" -> if (hasMore) HomeSectionTarget.Library else null
+    "completed" -> if (hasMore) HomeSectionTarget.Downloads else null
+    else -> null
+  } ?: return null
+  if (child && section != HomeSectionTarget.Library) return null
+  return HomeShowAllTarget.Section(section)
+}
+
+private fun catalogRef(rowId: String): CatalogRef? {
+  val parts = rowId.split(':')
+  if (parts.size != 4 || parts[0] != "catalog") return null
+  val addon = decodeCatalogPart(parts[1]) ?: return null
+  val type = decodeCatalogPart(parts[2]) ?: return null
+  val id = decodeCatalogPart(parts[3]) ?: return null
+  return CatalogRef(addon, type, id)
+}
+
+private fun decodeCatalogPart(value: String): String? = runCatching {
+  URLDecoder.decode(value.replace("+", "%2B"), StandardCharsets.UTF_8.name())
+}.getOrNull()
+
+fun HomeShowAllTarget.toAction(): HomeAction = when (this) {
+  is HomeShowAllTarget.Section -> HomeAction.OpenSection(section)
+  is HomeShowAllTarget.Catalog -> HomeAction.OpenCatalogSection(catalogue)
 }
 
 /** The web's row titles for the built-in rows, or nothing for a catalogue row. */

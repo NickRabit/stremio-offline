@@ -104,6 +104,9 @@ fun CatalogScreen(
   imageUrl: (String?) -> String?,
   modifier: Modifier = Modifier,
   restoreToken: Int = 0,
+  /** A catalogue chosen from Home's Show all card. */
+  openCatalog: CatalogRef? = null,
+  onOpenCatalogConsumed: () -> Unit = {},
 ) {
   val viewModel = viewModel<CatalogViewModel>(factory = CatalogViewModel.factory(api))
   LaunchedEffect(Unit) { viewModel.start() }
@@ -116,6 +119,13 @@ fun CatalogScreen(
   val gridFocus = remember { FocusRequester() }
   val openedFocus = remember { FocusRequester() }
   var openedKey by rememberSaveable { mutableStateOf<String?>(null) }
+
+  LaunchedEffect(openCatalog) {
+    val target = openCatalog ?: return@LaunchedEffect
+    openedKey = null
+    viewModel.open(target)
+    onOpenCatalogConsumed()
+  }
 
   var panel by remember { mutableStateOf<CatalogPanel?>(null) }
   var panelOpener by remember { mutableStateOf<FocusRequester?>(null) }
