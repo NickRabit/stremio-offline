@@ -1,5 +1,6 @@
 """Continue watching, Favourites and Lists, and the rail they share."""
 
+import time
 import unittest
 
 from tests import fake_kodi
@@ -8,9 +9,16 @@ fake_kodi.install()
 
 from lib import sections  # noqa: E402
 from lib.api import ApiError  # noqa: E402
+from lib import downloads  # noqa: E402
 from lib.downloads import DownloadsPage  # noqa: E402
 from lib.feeds import FavouritesPage, ListPage, ListsPage, ResumePage  # noqa: E402
 from tests.test_pages import Client, Session, until  # noqa: E402
+
+
+def result(answer):
+    if isinstance(answer, Exception):
+        raise answer
+    return answer
 
 
 class Action:
@@ -154,32 +162,75 @@ class ListsTest(unittest.TestCase):
 
 
 class DownloadsTest(unittest.TestCase):
-    def test_running_and_failed_rows_are_listed_and_completed_ones_are_left_to_the_library(self):
-        jobs = [
-            {"id": "done", "title": "Done", "status": "completed", "order": 0},
-            {"id": "late", "title": "Failed", "status": "failed", "order": 3, "libraryId": "films"},
-            {"id": "run", "title": "Running", "status": "downloading", "order": 2, "received": 40,
-             "total": 100, "libraryId": "films", "media": {"poster": "/p"}},
-        ]
-        page = DownloadsPage(session=Session(Client(downloads={"jobs": jobs}, libraries=[{"id": "films", "name": "Films"}])))
-        page.onInit()
-        self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
-        page.close()
-        control = page.getControl(100)
-        self.assertEqual([item.label for item in control.items], ["Running", "Failed"])
-        self.assertEqual(control.items[0].properties["percent"], "40 %")
-        self.assertIn("40 %", control.items[0].label2)
-        self.assertIn("Films", control.items[0].label2)
-        self.assertEqual(page.getProperty("here"), "49")
-        self.assertTrue(page.getProperty("footer"))
+    JOBS = [
+        {"id": "done", "title": "Done", "status": "completed", "order": 0},
+        {"id": "late", "title": "Failed", "status": "failed", "order": 1, "errorKey": "err.sourceHttp", "errorVars": {"status": 404}},
+        {"id": "run", "title": "Running", "status": "downloading", "order": 2, "received": 400_000_000, "total": 1_000_000_000, "speed": 10_000_000, "libraryId": "films"},
+        {"id": "next", "title": "Next", "status": "queued", "order": 3},
+    ]
 
-    def test_an_empty_queue_says_so_and_keeps_the_rail_focused(self):
-        page = DownloadsPage(session=Session(Client(downloads={"jobs": [{"id": "done", "status": "completed"}]}, libraries=[])))
+    def page(self, *answers, libraries=[{"id": "films", "name": "Films"}]):
+        client = Client(libraries=libraries)
+        client.downloads = lambda left=list(answers): result(left.pop(0) if len(left) > 1 else left[0])
+        page = DownloadsPage(session=Session(client))
+        page._names(0)
+        return page
+
+    def setUp(self):
+        self.addCleanup(setattr, downloads, "monitor", downloads.monitor)
+        downloads.monitor = type("Monitor", (), {"waitForAbort": lambda self, seconds: time.sleep(0.01)})()
+
+    def test_active_and_failed_rows_say_what_the_tv_says(self):
+        page = self.page({"jobs": self.JOBS})
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getFocusId() == 100))
+        page.close()
+        running, failed = page.getControl(100).items
+        self.assertEqual((running.label, running.label2), ("Running", "400 MB of 1.0 GB · Films"))
+        self.assertEqual([running.properties[name] for name in ("percent", "numbers", "tone")], ["40 %", "10 MB/s · 1 min left", "downloading"])
+        self.assertEqual((failed.label, failed.label2, failed.properties["moving"]), ("Failed", "The source answered with error HTTP 404.", ""))
+        self.assertEqual((page.getProperty("running"), page.getProperty("speed")), ("1 running", "↓ 10 MB/s"))
+
+    def test_an_empty_queue_says_so_and_leaves_the_focus_in_the_rail(self):
+        page = self.page({"jobs": self.JOBS[:1] + self.JOBS[3:]})
         page.onInit()
         self.assertTrue(until(lambda: page.getProperty("state") == "empty"))
         page.close()
-        self.assertEqual(page.getProperty("here"), "49")
-        self.assertEqual(page.getControl(100).items, [])
+        self.assertEqual((page.getFocusId(), page.getProperty("queued")), (49, "1 waiting in the queue"))
+
+    def test_a_refresh_never_takes_the_focus_from_the_rail(self):
+        page = self.page({"jobs": self.JOBS})
+        page.onInit()
+        self.assertTrue(until(lambda: page.getFocusId() == 100))
+        page.onAction(Action(92))
+        self.assertEqual(page.getFocusId(), 49)
+        time.sleep(0.2)
+        self.assertEqual(page.getFocusId(), 49)
+        page.onClick(47)
+        self.assertEqual((page.going, page.gone), (47, True))
+
+    def test_the_selection_follows_its_job_and_an_emptied_list_gives_the_focus_back(self):
+        moved = [dict(one, order=9 - one["order"]) for one in (self.JOBS[2], {"id": "wait", "title": "Waiting", "status": "waiting", "order": 3})]
+        page = self.page({"jobs": [self.JOBS[2], {"id": "wait", "title": "Waiting", "status": "waiting", "order": 3}]})
+        page.onInit()
+        self.assertTrue(until(lambda: page.getFocusId() == 100))
+        page.client.downloads = lambda: {"jobs": moved}
+        self.assertTrue(until(lambda: [one.label for one in page.getControl(100).items] == ["Waiting", "Running"]))
+        self.assertEqual(page.getControl(100).getSelectedPosition(), 1)
+        page.client.downloads = lambda: {"jobs": []}
+        self.assertTrue(until(lambda: page.getProperty("state") == "empty" and page.getFocusId() == 49))
+        page.close()
+
+    def test_a_failed_load_offers_another_try_and_a_later_silence_is_admitted(self):
+        page = self.page(ApiError(500, "x", "No"))
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("state") == "failed" and page.getFocusId() == 9))
+        page.client.downloads = lambda: {"jobs": self.JOBS}
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getFocusId() == 100))
+        page.client.downloads = lambda: result(ApiError(0, "x", "No"))
+        self.assertTrue(until(lambda: page.getProperty("stale")))
+        self.assertEqual(len(page.getControl(100).items), 2)
+        page.close()
 
 
 if __name__ == "__main__":

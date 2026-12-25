@@ -26,7 +26,7 @@ class TvSyncTest(unittest.TestCase):
     def test_existing_numbers_stay_and_new_ones_do_not_reuse_a_gap(self):
         data, _ = sync_tv.sync(previous={"strings": {"home_continue": [33999, "old", "old"]}})
         self.assertEqual(data["strings"]["home_continue"][0], 33999)
-        self.assertEqual(max(entry[0] for entry in data["strings"].values()), 33998 + len(sync_tv.STRINGS))
+        self.assertEqual(max(entry[0] for entry in data["strings"].values()), 33998 + len(sync_tv.keys()))
 
     def test_a_path_command_has_to_be_known(self):
         with self.assertRaisesRegex(ValueError, "unknown path command: surprise"):
@@ -60,6 +60,11 @@ class IconPathTest(unittest.TestCase):
 class TvPackTest(unittest.TestCase):
     def test_the_fake_addon_answers_shared_text_numbers(self):
         self.assertEqual(shell.tv("home_continue"), "Continue watching")
+        self.assertEqual([shell.tv_count("lists_count", count) for count in (0, 1, 3)], ["0 titles", "1 title", "3 titles"])
+
+    @unittest.skipUnless(sync_tv.ANDROID.is_dir(), "Android TV sources are missing")
+    def test_a_counted_text_keeps_the_czech_forms(self):
+        self.assertEqual([tv.STRINGS["lists_count#" + form][2] for form in sync_tv.FORMS], ["1 titul", "%s tituly", "%s titulů"])
 
     def test_the_package_has_shared_texts_and_icons(self):
         with tempfile.TemporaryDirectory() as folder:

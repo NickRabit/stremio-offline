@@ -192,9 +192,9 @@ def listed_card(raw):
 
 
 def list_card(raw, words, count):
-    """A card for a whole list; `count` is the text with the number of its titles."""
+    """A card for a whole list; `count` says a number of titles in words."""
     owner = (raw.get("owner") or {}).get("name")
-    under = [count % (raw.get("count") or 0), words("lists_shared_by") % owner if owner and not raw.get("own") else "",
+    under = [count(raw.get("count") or 0), words("lists_shared_by") % owner if owner and not raw.get("own") else "",
              words("lists_linked") if raw.get("source") else "", words("lists_pinned") if raw.get("pinned") else ""]
     poster = next(iter(raw.get("posters") or []), None)
     return {"key": str(raw["id"]), "name": str(raw.get("name") or ""), "under": " · ".join(part for part in under if part), "poster": poster, "wide": poster,

@@ -35,6 +35,12 @@ def tv(key):
     return ADDON.getLocalizedString(NUMBERS[key])
 
 
+def tv_count(key, count):
+    """A text that counts something, in the right form."""
+    said = tv("%s#%s" % (key, "one" if count == 1 else "few" if 2 <= count <= 4 else "other"))
+    return said % count if "%" in said else said
+
+
 def language():
     """The interface's language as a code."""
     return xbmc.getLanguage(xbmc.ISO_639_1) or "en"

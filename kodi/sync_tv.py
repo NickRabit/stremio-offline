@@ -50,6 +50,14 @@ STRINGS = (
     "detail_video_trailer",
     "detail_videos",
     "detail_will_play",
+    "downloads_empty_active",
+    "downloads_status_checking",
+    "downloads_status_downloading",
+    "downloads_status_failed",
+    "downloads_status_paused",
+    "downloads_status_queued",
+    "downloads_status_waiting",
+    "downloads_waiting_debrid",
     "episodes_mark_failed",
     "episodes_mark_season_unwatched",
     "episodes_mark_season_watched",
@@ -61,6 +69,21 @@ STRINGS = (
     "episodes_season_number",
     "episodes_specials",
     "episodes_watched_menu",
+    "err_chosen_library_gone",
+    "err_debrid_timeout",
+    "err_debrid_token_missing",
+    "err_debrid_wrong_episode",
+    "err_download_cleanup_failed",
+    "err_download_incomplete",
+    "err_library_not_writable",
+    "err_media_server_unavailable",
+    "err_no_matching_source",
+    "err_no_space",
+    "err_quota_spent",
+    "err_source_connection_lost",
+    "err_source_http",
+    "err_source_stalled",
+    "err_storage_unresponsive",
     "favorites_empty_all_text",
     "favorites_empty_movies_text",
     "favorites_empty_series_text",
@@ -122,12 +145,16 @@ STRINGS = (
     "home_retry",
     "home_row_failed",
     "home_tonight",
+    "library_child_empty_text",
+    "library_unreachable",
     "lists_add_to_title",
     "lists_empty",
     "lists_empty_list",
     "lists_linked",
+    "lists_own",
     "lists_pin",
     "lists_pinned",
+    "lists_shared",
     "lists_shared_by",
     "lists_unavailable",
     "lists_unpin",
@@ -216,8 +243,15 @@ STRINGS = (
     "tv_back_to_exit",
     "tv_default",
     "tv_detail_watched",
+    "tv_downloads_failed_other",
+    "tv_downloads_left",
+    "tv_downloads_load_error",
+    "tv_downloads_manage_on_web",
+    "tv_downloads_progress",
     "tv_home_load_error",
     "tv_home_unavailable",
+    "tv_library_empty",
+    "tv_library_files",
     "tv_library_title",
     "tv_nav_search",
     "tv_play_when_ready",
@@ -225,6 +259,15 @@ STRINGS = (
     "tv_sources_count",
     "tv_try_again",
 )
+
+# Texts that count something; Kodi has no plurals, so each form is a text of its own: "lists_count#few".
+COUNTED = (
+    "lists_count",
+    "person_title_count",
+    "tv_downloads_in_queue",
+    "tv_downloads_running",
+)
+FORMS = ("one", "few", "other")
 
 ICONS = {
     "rail-search": ("shell/Shell.kt", "Search"),
@@ -483,8 +526,18 @@ def android_text(words):
 
 def _resource_strings(path):
     root = ElementTree.parse(str(path)).getroot()
-    return {item.attrib["name"]: android_text("".join(item.itertext()))
-            for item in root.findall("string")}
+    found = {item.attrib["name"]: android_text("".join(item.itertext()))
+             for item in root.findall("string")}
+    for counted in root.findall("plurals"):
+        forms = {item.attrib["quantity"]: android_text("".join(item.itertext())) for item in counted.findall("item")}
+        for form in FORMS:
+            found["%s#%s" % (counted.attrib["name"], form)] = forms.get(form, forms["other"])
+    return found
+
+
+def keys():
+    """Every text Kodi gets, sorted."""
+    return sorted(STRINGS + tuple("%s#%s" % (name, form) for name in COUNTED for form in FORMS))
 
 
 def _theme_source(ui):
@@ -520,7 +573,7 @@ def _numbers(previous):
     occupied = set(found.values())
     following = max([FIRST_NUMBER - 1] + list(occupied)) + 1
     numbers = {}
-    for key in sorted(STRINGS):
+    for key in keys():
         if key in found:
             numbers[key] = found[key]
         else:
@@ -551,7 +604,7 @@ def sync(android_root=ANDROID, previous=None):
     czech = _resource_strings(resources / "values-cs/strings.xml")
     numbers = _numbers(previous)
     strings = {}
-    for key in sorted(STRINGS):
+    for key in keys():
         if key not in english:
             raise KeyError("missing English TV string: %s" % key)
         if key not in czech:

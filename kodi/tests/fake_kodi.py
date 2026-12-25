@@ -19,6 +19,12 @@ class ListItem:
     def setProperty(self, name, value):
         self.properties[name] = value
 
+    def setLabel(self, words):
+        self.label = words
+
+    def setLabel2(self, words):
+        self.label2 = words
+
     def setArt(self, art):
         self.art.update(art)
 
@@ -32,6 +38,9 @@ class Control:
 
     def addItems(self, items):
         self.items += items
+
+    def getListItem(self, at):
+        return self.items[at]
 
     def getSelectedPosition(self):
         return self.at if self.items else -1

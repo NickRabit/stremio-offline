@@ -4,7 +4,7 @@ from . import model, sections
 from .api import ApiError
 from .browse import FIRST, LIST, GridPage
 from .browse_model import FILTER, near_end
-from .shell import explain, say, text, tv
+from .shell import explain, say, text, tv, tv_count
 
 PAGE = 60
 FILTERS = ("all", "movies", "series")
@@ -225,7 +225,7 @@ class ListsPage(FeedPage):
         return {"items": [one for one in found if one.get("own")] + [one for one in found if not one.get("own")]}
 
     def make(self, raw):
-        return model.list_card(raw, tv, text(32083)) if raw.get("id") else None
+        return model.list_card(raw, tv, lambda count: tv_count("lists_count", count)) if raw.get("id") else None
 
     def empty(self):
         return tv("lists_empty" if self.stored else "lists_unavailable")

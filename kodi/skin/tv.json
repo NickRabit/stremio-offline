@@ -1439,6 +1439,46 @@
       "Will play",
       "Přehraje se"
     ],
+    "downloads_empty_active": [
+      33210,
+      "No downloads running right now.",
+      "Právě neprobíhá žádné stahování."
+    ],
+    "downloads_status_checking": [
+      33211,
+      "Checking sources",
+      "Ověřuji zdroje"
+    ],
+    "downloads_status_downloading": [
+      33212,
+      "Downloading",
+      "Stahuji"
+    ],
+    "downloads_status_failed": [
+      33213,
+      "Error",
+      "Chyba"
+    ],
+    "downloads_status_paused": [
+      33214,
+      "Paused",
+      "Pozastaveno"
+    ],
+    "downloads_status_queued": [
+      33215,
+      "Queued",
+      "Ve frontě"
+    ],
+    "downloads_status_waiting": [
+      33216,
+      "Waiting for Real-Debrid",
+      "Čeká na Real-Debrid"
+    ],
+    "downloads_waiting_debrid": [
+      33217,
+      "Waiting for Real-Debrid.",
+      "Čeká na Real-Debrid."
+    ],
     "episodes_mark_failed": [
       33135,
       "The watched mark could not be saved.",
@@ -1493,6 +1533,81 @@
       33143,
       "Watched marks",
       "Označení zhlédnutí"
+    ],
+    "err_chosen_library_gone": [
+      33218,
+      "The library chosen for this download is gone.",
+      "Knihovna zvolená pro toto stahování už neexistuje."
+    ],
+    "err_debrid_timeout": [
+      33219,
+      "Real-Debrid did not finish the torrent in time.",
+      "Real-Debrid torrent nedokončil včas."
+    ],
+    "err_debrid_token_missing": [
+      33220,
+      "The Real-Debrid token is missing.",
+      "Chybí token Real-Debrid."
+    ],
+    "err_debrid_wrong_episode": [
+      33221,
+      "Real-Debrid resolved a different episode.",
+      "Real-Debrid vyřešil jiný díl."
+    ],
+    "err_download_cleanup_failed": [
+      33222,
+      "Could not remove the previous download's temporary files. Check storage access and retry.",
+      "Nepodařilo se odstranit dočasné soubory předchozího stahování. Zkontrolujte přístup k úložišti a zkuste to znovu."
+    ],
+    "err_download_incomplete": [
+      33223,
+      "The downloaded file is not complete.",
+      "Stažený soubor není celý."
+    ],
+    "err_library_not_writable": [
+      33224,
+      "The library cannot be written to.",
+      "Do knihovny nejde zapisovat."
+    ],
+    "err_media_server_unavailable": [
+      33225,
+      "The media server is unavailable.",
+      "Mediální server není dostupný."
+    ],
+    "err_no_matching_source": [
+      33226,
+      "No matching source was found.",
+      "Nenašel se žádný vyhovující zdroj."
+    ],
+    "err_no_space": [
+      33227,
+      "No space left on the disk.",
+      "Na disku není místo."
+    ],
+    "err_quota_spent": [
+      33228,
+      "The disk quota is used up.",
+      "Vyčerpaná disková kvóta."
+    ],
+    "err_source_connection_lost": [
+      33229,
+      "The connection to the source keeps failing.",
+      "Spojení se zdrojem se nedaří navázat nebo udržet."
+    ],
+    "err_source_http": [
+      33230,
+      "The source answered with error HTTP %s.",
+      "Zdroj odpověděl chybou HTTP %s."
+    ],
+    "err_source_stalled": [
+      33231,
+      "The source stopped sending data.",
+      "Zdroj přestal posílat data."
+    ],
+    "err_storage_unresponsive": [
+      33232,
+      "The storage is not responding.",
+      "Úložiště neodpovídá."
     ],
     "favorites_empty_all_text": [
       33090,
@@ -1799,10 +1914,35 @@
       "Tonight",
       "Co dnes večer"
     ],
+    "library_child_empty_text": [
+      33233,
+      "A grown-up chooses what goes into your library.",
+      "Co bude v knihovně, vybírá rodič."
+    ],
+    "library_unreachable": [
+      33234,
+      "Not reachable right now",
+      "Teď nedostupná"
+    ],
     "lists_add_to_title": [
       33152,
       "Add “%s” to a list",
       "Přidat „%s“ do seznamu"
+    ],
+    "lists_count#few": [
+      33235,
+      "%s titles",
+      "%s tituly"
+    ],
+    "lists_count#one": [
+      33236,
+      "1 title",
+      "1 titul"
+    ],
+    "lists_count#other": [
+      33237,
+      "%s titles",
+      "%s titulů"
     ],
     "lists_empty": [
       33094,
@@ -1819,6 +1959,11 @@
       "MDBList",
       "MDBList"
     ],
+    "lists_own": [
+      33238,
+      "My lists",
+      "Moje seznamy"
+    ],
     "lists_pin": [
       33097,
       "Pin to Home",
@@ -1828,6 +1973,11 @@
       33098,
       "On Home",
       "Na Domů"
+    ],
+    "lists_shared": [
+      33239,
+      "Shared with me",
+      "Sdílené se mnou"
     ],
     "lists_shared_by": [
       33099,
@@ -1963,6 +2113,21 @@
       33166,
       "Series",
       "Seriál"
+    ],
+    "person_title_count#few": [
+      33240,
+      "%s titles",
+      "%s tituly"
+    ],
+    "person_title_count#one": [
+      33241,
+      "%s title",
+      "%s titul"
+    ],
+    "person_title_count#other": [
+      33242,
+      "%s titles",
+      "%s titulů"
     ],
     "player_play": [
       33083,
@@ -2269,6 +2434,61 @@
       "%s %% watched",
       "Zhlédnuto %s %%"
     ],
+    "tv_downloads_failed_other": [
+      33243,
+      "The download failed. The web interface has the details.",
+      "Stahování selhalo. Podrobnosti najdete na webu."
+    ],
+    "tv_downloads_in_queue#few": [
+      33244,
+      "%s waiting in the queue",
+      "Ve frontě čekají %s položky"
+    ],
+    "tv_downloads_in_queue#one": [
+      33245,
+      "%s waiting in the queue",
+      "Ve frontě čeká %s položka"
+    ],
+    "tv_downloads_in_queue#other": [
+      33246,
+      "%s waiting in the queue",
+      "Ve frontě čeká %s položek"
+    ],
+    "tv_downloads_left": [
+      33247,
+      "%s left",
+      "zbývá %s"
+    ],
+    "tv_downloads_load_error": [
+      33248,
+      "The downloads could not be loaded.",
+      "Stahování se nepodařilo načíst."
+    ],
+    "tv_downloads_manage_on_web": [
+      33249,
+      "Manage the queue on the web",
+      "Správa fronty je na webu"
+    ],
+    "tv_downloads_progress": [
+      33250,
+      "%s of %s",
+      "%s z %s"
+    ],
+    "tv_downloads_running#few": [
+      33251,
+      "%s running",
+      "%s právě běží"
+    ],
+    "tv_downloads_running#one": [
+      33252,
+      "%s running",
+      "%s právě běží"
+    ],
+    "tv_downloads_running#other": [
+      33253,
+      "%s running",
+      "%s právě běží"
+    ],
     "tv_home_load_error": [
       33074,
       "Home could not be loaded.",
@@ -2278,6 +2498,16 @@
       33075,
       "Home is not available for this account on this server.",
       "Domovská obrazovka není pro tento účet na serveru dostupná."
+    ],
+    "tv_library_empty": [
+      33254,
+      "Nothing here yet. Files you download appear in this library.",
+      "Zatím tu nic není. Stažené soubory se objeví v této knihovně."
+    ],
+    "tv_library_files": [
+      33255,
+      "%s files",
+      "Souborů: %s"
     ],
     "tv_library_title": [
       33113,

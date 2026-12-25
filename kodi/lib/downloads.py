@@ -1,125 +1,202 @@
-"""The account's active and failed downloads, in the same order as on the TV."""
+"""The account's active and failed downloads, as on the TV."""
+
+import math
+
+import xbmcgui
 
 from . import sections
 from .api import ApiError
+from .model import size
 from .page import Page
-from .shell import explain, monitor, text, tv
+from .shell import comma, monitor, tv, tv_count
 
-LIST = 100
+LIST, RETRY = 100, 9
 REFRESH = 3
+# One lost answer is nothing; after that the rows no longer show what is going on.
+STALE = 2
 ACTIVE = ("downloading", "checking", "waiting")
-STATUS = {"waiting": 32163, "checking": 32164, "downloading": 32165, "paused": 32166, "failed": 32167}
+STATUS = ("waiting", "checking", "downloading", "paused", "failed")
+FAILURES = {"noMatchingSource": "no_matching_source", "sourceHttp": "source_http", "sourceConnectionLost": "source_connection_lost", "sourceStalled": "source_stalled",
+            "noSpace": "no_space", "quotaSpent": "quota_spent", "downloadIncomplete": "download_incomplete", "libraryNotWritable": "library_not_writable",
+            "chosenLibraryGone": "chosen_library_gone", "debridTimeout": "debrid_timeout", "mediaServerUnavailable": "media_server_unavailable",
+            "storageUnresponsive": "storage_unresponsive", "downloadCleanupFailed": "download_cleanup_failed", "debridTokenMissing": "debrid_token_missing",
+            "debridWrongEpisode": "debrid_wrong_episode"}
+
+
+def number(value):
+    return value if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
 
 
 def shown(jobs):
-    """The running rows in queue order, then failures that need attention."""
-    found = [one for one in jobs if isinstance(one, dict) and one.get("status") in ACTIVE]
-    found.sort(key=lambda one: (one.get("order") if isinstance(one.get("order"), int) else 0, str(one.get("id") or "")))
-    failed = [one for one in jobs if isinstance(one, dict) and one.get("status") == "failed"]
-    failed.sort(key=lambda one: (one.get("order") if isinstance(one.get("order"), int) else 0, str(one.get("id") or "")))
-    return found + failed
-
-
-def size(value):
-    if not isinstance(value, (int, float)) or value <= 0:
-        return ""
-    return "%.1f GB" % (value / 1e9) if value >= 1e9 else "%d MB" % (value / 1e6)
+    """The active rows in queue order, then the failed ones, which wait for somebody to act."""
+    place = lambda one: (number(one.get("order")), str(one.get("id") or ""))
+    return sorted((one for one in jobs if one.get("status") in ACTIVE), key=place) + sorted((one for one in jobs if one.get("status") == "failed"), key=place)
 
 
 def percent(job):
+    """How much is done, or None when nobody knows."""
     if job.get("status") == "waiting":
-        value = job.get("debridProgress")
-        return max(0, min(100, int(value))) if isinstance(value, (int, float)) else 0
-    total, received = job.get("total"), job.get("received")
-    if not isinstance(total, (int, float)) or total <= 0:
-        return 0
-    return max(0, min(100, int((received if isinstance(received, (int, float)) else 0) * 100 / total)))
+        done = job.get("debridProgress")
+        return max(0, min(100, int(done))) if isinstance(done, (int, float)) else None
+    total = number(job.get("total"))
+    return max(0, min(100, int(number(job.get("received")) * 100 / total))) if total > 0 else None
+
+
+def left(job):
+    """The time to the end in words, or None."""
+    total, speed = number(job.get("total")), number(job.get("speed"))
+    if job.get("status") != "downloading" or total <= 0 or speed <= 0:
+        return None
+    seconds = max(0, math.ceil((total - number(job.get("received"))) / speed))
+    if seconds < 60:
+        return "%d s" % seconds
+    minutes = math.ceil(seconds / 60)
+    return "%d min" % minutes if minutes < 60 else "%d h %d min" % divmod(minutes, 60)
+
+
+def status(job):
+    return tv("downloads_status_%s" % (job.get("status") if job.get("status") in STATUS else "queued"))
 
 
 def detail(job, library):
-    status = text(STATUS.get(job.get("status"), 32162))
-    if job.get("status") == "waiting":
-        return status
     if job.get("status") == "failed":
-        return status + (" · " + library if library else "")
-    received, total = size(job.get("received")) or "0 MB", size(job.get("total"))
+        words = tv("err_%s" % FAILURES[job["errorKey"][4:]] if str(job.get("errorKey"))[4:] in FAILURES else "tv_downloads_failed_other")
+        return words % (job.get("errorVars") or {}).get("status", "") if "%s" in words else words
+    if job.get("status") == "waiting":
+        return tv("downloads_waiting_debrid")
+    total = size(job.get("total"), comma())
     if not total:
-        return status + (" · " + library if library else "")
-    return "%s · %d %% · %s" % (status, percent(job), text(32170) % (received, total)) + (" · " + library if library else "")
+        return ""
+    words = tv("tv_downloads_progress") % (size(job.get("received"), comma()) or "0 kB", total)
+    return words + " · " + library if library else words
+
+
+def numbers(job):
+    """The speed and the time left."""
+    speed, time = size(job.get("speed"), comma()), left(job)
+    return " · ".join(part for part in (speed and speed + "/s", time and tv("tv_downloads_left") % time) if part)
 
 
 class DownloadsPage(sections.Railed, Page):
     HERE = sections.DOWNLOADS
 
+    def __init__(self, *args, **about):
+        super().__init__(*args, **about)
+        self.rows = []
+        self.names = {}
+        self.entering = True
+
     def start(self):
+        self.fresh()
         self.draw_rail()
-        self.setProperty("eyebrow", tv("nav_downloads"))
-        self.setProperty("heading", text(32168))
+        self.setProperty("heading", tv("nav_downloads"))
         self.setProperty("state", "loading")
+        self.setFocusId(self.HERE)
+        self.work(self._names)
         self.work(self._watch)
 
+    def _names(self, turn):
+        """The libraries' names are only a detail of a row, so the queue never waits for them."""
+        try:
+            found = self.client.libraries()
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            return
+        if self.current(turn):
+            self.names = {one.get("id"): str(one.get("name") or "") for one in found or [] if isinstance(one, dict)}
+
     def _watch(self, turn):
-        loaded = False
+        misses, loaded = 0, False
         while self.current(turn):
             try:
-                answer = self.client.downloads() or {}
+                answer = self.client.downloads()
+                if not self.current(turn):
+                    return
                 jobs = answer.get("jobs") if isinstance(answer, dict) and isinstance(answer.get("jobs"), list) else []
-                names = {one.get("id"): str(one.get("name") or "") for one in self.client.libraries()
-                         if isinstance(one, dict) and one.get("id")}
-                rows = shown(jobs)
-                self._draw(rows, names, jobs)
-                loaded = True
+                self._draw([one for one in jobs if isinstance(one, dict)])
+                misses, loaded = 0, True
+                self.setProperty("stale", "")
             except ApiError as error:
                 if error.status == 401:
                     raise
-                if not loaded:
-                    self.setProperty("state", "failed")
-                    self.setProperty("problem", text(32160))
-                    self.setProperty("detail", explain(error))
-                    xbmc_focus(self)
+                misses += 1
+                if loaded and misses >= STALE:
+                    self.setProperty("stale", tv("tv_downloads_load_error"))
+                elif not loaded and misses == 1:
+                    self.failed(tv("tv_downloads_load_error"))
             if monitor.waitForAbort(REFRESH):
                 return
 
-    def _draw(self, rows, names, all_jobs):
-        items = []
-        for job in rows:
-            library = names.get(job.get("libraryId")) if job.get("libraryId") else None
-            item = xbmcgui_list_item(str(job.get("title") or ""), detail(job, library), offscreen=True)
-            item.setProperty("status", text(STATUS.get(job.get("status"), 32162)))
-            item.setProperty("face", "download")
-            fraction = percent(job)
-            if fraction:
-                item.setProperty("bar", "bar%02d.png" % max(1, round(fraction / 5)))
-                item.setProperty("percent", "%d %%" % fraction)
-            items.append((item, job))
+    def _draw(self, jobs):
+        rows, before = shown(jobs), [one.get("id") for one in self.rows]
+        count = {name: sum(1 for one in jobs if one.get("status") == name) for name in ("queued", "paused", "failed")}
+        running = sum(1 for one in rows if one.get("status") in ACTIVE)
+        speed = size(sum(number(one.get("speed")) for one in rows if one.get("status") == "downloading"), comma())
+        self.setProperty("running", tv_count("tv_downloads_running", running) if running else "")
+        self.setProperty("speed", "↓ %s/s" % speed if speed else "")
+        self.setProperty("queued", tv_count("tv_downloads_in_queue", count["queued"]) if count["queued"] else "")
+        self.setProperty("footer", "    ".join("%s  [B][COLOR %s]%d[/COLOR][/B]" % (tv("downloads_status_" + name), color, count[name]) for name, color in (
+            ("queued", "FFF1F4F8"), ("paused", "FFF1F4F8"), ("failed", "FFF06A76" if count["failed"] else "FFF1F4F8"))) if jobs else "")
         control = self.getControl(LIST)
-        at = control.getSelectedPosition()
+        if [one.get("id") for one in rows] == before and rows:
+            self.rows = rows
+            for at, job in enumerate(rows):
+                self._write(control.getListItem(at), job)
+        else:
+            self._fill(control, rows, before)
+        self.setProperty("state", "ready" if rows else "empty")
+        self._settle(rows)
+
+    def _fill(self, control, rows, before):
+        """Other rows than a moment ago: the selection stays on its job wherever that moved."""
+        at = control.getSelectedPosition() if self.rows else 0
+        held = before[at] if 0 <= at < len(before) else None
+        items = [xbmcgui.ListItem(str(job.get("title") or ""), offscreen=True) for job in rows]
+        for item, job in zip(items, rows):
+            self._write(item, job)
         control.reset()
-        control.addItems([one for one, _ in items])
-        if items:
-            control.selectItem(max(0, min(at, len(items) - 1)))
-            for item, job in items:
-                self.session.art.put(item, "poster", (job.get("media") or {}).get("poster"))
-        counts = {name: sum(1 for one in all_jobs if one.get("status") == status)
-                  for name, status in (("queued", "queued"), ("paused", "paused"), ("failed", "failed"))}
-        self.setProperty("footer", "%s %d · %s %d · %s %d    %s" % (
-            text(32162), counts["queued"], text(32166), counts["paused"], text(32167), counts["failed"], text(32169))
-            if all_jobs else "")
-        self.setProperty("summary", "%d · %s" % (len([one for one in all_jobs if one.get("status") in ACTIVE]), text(32165))
-                         if any(one.get("status") == "downloading" for one in all_jobs) else "")
-        self.setProperty("state", "ready" if items else "empty")
-        if items:
-            xbmc_focus(self)
+        control.addItems(items)
+        self.rows = rows
+        for item, job in zip(items, rows):
+            self.session.art.put(item, "poster", (job.get("media") or {}).get("poster"))
+        ids = [one.get("id") for one in rows]
+        if rows:
+            control.selectItem(ids.index(held) if held in ids else 0)
 
+    def _write(self, item, job):
+        item.setLabel(str(job.get("title") or ""))
+        item.setLabel2(detail(job, self.names.get(job.get("libraryId"))))
+        done, state = percent(job), job.get("status")
+        for name, value in (("status", status(job)), ("tone", state), ("moving", "" if state == "failed" else "1"), ("numbers", numbers(job)),
+                            ("percent", "%d %%" % done if done is not None else "—"), ("bar", "bar%02d.png" % max(1, round(done / 5)) if done else "")):
+            item.setProperty(name, value)
 
-def xbmc_focus(page):
-    """Focuses the list once rows paint, or the rail when there is nothing to focus."""
-    try:
-        page.setFocusId(LIST if page.getControl(LIST).size() else page.HERE)
-    except Exception:
-        pass
+    def _settle(self, rows):
+        """Moves the focus only when it has to: into the first rows, and out of a list that ran empty."""
+        focus = self.getFocusId()
+        if rows:
+            if self.entering and focus in (self.HERE, RETRY):
+                monitor.waitForAbort(0.05)
+                self.setFocusId(LIST)
+            self.entering = False
+        elif focus in (LIST, RETRY):
+            self.setFocusId(self.HERE)
 
+    def retry(self):
+        self.entering = True
+        self.setFocusId(self.HERE)
+        self.start()
 
-def xbmcgui_list_item(label="", label2="", offscreen=False):
-    import xbmcgui
-    return xbmcgui.ListItem(label, label2, offscreen=offscreen)
+    def content(self):
+        if self.rows:
+            self.setFocusId(LIST)
+
+    def clicked(self, control):
+        if control == RETRY:
+            self.retry()
+        else:
+            self.rail_click(control)
+
+    def acted(self, action):
+        self.rail_action(action)
