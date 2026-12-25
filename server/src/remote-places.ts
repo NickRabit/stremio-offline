@@ -29,7 +29,9 @@ export interface FolderLink { libraryId: string; folders: FolderPair[] }
 
 /** What helps to find a moved title: whose file it is and, for an episode that stays in its
  *  series, the series. */
-export interface PlaceHint { type: "movie" | "episode"; guid?: string; seriesId?: string }
+export interface PlaceHint { type: "movie" | "episode"; guid?: string; seriesId?: string;
+  /** Lets a server that lists a show without its episodes be asked to read the show again. */
+  reread?: boolean }
 
 /** A folder or a file a server is asked to look at. */
 export interface PlaceToLook { path: string; folder: boolean }
@@ -74,7 +76,7 @@ const under = (path: string, folder: string): string | undefined =>
 /** Where a file of the server is in the linked local library, relative to it. */
 export function localPlace(link: FolderLink, path: string): string | undefined {
   const key = plainKey(path);
-  for (const { remote, local } of link.folders) {
+  for (const { remote, local } of [...link.folders].sort((left, right) => right.remote.length - left.remote.length)) {
     const rest = under(key, plainKey(remote).replace(/\/$/, ""))?.replace(/^\//, "");
     if (rest) return local ? `${local}/${rest}` : rest;
   }
@@ -133,15 +135,21 @@ export function proveFolders(remote: ReadonlyArray<Pick<PlacedFile, "path" | "si
     }
   }
   const proved: FolderPair[] = [];
-  for (const [id] of [...counts].sort((left, right) => right[1] - left[1])) {
-    const pair = votes.get(id)!;
-    const root = plainKey(pair.remote);
-    if (proved.some((other) => under(root, plainKey(other.remote)) !== undefined || under(plainKey(other.remote), root) !== undefined)) continue;
-    const inside = known.filter(([key]) => under(key, root === "/" ? "" : root));
-    const agreed = inside.filter(([, { path, size }]) => sizes.get(localPlace({ libraryId: "", folders: [pair] }, path) ?? "") === size);
-    if (agreed.length < PROOF_FILES || agreed.length < inside.length * PROOF_SHARE) continue;
-    proved.push({ ...pair, seen: folderOfAll(agreed.map(([, { path }]) => localPlace({ libraryId: "", folders: [pair] }, path)!)) });
-    if (proved.length === FOLDERS_MAX) break;
+  const candidates = [...counts].sort((left, right) => right[1] - left[1]).map(([id]) => votes.get(id)!);
+  // Folders beside each other may go by other names here, so each counts only for the files that no
+  // pair explains yet, and one refused for the files of another is tried again after that one.
+  for (let open = known, before = -1; proved.length > before && proved.length < FOLDERS_MAX;) {
+    before = proved.length;
+    for (const pair of candidates) {
+      if (proved.includes(pair) || proved.length === FOLDERS_MAX) continue;
+      const place = (path: string) => localPlace({ libraryId: "", folders: [pair] }, path);
+      const inside = open.filter(([, { path }]) => place(path) !== undefined);
+      const agreed = inside.filter(([, { path, size }]) => sizes.get(place(path)!) === size);
+      if (agreed.length < PROOF_FILES || agreed.length < inside.length * PROOF_SHARE) continue;
+      proved.push(pair);
+      pair.seen = folderOfAll(agreed.map(([, { path }]) => place(path)!));
+      open = open.filter((entry) => !agreed.includes(entry));
+    }
   }
   return proved.length ? proved : undefined;
 }

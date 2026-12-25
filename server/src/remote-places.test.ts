@@ -56,6 +56,22 @@ test("a folder linked inside another one keeps its own name on the server", () =
   assert.equal(serverPlace(link(folders), "films/X/x.mkv"), "/data/films/X/x.mkv");
 });
 
+test("folders beside each other are linked one by one when only one of them has the same name here", () => {
+  const some = (folder: string, count: number, from: number, make: typeof file | typeof here) =>
+    Array.from({ length: count }, (_, index) => make(`${folder}/T${index}/t${from + index}.mkv`, 1000 + from + index));
+  for (const root of ["/data", ""]) for (const [films, docs] of [[20, 4], [20, 10], [10, 20]] as const) {
+    const remote = [...some(`${root}/films`, films, 0, file), ...some(`${root}/documentaries`, docs, 500, file)] as PlacedFile[];
+    const local = [...some("films", films, 0, here), ...some("docs", docs, 500, here)] as Array<{ relative: string; size: number }>;
+    const both = link(proveFolders(remote, local));
+    const about = `${root} ${films} ${docs}`;
+    assert.equal(localPlace(both, `${root}/documentaries/T1/t501.mkv`), "docs/T1/t501.mkv", about);
+    assert.equal(localPlace(both, `${root}/films/T1/t1.mkv`), "films/T1/t1.mkv", about);
+    assert.equal(serverPlace(both, "docs/New"), `${root}/documentaries/New`, about);
+    assert.equal(serverPlace(both, "films/New"), `${root}/films/New`, about);
+    assert.deepEqual(both.folders.map(({ seen }) => seen).sort(), ["docs", "films"], about);
+  }
+});
+
 test("a server that mounts folders at its very root is linked too", () => {
   const folders = proveFolders(films.map((name, index) => file(`/movies/${name}`, 100 + index)), films.map((name, index) => here(`movies/${name}`, 100 + index)));
   assert.deepEqual(folders, [{ remote: "/", local: "", seen: "movies" }]);
@@ -151,7 +167,9 @@ test("Jellyfin: a show listed without its episodes is read by the server again, 
     if (args.rows === "titles") return page([{ Id: "new", Type: "Series", Path: "/s/Show B" }]);
     return page(read ? [{ Id: "e1", Type: "Episode", SeriesId: "new", ParentIndexNumber: 1, IndexNumber: 1, Path: "/s/Show B/1.mkv", MediaSources: [source("e1", "/s/Show B/1.mkv")] }] : []);
   });
-  const find = () => jellyfin.findPlaced!("token", "user", { remoteId: "shows" }, ["/s/Show B/1.mkv"], { type: "episode" });
+  const find = (reread = true) => jellyfin.findPlaced!("token", "user", { remoteId: "shows" }, ["/s/Show B/1.mkv"], { type: "episode", reread });
+  assert.deepEqual(await find(false), []);
+  assert.equal(asked.some(([operation]) => operation === "refreshItem"), false, "a preview changes nothing");
   assert.deepEqual(await find(), []);
   assert.deepEqual(asked.at(-1), ["refreshItem", { itemId: "new" }]);
   assert.equal((await find()).length, 1);

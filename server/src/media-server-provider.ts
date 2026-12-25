@@ -1541,9 +1541,9 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
 
   /** The files of a show that has just appeared. Jellyfin can list an identified show without its
    *  episodes until it reads the show once more, so it is asked to; the next look finds them. */
-  async function showFiles(token: string, accountId: string, id: string, signal?: AbortSignal): Promise<PlacedFile[]> {
+  async function showFiles(token: string, accountId: string, id: string, reread: boolean, signal?: AbortSignal): Promise<PlacedFile[]> {
     const files = await placedFiles(token, accountId, id, DELETE_EPISODES_MAX, signal);
-    if (!files.length) await refreshItem(token, id, signal).catch((error: unknown) => { if (!(error instanceof MediaServerError)) throw error; });
+    if (reread && !files.length) await refreshItem(token, id, signal).catch((error: unknown) => { if (!(error instanceof MediaServerError)) throw error; });
     return files;
   }
 
@@ -1568,7 +1568,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
         const id = optionalString(row.Id, MEDIA_SERVER_LIMITS.upstreamId);
         if (path === undefined || id === undefined) continue;
         const key = placeKey(path);
-        const files = row.Type === "Series" ? [...wanted].some((place) => place.startsWith(`${key}/`)) && await showFiles(token, accountId, id, signal)
+        const files = row.Type === "Series" ? [...wanted].some((place) => place.startsWith(`${key}/`)) && await showFiles(token, accountId, id, hint.reread === true, signal)
           : wanted.has(key) && filesOf(await rawDetail(token, accountId, id, signal));
         if (files && take(files)) return [...found.values()];
       }
