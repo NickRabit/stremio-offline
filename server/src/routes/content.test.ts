@@ -19,6 +19,7 @@ import type { Store, StoredProgress, UserPrefs, WatchedMarker } from "../store.j
 import { emptyUserData, type UserRecord } from "../users.js";
 import { watchedItemKey } from "../watch-history.js";
 import { PathReservations } from "../path-reservations.js";
+import { createLibraryRights } from "../library-rights.js";
 import { LibraryRenameRecovery } from "../library-rename-recovery.js";
 import { ArtworkCache } from "../artwork-cache.js";
 import { registerContentRoutes, type ContentDeps } from "./content.js";
@@ -181,6 +182,7 @@ const mount = async (libraries: LibraryRecord[], entries: LibraryEntry[] = [], a
     artStamp: async (file) => state.artStamp?.(file) ?? "stamp",
     artworkBusy: (key) => state.writing?.(key) === true,
     store: { libraries: () => libraries, users: () => [admin, ordinary] } as unknown as Store,
+    rights: createLibraryRights({ libraries: () => libraries, users: () => [admin, ordinary], roles: () => [], realRootOf: (record) => record.root, caseInsensitive: () => state.caseInsensitive ?? false }),
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: (req) => (req.header("x-user") === BOB ? ordinary : admin),

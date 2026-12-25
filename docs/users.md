@@ -35,7 +35,35 @@ continue to work until changed.
 | Role | What it may do |
 | --- | --- |
 | **Administrator** | Everything: accounts, settings, addons, libraries, the whole media tree. Sees every library and every addon by role. |
-| **User** | Browse, search, play and manage their own rows. Sees only the libraries and addons granted to them, and downloads only if allowed. |
+| **Library manager** | What a Downloader may, and also edit titles and manage files in every library the account sees. |
+| **Downloader** | Play, download to the library and save to the device it is using. |
+| **Viewer** | Play and save to the device it is using. A new account starts here. |
+
+Everybody but the administrator browses, searches, plays and manages their own
+rows, and sees only the libraries and addons granted to them. A role adds four rights:
+
+| Right | What it allows |
+| --- | --- |
+| **Download to the library** | Queue downloads onto the server. |
+| **Save to this device** | Save allowed content to the device the person is using. |
+| **Edit titles** | Match a file to its title, confirm suggestions, change artwork and the choices about lookups. Where a library writes NFO files, a confirmed match writes one. |
+| **Manage files** | Delete, move, copy and rename files and create folders. A delete takes the favourites and playback positions of everybody for that file with it, and the question before it says so. |
+
+**Settings → Users → Roles** lists the roles and who holds them, and adds up to 20
+of your own from the same four rights. A change applies at once to everybody who
+holds the role; a role somebody still holds cannot be deleted. Two more roles,
+**Watching only** and **Library downloads only**, are offered only to an account
+that already has one: they keep what the download ticks of older versions allowed.
+
+A library can give an account another role than its own: open the account, then
+**Libraries**, and pick it beside the ticked library. So one person can look after
+the family videos and only watch the rest. The role in one library decides about
+editing titles and managing files there; downloads follow the role of the account.
+In a library inside another one, both have to allow it. Moving needs **Manage files**
+where the file is and where it goes, copying only where it goes.
+
+Scanning, adding, removing and setting up a library stay with the administrator,
+and a library manager is never shown where a library lies on the host.
 
 The gate is an allow-list, not a list of denials: an endpoint nobody has decided
 about is administrator-only, so a route added later is closed until somebody
@@ -94,8 +122,8 @@ dialog:
 - **Addons.** An account may use only the addons ticked for it. Its catalogue,
   search and streams are built from those, and it can arrange a separate order
   for sources, catalogs and search for itself without changing anyone else's.
-- **Downloads.** *Download to the library* lets the account queue files onto the
-  server, and to send a single download to another granted library it can
+- **The role.** What the account may do, see [Roles](#roles). *Download to the
+  library* lets it queue files onto the server, and send a single download to another granted library it can
   write to, into a folder it picks there ([downloads.md](downloads.md#choosing-the-place-for-one-download));
   *Save to this device* lets it save content to the device it is using.
   An administrator has both.
@@ -104,7 +132,7 @@ dialog:
   Users**: inherit the server default, No limit, 1080p, 720p or 480p. An adult can also
   choose its own value under **Settings → Playback and subtitles**. A child account cannot change it
   and inherits the administrator's choice: the per-account value or the server default.
-- **The account itself.** The role, whether it is enabled, and a new password.
+- **The account itself.** Whether it is enabled, and a new password.
 
 The local and the remote libraries share one **Libraries** pane, one row each,
 the remote rows carrying their provider and type. A remote library is read only:
@@ -126,9 +154,8 @@ Access is an explicit list: a library or an addon is reachable only where it is
 ticked, and a library or addon created later arrives administrator-only. The
 create dialog opens with everything ticked so the administrator clears what that
 person should not have — the ticks apply the moment the account is created —
-while an account created through the API with no lists reaches nothing. Of the
-two download permissions, *Save to this device* is on for a new account and
-*Download to the library* is off until it is ticked.
+while an account created through the API with no lists reaches nothing. A new
+account is a **Viewer** until another role is picked.
 
 Promoting somebody to administrator does not clear what was ticked for them. The
 grants lie dormant — the role already sees every library and uses every addon, so
@@ -137,6 +164,10 @@ they were if the account is made ordinary again. Nothing else records what an
 account was granted, so the alternative would be an administrator rebuilding the
 ticks by hand from memory. Deleting the account does clear the lists: that id
 will never name anybody again.
+
+The roles in single libraries are not kept: a promotion drops them, and a role that
+may edit titles or manage files is replaced by the one with the same downloads. An
+account made ordinary again has to be given those rights again, on purpose.
 
 A right that is taken away takes effect at once. Changing a role, a permission,
 an enabled flag or a grant list bumps the account's permission version, which

@@ -149,6 +149,7 @@ async function mount(t: TestContext, options: { deadlineMs?: number; now?: () =>
     prefsOf: () => ({ uiLanguage: "en" }),
     markersOf: () => ({}),
     progressOf: () => ({}),
+    rights: { may: () => false },
     suggestionRows: async () => [],
     now: options.now ?? (() => Date.parse("2026-01-01T00:00:00.000Z")),
     homeLookupDeadlineMs: options.deadlineMs ?? 200,

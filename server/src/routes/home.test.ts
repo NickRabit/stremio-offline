@@ -89,6 +89,8 @@ interface Harness {
   suggestionsThrow: boolean;
   /** How many times the confirm row read the proposals. */
   suggestionCalls: number;
+  /** Which account may edit which library, as `account:library`. */
+  editable: Set<string>;
   /** The clock the tonight seed reads. */
   now: number;
   /** How long the fake metadata lookup waits before answering. */
@@ -167,7 +169,7 @@ const mount = async (options: {
   await seen.load();
   const state: Harness = {
     base: "", addons, records, missing, folders, units: [], broken, completed: [], completedThrows: false, seen,
-    episodes: [], episodesThrows: false, newEpisodesCalls: [], suggestions: [], suggestionsThrow: false, suggestionCalls: 0,
+    episodes: [], episodesThrows: false, newEpisodesCalls: [], suggestions: [], suggestionsThrow: false, suggestionCalls: 0, editable: new Set(),
     now: options.now ?? Date.parse("2026-01-15T12:00:00.000Z"),
     metaDelayMs: 0, metaAnswer: null, metaThrows: false, metaCalls: [], metaSignals: [], lookups: [], catalogCalls: [], catalogDelayMs: 0,
     artworkKeyCalls: [],
@@ -338,6 +340,7 @@ const mount = async (options: {
     progressOf: personalDeps.progressOf,
     metaStore: personalDeps.metaStore,
     seen,
+    rights: { may: (userId, right, libraryId) => right === "editMetadata" && Boolean(userId) && state.editable.has(`${userId}:${libraryId}`) },
     suggestionRows: async () => {
       state.suggestionCalls += 1;
       if (state.suggestionsThrow) throw new Error("the proposals are unavailable");
@@ -1909,6 +1912,23 @@ test("an ordinary account's Home carries no confirm row and the proposals are ne
   assert.equal("confirm" in body.rows, false, "the administrator row is absent, as it is from the order");
   assert.equal(body.order.some((entry) => entry.id === "confirm"), false);
   assert.equal(harness.suggestionCalls, 0);
+});
+
+test("an account that may edit one library confirms only the titles of that one", async (t) => {
+  const harness = await mount({ libraries: [
+    library({ id: "lib_00000001", root: "/media", visibleTo: [ALICE] }),
+    library({ id: "lib_00000002", root: "/other", visibleTo: [ALICE] }),
+  ] });
+  t.after(harness.close);
+  harness.editable.add(`${ALICE}:lib_00000002`);
+  harness.suggestions = [
+    { key: "A", label: "Alpha", libraryId: "lib_00000001", library: "Media", path: "A", suggestion: { name: "Alpha" } },
+    { key: "B", label: "Beta", libraryId: "lib_00000002", library: "Other", path: "B", suggestion: { name: "Beta" } },
+  ];
+  const body = await (await api(harness.base, "/api/home", ALICE)).json() as { rows: Record<string, { items: Array<{ label: string }>; total: number }>; order: Array<{ id: string }> };
+  assert.equal(body.order.some((entry) => entry.id === "confirm"), true);
+  assert.deepEqual(body.rows.confirm!.items.map((item) => item.label), ["Beta"]);
+  assert.equal(body.rows.confirm!.total, 1);
 });
 
 test("the confirm row drops a proposal whose library is switched off for Home", async (t) => {

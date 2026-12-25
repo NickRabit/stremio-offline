@@ -166,6 +166,15 @@ describe("useHome", () => {
     expect(hook.rows[list]?.items).toEqual([card]);
   });
 
+  it("asks an ordinary account for the titles to confirm once the server's order names them", async () => {
+    const home = vi.spyOn(api, "home").mockImplementation(async (rows) => ({
+      ...answer(rows ?? []), order: [{ id: "resume" }, { id: "confirm" }],
+    }));
+    await act(async () => { root.render(<Probe/>); await vi.runAllTimersAsync(); });
+    expect(home.mock.calls.filter(([rows]) => rows?.includes("confirm")).map(([rows]) => rows)).toEqual([["confirm"]]);
+    expect(hook.rows.confirm?.status).toBe("ok");
+  });
+
   it("asks for a cached pinned list row with the rest of Home", async () => {
     const list = "list:lst_bbbbbbbbbbbb" as HomeRowId;
     writeHomeCache("alice", [{ id: "resume" }, { id: list, title: "Friday films" }], { resume: ok([card]), [list]: ok([card]) });

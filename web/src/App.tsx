@@ -32,6 +32,7 @@ import { TitleChips } from "./TitleChips";
 import { remoteMosaicArtwork } from "./remote-artwork";
 import { PosterMosaic, TileArt } from "./TileArt";
 import { MoveDialog } from "./MoveDialog";
+import { libraryOfPath, libraryRightsOf } from "./library-rights";
 import { SaveTargetDialog } from "./SaveTargetDialog";
 import { sourceTargetRule, type SaveTarget } from "./save-target";
 import { SuggestionsDialog } from "./SuggestionsDialog";
@@ -126,7 +127,7 @@ import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
-import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
+import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
 import { CatalogFilters, consumePickerFocusReturn } from "./CatalogFilters";
@@ -787,7 +788,7 @@ export function App() {
   };
   const deleteBulk = async () => {
     const items = [...selectedPaths];
-    if (items.length && await askConfirm(t("library.bulkDeleteConfirm", { count: items.length }), t("common.delete"))) void startBulk({ op: "delete", items });
+    if (items.length && await askConfirm(`${t("library.bulkDeleteConfirm", { count: items.length })} ${t("library.deleteShared")}`, t("common.delete"))) void startBulk({ op: "delete", items });
   };
   const createFolder = async (name: string) => {
     await api.createLibraryFolder(browsePath, name);
@@ -797,7 +798,7 @@ export function App() {
 
   const removeItem = async (itemPath: string, label: string, folder: boolean) => {
     setMenuFor(null);
-    if (!await askConfirm(t(folder ? "library.deleteFolderConfirm" : "library.deleteFileConfirm", { name: label }), t("common.delete"))) return;
+    if (!await askConfirm(`${t(folder ? "library.deleteFolderConfirm" : "library.deleteFileConfirm", { name: label })} ${t("library.deleteShared")}`, t("common.delete"))) return;
     void startBulk({ op: "delete", items: [itemPath] });
   };
   const toggleFavorite = async (itemPath: string, favorite: boolean) => {
@@ -954,10 +955,14 @@ export function App() {
       await loadBrowse(browsePath);
     } catch (error) { fail(error); }
   };
+  const admin = session?.role === "admin";
+  const libraryRights = libraryRightsOf(libraries, admin);
+  const editsTitles = libraryRights.anywhere("editMetadata");
+  const changesLibraries = editsTitles || libraryRights.anywhere("manageFiles");
   const loadSuggestionCount = async () => {
-    // Matching suggestions are an administrator's business and the endpoint refuses anybody
-    // else, so an ordinary account would spend a refusal on every load to learn nothing.
-    if (session?.role !== "admin") return;
+    // Only an account that may edit titles somewhere is answered, anybody else would spend a
+    // refusal on every load to learn nothing.
+    if (!editsTitles) { setSuggestionCount(0); return; }
     try { setSuggestionCount((await api.librarySuggestions()).total); }
     catch { /* the count is optional chrome */ }
   };
@@ -981,7 +986,8 @@ export function App() {
   const currentLibrary = currentLibraryId ? libraries.find((library) => library.id === currentLibraryId) : undefined;
   // The files of a read-only library can be read and copied elsewhere, never changed in place.
   const libraryReadOnly = Boolean(currentLibrary?.readOnly);
-  const copyTargets = libraries.some((library) => library.id !== currentLibraryId && library.enabled && !library.unreachable && !library.readOnly);
+  const copyTargets = (from: LibraryView | undefined) => libraries.some((library) => library.id !== from?.id && library.enabled && !library.unreachable && !library.readOnly
+    && libraryRights.inLibrary("manageFiles", library));
   const startScan = async (options: { force?: boolean } = {}) => {
     try {
       scanWanted.current = true;
@@ -1104,7 +1110,7 @@ export function App() {
         </>
         : <>
           <button onClick={() => openIdentify(item.path)}><Sparkles/> {t("library.identify")}</button>
-          <button onClick={() => void scanItem(item.path)}><Search/> {t("library.scanItem")}</button>
+          {admin && <button onClick={() => void scanItem(item.path)}><Search/> {t("library.scanItem")}</button>}
         </>}
       {skipped
         ? <button onClick={() => void setCatalogLookup(item.path, true)}><Search/> {t("library.allowLookup")}</button>
@@ -1112,6 +1118,16 @@ export function App() {
       {item.skipMosaic
         ? <button onClick={() => void setMosaic(item.path, true)}><Images/> {t("library.mosaicShow")}</button>
         : <button onClick={() => void setMosaic(item.path, false)}><ImageOff/> {t("library.mosaicHide")}</button>}
+    </>;
+  };
+  const fileActions = (item: TreeItem, label: string) => {
+    const library = libraryOfPath(libraries, item.path);
+    if (library?.readOnly || !libraryRights.at("manageFiles", item.path)) return copyTargets(library)
+      && <button onClick={() => openMove(item.path, label, item.titleType, true)}><Copy/> {t("library.copy")}</button>;
+    return <>
+      <button onClick={() => { setMenuFor(null); setNaming({ path: item.path, name: label }); }}><Pencil/> {t("library.rename")}</button>
+      <button onClick={() => openMove(item.path, label, item.titleType)}><FolderInput/> {t("library.move")}</button>
+      <button className="danger" onClick={() => void removeItem(item.path, label, item.kind === "folder")}><Trash2/> {t("common.delete")}</button>
     </>;
   };
   const libraryMeta = (item: BrowseLibrary) => [
@@ -2051,7 +2067,6 @@ export function App() {
   };
   // What the instance owns is administrator-only, and an ordinary user gets the same
   // read-only shape the demo mode uses: the API refuses those writes either way.
-  const admin = session?.role === "admin";
   const buildInfoRequest = useRef<Promise<BuildInfo | null> | null>(null);
   const loadBuildInfo = () => buildInfoRequest.current ??= api.status().catch(() => null);
   const applyInternet = (info: Pick<BuildInfo, "internet" | "offlineSince">) => {
@@ -2415,6 +2430,16 @@ export function App() {
   // An empty path with more than one library configured is the library list; a
   // single-library install still opens straight into the tree.
   const libraryList = browsePath === "" && libraries.length > 1;
+  // The favourites lie in no library of their own; there every item decides for itself.
+  const mayHere = (right: LibraryRight) => currentLibrary ? libraryRights.inLibrary(right, currentLibrary) : libraryRights.anywhere(right);
+  // An account that sees one library of several starts in the list of libraries too.
+  const listsLibraries = Boolean(browse?.items.some((item) => item.kind === "library"));
+  const mayChangeHere = !listsLibraries && (mayHere("manageFiles") || mayHere("editMetadata"));
+  const mayManagePicked = !libraryReadOnly && (selectedPaths.size
+    ? libraryRights.atAll("manageFiles", selectedPaths) && ![...selectedPaths].some((path) => libraryOfPath(libraries, path)?.readOnly)
+    : mayHere("manageFiles"));
+  const mayEditPicked = selectedPaths.size ? libraryRights.atAll("editMetadata", selectedPaths) : mayHere("editMetadata");
+  const mayAddFolder = mayChangeHere && mayHere("manageFiles") && !browsePath.startsWith(":") && !libraryReadOnly;
   useEffect(() => {
     if (!ready) return;
     if (startupPersonalRefresh.current) {
@@ -2528,8 +2553,8 @@ export function App() {
   // Polling only means something while a scan is on; otherwise one look on entry is enough.
   const scanning = libraryScan?.status === "running" || libraryScan?.status === "paused";
   useEffect(() => {
-    // The scan state is administrator-only, like the operations queue below: asking for it as
-    // anybody else is a refusal on every visit to the Library.
+    // The scan state is administrator-only: asking for it as anybody else is a refusal on
+    // every visit to the Library.
     if (!ready || view !== "library" || session?.role !== "admin") return;
     let cancelled = false;
     // A repeat in a hidden tab is skipped, like the downloads poll; the first read never is.
@@ -2557,11 +2582,10 @@ export function App() {
   }, []);
   const operationsActive = libraryOps.some((job) => job.status === "running" || job.status === "paused");
   useEffect(() => {
-    // The library operations queue is administrator-only, reading included: polling it as an
-    // ordinary account is a refusal every few seconds for a panel that never shows.
+    // An account that may change nothing has no jobs of its own and is shown no others.
     const shown = view === "library";
     // Elsewhere only the jobs queued here are waited for, so that their end is told wherever the user is.
-    if (!ready || !shown && !pendingOps().length || session?.role !== "admin") return;
+    if (!ready || !shown && !pendingOps().length || !changesLibraries) return;
     let cancelled = false;
     const tick = async (repeat = false) => {
       if (repeat && document.hidden || !shown && !pendingOps().length) return;
@@ -2590,8 +2614,8 @@ export function App() {
     // notice one -- and slow enough not to ask the server every second for nothing.
     const timer = window.setInterval(() => void tick(true), operationsActive ? 1000 : 5000);
     return () => { cancelled = true; window.clearInterval(timer); };
-  }, [ready, view, session?.role, operationsActive, browsePath, opsLeft]);
-  useEffect(() => { if (ready && view === "library") void loadSuggestionCount(); }, [ready, view, session?.role, scanEpoch]);
+  }, [ready, view, changesLibraries, operationsActive, browsePath, opsLeft]);
+  useEffect(() => { if (ready && view === "library") void loadSuggestionCount(); }, [ready, view, editsTitles, scanEpoch]);
   // Confirming the last title takes the button away with it, and a filter nobody can switch
   // off would leave the listing empty for good.
   useEffect(() => { if (!suggestionCount) setOnlyUnconfirmed(false); }, [suggestionCount]);
@@ -5360,7 +5384,7 @@ export function App() {
             </button>}
             {/* Plays this folder and every folder under it in random order; the player then moves on to
                 the next random title instead of the next file. */}
-            {!libraryList && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && <button title={t("library.playRandom")} aria-label={t("library.playRandom")} onClick={() => void startRandom(browsePath)}>
+            {!libraryList && !listsLibraries && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && <button title={t("library.playRandom")} aria-label={t("library.playRandom")} onClick={() => void startRandom(browsePath)}>
               <Shuffle/>
             </button>}
             {/* Only while the scan has something waiting: with nothing to confirm the filter
@@ -5377,7 +5401,7 @@ export function App() {
             {!libraryList && !localDetail && !openLocalSeries && <button title={t(browseView === "grid" ? "library.viewRows" : "library.viewTiles")} onClick={() => { setBrowseView((value) => value === "grid" ? "list" : "grid"); persistLibraryPrefs({ view: browseView === "grid" ? "list" : "grid" }); }}>
               {browseView === "grid" ? <List/> : <LayoutGrid/>}
             </button>}
-            {admin && !libraryList && !localDetail && !openLocalSeries && <button className={selectionMode ? "active-filter" : ""} title={t("library.selectMode")} aria-pressed={selectionMode}
+            {mayChangeHere && !libraryList && !localDetail && !openLocalSeries && <button className={selectionMode ? "active-filter" : ""} title={t("library.selectMode")} aria-pressed={selectionMode}
               onClick={() => { setMenuFor(null); if (selectionMode) leaveSelection(); else setSelectionMode(true); }}><Check/></button>}
             </div></div>
             {/* What a folded header keeps: where the tiles stand, the tools, and the way back. */}
@@ -5393,7 +5417,7 @@ export function App() {
               openLocalDetail(firstSeriesDetailItem);
             }}><Film/><span>{t("filmSeries.full")}</span></button>}
             {!child && !libraryList && !localDetail && !openLocalSeries && browseView === "grid" && <button className="shape-toggle" title={t(settings.libraryTileShape === "wide" ? "library.shapePoster" : "library.shapeWide")} aria-pressed={settings.libraryTileShape === "wide"} onClick={() => void toggleShape("libraryTileShape")}>{settings.libraryTileShape === "wide" ? <RectangleVertical/> : <RectangleHorizontal/>}</button>}
-            {!child && <div className="library-maintenance" onKeyDown={(event) => {
+            {!child && (admin || libraries.length > 1 || mayAddFolder && !libraryList && !localDetail && !openLocalSeries) && <div className="library-maintenance" onKeyDown={(event) => {
               if (event.key === "Escape" && menuFor === ":library-tools") event.currentTarget.querySelector<HTMLButtonElement>(".library-maintenance-toggle")?.focus();
             }}>
               <button className="library-maintenance-toggle" aria-label={t("library.tools")} title={t("library.tools")} aria-expanded={menuFor === ":library-tools"} aria-controls="library-maintenance-actions" onClick={(event) => {
@@ -5401,7 +5425,7 @@ export function App() {
                 setMenuFor(menuFor === ":library-tools" ? null : ":library-tools");
               }}><MoreVertical/></button>
               <div id="library-maintenance-actions" className={`library-maintenance-actions${menuFor === ":library-tools" ? " open" : ""}`}>
-                <button title={t("library.scan")} onClick={() => void startScan()} disabled={scanning}>
+                {admin && <><button title={t("library.scan")} onClick={() => void startScan()} disabled={scanning}>
                   <Sparkles/> {t("library.scan")}
                 </button>
                 <button title={t("library.rescanHint")} onClick={() => void startScan({ force: true })} disabled={scanning}>
@@ -5409,8 +5433,8 @@ export function App() {
                 </button>
                 <button title={t("library.recheckAutomaticHint")} onClick={() => void recheckAutomatic()} disabled={scanning || !currentLibraryId}>
                   <ShieldQuestion/> {t("library.recheckAutomatic")}
-                </button>
-                {!libraryList && !localDetail && !openLocalSeries && !browsePath.startsWith(":") && !libraryReadOnly && <button title={t("library.createFolder")} onClick={() => { setMenuFor(null); setNaming("folder"); }}>
+                </button></>}
+                {mayAddFolder && !libraryList && !localDetail && !openLocalSeries && <button title={t("library.createFolder")} onClick={() => { setMenuFor(null); setNaming("folder"); }}>
                   <Plus/> {t("library.createFolder")}
                 </button>}
                 {/* One library is one thing to manage: the settings section holds it, and the
@@ -5442,20 +5466,20 @@ export function App() {
         </div>}
         {selectionMode && <div className="library-bulk-bar" role="toolbar" aria-label={t("library.bulkActions")}>
           <strong>{t("library.selectedCount", { count: selectedPaths.size })}</strong>
-          {!libraryReadOnly && <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(false)}><FolderInput/> {t("library.move")}</button>}
-          {(!libraryReadOnly || copyTargets) && <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(true)}><Copy/> {t("library.copy")}</button>}
-          {!libraryReadOnly && <button disabled={!selectedPaths.size} onClick={() => setRenamePaths([...selectedPaths])}><PenLine/> {t("library.renamePattern")}</button>}
-          <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "favorite", items: [...selectedPaths], favorite: true })}><Star/> {t("favorite.add")}</button>
-          <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "favorite", items: [...selectedPaths], favorite: false })}><Star/> {t("favorite.remove")}</button>
-          <button disabled={!selectedPaths.size} onClick={() => setBulkIdentifyPaths([...selectedPaths])}><Sparkles/> {t("library.identify")}</button>
+          {mayManagePicked && <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(false)}><FolderInput/> {t("library.move")}</button>}
+          {(mayManagePicked || copyTargets(currentLibrary)) && <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(true)}><Copy/> {t("library.copy")}</button>}
+          {mayManagePicked && <button disabled={!selectedPaths.size} onClick={() => setRenamePaths([...selectedPaths])}><PenLine/> {t("library.renamePattern")}</button>}
+          {admin && <><button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "favorite", items: [...selectedPaths], favorite: true })}><Star/> {t("favorite.add")}</button>
+          <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "favorite", items: [...selectedPaths], favorite: false })}><Star/> {t("favorite.remove")}</button></>}
+          {mayEditPicked && <><button disabled={!selectedPaths.size} onClick={() => setBulkIdentifyPaths([...selectedPaths])}><Sparkles/> {t("library.identify")}</button>
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "unmatch", items: [...selectedPaths] })}><X/> {t("library.unmatch")}</button>
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "skipLookup", items: [...selectedPaths], skipLookup: true })}><SearchX/> {t("library.skipLookup")}</button>
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "skipLookup", items: [...selectedPaths], skipLookup: false })}><Search/> {t("library.allowLookup")}</button>
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "mosaic", items: [...selectedPaths], mosaic: false })}><ImageOff/> {t("library.mosaicHide")}</button>
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "mosaic", items: [...selectedPaths], mosaic: true })}><Images/> {t("library.mosaicShow")}</button>
-          <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "artwork", items: [...selectedPaths] })}><Images/> {t("library.regenerateArtwork")}</button>
-          <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "forget", items: [...selectedPaths] })}><RotateCcw/> {t("library.markUnwatched")}</button>
-          {!libraryReadOnly && <button className="danger" disabled={!selectedPaths.size} onClick={deleteBulk}><Trash2/> {t("common.delete")}</button>}
+          <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "artwork", items: [...selectedPaths] })}><Images/> {t("library.regenerateArtwork")}</button></>}
+          {admin && <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "forget", items: [...selectedPaths] })}><RotateCcw/> {t("library.markUnwatched")}</button>}
+          {mayManagePicked && <button className="danger" disabled={!selectedPaths.size} onClick={deleteBulk}><Trash2/> {t("common.delete")}</button>}
           <button onClick={leaveSelection}><X/> {t("common.cancel")}</button>
         </div>}
         </div>
@@ -5585,16 +5609,10 @@ export function App() {
                     {!selectionMode && <LibraryItemMenu name={item.name} open={menuFor === item.path} onToggle={() => openMenu(item)}>
                       <button onClick={() => void startRandom(item.path)}><Shuffle/> {t("library.playRandom")}</button>
                       {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={openTileTrailer} secureMode={settings.secureMode}/>}
-                      {admin && matchActions(item)}
+                      {libraryRights.at("editMetadata", item.path) && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
                       {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
-                      {admin && (libraryReadOnly
-                        ? copyTargets && <button onClick={() => openMove(item.path, item.name, item.titleType, true)}><Copy/> {t("library.copy")}</button>
-                        : <>
-                          <button onClick={() => { setMenuFor(null); setNaming({ path: item.path, name: item.name }); }}><Pencil/> {t("library.rename")}</button>
-                          <button onClick={() => openMove(item.path, item.name, item.titleType)}><FolderInput/> {t("library.move")}</button>
-                          <button className="danger" onClick={() => void removeItem(item.path, item.name, true)}><Trash2/> {t("common.delete")}</button>
-                        </>)}
+                      {fileActions(item, item.name)}
                     </LibraryItemMenu>}
                   </LibraryItem>
                 : item.kind === "series"
@@ -5619,7 +5637,7 @@ export function App() {
                     {!selectionMode && (item.gallery ?? 0) > 0 && <button className="browse-gallery" aria-label={t("gallery.openStored", { name: item.label })} title={t("gallery.openStored", { name: item.label })} onClick={(event) => { event.stopPropagation(); void openStoredGallery(item.path); }}><Images/></button>}
                     {!selectionMode && <LibraryItemMenu name={item.label} open={menuFor === item.path} onToggle={() => openMenu(item)}>
                       {item.match === "matched" && <TitleChips trailer={libraryTrailers[item.path] ?? null} links={libraryLinks[item.path] ?? []} onTrailer={openTileTrailer} secureMode={settings.secureMode}/>}
-                      {admin && matchActions(item)}
+                      {libraryRights.at("editMetadata", item.path) && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
                       {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
                       {item.progress && <button onClick={() => revealInLibrary(item.path)}><HardDrive/> {t("library.showInLibrary")}</button>}
@@ -5628,13 +5646,7 @@ export function App() {
                       <PartyMenuItem title={{ kind: "file", path: item.path }} position={item.progress?.position ?? 0} onSelect={() => setMenuFor(null)}
                         onStarted={() => void playLocal(item.label, item.path, item.poster, item.season != null)}/>
                       {!child && <button onClick={() => { setMenuFor(null); void downloadLibraryFile(item.path); }}><Download/> {t("library.downloadToDevice")}</button>}
-                      {admin && (libraryReadOnly
-                        ? copyTargets && <button onClick={() => openMove(item.path, item.label, item.titleType, true)}><Copy/> {t("library.copy")}</button>
-                        : <>
-                          <button onClick={() => { setMenuFor(null); setNaming({ path: item.path, name: item.label }); }}><Pencil/> {t("library.rename")}</button>
-                          <button onClick={() => openMove(item.path, item.label, item.titleType)}><FolderInput/> {t("library.move")}</button>
-                          <button className="danger" onClick={() => void removeItem(item.path, item.label, false)}><Trash2/> {t("common.delete")}</button>
-                        </>)}
+                      {fileActions(item, item.label)}
                     </LibraryItemMenu>}
                   </LibraryItem>)}
             </div>
@@ -5779,7 +5791,7 @@ export function App() {
     </ViewBoundary>
     {libraryManagerOpen && <LibraryManagerDialog restricted={restricted || !admin} onClose={() => setLibraryManagerOpen(false)} onChanged={refreshLibraries} onError={fail} onNotify={notify}/>}
     {movePath && <MoveDialog path={movePath.path} paths={movePath.paths} copy={movePath.copy} label={movePath.label}
-      itemType={movePath.type} libraries={libraries} onClose={() => setMovePath(null)}
+      itemType={movePath.type} libraries={libraries} mayWrite={(library) => libraryRights.inLibrary("manageFiles", library)} onClose={() => setMovePath(null)}
       onQueued={(id) => { leaveSelection(); void trackQueuedOp(id); }}/>}
     {saveTargetOpen && selectedStream && <SaveTargetDialog
       label={videoTitle} kind={selectedMedia().kind === "episode" ? "series" : "movie"} title={baseDownloadTitle}

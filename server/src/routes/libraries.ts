@@ -2,6 +2,7 @@ import type express from "express";
 import path from "node:path";
 import { constants } from "node:fs";
 import { access, mkdir, readdir, realpath, rm } from "node:fs/promises";
+import { filterOverrides, type RoleOverrides } from "../account-roles.js";
 import { artworks } from "../artwork-cache.js";
 import { mayDownloadToLibrary } from "../downloads.js";
 import { AppError } from "../errors.js";
@@ -17,6 +18,7 @@ import type { LibraryHealth, LibraryProbe } from "../library-probe.js";
 import type { LibrarySeenStore } from "../library-seen.js";
 import type { LibraryFingerprints } from "../library-fingerprints.js";
 import { buildSplitPlan } from "../library-split.js";
+import type { LibraryRights } from "../library-rights.js";
 import { log } from "../logger.js";
 import { assertStillAdmin } from "../roles.js";
 import type { State } from "../store.js";
@@ -34,7 +36,8 @@ export interface LibrariesDeps extends RouteContext {
   invalidateLibrary(): void;
   libraryGrants(): RootGrant[];
   libraryStats(read?: { stale?: boolean }): Promise<Map<string, { titles: number; files: number; bytes: number }>>;
-  libraryView(library: LibraryRecord, health: LibraryHealth, stats: { titles: number; files: number; bytes: number }, admin: boolean, canDownload: boolean): Record<string, unknown>;
+  libraryView(library: LibraryRecord, health: LibraryHealth, stats: { titles: number; files: number; bytes: number }, admin: boolean, canDownload: boolean, rights: { editMetadata: boolean; manageFiles: boolean }): Record<string, unknown>;
+  rights: Pick<LibraryRights, "may">;
   pauseIncompatibleLibraryJobs(libraryId: string): Promise<number>;
   progressOf(data: UserData): Record<string, { path?: string }>;
   refreshLibraryHealth(): Promise<Map<string, LibraryHealth>>;
@@ -55,7 +58,8 @@ export interface LibrariesDeps extends RouteContext {
 const runUnlocked = <T,>(work: () => Promise<T>): Promise<T> => work();
 
 export function registerLibrariesRoutes(app: express.Application, deps: LibrariesDeps): void {
-  const { store, currentUser, grantRows, healthOf, invalidateAutoScan, invalidateLibrary, libraryGrants, libraryStats, libraryView, markNfo, pauseIncompatibleLibraryJobs, progressOf, refreshLibraryHealth, libraryProbe, metaStore, seen, fingerprints, libraryOps, libraryUnits, activeDownloadTargets, libraryItemsBusy, stopContentAccess } = deps;
+  const everyRight = { editMetadata: true, manageFiles: true };
+  const { store, currentUser, rights, grantRows, healthOf, invalidateAutoScan, invalidateLibrary, libraryGrants, libraryStats, libraryView, markNfo, pauseIncompatibleLibraryJobs, progressOf, refreshLibraryHealth, libraryProbe, metaStore, seen, fingerprints, libraryOps, libraryUnits, activeDownloadTargets, libraryItemsBusy, stopContentAccess } = deps;
 
   /** The same check the module makes, raised as the failure the interface renders. */
   async function requireLibraryRoot(value: unknown, opts: { create?: boolean; fresh?: boolean; exceptId?: string } = {}): Promise<string> {
@@ -83,7 +87,9 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
     const user = currentUser(req);
     const admin = user?.role === "admin";
     const canDownload = Boolean(user && mayDownloadToLibrary(user));
-    res.json(libraries.map((library) => libraryView(library, healthOf(library), stats.get(library.id) ?? { titles: 0, files: 0, bytes: 0 }, admin, canDownload)));
+    res.json(libraries.map((library) => libraryView(library, healthOf(library), stats.get(library.id) ?? { titles: 0, files: 0, bytes: 0 }, admin, canDownload, {
+      editMetadata: rights.may(user?.id, "editMetadata", library.id), manageFiles: rights.may(user?.id, "manageFiles", library.id),
+    })));
   }));
 
   app.post("/api/libraries", asyncRoute(async (req, res) => {
@@ -171,6 +177,9 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
           const copied = [...new Set(source.visibleTo ?? [])];
           if (copied.length) {
             library.visibleTo = copied;
+            // With their roles: a role that allows less than the account's own must not be lost.
+            const roleOverrides: RoleOverrides | undefined = filterOverrides(source, (id) => copied.includes(id)).roleOverrides;
+            if (roleOverrides) library.roleOverrides = { ...roleOverrides };
             state.users = bumpPermissions(state.users ?? [], copied);
           }
         }
@@ -190,7 +199,7 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
     if (resumedId) log("INFO", "Library added again, it keeps what it remembered", { library: library.id, root: library.root, type });
     else log("INFO", "Library created", { library: library.id, root: library.root, type });
     // Creating a library is administrator-only, so the caller is one by the time this answers.
-    res.status(201).json(libraryView(library, health, { titles: 0, files: 0, bytes: 0 }, true, true));
+    res.status(201).json(libraryView(library, health, { titles: 0, files: 0, bytes: 0 }, true, true, everyRight));
   }));
 
   app.get("/api/libraries/browse", asyncRoute(async (req, res) => {
@@ -446,7 +455,8 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
           // re-check, and a naive "everyone now listed" would miss exactly them.
           bumped = usersToBump(library.visibleTo, resolved.visibleTo);
         }
-        const changed: LibraryRecord = { ...library, ...resolved, writeArtwork: (resolved.writeArtwork ?? library.writeArtwork) && !health.readOnly };
+        const seenBy = resolved.visibleTo ?? library.visibleTo ?? [];
+        const changed: LibraryRecord = filterOverrides({ ...library, ...resolved, writeArtwork: (resolved.writeArtwork ?? library.writeArtwork) && !health.readOnly }, (id) => seenBy.includes(id));
         // Asked again over the library as this write finds it: the check before the queue read a
         // type that a PATCH queued ahead of this one may have changed since.
         // Downloads are never written to a read-only library, so the queue would skip it anyway;
@@ -501,7 +511,7 @@ export function registerLibrariesRoutes(app: express.Application, deps: Librarie
     const stats = await libraryStats({ stale: true });
     log("INFO", "Library updated", { library: after.id, root: after.root, type: after.type, enabled: after.enabled });
     // As with the create above: only an administrator reaches this route.
-    res.json(libraryView(after, health, stats.get(after.id) ?? { titles: 0, files: 0, bytes: 0 }, true, true));
+    res.json(libraryView(after, health, stats.get(after.id) ?? { titles: 0, files: 0, bytes: 0 }, true, true, everyRight));
   }));
 
   app.delete("/api/libraries/:id", asyncRoute(async (req, res) => {

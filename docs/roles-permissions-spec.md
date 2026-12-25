@@ -1,7 +1,7 @@
 # Roles, library rights and changes on media servers
 
-Status: accepted for building on 2026-12-24. Step A1 is implemented and changes
-nothing anybody can see; the rest is not. The owner asked for the
+Status: accepted for building on 2026-12-24. Part A is implemented; part B is not.
+The owner asked for the
 direction: roles made of rights, the administrator decides who gets them, and
 remote libraries can be changed where their server supports it. The details
 below are recommendations until the owner accepts them; the choices worth a
@@ -223,8 +223,8 @@ with one gets the role for its two download permissions, which is logged.
 ### Interface
 
 - **Settings → Users → account**: the role is a select under the name. In the
-  libraries pane each ticked library has a small select, *Same as the account* by
-  default. The Downloads pane goes away, because its two ticks now come from the
+  libraries pane each ticked local library has a small select, *Same as the account* by
+  default. Remote libraries get theirs with part B, before that it would decide nothing. The Downloads pane goes away, because its two ticks now come from the
   role.
 - **Settings → Users → Roles**: the list of roles, the four ticks in plain
   words, and how many accounts use each.

@@ -276,7 +276,7 @@ describe("Play random", () => {
     await openLibrary();
     const button = host.querySelector<HTMLButtonElement>(".browse-tools button[aria-label='Play random']");
     expect(button).toBeTruthy();
-    expect(host.querySelector("#library-maintenance-actions")?.textContent).not.toContain("Play random");
+    expect(host.querySelector("#library-maintenance-actions"), "an account without rights has no maintenance at all").toBeNull();
     await act(async () => { button!.click(); });
     await until(() => sourceBodies.some((body) => body.path === "Films/First.mkv"));
     expect(shuffleStarts).toHaveLength(1);

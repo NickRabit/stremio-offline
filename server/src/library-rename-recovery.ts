@@ -21,7 +21,6 @@ import { captureTransferIdentity, hasEvidence, reconcileTransfer, recoveryConfli
 import { isSidecarOf, renamedSidecar, subtitleSidecars } from "./library-sidecars.js";
 import { log } from "./logger.js";
 import { heldOverlap, type HeldPlace } from "./path-reservations.js";
-import { assertStillAdmin } from "./roles.js";
 import type { UserRecord } from "./users.js";
 
 const JOURNAL_VERSION = 1;
@@ -57,7 +56,10 @@ export interface RenameIntent extends RecoveryEvidence {
 }
 
 export interface RenameRequest {
-  actor: { id: string; secret: string } | undefined;
+  actorUserId: string;
+  /** Asked again right before the rename is recorded. A recorded one is always finished, also
+   *  after a restart and after the right is gone. */
+  stillMay(): void;
   source: ResolvedPath;
   target: ResolvedPath;
 }
@@ -302,12 +304,11 @@ export class LibraryRenameRecovery {
         throw new AppError("The item is busy with another library operation.", "err.pathBusy", 409);
       }
       this.assertAvailable(source.library);
-      assertStillAdmin(this.deps.users(), request.actor);
-      if (!request.actor) throw recoveryConflict();
+      request.stillMay();
       await this.assertParent(source, target, source.library);
 
       const info = await optionalInfo(source.absolute);
-      if (!info) throw new AppError("The file or folder does not exist.", "err.pathMissing");
+      if (!info) throw new AppError("The file or folder does not exist.", "err.pathMissing", 404);
       const caseOnly = this.isCaseOnly(source, target, source.library);
       if (source.key === target.key) return;
       if (!caseOnly) {
@@ -322,7 +323,7 @@ export class LibraryRenameRecovery {
         version: JOURNAL_VERSION,
         kind: "rename",
         operationId: randomUUID(),
-        actorUserId: request.actor.id,
+        actorUserId: request.actorUserId,
         itemKind: info.isDirectory() ? "directory" : "file",
         caseOnly,
         phase: "moving",
@@ -333,7 +334,7 @@ export class LibraryRenameRecovery {
         sidecars,
         artwork,
       };
-      assertStillAdmin(this.deps.users(), request.actor);
+      request.stillMay();
       await this.persist(intent, [this.fileFor(intent.operationId)]);
       this.records.set(intent.operationId, { intent, files: [this.fileFor(intent.operationId)] });
       await this.recover(this.records.get(intent.operationId)!);
@@ -479,8 +480,6 @@ export class LibraryRenameRecovery {
     const source = await resolveLibraryPath(libraries, intent.from);
     const target = await resolveLibraryPath(libraries, intent.to);
     if (!source || !target || source.library.id !== target.library.id) throw recoveryConflict();
-    const owner = this.deps.users().find((user) => user.id === intent.actorUserId);
-    if (!owner || owner.role !== "admin" || owner.disabled) throw recoveryConflict();
     this.assertAvailable(source.library);
     await this.assertParent(source, target, source.library);
 
@@ -509,7 +508,8 @@ export class LibraryRenameRecovery {
         source.absolute, target.absolute, source.library.root, target.library.root);
     }
     this.deps.invalidateLibrary();
-    log("INFO", "Renamed in the library", { from: intent.from, to: intent.to, operationId: intent.operationId });
+    const actor = this.deps.users().find((user) => user.id === intent.actorUserId)?.username;
+    log("INFO", "Renamed in the library", { ...(actor ? { actor } : {}), actorId: intent.actorUserId, from: intent.from, to: intent.to, operationId: intent.operationId });
   }
 
   private async ensureVideo(

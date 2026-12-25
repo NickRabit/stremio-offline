@@ -131,6 +131,7 @@ import {
 } from "./local-copy-admission.js";
 import { offeredSidecars, sidecarLanguage } from "./library-sidecars.js";
 import { createRenameEntry } from "./library-rename-entry.js";
+import { changedBy, createLibraryRights, libraryOpAsks, type LibraryChange } from "./library-rights.js";
 import { artworks } from "./artwork-cache.js";
 import { resolveArtworkFile } from "./artwork-file.js";
 import { FileSnapCache, preheatFileSnaps } from "./byte-cache.js";
@@ -174,6 +175,7 @@ import { isSettingsImportPath, registerSettingsRoutes } from "./routes/settings.
 import { registerTrackerRoutes } from "./routes/trackers.js";
 import { AddonMediaTickets, registerTvAddonRoutes } from "./routes/tv-addon.js";
 import { registerUsersRoutes } from "./routes/users.js";
+import { registerAccountRolesRoutes } from "./routes/account-roles.js";
 import { registerSearchEverywhereRoutes, searchEverywhereEnabled } from "./routes/search-everywhere.js";
 import { registerShuffleRoutes } from "./routes/shuffle.js";
 import { registerSourceProfilesRoutes } from "./routes/source-profiles.js";
@@ -1628,6 +1630,7 @@ registerUsersRoutes(app, {
   trackerSummary: (userId) => trackerService.adminSummary(userId),
   trackerDisconnect: (userId, provider) => trackerService.disconnect(userId, provider),
 });
+registerAccountRolesRoutes(app, { ...routeContext, permissionsChanged });
 registerSourceProfilesRoutes(app, routeContext);
 registerAdminSourceProfilesRoutes(app, routeContext);
 
@@ -1849,6 +1852,13 @@ const nestedHiddenTest = (library: LibraryRecord, viewer: Viewer | undefined): (
   const caseInsensitive = healthOf(library).caseInsensitive;
   return (relative) => Boolean(relative) && hidden.some((paths) => withinLibraryRoot(paths, relative, caseInsensitive));
 };
+const libraryRights = createLibraryRights({
+  libraries: () => store.libraries(),
+  users: () => store.users(),
+  roles: () => store.roles(),
+  realRootOf,
+  caseInsensitive: (library) => healthOf(library).caseInsensitive,
+});
 const nestedHidden = (library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean =>
   nestedHiddenTest(library, viewer)(relative);
 /** `nestedHidden` for one synchronous pass over a listing. Made after the last await: it keeps
@@ -2796,7 +2806,7 @@ const placesArtworkBesideMedia = async (key: string) => {
  *  mode withholds it because the picker discloses host layout to somebody at the keyboard and
  *  a shared instance renders names and counts only; an ordinary account is withheld it for
  *  the same reason, and loses nothing by it -- every view it has names a library by id. */
-const libraryView = (library: LibraryRecord, health: LibraryHealth, stats: { titles: number; files: number; bytes: number }, admin: boolean, canDownload: boolean) => ({
+const libraryView = (library: LibraryRecord, health: LibraryHealth, stats: { titles: number; files: number; bytes: number }, admin: boolean, canDownload: boolean, rights: { editMetadata: boolean; manageFiles: boolean }) => ({
   id: library.id, name: library.name, type: library.type,
   ...(restrictedMode() || !admin ? {} : { root: toPosix(library.root) }),
   enabled: library.enabled, order: library.order, addedAt: library.addedAt,
@@ -2809,7 +2819,8 @@ const libraryView = (library: LibraryRecord, health: LibraryHealth, stats: { tit
   autoScanMetadata: automaticMetadataEnabled(library),
   readNfo: readsNfo(library),
   writeNfo: writesNfo(library),
-  visibleTo: library.visibleTo ?? [],
+  ...(admin ? { visibleTo: library.visibleTo ?? [] } : {}),
+  rights,
   unreachable: health.unreachable, readOnly: health.readOnly,
   // Whether a download may be saved here by the account that is asking: switched on, reachable,
   // not read-only, and the account may download to a library at all. `visible` is implied -- only
@@ -3661,6 +3672,7 @@ const libraryPathBusy = createLibraryPathBusy(libraryBusyDeps);
 const libraryPathsBusy = createLibraryPathsBusy(libraryBusyDeps);
 const renameEntry = createRenameEntry({
   store,
+  rights: libraryRights,
   carveOutsOf,
   healthOf,
   fileExists,
@@ -3670,7 +3682,7 @@ const renameEntry = createRenameEntry({
   invalidateLibrary,
 });
 
-registerContentRoutes(app, { ...routeContext, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryAway: async (library, now) => (await (now ? libraryProbe.probe(library.root) : libraryProbe.cached(library.root, { stale: true }))).unreachable, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, titleStatusOfIds: personal.titleStatusOfIds, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites });
+registerContentRoutes(app, { ...routeContext, rights: libraryRights, artStamp, artworkBusy, mosaics, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, fileSnaps, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryAway: async (library, now) => (await (now ? libraryProbe.probe(library.root) : libraryProbe.cached(library.root, { stale: true }))).unreachable, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, pathReservations, prefsOf, progressOf, relativeKeyIn, renameLibraryItem: (request) => renameRecovery.rename(request), scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, titleStatusOfIds: personal.titleStatusOfIds, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites });
 /** The one search and resolution service behind both the scan and the manual identity
  *  search, so the row somebody picks by hand is the row the scanner would have picked. */
 const libraryCandidates = createLibraryCandidates({
@@ -3921,7 +3933,7 @@ type LibraryMatchRequest = { path?: unknown; key?: unknown; id?: unknown; type?:
 
 /** A library job matches with no request in hand, so the language of the one account is
  *  the one to bind the metadata in; the dialog passes the caller's own. */
-const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().uiLanguage) => {
+const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().uiLanguage, change: LibraryChange = {}) => {
   const requested = String(body.path ?? body.key ?? "").trim();
   const resolved = requested ? await resolveLibraryPath(store.libraries(), requested) : undefined;
   if (!resolved) throw new AppError("Invalid path.", "err.invalidPath");
@@ -3934,11 +3946,12 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
   if (flag && body.id === undefined) {
     const target = parseLibraryPath(requestKey);
     if (target) await metaStore.update(target.libraryId, (file) => {
+      change.stillMay?.();
       file.meta = withSkipFlag(file.meta, target.relative, flag.name, flag.value);
     });
     invalidateLibraryMeta();
     const what = flag.name === "skipLookup" ? "matching" : "the mosaic";
-    log("INFO", flag.value ? `Library path excluded from ${what}` : `Library path included in ${what}`, { path: requested });
+    log("INFO", flag.value ? `Library path excluded from ${what}` : `Library path included in ${what}`, { ...change.by, library: resolved.library.id, path: requested });
     return flag.name === "skipLookup"
       ? { key: wirePath(requestKey), skipLookup: flag.value }
       : { key: wirePath(requestKey), skipMosaic: flag.value };
@@ -3972,6 +3985,7 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
   // A copy: the store changes the object it hands out in place.
   const before = boundId ? undefined : { ...metaStore.qualifiedMeta() };
   if (target) await metaStore.update(target.libraryId, (file, episodes) => {
+    change.stillMay?.();
     const request = relativeKeyIn(target.libraryId, requestKey);
     const unit = relativeKeyIn(target.libraryId, unitKey);
     if (!boundId) file.meta = unmatchAt(file.meta, request ?? target.relative);
@@ -4008,7 +4022,7 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
     const gallery = config ? await tmdbGallery(kind, artworkId, config).catch(() => []) : [];
     if (gallery.length) saveCatalogGallery(bindKey, gallery);
   }
-  log("INFO", "Library title matched", { key: bindKey, type, id: boundId || null, source: "user", ...(episode != null ? { season: season ?? 1, episode } : {}) });
+  log("INFO", "Library title matched", { ...change.by, library: resolved.library.id, key: bindKey, type, id: boundId || null, source: "user", ...(episode != null ? { season: season ?? 1, episode } : {}) });
   return { key: wirePath(bindKey), type, id: boundId || null };
 };
 
@@ -4083,11 +4097,20 @@ const libraryOps = new LibraryOps({
     if (operation.op === "reroot") return rerootItem(operation, item, progress, journal);
     const resolved = await resolveLibraryPath(store.libraries(), item);
     if (!resolved || !resolved.relative) throw new AppError("Invalid path.", "err.invalidPath");
+    // The right of whoever asked is read again right before the first change of each item. One
+    // that a restart interrupted is finished without it, so the files and the state agree. The
+    // server's own jobs name nobody.
+    const asks = operation.ownerUserId ? libraryOpAsks(operation, item) : undefined;
+    const change: LibraryChange = asks ? {
+      stillMay: await libraryRights.prepare({ id: operation.ownerUserId! }, asks),
+      by: changedBy(findUserById(store.users(), operation.ownerUserId!)),
+    } : {};
+    if (!journal.recorded) change.stillMay?.();
     libraryOpsWriting = operation.op === "move" || operation.op === "copy" || operation.op === "delete" || operation.op === "rename";
     try {
       if (operation.op === "move" || operation.op === "copy") {
         return {
-          to: await transferLibraryItem(item, operation.target, operation.op === "copy", progress, operation.confirmTypeMismatch === true, journal, operation.units?.[item]),
+          to: await transferLibraryItem(item, operation.target, operation.op === "copy", progress, operation.confirmTypeMismatch === true, journal, operation.units?.[item], change),
         };
       }
       if (operation.op === "rename") {
@@ -4101,16 +4124,15 @@ const libraryOps = new LibraryOps({
           return { to: destination.key };
         }
         await journal.record({ from: item, to: destination.key });
-        const actor = operation.ownerUserId ? store.users().find((user) => user.id === operation.ownerUserId) : undefined;
-        await renameEntry(resolved.key, name, actor, { queued: true });
+        await renameEntry(resolved.key, name, operation.ownerUserId ? { id: operation.ownerUserId } : undefined, { queued: true });
         return { to: destination.key };
       }
-      if (operation.op === "delete") await deleteLibraryItem(item);
+      if (operation.op === "delete") await deleteLibraryItem(item, change);
       else if (operation.op === "favorite") await setLibraryFavorite(item, operation.favorite, operation.ownerUserId);
-      else if (operation.op === "match") await matchLibraryItem({ path: item, type: operation.type, id: operation.id });
-      else if (operation.op === "unmatch") await matchLibraryItem({ path: item, type: "movie", id: "" });
-      else if (operation.op === "skipLookup") await matchLibraryItem({ path: item, skipLookup: operation.skipLookup });
-      else if (operation.op === "mosaic") await matchLibraryItem({ path: item, skipMosaic: !operation.mosaic });
+      else if (operation.op === "match") await matchLibraryItem({ path: item, type: operation.type, id: operation.id }, undefined, change);
+      else if (operation.op === "unmatch") await matchLibraryItem({ path: item, type: "movie", id: "" }, undefined, change);
+      else if (operation.op === "skipLookup") await matchLibraryItem({ path: item, skipLookup: operation.skipLookup }, undefined, change);
+      else if (operation.op === "mosaic") await matchLibraryItem({ path: item, skipMosaic: !operation.mosaic }, undefined, change);
       else if (operation.op === "forget") {
         // Whoever asked: forgetting is a personal act, and the job outlives the request.
         if (!operation.ownerUserId) throw new ResourceError(401, "AUTH_REQUIRED");
@@ -4129,7 +4151,7 @@ const libraryOps = new LibraryOps({
         });
         if (unwatch.titles.size) await mediaServerPersonal.forgetTitlePositions(operation.ownerUserId, unwatch.titles);
       } else {
-        await clearGeneratedArt(resolved.key);
+        await clearGeneratedArt(resolved.key, change.stillMay);
         const info = await stat(resolved.absolute);
         (info.isDirectory() ? scheduleFolderArtwork : scheduleFileArtwork)(resolved.key);
       }
@@ -4158,6 +4180,7 @@ reportProgress();
 
 registerLibrariesRoutes(app, {
   ...routeContext,
+  rights: libraryRights,
   grantRows,
   healthOf,
   invalidateAutoScan: (libraryId) => libraryAutoScan.invalidate(libraryId),
@@ -4213,7 +4236,7 @@ registerLibrariesRoutes(app, {
     },
   },
 }));
-const curate = registerCurateRoutes(app, { ...routeContext, candidates: libraryCandidates, nestedHidden, invalidateLibrary, invalidateLibraryMeta, libraryAutoScan, libraryOps, libraryPathBusy, libraryScan, libraryTarget, libraryUnits: (read) => libraryUnits(read), matchLibraryItem, metaStore, ownRecord, ownerOf, prefsOf, proxyImage: (url) => images.proxied(url), refreshLibraryHealth, scheduleMetaBackfill, wirePath });
+const curate = registerCurateRoutes(app, { ...routeContext, rights: libraryRights, candidates: libraryCandidates, nestedHidden, invalidateLibrary, invalidateLibraryMeta, libraryAutoScan, libraryOps, libraryPathBusy, libraryScan, libraryTarget, libraryUnits: (read) => libraryUnits(read), matchLibraryItem, metaStore, ownRecord, ownerOf, prefsOf, proxyImage: (url) => images.proxied(url), refreshLibraryHealth, scheduleMetaBackfill, wirePath });
 
 registerShuffleRoutes(app, {
   ...routeContext,
@@ -4254,7 +4277,7 @@ registerShuffleRoutes(app, {
 const homeCatalogs = new HomeCatalogCache();
 const becauseCache = new BecauseCache();
 const warmHomeCatalogs = () => { if (!homeCatalogs.idle) homeCatalogs.warm(homeCatalogTargets(store.addons())); };
-const homeBuilder = registerHomeRoutes(app, { ...routeContext, homeCatalogs, lists: listStore, listSync, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
+const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRights, homeCatalogs, lists: listStore, listSync, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
   because: { cache: becauseCache, config: tmdbConfigOf },
   imdbOfTmdb: (type, tmdbId) => tmdbIds.imdbOf(type, tmdbId),
   learnImdbOfTmdb: (type, tmdbId) => {

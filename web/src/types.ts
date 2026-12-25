@@ -862,8 +862,20 @@ export interface SignedInDevice {
 }
 export interface DeviceList { devices: SignedInDevice[]; persistent: boolean; serverVersion?: string }
 
+export type LibraryRight = "editMetadata" | "manageFiles";
+export type RoleRights = UserPermissions & Record<LibraryRight, boolean>;
+/** What an ordinary account may do. A built-in role is named by the interface, a custom one by its `name`. */
+export interface AccountRole {
+  id: string; builtIn?: true; name?: string; rights: RoleRights;
+  accounts: Array<{ id: string; username: string }>;
+  libraries: Array<{ id: string; name: string; userId: string; username: string }>;
+}
 export interface UserAccount {
   id: string; username: string; role: UserRole; disabled: boolean; mustChangePassword: boolean;
+  /** Kept for an administrator and a child too, who have no use for it while they are one. */
+  roleId?: string;
+  /** The libraries where the account holds another role than its own. */
+  libraryRoles?: Array<{ libraryId: string; roleId: string }>;
   child?: boolean; catalogue?: boolean;
   homeList?: string; homeListName?: string;
   avatar?: Avatar;
@@ -1029,8 +1041,10 @@ export interface LibraryView {
   /** Whether this account may save a download here: visible, switched on, writable and reachable. */
   writable: boolean;
   defaultMovie: boolean; defaultSeries: boolean; titles: number; files: number; bytes: number;
-  /** The accounts this library is granted to. Absent or empty means administrators only:
-   *  there is no sentinel for "everybody", so a grant is always a list of ids. */
+  /** What the signed-in account may change here. */
+  rights?: Record<LibraryRight, boolean>;
+  /** The accounts this library is granted to, sent to administrators. Empty means administrators
+   *  only: there is no sentinel for "everybody", so a grant is always a list of ids. */
   visibleTo?: string[];
   /** The folder a re-root moved the content into while another library took it, so this
    *  library still points at its old folder. Administrators only. */

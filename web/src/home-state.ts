@@ -39,8 +39,8 @@ export function homeCatalogShelves(addons: Addon[]): HomeCatalogShelf[] {
   });
 }
 
-/** The rows one account loads. `confirm` is administrator-only, so an ordinary account's load
- *  omits it and its global empty state must not wait for a row that will never answer. */
+/** The rows one account loads. An ordinary account has `confirm` only when the server's
+ *  order names it, so its first load omits it and its global empty state must not wait for a row that will never answer. */
 export const homeRowsFor = (admin: boolean, addons: Addon[] = []): readonly HomeRowId[] =>
   homeRowOrder(admin, homeCatalogShelves(addons).map((shelf) => ({ id: shelf.id }))).map((entry) => entry.id);
 

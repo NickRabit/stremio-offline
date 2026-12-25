@@ -100,6 +100,7 @@ describe("a settings section without its data", () => {
     vi.spyOn(api, "users").mockResolvedValue([]);
     vi.spyOn(api, "libraries").mockResolvedValue([]);
     vi.spyOn(api, "addons").mockResolvedValue([]);
+    vi.spyOn(api, "roles").mockResolvedValue([]);
     vi.spyOn(api, "adminRemoteLibraries").mockResolvedValue([]);
     vi.spyOn(api, "mediaServers").mockResolvedValue({ connections: [], keyConfigured: true } as never);
     vi.spyOn(api, "signInLocks").mockImplementation(() => new Promise((_, reject) => { refuse = reject; }));
@@ -114,6 +115,7 @@ describe("a settings section without its data", () => {
     vi.spyOn(api, "users").mockResolvedValue([{ id: "u1", username: "anna", role: "user" }] as never);
     const libraries = vi.spyOn(api, "libraries").mockRejectedValue(new Error("offline"));
     vi.spyOn(api, "addons").mockResolvedValue([]);
+    vi.spyOn(api, "roles").mockResolvedValue([]);
     vi.spyOn(api, "adminRemoteLibraries").mockResolvedValue([]);
     vi.spyOn(api, "mediaServers").mockResolvedValue({ connections: [], keyConfigured: true } as never);
     vi.spyOn(api, "signInLocks").mockResolvedValue({ available: false } as never);

@@ -1,7 +1,7 @@
 import type express from "express";
 import { randomBytes } from "node:crypto";
 import { DEFAULT_SESSION_DAYS, hashPassword, isSessionDays } from "../auth.js";
-import { roleAfterEdit, roleForPermissions } from "../account-roles.js";
+import { filterOverrides, permissionsOfRole, roleAfterEdit, roleForPermissions, roleRights, type RoleRecord } from "../account-roles.js";
 import { removeAccountFromDevices } from "../device-accounts.js";
 import { withholdAddonInstallation } from "../addon-installation.js";
 import { AppError } from "../errors.js";
@@ -18,6 +18,7 @@ import {
   checkNewPassword, PIN_PATTERN, publicUser, USERNAME_MIN,
   type Role, type UserPermissions, type UserRecord,
 } from "../users.js";
+import { unknownRole } from "./account-roles.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
 export interface UsersDeps extends RouteContext {
@@ -47,6 +48,13 @@ const sweepGrants = (state: State, id: string): void => {
   state.remoteLibraries = (state.remoteLibraries ?? []).map((library) => library.allowedUsers.includes(id)
     ? { ...library, allowedUsers: library.allowedUsers.filter((entry) => entry !== id) }
     : library);
+};
+
+/** Takes one account's library roles away. */
+const dropLibraryRoles = (state: State, id: string): void => {
+  const others = (userId: string) => userId !== id;
+  state.libraries = (state.libraries ?? []).map((library) => filterOverrides(library, others));
+  if (state.remoteLibraries) state.remoteLibraries = state.remoteLibraries.map((library) => filterOverrides(library, others));
 };
 
 export function registerUsersRoutes(app: express.Application, deps: UsersDeps): void {
@@ -91,6 +99,11 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     const addonListed = deps.addonUse?.view(user) ? 1 : 0;
     return {
       ...publicUser(user),
+      ...(user.roleId === undefined ? {} : { roleId: user.roleId }),
+      libraryRoles: [...store.libraries(), ...store.remoteLibraries()].flatMap((library) => {
+        const roleId = library.roleOverrides?.[user.id];
+        return roleId === undefined ? [] : [{ libraryId: library.id, roleId }];
+      }),
       ...(user.homeList ? {
         homeList: user.homeList,
         ...(deps.listName(user.homeList) ? { homeListName: deps.listName(user.homeList) } : {}),
@@ -142,6 +155,19 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     };
   };
 
+  /** The role a body asks for by id. `permissions` is the older way to say the same, so naming
+   *  both would leave open which one counts, and an administrator's comes from the switch. */
+  const wantedRole = (body: Record<string, unknown> | undefined, custom: readonly RoleRecord[], role: Role) => {
+    const roleId = body?.roleId;
+    if (roleId === undefined) return undefined;
+    if (typeof roleId !== "string" || body?.permissions !== undefined || role === "admin") {
+      throw new AppError("Name either a role or the permissions, and neither for an administrator.", "err.invalidRequest", 400);
+    }
+    const held = roleRights(roleId, custom);
+    if (!held) throw unknownRole();
+    return { roleId, permissions: permissionsOfRole(held) };
+  };
+
   app.get("/api/users", (req, res) => {
     const users = store.users();
     const usage = deviceUsage(users);
@@ -185,7 +211,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     if (role === "admin" && child) {
       throw new AppError("An administrator cannot be a child account.", "err.invalidRequest", 400);
     }
-    const permissions = permissionsOf(req.body?.permissions, newUserPermissions());
+    const permissions = wantedRole(req.body, store.roles(), role)?.permissions ?? permissionsOf(req.body?.permissions, newUserPermissions());
     const record: UserRecord = {
       id: newUserId(store.users().map((user) => user.id)),
       username,
@@ -207,6 +233,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         throw new AppError("That username is already in use.", "err.usernameTaken", 409);
       }
       state.users = [...(state.users ?? []), record];
+      // Read again: the role may have been changed or deleted while the password was hashed.
+      Object.assign(record, wantedRole(req.body, state.roles ?? [], role));
       // An account with nothing written for it answers the built-in defaults, which are
       // English: on a Czech install the person would sign in for the first time and find the
       // interface in a language nobody here chose. First run seeds this from the language
@@ -218,7 +246,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         [record.id]: { ...emptyUserData(), prefs: { uiLanguage: chosen, audioLanguage: chosen, subtitleLanguage: chosen } },
       };
     }));
-    audit("Account created", actor, record, { role: record.role });
+    audit("Account created", actor, record, { role: record.role, roleId: record.roleId });
     res.status(201).json(view(record));
   }));
 
@@ -328,7 +356,8 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           }
           nextUnlock = "pin";
         }
-        const permissions = permissionsOf(req.body?.permissions, user.permissions);
+        const wanted = wantedRole(req.body, state.roles ?? [], nextRole);
+        const permissions = wanted?.permissions ?? permissionsOf(req.body?.permissions, user.permissions);
         // Switching an account off rotates its secret, so every token it holds stops working
         // for good. Without that the refusal lasts exactly as long as the switch: the old
         // cookie starts answering again the moment somebody switches the account back on, and
@@ -345,7 +374,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
           ...(nextUnlock === undefined ? {} : { unlock: nextUnlock }),
           ...(cutOff ? { secret: randomBytes(32).toString("hex"), revoked: {} } : {}),
           permissions,
-          roleId: roleAfterEdit(user, { role: nextRole, permissions }),
+          roleId: wanted?.roleId ?? roleAfterEdit(user, { role: nextRole, permissions }),
         };
         if (homeList === null) delete next.homeList;
         else if (homeList !== undefined) next.homeList = homeList;
@@ -355,6 +384,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         else if (sessionDays !== undefined) next.sessionDays = sessionDays;
         profileChanged = effectiveUnlock(next) !== effectiveUnlock(user);
         changed = next.role !== user.role
+          || next.roleId !== user.roleId
           || Boolean(next.disabled) !== Boolean(user.disabled)
           || next.child !== Boolean(user.child)
           || next.catalogue !== Boolean(user.catalogue)
@@ -364,6 +394,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
         setChildLatch = child === true && nextChild;
         return changed ? { ...next, permissionsVersion: user.permissionsVersion + 1 } : next;
       });
+      if (role === "admin" && before.role !== "admin") dropLibraryRoles(state, id);
       if (setChildLatch) {
         for (const record of Object.values(state.deviceAccounts ?? {})) {
           if (record.active?.userId === id) record.childLatch = true;
@@ -406,6 +437,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
     if (after.permissions.downloadToLibrary !== before.permissions.downloadToLibrary || after.permissions.downloadToDevice !== before.permissions.downloadToDevice) {
       audit("Account permissions changed", actor, after, { permissions: after.permissions });
     }
+    if (after.roleId !== before.roleId) audit("Account rights role changed", actor, after, { from: before.roleId, to: after.roleId });
     const sessionDaysBefore = before.sessionDays ?? DEFAULT_SESSION_DAYS;
     const sessionDaysAfter = after.sessionDays ?? DEFAULT_SESSION_DAYS;
     if (sessionDaysAfter !== sessionDaysBefore) {
@@ -535,6 +567,7 @@ export function registerUsersRoutes(app: express.Application, deps: UsersDeps): 
       if (state.userData) delete state.userData[id];
       // A left-behind id is a dangling reference, and ids are never reused.
       sweepGrants(state, id);
+      dropLibraryRoles(state, id);
       removeAccountFromDevices(state, id, Date.now());
     }));
     // Before its destinations go with the account.

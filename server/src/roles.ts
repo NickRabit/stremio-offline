@@ -177,6 +177,14 @@ export const USER_ALLOWED: Rule[] = [
   // The handler scopes the answer to the viewer.
   { method: "GET", pattern: /^\/library\/identity$/ },
   { method: "GET", pattern: /^\/library\/folders$/ },
+  // Changing a library. The gate only opens the door: each handler asks for the right in the
+  // library that owns the path, see library-rights.ts. Never on the child list.
+  { method: "DELETE", pattern: /^\/library\/item$/ },
+  { method: "POST", pattern: /^\/library\/(folder|rename|rename-plan|move|match)$/ },
+  { method: "GET", pattern: /^\/library\/(search|suggestions|ops)$/ },
+  { method: "DELETE", pattern: /^\/library\/suggestion$/ },
+  { method: "POST", pattern: /^\/library\/ops$/ },
+  { method: "DELETE", pattern: /^\/library\/ops\/[^/]+$/ },
   { method: "GET", pattern: /^\/library\/thumb$/ },
   { method: "GET", pattern: /^\/library\/next\/[^/]+$/ },
   { method: "GET", pattern: /^\/library\/previous\/[^/]+$/ },

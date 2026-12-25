@@ -26,6 +26,7 @@ import type { AddonRecord } from "../types.js";
 import { emptyUserData, findUser, findUserById, newUserPermissions, PASSWORD_MIN, publicUser, USERNAME_MIN, type UserData, type UserRecord } from "../users.js";
 import { registerAuthRoutes } from "./auth.js";
 import type { RouteContext } from "./context.js";
+import { registerAccountRolesRoutes } from "./account-roles.js";
 import { registerUsersRoutes, type UsersDeps } from "./users.js";
 
 const ADA = "usr_00000001";
@@ -116,6 +117,7 @@ const mount = async (options: {
   users?: UserRecord[];
   userData?: Record<string, UserData>;
   libraries?: (dir: string) => LibraryRecord[];
+  roles?: unknown[];
   addons?: AddonRecord[];
   connections?: MediaConnectionRecord[];
   remoteLibraries?: RemoteLibraryRecord[];
@@ -138,6 +140,7 @@ const mount = async (options: {
     users,
     userData: options.userData ?? Object.fromEntries(users.map((entry) => [entry.id, emptyUserData()])),
     libraries: options.libraries?.(dir) ?? [],
+    ...(options.roles ? { roles: options.roles } : {}),
     mediaConnections: options.connections ?? [],
     remoteLibraries: options.remoteLibraries ?? [],
   }));
@@ -277,6 +280,7 @@ const mount = async (options: {
     },
   }));
   registerUsersRoutes(app, deps);
+  registerAccountRolesRoutes(app, deps);
   registerAuthRoutes(app, ctx);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
@@ -363,7 +367,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
     id: BOB, username: "bob", role: "user", disabled: false, mustChangePassword: false,
     createdAt: "2026-01-01T00:00:00.000Z",
     permissions: newUserPermissions(), child: false, catalogue: false, unlock: "password", hasPin: false,
-    twoFactor: true, sessionDays: 30,
+    twoFactor: true, sessionDays: 30, roleId: "viewer", libraryRoles: [],
     libraries: 1, addons: 1, remoteLibraries: 0, trackers: [],
   });
   assert.deepEqual(body[0]!.libraries, 0, "an administrator is granted nothing by a list");
@@ -374,7 +378,7 @@ test("GET /api/users lists every account with its grants and none of its secrets
   // Every response goes through publicUser, not just the list.
   const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "carol", password: "unique-test-password" } });
   const createdBody = await created.json() as Record<string, unknown>;
-  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "mustChangePassword", "permissions", "remoteLibraries", "role", "sessionDays", "trackers", "twoFactor", "unlock", "username"]);
+  assert.deepEqual(Object.keys(createdBody).sort(), ["addons", "catalogue", "child", "createdAt", "disabled", "hasPin", "id", "libraries", "libraryRoles", "mustChangePassword", "permissions", "remoteLibraries", "role", "roleId", "sessionDays", "trackers", "twoFactor", "unlock", "username"]);
 });
 
 test("GET /api/users shows each account's remote quality override", async (t) => {
@@ -886,6 +890,8 @@ test("an administrator assigns only their own list as a child's Home list", asyn
     ...publicUser(findUserById(harness.store.users(), BOB)!),
     homeList: "lst_aaaaaaaaaaaa",
     homeListName: "Family films",
+    roleId: "viewer",
+    libraryRoles: [],
     libraries: 0,
     addons: 0,
     remoteLibraries: 0,
@@ -1742,14 +1748,14 @@ test("an account is last active when it last signed in, used a device or used it
     { lastActiveAt: "2026-12-19T18:32:00.000Z", deviceCount: 1 }, "a rotated link leaves its old use behind");
 });
 
-test("the role follows the download permissions and is not part of the answer yet", async (t) => {
+test("the role follows the download permissions", async (t) => {
   const harness = await mount({ users: [admin, bob] });
   t.after(harness.close);
   const roleOf = (id: string) => findUserById(harness.store.users(), id)?.roleId;
   const patch = async (body: Record<string, unknown>) => {
     const response = await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body });
     assert.equal(response.status, 200);
-    assert.equal("roleId" in await response.json(), false);
+    assert.equal((await response.json() as { roleId: string }).roleId, roleOf(BOB));
   };
 
   await patch({ permissions: { downloadToLibrary: true } });
@@ -1781,4 +1787,133 @@ test("a library manager keeps the role through other edits and loses it as an ad
   assert.equal(await roleAfter({ disabled: true }), "library-manager");
   assert.equal(await roleAfter({ disabled: false, role: "admin" }), "downloader");
   assert.equal(await roleAfter({ role: "user" }), "downloader");
+});
+
+const manages = { roleId: "library-manager" };
+
+test("an account is given a role by its id, and never together with permissions or the administrator switch", async (t) => {
+  const harness = await mount({ users: [admin, bob] });
+  t.after(harness.close);
+  const patch = (body: Record<string, unknown>) => api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body });
+  const given = await patch(manages);
+  assert.equal(given.status, 200);
+  const after = await given.json() as { roleId: string; permissions: unknown };
+  assert.equal(after.roleId, "library-manager");
+  assert.deepEqual(after.permissions, { downloadToLibrary: true, downloadToDevice: true }, "the copy an older server reads");
+  assert.equal(findUserById(harness.store.users(), BOB)?.permissionsVersion, 1);
+  assert.equal(harness.permissionChanges, 1);
+
+  assert.equal((await patch({ ...manages, permissions: { downloadToLibrary: true } })).status, 400);
+  assert.equal((await patch({ ...manages, role: "admin" })).status, 400);
+  assert.equal((await patch({ roleId: "role_00000000" })).status, 404);
+  assert.equal((await patch({ roleId: "constructor" })).status, 404);
+  assert.equal((await api(harness.base, `/api/users/${ADA}`, { method: "PATCH", body: manages })).status, 400);
+  assert.equal(findUserById(harness.store.users(), BOB)?.roleId, "library-manager");
+
+  const created = await api(harness.base, "/api/users", { method: "POST", body: { username: "eva-new", password: "tajneheslo", ...manages } });
+  assert.equal(created.status, 201);
+  assert.equal((await created.json() as { roleId: string }).roleId, "library-manager");
+  assert.equal((await api(harness.base, "/api/users", { method: "POST", body: { username: "ivo-new", password: "tajneheslo", role: "admin", ...manages } })).status, 400);
+});
+
+test("a custom role is made, changed with everybody who holds it, and kept while it is in use", async (t) => {
+  const harness = await mount({
+    users: [admin, bob, carol],
+    libraries: (dir) => [library(path.join(dir, "downloads"), [CAROL])],
+  });
+  t.after(harness.close);
+  const call = async (method: string, pathname: string, body?: unknown) => {
+    const response = await api(harness.base, pathname, { method, body });
+    return { status: response.status, body: response.status === 204 ? undefined : await response.json() as any };
+  };
+  const user = (id: string) => findUserById(harness.store.users(), id)!;
+
+  const made = await call("POST", "/api/roles", { name: "  Film   curator ", rights: { editMetadata: true, downloadToDevice: true } });
+  assert.equal(made.status, 201);
+  const id = made.body.id as string;
+  assert.match(id, /^role_[0-9a-f]{8}$/);
+  assert.equal(made.body.name, "Film curator");
+  assert.deepEqual(made.body.rights, { downloadToLibrary: false, downloadToDevice: true, editMetadata: true, manageFiles: false });
+  assert.equal((await call("POST", "/api/roles", { name: "film CURATOR" })).body.messageKey, "err.roleNameTaken");
+  assert.equal((await call("POST", "/api/roles", { name: " " })).status, 400);
+  for (const rights of [{ admin: true }, { manageFiles: "yes" }, [], null]) assert.equal((await call("POST", "/api/roles", { name: "Other", rights })).status, 400);
+
+  assert.equal((await call("PATCH", `/api/users/${BOB}`, { roleId: id })).status, 200);
+  assert.equal((await call("PUT", `/api/libraries/${LIBRARY}/roles/${CAROL}`, { roleId: id })).status, 200);
+  const listed = (await call("GET", "/api/roles")).body as Array<{ id: string; builtIn?: boolean; accounts: unknown[]; libraries: unknown[] }>;
+  assert.deepEqual(listed.find((role) => role.id === id)!.accounts, [{ id: BOB, username: "bob" }]);
+  assert.deepEqual(listed.find((role) => role.id === id)!.libraries, [{ id: LIBRARY, name: "Downloads", userId: CAROL, username: "carol" }]);
+  assert.deepEqual(listed.find((role) => role.id === "viewer")!.accounts, [{ id: CAROL, username: "carol" }], "an administrator holds no role");
+
+  const versions = [user(ADA), user(BOB), user(CAROL)].map((entry) => entry.permissionsVersion);
+  const changes = harness.permissionChanges;
+  assert.equal((await call("PATCH", `/api/roles/${id}`, { rights: { downloadToLibrary: true } })).status, 200);
+  assert.deepEqual(user(BOB).permissions, { downloadToLibrary: true, downloadToDevice: true });
+  assert.deepEqual(user(CAROL).permissions, bob.permissions, "downloads never come from a library role");
+  assert.deepEqual([user(ADA), user(BOB), user(CAROL)].map((entry) => entry.permissionsVersion), [versions[0], versions[1]! + 1, versions[2]! + 1]);
+  assert.equal(harness.permissionChanges, changes + 2);
+  assert.equal((await call("PATCH", `/api/roles/${id}`, { name: "Curator" })).body.name, "Curator");
+  assert.equal(harness.permissionChanges, changes + 2, "a name changes nobody's rights");
+
+  const refused = await call("DELETE", `/api/roles/${id}`);
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.messageKey, "err.roleInUse");
+  assert.match(refused.body.error, /bob, carol \(Downloads\)/);
+  await call("PATCH", `/api/users/${BOB}`, { roleId: "viewer" });
+  await call("PUT", `/api/libraries/${LIBRARY}/roles/${CAROL}`, { roleId: null });
+  assert.equal((await call("DELETE", `/api/roles/${id}`)).status, 204);
+  assert.equal((await call("DELETE", `/api/roles/${id}`)).status, 404);
+  assert.equal((await call("PATCH", "/api/roles/viewer", { name: "x" })).status, 409);
+  assert.equal((await call("DELETE", "/api/roles/viewer")).status, 409);
+
+  for (let index = 0; index < 20; index += 1) assert.equal((await call("POST", "/api/roles", { name: `Role ${index}` })).status, 201);
+  assert.equal((await call("POST", "/api/roles", { name: "One too many" })).body.messageKey, "err.tooManyRoles");
+});
+
+test("a library role needs the tick, and goes with the account or with its promotion", async (t) => {
+  const harness = await mount({
+    users: [admin, bob, carol],
+    libraries: (dir) => [library(path.join(dir, "downloads"), [BOB, CAROL])],
+    connections: [connection()],
+    remoteLibraries: [remoteLibrary([BOB])],
+  });
+  t.after(harness.close);
+  const remote = remoteLibrary([]).id;
+  const put = (pathname: string, roleId: unknown) => api(harness.base, pathname, { method: "PUT", body: { roleId } }).then((response) => response.status);
+  assert.equal(await put(`/api/libraries/${LIBRARY}/roles/${BOB}`, "library-manager"), 200);
+  assert.equal(await put(`/api/libraries/${LIBRARY}/roles/${CAROL}`, "watch-only"), 200);
+  assert.equal(await put(`/api/remote-libraries/${remote}/roles/${BOB}`, "library-manager"), 200);
+  assert.equal(await put(`/api/remote-libraries/${remote}/roles/${CAROL}`, "library-manager"), 409, "carol does not see it");
+  assert.equal(await put(`/api/libraries/${LIBRARY}/roles/${ADA}`, "viewer"), 409);
+  assert.equal(await put(`/api/libraries/${LIBRARY}/roles/${BOB}`, "role_00000000"), 404);
+  assert.equal(await put(`/api/libraries/lib_ffffffff/roles/${BOB}`, "viewer"), 404);
+  assert.equal(await put(`/api/libraries/${LIBRARY}/roles/usr_ffffffff`, "viewer"), 404);
+  assert.equal(await put(`/api/libraries/${LIBRARY}/roles/${BOB}`, 7), 400);
+
+  const rows = await (await api(harness.base, "/api/users")).json() as Array<{ id: string; libraryRoles: unknown[] }>;
+  assert.deepEqual(rows.find((row) => row.id === BOB)!.libraryRoles, [
+    { libraryId: LIBRARY, roleId: "library-manager" }, { libraryId: remote, roleId: "library-manager" },
+  ]);
+  const version = findUserById(harness.store.users(), BOB)!.permissionsVersion;
+  assert.equal(await put(`/api/libraries/${LIBRARY}/roles/${BOB}`, "library-manager"), 200);
+  assert.equal(findUserById(harness.store.users(), BOB)!.permissionsVersion, version, "the same role again changes nothing");
+
+  assert.equal((await api(harness.base, `/api/users/${BOB}`, { method: "PATCH", body: { role: "admin" } })).status, 200);
+  assert.deepEqual(harness.store.libraries()[0]!.roleOverrides, { [CAROL]: "watch-only" });
+  assert.equal(harness.store.remoteLibraries()[0]!.roleOverrides, undefined);
+  assert.equal((await api(harness.base, `/api/users/${CAROL}`, { method: "DELETE" })).status, 204);
+  assert.equal("roleOverrides" in harness.store.libraries()[0]!, false);
+});
+
+test("a start drops the library roles an older server left behind and keeps custom roles", async (t) => {
+  const custom = { id: "role_0000000a", name: "Curator", rights: { downloadToLibrary: false, downloadToDevice: true, editMetadata: true, manageFiles: false } };
+  const harness = await mount({
+    users: [admin, { ...bob, roleId: custom.id }, carol],
+    roles: [custom, { id: "viewer", name: "Fake", rights: { manageFiles: true } }, null],
+    libraries: (dir) => [{ ...library(path.join(dir, "downloads"), [ADA, BOB]), roleOverrides: { [ADA]: "library-manager", [BOB]: "role_ffffffff", [CAROL]: "library-manager", usr_ffffffff: "viewer" } }],
+  });
+  t.after(harness.close);
+  assert.deepEqual(harness.store.roles(), [custom]);
+  assert.equal(findUserById(harness.store.users(), BOB)!.roleId, custom.id);
+  assert.deepEqual(harness.store.libraries()[0]!.roleOverrides, { [BOB]: "role_ffffffff" });
 });

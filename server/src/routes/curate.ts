@@ -3,7 +3,7 @@ import path from "node:path";
 import { stat } from "node:fs/promises";
 import { AppError } from "../errors.js";
 import { statUnlessMissing } from "../folder-access.js";
-import { assertStillAdmin } from "../roles.js";
+import { assertStillAdmin, ForbiddenError } from "../roles.js";
 import { libraryFor, libraryVisible, parseLibraryPath, posixBase, posixDir, resolveLibraryPath, type LibraryRecord, type Viewer } from "../libraries.js";
 import type { LibraryAutoScan } from "../library-autoscan.js";
 import type { LibraryCandidateSource } from "../library-candidates.js";
@@ -12,9 +12,11 @@ import type { LibraryMetaStore } from "../library-meta-store.js";
 import type { LibraryOp, LibraryOps } from "../library-ops.js";
 import { parseMediaPath } from "../library-parse.js";
 import type { LibraryHealth } from "../library-probe.js";
+import { changedBy, libraryOpAsks, withoutHostPath, type LibraryChange, type LibraryRights } from "../library-rights.js";
 import { scanView, type LibraryScan } from "../library-scan.js";
 import { offeredSidecars, sidecarLanguageOf } from "../library-sidecars.js";
 import { isPathWithin, isVideo } from "../library.js";
+import { log } from "../logger.js";
 import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
 import { adjacentFile } from "../next-file.js";
 import { assertUsableName } from "../naming.js";
@@ -48,7 +50,9 @@ export interface CurateDeps extends RouteContext {
   libraryScan: LibraryScan;
   libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;
   libraryUnits(read?: { stale?: boolean }): Promise<TitleUnit[]>;
-  matchLibraryItem(body: { path?: unknown; key?: unknown; id?: unknown; type?: unknown; scope?: unknown; season?: unknown; episode?: unknown; skipLookup?: unknown; skipMosaic?: unknown }, language?: string): Promise<{ key: string; type?: string; id?: string | null; skipLookup?: boolean; skipMosaic?: boolean }>;
+  matchLibraryItem(body: { path?: unknown; key?: unknown; id?: unknown; type?: unknown; scope?: unknown; season?: unknown; episode?: unknown; skipLookup?: unknown; skipMosaic?: unknown }, language?: string, change?: LibraryChange): Promise<{ key: string; type?: string; id?: string | null; skipLookup?: boolean; skipMosaic?: boolean }>;
+  /** Whether the account may change a library; asked again right before every change. */
+  rights: LibraryRights;
   metaStore: LibraryMetaStore;
   ownRecord(relative: string, records: Record<string, LibraryMetaRecord>): LibraryMetaRecord | undefined;
   ownerOf(req: express.Request): ResourceOwner;
@@ -61,7 +65,7 @@ export interface CurateDeps extends RouteContext {
 }
 
 export function registerCurateRoutes(app: express.Application, deps: CurateDeps): { suggestionRows(libraryId?: string): Promise<CurateSuggestionRow[]> } {
-  const { candidates, store, currentUser, nestedHidden, invalidateLibrary, invalidateLibraryMeta, libraryAutoScan, libraryOps, libraryPathBusy, libraryScan, libraryTarget, libraryUnits, matchLibraryItem, metaStore, ownRecord, ownerOf, prefsOf, proxyImage, refreshLibraryHealth, requireAccess, scheduleMetaBackfill, wirePath } = deps;
+  const { candidates, store, currentUser, nestedHidden, invalidateLibrary, invalidateLibraryMeta, libraryAutoScan, libraryOps, libraryPathBusy, libraryScan, libraryTarget, libraryUnits, matchLibraryItem, metaStore, ownRecord, ownerOf, prefsOf, proxyImage, refreshLibraryHealth, requireAccess, rights, scheduleMetaBackfill, wirePath } = deps;
   const suggestionView = (suggestion: NonNullable<ReturnType<typeof suggestionFor>>) => ({
     ...suggestion,
     ...(suggestion.poster ? { poster: proxyImage(suggestion.poster) } : {}),
@@ -85,8 +89,9 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     const known = knownEntryForUnit(unit, records, resolved.key)?.record;
     const language = prefsOf(req).uiLanguage;
     const wantedLanguage = store.settings().tmdbApiKey ? language : undefined;
-    if (viewer.role === "admin" && needsBackfill(known, undefined, wantedLanguage)) scheduleMetaBackfill(known!.type, known!.id, language);
-    const suggestion = viewer.role === "admin" ? suggestionForUnit(unit, suggestions, resolved.key) : undefined;
+    const mayEdit = rights.may(viewer.id, "editMetadata", resolved.library.id);
+    if (mayEdit && needsBackfill(known, undefined, wantedLanguage)) scheduleMetaBackfill(known!.type, known!.id, language);
+    const suggestion = mayEdit ? suggestionForUnit(unit, suggestions, resolved.key) : undefined;
     const isFile = isVideo(posixBase(resolved.key));
     // A file of a series unit is numbered by the show's own style as well, not only by a tag.
     const numbers = episodeNumberOf(resolved.key, ownRecord(resolved.key, records), { loose: unit?.kind === "series" });
@@ -110,13 +115,19 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     });
   }));
 
-  app.post("/api/library/match", asyncRoute(async (req, res) => {
-    assertStillAdmin(store.users(), currentUser(req));
+  const changeRoute = (fn: (req: express.Request, res: express.Response) => Promise<void>) => asyncRoute(async (req, res) => {
+    const admin = currentUser(req)?.role === "admin";
+    try { await fn(req, res); } catch (error) { throw admin ? error : withoutHostPath(error); }
+  });
+
+  app.post("/api/library/match", changeRoute(async (req, res) => {
+    const actor = currentUser(req);
     const body = req.body ?? {};
     // A dialog left open while the file behind it was moved away would otherwise write a
     // binding for a path nothing holds. Only a confirmation is checked this way: an empty
     // id is an unmatch, which has to stay possible for a path that is already gone.
     const wanted = String(body.path ?? body.key ?? "").trim();
+    const stillMay = await rights.require(actor, [{ right: "editMetadata", path: wanted }]);
     const id = String(body.id ?? "");
     if (id && wanted) {
       const resolved = await resolveLibraryPath(store.libraries(), wanted);
@@ -137,13 +148,16 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
         }
       }
     }
-    res.json(await matchLibraryItem(body, prefsOf(req).uiLanguage));
+    res.json(await matchLibraryItem(body, prefsOf(req).uiLanguage, { stillMay, by: changedBy(actor) }));
   }));
 
   /** The manual search behind "Identify…": the same trusted providers the scan uses, so
    *  the row somebody picks by hand is the row the scan would have picked on its own. */
   app.get("/api/library/search", asyncRoute(async (req, res) => {
     const requested = String(req.query.path ?? "").trim();
+    const actor = currentUser(req);
+    if (requested) await rights.require(actor, [{ right: "editMetadata", path: requested }]);
+    else if (actor?.role !== "admin" && !store.libraries().some((library) => rights.may(actor?.id, "editMetadata", library.id))) throw new ForbiddenError();
     const resolved = requested ? await resolveLibraryPath(store.libraries(), requested) : undefined;
     if (requested && !resolved) throw new AppError("Invalid path.", "err.invalidPath");
     if (resolved && nestedHidden(resolved.library, resolved.relative, viewerOf(currentUser(req)))) throw new AppError("Invalid path.", "err.invalidPath");
@@ -242,20 +256,29 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
     throw new AppError("Unknown library operation.", "err.invalidLibraryOperation");
   };
 
-  app.get("/api/library/ops", (_req, res) => res.json(libraryOps.snapshot()));
-  app.post("/api/library/ops", asyncRoute(async (req, res) => {
+  /** An ordinary account sees and cancels only the jobs it asked for. */
+  app.get("/api/library/ops", (req, res) => {
+    const viewer = viewerOf(currentUser(req));
+    res.json(libraryOps.snapshot(viewer.role === "admin" ? undefined : viewer.id));
+  });
+  app.post("/api/library/ops", changeRoute(async (req, res) => {
     // The account that asked, carried on the job: `favorite` and `forget` write to somebody's
     // own rows, and by the time they run the request is long gone.
     const actor = currentUser(req);
-    assertStillAdmin(store.users(), actor);
+    if (!actor) throw new ForbiddenError();
     const operation = parseLibraryOp(req.body);
+    const asks = operation.items.map((item) => libraryOpAsks(operation, item));
+    if (asks.some((ask) => ask === undefined)) assertStillAdmin(store.users(), actor);
+    const stillMay = await rights.require(actor, asks.flatMap((ask) => ask ?? []));
     if (await libraryPathBusy(operation.items)) throw new AppError("The item is busy with another library operation.", "err.pathBusy", 409);
-    const job = await libraryOps.enqueue({ ...operation, ownerUserId: actor?.id });
+    stillMay();
+    const job = await libraryOps.enqueue({ ...operation, ownerUserId: actor.id });
     res.status(202).json({ id: job.id });
   }));
   app.delete("/api/library/ops/:id", asyncRoute(async (req, res) => {
-    assertStillAdmin(store.users(), currentUser(req));
-    if (!await libraryOps.cancel(String(req.params.id))) throw new AppError("Library operation not found.", "err.libraryOperationMissing", 404);
+    const viewer = viewerOf(currentUser(req));
+    const id = String(req.params.id);
+    if ((viewer.role !== "admin" && !libraryOps.ownedBy(id, viewer.id)) || !await libraryOps.cancel(id)) throw new AppError("Library operation not found.", "err.libraryOperationMissing", 404);
     res.status(204).end();
   }));
 
@@ -295,18 +318,20 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
   };
 
   app.get("/api/library/suggestions", asyncRoute(async (req, res) => {
-    const items = await suggestionRows(String(req.query.libraryId ?? ""));
+    const viewer = viewerOf(currentUser(req));
+    const items = (await suggestionRows(String(req.query.libraryId ?? ""))).filter((row) => rights.may(viewer.id, "editMetadata", row.libraryId));
     res.json({ items, total: items.length });
   }));
-  app.delete("/api/library/suggestion", asyncRoute(async (req, res) => {
+  app.delete("/api/library/suggestion", changeRoute(async (req, res) => {
     const actor = currentUser(req);
     const requested = String(req.query.key ?? "").trim();
+    const stillMay = await rights.require(actor, [{ right: "editMetadata", path: requested }]);
     const resolved = requested ? await resolveLibraryPath(store.libraries(), requested) : undefined;
     if (!resolved) throw new AppError("Invalid path.", "err.invalidPath");
     const key = resolved.key;
     const target = parseLibraryPath(key);
-    assertStillAdmin(store.users(), actor);
     if (target) await metaStore.update(target.libraryId, (file) => {
+      stillMay();
       const previous = file.suggestions[target.relative];
       // Kept as the memory of a searched unit, so the next scan walks past it -- and marked
       // as a person's decision, so a later rule change does not undo it.
@@ -317,6 +342,7 @@ export function registerCurateRoutes(app: express.Application, deps: CurateDeps)
       };
     });
     invalidateLibraryMeta();
+    log("INFO", "Library suggestion turned down", { ...changedBy(actor), library: target?.libraryId, path: key });
     res.status(204).end();
   }));
   app.get("/api/library/scan", (_req, res) => res.json(scanView(libraryScan.snapshot())));

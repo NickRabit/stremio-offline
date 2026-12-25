@@ -9,6 +9,7 @@ import express from "express";
 import { artworks } from "../artwork-cache.js";
 import { messageKeyOf } from "../errors.js";
 import { mergeGrants } from "../library-grants.js";
+import { createLibraryRights } from "../library-rights.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import type { LibraryOps } from "../library-ops.js";
 import type { LibraryHealth } from "../library-probe.js";
@@ -129,6 +130,7 @@ const mount = async (
     invalidateAutoScan: (libraryId) => { invalidated.push(libraryId); },
     markNfo: (libraryId) => { marked.push(libraryId); },
     invalidateLibrary: () => { walkInvalidations += 1; },
+    rights: createLibraryRights({ libraries: () => state.libraries, users: () => state.users, roles: () => [], realRootOf: (record) => record.root, caseInsensitive: () => false }),
     libraryGrants: () => mergeGrants(env, state.grants),
     libraryStats: async (read) => { statReads.push(read?.stale === true); return stats; },
     libraryView: (record, health, totals, admin, canDownload) => {

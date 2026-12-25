@@ -12,26 +12,29 @@ const parentOf = (folder: string) => folder.includes("/") ? folder.slice(0, fold
  *  one level up or into the folder next door -- is a couple of clicks away. With more than one
  *  library the same dialog crosses between them: the picked library's own tree is then walked,
  *  and only the libraries that take this kind of title are offered. */
-export function MoveDialog({ path, paths, copy = false, label, itemType, libraries = [], onClose, onQueued }:
+export function MoveDialog({ path, paths, copy = false, label, itemType, libraries = [], mayWrite = () => true, onClose, onQueued }:
   { path: string; label: string; itemType?: "movie" | "series"; libraries?: LibraryView[];
+    /** Whether the account may put files into a library. */
+    mayWrite?: (library: LibraryView) => boolean;
     paths?: string[]; copy?: boolean; onClose: () => void; onQueued?: (id: string) => void }) {
   const dialog = useRef<HTMLDivElement>(null);
   useDialogFocus(dialog);
   useI18n();
-  // One library speaks bare paths on the wire, several name the library first.
-  const qualified = libraries.length > 1;
+  // One library speaks bare paths on the wire, several name the library first, also for an
+  // account that sees only one of them.
+  const qualified = libraries.length > 1 || libraries.some((library) => path.startsWith(`${library.id}/`));
   const libraryOf = (value: string) => libraries.find((library) => value === library.id || value.startsWith(`${library.id}/`))
     ?? (qualified ? undefined : libraries[0]);
   const source = libraryOf(path);
   // The source library stays a destination for a move inside it, unless nothing can be written there.
-  const takes = (library: LibraryView) => !library.readOnly
+  const takes = (library: LibraryView) => !library.readOnly && mayWrite(library)
     && (library.id === source?.id || (library.enabled && !library.unreachable
       && (library.type === "mixed" || !itemType || library.type === itemType)));
   const offered = libraries.filter(takes);
-  // A copy out of a read-only library starts in the first library that takes it, not in a tree
-  // it cannot land in.
+  // A copy out of a library that takes nothing starts in the first one that does, not in a
+  // tree it cannot land in.
   const [folder, setFolder] = useState(() => {
-    const first = source?.readOnly && qualified ? offered[0] : undefined;
+    const first = source && qualified && !offered.includes(source) ? offered[0] : undefined;
     return first ? first.id : parentOf(path);
   });
   const [busy, setBusy] = useState(false);
@@ -90,7 +93,7 @@ export function MoveDialog({ path, paths, copy = false, label, itemType, librari
           onClick={() => pick(qualified ? library.id : "")}>{library.name}</button>)}
       </div>}
       <div className="dialog-body" inert={busy}>
-        <FolderBrowser libraries={libraries} folder={folder} onFolder={pick} onError={setFolderError} disabledPaths={moving}/>
+        <FolderBrowser libraries={libraries} folder={folder} onFolder={pick} onError={setFolderError} disabledPaths={moving} forFiles/>
       </div>
       <footer className="dialog-foot">
         {(error || folderError) && <p className="login-error" role="alert">{error || folderError}</p>}

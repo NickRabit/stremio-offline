@@ -84,8 +84,7 @@ test.describe("accounts", () => {
       // are shown and can be cleared, which is what this spec does: its story needs one
       // library of several and an account with no addon yet, so it starts from nothing and
       // the grants below are what move the counts.
-      // Only the grant lists: the download switches are checkboxes too, and theirs is covered
-      // by the track that is drawn over it.
+      // Only the grant lists: the account pane has checkboxes of its own.
       // The grants are a pane each now, and leaving a pane detaches its boxes -- so each one is
       // read and cleared while it is the open one.
       let offeredTicks = 0;
@@ -108,7 +107,7 @@ test.describe("accounts", () => {
       await editor.getByRole("button", { name: "Zavřít" }).click();
 
       const row = accountRow(page, guest.name);
-      await expect(row.locator(".user-admin-state")).toHaveText("Uživatel");
+      await expect(row.locator(".user-admin-state")).toHaveText("Divák");
       await expect(row.locator(".library-admin-counts")).toHaveText("Knihovny: 0 · Doplňky: 0");
       // An administrator sees everything by role, so a count on that row would be a lie.
       await expect(accountRow(page, admin.name).locator(".library-admin-counts"))
@@ -285,7 +284,7 @@ test.describe("accounts", () => {
       // And back down: the panes return with the ticks the account had, so nothing has to be
       // rebuilt by hand.
       await row.getByRole("button", { name: "Upravit" }).click();
-      await editor.getByLabel("Role").selectOption("user");
+      await editor.getByLabel("Role").selectOption("viewer");
       await editor.getByRole("tab", { name: /^Doplňky/ }).click();
       await expect(addonBox, "the grant came back with the role").toBeChecked();
       await editor.getByRole("button", { name: "Zavřít" }).click();

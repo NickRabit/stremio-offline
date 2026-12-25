@@ -30,7 +30,7 @@ import {
 import { checkNewPassword, claimLegacyData, emptyUserData, type EnvReset, envResetApplied, envResetPending, findUser, findUserById, type MigratableState, migrateUsers, newUserId, type UserData, type UserRecord } from "./users.js";
 import type { AppDatabase, Statement } from "./storage/app-database.js";
 import type { DownloadWindow } from "./api-types.js";
-import { assignRoles } from "./account-roles.js";
+import { assignRoles, readRoles, sweepOverrides, type RoleRecord } from "./account-roles.js";
 import { AppError } from "./errors.js";
 import { desktopRecoveryKeyMatches } from "./desktop-recovery.js";
 import { normalizeTwoFactor } from "./two-factor.js";
@@ -322,6 +322,8 @@ export interface State { schemaVersion?: number;
   defaultsInstalled: boolean;
   /** The accounts. A migrated install has exactly one: the administrator. */
   users?: UserRecord[];
+  /** The roles an administrator made; the built-in ones are code. */
+  roles?: RoleRecord[];
   /** One record per user: the personal settings and the personal maps. */
   userData?: Record<string, UserData>;
   deviceAccounts?: DeviceAccounts;
@@ -473,10 +475,15 @@ export class Store {
           const { twoFactor: _removed, ...rest } = user;
           return rest;
         });
-        const roles = assignRoles(this.state.users);
+        if (this.state.roles !== undefined) this.state.roles = readRoles(this.state.roles);
+        const roles = assignRoles(this.state.users, this.state.roles);
         this.state.users = roles.users;
-        rolesReplaced = roles.replaced.length > 0;
-        if (rolesReplaced) {
+        const local = sweepOverrides(this.state.libraries ?? [], this.state.users, (library) => library.visibleTo ?? []);
+        if (local.changed) this.state.libraries = local.libraries;
+        const remote = sweepOverrides(this.state.remoteLibraries ?? [], this.state.users, (library) => library.allowedUsers ?? []);
+        if (remote.changed) this.state.remoteLibraries = remote.libraries;
+        rolesReplaced = roles.replaced.length > 0 || local.changed || remote.changed;
+        if (roles.replaced.length) {
           log("WARN", "Account roles did not match the stored download permissions and were taken from them", { userIds: roles.replaced });
         }
       }
@@ -545,6 +552,7 @@ export class Store {
   /** One person's data. A user nothing was written for yet answers the empty shape. */
   userData(userId: string): UserData { return this.state.userData?.[userId] ?? emptyUserData(); }
   users() { return this.state.users ?? []; }
+  roles(): RoleRecord[] { return this.state.roles ?? []; }
   deviceAccounts() { return this.state.deviceAccounts ?? {}; }
   legacySeeds() { return this.state.legacySeeds ?? {}; }
   deviceAccountsMigratedAt() { return this.state.deviceAccountsMigratedAt; }

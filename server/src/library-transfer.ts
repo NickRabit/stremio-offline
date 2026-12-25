@@ -8,6 +8,8 @@ import { log } from "./logger.js";
 
 export type TransferProgress = (bytes: number, total: number) => void;
 interface TransferChecks {
+  /** Called with nothing left to wait for before the first change; a throw leaves both sides as they were. */
+  starting?(): void;
   /** The staging name is told before anything is written under it, so that a restart can remove it. */
   staging?(name: string): Promise<void>;
   beforePublish(staged: string): Promise<void>;
@@ -204,6 +206,7 @@ export async function transferLibraryPath(
   // The destination's parent is stat'd, not for its device -- that is the kernel's to know --
   // but because a transfer into a folder that is not there is a mistake, not a folder to create.
   const [sourceInfo] = await Promise.all([stat(source), stat(path.dirname(target))]);
+  checks?.starting?.();
   if (move && await renameAcross(source, target)) {
     // A folder is renamed whole, so nothing was copied -- but the size is what the item
     // takes, and a progress bar that reads zero for a moved season is a lie about the item.

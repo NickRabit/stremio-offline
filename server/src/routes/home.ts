@@ -20,6 +20,7 @@ import {
 } from "../home.js";
 import { libraryFor, libraryPath, libraryPathOpen, libraryVisible, parseLibraryPath, posixBase, showsInContinueWatching, showsInFavorites, showsOnHome, type LibraryRecord, type Viewer } from "../libraries.js";
 import { isPathWithin, isVideo, type BrowseItem } from "../library.js";
+import type { LibraryRights } from "../library-rights.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import { artworkBindingKey, knownTitleEntry, type LibraryMetaRecord } from "../library-match.js";
 import type { LibrarySeenStore } from "../library-seen.js";
@@ -137,6 +138,7 @@ export interface HomeDeps extends RouteContext {
   hasTmdbKey?: () => boolean;
   /** The first-seen index: the times this app met each library file, not the file's own dates. */
   seen: LibrarySeenStore;
+  rights: Pick<LibraryRights, "may">;
   suggestionRows(libraryId?: string): Promise<HomeSuggestion[]>;
   /** Injectable for route tests; production reads the selected catalog from its addon. */
   homeCatalog?(addon: import("../types.js").AddonRecord, type: string, catalogId: string, extras: Record<string, string | number>): Promise<MetaItem[]>;
@@ -225,7 +227,7 @@ const shuffleOf = (raw: unknown): number => {
 };
 
 export function registerHomeRoutes(app: express.Application, deps: HomeDeps): HomeBuilder {
-  const { store, currentUser, requireAccess, lists, listSync, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
+  const { store, currentUser, requireAccess, lists, listSync, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, rights, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
   /** The other id a film is known by, for the watched-film set's unwatched rows. */
   const filmAliases = (id: string): string[] => {
     const tmdb = /^tmdb:([1-9]\d*)$/.exec(id);
@@ -1136,12 +1138,13 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
   };
 
   /** Library titles the scan proposed and nobody has confirmed. The list is built in memory,
-   *  so its count is exact; an ordinary account never reaches it, and the suggestions are
-   *  not read for one. */
+   *  so its count is exact; an ordinary account sees
+   *  those of the libraries it may edit, and without one it has no such row at all. */
   const confirmRow = async (viewer: Viewer): Promise<HomeRow> => {
-    if (viewer.role !== "admin") return { status: "ok", items: [], hasMore: false };
+    const editable = viewer.role === "admin" ? undefined : new Set(store.libraries().filter((library) => rights.may(viewer.id, "editMetadata", library.id)).map((library) => library.id));
     const libraries = store.libraries();
     const rows = (await suggestionRows())
+      .filter((row) => !editable || editable.has(row.libraryId))
       .filter((row) => libraryFor(libraries, row.libraryId)?.showOnHome !== false)
       .sort((a, b) => a.label.localeCompare(b.label) || a.key.localeCompare(b.key));
     const cards: HomeCard[] = rows.slice(0, HOME_ROW_LIMIT).map((row) => ({
@@ -1287,7 +1290,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
       ...[...listRows].map(([id, list]) => ({ id, title: list.name })),
       ...[...filterRows].map(([id, filter]) => ({ id, title: filter.name })),
     ];
-    const defaultOrder = homeRowOrder(viewer.role === "admin", entries).map((entry) => entry.id);
+    const defaultOrder = homeRowOrder(viewer.role === "admin" || store.libraries().some((library) => rights.may(viewer.id, "editMetadata", library.id)), entries).map((entry) => entry.id);
     const { order, hidden } = arrangeHomeRows(defaultOrder, layout);
     return { targets, lists: listRows, filters: filterRows, offerings, feedKeys, arranged: order, hidden };
   };
@@ -1459,7 +1462,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
       return spotlight.has(id) ? { ...entry, spotlight: true as const } : entry;
     });
     // Only the rows the order carries are built: a row an account never sees in `order` --
-    // the administrator's `confirm` for anybody else, or any row it hid -- must not appear in
+    // `confirm` for one that may confirm nothing, or any row it hid -- must not appear in
     // `rows` either.
     const ordered = new Set(visible);
     const rows: Partial<Record<HomeRowId, HomeRow>> = {};

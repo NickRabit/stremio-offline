@@ -13,7 +13,7 @@ import type { FilmSeriesMembers } from "../film-series-members.js";
 import type { FilmSeriesNames } from "../film-series-names.js";
 import { AppError } from "../errors.js";
 import { statUnlessMissing } from "../folder-access.js";
-import { assertStillAdmin } from "../roles.js";
+import { changedBy, nameTaken, targetMissing, withoutHostPath, type LibraryChange, type LibraryRights } from "../library-rights.js";
 import { assertLibraryWritable, libraryFor, libraryPath, libraryVisible, parseLibraryPath, placed, posixBase, posixDir, posixJoin, relativeWithin, resolveLibraryPath, toFs, visibleLibraries, type LibraryRecord, type Viewer } from "../libraries.js";
 import { composeMosaic, MOSAIC_CACHE_CONTROL, MOSAIC_IMMUTABLE_CACHE_CONTROL, MosaicCache, mosaicShape } from "../mosaic.js";
 import { browseDirectory, holdsLibraryRoot, isPathWithin, isVideo, listFolders, type HeldTree, type LibraryEntry, type SeriesGrouping } from "../library.js";
@@ -21,6 +21,7 @@ import type { LibraryMetaStore } from "../library-meta-store.js";
 import type { LibraryHealth } from "../library-probe.js";
 import type { TransferProgress } from "../library-transfer.js";
 import { localSeriesId } from "../local-series.js";
+import { log } from "../logger.js";
 import { assertUsableName } from "../naming.js";
 import { fileProgressKeys, newestProgress, titleProgressKey } from "../progress-identity.js";
 import type { StoredProgress, UserPrefs, WatchedMarker } from "../store.js";
@@ -42,7 +43,7 @@ export interface ContentDeps extends RouteContext {
   carveOutsOf(library: LibraryRecord): Set<string>;
   nestedHidden(library: LibraryRecord, relative: string, viewer: Viewer | undefined): boolean;
   dataOf(req: express.Request): UserData;
-  deleteLibraryItem(relative: string): Promise<void>;
+  deleteLibraryItem(relative: string, change?: LibraryChange): Promise<void>;
   fileExists(file: string): Promise<boolean>;
   filmSeriesMembers?: Pick<FilmSeriesMembers, "get">;
   filmSeriesNames?: Pick<FilmSeriesNames, "get" | "want">;
@@ -81,7 +82,9 @@ export interface ContentDeps extends RouteContext {
   sweepArtwork(): Promise<void>;
   thumbUrl(param: "path" | "dir" | "key", value: string, art: string | undefined, shape?: ArtShape): Promise<string | undefined>;
   tmdbIds?: Pick<TmdbIdMap, "tmdbOf">;
-  transferLibraryItem(relative: string, folder: string, copy?: boolean, progress?: TransferProgress, confirmTypeMismatch?: boolean): Promise<string>;
+  transferLibraryItem(relative: string, folder: string, copy?: boolean, progress?: TransferProgress, confirmTypeMismatch?: boolean, journal?: undefined, plannedUnit?: undefined, change?: LibraryChange): Promise<string>;
+  /** Whether the account may change a library; asked again right before every change. */
+  rights: LibraryRights;
   wirePath(key: string): string;
   /** Whether each row's path is starred -- its own star, or the star of the title it stands for. */
   withFavorites<T extends { path: string }>(items: T[], data: UserData, records: Record<string, LibraryMetaRecord>, units: TitleUnit[]): Array<T & { favorite: boolean }>;
@@ -96,12 +99,12 @@ export interface ContentDeps extends RouteContext {
 }
 
 export function registerContentRoutes(app: express.Application, deps: ContentDeps): void {
-  const { artStamp, artworkBusy, store, currentUser, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryAway, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, pathReservations, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, prefsOf, progressOf, relativeKeyIn, renameLibraryItem, scheduleFileArtwork, scheduleFolderArtwork, sweepArtwork, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites } = deps;
+  const { artStamp, artworkBusy, store, currentUser, attachBrowseMeta, carveOutsOf, nestedHidden, dataOf, deleteLibraryItem, fileExists, filmSeriesMembers, filmSeriesNames, galleryArtwork, galleryOf, healthOf, heldTreeOf, invalidateLibrary, libraryAway, libraryEntries, libraryKey, libraryPathBusy, libraryPathsBusy, libraryRootBrowse, libraryUnits, locateArtwork, pathReservations, locateFileArtwork, locateFolderArtwork, locateFolderArtworkPair, markBrowsed, markersOf, metaStore, prefsOf, progressOf, relativeKeyIn, renameLibraryItem, scheduleFileArtwork, rights, scheduleFolderArtwork, sweepArtwork, thumbUrl, tmdbIds, transferLibraryItem, wirePath, withFavorites } = deps;
   const artworkFile = (file: string) => resolveArtworkFile(file, store.libraries(), artworks.directory);
   const fileSnaps = deps.fileSnaps ?? new FileSnapCache();
   const mosaics = deps.mosaics ?? new MosaicCache(path.join(os.tmpdir(), `mosaics-${randomBytes(6).toString("hex")}`));
   const renameEntry = createRenameEntry({
-    store, carveOutsOf, healthOf, fileExists, libraryPathBusy, pathReservations,
+    store, rights, carveOutsOf, healthOf, fileExists, libraryPathBusy, pathReservations,
     renameLibraryItem, invalidateLibrary,
   });
 
@@ -422,15 +425,14 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
 
   /** Holds `paths` for one piece of library work done inside a request, then asks the queue with
    *  them held, so neither another request nor a job queued meanwhile can work on the same item.
-   *  Refuses as busy when either already does, and refuses an `actor` who is no longer an
-   *  administrator after that wait -- the last moment before anything on disk changes. */
-  const holdingPaths = async <T>(paths: HeldPath[], actor: Parameters<typeof assertStillAdmin>[1], work: () => Promise<T>): Promise<T> => {
+   *  Refuses as busy when either already does, and asks `stillMay` after that wait. */
+  const holdingPaths = async <T>(paths: HeldPath[], stillMay: () => void, work: () => Promise<T>): Promise<T> => {
     const busy = () => new AppError("The item is busy with another library operation.", "err.pathBusy", 409);
     const release = pathReservations.reserve(paths);
     if (!release) throw busy();
     try {
       if (await libraryPathBusy(paths.map((held) => held.key), { ignoreReservations: true })) throw busy();
-      assertStillAdmin(store.users(), actor);
+      stillMay();
       return await work();
     } finally {
       release();
@@ -443,40 +445,51 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     Promise.all((await Promise.all(values.map((value) => resolveLibraryPath(store.libraries(), value))))
       .flatMap((resolved) => resolved ? [placed(resolved)] : []));
 
-  app.delete("/api/library/item", asyncRoute(async (req, res) => {
+  /** A route that changes the library: a failure of the disk names a path on the host, which an
+   *  ordinary account never learns. */
+  const changeRoute = (fn: (req: express.Request, res: express.Response) => Promise<void>) => asyncRoute(async (req, res) => {
+    const admin = currentUser(req)?.role === "admin";
+    try { await fn(req, res); } catch (error) { throw admin ? error : withoutHostPath(error); }
+  });
+
+  app.delete("/api/library/item", changeRoute(async (req, res) => {
     const relative = String(req.query.path ?? "").trim();
-    assertStillAdmin(store.users(), currentUser(req));
+    const actor = currentUser(req);
+    const stillMay = await rights.require(actor, [{ right: "manageFiles", path: relative }]);
     if (await libraryPathBusy([relative])) throw new AppError("The item is busy with another library operation.", "err.pathBusy", 409);
-    await holdingPaths(await heldPaths([relative]), currentUser(req), () => deleteLibraryItem(relative));
+    await holdingPaths(await heldPaths([relative]), stillMay, () => deleteLibraryItem(relative, { stillMay, by: changedBy(actor) }));
     res.status(204).end();
   }));
 
-  app.post("/api/library/folder", asyncRoute(async (req, res) => {
+  app.post("/api/library/folder", changeRoute(async (req, res) => {
     const parent = String(req.body?.path ?? "").trim();
+    const actor = currentUser(req);
+    await rights.require(actor, [{ right: "manageFiles", path: parent, missing: targetMissing }]);
     const resolved = await resolveLibraryPath(store.libraries(), parent);
     if (!resolved) throw new AppError("Invalid path.", "err.invalidPath");
     assertLibraryWritable(resolved.library, healthOf(resolved.library));
     const info = await statUnlessMissing(resolved.absolute);
-    if (!info?.isDirectory()) throw new AppError("The destination folder does not exist.", "err.targetMissing");
+    if (!info?.isDirectory()) throw targetMissing();
     const name = assertUsableName(String(req.body?.name ?? ""));
     const relative = posixJoin(resolved.relative, name);
     const target = await resolveLibraryPath(store.libraries(), libraryPath(resolved.library.id, relative));
     if (!target) throw new AppError("Invalid path.", "err.invalidPath");
-    if (await fileExists(target.absolute)) throw new AppError("A file with that name already exists.", "err.nameTaken");
+    if (await fileExists(target.absolute)) throw nameTaken();
+    const stillMay = await rights.require(actor, [{ right: "manageFiles", path: target.key, missing: nameTaken }]);
     // Held like any other change: a rename or move in flight may be about to take this name.
-    await holdingPaths([await placed(target)], currentUser(req), () => mkdir(target.absolute));
+    await holdingPaths([await placed(target)], stillMay, () => mkdir(target.absolute));
     invalidateLibrary();
+    log("INFO", "Folder created in the library", { ...changedBy(actor), library: target.library.id, path: target.key });
     res.status(201).json({ path: wirePath(target.key) });
   }));
 
-  app.post("/api/library/rename", asyncRoute(async (req, res) => {
+  app.post("/api/library/rename", changeRoute(async (req, res) => {
     const nextRelative = await renameEntry(String(req.body.path ?? "").trim(), String(req.body.name ?? ""), currentUser(req));
     res.json({ path: nextRelative });
   }));
 
-  app.post("/api/library/rename-plan", asyncRoute(async (req, res) => {
+  app.post("/api/library/rename-plan", changeRoute(async (req, res) => {
     const actor = currentUser(req);
-    assertStillAdmin(store.users(), actor);
     const viewer = viewerOf(actor);
     const requested = req.body?.items;
     if (!Array.isArray(requested) || !requested.length) throw new AppError("At least one library item is required.", "err.missingLibraryItems");
@@ -484,6 +497,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     if (!requested.every((item) => typeof item === "string")) throw new AppError("At least one library item is required.", "err.missingLibraryItems");
     const items = [...new Set(requested.map((item) => item.trim()).filter(Boolean))];
     if (!items.length) throw new AppError("At least one library item is required.", "err.missingLibraryItems");
+    await rights.require(actor, items.map((item) => ({ right: "manageFiles", path: item })));
     const moviePattern = parsePattern(String(req.body.moviePattern ?? ""));
     const episodePattern = parsePattern(String(req.body.episodePattern ?? ""));
     const resolved = await Promise.all(items.map((item) => resolveLibraryPath(store.libraries(), item)));
@@ -593,9 +607,13 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     // An ordinary user may only walk into libraries they could save to: a picker that names a
     // library it cannot write to would offer a destination the download would then refuse. An
     // administrator keeps seeing every library, as elsewhere.
+    // `for=files` asks for a destination of a move or a copy, which takes the right to manage
+    // files there rather than the one to download.
+    const forFiles = req.query.for === "files";
     const walkable = viewer.role === "admin"
       ? store.libraries()
-      : visibleLibraries(store.libraries(), viewer).filter((library) => library.enabled && !library.readOnly && !library.unreachable);
+      : visibleLibraries(store.libraries(), viewer).filter((library) => library.enabled && !library.readOnly && !library.unreachable
+        && (!forFiles || rights.may(viewer.id, "manageFiles", library.id)));
     const resolved = await resolveLibraryPath(walkable, relative);
     if (!resolved) throw new AppError("Invalid path.", "err.invalidPath");
     markBrowsed(resolved.library);
@@ -606,18 +624,23 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
     res.json({ path: relative, folders: folders.map((folder) => ({ ...folder, path: wirePath(libraryPath(resolved.library.id, folder.path)) })) });
   }));
 
-  app.post("/api/library/move", asyncRoute(async (req, res) => {
-    assertStillAdmin(store.users(), currentUser(req));
+  app.post("/api/library/move", changeRoute(async (req, res) => {
+    const actor = currentUser(req);
     const relative = String(req.body.path ?? "").trim();
+    const folder = String(req.body.folder ?? "").trim();
+    const copy = req.body.copy === true;
+    const stillMay = await rights.require(actor, [
+      { right: copy ? "see" : "manageFiles", path: relative },
+      { right: "manageFiles", path: destinationOf(folder, relative), missing: targetMissing },
+    ]);
     if (await libraryPathBusy([relative])) throw new AppError("The item is busy with another library operation.", "err.pathBusy", 409);
     // `copy` is honoured rather than ignored: the field was silently dropped before, so a client
     // that asked for a copy got a move -- the original deleted -- with a success in the response.
-    const folder = String(req.body.folder ?? "").trim();
     // The source, and the name it will take in the destination: a rename of either while the
     // transfer runs -- which can take minutes across volumes -- would act under the copy.
     const held = await heldPaths([relative, destinationOf(folder, relative)]);
-    const moved = await holdingPaths(held, currentUser(req), () => transferLibraryItem(relative, folder,
-      req.body.copy === true, undefined, req.body.confirmTypeMismatch === true));
+    const moved = await holdingPaths(held, stillMay, () => transferLibraryItem(relative, folder,
+      copy, undefined, req.body.confirmTypeMismatch === true, undefined, undefined, { stillMay, by: changedBy(actor) }));
     res.json({ path: moved });
   }));
 
