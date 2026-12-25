@@ -300,6 +300,49 @@ it("holds the arrows while a catalog move is saved, so a second click cannot und
   expect(titles).toEqual(["Second", "First", "Third"]);
 });
 
+it("holds the arrows of the sources too while a move is saved", async () => {
+  let saved: (response: Response) => void = () => undefined;
+  const second = addon({ key: "a2", manifest: { ...addon().manifest, id: "org.test2", name: "Second source" } });
+  await render([addon(), second], { admin: false });
+  fetchMock.mockImplementation(() => new Promise<Response>((resolve) => { saved = resolve; }));
+  const arrows = () => [...host.querySelectorAll<HTMLButtonElement>(".addon-card .addon-order button")];
+  await act(async () => { arrows()[1]!.click(); });
+  expect(arrows().every((arrow) => arrow.disabled)).toBe(true);
+  await act(async () => { saved(new Response(null, { status: 204 })); });
+  await vi.waitFor(() => expect(arrows().some((arrow) => !arrow.disabled)).toBe(true));
+});
+
+it("closes the editor over a saved change even when the list cannot be read again", async () => {
+  const onNotify = vi.fn();
+  const onError = vi.fn();
+  await render([addon()], { onNotify, onError, onChanged: async () => { throw new Error("offline"); } });
+  await openEditor();
+  await setValue(host.querySelector<HTMLInputElement>(".download-rule input")!, "Films");
+  await act(async () => { button("Save changes")!.click(); });
+  await vi.waitFor(() => expect(onError).toHaveBeenCalled());
+  await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')).toBeNull());
+  expect(onNotify).toHaveBeenCalledTimes(1);
+});
+
+it("reads the address and the accounts again after a failure, and leaves what was read alone", async () => {
+  let down = true;
+  let addresses = 0;
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    if (String(input) === "/api/users") return Promise.resolve(down ? json({ error: "offline" }, 502) : json([]));
+    addresses += 1;
+    return Promise.resolve(json({ manifestUrl: "https://addon.test/abc123/manifest.json", role: "source" }));
+  });
+  await render([addon()]);
+  await openEditor();
+  await vi.waitFor(() => expect(button("Try again")).toBeDefined());
+  down = false;
+  await act(async () => { button("Try again")!.click(); });
+  await vi.waitFor(() => expect(host.textContent).toContain("Administrators only"));
+  expect(button("Try again")).toBeUndefined();
+  expect(host.querySelector(".addon-edit-section")!.closest("form")!.textContent).not.toContain("Loading");
+  expect(addresses).toBe(1);
+});
+
 it("opens every settings section in one visible column", async () => {
   await render([catalogAddon()]);
   await openEditor();

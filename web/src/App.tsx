@@ -1467,10 +1467,12 @@ export function App() {
    *  and writing one of them would replace what is stored. */
   const viewsKnown = useRef(false);
   const earlyCatalog = useRef<Partial<CatalogViewPrefs>>({});
+  const storedCatalog = useRef<CatalogViewPrefs | null>(null);
   const takeStoredViews = (next: UserViews) => {
     const early = earlyCatalog.current;
     earlyCatalog.current = {};
     viewsKnown.current = true;
+    storedCatalog.current = next.catalog;
     viewsRef.current = next;
     setViews(next);
     if (Object.keys(early).length) persistCatalogPrefs(mergeEarlyCatalog(next.catalog, early));
@@ -1490,7 +1492,18 @@ export function App() {
       const body = pendingViews.current;
       pendingViews.current = {};
       const mine = librariesFor.current;
-      api.updateViews(body as Partial<UserViews>).then((next) => { if (mine === librariesFor.current) takeStoredViews(next); }).catch(fail);
+      api.updateViews(body as Partial<UserViews>).then((next) => { if (mine === librariesFor.current) takeStoredViews(next); }).catch((error) => {
+        fail(error);
+        const stored = storedCatalog.current;
+        if (!body.catalog || !stored || mine !== librariesFor.current) return;
+        // Left as asked for, the same choice made again would count as unchanged and never be sent.
+        const back = Object.fromEntries((Object.keys(body.catalog) as (keyof CatalogViewPrefs)[])
+          .filter((key) => !(key in (pendingViews.current.catalog ?? {}))).map((key) => [key, stored[key]]));
+        // A smaller count also shortened the list it counts.
+        if ("recentCount" in back && !("recent" in back)) back.recent = stored.recent;
+        viewsRef.current = withCatalog(viewsRef.current, back);
+        setViews((current) => withCatalog(current, back));
+      });
     }, 300);
   };
   const persistCatalogPrefs = (patch: Partial<CatalogViewPrefs>) => {
@@ -1882,6 +1895,7 @@ export function App() {
   };
   const confirmStop = playerOpen || deviceTransfers.some((transfer) => transfer.state === "running");
 
+  const addonReads = useRef(0);
   const refresh = async (selectFirst = false) => {
     if (child && !childCatalogue) {
       setAddons([]);
@@ -1890,9 +1904,12 @@ export function App() {
       return [] as Catalog[];
     }
     setCatalogsFailed(false);
+    const mine = ++addonReads.current;
     const [nextAddons, manifestCatalogs] = await Promise.all([api.addons(), api.catalogs()])
-      .catch((error: unknown) => { setCatalogsFailed(true); throw error; });
+      .catch((error: unknown) => { if (mine === addonReads.current) setCatalogsFailed(true); throw error; });
     const nextCatalogs = browseCatalogs(manifestCatalogs);
+    // Read before a later change: it would put the switch of that change back on screen.
+    if (mine !== addonReads.current) return nextCatalogs;
     setAddons(nextAddons); setCatalogs(nextCatalogs); setCatalogsKnown(true);
     const firstCatalog = nextCatalogs.find(isBrowsable) ?? nextCatalogs[0];
     if ((selectFirst || !selectedCatalog) && firstCatalog) setSelectedCatalog(catalogRefKey(refOf(firstCatalog)));
@@ -2902,29 +2919,30 @@ export function App() {
     shuffleStateRef.current = state;
     setShuffleState(state);
     const played = await playLocal(item.title, item.path, undefined, item.season !== undefined, undefined, true, undefined, undefined, true);
-    if (!played) endShuffle();
+    // Another run may have started while this file was being asked for.
+    if (!played && shuffleStateRef.current?.id === state.id) endShuffle();
     return played;
   };
-  const startingRandom = useRef<string | null>(null);
+  const startingRandom = useRef<{ path: string } | null>(null);
   const startRandom = async (path: string) => {
     setMenuFor(null);
     // A second press would only cancel the first; one in another folder takes its place.
-    if (startingRandom.current === path) return;
-    startingRandom.current = path;
+    if (startingRandom.current?.path === path) return;
+    const mine = startingRandom.current = { path };
     endShuffle();
     try {
       const answer = await api.startShuffle({ path });
-      if (startingRandom.current !== path) { void api.deleteShuffle(answer.id).catch(() => undefined); return; }
+      if (startingRandom.current !== mine) { void api.deleteShuffle(answer.id).catch(() => undefined); return; }
       await playShuffleItem(answer.item, {
         id: answer.id,
         ...(answer.upcoming ? { upcoming: answer.upcoming } : {}),
         hasPrevious: false,
       });
     } catch (error) {
-      if (startingRandom.current !== path) return;
+      if (startingRandom.current !== mine) return;
       if (error instanceof ApiError && error.status === 404) notify(t("library.playRandomEmpty"));
       else fail(error);
-    } finally { if (startingRandom.current === path) startingRandom.current = null; }
+    } finally { if (startingRandom.current === mine) startingRandom.current = null; }
   };
   const nextRandom = async () => {
     const current = shuffleStateRef.current;

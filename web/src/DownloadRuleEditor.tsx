@@ -68,7 +68,7 @@ export function DownloadRuleEditor({ settings, libraries, disabled, kinds = ["mo
           {stray && <option value={stray.id}>{t("addons.saveToUnavailable", { name: stray.name })}</option>}
         </select></label>
       <label className="folder-label"><span>{t("addons.subfolder")}</span>
-        <div className="folder-field"><code>{(rule.libraryId ? chosen?.root : fallback?.root) ?? ""}/</code>
+        <div className="folder-field"><code title={(rule.libraryId ? chosen?.root : fallback?.root) ?? ""}>{(rule.libraryId ? chosen?.root : fallback?.root) ?? ""}/</code>
           <input aria-label={t("addons.subfolderLabel", { kind: kindLabel })} value={rule.subfolder} disabled={disabled}
             placeholder={t("addons.subfolderPlaceholder")} onChange={(event) => onChange(kind, { subfolder: event.target.value })}/></div></label>
       <label><span>{t("addons.layout")}</span>

@@ -302,7 +302,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const [playing, setPlaying] = useState<Playing | null>(null);
   const [shuffleRun, setShuffleRun] = useState<RemoteShuffleRun | null>(null);
   const shuffleRunRef = useRef<RemoteShuffleRun | null>(null);
-  const startingRandom = useRef<string | null>(null);
+  const startingRandom = useRef<{ place: string } | null>(null);
   const shuffleAbort = useRef<AbortController | null>(null);
   const shuffleReturn = useRef<{
     detail: RemoteItem | null;
@@ -1764,12 +1764,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     // A second press would cancel the first one's title and be cancelled by it in turn.
     if (!library) return;
     const place = `${library.id}/${parentId ?? ""}`;
-    if (startingRandom.current === place) return;
-    startingRandom.current = place;
+    if (startingRandom.current?.place === place) return;
+    const mine = startingRandom.current = { place };
     endShuffle();
     try {
       const answer = await api.startShuffle({ remote: { libraryId: library.id, ...(parentId === undefined ? {} : { parentId }) } });
-      if (startingRandom.current !== place) { void api.deleteShuffle(answer.id).catch(() => undefined); return; }
+      if (startingRandom.current !== mine) { void api.deleteShuffle(answer.id).catch(() => undefined); return; }
       const run: RemoteShuffleRun = {
         id: answer.id,
         libraryId: library.id,
@@ -1778,12 +1778,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         hasPrevious: false,
       };
       const played = await playShuffleItem(library, answer.item, run);
-      if (!played && startingRandom.current === place) endShuffle();
+      if (!played && startingRandom.current === mine) endShuffle();
     } catch (error) {
-      if (startingRandom.current !== place) return;
+      if (startingRandom.current !== mine) return;
       if (error instanceof ApiError && error.status === 404) onNotify?.(t("library.playRandomEmpty"));
       else onError(error);
-    } finally { if (startingRandom.current === place) startingRandom.current = null; }
+    } finally { if (startingRandom.current === mine) startingRandom.current = null; }
   };
 
   const nextRandom = async (): Promise<boolean> => {
