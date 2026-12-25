@@ -85,8 +85,8 @@ const repositoryManifest = (base: string): string => `<?xml version="1.0" encodi
  *  session, and the files hold nothing but the program. */
 export const registerKodiRoutes = (app: express.Express, folder: string, limit: express.RequestHandler): void => {
   let reading: Promise<KodiAddon | undefined> | undefined;
-  const serve = (address: string, type: string, body: (addon: KodiAddon, base: string) => string | Buffer) =>
-    app.get(address, limit, async (req, res, next) => {
+  const serve = (type: string, body: (addon: KodiAddon, base: string) => string | Buffer): express.RequestHandler =>
+    async (req, res, next) => {
       try {
         const addon = await (reading ??= readAddon(folder));
         const base = requestBase(req);
@@ -96,17 +96,17 @@ export const registerKodiRoutes = (app: express.Express, folder: string, limit: 
         reading = undefined;
         next(error);
       }
-    });
+    };
   const repositoryZip = `${REPOSITORY}-${REPOSITORY_VERSION}.zip`;
   const index = (addon: KodiAddon): string => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<addons>\n${addon.manifest}\n</addons>\n`;
   // Kodi lists the links of this page when the address is added as a source of files.
-  serve("/kodi", "html", () => `<!doctype html><title>Stremio Offline</title><a href="/kodi/${repositoryZip}">${repositoryZip}</a>\n`);
-  serve(`/kodi/${repositoryZip}`, "zip", (addon, base) =>
-    storedZip([[`${REPOSITORY}/addon.xml`, Buffer.from(repositoryManifest(base))], [`${REPOSITORY}/icon.png`, addon.icon]]));
-  serve("/kodi/addons.xml", "xml", index);
-  serve("/kodi/addons.xml.md5", "text", (addon) => createHash("md5").update(index(addon)).digest("hex"));
-  serve(`/kodi/${ADDON}/resources/media/icon.png`, "png", (addon) => addon.icon);
-  app.get(`/kodi/${ADDON}/:file`, limit, async (req, res, next) => {
+  app.get("/kodi", limit, serve("html", () => `<!doctype html><title>Stremio Offline</title><a href="/kodi/${repositoryZip}">${repositoryZip}</a>\n`));
+  app.get("/kodi/repository.stremio.offline-1.0.0.zip", limit, serve("zip", (addon, base) =>
+    storedZip([[`${REPOSITORY}/addon.xml`, Buffer.from(repositoryManifest(base))], [`${REPOSITORY}/icon.png`, addon.icon]])));
+  app.get("/kodi/addons.xml", limit, serve("xml", index));
+  app.get("/kodi/addons.xml.md5", limit, serve("text", (addon) => createHash("md5").update(index(addon)).digest("hex")));
+  app.get("/kodi/script.stremio.offline/resources/media/icon.png", limit, serve("png", (addon) => addon.icon));
+  app.get("/kodi/script.stremio.offline/:file", limit, async (req, res, next) => {
     try {
       const addon = await (reading ??= readAddon(folder));
       const name = `${ADDON}-${addon?.version}.zip`;
