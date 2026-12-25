@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { createPortal } from "react-dom";
 import { ChevronLeft, KeyRound, Lock, Plus, Trash2, X } from "lucide-react";
+import { reloadPage } from "./app-update";
 import { announceAccountChange, api, ApiError, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -28,7 +29,7 @@ const mappedError = (error: ApiError) => {
 
 export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, fullPage = false, session, onAddAccount, onSwitched = () => {
   clearHomeCache();
-  location.reload();
+  reloadPage();
 } }: {
   onClose?: () => void;
   confirmStop: boolean;
@@ -209,7 +210,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
     } catch (value) {
       if (fullPage && value instanceof ApiError && value.status === 401) {
         clearHomeCache();
-        location.reload();
+        reloadPage();
         return;
       }
       setProfiles((current) => current && current.filter((profile) => profile.id !== gone.id));
@@ -298,7 +299,7 @@ export function ProfileSwitcher({ onClose, confirmStop, onSignOut, preselectId, 
         announceAccountChange();
         return answer;
       }, meIdentity);
-      location.reload();
+      reloadPage();
     } catch (value) {
       setError(describeError(value));
       setBusy(false);

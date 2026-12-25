@@ -1,4 +1,5 @@
 import { useEffect, useRef } from "react";
+import { reloadingPage } from "./app-update";
 import { forgetPlaces, placesEdition, readPlace, samePlace, showPlace, type PagePlace } from "./page-places";
 
 const MODALS = '[role="dialog"][aria-modal="true"],.player-overlay';
@@ -67,7 +68,7 @@ export function useSystemBack({ view, root, enabled, account, goRoot }: {
 
   useEffect(() => {
     // The sign-in page has nowhere deeper to come back from.
-    if (enabled === false && level()) history.go(-level());
+    if (enabled === false && level() && !reloadingPage()) history.go(-level());
     if (!enabled) return;
     let tapped = false;
     /** Moves of this hook's own whose popstate has yet to come. */
@@ -101,6 +102,7 @@ export function useSystemBack({ view, root, enabled, account, goRoot }: {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let unanswered: ReturnType<typeof setTimeout> | undefined;
     const move = (by: number, again = true) => {
+      if (reloadingPage()) { later(); return; }
       ours += 1;
       history.go(by);
       clearTimeout(unanswered);

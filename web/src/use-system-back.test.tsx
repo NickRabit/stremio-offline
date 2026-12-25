@@ -3,6 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useDialogFocus } from "./dialog-focus";
 import { placesOutdated, usePagePlace } from "./page-places";
+import { reloadPage, setReloadForTests } from "./app-update";
 import { useSystemBack } from "./use-system-back";
 
 let host: HTMLDivElement;
@@ -317,6 +318,25 @@ describe("useSystemBack", () => {
     await show({ start: "catalog" });
     await tap("Library");
     expect(await walkOut()).toEqual(["catalog"]);
+  });
+
+  // A browser drops a reload under way for a step through the history.
+  it("takes no step of its own while the page is being loaded again", async () => {
+    await act(async () => { root.render(<Shell/>); });
+    await tap("Menu");
+    const held = level();
+    const go = vi.spyOn(history, "go");
+    setReloadForTests(() => undefined);
+    try {
+      await act(async () => {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        reloadPage();
+      });
+      await pause(700);
+    } finally { setReloadForTests(null); }
+    expect(host.querySelector("[role='menu']")).toBeNull();
+    expect(held).toBe(1);
+    expect(go).not.toHaveBeenCalled();
   });
 
   it("leaves no entry behind once nobody is signed in", async () => {
