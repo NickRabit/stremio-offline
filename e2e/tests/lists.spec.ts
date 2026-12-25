@@ -1,7 +1,7 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { goToView } from "./nav";
+import { goToView, leave } from "./nav";
 
 // One device holds one live session: signing in again here would revoke the shared administrator
 // session every later spec runs on, so this spec starts as a new device.
@@ -96,6 +96,7 @@ test("a list can be created, filled from a title, pinned to Home, shared and unp
     await goToView(page, "Home", "More");
     await expect(page.locator(".home-row", { has: page.getByRole("heading", { name: listName }) })).toHaveCount(0);
 
+    await leave(page);
     await login(page.request, sharedUser);
     await page.goto("/");
     await goToView(page, "Lists", "More");

@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { openSettingsSection } from "./nav";
+import { leave, openSettingsSection } from "./nav";
 
 const admin = { username: "e2e-admin", password: "e2e-password" };
 const owner = { username: "e2e-two-factor-apps", password: "two-factor-apps-password" };
@@ -42,6 +42,7 @@ const apiLogin = async (page: Page, account: { username: string; password: strin
 };
 
 const passwordStep = async (page: Page) => {
+  await leave(page);
   await page.context().clearCookies();
   await page.goto("/");
   const form = page.locator("form.login-card");
