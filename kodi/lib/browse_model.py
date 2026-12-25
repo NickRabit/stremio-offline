@@ -92,12 +92,12 @@ def title_key(raw, kind=None):
 
 
 def near_end(index, count):
-    """The focused card is on one of the last two rows."""
+    """The focused card is on one of the last three rows."""
     if isinstance(index, bool) or isinstance(count, bool):
         return False
     if not isinstance(index, int) or not isinstance(count, int) or count <= 0 or index < 0:
         return False
-    return index >= count - 2 * COLUMNS
+    return index >= count - 3 * COLUMNS
 
 
 def merge_page(seen, raws, kind):
@@ -160,11 +160,9 @@ def search_note(snapshot, shown):
         return 32067
     if state != "complete":
         return None
-    if not shown:
-        return 32064
     if _failed(snapshot.get("failed")) > 0:
         return 32068
-    return None
+    return None if shown else 32064
 
 
 def poll_step(streak, failed, answer):

@@ -75,14 +75,18 @@ class Home(RowsPage):
 
     def _refresh_resume(self, turn):
         index = next((at for at, row in enumerate(self.shown) if row["id"] == "resume"), None)
-        if index is None:
-            return
         try:
             fresh = model.rows(self.client.home(["resume"]), {"resume": text(32013)})
         except ApiError:
             return
         row = next((one for one in fresh if one["id"] == "resume"), None)
-        if row and row != self.shown[index] and self.current(turn):
+        if not row or not self.current(turn):
+            return
+        if index is None:
+            # The first film ever started: the row belongs above the others.
+            if self.shown:
+                self.load()
+        elif row != self.shown[index]:
             at = self.getControl(FIRST_LIST + index).getSelectedPosition()
             self.fill_row(index, row)
             self.getControl(FIRST_LIST + index).selectItem(max(0, min(at, len(row["cards"]) - 1)))

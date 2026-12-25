@@ -82,12 +82,12 @@ class OfferTest(unittest.TestCase):
 
 
 class PageTest(unittest.TestCase):
-    def test_the_last_two_rows_ask_for_the_next_page(self):
-        self.assertFalse(near_end(1, 20))
-        self.assertTrue(near_end(2, 20))
+    def test_the_last_three_rows_ask_for_the_next_page(self):
+        self.assertFalse(near_end(1, 29))
+        self.assertTrue(near_end(2, 29))
         self.assertTrue(near_end(0, 8))
-        self.assertTrue(near_end(0, 18))
-        self.assertFalse(near_end(0, 19))
+        self.assertTrue(near_end(0, 27))
+        self.assertFalse(near_end(0, 28))
         for odd in ((-1, 10), (0, 0), (True, 8), (0, True), ("4", 20), (None, 8), (1, None)):
             self.assertFalse(near_end(*odd), odd)
 
@@ -163,7 +163,7 @@ class SearchListTest(unittest.TestCase):
     def test_the_note_follows_the_snapshot(self):
         self.assertEqual(search_note({"state": "partial", "items": []}, []), 32067)
         self.assertIsNone(search_note({"state": "partial", "items": [1]}, [1]))
-        self.assertEqual(search_note({"state": "complete", "items": [], "failed": 2}, []), 32064)
+        self.assertEqual(search_note({"state": "complete", "items": [], "failed": 2}, []), 32068)
         self.assertEqual(search_note({"state": "complete", "failed": 1}, [1]), 32068)
         self.assertIsNone(search_note({"state": "complete", "failed": 0}, [1]))
         self.assertEqual(search_note(None, []), 32067)

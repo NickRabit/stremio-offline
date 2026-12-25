@@ -10,43 +10,67 @@ from .api import ApiError
 from .page import RETRY, Page
 from .shell import BACK, text
 
-LIST = 100
+LIST, FIRST = 100, 21
 
 
 class GridPage(Page):
-    """A panel of title cards. Pages add to it; they do not rebuild it without a reason."""
+    """A panel of title cards. The list on screen, the cards behind it and the turn change
+    only under `lock`, so OK always opens the card it was pressed on."""
 
     def __init__(self, *args, **about):
         super().__init__(*args, **about)
+        self.lock = threading.RLock()
         self.cards = []
-        self._busy = False
+        self._worker = None
+
+    def fresh(self):
+        with self.lock:
+            self._worker = None
+            return super().fresh()
+
+    def _claim(self):
+        """True when no other worker of this turn fills the grid."""
+        with self.lock:
+            if self._worker == self.turn:
+                return False
+            self._worker = self.turn
+            return True
+
+    def _release(self, turn):
+        with self.lock:
+            if self._worker == turn:
+                self._worker = None
+
+    @property
+    def _busy(self):
+        return self._worker == self.turn
 
     def _clear(self):
-        self.cards = []
-        self.getControl(LIST).reset()
+        with self.lock:
+            self.cards = []
+            self.getControl(LIST).reset()
 
-    def _paint(self, items, cards):
+    def _items(self, cards):
+        items = [xbmcgui.ListItem(card.get("name") or "", card.get("under") or "", offscreen=True) for card in cards]
         for item, card in zip(items, cards):
             self.session.art.put(item, "card", card.get("poster"))
+        return items
 
     def _add_cards(self, cards):
-        if not cards:
-            return
-        items = [xbmcgui.ListItem(card.get("name") or "", card.get("under") or "", offscreen=True) for card in cards]
-        self.getControl(LIST).addItems(items)
-        self._paint(items, cards)
-        self.cards.extend(cards)
+        if cards:
+            self.getControl(LIST).addItems(self._items(cards))
+            self.cards.extend(cards)
 
     def _refill(self, cards, select):
-        items = [xbmcgui.ListItem(card.get("name") or "", card.get("under") or "", offscreen=True) for card in cards]
         control = self.getControl(LIST)
         held = self.getFocusId() == LIST
         control.reset()
-        control.addItems(items)
-        self._paint(items, cards)
         self.cards = list(cards)
         if not cards:
+            if held:
+                self.setFocusId(FIRST)
             return
+        control.addItems(self._items(cards))
         xbmc.sleep(50)
         control.selectItem(max(0, min(select, len(cards) - 1)))
         if held:
@@ -66,10 +90,13 @@ class GridPage(Page):
 
     def onClick(self, control):
         if control == LIST:
-            at = self._selected()
-            if 0 <= at < len(self.cards):
-                self.open_card(self.cards[at])
+            with self.lock:
+                at = self._selected()
+                card = self.cards[at] if 0 <= at < len(self.cards) else None
+            if card:
+                self.open_card(card)
         elif control == RETRY:
+            self.setFocusId(FIRST)
             self.retry()
 
     def retry(self):
@@ -112,7 +139,7 @@ class CataloguePage(GridPage):
         self.setProperty("second", "")
         self.setProperty("note", "")
         self.setProperty("state", "loading")
-        self._busy = True
+        self._claim()
         self.work(self._begin)
 
     def _begin(self, turn):
@@ -127,8 +154,8 @@ class CataloguePage(GridPage):
                 return
             self._load(turn, 0, None, False)
         finally:
-            if self.current(turn) and not self.catalogues:
-                self._busy = False
+            if not self.catalogues:
+                self._release(turn)
 
     def _label(self, catalogue):
         self.setProperty("heading", catalogue.get("name") or "")
@@ -143,20 +170,22 @@ class CataloguePage(GridPage):
             catalogue = self.catalogues[index] if 0 <= index < len(self.catalogues) else None
             if catalogue is None or not self.current(turn):
                 return
-            genre = grid.opening_genre(catalogue, chosen, genre)
-            self.index = index
-            self.genre = genre
-            self.chosen = chosen
-            self.seen = set()
-            self.skip = 0
-            self.done = False
-            self._label(catalogue)
-            self.setProperty("note", "")
-            self.setProperty("state", "loading")
+            with self.lock:
+                if not self.current(turn):
+                    return
+                genre = grid.opening_genre(catalogue, chosen, genre)
+                self.index = index
+                self.genre = genre
+                self.chosen = chosen
+                self.seen = set()
+                self.skip = 0
+                self.done = False
+                self._label(catalogue)
+                self.setProperty("note", "")
+                self.setProperty("state", "loading")
             self._pages(turn, catalogue, True)
         finally:
-            if self.current(turn):
-                self._busy = False
+            self._release(turn)
 
     def _pages(self, turn, catalogue, first):
         while self.current(turn) and not self.done:
@@ -166,13 +195,14 @@ class CataloguePage(GridPage):
                 if error.status == 401 or first:
                     raise
                 return
-            if not self.current(turn):
-                return
-            cards, keys, count, finished = grid.merge_page(self.seen, raws, catalogue.get("type"))
-            self.skip += count
-            if cards:
-                self._add_cards(cards)
-                self.seen.update(keys)
+            with self.lock:
+                if not self.current(turn):
+                    return
+                cards, keys, count, finished = grid.merge_page(self.seen, raws, catalogue.get("type"))
+                self.skip += count
+                if cards:
+                    self._add_cards(cards)
+                    self.seen.update(keys)
             if first:
                 if not self.cards:
                     self.setProperty("note", text(32065))
@@ -194,8 +224,7 @@ class CataloguePage(GridPage):
                 return
             self._pages(turn, catalogue, False)
         finally:
-            if self.current(turn):
-                self._busy = False
+            self._release(turn)
 
     def _restart(self, index, genre, chosen):
         self.fresh()
@@ -205,7 +234,7 @@ class CataloguePage(GridPage):
         self.done = False
         self.setProperty("note", "")
         self.setProperty("state", "loading")
-        self._busy = True
+        self._claim()
         self.work(self._load, index, genre, chosen)
 
     def onClick(self, control):
@@ -227,8 +256,8 @@ class CataloguePage(GridPage):
         if self._busy or self.done or not self.catalogues:
             return
         if grid.near_end(self._place(), len(self.cards)):
-            self._busy = True
-            self.work(self._more)
+            if self._claim():
+                self.work(self._more)
 
     def retry(self):
         if self.catalogues:
@@ -281,7 +310,7 @@ class SearchPage(GridPage):
         self.setProperty("note", text(32067))
         self.setProperty("second", "")
         self.setProperty("state", "ready")
-        self._busy = True
+        self._claim()
         self.work(self._search, words, self.generation)
 
     def _end(self, search_id):
@@ -297,19 +326,20 @@ class SearchPage(GridPage):
         threading.Thread(target=end, daemon=True).start()
 
     def close(self):
-        search_id = self.session_id
-        self.session_id = None
-        super().close()
+        with self.lock:
+            search_id, self.session_id = self.session_id, None
+            super().close()
         self._end(search_id)
 
     def _apply(self, turn, snapshot):
-        if not self.current(turn) or not isinstance(snapshot, dict):
-            return
+        with self.lock:
+            if self.current(turn) and isinstance(snapshot, dict):
+                self._apply_now(snapshot)
+
+    def _apply_now(self, snapshot):
         at = self._selected()
         focus = self.keys[at] if 0 <= at < len(self.keys) else None
         result = grid.apply_snapshot(self.keys, focus, snapshot.get("items"))
-        if not self.current(turn):
-            return
         if result["mode"] == "add":
             empty = not self.cards
             self._add_cards(result["cards"])
@@ -338,18 +368,21 @@ class SearchPage(GridPage):
                 if self.current(turn):
                     self._apply(turn, grid.oneshot(answer))
                 return
-            if not isinstance(started, dict) or not self.current(turn):
-                self._end(started.get("id") if isinstance(started, dict) else None)
+            if not isinstance(started, dict):
                 return
-            self.session_id = started.get("id")
+            with self.lock:
+                if self.current(turn):
+                    self.session_id = started.get("id")
+                else:
+                    self._end(started.get("id"))
+                    return
             snapshot = started.get("snapshot")
             self._apply(turn, snapshot if isinstance(snapshot, dict) else {})
             if not self.current(turn) or not self.session_id:
                 return
             self._after(turn)
         finally:
-            if self.current(turn):
-                self._busy = False
+            self._release(turn)
 
     def _after(self, turn):
         if self.partial:
@@ -358,47 +391,59 @@ class SearchPage(GridPage):
             self._follow(turn, True)
 
     def _follow(self, turn, more):
-        streak = 0
+        streak = quiet = 0
+        before = None
         while self.current(turn) and self.session_id:
             if more:
+                before, more, quiet = len(self.cards), False, 0
                 try:
                     self.client.search_more(self.session_id)
                 except ApiError as error:
                     if error.status == 401:
                         raise
                     return
-                more = False
+            answer, trouble = None, None
             try:
                 answer = self.client.search_poll(self.session_id, self.revision)
-                failed = False
             except ApiError as error:
                 if error.status == 401:
                     raise
-                answer = None
-                failed = True
+                trouble = error
             if not self.current(turn):
                 return
-            step, streak = grid.poll_step(streak, failed, answer)
+            step, streak = grid.poll_step(streak, trouble is not None, answer)
             if step == "stop":
+                self.partial = False
+                if not self.cards:
+                    raise trouble
+                self.setProperty("note", text(32068))
                 return
-            if step == "apply" and isinstance(answer, dict) and isinstance(answer.get("snapshot"), dict):
-                self._apply(turn, answer["snapshot"])
+            if step == "again":
+                quiet += 1
+                if trouble:
+                    xbmc.sleep(1000)
+                elif not self.partial and quiet >= 3:
+                    return
+                continue
+            self._apply(turn, answer.get("snapshot"))
             if not self.current(turn):
                 return
             if self.partial:
                 continue
-            if self.has_more and grid.near_end(self._place(), len(self.cards)):
-                more = True
-                continue
-            return
+            if before is not None and len(self.cards) <= before:
+                # A catalogue that repeats itself would be asked for ever.
+                self.has_more = False
+            before = None
+            if not (self.has_more and grid.near_end(self._place(), len(self.cards))):
+                return
+            more = True
 
     def _follow_job(self, turn):
         try:
             more = (not self.partial) and self.has_more and grid.near_end(self._place(), len(self.cards))
             self._follow(turn, more)
         finally:
-            if self.current(turn):
-                self._busy = False
+            self._release(turn)
 
     def onClick(self, control):
         if control == 21:
@@ -411,8 +456,8 @@ class SearchPage(GridPage):
             return
         near = grid.near_end(self._place(), len(self.cards))
         if self.partial or (self.has_more and near):
-            self._busy = True
-            self.work(self._follow_job)
+            if self._claim():
+                self.work(self._follow_job)
 
     def retry(self):
         if self.query:

@@ -10,6 +10,7 @@ fake_kodi.install()
 
 from lib.api import ApiError  # noqa: E402
 from lib.browse import CataloguePage, SearchPage  # noqa: E402
+from lib.home import Home  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
 
 
@@ -229,3 +230,55 @@ class BrowsePagesTest(unittest.TestCase):
         page = SearchPage(session=Session(Client(search_start=ApiError(404, "x", "No"), search={"items": [film(1)]})))
         page.onInit()
         self.assertTrue(until(lambda: len(page.cards) == 1 and page.getFocusId() == 100))
+
+    def search(self, **answers):
+        fake_kodi.Dialog.answers[:] = ["film"]
+        page = SearchPage(session=Session(Client(**answers)))
+        page.onInit()
+        return page
+
+    def test_a_search_that_repeats_itself_is_not_asked_for_ever(self):
+        revision = iter(range(2, 99))
+
+        def poll(own, seen):
+            now = next(revision)
+            return {"changed": True, "revision": now, "snapshot": {"revision": now, "state": "complete", "items": [film(1)], "hasMore": True}}
+
+        page = self.search(search_start={"id": "s", "snapshot": {"revision": 1, "state": "complete", "items": [film(1)], "hasMore": True}}, search_poll=poll)
+        self.assertTrue(until(lambda: page.cards and not page._busy and not page.has_more))
+        self.assertEqual(page.client.asked.count(("search_more", "s")), 1)
+
+    def test_a_search_whose_answers_stop_offers_another_try(self):
+        polls = [ApiError(502, "x", "Down")] * 2 + [{"changed": True, "revision": 2, "snapshot": {"revision": 2, "state": "complete", "items": []}}]
+        page = self.search(search_start={"id": "s", "snapshot": {"revision": 1, "state": "partial", "items": []}}, search_poll=lambda *args: polls.pop(0))
+        self.assertTrue(until(lambda: page.getProperty("state") == "failed" and page.getFocusId() == 9))
+        page.onClick(9)
+        self.assertTrue(until(lambda: page.getProperty("note") == "Nothing was found"))
+        self.assertEqual(page.getFocusId(), 21)
+
+    def test_a_session_that_starts_after_the_page_closed_is_ended(self):
+        gate = threading.Event()
+        page = self.search(search_start=lambda *args: gate.wait(3) and {"id": "late", "snapshot": {}})
+        self.assertTrue(until(lambda: page.client.asked))
+        page.close()
+        gate.set()
+        self.assertTrue(until(lambda: ("search_end", "late") in page.client.asked))
+
+
+class HomeTest(unittest.TestCase):
+    def test_the_first_film_ever_started_brings_its_row(self):
+        started = []
+
+        def home(rows=None):
+            resume = {"status": "ok", "items": [{"kind": "resume-catalogue", **film(1), "progress": {"position": 60, "duration": 600}}] if started else []}
+            return {"order": [{"id": "resume"}, {"id": "recent"}], "rows": {"resume": resume, "recent": {"status": "ok", "items": [{"kind": "discovery", **film(2)}]}}}
+
+        page = Home(session=Session(Client(home=home)))
+        page.onInit()
+        self.assertTrue(until(lambda: [row["id"] for row in page.shown] == ["recent"]))
+        page.onInit()
+        time.sleep(0.1)
+        self.assertEqual(len(page.shown), 1)
+        started.append(1)
+        page.onInit()
+        self.assertTrue(until(lambda: [row["id"] for row in page.shown] == ["resume", "recent"]))

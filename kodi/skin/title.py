@@ -64,11 +64,11 @@ def _series():
 
 
 def _panel_layout(focused):
-    first = label(16, 12, 720, 32, "font13", TEXT, "$INFO[ListItem.Label]")
+    first = label(16, 12, 480, 32, "font13", TEXT, "$INFO[ListItem.Label]")
     second = label(16, 52, 720, 30, "font12", MUTED, "$INFO[ListItem.Label2]")
-    broken = label(470, 76, 266, 24, "font12", ACCENT, "$ADDON[%s 32050]" % ADDON,
+    broken = label(500, 14, 240, 28, "font12", ACCENT, "$ADDON[%s 32050]" % ADDON,
                    "<align>right</align><visible>String.IsEqual(ListItem.Property(fits),breaks)</visible>")
-    unknown = label(470, 76, 266, 24, "font12", MUTED, "$ADDON[%s 32051]" % ADDON,
+    unknown = label(500, 14, 240, 28, "font12", MUTED, "$ADDON[%s 32051]" % ADDON,
                     "<align>right</align><visible>String.IsEqual(ListItem.Property(fits),unverified)</visible>")
     frame = (image(0, 0, 760, 106, "frame.png", attributes=' border="8" colordiffuse="%s"' % ACCENT) if focused else
              image(0, 0, 760, 106, "white.png", attributes=' colordiffuse="%s"' % PANEL))
