@@ -1,4 +1,5 @@
 import type express from "express";
+import { watchedUpTo } from "../progress-series.js";
 import { remoteArtworkPath } from "../media-server-types.js";
 import type { ArtShape } from "../artwork.js";
 import { BecauseCache, becauseCards, becauseSources } from "../because.js";
@@ -562,11 +563,14 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
         };
       }
       let next = 0;
+      // Full only once the cards that come before the next unanswered title fill the row; the
+      // library's own titles further down the list must not push out one above them.
+      const full = (index: number) => [...cards.keys()].filter((at) => at < index).length >= HOME_ROW_LIMIT;
       const worker = async () => {
         for (;;) {
-          if (signal.aborted || cards.size >= HOME_ROW_LIMIT) return;
-          const miss = misses[next++];
-          if (!miss) return;
+          const miss = misses[next];
+          if (signal.aborted || !miss || full(miss.index)) return;
+          next += 1;
           const card = await remoteCard(req, viewer, list, miss.item, remote, localTitles, signal);
           if (signal.aborted) return;
           if (card) cards.set(miss.index, card);
@@ -889,7 +893,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     });
     const cards = fairFavorites(local, remoteCards);
     const total = page.total + (remote?.total ?? 0);
-    return { status: "ok", items: cards, hasMore: total > cards.length, ...(remoteEnabled && remote === undefined ? { partial: true } : {}) };
+    return { status: "ok", items: cards, hasMore: total > cards.length, ...(remoteEnabled && (remote === undefined || remote.partial) ? { partial: true } : {}) };
   };
 
   /** Files the app first met after its baseline, newest first. A file the library knows as an
@@ -953,12 +957,9 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
   /** A show followed from an add-on switched off for Home stays off this row; a follow that
    *  never recorded its add-on stays. */
   const episodesRow = async (req: express.Request, viewer: Viewer): Promise<HomeRow> => {
-    const markers = markersOf(dataOf(req));
+    const data = dataOf(req);
     const addons = store.addons();
-    const items = newEpisodes(viewer.id, (metaId) => {
-      const marker = markers[metaId];
-      return marker ? { season: marker.season, episode: marker.episode } : undefined;
-    }, (follow) => !follow.addonKey || addons.find((addon) => addon.key === follow.addonKey)?.showOnHome !== false)
+    const items = newEpisodes(viewer.id, (metaId) => watchedUpTo(data, metaId), (follow) => !follow.addonKey || addons.find((addon) => addon.key === follow.addonKey)?.showOnHome !== false)
       .sort((a, b) => b.released.localeCompare(a.released) || a.followId.localeCompare(b.followId) || a.videoId.localeCompare(b.videoId))
       .map((item): Extract<HomeCard, { kind: "episode" }> => ({
         kind: "episode", key: `episode:${item.followId}:${item.videoId}`,

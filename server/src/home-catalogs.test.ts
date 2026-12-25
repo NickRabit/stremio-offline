@@ -80,6 +80,18 @@ test("a failed refresh keeps the older answer", async () => {
   assert.equal(cache.peek(shelf)?.items[0]?.id, "tt1");
 });
 
+test("an empty shelf is asked for again at the next visit", async () => {
+  let items: MetaItem[] = [];
+  const cache = new HomeCatalogCache(async () => items);
+  const shelf = target(addon("a", [{ type: "movie", id: "top" }]));
+  await cache.load(shelf);
+  assert.deepEqual(cache.peek(shelf), { items: [], fresh: false });
+  items = [{ id: "tt1", type: "movie", name: "x" }];
+  cache.warm([shelf]);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(cache.peek(shelf)?.items[0]?.id, "tt1");
+});
+
 test("the periodic warm-up stops once nobody has opened Home for a while", () => {
   let clock = 0;
   const cache = new HomeCatalogCache(async () => [], { keepMs: 100, now: () => clock });

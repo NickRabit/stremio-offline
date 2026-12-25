@@ -476,7 +476,10 @@ export function registerDownloadRoutes(app: express.Application, deps: Downloads
     // The queue's own await is one more window; the rights are read again before any metadata is
     // written, so a withdrawal that landed during admission leaves no trace on disk.
     assertMayQueue(req, { stream: queuedStream, remoteDownload, libraryId: targetSettings.libraryId ?? defaultDownloadLibrary(kind)?.id });
-    await rememberTitle(job.target, media, targetSettings.layout === "flat");
+    // The job is queued by now: a title that cannot be described yet is no reason to say it was
+    // refused, and the finished download describes it again.
+    await rememberTitle(job.target, media, targetSettings.layout === "flat").catch((error: unknown) =>
+      log("WARN", "The title of a queued download could not be stored", { reason: error instanceof Error ? error.message : String(error) }));
     // Only for a source the catalogue has no title for: `rememberTitle` already saved the
     // artwork of one that has, and it knows the background as well. Repeating the write here
     // with the poster alone put the picture back that the pair had just corrected.

@@ -399,6 +399,24 @@ test("a child's Home list contains only titles available in granted libraries", 
   assert.deepEqual(absent.body.rows, {});
 });
 
+test("a child's list keeps its order when the library alone would fill the row", async (t) => {
+  const harness = await mount(t);
+  harness.remoteLibraries = [remoteLibrary()];
+  const own = Array.from({ length: 24 }, (_, index) => `ttlocal${index}`);
+  harness.localTitles.set(CHILD, new Map(own.map((id) => [`movie:${id}`, `${LIBRARY}/Films/Heat.mkv`])));
+  harness.setMatching(async () => [{ id: "remote-item" }]);
+  harness.users.get(CHILD)!.homeList = "lst_dddddddddddd";
+  const list = await createList(harness.lists, "lst_dddddddddddd", "Tonight", ADMIN);
+  await harness.lists.addItem(list.id, {
+    type: "movie", titleId: "ttremote", name: "First", origins: { catalog: false, remote: [REMOTE] },
+  }, "2026-01-01T00:00:00.000Z");
+  for (const id of own) {
+    await harness.lists.addItem(list.id, { type: "movie", titleId: id, name: id, origins: { catalog: false, remote: [] } }, "2026-01-01T00:00:00.000Z");
+  }
+  const rowId = homeListRowId(list.id);
+  assert.equal(listCards((await home(harness, CHILD, rowId)).body.rows[rowId])[0]?.id, "ttremote");
+});
+
 test("an adult list title only a media server holds names the libraries it stands on", async (t) => {
   const harness = await mount(t);
   harness.remoteLibraries = [remoteLibrary()];
