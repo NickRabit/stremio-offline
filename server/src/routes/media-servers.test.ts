@@ -2945,6 +2945,27 @@ test("a series put into the folder of another one gives it no favourite of its o
   });
 });
 
+test("a series in the folder of another one that gets a new name gives it no favourite either", async () => {
+  const episode = (itemId: string, number: number, show: string, file: string): PlacedFile => placed(itemId, file, 20 + number, { type: "episode", number: `1x${number}`, seasonId: `${show}-s1`, seriesId: show });
+  for (const into of ["Other", "Box", "Out"]) await withMoves(async (harness, title) => {
+    for (const id of ["show", "other2"]) harness.server.detailOf[id] = { ...harness.server.detailOf.m1!, id, name: id, type: "series" };
+    harness.server.ancestorsOf.show = ["lib-1"];
+    harness.server.files = [episode("e1", 1, "show", "Show/1.mkv")];
+    harness.local.files = [{ relative: `${LOCAL}/Show/1.mkv`, size: 21 }];
+    harness.local.units = [unit("Show", ["Show/1.mkv"], "series")];
+    await star(harness, "show");
+    assert.equal((await title.send("move", { paths: [`${LOCAL}/Show`], target: `${LOCAL}/${into}` }, { item: "show" })).status, 202);
+    await harness.local.finish([{ path: `${LOCAL}/Show`, to: `${LOCAL}/${into}/Show` }]);
+    if (into === "Out") await harness.moves.relocated(`${LOCAL}/Out/Show/1.mkv`, `${LOCAL}/Out (2001)/Show/1.mkv`);
+    else await harness.moves.relocated(`${LOCAL}/${into}`, `${LOCAL}/${into} (2001)`);
+    await harness.local.pass();
+    // Elsewhere it is a series of its own, also when only its files were moved on, and all follows.
+    harness.server.files = [episode("f1", 1, "other2", `${into} (2001)/Show/1.mkv`), ...(into === "Other" ? [episode("o9", 9, "other2", "Other (2001)/9.mkv")] : [])];
+    for (let look = 0; look < 3 && harness.local.timers.length; look += 1) await harness.local.pass();
+    assert.deepEqual(bobsRows(harness), [into === "Other" ? "show" : "other2"]);
+  });
+});
+
 test("another film of the moved folder keeps its records, and counts when it is being played", async () => {
   await withMoves(async (harness, title) => {
     harness.local.files.push({ relative: `${LOCAL}/Alien (1979)/Alien 4K.mkv`, size: 41 }, { relative: `${LOCAL}/Alien (1979)/Extras/Making of.mkv`, size: 5 });
@@ -3091,6 +3112,58 @@ test("files that move on while the server is being asked are asked about again",
   });
 });
 
+test("a move by hand right after one of this app is followed, though a scan knows only where the files began", async () => {
+  await withMoves(async (harness, title) => {
+    await star(harness, "m1");
+    await title.send("move", { paths: title.paths, target: `${LOCAL}/Kids` });
+    await harness.local.finish([{ path: title.paths[0]!, to: movedTo }]);
+    await harness.local.pass();
+    harness.server.asked.length = 0;
+    harness.local.onDisk = new Set([`${movedTo}/Alien.mkv`]);
+    await harness.moves.relocated(title.paths[0]!, movedTo);
+    await harness.local.pass();
+    assert.deepEqual(harness.server.asked, [], "the same move told again changes nothing");
+    harness.local.onDisk = new Set([`${LOCAL}/Old/Alien (1979)/Alien.mkv`]);
+    await harness.moves.relocated(title.paths[0]!, `${LOCAL}/Old/Alien (1979)`);
+    harness.server.files = [placed("n1", "Old/Alien (1979)/Alien.mkv", 11)];
+    await lookOut(harness, 3);
+    assert.deepEqual([bobsRows(harness), harness.local.timers.length], [["n1"], 0]);
+    assert.deepEqual(harness.server.asked.map(({ paths }) => paths), [["/srv/films/Old/Alien (1979)"], ["/srv/films/Alien (1979)", "/srv/films/Kids/Alien (1979)"]]);
+  });
+});
+
+test("a title that comes back is awaited as if it had just moved, and is followed further", async () => {
+  await withMoves(async (harness, title) => {
+    await star(harness, "m1");
+    await title.send("move", { paths: title.paths, target: `${LOCAL}/Kids` });
+    await harness.local.finish([{ path: title.paths[0]!, to: movedTo }]);
+    harness.server.files = [];
+    let waited = 0;
+    while (waited < 5 * 24 * 3_600_000) waited += await harness.local.pass();
+    harness.server.asked.length = 0;
+    await harness.moves.relocated(movedTo, title.paths[0]!);
+    await harness.local.pass();
+    assert.deepEqual(harness.server.asked, [{ paths: ["/srv/films/Alien (1979)"], gone: false }, { paths: ["/srv/films/Kids/Alien (1979)"], gone: true }], "it did not leave the place it is at");
+    for (waited = 0; waited < 5 * 24 * 3_600_000;) waited += await harness.local.pass();
+    assert.equal(harness.moves.holds({ provider: "jellyfin", serverId: "server-1", itemIds: new Set(["m1"]) }), true, "the week began again");
+  });
+  await withMoves(async (harness, title) => {
+    await star(harness, "m1");
+    await title.send("move", { paths: title.paths, target: `${LOCAL}/Kids` });
+    await harness.local.finish([{ path: title.paths[0]!, to: movedTo }]);
+    for (let look = 0; look < 9; look += 1) await harness.local.pass();
+    harness.local.onDisk = new Set([`${LOCAL}/Alien (1979)/Alien.mkv`]);
+    harness.server.files = [];
+    await harness.local.pass();
+    assert.deepEqual([await harness.local.pass(), harness.local.timers.at(-1)!.ms <= 15_000], [62_000, true], "put back by hand it is looked for often again");
+    harness.local.onDisk = new Set([`${LOCAL}/Alien/Alien.mkv`]);
+    await harness.moves.relocated(title.paths[0]!, `${LOCAL}/Alien`);
+    harness.server.files = [placed("n1", "Alien/Alien.mkv", 11)];
+    await lookOut(harness, 3);
+    assert.deepEqual(bobsRows(harness), ["n1"]);
+  });
+});
+
 test("a series put back by hand is told by its folder, however many episodes it has", async () => {
   await withMoves(async (harness, title) => {
     const episode = (itemId: string, number: number, show: string, file: string): PlacedFile => placed(itemId, file, 20 + number, { type: "episode", number: `1x${number}`, seasonId: `${show}-s1`, seriesId: show });
@@ -3136,6 +3209,8 @@ test("a rename that the next start finishes is followed; one that is given up is
     await after.load();
     await after.start();
     assert.equal(held(after), true, "as long as the record is there");
+    await after.relocated(`${LOCAL}/Heat (1995)`, `${LOCAL}/Heat`);
+    assert.equal(harness.local.timers.length, 0, "another rename says nothing about it");
     if (finishes) await after.relocated(title.paths[0]!, renamed);
     harness.local.renamePending = false;
     await after.start();

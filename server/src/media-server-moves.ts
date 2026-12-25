@@ -56,7 +56,9 @@ export interface MovePreview {
 interface Waiting { file: PlacedFile; to: string; keys?: { from: string; to: string } }
 /** A place a server is to look at again, of an item of the local library. */
 const lookAt = (path: string, key: string): PlaceToLook => ({ path, folder: !isVideo(posixBase(key)) });
-interface Moved { at: string; asked?: true; gone: PlaceToLook[]; came: PlaceToLook[]; waiting: Waiting[]; shows?: Array<{ id: string; libraryId: string }> }
+/** `gone` and `came` are what the server is asked to look at, which may be a folder with other
+ *  titles too; `own` is only where the title itself was and is, with the same place here. */
+interface Moved { at: string; asked?: true; gone: PlaceToLook[]; came: PlaceToLook[]; own: Array<{ path: string; key: string }>; waiting: Waiting[]; shows?: Array<{ id: string; libraryId: string }> }
 
 /** One move from the moment it is queued until the server shows the title at its new place. */
 interface PendingMove {
@@ -282,12 +284,16 @@ export class MediaServerMoves {
 
   /** Notes where the files of a title were and are. False when no server can hear of it. */
   private landed(move: PendingMove, places: ReadonlyArray<{ from: string; to: string }>): boolean {
-    const moved: Moved = { at: new Date(this.now()).toISOString(), gone: [], came: [], waiting: [] };
+    const moved: Moved = { at: new Date(this.now()).toISOString(), gone: [], came: [], own: [], waiting: [] };
     for (const { from, to } of places) {
       const [old, next] = [this.serverPlaces(move, from)[0]?.path, this.serverPlaces(move, to)[0]?.path];
-      if (old !== undefined) moved.gone.push(lookAt(old, from));
+      if (old !== undefined) {
+        moved.gone.push(lookAt(old, from));
+        moved.own.push({ path: old, key: from });
+      }
       if (next === undefined) continue;
       moved.came.push(lookAt(next, from));
+      moved.own.push({ path: next, key: to });
       for (const { file, key } of move.files) {
         if (!isPathWithin(key, from)) continue;
         const put = remapPath(key, from, to);
@@ -312,22 +318,39 @@ export class MediaServerMoves {
         if (move.later?.from === from && move.later.to === to) touched = this.landed(move, [{ from, to }]) || touched;
         continue;
       }
-      const along = moved.waiting.filter(({ keys }) => keys && isPathWithin(keys.to, from));
-      if (!along.length) continue;
+      const along = new Map<Waiting, string>();
+      const vacated: PlaceToLook[] = [];
+      for (const entry of moved.waiting) {
+        if (!entry.keys) continue;
+        if (isPathWithin(entry.keys.to, from)) along.set(entry, remapPath(entry.keys.to, from, to));
+        // A scan of the disk knows only where the file was before this app moved it.
+        else if (isPathWithin(entry.keys.from, from)) {
+          const put = remapPath(entry.keys.from, from, to);
+          if (await this.deps.exists(entry.keys.to) || !await this.deps.exists(put)) continue;
+          along.set(entry, put);
+          vacated.push(holding(moved.came, entry.to));
+        }
+      }
+      if (!along.size) continue;
       touched = true;
       const unseen = new Set<Waiting>();
-      for (const entry of along) {
-        const put = remapPath(entry.keys!.to, from, to);
+      for (const [entry, put] of along) {
         const after = this.serverPlaces(move, put)[0]?.path;
         if (after === undefined) unseen.add(entry);
         else Object.assign(entry, { to: after, keys: { from: entry.keys!.from, to: put } });
       }
       moved.waiting = moved.waiting.filter((entry) => !unseen.has(entry));
       const [old, next] = [this.serverPlaces(move, from)[0]?.path, this.serverPlaces(move, to)[0]?.path];
-      const left = old === undefined ? [] : [lookAt(old, from)];
+      const left = [...(old === undefined ? [] : [lookAt(old, from)]), ...vacated];
       const reached = next === undefined ? [] : [lookAt(next, from)];
       moved.gone = distinct([...moved.gone, ...left]).filter((place) => !reached.some(({ path: there }) => placeKey(there) === placeKey(place.path)));
       moved.came = distinct([...moved.came.filter((place) => !left.some((gone) => within(place.path, gone.path))), ...reached]);
+      const own = moved.own.filter(({ key }) => isPathWithin(key, from)).map(({ key }) => remapPath(key, from, to));
+      if (moved.own.some(({ key }) => key !== from && isPathWithin(from, key))) own.push(to);
+      for (const key of unique(own)) {
+        const place = this.serverPlaces(move, key)[0]?.path;
+        if (place !== undefined && !moved.own.some((known) => known.key === key && known.path === place)) moved.own.push({ path: place, key });
+      }
       moved.at = new Date(this.now()).toISOString();
       delete moved.asked;
       this.looks.delete(move.id);
@@ -572,7 +595,7 @@ export class MediaServerMoves {
             if (to.seriesId === undefined || to.seriesId === from.seriesId || strange.has(to.seriesId) || (from.seriesGuid !== undefined && from.seriesGuid === to.seriesGuid)) continue;
             // Files that came into the folder of another series belong to that one now.
             const { files } = await read(() => provider.placement!(token, connection.accountId, to.seriesId!));
-            if (files.some((file) => ![...moved.came, ...moved.gone].some((place) => within(file.path, place.path)))) strange.add(to.seriesId);
+            if (files.some((file) => !moved.own.some((place) => within(file.path, place.path)))) strange.add(to.seriesId);
           }
           note(items, move, library, taken, strange);
           if (move.type === "series" && move.provider !== "plex") for (const id of unique(taken.flatMap(({ to }) => to.seriesId ?? []))) {
@@ -613,7 +636,6 @@ export class MediaServerMoves {
     }
     if (!back.length) return;
     // By the folder that was moved where there is one: a series may have thousands of files.
-    const holding = (places: readonly PlaceToLook[], file: string): PlaceToLook => places.find((place) => place.folder && within(file, place.path)) ?? { path: file, folder: false };
     const left = back.map(({ to }) => holding(moved.came, to));
     const returned = back.map(({ file }) => holding(moved.gone, file.path));
     moved.gone = distinct([...moved.gone, ...left]);
@@ -666,6 +688,8 @@ export class MediaServerMoves {
 
 const linkOf = (move: PendingMove, library: RemoteLibraryRecord): FolderLink | undefined =>
   library.connectionId === move.connectionId ? move.links?.[library.id] : undefined;
+/** The folder among these that holds the file, or the file itself. */
+const holding = (places: readonly PlaceToLook[], file: string): PlaceToLook => places.find((place) => place.folder && within(file, place.path)) ?? { path: file, folder: false };
 const distinct = (places: readonly PlaceToLook[]): PlaceToLook[] => [...new Map(places.map((place) => [placeKey(place.path), place])).values()];
 const within = (file: string, folder: string): boolean => `${placeKey(file)}/`.startsWith(`${placeKey(folder)}/`);
 /** Where the job of a move puts an item. */
