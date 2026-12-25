@@ -69,6 +69,7 @@ import cz.stremiooffline.tv.ui.components.ShimmerCards
 import cz.stremiooffline.tv.ui.catalog.FolderIcon
 import cz.stremiooffline.tv.ui.catalog.localShufflePlayTarget
 import cz.stremiooffline.tv.ui.components.SettleOnReturn
+import cz.stremiooffline.tv.ui.components.WhenServerReturns
 import cz.stremiooffline.tv.ui.components.gridFocusGroup
 import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.PlayTarget
@@ -186,6 +187,14 @@ fun LibraryRoute(
       }
     }
   }
+  // Only under the remote: the grid takes the focus when it arrives, and must not pull it off the rail.
+  var held by remember { mutableStateOf(false) }
+  WhenServerReturns(
+    api = api,
+    key = state.current?.path.orEmpty(),
+    away = state.error && state.away && held && backEnabled,
+    read = !state.loading && !state.error,
+  ) { viewModel.retry() }
   val scope = rememberCoroutineScope()
   val selectedPath = viewModel.selectedPath
   val requesters = remember { mutableMapOf<String, FocusRequester>() }
@@ -404,7 +413,7 @@ fun LibraryRoute(
     }
   }
 
-  Box(modifier.fillMaxSize()) {
+  Box(modifier.fillMaxSize().onFocusChanged { held = it.hasFocus }) {
     Column(
       modifier = Modifier.fillMaxSize().padding(start = Tokens.SafeX, top = Tokens.SafeY, end = Tokens.SafeX),
       verticalArrangement = Arrangement.spacedBy(6.dp),

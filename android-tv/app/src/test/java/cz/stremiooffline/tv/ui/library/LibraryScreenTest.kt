@@ -167,6 +167,28 @@ class LibraryScreenTest {
   }
 
   @Test
+  fun `a library the server was away for comes back by itself`() {
+    val api = object : FakeTvApi() {
+      override suspend fun browse(path: String?, limit: Int, skip: Int, query: String): BrowseResult {
+        if (serverAway) throw ApiError(ApiFailure.Unreachable)
+        return super.browse(path, limit, skip, query)
+      }
+    }
+    api.pages[null] = BrowseResult("", listOf(folder("Films", "Films"), folder("Shows", "Shows")), 2, false)
+    api.serverAway = true
+    mount(api)
+    switchTo("Files")
+    compose.onNodeWithTag(TagLoadErrorRetry).assertExists()
+    focusOn(TagLoadErrorRetry)
+
+    api.serverAway = false
+    compose.mainClock.advanceTimeBy(5_000)
+    ShadowLooper.idleMainLooper(5_000, java.util.concurrent.TimeUnit.MILLISECONDS)
+    compose.waitForIdle()
+    compose.onNodeWithTag("Films").assertExists()
+  }
+
+  @Test
   fun `a library on a disk that is away says so and comes back`() {
     val api = FakeTvApi()
     api.pages[null] = BrowseResult("", listOf(

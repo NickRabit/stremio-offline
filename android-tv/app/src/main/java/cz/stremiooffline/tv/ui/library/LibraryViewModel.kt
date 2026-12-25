@@ -10,6 +10,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.BrowseItem
 import cz.stremiooffline.tv.data.LibraryApi
+import cz.stremiooffline.tv.ui.components.serverAway
 import cz.stremiooffline.tv.ui.readAgain
 import cz.stremiooffline.tv.ui.retrying
 import kotlinx.coroutines.CancellationException
@@ -42,6 +43,8 @@ data class LibraryState(
   val loading: Boolean = false,
   val loadingMore: Boolean = false,
   val error: Boolean = false,
+  /** The error on screen is a server that did not answer, so it may go away by itself. */
+  val away: Boolean = false,
   /** The next page of the level on screen failed; the rows stay and [LibraryViewModel.loadMore] asks again. */
   val appendFailed: Boolean = false,
 ) {
@@ -107,7 +110,7 @@ class LibraryViewModel(
       if (pageRead != null) {
         applyPage(1, pageRead.page, mergeTail = false)
       }
-      state = state.copy(loading = false, error = pageRead == null)
+      state = state.copy(loading = false, error = pageRead == null, away = pageRead == null)
       pollJob = viewModelScope.launch {
         pageRead?.let { pollPending(1, path, "", it, mine) }
         rootRead?.let { pollPending(0, null, root.search, it, mine) }
@@ -313,8 +316,8 @@ class LibraryViewModel(
       pollJob = viewModelScope.launch {
         pollPending(index, path, query, read, mine)
       }
-    } catch (_: ApiError) {
-      if (mine == requestEpoch) state = state.copy(loading = false, error = true)
+    } catch (error: ApiError) {
+      if (mine == requestEpoch) state = state.copy(loading = false, error = true, away = error.serverAway)
     }
   }
 
