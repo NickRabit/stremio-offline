@@ -605,6 +605,7 @@ for (const width of [390, 1280]) {
     const box = (await menu.boundingBox())!;
     expect(box.x).toBeGreaterThanOrEqual(0);
     expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y).toBeGreaterThanOrEqual((await rate.boundingBox())!.y);
     expect(box.y + box.height).toBeLessThanOrEqual(800);
     await page.screenshot({ path: `e2e/.tmp/remote-rating-${width}.png` });
     await menu.getByRole("menuitemradio", { name: "7/10" }).click();
@@ -612,6 +613,8 @@ for (const width of [390, 1280]) {
     await panel.locator(".crumbs button").filter({ hasText: "Remote clips" }).click();
     await open();
     await expect(rate).toContainText("7/10");
+    await expect(rate.getByText("7/10")).toBeVisible();
+    await page.screenshot({ path: `e2e/.tmp/remote-rated-${width}.png` });
   });
 }
 

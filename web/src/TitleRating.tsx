@@ -16,7 +16,7 @@ const save = async (title: RatedTitle, rating: number | null): Promise<void> => 
   else await api.setTitleRating(title.type, title.id, rating);
 };
 
-const VALUES = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1] as const;
+const VALUES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] as const;
 
 /** The account's own rating of a film or a series. Mount it with the key of the title. */
 export function TitleRating({ title }: { title: RatedTitle }) {
@@ -55,9 +55,11 @@ export function TitleRating({ title }: { title: RatedTitle }) {
     label={label}
     title={rating == null ? t("titleRating.menu") : `${t("titleRating.menu")} · ${label}`}
     name={rating == null ? t("titleRating.menu") : `${t("titleRating.menu")} · ${label}`}
-    choices={[...VALUES.map((value) => ({ value, label: t("titleRating.value", { value }) })), { value: null, label: t("titleRating.none") }]}
+    choices={[...VALUES.map((value) => ({ value, label: String(value), name: t("titleRating.value", { value }) })), ...(rating == null ? [] : [{ value: null, label: t("titleRating.none"), wide: true }])]}
     chosen={rating}
     disabled={rating === undefined}
+    columns={5}
+    keepLabel={rating != null}
     failure={t("titleRating.failed")}
     onChoose={choose}
   />;

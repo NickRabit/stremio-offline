@@ -2882,6 +2882,8 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
      line with it instead of wrapping the last link onto a row of its own. */
   .library-title-detail .detail-chips .follow-chip-label,.library-title-detail .detail-chips .title-action-label,.detail-panel .follow-chip-label{display:none}
   .library-title-detail .detail-chips .title-action{padding:0;aspect-ratio:1}
+  .library-title-detail .detail-chips .title-action.labelled{padding:0 9px;aspect-ratio:auto}
+  .library-title-detail .detail-chips .title-action.labelled .title-action-label{display:inline}
   /* Play has to come up on a phone: the synopsis keeps two lines here (the rest is behind More)
      and the copy sits a little tighter under the chips. */
   .library-title-detail .library-detail-synopsis.is-clamped{-webkit-line-clamp:2}
@@ -3551,6 +3553,10 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-menu button.danger{color:var(--red)}
 .dl-menu button i{margin-left:auto;color:var(--muted);font-size:11px;font-style:normal}
 .dl-menu-separator{height:1px;margin:5px 0;background:var(--line)}
+.title-status-menu.in-columns{display:grid;gap:4px}
+.title-status-menu.in-columns button{justify-content:center;min-width:40px;padding:9px 0}
+.title-status-menu.in-columns button[aria-checked="true"]{background:var(--accent);color:#fff}
+.title-status-menu.in-columns .wide{grid-column:1/-1}
 .title-status-hint{max-width:260px;margin:4px 8px 6px;color:var(--muted);font-size:11px;line-height:1.4}
 .title-status-error{color:var(--red);font-size:11px}
 .dl-selbar{position:sticky;bottom:16px;z-index:40;display:flex;align-items:center;gap:6px;width:100%;margin:16px 0 0;padding:7px 6px 7px 14px;border:1px solid #3a4454;border-radius:14px;background:#1f2733;box-shadow:0 20px 50px #000b;white-space:nowrap}

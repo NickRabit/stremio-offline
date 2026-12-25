@@ -3,14 +3,18 @@ import { createPortal } from "react-dom";
 import { toCssPx } from "./ui-scale";
 
 /** One of the title's own actions that opens a list of choices, of which at most one holds. */
-export function TitleMenu<T extends string | number | null>({ icon, label, title, name, disabled = false, choices, chosen, hint, failure, onChoose }: {
+export function TitleMenu<T extends string | number | null>({ icon, label, title, name, disabled = false, columns = 1, keepLabel = false, choices, chosen, hint, failure, onChoose }: {
   icon: ReactNode;
   label: string;
   title: string;
   /** What the button and its menu are called for a screen reader. */
   name: string;
   disabled?: boolean;
-  choices: ReadonlyArray<{ value: T; label: string }>;
+  /** Draws the short choices side by side, this many in a row. */
+  columns?: number;
+  /** Keeps the label where the row shows icons alone. */
+  keepLabel?: boolean;
+  choices: ReadonlyArray<{ value: T; label: string; name?: string; wide?: boolean }>;
   chosen: T | undefined;
   hint?: string;
   /** Said when `onChoose` answers false or fails. */
@@ -80,7 +84,7 @@ export function TitleMenu<T extends string | number | null>({ icon, label, title
   }, [open, place]);
 
   useEffect(() => {
-    if (open && position) menu.current?.querySelector<HTMLElement>('[role="menuitemradio"]')?.focus({ preventScroll: true });
+    if (open && position) (menu.current?.querySelector<HTMLElement>('[aria-checked="true"]') ?? menu.current?.querySelector<HTMLElement>('[role="menuitemradio"]'))?.focus({ preventScroll: true });
   }, [open, position !== null]);
 
   const navigate = (event: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -94,8 +98,10 @@ export function TitleMenu<T extends string | number | null>({ icon, label, title
     const focused = items.findIndex((item) => item === document.activeElement);
     let next: number;
     switch (event.key) {
-      case "ArrowDown": next = (focused + 1) % items.length; break;
-      case "ArrowUp": next = (focused - 1 + items.length) % items.length; break;
+      case "ArrowDown": next = focused === items.length - 1 ? 0 : Math.min(focused + columns, items.length - 1); break;
+      case "ArrowUp": next = focused === 0 ? items.length - 1 : Math.max(focused - columns, 0); break;
+      case "ArrowRight": if (columns === 1) return; next = (focused + 1) % items.length; break;
+      case "ArrowLeft": if (columns === 1) return; next = (focused - 1 + items.length) % items.length; break;
       case "Home": next = 0; break;
       case "End": next = items.length - 1; break;
       default: return;
@@ -119,7 +125,7 @@ export function TitleMenu<T extends string | number | null>({ icon, label, title
     <button
       ref={trigger}
       type="button"
-      className="title-action"
+      className={`title-action${keepLabel ? " labelled" : ""}`}
       disabled={disabled}
       aria-haspopup="menu"
       aria-expanded={open}
@@ -133,11 +139,11 @@ export function TitleMenu<T extends string | number | null>({ icon, label, title
     {open && createPortal(
       <div
         ref={menu}
-        className="dl-menu title-status-menu"
+        className={`dl-menu title-status-menu${columns > 1 ? " in-columns" : ""}`}
         role="menu"
         aria-label={name}
         onKeyDown={navigate}
-        style={position ? { left: position.left, top: position.top } : { visibility: "hidden", left: 8, top: 8 }}
+        style={{ ...(position ? { left: position.left, top: position.top } : { visibility: "hidden", left: 8, top: 8 }), ...(columns > 1 ? { gridTemplateColumns: `repeat(${columns},1fr)` } : {}) }}
       >
         {choices.map((choice) => (
           <button
@@ -145,6 +151,8 @@ export function TitleMenu<T extends string | number | null>({ icon, label, title
             type="button"
             role="menuitemradio"
             aria-checked={chosen === choice.value}
+            aria-label={choice.name}
+            className={choice.wide ? "wide" : undefined}
             onClick={() => void choose(choice.value)}
           >
             {choice.label}

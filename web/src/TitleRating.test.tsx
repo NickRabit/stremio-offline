@@ -24,7 +24,7 @@ const show = (title: Parameters<typeof TitleRating>[0]["title"]) => act(async ()
 const button = () => host.querySelector<HTMLButtonElement>(".title-action");
 const pick = async (label: string) => {
   await act(async () => { button()!.click(); });
-  const choice = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((node) => node.textContent === label)!;
+  const choice = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')].find((node) => (node.getAttribute("aria-label") ?? node.textContent) === label)!;
   await act(async () => { choice.click(); });
 };
 
@@ -42,6 +42,25 @@ describe("TitleRating", () => {
     await pick("No rating");
     expect(api.setTitleRating).toHaveBeenLastCalledWith("movie", "tt1", null);
     expect(button()!.textContent).toBe("Rate");
+  });
+
+  it("offers taking a rating back only where there is one", async () => {
+    api.titleRating.mockResolvedValue({ enabled: true, rating: null });
+    await show({ type: "movie", id: "tt1" });
+    await act(async () => { button()!.click(); });
+    expect([...document.querySelectorAll('[role="menuitemradio"]')].map((node) => node.textContent)).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]);
+  });
+
+  it("moves over the numbers with the arrows from the rating given, and Escape returns to the button", async () => {
+    api.titleRating.mockResolvedValue({ enabled: true, rating: 7 });
+    await show({ type: "movie", id: "tt1" });
+    await act(async () => { button()!.click(); });
+    const press = (key: string) => act(async () => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true })); });
+    const seen = [document.activeElement!.textContent];
+    for (const key of ["ArrowRight", "ArrowUp", "ArrowDown", "ArrowDown", "ArrowDown", "ArrowLeft"]) { await press(key); seen.push(document.activeElement!.textContent); }
+    expect(seen).toEqual(["7", "8", "3", "8", "No rating", "1", "No rating"]);
+    await press("Escape");
+    expect(document.activeElement).toBe(button());
   });
 
   it("goes back and says so when the rating was not saved", async () => {
