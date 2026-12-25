@@ -3,6 +3,7 @@
 package cz.stremiooffline.tv.ui.home
 
 import android.content.Context
+import android.os.Looper
 import android.graphics.drawable.ColorDrawable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
@@ -59,6 +60,7 @@ import cz.stremiooffline.tv.ui.FakeTvApi
 import cz.stremiooffline.tv.ui.LocalSessionImageLoader
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.detail.PlayTarget
+import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -70,6 +72,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
 /** Home's focus contract, its lazy carousels, its retries and where OK goes. */
@@ -450,6 +453,46 @@ class HomeScreenTest {
     compose.onNodeWithText(context.getString(R.string.home_retry)).performKeyInput { pressKey(Key.DirectionCenter) }
     compose.waitForIdle()
 
+    compose.onNodeWithTag(homeCardTag("a")).assertIsFocused()
+  }
+
+  @Test
+  fun `a refresh that fails keeps the page and asks again on its own`() {
+    val api = FakeTvApi()
+    val catalog = "catalog:addon:movie:top"
+    serve(
+      api,
+      order("resume", catalog),
+      mapOf("resume" to row(resumeFile("a", "First")), catalog to row(discovery("movie:tt1", "tt1"))),
+    )
+    val token = mutableIntStateOf(0)
+    mount(api, refreshToken = token)
+    compose.waitForIdle()
+
+    api.failHome = true
+    token.value = 1
+    compose.waitForIdle()
+    compose.onNodeWithText(context.getString(R.string.tv_home_load_error)).assertDoesNotExist()
+    compose.onNodeWithTag(homeCardTag("a")).assertIsFocused()
+
+    api.failHome = false
+    serve(api, order("resume"), mapOf("resume" to row(resumeFile("b", "Second"))))
+    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(REFRESH_RETRY_MS.first() + 100))
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("b")).assertExists()
+  }
+
+  @Test
+  fun `a row that fails on a refresh keeps the cards it had`() {
+    val api = FakeTvApi()
+    serve(api, order("resume"), mapOf("resume" to row(resumeFile("a", "First"))))
+    val token = mutableIntStateOf(0)
+    mount(api, refreshToken = token)
+    compose.waitForIdle()
+
+    serve(api, order("resume"), mapOf("resume" to row(status = "error")))
+    token.value = 1
+    compose.waitForIdle()
     compose.onNodeWithTag(homeCardTag("a")).assertIsFocused()
   }
 

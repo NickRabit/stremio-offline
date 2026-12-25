@@ -26,6 +26,10 @@ import kotlinx.coroutines.launch
 const val PARTIAL_RETRY_MS = 2_500L
 const val PARTIAL_RETRIES = 3
 
+/** When a refresh that failed over rows still on screen is asked again on its own. A television back
+ *  from standby has no network for the first seconds. */
+val REFRESH_RETRY_MS = listOf(3_000L, 10_000L, 30_000L)
+
 sealed interface RowContent {
   /** A catalogue row that has not come within a row of focus yet. */
   data object Placeholder : RowContent
@@ -170,7 +174,28 @@ class HomeViewModel(
     load()
   }
 
-  private fun load() {
+  /** A refresh that failed says nothing about the rows on screen, so they stay and it is tried
+   *  again; only a page with nothing to show, or one this account may not have, gives way. */
+  private fun failLoad(failure: ApiFailure, attempt: Int) {
+    val refused = failure == ApiFailure.Forbidden || failure == ApiFailure.NotFound
+    if (refused || state.rows.none { it.hasCards() }) {
+      state = state.copy(loading = false, failed = true, failure = failure)
+      return
+    }
+    state = state.copy(loading = false, rows = state.rows.map { if (it.content == RowContent.Loading) it.failed() else it })
+    val wait = REFRESH_RETRY_MS.getOrNull(attempt) ?: return
+    loadJob = viewModelScope.launch {
+      delay(wait)
+      load(attempt + 1)
+    }
+  }
+
+  private fun HomeRowSlot.hasCards(): Boolean = (content as? RowContent.Cards)?.items?.isNotEmpty() == true
+
+  private fun HomeRowSlot.failed(): HomeRowSlot =
+    copy(content = if (hasCards()) content else RowContent.Error, answerSeq = answerSeq + 1)
+
+  private fun load(attempt: Int = 0) {
     loadJob?.cancel()
     becauseJob?.cancel()
     loadJob = viewModelScope.launch {
@@ -178,7 +203,7 @@ class HomeViewModel(
       state = state.copy(loading = existing.isEmpty(), failed = false, failure = null)
       val probe = ask(emptyList())
       if (probe is RowAnswer.Failed) {
-        state = state.copy(loading = false, failed = true, failure = probe.failure)
+        failLoad(probe.failure, attempt)
         return@launch
       }
       val probeResponse = (probe as RowAnswer.Ok).response
@@ -194,7 +219,7 @@ class HomeViewModel(
         val claims = begin(builtin)
         val answer = ask(builtin)
         if (answer is RowAnswer.Failed) {
-          state = state.copy(loading = false, failed = true, failure = answer.failure)
+          failLoad(answer.failure, attempt)
           return@launch
         }
         apply(builtin, (answer as RowAnswer.Ok).response, catalog = false, claims = claims)
@@ -214,6 +239,7 @@ class HomeViewModel(
         val claims = begin(asked)
         val answer = ask(asked)
         if (answer is RowAnswer.Ok) apply(asked, answer.response, catalog = true, claims = claims)
+        else asked.forEach { id -> update(id) { it.failed() } }
       }
     }
   }
@@ -221,14 +247,10 @@ class HomeViewModel(
   private suspend fun loadBecause() {
     val claims = begin(listOf("because"))
     when (val answer = ask(listOf("because"))) {
-      is RowAnswer.Failed -> update("because") {
-        it.copy(content = RowContent.Cards(emptyList(), false, false), answerSeq = it.answerSeq + 1)
-      }
+      is RowAnswer.Failed -> update("because") { if (it.hasCards()) it else it.copy(content = RowContent.Cards(emptyList(), false, false), answerSeq = it.answerSeq + 1) }
       is RowAnswer.Ok -> {
         if (answer.response.rows["because"]?.status == "error") {
-          update("because") {
-            it.copy(content = RowContent.Cards(emptyList(), false, false), answerSeq = it.answerSeq + 1)
-          }
+          update("because") { if (it.hasCards()) it else it.copy(content = RowContent.Cards(emptyList(), false, false), answerSeq = it.answerSeq + 1) }
         } else {
           apply(listOf("because"), answer.response, catalog = false, claims = claims)
         }
@@ -258,7 +280,7 @@ class HomeViewModel(
         val claims = begin(ids)
         val answer = ask(ids)
         if (answer is RowAnswer.Failed) {
-          ids.forEach { id -> update(id) { it.copy(content = RowContent.Error, answerSeq = it.answerSeq + 1) } }
+          ids.forEach { id -> update(id) { it.failed() } }
         } else {
           apply(ids, (answer as RowAnswer.Ok).response, catalog = true, claims = claims)
         }
@@ -272,7 +294,7 @@ class HomeViewModel(
       val catalog = state.rows.firstOrNull { it.id == rowId }?.catalog == true
       val claims = begin(listOf(rowId))
       val answer = ask(listOf(rowId))
-      if (answer is RowAnswer.Failed) update(rowId) { it.copy(content = RowContent.Error, answerSeq = it.answerSeq + 1) }
+      if (answer is RowAnswer.Failed) update(rowId) { it.failed() }
       else apply(listOf(rowId), (answer as RowAnswer.Ok).response, catalog = catalog, claims = claims)
     }
   }
@@ -328,7 +350,7 @@ class HomeViewModel(
             RowContent.Cards(emptyList(), false, false)
           } else {
             val decoded = decodeHomeRow(row)
-            if (decoded.status == HomeRowStatus.Error) RowContent.Error
+            if (decoded.status == HomeRowStatus.Error) slot.failed().content
             else RowContent.Cards(decoded.items, decoded.hasMore, decoded.partial, row.title)
           }
           val attempts = if (catalog && content is RowContent.Cards && !content.partial) 0 else slot.attempts
