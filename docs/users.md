@@ -120,6 +120,27 @@ account has to be an administrator of the server.
   shows the next time the title is opened. On Emby the connected account need not be an
   administrator for it.
 
+### Sending marks to a media server
+
+Favourites, watched marks and [ratings](#rating-a-title) belong to each account here, and a media
+server is told nothing about them. In **Settings → Media servers** an administrator can choose
+**one** account per server whose marks are written there as well. Nobody is chosen to begin with.
+
+- Everybody who uses the same account on the server as this app sees the marks. That is why only
+  one account can be chosen.
+- Only what the account marks from then on is sent, and only for titles of that server: a star, a
+  watched mark, a rating, and taking any of them back. Playing a title to its end is not a mark. A star
+  or a rating given at an episode goes to the whole series.
+- A title rated or unstarred in the catalogue is sent too, once the account has marked or
+  played it in the library of the server.
+- A server that is off or refuses gets the mark later: after a minute, then after longer and longer
+  waits, for a week. The mark here stays as it is either way.
+- Nothing is read back. What somebody marks on the server does not show here.
+- **Plex** has no favourites, so it gets watched marks and ratings. **Emby** takes a rating but
+  shows it nowhere, so it gets favourites and watched marks. Jellyfin gets all three, and keeps the
+  rating without showing it in its own pages.
+- Choosing another account or nobody drops what still waits. What the server already has stays there.
+
 Scanning, adding, removing and setting up a library stay with the administrator,
 and a library manager is never shown where a library lies on the host.
 
@@ -167,6 +188,14 @@ On Android TV the catalogue title detail has a **Status** action after List: the
 name under its icon is the current status, and OK opens the same five choices in
 a side panel.
 
+### Rating a title
+
+Every account can rate a film or a series from 1 to 10 on its page on the web, and take the rating
+back. It is the account's own: nobody else sees it here, and it changes no listing. One title has
+one rating, wherever it is opened from. A film in a local library can be rated once the app knows
+which film it is, a title of a media server always. An administrator can have the ratings of one account
+[sent to a media server](#sending-marks-to-a-media-server).
+
 ## What an administrator grants
 
 Everything lives in **Settings → Users**, one row per account, opened as a
@@ -196,7 +225,8 @@ The local and the remote libraries share one **Libraries** pane, one row each,
 the remote rows carrying their provider and type. A remote library is read only:
 unless an administrator allowed changes on its server (see
 [Deleting](#deleting-on-a-media-server) and
-[Identifying](#identifying-on-a-media-server) on a media server), this app
+[Identifying](#identifying-on-a-media-server) on a media server) or chose an account whose
+[marks are sent there](#sending-marks-to-a-media-server), this app
 changes nothing there. It keeps position and favourites to itself, and an
 attached library arrives administrator-only like a local one. The ticks are the
 same grant either way; a remote tick writes to that library's own account list,
@@ -208,7 +238,8 @@ Saving a remote original into a local library requires both the app account’s
 download permission and the native server account’s content-download permission.
 The account must see the source library and be allowed to write to the chosen local
 library. A library’s configured copy destination does not grant access to that
-destination. Progress, watched state and favourites remain local to this app.
+destination. Progress, watched state and favourites remain local to this app, except the marks of the
+account chosen for [sending](#sending-marks-to-a-media-server).
 
 Access is an explicit list: a library or an addon is reachable only where it is
 ticked, and a library or addon created later arrives administrator-only. The

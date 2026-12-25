@@ -10,6 +10,7 @@ import type {
 } from "./media-server-security.js";
 import { PLEX_MATCH_GUID } from "./remote-matching.js";
 import { MEDIA_SERVER_CHANGE_DEADLINE_MS, MediaServerError } from "./media-server-types.js";
+import { isTitleRating } from "./title-rating.js";
 
 /** The section listings the provider asks for: a field, ascending unless `:desc`. */
 export const PLEX_SECTION_SORTS = ["titleSort", "titleSort:desc", "addedAt", "addedAt:desc"] as const;
@@ -38,6 +39,8 @@ export interface PlexOperationArgs {
   searchMatches: { ratingKey: string; title: string; year?: number };
   applyMatch: { ratingKey: string; guid: string; name: string; year?: number };
   refreshItem: { ratingKey: string };
+  watched: { ratingKey: string; on: boolean };
+  rate: { ratingKey: string; rating?: number };
   photo: {
     ratingKey: string;
     imageType: "Primary" | "Backdrop" | "Thumb";
@@ -248,6 +251,20 @@ const serverJson = <O extends keyof PlexOperationArgs>(operation: O, args: PlexO
       const checked = plainObject(args);
       onlyKeys(checked, ["ratingKey"]);
       return { method: "PUT", url: `/library/metadata/${ratingKey(checked.ratingKey)}/refresh`, token: "required" };
+    }
+    case "rate": {
+      const checked = plainObject(args);
+      onlyKeys(checked, ["ratingKey"], ["rating"]);
+      if (checked.rating !== undefined && !isTitleRating(checked.rating)) throw invalid("The Plex rating is malformed.");
+      const query = new URLSearchParams({ key: ratingKey(checked.ratingKey), identifier: "com.plexapp.plugins.library", rating: String(checked.rating ?? -1) });
+      return { method: "PUT", url: `/:/rate?${query.toString()}`, token: "required" };
+    }
+    case "watched": {
+      const checked = plainObject(args);
+      onlyKeys(checked, ["ratingKey", "on"]);
+      if (typeof checked.on !== "boolean") throw invalid("The Plex watched mark is malformed.");
+      const query = new URLSearchParams({ key: ratingKey(checked.ratingKey), identifier: "com.plexapp.plugins.library" });
+      return { method: "PUT", url: `/:/${checked.on ? "scrobble" : "unscrobble"}?${query.toString()}`, token: "required" };
     }
     case "photo": {
       const checked = plainObject(args);

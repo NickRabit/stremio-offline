@@ -6,7 +6,9 @@ import { remoteLibraryVisibleTo } from "./media-server-access.js";
 import { ResourceError } from "./media-resources.js";
 import { isRemoteContentRef, remoteSecretStamp, type RemoteContentRef } from "./media-server-reference.js";
 import { isRemoteDownloadReference, takesRemoteCopy, type RemoteDownloadReference } from "./media-server-download.js";
+import type { MarkOutcome, UnsentMark } from "./media-server-marks.js";
 import {
+  dropUnsentMarks,
   connectionScope,
   forgetRemovedHistory,
   historySweepPending,
@@ -277,7 +279,7 @@ const PLEX_CREATE_KEYS = ["provider", "pin", "resource", "connection", "allowLan
 const PLEX_REAUTHENTICATE_KEYS = ["pin", "connection"];
 const ATTACH_KEYS = ["remoteId", "name", "order", "showOnHome", "showInContinueWatching", "browseMode", "mosaic", "showInFavorites", "showInSearch"];
 const LIBRARY_PATCH_KEYS = ["name", "enabled", "order", "showOnHome", "showInContinueWatching", "allowedUsers", "browseMode", "mosaic", "showInFavorites", "showInSearch", "downloadLibraryId", "downloadSettings"];
-const CONNECTION_PATCH_KEYS = ["name", "enabled", "allowChanges"];
+const CONNECTION_PATCH_KEYS = ["name", "enabled", "allowChanges", "marksFrom"];
 const BROWSE_QUERY_KEYS = ["limit", "cursor", "search", "type"];
 const EPISODE_QUERY_KEYS = ["limit", "cursor"];
 const DIRECTORY_QUERY_KEYS = ["parentId", "mode", "limit", "cursor", "search", "type", "sort", "order"];
@@ -292,6 +294,10 @@ const PACER_QUEUE_MAX = 128;
 const invalid = (message: string): MediaServerError => new MediaServerError("invalid-input", message);
 const notFound = (message: string): MediaServerError => new MediaServerError("not-found", message);
 const busy = (message: string): MediaServerError => new MediaServerError("busy", message);
+/** An answer about one title, where the server itself may well be all right. */
+const refusesTitle = (error: unknown): error is MediaServerError => error instanceof MediaServerError
+  && (error.code === "not-found" || error.code === "invalid-response" || error.status !== undefined && ![401, 429, 502, 503, 504].includes(error.status));
+
 const stale = (): MediaServerError => new MediaServerError("stale-generation", "The media-server configuration changed; start again.");
 
 const plexIndex = (value: unknown, field: string): number => {
@@ -1235,7 +1241,8 @@ export class MediaServerManager {
     const name = record.name === undefined ? undefined : boundedString(record.name, MEDIA_SERVER_LIMITS.name, "name");
     const enabled = record.enabled === undefined ? undefined : bool(record.enabled, "enabled");
     const allowChanges = record.allowChanges === undefined ? undefined : bool(record.allowChanges, "allowChanges");
-    if (name === undefined && enabled === undefined && allowChanges === undefined) throw invalid("The media-server connection change names nothing to change.");
+    const marksFrom = record.marksFrom === undefined || record.marksFrom === null ? record.marksFrom : boundedString(record.marksFrom, MEDIA_SERVER_LIMITS.upstreamId, "marksFrom");
+    if (name === undefined && enabled === undefined && allowChanges === undefined && marksFrom === undefined) throw invalid("The media-server connection change names nothing to change.");
     return this.adminMutation(async () => {
       let updated!: MediaConnectionRecord;
       let generationChanged = false;
@@ -1246,6 +1253,12 @@ export class MediaServerManager {
         if (name !== undefined) connection.name = name;
         if (allowChanges === true) connection.allowChanges = true;
         else if (allowChanges === false) delete connection.allowChanges;
+        if (marksFrom !== undefined && (marksFrom ?? undefined) !== connection.marksFrom) {
+          if (marksFrom !== null && !findUserById(state.users ?? [], marksFrom)) throw invalid("That account does not exist.");
+          // Only a mark made from now on is sent.
+          dropUnsentMarks(state, connection);
+          if (marksFrom === null) delete connection.marksFrom; else connection.marksFrom = marksFrom;
+        }
         if (enabled !== undefined && enabled !== connection.enabled) {
           if (enabled && !connection.secretRef) throw invalid("That media-server connection has no stored credential yet.");
           connection.enabled = enabled;
@@ -1262,7 +1275,7 @@ export class MediaServerManager {
         this.invalidateRuntime(connectionId);
         await this.invalidateContent({ connectionId });
       }
-      log("INFO", "Media-server connection updated", { actor: actor.username, connectionId, ...(allowChanges === undefined ? {} : { allowChanges }) });
+      log("INFO", "Media-server connection updated", { actor: actor.username, connectionId, ...(allowChanges === undefined ? {} : { allowChanges }), ...(marksFrom === undefined ? {} : { marksFrom }) });
       return this.adminConnectionView(updated);
     });
   }
@@ -2319,6 +2332,58 @@ export class MediaServerManager {
       send: (work) => this.net(this.liveRuntime(connection), this.lifetime.signal, () => { stillMay(); return work(this.lifetime.signal); }),
       look: (work) => this.net(this.liveRuntime(connection), this.lifetime.signal, () => work(this.lifetime.signal)),
     };
+  }
+
+  /** Writes one mark of the account chosen for the connection to its server. Throws where the
+   *  server or the connection fails, which any other mark would meet too. */
+  async sendMark(authority: MediaServerAuthority, connectionId: string, mark: UnsentMark): Promise<MarkOutcome> {
+    const request = this.requestSignal(undefined);
+    const chosen = () => {
+      const user = this.currentActor(authority, request);
+      const connection = this.requireConnection(connectionId);
+      const connections = this.store.mediaConnections();
+      const library = connection.marksFrom !== user.id ? undefined : this.store.remoteLibraries().find((candidate) => candidate.connectionId === connection.id
+        && mark.libraries.some(({ remoteId, uuid }) => candidate.remoteId === remoteId && (uuid === undefined || candidate.remoteUuid === uuid))
+        && this.libraryVisibleTo(connections, candidate, user));
+      return { connection, library };
+    };
+    const { connection, library } = chosen();
+    if (!library) return "hidden";
+    const open = (refresh: boolean) => this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, refresh }, request);
+    const session = await open(false).catch((error: unknown) => {
+      // The server does not show its account that library; an answer to a request has a status.
+      if (error instanceof MediaServerError && (error.code === "not-found" || error.code === "forbidden") && error.status === undefined) return undefined;
+      throw error;
+    });
+    if (!session) return "hidden";
+    const { provider, token } = session;
+    if (!provider.setMark || !provider.setRating) return "gone";
+    // Emby answers a mark of a title it does not have with a failure of the server.
+    const look = () => this.upstream(connection, request, () => provider.detail(token, connection.accountId, mark.itemId, request));
+    try {
+      const item = await look();
+      if (mark.guid !== undefined && item.plexGuid !== mark.guid) return "gone";
+      let hidden = false;
+      await this.upstream(connection, request, async () => {
+        const now = chosen();
+        if (!this.sameConnection(now.connection, connection)) throw stale();
+        hidden = !now.library;
+        if (hidden) return;
+        return mark.mark === "rating"
+          ? provider.setRating!(token, connection.accountId, mark.itemId, mark.rating ?? null, request)
+          : provider.setMark!(token, connection.accountId, mark.itemId, mark.mark, mark.on, request);
+      });
+      return hidden ? "hidden" : "sent";
+    } catch (error) {
+      if (!refusesTitle(error)) throw error;
+      // A proxy before a stopped server refuses everything, so the server has to prove itself first.
+      await open(true);
+      if (error.code !== "not-found") return { refused: error.code };
+      return look().then(() => ({ refused: error.code }), (again: unknown) => {
+        if (again instanceof MediaServerError && again.code === "not-found") return "gone" as const;
+        throw again;
+      });
+    }
   }
 
   /** The other libraries attached here from the same server where the account may not change

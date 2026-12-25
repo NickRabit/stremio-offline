@@ -260,6 +260,10 @@ export interface MediaServerProvider {
   applyMatch?(token: string, itemId: string, match: ProviderMatch, signal?: AbortSignal): Promise<void>;
   /** Asks the server to look up what the item lacks. It answers before it has done so. */
   refreshItem?(token: string, itemId: string, signal?: AbortSignal): Promise<void>;
+  /** Sets or takes off one mark of the connected account. Plex has no favourites. */
+  setMark?(token: string, accountId: string, itemId: string, mark: "favorite" | "watched", on: boolean, signal?: AbortSignal): Promise<void>;
+  /** Rates the item for the connected account, 1 to 10, or takes its rating off. */
+  setRating?(token: string, accountId: string, itemId: string, rating: number | null, signal?: AbortSignal): Promise<void>;
   /** Drops what the provider itself keeps about the server's titles. */
   forgetTitles?(): void;
 }
@@ -1495,9 +1499,18 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     await transport.requestJson("refreshItem", { itemId }, token, signal);
   }
 
+  async function setMark(token: string, accountId: string, itemId: string, mark: "favorite" | "watched", on: boolean, signal?: AbortSignal): Promise<void> {
+    await transport.requestJson("mark", { userId: accountId, itemId, mark, on }, token, signal);
+  }
+
+  async function setRating(token: string, accountId: string, itemId: string, rating: number | null, signal?: AbortSignal): Promise<void> {
+    if (kind !== "jellyfin") throw new MediaServerError("invalid-input", "This media server keeps no ratings.");
+    await transport.requestJson("rate", { userId: accountId, itemId, ...(rating === null ? {} : { rating }) }, token, signal);
+  }
+
   return {
     verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, titlesWithPerson, inLibrary, versions, playbackInfo, reportPlayback,
-    changeRights, deletion, libraryHolds, deleteItem, searchMatches, applyMatch, refreshItem,
+    changeRights, deletion, libraryHolds, deleteItem, searchMatches, applyMatch, refreshItem, setMark, setRating,
   };
 }
 

@@ -2130,17 +2130,25 @@ test("identifying and refreshing send fixed requests and accept an empty answer"
     await transport.requestJson("searchMatches", { itemId: "item-1", type: "series", imdb: "tt0017136" }, "tok");
     await transport.requestJson("applyMatch", { itemId: "item 1", name: "Metropolis", year: 1927, ids: { Tmdb: "19" }, image: "https://images.example/p.jpg", source: "TheMovieDb" }, "tok");
     await transport.requestJson("refreshItem", { itemId: "item-1" }, "tok");
+    await transport.requestJson("mark", { userId: "user-1", itemId: "item 1", mark: "favorite", on: true }, "tok");
+    await transport.requestJson("mark", { userId: "user-1", itemId: "item-1", mark: "watched", on: false }, "tok");
+    await transport.requestJson("rate", { userId: "user-1", itemId: "item-1", rating: 8 }, "tok");
+    await transport.requestJson("rate", { userId: "user-1", itemId: "item-1" }, "tok");
     assert.deepEqual(fixture.requests.map((request) => `${request.method} ${request.url}`), [
       "POST /Items/RemoteSearch/Movie",
       "POST /Items/RemoteSearch/Series",
       "POST /Items/RemoteSearch/Apply/item%201?ReplaceAllImages=true",
       "POST /Items/item-1/Refresh?Recursive=true&MetadataRefreshMode=FullRefresh&ImageRefreshMode=FullRefresh&ReplaceAllMetadata=false&ReplaceAllImages=false",
+      "POST /Users/user-1/FavoriteItems/item%201",
+      "DELETE /Users/user-1/PlayedItems/item-1",
+      "POST /Users/user-1/Items/item-1/UserData",
+      "DELETE /Users/user-1/Items/item-1/Rating",
     ]);
     assert.deepEqual(fixture.requests.map(({ body }) => body ? JSON.parse(body) : undefined), [
       { SearchInfo: { Name: "Metropolis", Year: 1927 }, ItemId: "item-1" },
       { SearchInfo: { ProviderIds: { Imdb: "tt0017136" } }, ItemId: "item-1" },
       { Name: "Metropolis", ProviderIds: { Tmdb: "19" }, ProductionYear: 1927, ImageUrl: "https://images.example/p.jpg", SearchProviderName: "TheMovieDb" },
-      undefined,
+      undefined, undefined, undefined, { Rating: 8 }, undefined,
     ]);
     const refused: Array<[string, Record<string, unknown>]> = [
       ["searchMatches", { itemId: "a", type: "episode", name: "x" }],
@@ -2151,11 +2159,16 @@ test("identifying and refreshing send fixed requests and accept an empty answer"
       ["applyMatch", { itemId: "a", name: "x", ids: { "a/b": "1" } }],
       ["applyMatch", { itemId: "a", name: "x", ids: { Tmdb: 1 } }],
       ["refreshItem", { itemId: "a", replace: true }],
+      ["mark", { userId: "u", itemId: "a", mark: "rating", on: true }],
+      ["mark", { userId: "u", itemId: "a", mark: "watched", on: 1 }],
+      ["rate", { userId: "u", itemId: "a", rating: 11 }],
+      ["rate", { userId: "u", itemId: "a", rating: 7.5 }],
+      ["mark", { userId: "u/x", itemId: "a", mark: "watched", on: true }],
     ];
     for (const [operation, args] of refused) {
       await assert.rejects(transport.requestJson(operation as "refreshItem", args as never, "tok"), { code: "invalid-input" }, JSON.stringify(args));
     }
-    assert.equal(fixture.requests.length, 4);
+    assert.equal(fixture.requests.length, 8);
     await transport.close();
   } finally {
     await fixture?.close();

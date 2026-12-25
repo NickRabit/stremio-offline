@@ -718,6 +718,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       {...(chips ? { chips } : {})}
       {...(toggleFavorite ? { favorite: favorite ?? false, onToggleFavorite: toggleFavorite, favoriteDisabled, ...(favoriteAriaLabel ? { favoriteAriaLabel } : {}), ...(favoriteTitle ? { favoriteTitle } : {}) } : {})}
       {...(onAddToList ? { onAddToList } : {})}
+      {...(type === "movie" || type === "series" ? { rated: { type, id } } : {})}
       titleStatus={titleStatus.answer}
       onTitleStatus={(status) => titleStatus.set(status, name)}
       sources={detailSources}

@@ -21,7 +21,10 @@ remux, audio conversion and video transcoding as required by the client.
 Remote transcoding and client-to-remote-server playback are outside v1.
 
 Watch position, watched state and favourites belong to each local user. Do not
-import the shared remote account's history or write local history back to it.
+import the shared remote account's history or write local history back to it. One
+exception since 0.8.76: the favourites, watched marks and ratings of the one account an
+administrator chose for the connection, see
+[roles-permissions-spec.md](roles-permissions-spec.md#sending-favourites-and-watched-marks).
 Opening the same remote item through different entry points must address the
 same local progress record.
 
@@ -295,7 +298,8 @@ Adding another mutation requires evidence that it preserves history isolation;
 ordinary session reporting is not an allowed cleanup mechanism. If an original
 stream path cannot preserve this contract, report the incompatibility rather
 than introducing hidden shared watch-state writes. No automatic remote history
-synchronization belongs in v1.
+synchronization belongs in v1. The marks of the account chosen for a connection are the
+one open exception: they are sent only when that account makes them, never by playing.
 
 ## Authorization, credentials and lifecycle
 
@@ -375,7 +379,8 @@ Acceptance checks:
 - An allowed film and episode play from library and catalogue through our proxy
   on web, desktop and TV. Their local resume state agrees across entry points.
 - Two local users share a connection but retain independent watch state and
-  favourites; the remote account's history is unchanged after playback/seek/stop.
+  favourites; the remote account's history is unchanged after playback/seek/stop, also
+  with an account chosen for sending its marks.
 - Direct, remux/audio conversion and real transcode paths work with representative
   codecs/subtitles; no remote transcode or duplicate local conversion is started.
 - Version choice is honored; incompatible cuts do not receive a wrong resume

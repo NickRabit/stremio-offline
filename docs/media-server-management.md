@@ -430,8 +430,9 @@ this stage does not claim exhaustive remote parental-policy support.
 
 ## What this feature deliberately does not do
 
-- **Only a delete, identifying and a refresh change anything on the media server**, and only where
-  the administrator allowed it, see [Deleting](users.md#deleting-on-a-media-server) and
+- **Only a delete, identifying and a refresh change a title on the media server**, and only where
+  the administrator allowed it. The marks of one account go there only where the administrator
+  [chose it](users.md#sending-marks-to-a-media-server), see [Deleting](users.md#deleting-on-a-media-server) and
   [Identifying](users.md#identifying-on-a-media-server) on a media server. Rename, move and artwork
   upload stay out; a remote library and its history
   are local records only. The other upstream writes are the bounded playback

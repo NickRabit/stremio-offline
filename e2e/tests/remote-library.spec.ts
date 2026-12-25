@@ -29,6 +29,7 @@ async function remoteLibraries(page: Page, options: {
 } = {}) {
   const deletes: Array<{ itemId: string; body: unknown }> = [];
   const refreshed: string[] = [];
+  const states = new Map<string, Record<string, unknown>>();
   const allowed = { ...capabilities, ...(options.deletion ? { delete: true } : {}), ...(options.identify ? { identify: true, refresh: true } : {}) };
   const requests: URL[] = [];
   let sources = 0;
@@ -86,6 +87,10 @@ async function remoteLibraries(page: Page, options: {
     } else if (options.identify && url.pathname.endsWith("/refresh")) {
       refreshed.push(url.pathname.split("/").at(-2)!);
       body = { outcome: "requested" };
+    } else if (url.pathname.endsWith("/state")) {
+      const id = url.pathname.split("/").at(-2)!;
+      if (route.request().method() === "PATCH") states.set(id, { ...states.get(id), ...(route.request().postDataJSON() as object) });
+      body = { key: id, position: 0, duration: 0, favorite: false, watched: false, ...states.get(id) };
     } else if (url.pathname.endsWith("/sources")) {
       sources++;
       body = { streams: options.sources ?? [] };
@@ -103,7 +108,7 @@ async function remoteLibraries(page: Page, options: {
   await page.goto("/");
   // The section's own entry in the sidebar, not the crumb the trail now starts with.
   await page.locator(".sidebar").getByRole("button", { name: "Knihovna", exact: true }).click();
-  return { requests, deletes, refreshed, sources: () => sources };
+  return { requests, deletes, refreshed, states, sources: () => sources };
 }
 
 test.beforeAll(async ({ playwright }) => {
@@ -585,6 +590,50 @@ for (const width of [390, 1280]) {
     await expect(panel.locator(".browse-item").first()).toContainText("Metropolis");
   });
 }
+
+for (const width of [390, 1280]) {
+  test(`a film of a media server is rated in its detail at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const remote = await remoteLibraries(page, { items: () => [{ id: "m1", name: "Film One", type: "movie", providerIds: {} }] });
+    await page.locator(".remote-libraries .browse-item.library").filter({ hasText: "Remote clips" }).getByRole("button").click();
+    const panel = page.locator(".remote-browse-panel");
+    const open = () => panel.locator(".browse-item").filter({ hasText: "Film One" }).locator(".library-open").click();
+    await open();
+    const rate = panel.getByRole("button", { name: "Moje hodnocení" });
+    await expect(rate).toBeEnabled();
+    const empty = (await rate.boundingBox())!;
+    await rate.click();
+    const menu = page.getByRole("menu", { name: "Moje hodnocení" });
+    const box = (await menu.boundingBox())!;
+    expect(box.x).toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width).toBeLessThanOrEqual(width);
+    expect(box.y).toBeGreaterThanOrEqual((await rate.boundingBox())!.y);
+    expect(box.y + box.height).toBeLessThanOrEqual(800);
+    await page.screenshot({ path: `e2e/.tmp/remote-rating-${width}.png` });
+    await menu.getByRole("menuitemradio", { name: "7/10" }).click();
+    await expect.poll(() => remote.states.get("m1")).toEqual({ rating: 7 });
+    await panel.locator(".crumbs button").filter({ hasText: "Remote clips" }).click();
+    await open();
+    await expect(rate).toContainText("7/10");
+    await expect(width === 390 ? rate.locator(".title-action-short") : rate.getByText("7/10")).toBeVisible();
+    if (width === 390) expect((await rate.boundingBox())!.width).toBe(empty.width);
+    await page.screenshot({ path: `e2e/.tmp/remote-rated-${width}.png` });
+  });
+}
+
+test("rating at an open episode rates its show", async ({ page }) => {
+  const remote = await remoteLibraries(page, {
+    items: (url) => url.searchParams.get("type") === "episode" || url.pathname.endsWith("/episodes")
+      ? [{ id: "e1", name: "Pilot", type: "episode", seriesId: "s1", seasonId: "season", season: 1, episode: 1, providerIds: {} }]
+      : [{ id: "s1", name: "Show One", type: "series", providerIds: {} }],
+  });
+  await page.locator(".remote-libraries .browse-item.library").filter({ hasText: "Remote clips" }).getByRole("button").click();
+  const panel = page.locator(".remote-browse-panel");
+  await panel.locator(".browse-item").filter({ hasText: "Show One" }).locator(".library-open").click();
+  await panel.getByRole("button", { name: "Moje hodnocení" }).click();
+  await page.getByRole("menuitemradio", { name: "10/10" }).click();
+  await expect.poll(() => [...remote.states]).toEqual([["s1", { rating: 10 }]]);
+});
 
 test("an open episode offers its whole show to be identified, and the show takes the new name", async ({ page }) => {
   let name = "Show One";

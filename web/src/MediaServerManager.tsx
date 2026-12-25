@@ -153,6 +153,8 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
     runList(async () => { await api.updateMediaServer(connection.id, { enabled: !connection.enabled }); await reload(); onChanged?.(); });
   const allowChanges = (connection: MediaServerConnection, value: boolean) =>
     runList(async () => { await api.updateMediaServer(connection.id, { allowChanges: value }); await reload(); onChanged?.(); });
+  const sendMarks = (connection: MediaServerConnection, value: string) =>
+    runList(async () => { await api.updateMediaServer(connection.id, { marksFrom: value || null }); await reload(); });
   const requestRemove = (removal: Removal) => {
     removeTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     openDialog();
@@ -232,7 +234,16 @@ export function MediaServerManager({ onError, onChanged, localLibraries = [] }: 
         <div className="library-admin-controls">
           <Checkbox checked={connection.enabled} disabled={busy} onChange={() => void toggleConnection(connection)}>{t("mediaServer.enabled")}</Checkbox>
           <Checkbox checked={connection.allowChanges === true} disabled={busy} onChange={(value) => void allowChanges(connection, value)}>{t("mediaServer.allowChanges")}</Checkbox>
+          {users && <label className="media-server-marks"><span>{t("mediaServer.marksFrom")}</span>
+            <select value={connection.marksFrom ?? ""} disabled={busy} onChange={(event) => void sendMarks(connection, event.target.value)}>
+              <option value="">{t("mediaServer.marksNobody")}</option>
+              {users.filter((user) => user.id === connection.marksFrom || user.role === "admin"
+                || libraries.some((library) => library.connectionId === connection.id && library.allowedUsers.includes(user.id)))
+                .map((user) => <option key={user.id} value={user.id}>{user.username}</option>)}
+            </select>
+          </label>}
         </div>
+        {connection.marksFrom && <p className="identify-hint">{t("mediaServer.marksHint")}{connection.provider === "plex" ? ` ${t("mediaServer.marksPlex")}` : connection.provider === "emby" ? ` ${t("mediaServer.marksEmby")}` : ""}</p>}
         <ServerChanges connection={connection}/>
         <footer className="library-admin-footer">
           <button disabled={busy} onClick={(event) => { openDialog(event.currentTarget); setDiscovering(connection); }}><Library/> {t("mediaServer.libraries")}</button>

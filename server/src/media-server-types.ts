@@ -102,7 +102,15 @@ export interface MediaConnectionRecord {
   addedAt: string;
   /** Whether this app may change anything on the server. Absent means no. */
   allowChanges?: true;
+  /** The one account whose favourites, watched marks and ratings are also written to the server. */
+  marksFrom?: string;
 }
+
+/** Emby takes a rating and then neither shows it nor filters by it. */
+export const keepsRatings = (kind: MediaServerKind): boolean => kind !== "emby";
+
+/** Plex has no favourites in a library; the nearest thing is a collection everybody would see. */
+export const keepsFavorites = (kind: MediaServerKind): boolean => kind !== "plex";
 
 export interface RemoteLibraryRecord {
   id: string;
@@ -239,6 +247,7 @@ export interface AdminMediaConnection {
   generation: number;
   configured: boolean;
   allowChanges: boolean;
+  marksFrom?: string;
 }
 
 export const adminMediaConnection = (record: MediaConnectionRecord): AdminMediaConnection => ({
@@ -254,6 +263,7 @@ export const adminMediaConnection = (record: MediaConnectionRecord): AdminMediaC
   generation: record.generation,
   configured: Boolean(record.secretRef),
   allowChanges: record.allowChanges === true,
+  ...(record.marksFrom === undefined ? {} : { marksFrom: record.marksFrom }),
 });
 
 export interface PublicRemoteLibrary {

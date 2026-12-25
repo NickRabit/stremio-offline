@@ -383,17 +383,26 @@ test("a Plex title is identified only by an address Plex itself uses", async () 
   const requests: string[] = [];
   const transport = createMediaServerTransport(
     { baseUrl: `https://${host}:32400`, allowLan: false, allowLoopback: false },
-    { lookupAll, fetch: async (url, init) => { requests.push(`${init.method} ${url.split(":32400")[1]}`); return new Response("{}", { status: 200, headers: { "content-type": "application/json" } }); } },
+    { lookupAll, fetch: async (url, init) => { requests.push(`${init.method} ${url.split(":32400")[1]}`); return url.includes("/matches") ? new Response("{}", { status: 200, headers: { "content-type": "application/json" } }) : new Response("", { status: 200, headers: { "content-type": "text/html" } }); } },
     plexVocabulary,
   );
   const guid = "plex://movie/5d7768244de0ee001fcc7fed";
   await transport.requestJson("searchMatches", { ratingKey: "12", title: "A & B", year: 1927 }, "tok");
   await transport.requestJson("applyMatch", { ratingKey: "12", guid, name: "A & B" }, "tok");
   await transport.requestJson("refreshItem", { ratingKey: "12" }, "tok");
+  await transport.requestJson("watched", { ratingKey: "12", on: true }, "tok");
+  await transport.requestJson("watched", { ratingKey: "12", on: false }, "tok");
+  await transport.requestJson("rate", { ratingKey: "12", rating: 8 }, "tok");
+  await transport.requestJson("rate", { ratingKey: "12" }, "tok");
+  await assert.rejects(transport.requestJson("rate", { ratingKey: "12", rating: 0 }, "tok"), { code: "invalid-input" });
   const expected = [
     "GET /library/metadata/12/matches?manual=1&title=A+%26+B&year=1927",
     "PUT /library/metadata/12/match?guid=plex%3A%2F%2Fmovie%2F5d7768244de0ee001fcc7fed&name=A+%26+B",
     "PUT /library/metadata/12/refresh",
+    "PUT /:/scrobble?key=12&identifier=com.plexapp.plugins.library",
+    "PUT /:/unscrobble?key=12&identifier=com.plexapp.plugins.library",
+    "PUT /:/rate?key=12&identifier=com.plexapp.plugins.library&rating=8",
+    "PUT /:/rate?key=12&identifier=com.plexapp.plugins.library&rating=-1",
   ];
   assert.deepEqual(requests, expected);
   for (const bad of ["imdb://tt0017136", "plex://episode/5d77", "plex://movie/../9", "http://127.0.0.1/", ""]) {

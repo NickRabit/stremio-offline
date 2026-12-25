@@ -21,7 +21,7 @@ Two parts, in this order:
   and changeable for one library. The same rights cover local and remote
   libraries.
 - **Part B, changes on media servers.** Delete, identify and refresh on
-  Jellyfin, Emby and Plex, on top of Part A. Personal ratings come last.
+  Jellyfin, Emby and Plex, on top of Part A, then ratings and sending the marks of one account.
 
 ## What already exists
 
@@ -454,7 +454,7 @@ cannot identify titles.
 
 ### Personal ratings
 
-A separate, last step. The app has no rating of its own today.
+Done in 0.8.76. The app had no rating of its own before.
 
 - Every account can rate a film or a series from 1 to 10 and clear it. It is kept
   with the account, like favourites, for local, remote and catalogue titles. It
@@ -463,12 +463,19 @@ A separate, last step. The app has no rating of its own today.
   people would overwrite each other there. Writing to the server is off by
   default; an administrator may choose **one** account per connection whose
   ratings are sent. The same later applies to watched state.
-- Nothing is read back. Emby gets like for 6 to 10 and dislike for 1 to 5.
+- Nothing is read back. Jellyfin gets the number (`UserData.Rating`, a call that leaves the other
+  marks alone), Plex the number as well.
+- **Emby gets no rating.** The plan was like for 6 to 10 and dislike for 1 to 5. Emby 4.8 and 4.9
+  accept that call and then neither return it with the item nor filter by it (measured on
+  2026-12-25), so nobody would see it, and this app could not tell whether it was kept.
+- It is kept under the title's ids, so a title has one rating in the catalogue, in a local library
+  and on every server. A remote title nobody identified is rated by itself, and a local film
+  without a match cannot be rated.
+- An episode has no rating of its own; one given at an episode is its show's.
 
 ### Sending favourites and watched marks
 
-Asked for by the owner on 2026-12-25. Every account can already mark a title of a media
-server as a favourite here; the mark stays in this app.
+Done in 0.8.76, asked for by the owner on 2026-12-25. Before it every mark stayed in this app.
 
 - The same switch and the same **one** chosen account per connection as for ratings: its
   favourites and watched marks are also written to the server. Off by default.
@@ -477,6 +484,19 @@ server as a favourite here; the mark stays in this app.
   everybody on that server, so it is not used in its place.
 - Only a change made from then on is sent. A failed write is tried again later and never
   undoes the mark here.
+- What waits is noted on the account's own record of the title, so several changes make one
+  request with the last state, and a restart loses nothing. The waits grow from a minute to
+  six hours, and after a week the mark is given up. A title the server refuses waits by itself
+  and does not hold the others.
+- The switch is separate from **Allow changes on this server**: it touches nothing but the
+  connected account's own marks. It is not part of the settings export, and a test instance
+  sends nothing.
+- The chosen account has to be enabled and see the library at the moment of sending; until then
+  the mark waits. Changing the choice drops what waits.
+- Before each request the title is read from the server. A title that is gone, or a Plex number that
+  belongs to another title by now, takes no mark. The server has to prove who it is before a
+  "not found" counts, because a proxy may say that for a server that is off.
+- A star here belongs to the show, so a star at an episode stars the show there.
 
 ### Moves in a shared folder
 

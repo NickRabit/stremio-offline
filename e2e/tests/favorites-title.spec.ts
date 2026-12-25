@@ -1,7 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { goToView } from "./nav";
+import { goToView, reload } from "./nav";
 
 /** One star per title: a library folder bound to a catalogue film and the film's own catalogue star
  *  are one favourite, whichever side it was starred from. */
@@ -38,12 +38,31 @@ test("a bound library folder and its catalogue film are one favourite", async ({
     await tile().click();
     await expect(page.locator("main.view-title-detail")).toBeVisible();
 
+    // The account's rating is the title's too: given here, it is read at the folder and stays.
+    const rate = page.getByRole("button", { name: "Moje hodnocení" });
+    await rate.click();
+    await page.getByRole("menuitemradio", { name: "8/10" }).click();
+    await expect(rate).toContainText("8/10");
+    const folderPath = folderRow(await rows())!.path;
+    const rating = async (id: string) => ((await (await request.get(`/api/title-rating/movie/${encodeURIComponent(id)}`)).json()) as { rating: number | null }).rating;
+    await expect.poll(() => rating(`local:${folderPath}`)).toBe(8);
+    await reload(page);
+    await goToView(page, "Oblíbené");
+    await tile().click();
+    await expect(rate).toContainText("8/10");
+    await rate.press("Enter");
+    await page.keyboard.press("End");
+    await page.keyboard.press("Enter");
+    await expect(rate).toHaveText("Ohodnotit");
+    await expect.poll(() => rating("tt-e2e-movie")).toBeNull();
+
     // Unstarring the title from the catalogue takes the folder's own star with it.
     expect((await request.post("/api/watchlist", { data: { type: "movie", id: "tt-e2e-movie", favorite: false } })).ok()).toBe(true);
     expect(folderRow(await rows())?.favorite).toBe(false);
   } finally {
     await request.post("/api/library/favorite", { data: { path: relative, favorite: false } });
     await request.post("/api/watchlist", { data: { type: "movie", id: "tt-e2e-movie", favorite: false } });
+    await request.put("/api/title-rating/movie/tt-e2e-movie", { data: { rating: null } });
     await request.post("/api/library/match", { data: { path: relative, id: "", type: "movie" } });
     await rm(directory, { recursive: true, force: true });
   }

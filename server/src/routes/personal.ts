@@ -40,6 +40,7 @@ import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 import { outboxOf, queueTrackerRemoval, queueTrackerSend } from "../trackers/outbox.js";
 import type { ScrobbleReport } from "../trackers/scrobble.js";
 import type { TrackerProvider } from "../trackers/types.js";
+import { isTitleRating, ratingOf, TITLE_RATING_LIMIT, withRating } from "../title-rating.js";
 import {
   droppedIndex, effectiveTitleStatus, isTitleStatus, storedStatusOf, titleStatusKey,
   type StoredTitleStatus, type TitleStatusAnswer,
@@ -622,7 +623,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       data.watchlist = all;
       if (starredPaths.size) data.favorites = data.favorites.filter((path) => !starredPaths.has(path));
       // The title's star is one: clearing it clears the media-server records that stand for it.
-      if (!wanted) remotePersonal.clearTitleFavorites(data, key);
+      if (!wanted) remotePersonal.clearTitleFavorites(data, key, currentUser(req)?.id);
     });
     res.json({ key, favorite: wanted });
   }));
@@ -999,6 +1000,34 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       data.titleStatus = all;
     }, (before, after) => isDeepStrictEqual(before.titleStatus ?? {}, after.titleStatus ?? {}));
     res.json({ enabled: true, ...statusOfData(dataOf(req), titleType, resolved.ids, units ? { units } : undefined) });
+  }));
+  app.get("/api/title-rating/:type/:id", asyncRoute(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const type = String(req.params.type);
+    if (type !== "movie" && type !== "series") throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    const resolved = await watchedTitleIds(type, String(req.params.id), req);
+    const data = dataOf(req);
+    res.json(resolved ? { enabled: true, rating: ratingOf(data.ratings, type, remotePersonal.ratedIds(data, type, resolved.ids)) ?? null } : { enabled: false, rating: null });
+  }));
+  app.put("/api/title-rating/:type/:id", asyncRoute(async (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const type = String(req.params.type);
+    const rating = (req.body as { rating?: unknown } | undefined)?.rating;
+    const resolved = (type === "movie" || type === "series") && (rating === null || isTitleRating(rating))
+      ? await watchedTitleIds(type, String(req.params.id), req) : undefined;
+    if (!resolved) throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    const kind = type as "movie" | "series";
+    const wanted = rating as number | null;
+    const userId = currentUser(req)?.id;
+    await updateDataUnlessUnchanged(req, (data) => {
+      const ids = remotePersonal.ratedIds(data, kind, resolved.ids);
+      if ((ratingOf(data.ratings, kind, ids) ?? null) === wanted) return;
+      const next = withRating(data.ratings, kind, ids, wanted);
+      if (!next) throw savedTitlesLimit(TITLE_RATING_LIMIT);
+      data.ratings = next;
+      remotePersonal.noteRating(data, kind, resolved.ids, userId);
+    }, (before, after) => before.ratings === after.ratings || isDeepStrictEqual(before.ratings, after.ratings));
+    res.json({ enabled: true, rating: wanted });
   }));
   app.post("/api/watched", asyncRoute(async (req, res) => {
     const invalid = (): never => {

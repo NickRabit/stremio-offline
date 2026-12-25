@@ -716,6 +716,10 @@ export const api = {
     request<TitleStatusAnswer>(`/api/title-status/${type}/${encodeURIComponent(id)}`, {
       method: "PUT", body: JSON.stringify({ status, ...(name === undefined ? {} : { name }) }),
     }),
+  titleRating: (type: "movie" | "series", id: string, signal?: AbortSignal) =>
+    request<{ enabled: boolean; rating: number | null }>(`/api/title-rating/${type}/${encodeURIComponent(id)}`, { signal }),
+  setTitleRating: (type: "movie" | "series", id: string, rating: number | null) =>
+    request<{ enabled: boolean; rating: number | null }>(`/api/title-rating/${type}/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ rating }) }),
   markWatched: (body: MarkWatchedRequest) =>
     request<WatchedTitleAnswer>("/api/watched", { method: "POST", body: JSON.stringify(body) }),
   /** `seen` drops only the position, for a title just marked seen: the show's pointer stays. */
@@ -930,7 +934,7 @@ export const api = {
   /** What the connected account may change on its server. */
   mediaServerChanges: (id: string, signal?: AbortSignal) =>
     request<RemoteChangeRights>(`/api/media-servers/${encodeURIComponent(id)}/changes`, { signal }),
-  updateMediaServer: (id: string, patch: { name?: string; enabled?: boolean; allowChanges?: boolean }) =>
+  updateMediaServer: (id: string, patch: { name?: string; enabled?: boolean; allowChanges?: boolean; marksFrom?: string | null }) =>
     request<MediaServerConnection>(`/api/media-servers/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
   /** Removing a connection always revokes access now. Forgetting additionally drops the local
    *  history and favorites of every account; the remote server is never touched either way. */
@@ -997,7 +1001,7 @@ export const api = {
     request<{ streams: Stream[] }>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/sources`, { signal }).then((answer) => answer.streams),
   remoteState: (libraryId: string, itemId: string, signal?: AbortSignal) =>
     request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { signal }),
-  saveRemoteState: (libraryId: string, itemId: string, body: { position?: number; duration?: number; favorite?: boolean; watched?: boolean; mediaSourceId?: string; final?: true }) =>
+  saveRemoteState: (libraryId: string, itemId: string, body: { position?: number; duration?: number; favorite?: boolean; watched?: boolean; rating?: number | null; mediaSourceId?: string; final?: true }) =>
     reported(request<RemoteItemState>(`/api/remote-libraries/${encodeURIComponent(libraryId)}/items/${encodeURIComponent(itemId)}/state`, { method: "PATCH", headers: partyHeader(), body: JSON.stringify(body) })),
   /** The page is going away: a keepalive PATCH outlives it, so the last position still lands. */
   saveRemoteStateOnUnload: (libraryId: string, itemId: string, body: { position?: number; duration?: number; mediaSourceId?: string; final?: true }) => {

@@ -606,6 +606,16 @@ describe("LibraryTitleDetail favourite and action row", () => {
     expect(host.querySelector('button[aria-label="Status of this title"]')).toBeNull();
   });
 
+  it("keeps one rating button beside a status that arrives later for the same title", () => {
+    const props = { chips: titleChips("One film"), identityKey: "movie:tt1", rated: { type: "movie" as const, id: "tt1" }, onTitleStatus: vi.fn() };
+    const loud = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    render(props);
+    for (const status of ["watching", "finished"] as const) rerender({ ...props, titleStatus: { enabled: true, status, explicit: false } });
+    expect(host.querySelectorAll('button[aria-label="My rating"]').length).toBe(1);
+    expect(loud).not.toHaveBeenCalled();
+    loud.mockRestore();
+  });
+
   it("draws the same star off and disabled, and no row at all when there is nothing to put in it", () => {
     const onToggleFavorite = vi.fn();
     render({ favorite: false, onToggleFavorite });

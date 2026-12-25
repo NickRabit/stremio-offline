@@ -408,6 +408,8 @@ export interface MediaServerConnection {
   serverId?: string; accountId?: string; enabled: boolean; generation: number; configured: boolean;
   /** Whether titles may be changed on the server itself from here. */
   allowChanges?: boolean;
+  /** The account whose favourites, watched marks and ratings are written to the server. */
+  marksFrom?: string;
   status: MediaServerStatus;
 }
 /** One library the stored account can currently see, from a discovery call. */
@@ -496,7 +498,7 @@ export interface RemoteItemPage {
 /** The locally stored playback state of one remote item. */
 export interface RemoteItemState {
   key: string; position: number; duration: number; favorite: boolean; watched: boolean;
-  mediaSourceId?: string; updatedAt?: string;
+  rating?: number; mediaSourceId?: string; updatedAt?: string;
 }
 /** The remote identity a remote stream is played and reported under. */
 export interface RemoteStreamContext { libraryId: string; itemId: string; mediaSourceId: string; progressKey: string }

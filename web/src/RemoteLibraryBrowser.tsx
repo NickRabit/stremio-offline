@@ -2282,6 +2282,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             favoriteDisabled={!state}
             onToggleFavorite={(next) => void toggleState({ favorite: next })}
             {...(listTitle ? { onAddToList: () => setAddToListOpen(true) } : {})}
+            {...(heroItem?.type === "series" ? { rated: { libraryId: selected.id, itemId: heroItem.id } }
+              : heroItem?.type === "movie" ? { rated: { libraryId: selected.id, itemId: heroItem.id, rating: state ? state.rating ?? null : "loading" } } : {})}
             watched={state?.watched ?? false}
             watchedDisabled={!state}
             onToggleWatched={() => void toggleWatched()}
