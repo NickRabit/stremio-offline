@@ -486,14 +486,16 @@ Done in 0.8.76, asked for by the owner on 2026-12-25. Before it every mark staye
   undoes the mark here.
 - What waits is noted on the account's own record of the title, so several changes make one
   request with the last state, and a restart loses nothing. The waits grow from a minute to
-  six hours, and after a week the mark is given up.
+  six hours, and after a week the mark is given up. A title the server refuses waits by itself
+  and does not hold the others.
 - The switch is separate from **Allow changes on this server**: it touches nothing but the
   connected account's own marks. It is not part of the settings export, and a test instance
   sends nothing.
-- The chosen account has to be enabled and see the library at the moment of sending. Changing the
-  choice drops what waits.
+- The chosen account has to be enabled and see the library at the moment of sending; until then
+  the mark waits. Changing the choice drops what waits.
 - Before each request the title is read from the server. A title that is gone, or a Plex number that
-  belongs to another title by now, takes no mark.
+  belongs to another title by now, takes no mark. The server has to prove who it is before a
+  "not found" counts, because a proxy may say that for a server that is off.
 - A star here belongs to the show, so a star at an episode stars the show there.
 
 ### Moves in a shared folder

@@ -600,6 +600,8 @@ for (const width of [390, 1280]) {
     const open = () => panel.locator(".browse-item").filter({ hasText: "Film One" }).locator(".library-open").click();
     await open();
     const rate = panel.getByRole("button", { name: "Moje hodnocení" });
+    await expect(rate).toBeEnabled();
+    const empty = (await rate.boundingBox())!;
     await rate.click();
     const menu = page.getByRole("menu", { name: "Moje hodnocení" });
     const box = (await menu.boundingBox())!;
@@ -613,7 +615,8 @@ for (const width of [390, 1280]) {
     await panel.locator(".crumbs button").filter({ hasText: "Remote clips" }).click();
     await open();
     await expect(rate).toContainText("7/10");
-    await expect(rate.getByText("7/10")).toBeVisible();
+    await expect(width === 390 ? rate.locator(".title-action-short") : rate.getByText("7/10")).toBeVisible();
+    if (width === 390) expect((await rate.boundingBox())!.width).toBe(empty.width);
     await page.screenshot({ path: `e2e/.tmp/remote-rated-${width}.png` });
   });
 }

@@ -1111,7 +1111,7 @@ test("a promotion and a demotion leave the account with the grants it had", asyn
 test("the dashboard counts remote library grants and deleting an account sweeps them", async (t) => {
   const harness = await mount({
     users: [admin, bob, carol],
-    connections: [connection()],
+    connections: [{ ...connection(), marksFrom: BOB }],
     remoteLibraries: [remoteLibrary([BOB, CAROL])],
   });
   t.after(harness.close);
@@ -1126,6 +1126,7 @@ test("the dashboard counts remote library grants and deleting an account sweeps 
   const removed = await api(harness.base, `/api/users/${BOB}`, { method: "DELETE" });
   assert.equal(removed.status, 204);
   assert.deepEqual(harness.store.remoteLibraries()[0]?.allowedUsers, [CAROL], "the deleted account leaves the remote grant list");
+  assert.equal(harness.store.mediaConnections()[0]?.marksFrom, undefined, "and its marks are nobody's to send");
 });
 
 test("the last administrator cannot be demoted or switched off", async (t) => {

@@ -24,6 +24,16 @@ export function ratingOf(all: Ratings | undefined, type: Kind, ids: readonly str
   return held.sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))[0]?.value;
 }
 
+/** The ratings without the items a server no longer has. A rating of nothing else goes too. */
+export function withoutRatedItems(all: Ratings, gone: ReadonlySet<string>): Ratings {
+  return Object.fromEntries(Object.entries(all).flatMap(([key, entry]) => {
+    const { ids } = entry as StoredTitleRating;
+    const kept = ids?.filter((id) => !gone.has(id));
+    if (!kept || kept.length === ids.length) return [[key, entry]];
+    return kept.length ? [[titleStatusKey(key.startsWith("movie:") ? "movie" : "series", kept[0]!), { ...entry as StoredTitleRating, ids: kept }]] : [];
+  }));
+}
+
 /** The ratings with this title's own changed, or taken away by `null`. `undefined` means there is
  *  no room for another title. */
 export function withRating(all: Ratings | undefined, type: Kind, ids: readonly string[], value: number | null): Ratings | undefined {

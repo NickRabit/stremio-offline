@@ -32,16 +32,16 @@ describe("TitleRating", () => {
   it("shows, changes and clears the account's rating of a title", async () => {
     api.titleRating.mockResolvedValue({ enabled: true, rating: null });
     await show({ type: "movie", id: "tt1" });
-    expect(button()!.textContent).toBe("Rate");
+    expect(button()!.querySelector(".title-action-label")!.textContent).toBe("Rate");
     await pick("8/10");
     expect(api.setTitleRating).toHaveBeenLastCalledWith("movie", "tt1", 8);
-    expect(button()!.textContent).toBe("8/10");
+    expect(button()!.querySelector(".title-action-label")!.textContent).toBe("8/10");
     expect(button()!.getAttribute("aria-label")).toBe("My rating · 8/10");
     await pick("8/10");
     expect(api.setTitleRating).toHaveBeenCalledTimes(1);
     await pick("No rating");
     expect(api.setTitleRating).toHaveBeenLastCalledWith("movie", "tt1", null);
-    expect(button()!.textContent).toBe("Rate");
+    expect(button()!.querySelector(".title-action-label")!.textContent).toBe("Rate");
   });
 
   it("offers taking a rating back only where there is one", async () => {
@@ -69,7 +69,7 @@ describe("TitleRating", () => {
     await show({ libraryId: "l", itemId: "m1" });
     await pick("9/10");
     expect(api.saveRemoteState).toHaveBeenCalledWith("l", "m1", { rating: 9 });
-    expect(button()!.textContent).toBe("4/10");
+    expect(button()!.querySelector(".title-action-label")!.textContent).toBe("4/10");
     expect(host.querySelector('[role="alert"]')!.textContent).toBe("The rating could not be saved.");
   });
 
@@ -82,7 +82,7 @@ describe("TitleRating", () => {
     await pick("9/10");
     await act(async () => { answers[0]!(false); });
     await act(async () => { answers[1]!(false); });
-    expect(button()!.textContent).toBe("2/10");
+    expect(button()!.querySelector(".title-action-label")!.textContent).toBe("2/10");
   });
 
   it("holds its place until the rating is known", async () => {
@@ -90,7 +90,7 @@ describe("TitleRating", () => {
     expect(button()!.disabled).toBe(true);
     await show({ libraryId: "l", itemId: "m1", rating: 6 });
     expect(button()!.disabled).toBe(false);
-    expect(button()!.textContent).toBe("6/10");
+    expect(button()!.querySelector(".title-action-label")!.textContent).toBe("6/10");
     expect(api.remoteState).not.toHaveBeenCalled();
   });
 });

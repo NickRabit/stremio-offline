@@ -6,7 +6,7 @@ import { remoteLibraryVisibleTo } from "./media-server-access.js";
 import { ResourceError } from "./media-resources.js";
 import { isRemoteContentRef, remoteSecretStamp, type RemoteContentRef } from "./media-server-reference.js";
 import { isRemoteDownloadReference, takesRemoteCopy, type RemoteDownloadReference } from "./media-server-download.js";
-import type { UnsentMark } from "./media-server-marks.js";
+import type { MarkOutcome, UnsentMark } from "./media-server-marks.js";
 import {
   dropUnsentMarks,
   connectionScope,
@@ -294,6 +294,10 @@ const PACER_QUEUE_MAX = 128;
 const invalid = (message: string): MediaServerError => new MediaServerError("invalid-input", message);
 const notFound = (message: string): MediaServerError => new MediaServerError("not-found", message);
 const busy = (message: string): MediaServerError => new MediaServerError("busy", message);
+/** An answer about one title, where the server itself may well be all right. */
+const refusesTitle = (error: unknown): error is MediaServerError => error instanceof MediaServerError
+  && (error.code === "not-found" || error.code === "invalid-response" || error.status !== undefined && ![401, 429, 502, 503, 504].includes(error.status));
+
 const stale = (): MediaServerError => new MediaServerError("stale-generation", "The media-server configuration changed; start again.");
 
 const plexIndex = (value: unknown, field: string): number => {
@@ -2330,30 +2334,56 @@ export class MediaServerManager {
     };
   }
 
-  /** Writes one mark of the account chosen for the connection to its server. */
-  async sendMark(authority: MediaServerAuthority, connectionId: string, mark: UnsentMark): Promise<void> {
+  /** Writes one mark of the account chosen for the connection to its server. Throws where the
+   *  server or the connection fails, which any other mark would meet too. */
+  async sendMark(authority: MediaServerAuthority, connectionId: string, mark: UnsentMark): Promise<MarkOutcome> {
     const request = this.requestSignal(undefined);
     const chosen = () => {
       const user = this.currentActor(authority, request);
       const connection = this.requireConnection(connectionId);
-      const library = this.store.remoteLibraries().find((candidate) => candidate.connectionId === connection.id
-        && candidate.remoteId === mark.remoteLibraryId && (mark.libraryUuid === undefined || candidate.remoteUuid === mark.libraryUuid));
-      if (connection.marksFrom !== user.id || !library) throw notFound("That mark is not for this server.");
-      return { connection, library: this.requireVisibleLibrary(user, library.id) };
+      const connections = this.store.mediaConnections();
+      const library = connection.marksFrom !== user.id ? undefined : this.store.remoteLibraries().find((candidate) => candidate.connectionId === connection.id
+        && mark.libraries.some(({ remoteId, uuid }) => candidate.remoteId === remoteId && (uuid === undefined || candidate.remoteUuid === uuid))
+        && this.libraryVisibleTo(connections, candidate, user));
+      return { connection, library };
     };
     const { connection, library } = chosen();
-    const session = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
-    const { provider, token } = session;
-    if (!provider.setMark || !provider.setRating) throw notFound("The media server keeps no such mark.");
-    // Emby answers a mark of a title it does not have with a failure of the server.
-    const item = await this.upstream(connection, request, () => provider.detail(token, connection.accountId, mark.itemId, request));
-    if (mark.guid !== undefined && item.plexGuid !== mark.guid) throw notFound("Another title has that id now.");
-    await this.upstream(connection, request, () => {
-      if (!this.sameConnection(chosen().connection, connection)) throw stale();
-      return mark.mark === "rating"
-        ? provider.setRating!(token, connection.accountId, mark.itemId, mark.rating ?? null, request)
-        : provider.setMark!(token, connection.accountId, mark.itemId, mark.mark, mark.on, request);
+    if (!library) return "hidden";
+    const open = (refresh: boolean) => this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid, refresh }, request);
+    const session = await open(false).catch((error: unknown) => {
+      // The server does not show its account that library; an answer to a request has a status.
+      if (error instanceof MediaServerError && (error.code === "not-found" || error.code === "forbidden") && error.status === undefined) return undefined;
+      throw error;
     });
+    if (!session) return "hidden";
+    const { provider, token } = session;
+    if (!provider.setMark || !provider.setRating) return "gone";
+    // Emby answers a mark of a title it does not have with a failure of the server.
+    const look = () => this.upstream(connection, request, () => provider.detail(token, connection.accountId, mark.itemId, request));
+    try {
+      const item = await look();
+      if (mark.guid !== undefined && item.plexGuid !== mark.guid) return "gone";
+      let hidden = false;
+      await this.upstream(connection, request, async () => {
+        const now = chosen();
+        if (!this.sameConnection(now.connection, connection)) throw stale();
+        hidden = !now.library;
+        if (hidden) return;
+        return mark.mark === "rating"
+          ? provider.setRating!(token, connection.accountId, mark.itemId, mark.rating ?? null, request)
+          : provider.setMark!(token, connection.accountId, mark.itemId, mark.mark, mark.on, request);
+      });
+      return hidden ? "hidden" : "sent";
+    } catch (error) {
+      if (!refusesTitle(error)) throw error;
+      // A proxy before a stopped server refuses everything, so the server has to prove itself first.
+      await open(true);
+      if (error.code !== "not-found") return { refused: error.code };
+      return look().then(() => ({ refused: error.code }), (again: unknown) => {
+        if (again instanceof MediaServerError && again.code === "not-found") return "gone" as const;
+        throw again;
+      });
+    }
   }
 
   /** The other libraries attached here from the same server where the account may not change

@@ -59,7 +59,7 @@ export function TitleRating({ title }: { title: RatedTitle }) {
     chosen={rating}
     disabled={rating === undefined}
     columns={5}
-    keepLabel={rating != null}
+    short={rating == null ? undefined : String(rating)}
     failure={t("titleRating.failed")}
     onChoose={choose}
   />;

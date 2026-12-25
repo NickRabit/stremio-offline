@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { toCssPx } from "./ui-scale";
 
 /** One of the title's own actions that opens a list of choices, of which at most one holds. */
-export function TitleMenu<T extends string | number | null>({ icon, label, title, name, disabled = false, columns = 1, keepLabel = false, choices, chosen, hint, failure, onChoose }: {
+export function TitleMenu<T extends string | number | null>({ icon, label, title, name, disabled = false, columns = 1, short, choices, chosen, hint, failure, onChoose }: {
   icon: ReactNode;
   label: string;
   title: string;
@@ -12,8 +12,8 @@ export function TitleMenu<T extends string | number | null>({ icon, label, title
   disabled?: boolean;
   /** Draws the short choices side by side, this many in a row. */
   columns?: number;
-  /** Keeps the label where the row shows icons alone. */
-  keepLabel?: boolean;
+  /** Stands for the icon where the row shows icons alone. */
+  short?: string;
   choices: ReadonlyArray<{ value: T; label: string; name?: string; wide?: boolean }>;
   chosen: T | undefined;
   hint?: string;
@@ -125,7 +125,7 @@ export function TitleMenu<T extends string | number | null>({ icon, label, title
     <button
       ref={trigger}
       type="button"
-      className={`title-action${keepLabel ? " labelled" : ""}`}
+      className="title-action"
       disabled={disabled}
       aria-haspopup="menu"
       aria-expanded={open}
@@ -133,7 +133,7 @@ export function TitleMenu<T extends string | number | null>({ icon, label, title
       title={title}
       onClick={() => setOpen((value) => !value)}
     >
-      {icon}<span className="title-action-label">{label}</span>
+      {icon}{short !== undefined && <span className="title-action-short">{short}</span>}<span className="title-action-label">{label}</span>
     </button>
     {failed && <span className="title-status-error" role="alert">{failure}</span>}
     {open && createPortal(

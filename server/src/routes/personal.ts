@@ -1006,7 +1006,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const type = String(req.params.type);
     if (type !== "movie" && type !== "series") throw new AppError("The request is invalid.", "err.invalidRequest", 400);
     const resolved = await watchedTitleIds(type, String(req.params.id), req);
-    res.json(resolved ? { enabled: true, rating: ratingOf(dataOf(req).ratings, type, resolved.ids) ?? null } : { enabled: false, rating: null });
+    const data = dataOf(req);
+    res.json(resolved ? { enabled: true, rating: ratingOf(data.ratings, type, remotePersonal.ratedIds(data, type, resolved.ids)) ?? null } : { enabled: false, rating: null });
   }));
   app.put("/api/title-rating/:type/:id", asyncRoute(async (req, res) => {
     res.set("Cache-Control", "no-store");
@@ -1019,8 +1020,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const wanted = rating as number | null;
     const userId = currentUser(req)?.id;
     await updateDataUnlessUnchanged(req, (data) => {
-      if ((ratingOf(data.ratings, kind, resolved.ids) ?? null) === wanted) return;
-      const next = withRating(data.ratings, kind, resolved.ids, wanted);
+      const ids = remotePersonal.ratedIds(data, kind, resolved.ids);
+      if ((ratingOf(data.ratings, kind, ids) ?? null) === wanted) return;
+      const next = withRating(data.ratings, kind, ids, wanted);
       if (!next) throw savedTitlesLimit(TITLE_RATING_LIMIT);
       data.ratings = next;
       remotePersonal.noteRating(data, kind, resolved.ids, userId);

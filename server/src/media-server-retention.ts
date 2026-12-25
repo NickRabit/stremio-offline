@@ -1,5 +1,6 @@
 import { isMediaServerKind, MEDIA_SERVER_LIMITS, remoteProgressKey, type MediaConnectionRecord } from "./media-server-types.js";
 import type { RemoteLibraryRecord } from "./media-server-types.js";
+import { withoutRatedItems } from "./title-rating.js";
 import type { UserData, UserRecord } from "./users.js";
 
 /** The state one history pass reads. Structural, so a caller can look at the records without
@@ -132,9 +133,10 @@ export function dropUnsentMarks(state: RemoteHistoryState, connection: { provide
 }
 
 /** Takes titles deleted from a server out of the records of every account: what was watched
- *  stays as history, everything else goes. */
+ *  stays as history, everything else goes. The server may give the id to another title, which must
+ *  not find the old rating under it. */
 export function releaseGoneTitles(state: RemoteHistoryState, titles: { provider: string; serverId: string; itemIds: ReadonlySet<string> }, now: number): boolean {
-  let changed = false;
+  const gone = new Set<string>();
   forEachRow(state, (row, map, key) => {
     if (row.provider !== titles.provider || row.serverId !== titles.serverId || key !== row.key) return;
     const record = map[key] as Record<string, unknown>;
@@ -142,9 +144,11 @@ export function releaseGoneTitles(state: RemoteHistoryState, titles: { provider:
     if (!titles.itemIds.has(row.itemId) && !(typeof seriesId === "string" && titles.itemIds.has(seriesId))) return;
     delete map[key];
     if (record.watched === true) map[goneKey(key, now)] = { ...record, favorite: false, position: 0, duration: 0 };
-    changed = true;
+    gone.add(key);
   });
-  return changed;
+  if (!gone.size) return false;
+  for (const data of Object.values(state.userData ?? {})) if (data.ratings) data.ratings = withoutRatedItems(data.ratings, gone);
+  return true;
 }
 
 /** Marks the history of one removed scope as orphaned, once. A row whose countdown is already

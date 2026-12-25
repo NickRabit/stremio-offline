@@ -125,6 +125,7 @@ a.detail-rate:focus-visible,.library-detail-chips>a.title-action:focus-visible{o
    controls beside the kind rather than as more scores. */
 .library-detail-chips>.title-action{flex:0 0 auto;display:inline-flex;align-items:center;justify-content:center;gap:5px;height:24px;min-height:24px;padding:0 9px;border:1px solid var(--line);border-radius:99px;background:#0b0e13cc;color:var(--muted);font-size:10px;font-weight:800;letter-spacing:.02em;line-height:1;white-space:nowrap}
 .library-detail-chips>.title-action svg{width:13px;height:13px}
+.title-action-short{display:none;color:var(--text);font-size:11px}
 .library-detail-chips>.title-action:hover,.library-detail-chips>.title-action:focus-visible{border-color:#ffffff40;color:var(--text)}
 /* Left: the kind, the trailer and the age rating. Right: the favourite, Add to list and following
    (the caller's row draws the follow chip first). The spacer between them sits with the panel's. */
@@ -2882,8 +2883,8 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
      line with it instead of wrapping the last link onto a row of its own. */
   .library-title-detail .detail-chips .follow-chip-label,.library-title-detail .detail-chips .title-action-label,.detail-panel .follow-chip-label{display:none}
   .library-title-detail .detail-chips .title-action{padding:0;aspect-ratio:1}
-  .library-title-detail .detail-chips .title-action.labelled{padding:0 9px;aspect-ratio:auto}
-  .library-title-detail .detail-chips .title-action.labelled .title-action-label{display:inline}
+  .library-title-detail .detail-chips .title-action:has(.title-action-short) svg{display:none}
+  .library-title-detail .detail-chips .title-action-short{display:inline}
   /* Play has to come up on a phone: the synopsis keeps two lines here (the rest is behind More)
      and the copy sits a little tighter under the chips. */
   .library-title-detail .library-detail-synopsis.is-clamped{-webkit-line-clamp:2}

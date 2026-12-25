@@ -217,6 +217,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     remotePersonal: {
       clearTitleFavorites: (_data: unknown, typeId: string) => { clearedTitles.push(typeId); },
       noteRating: () => undefined,
+      ratedIds: (_data: unknown, _type: unknown, ids: string[]) => ids,
       forgetTitlePositions: async (_userId: string | undefined, keys: ReadonlySet<string>) => { forgottenTitles.push([...keys]); },
       cards: async (_authority: unknown, options: { filter: string; skip?: number; limit?: number }) => {
         remoteCalls.push({ filter: options.filter, skip: options.skip ?? 0, limit: options.limit ?? 60 });
