@@ -540,6 +540,9 @@ Plex 1.43.6), and built on it:
   ratings, seasons and series included. On Plex an id without a matching `guid` has to be the same
   twice, because Plex may show a new title first and join it with the old one a moment later.
 - Until then the title cannot be deleted, identified or moved again, and its marks are not sent.
+  Nothing may come to the place it left, because some servers number titles by their place.
+- Jellyfin 10.11.11 can lose the episodes of a moved series from its list a few seconds after it
+  shows them. The app looks once more half a minute later and asks it to read the series again.
 
 ### Documents that change with it
 
