@@ -49,13 +49,33 @@ def _look(width, height, inner):
         image(x + width - 42, y + 10, 32, 32, "watched.png", "<visible>!String.IsEmpty(ListItem.Property(watched))</visible>")))
 
 
+def _face(x, y, side=68):
+    """The icon a card without a picture shows, centred on `x`, `y`."""
+    return image(x - side // 2, y - side // 2, side, side, "icon-$INFO[ListItem.Property(face)].png",
+                 "<visible>!String.IsEmpty(ListItem.Property(face)) + String.IsEmpty(ListItem.Art(card))</visible>", tint(TEXT))
+
+
+def tile(width, height, focused):
+    """A library: its picture on the left, the name and what is in it on the right."""
+    here, x, y, picture = "Control.HasFocus($LIST)", MARGIN_X, MARGIN_Y, 264
+    look = image(x, y, width, height, "round.png", attributes=tint(COLORS["Panel"], 16)) + (
+        image(x, y, width, height, "round.png", "<visible>%s</visible>" % here, tint(PANEL, 16)) if focused else "")
+    look += image(x, y, picture, height, "tile-left.png", attributes=tint(LINE)) + _face(x + picture // 2, y + height // 2, 92)
+    look += image(x, y, picture, height, "$INFO[ListItem.Art(card)]", '<aspectratio scalediffuse="false">scale</aspectratio>', ' background="true" diffuse="tile-left.png"')
+    counted = "<visible>!String.IsEmpty(ListItem.Property(count))</visible>"
+    look += image(x + picture - 98, y + 16, 82, 40, "round.png", counted, tint("DB" + BACKGROUND[2:], 16)) + label(
+        x + picture - 98, y + 16, 82, 40, "font10", TEXT, "[B]$INFO[ListItem.Property(count)][/B]", "<align>center</align><aligny>center</aligny>" + counted)
+    look += label(x + picture + 32, y + height // 2 - 52, width - picture - 64, 46, "font30_title", TEXT, "$INFO[ListItem.Label]") + label(
+        x + picture + 32, y + height // 2 + 6, width - picture - 64, 36, "font12", MUTED, "$INFO[ListItem.Label2]")
+    return look + (image(x - 4, y - 4, width + 8, height + 8, "card-focus.png", "<visible>%s</visible>" % here, tint(ACCENT2, 28)) if focused else "")
+
+
 def card(width, focused, height=CARD):
     """One card with its name and a second line. The chosen one of the list in use stands out."""
     here = "Control.HasFocus($LIST)"
     middle_x, middle_y = MARGIN_X + width // 2, MARGIN_Y + height // 2
     missing = "String.IsEmpty(ListItem.Art(card)) + String.IsEmpty(ListItem.Property(blank)) + String.IsEmpty(ListItem.Property(face))"
-    look = _look(width, height, image(middle_x - 34, middle_y - 34, 68, 68, "icon-film.png", "<visible>%s</visible>" % missing, tint(MUTED))
-                 + image(middle_x - 34, middle_y - 34, 68, 68, "icon-$INFO[ListItem.Property(face)].png", "<visible>!String.IsEmpty(ListItem.Property(face))</visible>", tint(TEXT)))
+    look = _look(width, height, image(middle_x - 34, middle_y - 34, 68, 68, "icon-film.png", "<visible>%s</visible>" % missing, tint(MUTED)) + _face(middle_x, middle_y))
     # What the page stands for is outlined even while the focus is elsewhere.
     look += image(MARGIN_X, MARGIN_Y, width, height, "card-chosen.png", "<visible>!String.IsEmpty(ListItem.Property(chosen))%s</visible>" % (" + !" + here if focused else ""), tint("BF" + TEXT[2:], 24))
     if focused:
@@ -158,18 +178,19 @@ def _account_item(right):
     own, focus, here = 43, "Control.HasFocus(43)", "String.IsEqual(Window.Property(here),43)"
     button = ('<control type="button" id="43"><width>76</width><height>72</height><label></label>'
               '<texturefocus%s>round.png</texturefocus><texturenofocus></texturenofocus>%s</control>') % (tint(PANEL, 16), right)
-    face = image(19, 17, 38, 38, "round.png", "<visible>String.IsEmpty(Window.Property(account.avatar))</visible>",
-                 tint("$INFO[Window.Property(account.color)]", 16))
-    face += label(19, 21, 38, 28, "font13", "FFFFFFFF", "$INFO[Window.Property(account.initial)]",
-                  "<align>center</align><visible>String.IsEmpty(Window.Property(account.avatar))</visible>")
-    face += image(19, 17, 38, 38, "$INFO[Window.Property(account.avatar)]",
-                  '<visible>String.IsNotEmpty(Window.Property(account.avatar))</visible><aspectratio scalediffuse="false">scale</aspectratio>')
+    face = image(16, 14, 44, 44, "circle.png", "<visible>String.IsEmpty(Window.Property(account.avatar))</visible>",
+                 tint("$INFO[Window.Property(account.color)]"))
+    face += label(16, 14, 44, 44, "font12", "FFFFFFFF", "$INFO[Window.Property(account.initial)]",
+                  "<align>center</align><aligny>center</aligny><visible>String.IsEmpty(Window.Property(account.avatar))</visible>")
+    face += image(16, 14, 44, 44, "$INFO[Window.Property(account.avatar)]",
+                  '<visible>String.IsNotEmpty(Window.Property(account.avatar))</visible><aspectratio scalediffuse="false">scale</aspectratio>', ' background="true" diffuse="circle.png"')
     return button + image(0, 0, 76, 72, "round-focus.png", "<visible>%s</visible>" % focus, tint(ACCENT2, 20)) + face
 
 
 def to_rail():
-    """Left out of the content leads to the page's own place in the rail."""
-    return "".join('<onleft condition="String.IsEqual(Window.Property(here),%d)">%d</onleft>' % (own, own) for own, _, _ in SECTIONS)
+    """Left out of the content leads to the page's own place in the rail. While the window loads, `here` is empty; a group of
+    buttons with no way left at that moment would lead from its first button to its last for good."""
+    return '<onleft condition="String.IsEmpty(Window.Property(here))">45</onleft>' + "".join('<onleft condition="String.IsEqual(Window.Property(here),%d)">%d</onleft>' % (own, own) for own, _, _ in SECTIONS)
 
 
 def button(own, left, top, width, height, words, more=""):

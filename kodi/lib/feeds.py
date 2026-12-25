@@ -2,7 +2,7 @@
 
 from . import model, sections
 from .api import ApiError
-from .browse import FIRST, LIST, GridPage
+from .browse import LEAD, LIST, GridPage
 from .browse_model import FILTER, near_end
 from .shell import explain, say, text, tv, tv_count
 
@@ -37,9 +37,12 @@ class FeedPage(GridPage):
         self.draw_rail()
         self.name_page()
         if self.FILTERED:
-            for at, name in enumerate(FILTERS):
-                self.setProperty("filter%d" % at, tv("resume_filter_" + name))
+            self._name_filters(tv("resume_filter_" + name) for name in FILTERS)
         self._reload()
+
+    def _name_filters(self, names):
+        for at, words in enumerate(names):
+            self.setProperty("filter%d" % at, words)
 
     def name_page(self):
         """Writes the heading."""
@@ -48,8 +51,7 @@ class FeedPage(GridPage):
         self.fresh()
         self._clear()
         self.skip, self.done = 0, False
-        if self.FILTERED:
-            self.setProperty("picked", str(self.filter))
+        self.setProperty("picked", str(self.filter))
         self.setProperty("note", "")
         self.setProperty("state", "loading")
         self._claim()
@@ -151,10 +153,10 @@ class FeedPage(GridPage):
         self.setFocusId(LIST if self.cards else self.top_button())
 
     def top_button(self):
-        return FILTER + self.filter if self.FILTERED else FIRST
+        return FILTER + self.filter if self.getProperty("filter%d" % self.filter) else super().top_button()
 
     def clicked(self, control):
-        if self.FILTERED and FILTER <= control < FILTER + len(FILTERS):
+        if FILTER <= control < FILTER + len(FILTERS):
             if control - FILTER != self.filter:
                 self.filter = control - FILTER
                 self._reload()
@@ -207,6 +209,8 @@ class FavouritesPage(FeedPage):
 
 
 class ListsPage(FeedPage):
+    """The account's lists; once somebody shares one with it, two buttons tell them apart."""
+
     HERE, FILTERED = sections.LISTS, False
 
     def __init__(self, *args, **about):
@@ -216,25 +220,23 @@ class ListsPage(FeedPage):
     def name_page(self):
         self.setProperty("eyebrow", tv("nav_lists"))
         self.setProperty("heading", tv("nav_lists"))
-        self.setProperty("first", text(32021))
 
     def ask(self, skip):
         answer = self.client.lists() or {}
         self.stored = answer.get("available") is not False
         found = [one for one in answer.get("lists") or [] if isinstance(one, dict)]
-        return {"items": [one for one in found if one.get("own")] + [one for one in found if not one.get("own")]}
+        shared = [one for one in found if not one.get("own")]
+        if not shared:
+            self.filter = 0
+        self._name_filters((tv("lists_own"), tv("lists_shared")) if shared else ("", ""))
+        self.setProperty("picked", str(self.filter))
+        return {"items": shared if self.filter else [one for one in found if one.get("own")]}
 
     def make(self, raw):
         return model.list_card(raw, tv, lambda count: tv_count("lists_count", count)) if raw.get("id") else None
 
     def empty(self):
         return tv("lists_empty" if self.stored else "lists_unavailable")
-
-    def clicked(self, control):
-        if control == FIRST:
-            self._reload()
-        else:
-            super().clicked(control)
 
 
 class ListPage(FeedPage):
@@ -251,7 +253,7 @@ class ListPage(FeedPage):
     def name_page(self):
         self.setProperty("eyebrow", tv("nav_lists"))
         self.setProperty("heading", self.name)
-        self.setProperty("first", tv("lists_unpin" if self.pinned else "lists_pin"))
+        self.setProperty("lead", tv("lists_unpin" if self.pinned else "lists_pin"))
 
     def ask(self, skip):
         answer = self.client.list_titles(self.own, skip)
@@ -269,7 +271,7 @@ class ListPage(FeedPage):
         return tv("lists_empty_list")
 
     def clicked(self, control):
-        if control != FIRST:
+        if control != LEAD:
             super().clicked(control)
         elif not self.pinning:
             self.pinning = True

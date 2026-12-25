@@ -362,7 +362,8 @@ class Home(Railed, RowsPage):
     def go(self, own, **about):
         """Opens a section, then the one chosen in its rail, until the person is back here."""
         while own and own != HOME and not self.session.closing:
-            own, about = self.session.show(page_of(own), "stremio-browse.xml", **about), {}
+            page = page_of(own)
+            own, about = self.session.show(page, page.SKIN, **about), {}
         self.content()
 
     def clicked(self, control):

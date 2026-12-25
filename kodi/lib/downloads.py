@@ -78,6 +78,7 @@ def numbers(job):
 
 
 class DownloadsPage(sections.Railed, Page):
+    SKIN = "stremio-downloads.xml"
     HERE = sections.DOWNLOADS
 
     def __init__(self, *args, **about):

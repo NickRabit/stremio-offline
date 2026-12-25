@@ -5,7 +5,7 @@ import threading
 import unittest
 from unittest import mock
 
-from .test_pages import Client, Session, until
+from .test_pages import Client, Session, press, until
 from . import fake_kodi
 
 from lib.api import ApiError  # noqa: E402
@@ -58,29 +58,29 @@ class LibraryTest(unittest.TestCase):
         page = self.open(found, {"items": items})
         self.assertTrue(until(lambda: page.getProperty("state") == "ready" and not page._busy))
         self.assertEqual(page.getProperty("heading"), "Movies")
-        self.assertEqual(page.getProperty("first"), "All titles")
+        self.assertEqual((page.getProperty("lead"), page.getProperty("first")), ("Search", "All"))
         self.assertEqual(page.getFocusId(), 100)
         cards = page.cards
-        self.assertEqual([one["id"] for one in cards], ["m", "s", "sea", "e", "f"])
-        self.assertEqual([one["under"] for one in cards], ["1999", "2010", "", "S01E02", ""])
-        self.assertEqual([one["poster"] for one in cards], ["/m", "/s", "/sea", "/e", "/f"])
-        for one, own in zip(cards, ("m", "s", "sea", "e")):
+        self.assertEqual([one["id"] for one in cards], ["m", "s", "f"])
+        self.assertEqual([one["under"] for one in cards], ["1999", "2010", ""])
+        self.assertEqual([one["poster"] for one in cards], ["/m", "/s", "/f"])
+        for one, own in zip(cards, ("m", "s")):
             self.assertEqual(one["page"], ("remote", "lib", own))
             self.assertNotIn("parent", one)
-        self.assertEqual(cards[4]["page"], ("remote-library", found))
-        self.assertIs(cards[4]["page"][1], found)
-        self.assertEqual(cards[4]["parent"], "f")
-        self.assertEqual([row.label for row in page.getControl(100).items], ["Movie", "Series", "Season 1", "Pilot", "Shows"])
+        self.assertEqual(cards[2]["page"], ("remote-library", found))
+        self.assertIs(cards[2]["page"][1], found)
+        self.assertEqual(cards[2]["parent"], "f")
+        self.assertEqual([row.label for row in page.getControl(100).items], ["Movie", "Series", "Shows"])
 
         empty = self.open(found, {"items": []})
         self.assertTrue(until(lambda: empty.getProperty("state") == "ready" and not empty._busy))
-        self.assertEqual((empty.getProperty("note"), empty.getFocusId(), empty.cards), ("The library is empty", 21, []))
+        self.assertEqual((empty.getProperty("note"), empty.getFocusId(), empty.cards), ("Nothing to show in this library.", 23, []))
 
     def test_pages_follow_the_cursor_and_a_failed_page_is_kept(self):
         calls = []
 
-        def answer(own, titles, parent, cursor):
-            calls.append((titles, parent, cursor))
+        def answer(own, mode, parent, cursor, kind):
+            calls.append((mode, parent, cursor))
             if cursor is None:
                 return {"items": [item("t%d" % n, "movie", "T%d" % n, year=2000) for n in range(30)], "cursor": "c2"}
             if len(calls) == 2:
@@ -89,7 +89,7 @@ class LibraryTest(unittest.TestCase):
 
         page = self.open(library(), answer)
         self.assertTrue(until(lambda: len(page.cards) == 30 and not page._busy))
-        self.assertEqual(calls, [(True, None, None)])
+        self.assertEqual(calls, [("titles", None, None)])
         page.getControl(100).at = 29
         page.onAction(MOVE)
         self.assertTrue(until(lambda: len(calls) == 2 and not page._busy))
@@ -98,7 +98,7 @@ class LibraryTest(unittest.TestCase):
         page.getControl(100).at = 29
         page.onAction(MOVE)
         self.assertTrue(until(lambda: len(page.cards) == 34 and page.done and not page._busy))
-        self.assertEqual(calls[2], (True, None, "c2"))
+        self.assertEqual(calls[2], ("titles", None, "c2"))
 
     def test_a_page_that_adds_nothing_new_is_passed_and_a_repeated_cursor_is_the_end(self):
         pages = [{"items": [item("t%d" % n, "movie", "T%d" % n) for n in range(5)], "cursor": "c"},
@@ -111,51 +111,42 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual([one["id"] for one in page.cards], ["t0", "t1", "t2", "t3", "t4", "t5", "t6"])
         self.assertEqual([one["id"] for one in pages[0]["items"]], ["t7"])
 
-    def test_titles_and_folders_and_plex_and_a_folder(self):
-        seen = []
+    def test_a_library_opens_as_titles_or_folders_and_a_folder_lists_what_is_in_it(self):
+        for found, parent, mode in (
+                (library(mode="folders"), None, "folders"), (library(mode=None), None, "titles"),
+                (dict(library(mode=None), type="mixed"), None, "folders"),
+                (library(provider="plex", mode="folders"), None, "titles"), (library(provider="plex"), "fld", "folders")):
+            page = self.open(found, {"items": [item("m", "movie", "Movie")]}, parent=parent, name="Shows")
+            self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
+            self.assertEqual((page.client.asked[-1], page.getProperty("heading")),
+                             (("remote_page", "lib", mode, parent, None, None), "Shows" if parent else found["name"]))
 
-        def answer(own, titles, parent, cursor):
-            seen.append((own, titles, parent, cursor))
-            return {"items": [item("m", "movie", "Movie", year=2001)]}
+    def test_the_type_is_chosen_in_the_side_panel_and_folders_stay(self):
+        items = [item("f", "folder", "Inside"), item("m", "movie", "Movie"), item("s", "series", "Series"), item("e", "episode", "Pilot")]
+        page = self.open(library(mode="folders"), {"items": items})
+        self.assertTrue(until(lambda: len(page.cards) == 4))
+        for words, kind, shown in (("Movies", "movie", ["f", "m"]), ("Series", "series", ["f", "s", "e"]), ("All", None, ["f", "m", "s", "e"])):
+            page.onClick(21)
+            press(page, words)
+            self.assertTrue(until(lambda: [one["id"] for one in page.cards] == shown), words)
+            self.assertEqual((page.client.asked[-1][-1], page.getProperty("first")), (kind, words))
 
-        folders = self.open(library(mode="folders"), answer)
-        self.assertTrue(until(lambda: folders.getProperty("state") == "ready"))
-        self.assertEqual(folders.getProperty("first"), "Folders")
-        self.assertEqual(seen[-1], ("lib", False, None, None))
-        folders.onClick(21)
-        self.assertTrue(until(lambda: folders.getProperty("first") == "All titles" and len(seen) == 2 and not folders._busy))
-        self.assertEqual(seen[-1], ("lib", True, None, None))
-
-        plain = self.open(library(mode=None), answer)
-        self.assertTrue(until(lambda: plain.getProperty("first") == "All titles" and not plain._busy))
-        self.assertTrue(seen[-1][1])
-
-        plex = self.open(library(provider="plex", mode="folders"), answer)
-        self.assertTrue(until(lambda: plex.getProperty("first") == "Refresh" and not plex._busy))
-        self.assertEqual(seen[-1][1:], (True, None, None))
-        before = len(seen)
-        plex.onClick(21)
-        self.assertTrue(until(lambda: len(seen) > before and not plex._busy))
-        self.assertEqual(seen[-1][1:], (True, None, None))
-        self.assertEqual(plex.getProperty("first"), "Refresh")
-
-        inside = self.open(library(provider="plex"), answer, parent="fld", name="Shows")
-        self.assertTrue(until(lambda: inside.getProperty("state") == "ready" and not inside._busy))
-        self.assertEqual(inside.getProperty("heading"), "Shows")
-        self.assertEqual(inside.getProperty("first"), "Refresh")
-        self.assertEqual(seen[-1], ("lib", False, "fld", None))
-        before = len(seen)
-        inside.onClick(21)
-        self.assertTrue(until(lambda: len(seen) > before and not inside._busy))
-        self.assertEqual(seen[-1], ("lib", False, "fld", None))
+    def test_a_folder_borrows_the_posters_of_what_is_inside(self):
+        client = Client(remote_page={"items": [item("f", "folder", "Inside"), item("g", "folder", "Own", poster="/g")]},
+                        remote_preview={"posters": ["/a", "/b"], "mosaic": "/mosaic?c=2&shape=wide&parent=f"})
+        page = RemoteLibraryPage(session=Session(client), card=page_of(dict(library(mode="folders"), mosaic=True)))
+        page.onInit()
+        self.assertTrue(until(lambda: page.cards and page.cards[0]["poster"]))
+        self.assertEqual([one["poster"] for one in page.cards], ["/mosaic?c=2&parent=f&shape=poster", "/g"])
+        self.assertEqual([one for one in client.asked if one[0] == "remote_preview"], [("remote_preview", "lib", "f")])
 
     def test_a_failed_library_can_be_tried_again_and_a_lost_sign_in_leaves(self):
         answers = [ApiError(500, "x", "Down"), {"items": [item("m", "movie", "Movie", year=2001)]}]
         page = self.open(library(mode="folders"), lambda *args: answers.pop(0))
         self.assertTrue(until(lambda: page.getProperty("state") == "failed" and page.getFocusId() == 9))
         page.onClick(9)
-        self.assertTrue(until(lambda: page.cards and page.getProperty("first") == "Folders" and not page._busy))
-        self.assertEqual(page.client.asked[-1][1:], ("lib", False, None, None))
+        self.assertTrue(until(lambda: page.cards and page.getProperty("first") == "All" and not page._busy))
+        self.assertEqual(page.client.asked[-1][1:], ("lib", "folders", None, None, None))
 
         gone = self.open(library(), ApiError(401, "x", "Out"))
         self.assertTrue(until(lambda: gone.session.left == "auth"))

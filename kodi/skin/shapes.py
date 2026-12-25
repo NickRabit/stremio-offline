@@ -31,6 +31,7 @@ def write(media, sizes):
     for name, (width, height) in sizes.items():
         _save(media, "mask-%s.png" % name, width, height, lambda x, y: _cover(x, y, width, height, CARD_CORNER))
         _save(media, "mask-%s-bar.png" % name, width, 8, lambda x, y: _cover(x, y + height - 8, width, height, CARD_CORNER))
+    _save(media, "tile-left.png", 264, 328, lambda x, y: _cover(x, y, 264 + 40, 328, BUTTON_CORNER))
     _save(media, "round.png", SIDE, SIDE, lambda x, y: _cover(x, y, SIDE, SIDE, BUTTON_CORNER))
     ring = _ring(BUTTON_CORNER, 3)
     _save(media, "round-soft.png", SIDE, SIDE, lambda x, y: max(ring(x, y), 0.34 * _cover(x, y, SIDE, SIDE, BUTTON_CORNER)))

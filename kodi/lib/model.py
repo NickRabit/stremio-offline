@@ -173,6 +173,14 @@ def title_card(raw, kind=None):
                  "year": str(raw.get("releaseInfo") or raw.get("year") or "")[:4], "poster": raw.get("poster"), "wide": raw.get("background")})
 
 
+def mosaic(address):
+    """The composed picture of a folder in the shape of a poster."""
+    if not address:
+        return None
+    base, _, asked = address.partition("?")
+    return base + "?" + "&".join([part for part in asked.split("&") if part and part.split("=")[0] != "shape"] + ["shape=poster"])
+
+
 def favourite_card(raw):
     """A card for an entry of the Favourites page."""
     kind = raw.get("kind")

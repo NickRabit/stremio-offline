@@ -2,10 +2,18 @@
 
 from . import remote_model
 from .api import ApiError
-from .browse import FIRST, GridPage
+from .browse import LEAD, FIRST, GridPage, open_search
 from .browse_model import near_end
 from .sections import LIBRARIES
-from .shell import text, tv
+from .shell import tv
+from .side import option
+
+TYPES = {None: "catalog_all_genres", "movie": "media_server_filter_movies", "series": "media_server_filter_series"}
+
+
+def preview(card):
+    """Whether a card borrows its picture from what is inside: a folder, or a show nobody recognised."""
+    return not card["poster"] and card["kind"] in ("folder", "series")
 
 
 class RemoteLibraryPage(GridPage):
@@ -18,7 +26,8 @@ class RemoteLibraryPage(GridPage):
         page = self.card.get("page") if isinstance(self.card.get("page"), (tuple, list)) else ()
         self.library = page[1] if len(page) > 1 and isinstance(page[1], dict) else {}
         self.parent = self.card.get("parent")
-        self.titles = True
+        self.mode = remote_model.mode(self.library, self.parent)
+        self.kind = None
         self.cursor = None
         self.seen = set()
         self.done = True
@@ -26,18 +35,13 @@ class RemoteLibraryPage(GridPage):
     def start(self):
         self.draw_rail()
         self.setProperty("eyebrow", tv("nav_library"))
-        self.titles = remote_model.opening_titles(self.library, self.parent)
+        self.setProperty("lead", tv("tv_nav_search"))
         self._reload()
 
     def _heading(self):
         if self.parent:
             return str(self.card.get("name") or "")
         return str(self.library.get("name") or self.card.get("name") or "")
-
-    def _label(self):
-        if remote_model.reloads(self.library, self.parent):
-            return text(32021)
-        return text(32082 if self.titles else 32081)
 
     def _reload(self):
         self.fresh()
@@ -46,24 +50,33 @@ class RemoteLibraryPage(GridPage):
         self.seen = set()
         self.done = False
         self.setProperty("heading", self._heading())
-        self.setProperty("first", self._label())
-        self.setProperty("second", "")
+        self.setProperty("first", tv(TYPES[self.kind]))
         self.setProperty("note", "")
         self.setProperty("state", "loading")
         self._claim()
         self.work(self._load)
 
-    def _toggle(self):
-        if not remote_model.reloads(self.library, self.parent):
-            self.titles = not self.titles
-        self._reload()
+    def _pick_type(self):
+        def pick(kind):
+            if kind != self.kind:
+                self.kind = kind
+                self._reload()
+        self.open_side(tv("tv_library_type_panel"), [option(tv(words), lambda kind=kind: pick(kind), on=kind == self.kind) for kind, words in TYPES.items()])
+
+    def _search(self):
+        place = {"libraryId": self.library.get("id")}
+        if self.parent:
+            place["parentId"] = self.parent
+        open_search(self, {"sources": ["local", "remote"], "source": "remote", "library": place, "title": self._heading()})
 
     def retry(self):
         self._reload()
 
     def clicked(self, control):
         if control == FIRST:
-            self._toggle()
+            self._pick_type()
+        elif control == LEAD:
+            self._search()
         else:
             super().clicked(control)
 
@@ -90,7 +103,7 @@ class RemoteLibraryPage(GridPage):
     def _pages(self, turn, first):
         while self.current(turn) and not self.done:
             try:
-                page = self.client.remote_page(self.library.get("id"), self.titles, None if self.titles else self.parent, self.cursor)
+                page = self.client.remote_page(self.library.get("id"), self.mode, self.parent, self.cursor, self.kind)
             except ApiError as error:
                 if error.status == 401 or first:
                     raise
@@ -103,15 +116,17 @@ class RemoteLibraryPage(GridPage):
             with self.lock:
                 if not self.current(turn):
                     return
-                for card in remote_model.cards(items, self.library):
+                for card in remote_model.cards(remote_model.offered(items, self.mode, self.kind), self.library):
                     if card["id"] in self.seen:
                         continue
                     self.seen.add(card["id"])
                     fresh.append(card)
                 if fresh:
                     self._add_cards(fresh)
+            if self.library.get("mosaic") and any(preview(card) for card in fresh):
+                self.work(self._previews, fresh)
             if first:
-                self.setProperty("note", "" if self.cards else text(32076))
+                self.setProperty("note", "" if self.cards else tv("media_server_empty_items"))
                 self.setProperty("state", "ready")
                 self.focus_list()
                 first = False
@@ -121,3 +136,10 @@ class RemoteLibraryPage(GridPage):
             self.cursor = cursor
             if not near_end(self._place(), len(self.cards)):
                 return
+
+    def _previews(self, turn, cards):
+        for card in cards:
+            if not self.current(turn):
+                return
+            if preview(card):
+                self.borrow_picture(turn, card, self.library.get("id"), card["id"])

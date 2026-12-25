@@ -52,7 +52,7 @@ def names(page):
 class ResumeTest(unittest.TestCase):
     def test_pages_come_at_the_end_and_a_card_plays_as_on_home(self):
         page = opened(ResumePage, {"resume": paged([film(n, pending=n == 1) for n in range(130)])})
-        self.assertEqual((len(page.cards), page.getFocusId(), page.getProperty("wide"), page.getProperty("here")), (60, 100, "1", "46"))
+        self.assertEqual((len(page.cards), page.getFocusId(), page.getProperty("shape"), page.getProperty("here")), (60, 100, "wide", "46"))
         page.getControl(100).at = 47
         page.onAction(Action(4))
         self.assertFalse(page._busy)
@@ -119,9 +119,14 @@ class FavouritesTest(unittest.TestCase):
 class ListsTest(unittest.TestCase):
     LISTS = [{"id": "s", "name": "Theirs", "own": False, "count": 2, "owner": {"name": "Eva"}}, {"id": "m", "name": "Mine", "own": True, "count": 5, "pinned": True, "posters": ["/p"]}]
 
-    def test_own_lists_come_first_and_one_opens(self):
+    def test_own_and_shared_lists_have_their_buttons_and_one_opens(self):
         page = opened(ListsPage, {"lists": {"lists": self.LISTS}})
-        self.assertEqual([(card["name"], card["under"]) for card in page.cards], [("Mine", "5 titles · On Home"), ("Theirs", "2 titles · From Eva")])
+        rows = lambda: [(card["name"], card["under"]) for card in page.cards]
+        self.assertEqual((rows(), page.getProperty("filter1")), ([("Mine", "5 titles · On Home")], "Shared with me"))
+        page.onClick(32)
+        self.assertTrue(until(lambda: rows() == [("Theirs", "2 titles · From Eva")]))
+        page.onClick(31)
+        self.assertTrue(until(lambda: len(rows()) == 1 and rows()[0][0] == "Mine" and not page._busy))
         shown = []
         page.session.show = lambda window, xml, **about: shown.append((window.__name__, about["card"]["page"]))
         page.onClick(100)
@@ -140,14 +145,14 @@ class ListsTest(unittest.TestCase):
         card = {"name": "Mine", "page": ("list", "m"), "pinned": False}
         answer = {"list": {"id": "m", "name": "Mine", "pinned": False}, "items": [{"type": "movie", "id": "tt1", "name": "One", "year": "2020"}], "total": 1}
         page = opened(ListPage, {"list_titles": answer, "pin_list": {}}, card=card)
-        self.assertEqual((names(page), page.cards[0]["open"], page.getProperty("first")), (["One"], {"type": "movie", "id": "tt1"}, "Pin to Home"))
-        page.onClick(21)
-        self.assertEqual(page.getProperty("first"), "Unpin from Home")
+        self.assertEqual((names(page), page.cards[0]["open"], page.getProperty("lead")), (["One"], {"type": "movie", "id": "tt1"}, "Pin to Home"))
+        page.onClick(23)
+        self.assertEqual(page.getProperty("lead"), "Unpin from Home")
         self.assertTrue(until(lambda: ("pin_list", "m", True) in page.client.asked and not page.pinning))
         page.client.answers["pin_list"] = ApiError(502, "x", "Down")
-        page.onClick(21)
+        page.onClick(23)
         self.assertTrue(until(lambda: not page.pinning))
-        self.assertEqual(page.getProperty("first"), "Unpin from Home")
+        self.assertEqual(page.getProperty("lead"), "Unpin from Home")
 
     def test_back_goes_to_the_rail_first_and_out_of_an_inner_page(self):
         page = opened(ListsPage, {"lists": {"lists": self.LISTS}})

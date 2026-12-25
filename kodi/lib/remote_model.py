@@ -46,8 +46,9 @@ def cards(items, library):
         kind, item_id = item.get("type"), item.get("id")
         if kind not in KINDS or item_id in (None, ""):
             continue
-        card = {"name": _text(item.get("name")), "under": under(item), "poster": item.get("poster"), "id": item_id}
+        card = {"name": _text(item.get("name")), "under": under(item), "poster": item.get("poster") or item.get("wide"), "id": item_id, "kind": kind}
         if kind == "folder":
+            card["face"] = "folder"
             card["page"] = ("remote-library", library)
             card["parent"] = item_id
         else:
@@ -56,21 +57,23 @@ def cards(items, library):
     return made
 
 
-def opening_titles(library, parent):
-    """True when the page lists every title. A folder always lists its own children. Plex has no folders."""
+def mode(library, parent):
+    """"titles" or "folders", what the page lists. A folder lists its children. Plex has no folders."""
     if parent:
-        return False
-    if isinstance(library, dict) and library.get("provider") == "plex":
-        return True
-    mode = library.get("browseMode") if isinstance(library, dict) else None
-    return mode != "folders"
+        return "folders"
+    if library.get("provider") == "plex":
+        return "titles"
+    chosen = library.get("browseMode")
+    return chosen if chosen in ("folders", "titles") else "folders" if library.get("type") == "mixed" else "titles"
 
 
-def reloads(library, parent):
-    """True when button 21 loads the same list again: Plex, and any page that is already inside a folder."""
-    if parent:
-        return True
-    return isinstance(library, dict) and library.get("provider") == "plex"
+def offered(items, listing, kind):
+    """What the page shows. Folders stay whatever the filter is; a list of titles has no episodes or seasons."""
+    items = [one for one in items if isinstance(one, dict)] if isinstance(items, list) else []
+    if listing == "titles":
+        return [one for one in items if one.get("type") not in ("episode", "season")]
+    keep = {"movie": ("folder", "movie"), "series": ("folder", "series", "season", "episode")}.get(kind)
+    return [one for one in items if not keep or one.get("type") in keep]
 
 
 def imdb_id(item):

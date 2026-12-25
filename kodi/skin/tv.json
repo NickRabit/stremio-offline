@@ -1919,10 +1919,25 @@
       "A grown-up chooses what goes into your library.",
       "Co bude v knihovně, vybírá rodič."
     ],
+    "library_play_random": [
+      33256,
+      "Play random",
+      "Přehrát náhodně"
+    ],
+    "library_play_random_empty": [
+      33257,
+      "Nothing to play here.",
+      "Tady není co přehrát."
+    ],
     "library_unreachable": [
       33234,
       "Not reachable right now",
       "Teď nedostupná"
+    ],
+    "library_unreachable_title": [
+      33258,
+      "The library is not reachable right now",
+      "Knihovna je teď nedostupná"
     ],
     "lists_add_to_title": [
       33152,
@@ -1994,6 +2009,31 @@
       "Unpin from Home",
       "Odepnout z Domů"
     ],
+    "media_server_empty_items": [
+      33259,
+      "Nothing to show in this library.",
+      "V této knihovně není co zobrazit."
+    ],
+    "media_server_empty_shared": [
+      33260,
+      "No media-server library is shared with this account.",
+      "S tímto účtem není sdílena žádná knihovna mediálního serveru."
+    ],
+    "media_server_filter_all": [
+      33261,
+      "All",
+      "Vše"
+    ],
+    "media_server_filter_movies": [
+      33262,
+      "Movies",
+      "Filmy"
+    ],
+    "media_server_filter_series": [
+      33263,
+      "Series",
+      "Seriály"
+    ],
     "media_server_personal_partial": [
       33102,
       "Some items could not be loaded.",
@@ -2008,6 +2048,16 @@
       33082,
       "Remote",
       "Vzdálené"
+    ],
+    "media_server_tab_files": [
+      33264,
+      "Files",
+      "Soubory"
+    ],
+    "media_server_tab_servers": [
+      33265,
+      "Media servers",
+      "Mediální servery"
     ],
     "nav_catalog": [
       33062,
@@ -2513,6 +2563,11 @@
       33113,
       "Your library",
       "Vaše knihovna"
+    ],
+    "tv_library_type_panel": [
+      33266,
+      "Type",
+      "Typ"
     ],
     "tv_nav_search": [
       33076,

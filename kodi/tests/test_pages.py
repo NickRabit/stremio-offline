@@ -430,6 +430,22 @@ class BrowsePagesTest(unittest.TestCase):
         self.assertTrue(until(lambda: page.cards and not page._busy))
         self.assertEqual((page.getProperty("first"), page.client.asked[-1][:3]), ("A · Popular (series)", ("catalogue", "a", "series")))
 
+    def test_the_catalogue_and_its_genre_are_chosen_in_the_side_panel(self):
+        raws = [{"addonKey": "a", "addonName": "A", "type": "movie", "id": "top", "name": "Popular", "extra": [{"name": "genre", "options": ["Comedy", "Own"]}]},
+                {"addonKey": "a", "addonName": "A", "type": "series", "id": "top", "name": "Popular"}]
+        page = CataloguePage(session=Session(Client(catalogues=raws, catalogue=[film(1)])))
+        page.onInit()
+        self.assertTrue(until(lambda: page.cards and not page._busy))
+        self.assertEqual((page.getProperty("lead"), page.getProperty("second")), ("Search", "All"))
+        page.onClick(22)
+        self.assertEqual([one.label for one in page.getControl(90).items], ["All", "Comedy", "Own"])
+        press(page, "Own")
+        self.assertTrue(until(lambda: page.getProperty("second") == "Own" and page.cards and not page._busy))
+        page.onClick(21)
+        self.assertEqual([(one.label, one.label2) for one in page.getControl(90).items], [("Popular (movie)", "A"), ("Popular (series)", "A")])
+        press(page, "Popular (series)")
+        self.assertTrue(until(lambda: page.client.asked[-1][2] == "series" and page.cards))
+
     def test_a_search_keeps_the_place_and_ends_its_session(self):
         polls = [{"changed": True, "revision": 2, "snapshot": {"revision": 2, "state": "partial", "items": [film(1), film(2)]}},
                  {"changed": False, "revision": 2, "snapshot": None},
@@ -689,19 +705,38 @@ class SourcesTest(unittest.TestCase):
 
 
 class LibrariesTest(unittest.TestCase):
+    OWN = {"path": "", "items": [{"kind": "library", "libraryId": "lib_1", "name": "Films", "path": "lib_1", "fileCount": 5, "enabled": True},
+                                 {"kind": "library", "libraryId": "lib_2", "name": "Off", "path": "lib_2", "enabled": False}]}
+    SERVERS = [{"id": "r1", "name": "Shows", "provider": "plex", "enabled": True, "order": 1}]
+
     def test_both_kinds_are_listed_and_one_that_fails_does_not_hide_the_other(self):
-        root = {"path": "", "items": [{"kind": "library", "name": "Films", "path": "lib:1", "enabled": True}, {"kind": "library", "name": "Off", "path": "lib:2", "enabled": False}]}
-        servers = [{"id": "r1", "name": "Shows", "provider": "plex", "enabled": True, "order": 1}]
-        for answers, names in (((root, servers), ["Films", "Shows"]), ((ApiError(500, "x", "No"), servers), ["Shows"]), ((root, ApiError(0, "x", "No")), ["Films"])):
+        for answers, names in (((self.OWN, self.SERVERS), ["Films", "Shows"]), ((ApiError(500, "x", "No"), self.SERVERS), ["Shows"]), ((self.OWN, ApiError(0, "x", "No")), ["Films"])):
             page = LibrariesPage(session=Session(Client(library=answers[0], remote_libraries=answers[1])))
             page.onInit()
             self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getFocusId() == 100))
             self.assertEqual([card["name"] for card in page.cards], names)
+        self.assertEqual((page.getProperty("shape"), page.cards[0]["under"], page.cards[0]["count"]), ("tile", "5 files", "5"))
+
+    def test_the_only_library_gets_a_tile_with_its_own_name(self):
+        content = {"path": "", "items": [{"kind": "folder", "name": "A", "path": "A", "fileCount": 3, "mosaic": "/mosaic?v=1"}, {"kind": "file", "name": "b.mkv", "path": "b.mkv"}]}
+        page = LibrariesPage(session=Session(Client(library=content, libraries=[{"id": "lib_1", "name": "Home films"}], remote_libraries=[])))
+        page.onInit()
+        self.assertTrue(until(lambda: page.cards))
+        card = page.cards[0]
+        self.assertEqual((card["name"], card["under"], card["poster"], card["page"], card["library"]), ("Home films", "4 files", "/mosaic?v=1&shape=poster", ("local", ""), "lib_1"))
+
+    def test_the_buttons_narrow_the_libraries(self):
+        page = LibrariesPage(session=Session(Client(library=self.OWN, remote_libraries=self.SERVERS)))
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
+        for control, names in ((32, ["Films"]), (33, ["Shows"]), (31, ["Films", "Shows"])):
+            page.onClick(control)
+            self.assertEqual(([card["name"] for card in page.cards], page.getProperty("picked")), (names, str(control - 31)))
 
     def test_none_and_a_failure_are_told_apart(self):
         page = LibrariesPage(session=Session(Client(library={"path": "", "items": []}, remote_libraries=[])))
         page.onInit()
-        self.assertTrue(until(lambda: page.getProperty("note") == "No library is available" and page.getFocusId() == 21))
+        self.assertTrue(until(lambda: page.getProperty("note") == "No library is available" and page.getFocusId() == 31))
         page = LibrariesPage(session=Session(Client(library=ApiError(0, "x", "No"), remote_libraries=ApiError(0, "x", "No"))))
         page.onInit()
         self.assertTrue(until(lambda: page.getProperty("state") == "failed"))

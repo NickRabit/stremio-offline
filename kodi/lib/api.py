@@ -417,10 +417,14 @@ class Client:
     def _remote(library, *parts):
         return "/api/remote-libraries/" + "/".join(quote(str(part), safe="") for part in (library,) + parts)
 
-    def remote_page(self, library, titles, parent=None, cursor=None):
-        """One page {items, cursor?}: every title of the library, or one of its folders."""
-        asked = {name: value for name, value in (("limit", 60), ("cursor", cursor), ("parentId", None if titles else parent)) if value}
-        return self.json(self._remote(library, "items" if titles else "browse") + "?" + urlencode(asked), timeout=40)
+    def remote_page(self, library, mode, parent=None, cursor=None, kind=None):
+        """One page {items, cursor?}: every title of the library, or one of its folders. `mode` is "titles" or "folders"."""
+        asked = {name: value for name, value in (("limit", 60), ("parentId", parent), ("mode", mode), ("cursor", cursor), ("type", kind)) if value}
+        return self.json(self._remote(library, "browse") + "?" + urlencode(asked), timeout=40)
+
+    def remote_preview(self, library, parent=None):
+        """{"posters", "mosaic"?} for a library or a folder without a picture of its own."""
+        return self.json(self._remote(library, "preview") + "?" + urlencode({"parentId": parent} if parent else {"artwork": "children"}), timeout=30) or {}
 
     def remote_item(self, library, item):
         return self.json(self._remote(library, "items", item), timeout=30).get("item") or {}

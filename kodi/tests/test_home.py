@@ -1,12 +1,15 @@
 """Home against a made-up server; every case is what the TV app does."""
 
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from . import fake_kodi
 from .test_pages import Client, Session, film, until
 
+import build  # noqa: E402
 from lib import home as page_code, model, sections  # noqa: E402
 from lib.api import ApiError  # noqa: E402
 from lib.home import Home  # noqa: E402
@@ -231,6 +234,17 @@ class HomeTest(unittest.TestCase):
             page.getControl(100 + at).selectItem(1)
             page.onClick(100 + at)
         self.assertEqual(shown, [("ResumePage", {}), ("FavouritesPage", {})])
+
+    def test_every_section_of_the_rail_opens_in_a_window_of_its_own_kind(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build.build(Path(folder))
+            windows = Path(folder) / build.ADDON / "resources/skins/Default/1080i"
+            for own in sections.RAIL:
+                if own in (sections.HOME, sections.MORE):
+                    continue
+                page = sections.page_of(own)
+                self.assertTrue((windows / page.SKIN).exists(), page)
+            self.assertEqual(sections.page_of(sections.DOWNLOADS).SKIN, "stremio-downloads.xml")
 
     def test_the_rail_leads_from_page_to_page_and_a_child_sees_less_of_it(self):
         page = opened(Server(order("recent"), recent=ok(card(1, "recent"))), me={"child": True, "catalogue": False})

@@ -2,7 +2,7 @@
 
 from . import local_model
 from .api import ApiError
-from .browse import GridPage
+from .browse import LEAD, GridPage, open_search
 from .browse_model import near_end
 from .sections import LIBRARIES
 from .shell import monitor, text, tv
@@ -21,6 +21,7 @@ class LocalPage(GridPage):
         page = card.get("page")
         self.path = page[1] if isinstance(page, tuple) and len(page) > 1 and isinstance(page[1], str) else ""
         self.group = card.get("group")
+        self.library = card.get("library")
         self.heading = str(card.get("name") or "")
         self.paths = []
         self.pages = 0
@@ -45,8 +46,7 @@ class LocalPage(GridPage):
         self.draw_rail()
         self.setProperty("eyebrow", tv("nav_library"))
         self.setProperty("heading", self.heading)
-        self.setProperty("first", text(32021))
-        self.setProperty("second", "")
+        self.setProperty("lead", tv("tv_nav_search"))
         self.setProperty("note", "")
         self.setProperty("state", "loading")
         self._claim()
@@ -56,10 +56,20 @@ class LocalPage(GridPage):
         self.start()
 
     def clicked(self, control):
-        if control == 21:
-            self.start()
+        if control == LEAD:
+            self._search()
         else:
             super().clicked(control)
+
+    def _search(self):
+        """Limited to this folder, or over every library when nobody said which one it is in."""
+        first, _, inner = self.path.partition("/")
+        own = self.library or (first if first.startswith("lib_") else None)
+        preset = {"sources": ["local", "remote"]}
+        if own:
+            path = inner if first == own else self.path
+            preset.update(source="local", title=self.heading, library=dict({"libraryId": own}, **({"path": path} if path else {})))
+        open_search(self, preset)
 
     def moved(self):
         with self.lock:
@@ -96,8 +106,8 @@ class LocalPage(GridPage):
     @staticmethod
     def _note(answer, cards):
         if isinstance(answer, dict) and answer.get("unreachable") is True:
-            return text(32078)
-        return text(32076) if not cards else ""
+            return tv("library_unreachable_title")
+        return tv("tv_library_empty") if not cards else ""
 
     def _normal_after(self, answer, raws, first):
         total = self._total(answer.get("total")) if isinstance(answer, dict) else None
@@ -167,6 +177,7 @@ class LocalPage(GridPage):
                 return None, None
             made = local_model.card(raw, group_words=group_words, title=title, nested=nested)
             if made:
+                made["library"] = self.library
                 if "group" in made:  # Its own path names no folder: the films are in this one.
                     made["page"] = ("local", self.path)
                 cards.append(made)

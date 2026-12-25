@@ -112,7 +112,7 @@ class LocalModelTest(unittest.TestCase):
 
 
 class LocalPageTest(unittest.TestCase):
-    def test_pages_load_at_the_end_of_the_grid_and_refresh_starts_over(self):
+    def test_pages_load_at_the_end_of_the_grid(self):
         items = {0: [file("Films/%02d.mkv" % n) for n in range(60)],
                  60: [file("Films/%02d.mkv" % n) for n in range(60, 120)],
                  120: [file("Films/%02d.mkv" % n) for n in range(120, 140)]}
@@ -120,7 +120,7 @@ class LocalPageTest(unittest.TestCase):
         own = page(client)
         own.onInit()
         self.assertTrue(until(lambda: own.getProperty("state") == "ready" and len(own.cards) == 60))
-        self.assertEqual((own.getProperty("heading"), own.getProperty("first"), own.getFocusId()), ("Films", "Refresh", 100))
+        self.assertEqual((own.getProperty("heading"), own.getProperty("lead"), own.getProperty("first"), own.getFocusId()), ("Films", "Search", "", 100))
         self.assertEqual(client.asked, [("library", "Films", 0, None)])
 
         own.getControl(100).at = 38
@@ -142,10 +142,6 @@ class LocalPageTest(unittest.TestCase):
         time.sleep(0.05)
         self.assertEqual(len(client.asked), 3)
 
-        own.onClick(21)
-        self.assertTrue(until(lambda: own.getProperty("state") == "ready" and len(own.cards) == 60))
-        self.assertEqual(client.asked[-1], ("library", "Films", 0, None))
-        self.assertEqual(own.getFocusId(), 100)
 
     def test_a_failed_later_page_is_retried_on_the_next_move(self):
         attempts = {"more": 0}
@@ -172,13 +168,13 @@ class LocalPageTest(unittest.TestCase):
 
     def test_empty_unreachable_and_a_first_failure_are_told_apart(self):
         for answer, note in (
-                ({"path": "Films", "items": [], "total": 0, "pending": False}, "The library is empty"),
+                ({"path": "Films", "items": [], "total": 0, "pending": False}, "Nothing here yet. Files you download appear in this library."),
                 ({"path": "Films", "items": [], "total": 0, "pending": False, "unreachable": True},
-                 "The library is not available now")):
+                 "The library is not reachable right now")):
             own = page(Client(library=answer))
             own.onInit()
             self.assertTrue(until(lambda: own.getProperty("state") == "ready"))
-            self.assertEqual((own.getProperty("note"), own.getFocusId()), (note, 21))
+            self.assertEqual((own.getProperty("note"), own.getFocusId()), (note, 23))
 
         answers = [ApiError(502, "x", "Down"), {"path": "Films", "items": [file("Films/a.mkv")], "total": 1, "pending": False}]
         client = Client(library=lambda *args: answers.pop(0))

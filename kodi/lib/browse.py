@@ -6,13 +6,23 @@ import xbmc
 import xbmcgui
 
 from . import browse_model as grid
+from . import labels
 from .api import ApiError
-from .model import with_kind
+from .model import mosaic, with_kind
 from .page import RETRY, Page
 from .sections import CATALOGUE, RAIL, SEARCH, Railed
 from .shell import text, tv
+from .side import option
 
-LIST, FIRST = 100, 21
+LIST, FIRST, LEAD = 100, 21, 23
+
+
+def open_search(page, preset):
+    """The search over `page`, limited to where the person stands."""
+    from .search import SearchPage
+    going = page.session.show(SearchPage, SearchPage.SKIN, preset=preset, inside=True)
+    if going:
+        page.go(going)
 
 
 class GridPage(Railed, Page):
@@ -21,6 +31,9 @@ class GridPage(Railed, Page):
 
     # How many cards stand side by side, and whether they are wide ones.
     COLUMNS, WIDE = grid.COLUMNS, False
+    SKIN = "stremio-browse.xml"
+    # "tile" for the wide library tiles with the name beside the picture.
+    SHAPE = ""
 
     def __init__(self, *args, **about):
         super().__init__(*args, **about)
@@ -30,7 +43,7 @@ class GridPage(Railed, Page):
 
     def draw_rail(self):
         super().draw_rail()
-        self.setProperty("wide", "1" if self.WIDE else "")
+        self.setProperty("shape", self.SHAPE or ("wide" if self.WIDE else "poster"))
 
     def fresh(self):
         with self.lock:
@@ -66,8 +79,27 @@ class GridPage(Railed, Page):
                 item.setProperty("bar", "bar%02d.png" % max(1, round(card["percent"] / 5)))
             if card.get("watched"):
                 item.setProperty("watched", "1")
+            for name in ("face", "count"):
+                if card.get(name):
+                    item.setProperty(name, card[name])
             self.session.art.put(item, "card", card.get("wide" if self.WIDE else "poster"))
         return items
+
+    def borrow_picture(self, turn, card, library, parent=None):
+        """Asks a media server for the fan of posters of a library or a folder and puts it on its card."""
+        try:
+            found = self.client.remote_preview(library, parent)
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            return
+        picture = mosaic(found.get("mosaic")) or next(iter(found.get("posters") or []), None)
+        with self.lock:
+            if picture and self.current(turn):
+                card["poster"] = picture
+                at = next((at for at, one in enumerate(self.cards) if one is card), None)
+                if at is not None:
+                    self.session.art.put(self.getControl(LIST).getListItem(at), "card", picture)
 
     def _add_cards(self, cards):
         if cards:
@@ -90,8 +122,8 @@ class GridPage(Railed, Page):
             self.setFocusId(LIST)
 
     def top_button(self):
-        """The button above the grid that takes the focus when there are no cards."""
-        return FIRST
+        """What takes the focus when there are no cards: the first button above them, or the rail."""
+        return next((own for own, name in ((LEAD, "lead"), (FIRST, "first")) if self.getProperty(name)), self.HERE)
 
     def content(self):
         self.setFocusId(LIST if self.cards else self.top_button())
@@ -167,6 +199,7 @@ class CataloguePage(GridPage):
         self.draw_rail()
         self.setProperty("eyebrow", tv("nav_catalog"))
         self.setProperty("heading", tv("catalog_title"))
+        self.setProperty("lead", tv("tv_nav_search"))
         self.setProperty("first", tv("nav_catalog"))
         self.setProperty("second", "")
         self.setProperty("note", "")
@@ -194,10 +227,14 @@ class CataloguePage(GridPage):
     def _words(catalogue):
         return with_kind(catalogue.get("label") or "", catalogue.get("type"), tv)
 
+    @staticmethod
+    def _genre_words(genre):
+        return labels.genre(genre, tv) if genre else tv("catalog_all_genres")
+
     def _label(self, catalogue):
         self.setProperty("first", self._words(catalogue))
         if catalogue.get("genres"):
-            self.setProperty("second", self.genre or text(32062))
+            self.setProperty("second", self._genre_words(self.genre))
         else:
             self.setProperty("second", "")
 
@@ -273,16 +310,16 @@ class CataloguePage(GridPage):
 
     def clicked(self, control):
         if control == 21 and self.catalogues:
-            at = xbmcgui.Dialog().select(text(32060), [self._words(one) for one in self.catalogues])
-            if at >= 0:
-                self._restart(at, None, False)
+            self.open_side(tv("nav_catalog"), [
+                option(with_kind(one["name"], one["type"], tv), lambda at=at: self._restart(at, None, False), under=one["addonName"], on=at == self.index)
+                for at, one in enumerate(self.catalogues)])
         elif control == 22 and self.catalogues:
-            menu = grid.genre_menu(self.catalogues[self.index])
-            if not menu:
-                return
-            at = xbmcgui.Dialog().select(text(32061), [text(32062) if value is None else value for value in menu])
-            if at >= 0:
-                self._restart(self.index, menu[at], True)
+            self.open_side(tv("catalog_genre"), [
+                option(self._genre_words(genre), lambda genre=genre: self._restart(self.index, genre, True), on=genre == self.genre)
+                for genre in grid.genre_menu(self.catalogues[self.index])])
+        elif control == LEAD:
+            shown = self.catalogues[self.index] if self.catalogues else None
+            open_search(self, {"scope": {"addonKey": shown["addonKey"], "type": shown["type"], "id": shown["id"]}} if shown else {})
         else:
             super().clicked(control)
 
