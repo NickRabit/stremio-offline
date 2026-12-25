@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { chooseCatalog } from "../catalog-picker";
-import { goToView } from "../nav";
+import { goToView, reload } from "../nav";
 
 // One tile-size step is one tile across the pages. Home's strip draws the step's width exactly; a
 // grid fills its row with tiles near it -- never under 85 % of it, never ending a row in an empty
@@ -78,7 +78,7 @@ const open = (page: Page, view: string) => goToView(page, view);
 const home = async (page: Page) => {
   await page.goto("/");
   await page.evaluate(() => localStorage.removeItem("tile-layout"));
-  await page.reload();
+  await reload(page);
   await open(page, "Domů");
   return width(page, ".home-row .resume-strip:not(.skeleton) .home-card");
 };
@@ -127,7 +127,7 @@ test.describe("tile scale", () => {
       await open(page, "Sledované");
       expectNear(await row(page, ".following-grid .browse-item"), posterWidth, "following, poster");
       await save(page, { catalogOpen: "detail" });
-      await page.reload();
+      await reload(page);
       expectNear(await catalog(page), posterWidth, "catalogue detail, poster");
 
       await save(page, { ...wide, tileSize });

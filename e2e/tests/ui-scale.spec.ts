@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { addonManifest } from "../../playwright.config";
 import { chooseCatalog } from "./catalog-picker";
 import { pickAddonStream } from "./catalog-sources";
-import { openSettingsSection } from "./nav";
+import { openSettingsSection, reload } from "./nav";
 
 const openSettingsGeneral = async (page: Page) => {
   await page.getByRole("button", { name: "Nastavení", exact: true }).click();
@@ -47,7 +47,7 @@ test.describe("interface scale", () => {
     await expect(scale).toBeInViewport();
     await expect.poll(() => page.evaluate(() => localStorage.getItem("ui-scale"))).toBe("1.5");
 
-    await page.reload();
+    await reload(page);
     await openSettingsGeneral(page);
     await expect(page.locator(".ui-scale-setting select")).toHaveValue("1.5");
     await expect.poll(() => page.evaluate(() => document.documentElement.style.zoom)).toBe("1.5");

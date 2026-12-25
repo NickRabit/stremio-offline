@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { goToView, openSettings, openSettingsSection } from "./nav";
+import { goToView, openSettings, openSettingsSection, reload } from "./nav";
 
 test("resume collection includes every existing local file and supports paging and filters", async ({ request }) => {
   const directory = path.resolve("e2e/.tmp/downloads/resume-test");
@@ -67,7 +67,7 @@ test("a library kept out of Continue watching hides its rows and keeps their pos
     expect(await (await request.get(`/api/progress/${encodeURIComponent(`file:${relative}`)}`)).json(), "the position is hidden, not forgotten")
       .toMatchObject({ position: 120, title });
 
-    await expect(() => page.reload()).toPass();
+    await reload(page);
     await goToView(page, "Pokračovat ve sledování");
     await expect(card(), "the section drops it too").toHaveCount(0);
     await page.getByRole("button", { name: "Nastavení", exact: true }).click();
@@ -81,7 +81,7 @@ test("a library kept out of Continue watching hides its rows and keeps their pos
     expect(await (await request.patch(`/api/libraries/${library.id}`, { data: { showInContinueWatching: true } })).json())
       .toMatchObject({ showInContinueWatching: true });
     expect(await listed(), "turning it back on brings the stored position with it").toBe(true);
-    await expect(() => page.reload()).toPass();
+    await reload(page);
     await goToView(page, "Pokračovat ve sledování");
     await expect(card()).toBeVisible();
   } finally {

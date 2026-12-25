@@ -33,3 +33,17 @@ export async function openSettings(page: Page, section: string, settings = "Nast
   await goToView(page, settings);
   await openSettingsSection(page, section);
 }
+
+/** Reloads once the page has stopped stepping through its history. Closing a menu or a dialog
+ *  steps back a moment later, and a reload caught by that step is cancelled by the browser. */
+export async function reload(page: Page): Promise<void> {
+  const entry = () => page.evaluate(() => JSON.stringify(history.state));
+  let last = await entry();
+  for (let steady = 0; steady < 5;) {
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    const now = await entry();
+    steady = now === last ? steady + 1 : 0;
+    last = now;
+  }
+  await page.reload();
+}

@@ -229,7 +229,10 @@ fun SettingsRoute(
   openPermissionSettings: (Context) -> Boolean = ::openInstallPermissionSettings,
 ) {
   val viewModel = viewModel<SettingsViewModel>(factory = SettingsViewModel.factory(api, onLocale))
-  LaunchedEffect(viewModel) { viewModel.readSettings() }
+  LaunchedEffect(viewModel) {
+    viewModel.readSettings()
+    viewModel.readLists()
+  }
   val updates = LocalUpdates.current
   val check by updates.check.collectAsState()
   val updateState by updates.state.collectAsState()
@@ -1187,7 +1190,12 @@ fun SettingsScreen(
         )
         FocusButton(
           text = stringResource(R.string.settings_clear_search_history),
-          onClick = { closePanel(); onClearSearchHistory() },
+          onClick = {
+            // The row that opened the panel goes with the history.
+            returnFocus = hideSpoilersFocus
+            closePanel()
+            onClearSearchHistory()
+          },
           kind = FocusButtonKind.Primary,
           modifier = Modifier.testTag(TagSettingsClearHistoryConfirm),
         )
@@ -1702,11 +1710,7 @@ private fun ToggleRow(
       .focusable()
       .semantics(mergeDescendants = true) {}
       .onPreviewKeyEvent { event ->
-        if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-        when (event.key) {
-          Key.Enter, Key.DirectionCenter, Key.Spacebar -> { onToggle(); true }
-          else -> false
-        }
+        event.onOk(onToggle)
       }
       .then(if (focused) Modifier.background(Tokens.Panel2, shape).border(1.5.dp, Tokens.Accent2, shape) else Modifier)
       .padding(horizontal = 16.dp, vertical = 8.dp),

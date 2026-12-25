@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { copyFile, mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fixtureLibraryTitles } from "./fixture-library";
-import { goToView } from "./nav";
+import { goToView, reload } from "./nav";
 
 // A show nothing in the catalogue knows: its marks live under the folder's own series id.
 const unbound = { folder: "Domácí natáčení", files: ["Domácí natáčení S01E01.mkv", "Domácí natáčení S01E02.mkv"] };
@@ -51,7 +51,7 @@ test("a bound library series keeps its watched marks through a reload", async ({
   // The hero's own button now says the episode on screen is seen.
   await expect(detail.getByRole("button", { name: "Označit jako nezhlédnuté" })).toBeVisible();
 
-  await page.reload();
+  await reload(page);
   detail = await openShow(page, bound.folder);
   await expect(marks()).toHaveCount(2);
 
@@ -73,7 +73,7 @@ test("an unbound library episode is marked under its folder's series and stays m
   await detail.getByRole("button", { name: "Označit jako zhlédnuté" }).click();
   await expect(detail.getByRole("button", { name: "Označit jako nezhlédnuté" })).toBeVisible();
 
-  await page.reload();
+  await reload(page);
   detail = await openEpisode();
   await expect(detail.getByRole("button", { name: "Označit jako nezhlédnuté" })).toBeVisible();
   await detail.getByRole("button", { name: "Označit jako nezhlédnuté" }).click();

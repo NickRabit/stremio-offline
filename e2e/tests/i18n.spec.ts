@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openSettings, openSettingsSection } from "./nav";
+import { openSettings, openSettingsSection, reload } from "./nav";
 
 // The suite runs in Czech, which the first-run spec chose. Every test here has to
 // hand that back: the layout projects take their baselines afterwards.
@@ -30,7 +30,7 @@ test.describe("language", () => {
     await expect(page.getByRole("heading", { name: "Application settings" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Library", exact: true })).toBeVisible();
 
-    await page.reload();
+    await reload(page);
     await expect(page.getByRole("button", { name: "Settings", exact: true })).toBeVisible();
     await page.getByRole("button", { name: "Settings", exact: true }).click();
     await openSettingsSection(page, "General");

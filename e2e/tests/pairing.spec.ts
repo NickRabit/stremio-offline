@@ -1,6 +1,6 @@
 import { expect, test, type BrowserContext } from "@playwright/test";
 import { appUrl } from "../../playwright.config";
-import { openSettingsSection } from "./nav";
+import { openSettingsSection, reload } from "./nav";
 
 test("a signed-in phone approves an independent TV session and a lost poll can replay it", async ({ request, browser, playwright }) => {
   const username = `pair-${Date.now()}`;
@@ -30,7 +30,7 @@ test("a signed-in phone approves an independent TV session and a lost poll can r
     await form.locator("button.primary").click();
     await expect(phone.locator("aside.sidebar nav")).toBeVisible();
     expect((await phoneContext.request.patch("/api/settings", { data: { uiLanguage: "en" } })).ok()).toBeTruthy();
-    await phone.reload();
+    await reload(phone);
 
     const started = await tv.post("/api/auth/pair/start", { data: { deviceLabel: "E2E Bedroom TV" } });
     expect(started.status()).toBe(201);

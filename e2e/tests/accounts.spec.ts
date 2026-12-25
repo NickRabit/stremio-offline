@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
-import { openSettingsSection } from "./nav";
+import { openSettingsSection, reload } from "./nav";
 
 // Two accounts on one instance, both signed in at the same time: the administrator the setup
 // project created, and the ordinary account this spec makes through the Users dialog. What the
@@ -133,7 +133,7 @@ test.describe("accounts", () => {
       // A new account is seeded with the language of the administrator who made it. Pinning it
       // here anyway keeps the spec independent of what the setup project chose.
       await guestContext.request.patch("/api/settings", { data: { uiLanguage: "cs" } });
-      await guestPage.reload();
+      await reload(guestPage);
 
       // The whole section is gone for an ordinary account, not merely switched off.
       await guestPage.getByRole("button", { name: "Nastavení", exact: true }).click();

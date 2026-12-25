@@ -6,6 +6,7 @@ import { promisify } from "node:util";
 import { addonManifest, appUrl } from "../../playwright.config";
 import { chooseCatalog } from "./catalog-picker";
 import { pickAddonStream } from "./catalog-sources";
+import { reload } from "./nav";
 
 // A folder of its own: the binding is what these journeys switch sources under, and the layout
 // baselines are taken against the library the other specs leave behind.
@@ -121,7 +122,7 @@ test.describe("the player's sources for a library file", () => {
       await page.locator(".player-overlay").dispatchEvent("pointermove");
       await page.getByRole("button", { name: "Zavřít přehrávač", exact: true }).click();
       await expect.poll(async () => (await (await request.get(progressUrl)).json())?.stableKey).toBe(local.stableKey);
-      await page.reload();
+      await reload(page);
       await openHomeDetail();
       await expect(detail.locator(".source-file")).toHaveText(filmFile);
       await detail.getByRole("button", { name: "Přehrát", exact: true }).click();

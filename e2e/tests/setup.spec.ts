@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { addonManifest } from "../../playwright.config";
+import { reload } from "./nav";
 
 // Runs before every other spec and leaves behind the session the rest reuse.
 // It is a real journey, not scaffolding: a fresh server shows the account form
@@ -41,13 +42,13 @@ test("first run: pick a language, create the account and install an addon", asyn
   await expect(page.getByRole("heading", { name: "E2E doplněk" })).toBeVisible();
 
   // With a catalogue in place, an account that never chose a start page opens on Home.
-  await page.reload();
+  await reload(page);
   await expect(page.getByRole("heading", { name: "Domů", exact: true })).toBeVisible();
   // Home gives back the history entry Settings stood on, and that move would cancel the next reload.
   await expect.poll(() => page.evaluate(() => Boolean(history.state?.inside))).toBe(false);
   // The rest of the suite is written from the catalogue, so this account starts there.
   expect((await page.request.patch("/api/settings", { data: { startView: "catalog" } })).ok()).toBe(true);
-  await page.reload();
+  await reload(page);
   await expect(page.getByPlaceholder(/Hledat ve všech doplňcích/)).toBeVisible();
   await expect(page.getByRole("heading", { name: "Domů", exact: true })).toHaveCount(0);
 

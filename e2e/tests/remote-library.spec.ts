@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { appUrl } from "../../playwright.config";
 import { checkDetailActions, detailArtwork } from "./detail-layout";
+import { reload } from "./nav";
 
 const libraryId = `rlib_${"1".repeat(32)}`;
 const capabilities = { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false };
@@ -826,6 +827,6 @@ test.skip("a media-server film's star is its title's star", async ({ page, reque
     .toContain(`movie:${imdb}`);
 
   await request.post("/api/watchlist", { data: { type: "movie", id: imdb, favorite: false } });
-  await page.reload();
+  await reload(page);
   await expect(detail.locator(".detail-secondary").getByRole("button", { name: "Přidat do oblíbených", exact: true })).toHaveAttribute("aria-pressed", "false");
 });

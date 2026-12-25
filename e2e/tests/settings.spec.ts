@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { openSettingsSection } from "./nav";
+import { openSettingsSection, reload } from "./nav";
 
 test.describe("settings", () => {
   test("a changed setting survives a reload", async ({ page }) => {
@@ -11,7 +11,7 @@ test.describe("settings", () => {
     await tileSize.selectOption("large");
     await expect(page.getByText("Nastavení uloženo.")).toBeVisible();
 
-    await page.reload();
+    await reload(page);
     await page.getByRole("button", { name: "Nastavení", exact: true }).click();
     await openSettingsSection(page, "Vzhled a procházení");
     await expect(page.getByRole("combobox", { name: "Velikost dlaždic" })).toHaveValue("large");
@@ -27,7 +27,7 @@ test.describe("settings", () => {
     const titleLanguage = page.getByRole("combobox", { name: "Jazyk názvů ke stažení" });
     await expect(titleLanguage).toHaveValue("ui");
     await titleLanguage.selectOption("en");
-    await page.reload();
+    await reload(page);
     await page.getByRole("button", { name: "Nastavení", exact: true }).click();
     await openSettingsSection(page, "Zdroje a stahování");
     await expect(page.getByRole("combobox", { name: "Jazyk názvů ke stažení" })).toHaveValue("en");
