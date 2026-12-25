@@ -1499,6 +1499,8 @@ export function App() {
         // Left as asked for, the same choice made again would count as unchanged and never be sent.
         const back = Object.fromEntries((Object.keys(body.catalog) as (keyof CatalogViewPrefs)[])
           .filter((key) => !(key in (pendingViews.current.catalog ?? {}))).map((key) => [key, stored[key]]));
+        // A smaller count also shortened the list it counts.
+        if ("recentCount" in back && !("recent" in back)) back.recent = stored.recent;
         viewsRef.current = withCatalog(viewsRef.current, back);
         setViews((current) => withCatalog(current, back));
       });

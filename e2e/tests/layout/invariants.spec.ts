@@ -205,6 +205,29 @@ test.describe("layout invariants", () => {
     await expect(dialog).toHaveCount(0);
   });
 
+  test("the add-on editor keeps its switches beside their labels and a long library path inside", async ({ page }) => {
+    await page.route("**/api/libraries", async (route) => {
+      const response = await route.fetch();
+      const libraries = await response.json() as Array<Record<string, unknown>>;
+      await route.fulfill({ response, json: libraries.map((library) => ({ ...library, root: `/volume1/media/${"a-long-folder-name/".repeat(5)}films` })) });
+    });
+    await openView(page, "Nastavení");
+    await openSettingsSection(page, "Doplňky");
+    // Only an add-on with sources has the download rules.
+    await page.locator(".addon-card", { hasText: "E2E doplněk" }).getByRole("button", { name: "Upravit doplněk" }).click();
+    const dialog = page.getByRole("dialog", { name: "Upravit doplněk" });
+    const check = dialog.locator(".addon-behaviour-check").first();
+    const knob = (await check.locator(".switch").boundingBox())!;
+    const label = (await check.locator(".addon-behaviour-copy").boundingBox())!;
+    expect(label.x, "the label stands beside its switch").toBeGreaterThanOrEqual(knob.x + knob.width);
+    const rule = (await dialog.locator(".download-rule").first().boundingBox())!;
+    const folder = (await dialog.locator(".folder-field input").first().boundingBox())!;
+    expect(folder.width, "the subfolder can be read while it is typed").toBeGreaterThan(60);
+    expect(folder.x + folder.width, "the subfolder ends inside its card").toBeLessThanOrEqual(rule.x + rule.width);
+    await dialog.getByRole("button", { name: "Zavřít" }).click();
+    await page.unrouteAll({ behavior: "wait" });
+  });
+
   test("navigation follows the 700px breakpoint", async ({ page }, testInfo) => {
     await openView(page, "Katalog");
     const width = page.viewportSize()!.width;

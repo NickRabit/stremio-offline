@@ -31,6 +31,7 @@ const answered = (status: number) => async () => ({
 
 it("asks for a sign-in only when the server says nobody is signed in", async () => {
   expect(await shownFor(answered(401))).toEqual(["Something new in Stremio Offline. Sign in to see it."]);
+  expect(await shownFor(answered(403))).toEqual(["Something new in Stremio Offline"]);
   expect(await shownFor(answered(502))).toEqual(["Something new in Stremio Offline"]);
   expect(await shownFor(async () => { throw new Error("offline"); })).toEqual(["Something new in Stremio Offline"]);
 });

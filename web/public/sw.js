@@ -72,11 +72,11 @@ async function fetchPending() {
       body: JSON.stringify({ endpoint: subscription ? subscription.endpoint : "" }),
     });
     const type = response.headers.get("content-type") || "";
-    // The server is there but cannot answer now: that says nothing about who is signed in.
-    if (response.status >= 500 || response.status === 429) return UNREACHABLE;
-    if (!response.ok || response.type !== "basic" || !type.includes("application/json")) return null;
+    if (response.status === 401) return null;
+    // Any other refusal says nothing about who is signed in.
+    if (!response.ok || response.type !== "basic" || !type.includes("application/json")) return UNREACHABLE;
     const answer = await response.json();
-    return answer && typeof answer.viewer === "string" && Array.isArray(answer.messages) ? answer : null;
+    return answer && typeof answer.viewer === "string" && Array.isArray(answer.messages) ? answer : UNREACHABLE;
   } catch {
     return UNREACHABLE;
   }
