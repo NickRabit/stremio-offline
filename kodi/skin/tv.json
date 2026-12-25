@@ -1344,6 +1344,26 @@
       "Specials",
       "Speciály"
     ],
+    "favorites_empty_all_text": [
+      33090,
+      "Star a film or a series and it appears here.",
+      "Označte film nebo seriál hvězdičkou a objeví se tady."
+    ],
+    "favorites_empty_movies_text": [
+      33091,
+      "Star a film and it appears here.",
+      "Označte film hvězdičkou a objeví se tady."
+    ],
+    "favorites_empty_series_text": [
+      33092,
+      "Star a series and it appears here.",
+      "Označte seriál hvězdičkou a objeví se tady."
+    ],
+    "favorites_title": [
+      33093,
+      "Favourites",
+      "Oblíbené"
+    ],
     "genre_action": [
       33013,
       "Action",
@@ -1589,6 +1609,51 @@
       "Tonight",
       "Co dnes večer"
     ],
+    "lists_empty": [
+      33094,
+      "No lists yet. Open a title and choose Add to list.",
+      "Zatím tu nejsou žádné seznamy. Otevřete titul a zvolte Přidat do seznamu."
+    ],
+    "lists_empty_list": [
+      33095,
+      "This list is empty.",
+      "Seznam je prázdný."
+    ],
+    "lists_linked": [
+      33096,
+      "MDBList",
+      "MDBList"
+    ],
+    "lists_pin": [
+      33097,
+      "Pin to Home",
+      "Připnout na Domů"
+    ],
+    "lists_pinned": [
+      33098,
+      "On Home",
+      "Na Domů"
+    ],
+    "lists_shared_by": [
+      33099,
+      "From %s",
+      "Od %s"
+    ],
+    "lists_unavailable": [
+      33100,
+      "Lists cannot be stored on this server right now.",
+      "Seznamy teď na tomto serveru nelze ukládat."
+    ],
+    "lists_unpin": [
+      33101,
+      "Unpin from Home",
+      "Odepnout z Domů"
+    ],
+    "media_server_personal_partial": [
+      33102,
+      "Some items could not be loaded.",
+      "Některé položky se nepodařilo načíst."
+    ],
     "media_server_source_badge": [
       33082,
       "Remote",
@@ -1639,6 +1704,56 @@
       "Play",
       "Přehrát"
     ],
+    "resume_empty_all_text": [
+      33103,
+      "Films and episodes you leave half watched appear here.",
+      "Nedokoukané filmy a epizody se objeví tady."
+    ],
+    "resume_empty_all_title": [
+      33104,
+      "Nothing part-watched",
+      "Nic rozkoukaného"
+    ],
+    "resume_empty_movies_text": [
+      33105,
+      "Films you leave half watched appear here.",
+      "Filmy, které nedokoukáte, se objeví tady."
+    ],
+    "resume_empty_movies_title": [
+      33106,
+      "No part-watched films",
+      "Žádné rozkoukané filmy"
+    ],
+    "resume_empty_series_text": [
+      33107,
+      "Episodes you leave half watched appear here.",
+      "Epizody, které nedokoukáte, se objeví tady."
+    ],
+    "resume_empty_series_title": [
+      33108,
+      "No part-watched series",
+      "Žádné rozkoukané seriály"
+    ],
+    "resume_filter_all": [
+      33109,
+      "All",
+      "Vše"
+    ],
+    "resume_filter_movies": [
+      33110,
+      "Films",
+      "Filmy"
+    ],
+    "resume_filter_series": [
+      33111,
+      "Series",
+      "Seriály"
+    ],
+    "resume_title": [
+      33112,
+      "Continue watching",
+      "Pokračovat ve sledování"
+    ],
     "save_to_library": [
       33070,
       "To library",
@@ -1683,6 +1798,11 @@
       33075,
       "Home is not available for this account on this server.",
       "Domovská obrazovka není pro tento účet na serveru dostupná."
+    ],
+    "tv_library_title": [
+      33113,
+      "Your library",
+      "Vaše knihovna"
     ],
     "tv_nav_search": [
       33076,

@@ -9,20 +9,28 @@ from . import browse_model as grid
 from .api import ApiError
 from .model import with_kind
 from .page import RETRY, Page
-from .shell import BACK, text, tv
+from .sections import CATALOGUE, RAIL, SEARCH, Railed
+from .shell import text, tv
 
 LIST, FIRST = 100, 21
 
 
-class GridPage(Page):
+class GridPage(Railed, Page):
     """A panel of title cards. The list on screen, the cards behind it and the turn change
     only under `lock`, so OK always opens the card it was pressed on."""
+
+    # How many cards stand side by side, and whether they are wide ones.
+    COLUMNS, WIDE = grid.COLUMNS, False
 
     def __init__(self, *args, **about):
         super().__init__(*args, **about)
         self.lock = threading.RLock()
         self.cards = []
         self._worker = None
+
+    def draw_rail(self):
+        super().draw_rail()
+        self.setProperty("wide", "1" if self.WIDE else "")
 
     def fresh(self):
         with self.lock:
@@ -58,7 +66,7 @@ class GridPage(Page):
                 item.setProperty("bar", "bar%02d.png" % max(1, round(card["percent"] / 5)))
             if card.get("watched"):
                 item.setProperty("watched", "1")
-            self.session.art.put(item, "card", card.get("poster"))
+            self.session.art.put(item, "card", card.get("wide" if self.WIDE else "poster"))
         return items
 
     def _add_cards(self, cards):
@@ -73,7 +81,7 @@ class GridPage(Page):
         self.cards = list(cards)
         if not cards:
             if held:
-                self.setFocusId(FIRST)
+                self.setFocusId(self.top_button())
             return
         control.addItems(self._items(cards))
         xbmc.sleep(50)
@@ -81,10 +89,18 @@ class GridPage(Page):
         if held:
             self.setFocusId(LIST)
 
+    def top_button(self):
+        """The button above the grid that takes the focus when there are no cards."""
+        return FIRST
+
+    def content(self):
+        self.setFocusId(LIST if self.cards else self.top_button())
+
     def focus_list(self):
-        """The first cards are in: hand them the focus, or the button above when there are none."""
+        """The first cards are in: hand them the focus, unless the person went to the rail meanwhile."""
         xbmc.sleep(50)
-        self.setFocusId(LIST if self.cards else FIRST)
+        if self.getFocusId() not in RAIL:
+            self.content()
 
     def _selected(self):
         if not self.cards:
@@ -106,8 +122,10 @@ class GridPage(Page):
             if card:
                 self.open_card(card)
         elif control == RETRY:
-            self.setFocusId(FIRST)
+            self.setFocusId(self.top_button())
             self.retry()
+        else:
+            self.rail_click(control)
 
     def retry(self):
         pass
@@ -117,16 +135,16 @@ class GridPage(Page):
         super().failed(words)
 
     def onAction(self, action):
-        if action.getId() in BACK:
-            self.close()
-            return
-        self.moved()
+        if not self.rail_action(action):
+            self.moved()
 
     def moved(self):
         pass
 
 
 class CataloguePage(GridPage):
+    HERE = CATALOGUE
+
     def __init__(self, *args, **about):
         # The catalogue to open on, (addon, type, id); without one the first.
         self.wanted = about.pop("catalogue", None)
@@ -146,8 +164,10 @@ class CataloguePage(GridPage):
         self.done = True
         self.skip = 0
         self.seen = set()
-        self.setProperty("heading", "")
-        self.setProperty("first", "")
+        self.draw_rail()
+        self.setProperty("eyebrow", tv("nav_catalog"))
+        self.setProperty("heading", tv("catalog_title"))
+        self.setProperty("first", tv("nav_catalog"))
         self.setProperty("second", "")
         self.setProperty("note", "")
         self.setProperty("state", "loading")
@@ -175,9 +195,7 @@ class CataloguePage(GridPage):
         return with_kind(catalogue.get("label") or "", catalogue.get("type"), tv)
 
     def _label(self, catalogue):
-        words = self._words(catalogue)
-        self.setProperty("heading", words)
-        self.setProperty("first", words)
+        self.setProperty("first", self._words(catalogue))
         if catalogue.get("genres"):
             self.setProperty("second", self.genre or text(32062))
         else:
@@ -225,9 +243,7 @@ class CataloguePage(GridPage):
                 if not self.cards:
                     self.setProperty("note", text(32065))
                 self.setProperty("state", "ready")
-                if self.cards:
-                    xbmc.sleep(50)
-                    self.setFocusId(LIST)
+                self.focus_list()
                 first = False
             if finished or not catalogue.get("pages"):
                 self.done = True
@@ -285,6 +301,8 @@ class CataloguePage(GridPage):
 
 
 class SearchPage(GridPage):
+    HERE = SEARCH
+
     def __init__(self, *args, **about):
         super().__init__(*args, **about)
         self.slot = grid.new_slot()
@@ -297,6 +315,8 @@ class SearchPage(GridPage):
         self.has_more = False
 
     def start(self):
+        self.draw_rail()
+        self.setProperty("eyebrow", tv("tv_nav_search"))
         self.setProperty("first", text(32069))
         self.setProperty("second", "")
         self.setProperty("heading", "")
@@ -362,8 +382,7 @@ class SearchPage(GridPage):
             empty = not self.cards
             self._add_cards(result["cards"])
             if empty and self.cards:
-                xbmc.sleep(50)
-                self.setFocusId(LIST)
+                self.focus_list()
         elif result["mode"] == "refill":
             self._refill(result["cards"], result["select"])
         self.keys = result["keys"]

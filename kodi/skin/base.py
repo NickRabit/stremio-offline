@@ -13,6 +13,12 @@ MARGIN_X, MARGIN_Y, GAP = 12, 16, 24
 HEADING, CAPTIONS, SPACE = 44, 72, 18
 
 
+# The rail's pages: button, icon, when an account does not have the page.
+RAIL = 120
+SECTIONS = ((41, "rail-search", None), (45, "rail-home", None), (42, "rail-catalog", "nocatalogue"), (44, "rail-library", None),
+            (46, "rail-history", "child"), (47, "rail-star", "child"), (48, "rail-list", "child"))
+
+
 def words(key):
     """A text of the TV app, by its key."""
     return "$ADDON[%s %d]" % (ADDON, STRINGS[key][0])
@@ -111,6 +117,40 @@ def watched_bar(prefix):
     prop = "Window.Property(" + prefix + "%s)"
     return '<control type="group"><height>34</height><visible>!String.IsEmpty(%s)</visible>%s%s</control>' % (
         prop % "bar", image(0, 13, 280, 6, "$INFO[%s]" % prop % "bar"), label(298, 0, 500, 32, "font10", MUTED, "$INFO[%s]" % prop % "watched"))
+
+
+def steps(tag, ahead):
+    """Where the key `tag` leads: to the first of `ahead`, pairs of a control and when it is offered."""
+    return "".join("<%s%s>%d</%s>" % (tag, ' condition="%s"' % offered if offered else "", one, tag) for one, offered in ahead)
+
+
+def _rail_item(own, icon, right):
+    order = [(one, "String.IsEmpty(Window.Property(%s))" % hidden if hidden else None) for one, _, hidden in SECTIONS] + [(43, None)]
+    at = [one for one, _ in order].index(own)
+    others = order[at + 1:] + order[:at]
+    focus, here = "Control.HasFocus(%d)" % own, "String.IsEqual(Window.Property(here),%d)" % own
+    out = ('<control type="button" id="%d"><width>76</width><height>72</height><label></label><texturefocus%s>round.png</texturefocus><texturenofocus></texturenofocus>%s</control>') % (
+        own, tint(PANEL, 16), steps("onup", others[::-1]) + steps("ondown", others) + right)
+    out += image(0, 0, 76, 72, "round-focus.png", "<visible>%s</visible>" % focus, tint(ACCENT2, 20))
+    out += image(0, 18, 4, 36, "white.png", "<visible>%s</visible>" % here, tint(ACCENT))
+    out += image(22, 20, 32, 32, "icon-%s.png" % icon, "<visible>!%s + !%s</visible>" % (focus, here), tint(MUTED))
+    return out + image(22, 20, 32, 32, "icon-%s.png" % icon, "<visible>%s | %s</visible>" % (focus, here), tint(TEXT))
+
+
+def rail(right):
+    """The way to every page. `right` leads back to the content."""
+    items = "".join('<control type="group" id="%d"><width>76</width><height>72</height>%s%s</control>' % (
+        own + 10, "<visible>String.IsEmpty(Window.Property(%s))</visible>" % hidden if hidden else "", _rail_item(own, icon, right)) for own, icon, hidden in SECTIONS)
+    return "".join((
+        image(0, 0, RAIL, 1080, "veil-side.png", attributes=tint(BACKGROUND)), image(28, 54, 64, 64, "special://home/addons/%s/resources/media/icon.png" % ADDON),
+        '<control type="grouplist" id="40"><left>22</left><top>174</top><width>76</width><height>740</height><orientation>vertical</orientation><itemgap>14</itemgap>'
+        '%s</control>' % items,
+        '<control type="group"><left>22</left><top>954</top>%s</control>' % _rail_item(43, "menu", right)))
+
+
+def to_rail():
+    """Left out of the content leads to the page's own place in the rail."""
+    return "".join('<onleft condition="String.IsEqual(Window.Property(here),%d)">%d</onleft>' % (own, own) for own, _, _ in SECTIONS)
 
 
 def button(own, left, top, width, height, words, more=""):

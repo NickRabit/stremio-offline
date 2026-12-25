@@ -42,13 +42,13 @@ class CardTest(unittest.TestCase):
         for kind in ("completed", "recent"):
             self.assertEqual(self.opens(kind=kind, path="l/a.mkv", season=1, episode=2), (None, ("file", "l/a.mkv"), None))
 
-    def test_a_favourite_opens_its_title_or_folder_and_a_file_without_a_title_plays(self):
+    def test_a_favourite_opens_its_title_or_folder_and_a_file_without_a_title_its_own_page(self):
         for kind in ("favorite", "tonight"):
             self.assertEqual(self.opens(kind=kind, path="l/a.mkv", itemKind="file", title=IDENTITY), ({"type": "movie", "id": "tt1"}, None, {"path": "l/a.mkv"}))
             self.assertEqual(self.opens(kind=kind, path="l/a", itemKind="folder", title=SHOW), ({"type": "series", "id": "tt2"}, None, None))
             self.assertEqual(self.opens(kind=kind, path="l/a", itemKind="folder"), (None, ("local", "l/a"), None))
             made = model.card({"kind": kind, "path": "l/a.mkv", "itemKind": "file"}, words)
-            self.assertEqual((made["open"], made["page"], made["target"]), (None, None, ("file", "l/a.mkv")))
+            self.assertEqual((made["open"], made["page"]), (None, ("file", "l/a.mkv")))
 
     def test_a_title_to_go_on_with_keeps_the_source_it_was_played_from(self):
         self.assertEqual(self.opens(kind="resume-catalogue", type="series", id="tt2", season=1, episode=2, stableKey="k",

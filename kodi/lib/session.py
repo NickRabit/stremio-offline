@@ -27,8 +27,8 @@ class Session:
         self._windows = []
 
     def show(self, kind, xml, **about):
-        """Opens a window and returns once the person has left it. Only from a window callback
-        or the main thread, never from a worker."""
+        """Opens a window and returns once the person has left it: None, or the section they chose in
+        its rail. Only from a window callback or the main thread, never from a worker."""
         window = kind(xml, FOLDER, "Default", "1080i", session=self, **about)
         self._windows.append(window)
         try:
@@ -37,6 +37,7 @@ class Session:
             self._windows.remove(window)
         if self.closing and self._windows:
             self._windows[-1].close()
+        return getattr(window, "going", None)
 
     def leave(self, result):
         """Closes everything; `result` says why: close, signout or auth."""

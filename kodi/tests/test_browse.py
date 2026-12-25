@@ -83,11 +83,13 @@ class OfferTest(unittest.TestCase):
 
 class PageTest(unittest.TestCase):
     def test_the_last_three_rows_ask_for_the_next_page(self):
-        self.assertFalse(near_end(1, 29))
-        self.assertTrue(near_end(2, 29))
+        self.assertFalse(near_end(1, 23))
+        self.assertTrue(near_end(2, 23))
         self.assertTrue(near_end(0, 8))
-        self.assertTrue(near_end(0, 27))
-        self.assertFalse(near_end(0, 28))
+        self.assertTrue(near_end(0, 21))
+        self.assertFalse(near_end(0, 22))
+        self.assertTrue(near_end(1, 13, 4))
+        self.assertFalse(near_end(0, 13, 4))
         for odd in ((-1, 10), (0, 0), (True, 8), (0, True), ("4", 20), (None, 8), (1, None)):
             self.assertFalse(near_end(*odd), odd)
 
@@ -202,7 +204,7 @@ class SkinTest(unittest.TestCase):
         for control in document.getElementsByTagName("control"):
             if control.hasAttribute("id"):
                 ids.append(control.getAttribute("id"))
-        self.assertEqual(sorted(ids), ["100", "20", "21", "22", "9"])
+        self.assertTrue({"100", "20", "21", "22", "31", "32", "33", "9", "40", "41", "42", "43", "44", "45", "46", "47", "48"} <= set(ids))
         self.assertEqual(len(ids), len(set(ids)))
         named = []
         for tag in ("onup", "ondown", "onleft", "onright"):

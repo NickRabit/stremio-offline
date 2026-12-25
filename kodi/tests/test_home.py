@@ -7,7 +7,7 @@ from unittest import mock
 from . import fake_kodi
 from .test_pages import Client, Session, film, until
 
-from lib import home as page_code, model  # noqa: E402
+from lib import home as page_code, model, sections  # noqa: E402
 from lib.api import ApiError  # noqa: E402
 from lib.home import Home  # noqa: E402
 
@@ -74,7 +74,7 @@ class HomeTest(unittest.TestCase):
     def test_the_rows_stand_in_the_servers_order_and_empty_ones_go(self):
         server = Server(order("recent", "resume", "favorites", "confirm"), recent=ok(card(1, "recent"), {"kind": "new"}), resume=ok(), favorites=ok(card(2, "favorite-catalogue")))
         page = opened(server)
-        self.shows(page, [("recent", ["Film 1"]), ("favorites", ["Film 2"])])
+        self.shows(page, [("recent", ["Film 1"]), ("favorites", ["Film 2", "Show all"])])
         self.assertEqual([page.getProperty("row%d" % at) for at in range(3)], ["Recently added", "Favourites", ""])
         self.assertEqual(page.getFocusId(), 100)
 
@@ -88,9 +88,9 @@ class HomeTest(unittest.TestCase):
             return {"order": order("because", "resume"), "rows": {own: rows[own] for own in wanted or []}}
 
         page = opened(home)
-        self.shows(page, [("resume", ["Film 1"])])
+        self.shows(page, [("resume", ["Film 1", "Show all"])])
         gate.set()
-        self.shows(page, [("because", ["Film 2"]), ("resume", ["Film 1"])])
+        self.shows(page, [("because", ["Film 2"]), ("resume", ["Film 1", "Show all"])])
         self.assertEqual(page.getProperty("row0"), "Because you watched Sintel")
         self.assertEqual(page.getFocusId(), 101)
 
@@ -142,18 +142,18 @@ class HomeTest(unittest.TestCase):
         self.shows(page, [("recent", ["Film 2"])])
         server.rows["resume"] = ok(card(1, "resume-catalogue"))
         page.onInit()
-        self.shows(page, [("resume", ["Film 1"]), ("recent", ["Film 2"])])
+        self.shows(page, [("resume", ["Film 1", "Show all"]), ("recent", ["Film 2"])])
         self.assertEqual(page.getFocusId(), 101)
 
     def test_the_chosen_card_stays_and_another_row_arranged_anew_goes_to_its_start(self):
         server = Server(order("favorites", "recent"), favorites=ok(card(1), card(2)), recent=ok(card(5), card(6)))
         page = opened(server)
-        self.shows(page, [("favorites", ["Film 1", "Film 2"]), ("recent", ["Film 5", "Film 6"])])
+        self.shows(page, [("favorites", ["Film 1", "Film 2", "Show all"]), ("recent", ["Film 5", "Film 6"])])
         page.getControl(100).selectItem(1)
         page.getControl(101).selectItem(1)
         server.rows.update(favorites=ok(card(3), card(1), card(2)), recent=ok(card(7), card(5), card(6)))
         page.onInit()
-        self.shows(page, [("favorites", ["Film 3", "Film 1", "Film 2"]), ("recent", ["Film 7", "Film 5", "Film 6"])])
+        self.shows(page, [("favorites", ["Film 3", "Film 1", "Film 2", "Show all"]), ("recent", ["Film 7", "Film 5", "Film 6"])])
         self.assertTrue(until(lambda: (page.getControl(100).at, page.getControl(101).at) == (2, 0)))
 
     def test_nothing_at_all_and_a_page_that_did_not_load(self):
@@ -204,7 +204,7 @@ class HomeTest(unittest.TestCase):
         resume = ok(card(1, "resume-catalogue"), card(2, "resume-catalogue", pending=True))
         for plays in (False, True):
             page = opened(Server(order("resume"), resume=resume), resume_plays=plays)
-            self.shows(page, [("resume", ["Film 1", "Film 2"])])
+            self.shows(page, [("resume", ["Film 1", "Film 2", "Show all"])])
             self.assertTrue(until(lambda: page.plays == plays))
             shown = []
             page.session.show = lambda window, xml, **about: shown.append((window.__name__, about["autoplay"]))
@@ -223,6 +223,26 @@ class HomeTest(unittest.TestCase):
             page.getControl(100 + at).selectItem(1)
             page.onClick(100 + at)
         self.assertEqual(shown, [("CataloguePage", {"catalogue": ("https://a", "movie", "top")}), ("LibrariesPage", {})])
+        page = opened(Server(order("resume", "favorites"), resume=ok(card(1, "resume-catalogue")), favorites=ok(card(2, "favorite-catalogue"))))
+        self.shows(page, [("resume", ["Film 1", "Show all"]), ("favorites", ["Film 2", "Show all"])])
+        del shown[:]
+        page.session.show = lambda window, xml, **about: shown.append((window.__name__, about))
+        for at in (0, 1):
+            page.getControl(100 + at).selectItem(1)
+            page.onClick(100 + at)
+        self.assertEqual(shown, [("ResumePage", {}), ("FavouritesPage", {})])
+
+    def test_the_rail_leads_from_page_to_page_and_a_child_sees_less_of_it(self):
+        page = opened(Server(order("recent"), recent=ok(card(1, "recent"))), me={"child": True, "catalogue": False})
+        self.shows(page, [("recent", ["Film 1"])])
+        self.assertTrue(until(lambda: page.getProperty("child") == "1"))
+        self.assertEqual((page.getProperty("nocatalogue"), page.getProperty("here")), ("1", "45"))
+        shown, ways = [], [sections.LISTS, sections.HOME]
+        page.session.show = lambda window, xml, **about: shown.append((window.__name__, about)) or ways.pop(0)
+        page.setFocusId(sections.RESUME)
+        page.onClick(sections.RESUME)
+        self.assertEqual(shown, [("ResumePage", {}), ("ListsPage", {})])
+        self.assertEqual(page.getFocusId(), 50)
 
     def test_no_more_rows_than_the_page_can_hold(self):
         ids = [TOP % at for at in range(model.MAX_ROWS + 5)]

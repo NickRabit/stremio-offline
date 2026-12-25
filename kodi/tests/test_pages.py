@@ -370,7 +370,7 @@ class BrowsePagesTest(unittest.TestCase):
         page = CataloguePage(session=Session(Client(catalogues=raws, catalogue=[film(1)])), catalogue=("a", "series", "top"))
         page.onInit()
         self.assertTrue(until(lambda: page.cards and not page._busy))
-        self.assertEqual((page.getProperty("heading"), page.client.asked[-1][:3]), ("A · Popular (series)", ("catalogue", "a", "series")))
+        self.assertEqual((page.getProperty("first"), page.client.asked[-1][:3]), ("A · Popular (series)", ("catalogue", "a", "series")))
 
     def test_a_search_keeps_the_place_and_ends_its_session(self):
         polls = [{"changed": True, "revision": 2, "snapshot": {"revision": 2, "state": "partial", "items": [film(1), film(2)]}},

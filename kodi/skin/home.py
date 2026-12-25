@@ -2,12 +2,10 @@
 
 from lib import model
 
-from .base import (ACCENT, ACCENT2, ADDON, BACKGROUND, MUTED, PANEL, TEXT, big_name, image, label, page_backdrop, row, row_height, states, tint, watched_bar, window, words)
+from .base import ACCENT, MUTED, RAIL, TEXT, big_name, label, page_backdrop, rail, row, row_height, states, watched_bar, window, words
 
-RAIL, LEFT = 120, 184
+LEFT = 184
 WIDTH, ROWS_TOP = 1920 - LEFT, 540
-# The rail's pages: button, icon, distance from the top.
-BUTTONS = ((41, "rail-search", 174), (45, "rail-home", 268), (42, "rail-catalog", 362), (44, "rail-library", 456), (43, "menu", 954))
 HERE = 45
 
 
@@ -36,24 +34,6 @@ def _rows():
         LEFT - 12, ROWS_TOP, WIDTH, 1080 - ROWS_TOP, moves, WIDTH, model.MAX_ROWS * row_height(False), out)
 
 
-def _rail():
-    out = image(0, 0, RAIL, 1080, "veil-side.png", attributes=tint(BACKGROUND))
-    out += image(28, 54, 64, 64, "special://home/addons/%s/resources/media/icon.png" % ADDON)
-    order = [own for own, _, _ in BUTTONS]
-    for at, (own, icon, top) in enumerate(BUTTONS):
-        out += ('<control type="button" id="%d"><left>22</left><top>%d</top><width>76</width><height>72</height><label></label>'
-                '<texturefocus%s>round.png</texturefocus><texturenofocus></texturenofocus><onup>%d</onup><ondown>%d</ondown><onright>50</onright></control>') % (
-            own, top, tint(PANEL, 16), order[at - 1], order[(at + 1) % len(order)])
-        focus = "Control.HasFocus(%d)" % own
-        out += image(22, top, 76, 72, "round-focus.png", "<visible>%s</visible>" % focus, tint(ACCENT2, 20))
-        if own == HERE:
-            out += image(22, top + 18, 4, 36, "white.png", attributes=tint(ACCENT)) + image(44, top + 20, 32, 32, "icon-%s.png" % icon, attributes=tint(TEXT))
-        else:
-            out += image(44, top + 20, 32, 32, "icon-%s.png" % icon, "<visible>!%s</visible>" % focus, tint(MUTED))
-            out += image(44, top + 20, 32, 32, "icon-%s.png" % icon, "<visible>%s</visible>" % focus, tint(TEXT))
-    return '<control type="group" id="40">%s</control>' % out
-
-
 def _empty():
     return '<control type="group"><visible>String.IsEqual(Window.Property(state),empty)</visible>%s%s</control>' % (
         label(RAIL, 460, 1920 - RAIL, 60, "font45_title", TEXT, words("home_empty_title"), "<align>center</align>"),
@@ -61,4 +41,4 @@ def _empty():
 
 
 def xml():
-    return window(page_backdrop("$INFO[Window.Property(hero.art)]") + _panel() + _rows() + states() + _empty() + _rail(), HERE)
+    return window(page_backdrop("$INFO[Window.Property(hero.art)]") + _panel() + _rows() + states() + _empty() + rail("<onright>50</onright>"), HERE)

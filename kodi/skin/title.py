@@ -1,7 +1,7 @@
 """The title window, laid out as the title page of the Android TV app."""
 
 from . import base
-from .base import (ACCENT, ACCENT2, ADDON, MUTED, PANEL, TEXT, big_name, image, label, page_backdrop, states, tint, watched_bar, window, words)
+from .base import (ACCENT, ACCENT2, ADDON, MUTED, PANEL, TEXT, big_name, image, label, page_backdrop, states, steps, tint, watched_bar, window, words)
 
 LEFT, WIDTH, STILL, ROWS = 120, 1800, 186, 8
 HEIGHT = 88
@@ -45,11 +45,7 @@ def _sideways(own):
     itself for its own children; a button inside a group has to be told."""
     order = [(21, None), (23, None)] + [(icon[0], icon[5]) for icon in ICONS]
     at = [one for one, _ in order].index(own)
-    out = ""
-    for tag, ahead in (("onleft", order[:at][::-1]), ("onright", order[at + 1:])):
-        for one, offered in ahead:
-            out += "<%s%s>%d</%s>" % (tag, ' condition="%s"' % offered if offered else "", one, tag)
-    return out + DOWN
+    return steps("onleft", order[:at][::-1]) + steps("onright", order[at + 1:]) + DOWN
 
 
 def _wide_button(own, caption, first):

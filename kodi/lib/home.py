@@ -8,21 +8,18 @@ import xbmcgui
 
 from . import labels, model
 from .api import ApiError
-from .browse import CataloguePage, SearchPage
-from .diagnostics import diagnostics
-from .library import LibrariesPage
 from .page import FIRST_LIST, RETRY, RowsPage
-from .shell import BACK, MENU, facts, monitor, text, tv
+from .sections import CATALOGUE, FAVOURITES, HOME, LIBRARIES, RAIL, RESUME, Railed, page_of
+from .shell import facts, monitor, tv
 
-SEARCH, HOME, CATALOGUE, LIBRARIES, MORE = 41, 45, 42, 44, 43
-RAIL = (SEARCH, HOME, CATALOGUE, LIBRARIES, MORE)
 CONTENT = 50
+WHOLE = {"catalogue": CATALOGUE, "libraries": LIBRARIES, "resume": RESUME, "favourites": FAVOURITES}
 BLANKS = 5
 # Catalogues are asked for when the focus comes this near; the first ones at once.
 NEAR, FIRST_CATALOGUES = 3, 2
 PARTIAL_WAIT, PARTIAL_TRIES = 2.5, 3
 REFRESH_WAITS = (3, 10, 30)
-REST, LEAVE_WAIT = 0.3, 2
+REST = 0.3
 REMEMBERED = 60
 
 WAITING, LOADING, READY, FAILED = "waiting", "loading", "ready", "failed"
@@ -92,7 +89,7 @@ class _Backdrop:
         self.page.hero_part(self.key, "hero.art", art["card"])
 
 
-class Home(RowsPage):
+class Home(Railed, RowsPage):
     def __init__(self, *args, **about):
         super().__init__(*args, **about)
         self.slots = []
@@ -102,11 +99,11 @@ class Home(RowsPage):
         self._moved = threading.Event()
         self._key = None
         self._metas = {}
-        self._leaving = 0
 
     # Loading
 
     def start(self):
+        self.draw_rail()
         self.setProperty("top", "0")
         self.setProperty("empty", tv("home_empty_text"))
         self.load()
@@ -150,7 +147,9 @@ class Home(RowsPage):
                 self.work(self._ask, ids)
         try:
             self.plays = self.client.resume_plays()
-            if (self.client.me() or {}).get("child"):
+            account = self.client.me() or {}
+            self.limit(account)
+            if account.get("child"):
                 self.setProperty("empty", tv("home_child_empty_text"))
         except ApiError as error:
             if error.status == 401:
@@ -350,49 +349,26 @@ class Home(RowsPage):
     # Keys
 
     def onAction(self, action):
-        if action.getId() == MENU:
-            self.menu()
-        elif action.getId() in BACK:
-            self._back()
-        else:
+        if not self.rail_action(action):
             self.moved()
 
-    def _back(self):
-        """Back goes to the rail first; there a second press leaves."""
-        if self.getFocusId() not in RAIL:
-            self.setFocusId(HOME)
-        elif time.time() - self._leaving < LEAVE_WAIT:
-            self.session.leave("close")
-        else:
-            self._leaving = time.time()
-            xbmcgui.Dialog().notification("Stremio Offline", tv("tv_back_to_exit"), time=LEAVE_WAIT * 1000, sound=False)
+    def content(self):
+        if self.shown:
+            self.setFocusId(CONTENT)
 
-    def menu(self):
-        choices = [("refresh", 32021), ("facts", 32022), ("signout", 32023), ("close", 32020)]
-        at = xbmcgui.Dialog().select("Stremio Offline", [text(number) for _, number in choices])
-        chosen = choices[at][0] if at >= 0 else None
-        if chosen in ("close", "signout"):
-            self.session.leave(chosen)
-        elif chosen == "refresh":
-            self.load()
-        elif chosen == "facts":
-            xbmcgui.Dialog().textviewer(text(32022), diagnostics(self.session.art.count))
+    def retry(self):
+        self.load()
+
+    def go(self, own, **about):
+        """Opens a section, then the one chosen in its rail, until the person is back here."""
+        while own and own != HOME and not self.session.closing:
+            own, about = self.session.show(page_of(own), "stremio-browse.xml", **about), {}
+        self.content()
 
     def onClick(self, control):
         if control == RETRY:
             self.load()
-        elif control == HOME:
-            if self.shown:
-                self.setFocusId(CONTENT)
-        elif control == SEARCH:
-            self.session.show(SearchPage, "stremio-browse.xml")
-        elif control == CATALOGUE:
-            self.session.show(CataloguePage, "stremio-browse.xml")
-        elif control == LIBRARIES:
-            self.session.show(LibrariesPage, "stremio-browse.xml")
-        elif control == MORE:
-            self.menu()
-        else:
+        elif not self.rail_click(control):
             with self.lock:
                 card = self.clicked_card(control)
                 row = self.shown[control - FIRST_LIST]["id"] if card else None
@@ -401,9 +377,7 @@ class Home(RowsPage):
             if card.get("retry"):
                 self.work(self._ask, [card["retry"]])
             elif card.get("whole"):
-                if card["whole"][0] == "catalogue":
-                    self.session.show(CataloguePage, "stremio-browse.xml", catalogue=card["whole"][1:])
-                else:
-                    self.session.show(LibrariesPage, "stremio-browse.xml")
+                name, own = card["whole"][0], card["whole"][1:]
+                self.go(WHOLE[name], **({"catalogue": own} if own else {}))
             else:
                 self.open_card(card, autoplay=row == "resume" and self.plays and not card["pending"])

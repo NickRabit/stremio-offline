@@ -55,6 +55,11 @@ def about(card):
     return (title["type"], title["id"]) if title else None
 
 
+def _place(path, kind):
+    """The page of a file, or the folder, of our own library."""
+    return ("local" if kind == "folder" else "file", path) if path else None
+
+
 def _way(card):
     """Where OK on a card leads: (title page, library page, the source it was opened from)."""
     kind, path = card.get("kind"), card.get("path")
@@ -67,7 +72,7 @@ def _way(card):
         title = _title(card.get("title"))
         if title:
             return title, None, {"path": path} if card.get("itemKind") == "file" and path else None
-        return None, ("local", path) if card.get("itemKind") not in ("file", None) and path else None, None
+        return None, _place(path, card.get("itemKind")), None
     if kind == "resume-catalogue":
         origin = {"remote": _remote_ref(card.get("remote")), "path": path, "stableKey": card.get("stableKey")}
         return _title(card, card), None, {key: value for key, value in origin.items() if value} or None
@@ -81,7 +86,7 @@ def _way(card):
     if kind == "list-title":
         local, ref = card.get("local"), _remote_ref(card.get("remote"))
         if isinstance(local, dict) and local.get("path"):
-            return None, ("local", local["path"]) if local.get("itemKind") == "folder" else None, None
+            return None, _place(local["path"], local.get("itemKind")), None
         if ref:
             return None, ("remote", ref["libraryId"], ref["itemId"]), None
     return _title(card), None, None
@@ -166,6 +171,34 @@ def title_card(raw, kind=None):
                  "year": str(raw.get("releaseInfo") or raw.get("year") or "")[:4], "poster": raw.get("poster"), "wide": raw.get("background")})
 
 
+def favourite_card(raw):
+    """A card for an entry of the Favourites page."""
+    kind = raw.get("kind")
+    if kind == "library":
+        return card(dict(raw, kind="favorite", key="library:%s" % raw.get("path")))
+    if kind == "catalog":
+        return card(dict(raw, kind="favorite-catalogue", key="catalog:%s:%s" % (raw.get("type"), raw.get("id"))))
+    if kind == "remote" and _remote_ref(raw):
+        return card(dict(raw, key="remote:%s:%s" % (raw["libraryId"], raw["itemId"])))
+    return None
+
+
+def listed_card(raw):
+    """A card for a title of a list."""
+    made = card(dict(raw, kind="discovery", key="%s:%s" % (raw.get("type"), raw.get("id"))))
+    return made if made and made["open"] else None
+
+
+def list_card(raw, words, count):
+    """A card for a whole list; `count` is the text with the number of its titles."""
+    owner = (raw.get("owner") or {}).get("name")
+    under = [count % (raw.get("count") or 0), words("lists_shared_by") % owner if owner and not raw.get("own") else "",
+             words("lists_linked") if raw.get("source") else "", words("lists_pinned") if raw.get("pinned") else ""]
+    poster = next(iter(raw.get("posters") or []), None)
+    return {"key": str(raw["id"]), "name": str(raw.get("name") or ""), "under": " · ".join(part for part in under if part), "poster": poster, "wide": poster,
+            "percent": 0, "open": None, "target": None, "page": ("list", raw["id"]), "pinned": bool(raw.get("pinned"))}
+
+
 def _progress_key(raw, target):
     if not target:
         return None
@@ -195,10 +228,13 @@ def with_kind(title, kind, words):
 
 
 def whole_row(own, more):
-    """The page with everything a Home row shows a part of, or None: ("catalogue", addon, type, id) or ("libraries",)."""
+    """The page with everything a Home row shows a part of, or None:
+    ("catalogue", addon, type, id), ("libraries",), ("resume",) or ("favourites",)."""
     parts = str(own).split(":")
     if len(parts) == 4 and parts[0] == "catalog":
         return ("catalogue",) + tuple(unquote_plus(part) for part in parts[1:])
+    if own in ("resume", "favorites"):
+        return ("resume",) if own == "resume" else ("favourites",)
     return ("libraries",) if own == "recent" and more else None
 
 

@@ -62,5 +62,6 @@
   "32079": ["%d films", "Počet filmů: %d"],
   "32080": ["Library", "Knihovna"],
   "32081": ["Folders", "Složky"],
-  "32082": ["All titles", "Všechny tituly"]
+  "32082": ["All titles", "Všechny tituly"],
+  "32083": ["%d titles", "Počet titulů: %d"]
 }

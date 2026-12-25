@@ -316,6 +316,21 @@ class Client:
         """The titles with a star; `key` is "type:id"."""
         return self.json("/api/watchlist")
 
+    def resume(self, which, skip=0):
+        return self.json("/api/resume?" + urlencode({"filter": which, "limit": 60, "skip": skip}), timeout=40)
+
+    def favourites(self, which, skip=0):
+        return self.json("/api/favorites?" + urlencode({"filter": which, "limit": 60, "skip": skip}), timeout=40)
+
+    def lists(self):
+        return self.json("/api/lists")
+
+    def list_titles(self, own, skip=0):
+        return self.json("/api/lists/%s?offset=%d&limit=60" % (quote(own, safe=""), skip))
+
+    def pin_list(self, own, pinned):
+        return self.json("/api/lists/%s/pin" % quote(own, safe=""), {"pinned": pinned}, method="PUT")
+
     def save_title(self, kind, title_id, name, poster, wanted):
         return self.json("/api/watchlist", {"type": kind, "id": title_id, "name": name, "poster": poster, "favorite": wanted})
 

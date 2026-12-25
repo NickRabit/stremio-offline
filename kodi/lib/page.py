@@ -87,7 +87,9 @@ class Page(xbmcgui.WindowXML):
             self.session.show(TitlePage, "stremio-title.xml", card=card, autoplay=autoplay)
         elif card.get("page"):
             from .library import open_page
-            open_page(self.session, card)
+            going = open_page(self.session, card)
+            if going:
+                self.go(going)
         else:
             say(text(32025))
 

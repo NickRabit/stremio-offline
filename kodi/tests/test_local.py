@@ -123,11 +123,11 @@ class LocalPageTest(unittest.TestCase):
         self.assertEqual((own.getProperty("heading"), own.getProperty("first"), own.getFocusId()), ("Films", "Refresh", 100))
         self.assertEqual(client.asked, [("library", "Films", 0, None)])
 
-        own.getControl(100).at = 32
+        own.getControl(100).at = 38
         own.onAction(MOVE)
         time.sleep(0.05)
         self.assertEqual(len(client.asked), 1)
-        own.getControl(100).at = 33
+        own.getControl(100).at = 39
         own.onAction(MOVE)
         self.assertTrue(until(lambda: len(own.cards) == 120 and not own._busy))
         self.assertEqual(client.asked[-1], ("library", "Films", 60, None))

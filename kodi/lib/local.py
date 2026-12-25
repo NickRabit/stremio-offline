@@ -4,13 +4,16 @@ from . import local_model
 from .api import ApiError
 from .browse import GridPage
 from .browse_model import near_end
-from .shell import monitor, text
+from .sections import LIBRARIES
+from .shell import monitor, text, tv
 
 PAGE = 60
 PENDING_WAIT = 4
 
 
 class LocalPage(GridPage):
+    HERE, inside = LIBRARIES, True
+
     def __init__(self, *args, **about):
         card = about.pop("card", {})
         super().__init__(*args, **about)
@@ -39,6 +42,8 @@ class LocalPage(GridPage):
             self.done = True
             self._raws = None
             self._pending_used = False
+        self.draw_rail()
+        self.setProperty("eyebrow", tv("nav_library"))
         self.setProperty("heading", self.heading)
         self.setProperty("first", text(32021))
         self.setProperty("second", "")

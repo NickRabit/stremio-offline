@@ -4,7 +4,9 @@ import secrets
 
 from .model import title_card
 
-COLUMNS = 9
+COLUMNS = 7
+# The first of the buttons All, Films and Series above a grid.
+FILTER = 31
 SLOT = 16
 _SLOT_MARKS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-"
 
@@ -91,13 +93,13 @@ def title_key(raw, kind=None):
     return "%s:%s" % (title_type, raw.get("id"))
 
 
-def near_end(index, count):
+def near_end(index, count, columns=COLUMNS):
     """The focused card is on one of the last three rows."""
     if isinstance(index, bool) or isinstance(count, bool):
         return False
     if not isinstance(index, int) or not isinstance(count, int) or count <= 0 or index < 0:
         return False
-    return index >= count - 3 * COLUMNS
+    return index >= count - 3 * columns
 
 
 def merge_page(seen, raws, kind):

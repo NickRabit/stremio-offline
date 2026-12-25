@@ -2,20 +2,20 @@
 
 from .api import ApiError
 from .browse import GridPage
-from .shell import text
+from .sections import LIBRARIES
+from .shell import text, tv
 
 PROVIDERS = {"jellyfin": "Jellyfin", "emby": "Emby", "plex": "Plex"}
 
 
 def open_page(session, card):
-    """Opens the library page `card["page"]` names. Only from a window callback."""
+    """Opens the page `card["page"]` names and returns where its rail leads, see `Session.show`. Only
+    from a window callback."""
+    from .feeds import ListPage
     from .local import LocalPage
     from .remote import RemoteLibraryPage
-    kind = card["page"][0]
-    if kind == "local":
-        session.show(LocalPage, "stremio-browse.xml", card=card)
-    elif kind == "remote-library":
-        session.show(RemoteLibraryPage, "stremio-browse.xml", card=card)
+    page = {"local": LocalPage, "remote-library": RemoteLibraryPage, "list": ListPage}.get(card["page"][0])
+    return session.show(page, "stremio-browse.xml", card=card) if page else None
 
 
 def local_libraries(answer):
@@ -39,10 +39,14 @@ def _card(name, under, poster, page):
 
 
 class LibrariesPage(GridPage):
+    HERE = LIBRARIES
+
     def start(self):
+        self.draw_rail()
+        self.setProperty("eyebrow", tv("nav_library"))
         self.fresh()
         self._clear()
-        self.setProperty("heading", text(32075))
+        self.setProperty("heading", tv("tv_library_title"))
         self.setProperty("first", text(32021))
         self.setProperty("note", "")
         self.setProperty("state", "loading")

@@ -4,10 +4,13 @@ from . import remote_model
 from .api import ApiError
 from .browse import FIRST, GridPage
 from .browse_model import near_end
-from .shell import text
+from .sections import LIBRARIES
+from .shell import text, tv
 
 
 class RemoteLibraryPage(GridPage):
+    HERE, inside = LIBRARIES, True
+
     def __init__(self, *args, **about):
         card = about.pop("card", {})
         super().__init__(*args, **about)
@@ -21,6 +24,8 @@ class RemoteLibraryPage(GridPage):
         self.done = True
 
     def start(self):
+        self.draw_rail()
+        self.setProperty("eyebrow", tv("nav_library"))
         self.titles = remote_model.opening_titles(self.library, self.parent)
         self._reload()
 
