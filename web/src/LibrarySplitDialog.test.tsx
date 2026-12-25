@@ -375,6 +375,7 @@ it("reports a polling failure after queueing and leaves the move on the server",
   expect(host.textContent).toContain(t("split.retryHint"));
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
   expect(polls).toBe(6);
+  expect(watchedOps.size, "the jobs are the app's to tell from here").toBe(0);
   expect(mutating().filter(call => call.url === "/api/library/ops")).toHaveLength(1);
 });
 

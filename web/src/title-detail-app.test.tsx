@@ -30,6 +30,7 @@ vi.mock("./SettingsPage", async () => {
   await settingsChunk.pending();
   return vi.importActual<typeof import("./SettingsPage")>("./SettingsPage");
 });
+import { openSettingsSection } from "./settings-sections";
 import { setLocale } from "./i18n";
 import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearTitleExtras } from "./title-extras";
@@ -921,6 +922,41 @@ describe("title detail from the catalogue", () => {
     await until(() => detailTitle() === "The Show");
     expect(top).toBe(180);
     expect(host.querySelector(".view-title-detail .episode-card")?.textContent).toContain("Second");
+  });
+
+  it("does not let an older read of the addons put back the switch of a later change", async () => {
+    const entry = (key: string, enabled: boolean) => ({
+      key, role: "source", enabled, globalSearch: false,
+      downloadSettings: { movie: { subfolder: "", layout: "structured" }, series: { subfolder: "", layout: "structured" } },
+      manifest: { id: key, name: key, version: "1.0.0", resources: ["stream"] },
+    });
+    configuredAddons = [entry("alpha", true), entry("beta", true)];
+    catalogItems = [show];
+    await openCatalog();
+    openSettingsSection("addons");
+    await clickNav("Settings");
+    const box = (name: string) => host.querySelector<HTMLInputElement>(`.addon-card input[aria-label*="${name}"]`);
+    await until(() => box("beta") !== null);
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    let releaseSlow: () => void = () => undefined;
+    let catalogReads = 0;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      const path = new URL(String(input), "http://test").pathname;
+      if (init?.method === "PATCH" && path.startsWith("/api/addons/")) {
+        const key = path.split("/").at(-1);
+        configuredAddons = configuredAddons.map((addon) => addon.key === key ? { ...addon, enabled: false } : addon);
+        return json({});
+      }
+      if (path === "/api/catalogs" && (catalogReads += 1) === 1) await new Promise<void>((go) => { releaseSlow = go; });
+      return base(input, init);
+    });
+    await act(async () => { box("alpha")!.click(); });
+    await until(() => catalogReads === 1);
+    await act(async () => { box("beta")!.click(); });
+    await until(() => box("beta")!.checked === false);
+    await act(async () => { releaseSlow(); });
+    await flush();
+    expect([box("alpha")!.checked, box("beta")!.checked]).toEqual([false, false]);
   });
 
   const advanceDetailEpisode = async () => {

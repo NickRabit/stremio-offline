@@ -302,6 +302,16 @@ describe("HomeLayoutSettings", () => {
     expect(update).toHaveBeenCalledWith({ homeLayout: { order: ["resume", "favorites", "completed", movie], hidden: ["completed", "favorites"], feeds: [] } });
   });
 
+  it("says that a change sent on leaving was not saved", async () => {
+    vi.spyOn(api, "updateSettings").mockRejectedValue(new Error("offline"));
+    const onError = vi.fn();
+    await act(async () => { root.render(<HomeLayoutSettings disabled={false} onError={onError}/>); });
+    await act(async () => { host.querySelector<HTMLInputElement>('input[aria-label="Show Favourites"]')!.click(); });
+    mounted = false;
+    await act(async () => { root.unmount(); });
+    expect(onError).toHaveBeenCalledTimes(1);
+  });
+
   it("does not let a slow reload overwrite a newer edit", async () => {
     let release: ((value: HomeLayoutResponse) => void) | undefined;
     const slow = new Promise<HomeLayoutResponse>((resolve) => { release = resolve; });

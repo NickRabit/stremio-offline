@@ -324,6 +324,25 @@ it("closes the editor over a saved change even when the list cannot be read agai
   expect(onNotify).toHaveBeenCalledTimes(1);
 });
 
+it("reads the address and the accounts again after a failure, and leaves what was read alone", async () => {
+  let down = true;
+  let addresses = 0;
+  fetchMock.mockImplementation((input: RequestInfo | URL) => {
+    if (String(input) === "/api/users") return Promise.resolve(down ? json({ error: "offline" }, 502) : json([]));
+    addresses += 1;
+    return Promise.resolve(json({ manifestUrl: "https://addon.test/abc123/manifest.json", role: "source" }));
+  });
+  await render([addon()]);
+  await openEditor();
+  await vi.waitFor(() => expect(button("Try again")).toBeDefined());
+  down = false;
+  await act(async () => { button("Try again")!.click(); });
+  await vi.waitFor(() => expect(host.textContent).toContain("Administrators only"));
+  expect(button("Try again")).toBeUndefined();
+  expect(host.querySelector(".addon-edit-section")!.closest("form")!.textContent).not.toContain("Loading");
+  expect(addresses).toBe(1);
+});
+
 it("opens every settings section in one visible column", async () => {
   await render([catalogAddon()]);
   await openEditor();

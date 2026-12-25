@@ -337,6 +337,9 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
   // The address as the server knows it. Until it arrives the URL field stages nothing.
   const [loadedUrl, setLoadedUrl] = useState("");
   const [accounts, setAccounts] = useState<UserAccount[] | null>(null);
+  /** The address or the accounts could not be read; both are asked for again together. */
+  const [unread, setUnread] = useState(false);
+  const [reads, setReads] = useState(0);
   const [busy, setBusy] = useState(false);
   const [changingAddress, setChangingAddress] = useState(false);
   const [homeSearch, setHomeSearch] = useState("");
@@ -351,21 +354,23 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
     || draft.showOnHome !== (addon.showOnHome !== false) || homeCatalogsChanged || accessChanged || storageChanged;
 
   useEffect(() => {
+    if (loadedUrl) return;
     let alive = true;
     api.exportAddon(addon.key)
       .then((full) => { if (!alive) return; const value = String(full.manifestUrl ?? ""); setLoadedUrl(value); setDraft((current) => ({ ...current, url: value })); })
-      .catch((error) => { if (alive) onError(error); });
+      .catch((error) => { if (alive) { setUnread(true); onError(error); } });
     return () => { alive = false; };
-  }, [addon.key]);
+  }, [addon.key, reads]);
   useEffect(() => {
+    if (accounts) return;
     let alive = true;
     api.users().then((rows) => {
       if (alive) setAccounts(rows);
     }, (error) => {
-      if (alive) onError(error);
+      if (alive) { setUnread(true); onError(error); }
     });
     return () => { alive = false; };
-  }, []);
+  }, [reads]);
   useEffect(() => {
     if (changingAddress) addressInput.current?.focus();
   }, [changingAddress]);
@@ -491,6 +496,7 @@ function AddonEditDialog({ addon, libraries, onClose, onChanged, onNotify, onErr
         <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={requestClose}><X/></button>
       </div>
       <div className="dialog-body addon-edit-body">
+        {unread && <SettingsLoad failed onRetry={() => { setUnread(false); setReads((count) => count + 1); }}/>}
         <section className="addon-edit-section">
           <div className="addon-edit-head"><h3>{t("addons.role")}</h3></div>
           <RoleSwitch roles={ROLES.filter((value) => !(addon.essential && value === "source"))} current={draft.role} busy={busy}

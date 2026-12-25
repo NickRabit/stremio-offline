@@ -354,6 +354,22 @@ describe("catalogue and search loading in App", () => {
     expect(matchingRequests("/api/views", "PATCH")).toHaveLength(1);
   });
 
+  it("sends a choice again after the server refused it", async () => {
+    await openCatalog();
+    const base = vi.mocked(fetch).getMockImplementation()!;
+    let refused = 0;
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
+      if (String(input).includes("/api/views") && init?.method === "PATCH" && !refused) { refused += 1; return json({ error: "offline" }, 502); }
+      return base(input, init);
+    });
+    await chooseCatalog("Popular");
+    await act(async () => { await new Promise((done) => setTimeout(done, 400)); });
+    expect(refused).toBe(1);
+    await chooseCatalog("Popular");
+    await act(async () => { await new Promise((done) => setTimeout(done, 400)); });
+    expect(matchingRequests("/api/views", "PATCH")).toHaveLength(1);
+  });
+
   it("merges a second catalogue page and stops paging when a page adds nothing", async () => {
     const first = deferred<Response>(json([]));
     const second = deferred<Response>(json([]));

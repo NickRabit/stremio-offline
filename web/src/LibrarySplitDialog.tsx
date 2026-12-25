@@ -305,6 +305,9 @@ export function LibrarySplitDialog({ library, onClose, onApplied, onError }: {
         setMoving(false);
         upsert("failed", t("split.progressStepFailed", { reason: describeError(error) }));
         setShowRetry(true);
+        // Nobody asks from here any more, so the app tells how the jobs ended once it can.
+        leaveWatchedOps(queued.current);
+        queued.current = [];
       }
     };
     await poll();

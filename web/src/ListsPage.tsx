@@ -248,7 +248,8 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     try {
       const updated = await api.updateList(current.id, { sort });
       replaceSummary(updated);
-      await reread(current.id);
+      // The order is stored by now; titles that cannot be read in it offer another try.
+      await reread(current.id).catch((failure) => { if (selected.current === current.id) setOpenFailure(describeError(failure)); });
     } catch (failure) {
       setError(describeError(failure));
     }
