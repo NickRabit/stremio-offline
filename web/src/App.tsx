@@ -5435,7 +5435,8 @@ export function App() {
         {localDetail ? <LocalLibraryDetail key={localDetail.item.path}
           {...localLibraryDetailProps(localDetail.item, { live: liveLocalItem })}/> : openLocalSeries ? localSeriesState.loading
           ? <div className="loading" role="status">{t("common.loading")}</div>
-          : localSeriesState.error ? <div className="remote-error" role="alert"><span>{localSeriesState.error}</span></div>
+          : localSeriesState.error ? <div className="remote-error" role="alert"><span>{localSeriesState.error}</span>
+            <button type="button" onClick={() => setLocalSeriesRefresh((value) => value + 1)}>{t("common.retry")}</button></div>
           : !localSeriesState.episodes.length ? <p className="identify-hint">{t("mediaServer.noEpisodes")}</p>
           : seriesEpisode ? <>
             {localWatched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}

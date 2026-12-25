@@ -67,10 +67,10 @@ async function seriesFiles(path: string, depth = 0): Promise<BrowseFile[]> {
   const found: BrowseFile[] = [];
   for (let skip = 0; ;) {
     const page = await api.browse({ path, skip, limit: 120 });
-    for (const item of page.items) {
-      if (item.kind === "file") found.push(item);
-      else if (item.kind === "folder" && depth < 3) found.push(...await seriesFiles(item.path, depth + 1));
-    }
+    // The seasons are read side by side: one after another, a long show took a request's time for each.
+    const parts = await Promise.all(page.items.map((item) => item.kind === "file" ? [item]
+      : item.kind === "folder" && depth < 3 ? seriesFiles(item.path, depth + 1) : []));
+    for (const part of parts) found.push(...part);
     skip += page.items.length;
     if (!page.items.length || skip >= page.total || found.length >= 4000) return found;
   }
@@ -110,7 +110,10 @@ export function useLocalSeries(path: string, revision: number): { episodes: Brow
       : { path, revision, episodes: [], resume: null, loading: true, error: "" });
     void Promise.all([seriesFiles(path), seriesResume(path)])
       .then(([files, resume]) => { if (live) setState({ path, revision, episodes: episodeFiles(files), resume, loading: false, error: "" }); })
-      .catch((reason) => { if (live) setState({ path, revision, episodes: [], resume: null, loading: false, error: describeError(reason) }); });
+      // A refresh that failed leaves the episodes as they were: they are still there to play.
+      .catch((reason) => { if (live) setState((previous) => previous.path === path && previous.episodes.length
+        ? { ...previous, revision }
+        : { path, revision, episodes: [], resume: null, loading: false, error: describeError(reason) }); });
     return () => { live = false; };
   }, [path, revision]);
 

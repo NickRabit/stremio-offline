@@ -154,6 +154,36 @@ describe("useLocalSeries", () => {
     expect(host.firstElementChild?.getAttribute("data-next")).toBe(second.path);
   });
 
+  it("keeps the episodes when a refresh fails, and reads the seasons side by side", async () => {
+    let down = false;
+    let running = 0;
+    let most = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://localhost");
+      if (url.pathname !== "/api/library/browse") return json({}, 404);
+      if (down) return json({ error: "offline" }, 502);
+      const path = url.searchParams.get("path")!;
+      running += 1; most = Math.max(most, running);
+      await new Promise((done) => setTimeout(done, 0));
+      running -= 1;
+      const season = Number(path.at(-1));
+      const items = path === "Show" ? [1, 2, 3].map((number) => ({ kind: "folder", path: `Show/Season ${number}`, name: `Season ${number}`, fileCount: 1, size: 1 }))
+        : [{ kind: "file", ...episode(`${path}/Show - S0${season}E01 - One.mkv`, season, 1) }];
+      return json({ path, items, total: items.length, pending: false });
+    }));
+    const shown = () => host.querySelectorAll("[data-path]").length;
+    await act(async () => { root.render(<SeriesProbe path="Show"/>); });
+    for (let step = 0; step < 6; step += 1) await flush();
+    expect(shown()).toBe(3);
+    expect(most).toBe(3);
+    down = true;
+    await act(async () => { root.render(<SeriesProbe path="Show" revision={1}/>); });
+    await flush();
+    await flush();
+    expect(shown()).toBe(3);
+    expect(host.firstElementChild?.getAttribute("data-error")).toBe("");
+  });
+
   it("does not read a series when no path is open", async () => {
     const fetch = vi.fn();
     vi.stubGlobal("fetch", fetch);

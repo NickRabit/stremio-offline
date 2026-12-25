@@ -557,6 +557,23 @@ describe("library browsing", () => {
     await until(() => opPosts === 2 && (host.textContent ?? "").includes("500 of 501 items are being renamed"), "partial queue notice");
     expect(host.textContent).toContain("queue full");
   });
+  it("offers another try when a series cannot be read", async () => {
+    let down = true;
+    const show = { ...folder("Show"), match: "matched", titleType: "series" } as BrowseItem;
+    browseReply = (url) => url.searchParams.get("path") !== "Films/Show" ? json(page([show]))
+      : down ? json({ error: "The disk is away." }, 502)
+        : json(page([{ kind: "file", path: "Films/Show/Show - S01E01 - Pilot.mkv", label: "Show - S01E01 - Pilot", season: 1, episode: 1, size: 1, modified: "2026-01-01" } as BrowseItem]));
+    await openLibrary();
+    await until(() => host.querySelector(".browse-item .library-open") !== null, "library items");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .library-open")!.click(); });
+    await until(() => (host.textContent ?? "").includes("The disk is away."), "the failure");
+    down = false;
+    const retry = [...host.querySelectorAll<HTMLButtonElement>(".remote-error button")].at(-1);
+    expect(retry, "a way to try again").toBeTruthy();
+    await act(async () => { retry!.click(); });
+    await until(() => (host.textContent ?? "").includes("Pilot"), "the episodes");
+  });
+
   it("acts only on the picked items a filter still shows", async () => {
     browseReply = (url) => json(page(["Alpha", "Beta"].filter((name) => name.includes(url.searchParams.get("query") ?? url.searchParams.get("q") ?? "")).map(folder)));
     const base = vi.mocked(fetch).getMockImplementation()!;
