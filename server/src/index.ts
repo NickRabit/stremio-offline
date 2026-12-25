@@ -42,7 +42,7 @@ import { heldTransports, testInstance } from "./test-instance.js";
 import { isDeviceAllowed, OPEN_PATHS, passwordChangeMiddleware, roleMiddleware, twoFactorSetupMiddleware } from "./roles.js";
 import { GuardRejection, guardedFetch, outbound } from "./outbound.js";
 import { deadArtwork } from "./dead-artwork.js";
-import { images } from "./images.js";
+import { artworkAsked, artworkRequests, images } from "./images.js";
 import { configureSecureMode, contentSecurityPolicy, secureMode, securityHeaders, subtitleRendererPolicy } from "./secure.js";
 import { Store, type State, type UserPrefs, type WatchlistEntry, type StoredProgress, type WatchedMarker } from "./store.js";
 import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-database.js";
@@ -1336,6 +1336,7 @@ const inFlight = new InFlight();
 app.use(inFlight.middleware());
 app.use(loopbackHostCheck());
 app.use(securityHeaders());
+app.use(artworkRequests);
 // A TV addon's player is a page or an app on another origin, so a read carrying a live TV
 // addon grant may be read cross-origin, preflight included. No other media read changes.
 app.use("/api/media", (req, res, next) => {
@@ -2548,7 +2549,8 @@ if (searchEverywhereEnabled()) {
       libraryGeneration: (libraryId) => mediaServers.searchLibraryGeneration(libraryId),
     },
     mediaAuthority: searchMediaAuthority,
-    rewriteMeta: (meta) => images.rewriteMeta(meta),
+    // The fetch outlives the request that started it, so this stays on secure mode alone.
+    rewriteMeta: (meta) => artworkAsked.run(false, () => images.rewriteMeta(meta)),
   };
   searchSessions = new SearchSessionManager({
     scheduler,
@@ -2589,7 +2591,8 @@ if (searchEverywhereEnabled()) {
     },
     fetchPage: (target, query, skip, signal, key) =>
       fetchCatalogPage(target, query, skip, { signal, key, interactive: true }),
-    rewriteMeta: (meta) => images.rewriteMeta(meta),
+    // The snapshot is built when a waiter wakes, which may be another request. See the route.
+    rewriteMeta: (meta) => artworkAsked.run(false, () => images.rewriteMeta(meta)),
   });
 }
 

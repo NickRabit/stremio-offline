@@ -4,6 +4,8 @@ import type { AddressInfo } from "node:net";
 import { test } from "node:test";
 import express from "express";
 import { messageKeyOf } from "../errors.js";
+import { artworkRequests, images } from "../images.js";
+import { configureSecureMode } from "../secure.js";
 import type { SearchSnapshot } from "../search-contracts.js";
 import { SearchError } from "../search-contracts.js";
 import type { CatalogSearchManager } from "../search-catalog-session.js";
@@ -25,16 +27,22 @@ const snapshot = (): SearchSnapshot => ({
   limitReached: false,
 });
 
-const mount = async (enabled = true): Promise<Harness> => {
+const mount = async (enabled = true, pictures?: { poster: string }): Promise<Harness> => {
   const app = express();
   app.use(express.json());
+  app.use(artworkRequests);
   const authority: SearchAuthority = {
     userId: "usr_00000001",
     sid: "sid_00000000",
     isCurrent: () => true,
   };
   const manager = {
-    start: async () => ({ id: "ss_abc", snapshot: snapshot() }),
+    start: async () => ({
+      id: "ss_abc",
+      snapshot: pictures
+        ? { ...snapshot(), clusters: [{ key: "c1", title: "Alien", poster: pictures.poster, background: pictures.poster, sourceLabels: [], hasLocal: false, hasRemote: false, memberCount: 1, primaryMemberKey: "m1", memberKeys: ["m1"], rank: 0, score: 1, kind: "movie" }] }
+        : snapshot(),
+    }),
     poll: async (_authority: SearchAuthority, id: string, revision: number, signal?: AbortSignal) => {
       if (id !== "ss_abc") throw new SearchError("search-not-found", 404);
       if (revision === 9) throw new SearchError("search-restart-required", 410);
@@ -43,7 +51,14 @@ const mount = async (enabled = true): Promise<Harness> => {
     },
     pageAll: () => ({ revision: 2 }),
     retry: () => ({ revision: 3 }),
-    members: () => ({ clusterKey: "c1", members: [], truncated: false }),
+    members: () => (pictures
+      ? {
+        clusterKey: "c1",
+        members: [{ memberKey: "m1", title: "Alien", poster: pictures.poster }],
+        truncated: false,
+        canonical: { type: "movie" as const, id: "tt1", name: "Alien", poster: pictures.poster },
+      }
+      : { clusterKey: "c1", members: [], truncated: false }),
     delete: () => undefined,
   } as unknown as SearchSessionManager;
   const catalogManager = {
@@ -52,7 +67,7 @@ const mount = async (enabled = true): Promise<Harness> => {
       snapshot: {
         revision: 1,
         state: "partial",
-        items: [],
+        items: pictures ? [{ id: "tt1", type: "movie", name: "Alien", poster: pictures.poster }] : [],
         sources: 2,
         pending: 1,
         failed: 0,
@@ -62,7 +77,21 @@ const mount = async (enabled = true): Promise<Harness> => {
     poll: async (_authority: SearchAuthority, id: string, revision: number, signal?: AbortSignal) => {
       if (id !== "cs_abc") throw new SearchError("search-not-found", 404);
       if (signal?.aborted) return { changed: false, revision };
-      return { changed: false, revision };
+      if (pictures && revision === 4) {
+        return {
+          changed: true as const,
+          snapshot: {
+            revision: 5,
+            state: "complete" as const,
+            items: [{ id: "tt1", type: "movie", name: "Alien", poster: pictures.poster }],
+            sources: 1,
+            pending: 0,
+            failed: 0,
+            hasMore: false,
+          },
+        };
+      }
+      return { changed: false as const, revision };
     },
     page: () => ({ revision: 2 }),
     delete: () => undefined,
@@ -279,4 +308,56 @@ test("the feature flag is on unless it is the character 0", (t) => {
   }
   process.env.SEARCH_EVERYWHERE_ENABLED = "0";
   assert.equal(searchEverywhereEnabled(), false);
+});
+
+test("X-Artwork: proxied rewrites a search session's pictures while secure mode is off", async (t) => {
+  const poster = "https://posters.example/alien.jpg";
+  const harness = await mount(true, { poster });
+  configureSecureMode(() => false);
+  t.after(async () => {
+    configureSecureMode(() => true);
+    await harness.close();
+  });
+  const ask = (path: string, body: unknown, artwork?: string) => api(harness.base, path, {
+    ...json(body),
+    headers: { "content-type": "application/json", ...(artwork ? { "x-artwork": artwork } : {}) },
+  });
+  const idOf = (link: string) => link.slice("/api/image/".length);
+  const catalogBody = { query: "alien", slotId: "slot_12345678", generation: 1 };
+  const plain = await (await ask("/api/search/catalog", catalogBody)).text();
+  assert.equal(plain.includes(poster), true);
+  assert.equal(plain.includes("/api/image/"), false);
+  assert.equal(await (await ask("/api/search/catalog", catalogBody)).text(), plain);
+  const started = await (await ask("/api/search/catalog", catalogBody, "proxied")).json() as { snapshot: { items: Array<{ poster?: string }> } };
+  assert.match(started.snapshot.items[0]?.poster ?? "", /^\/api\/image\//);
+  assert.equal(images.source(idOf(started.snapshot.items[0]!.poster!)), poster);
+  assert.equal(await (await ask("/api/search/catalog", catalogBody, "yes")).text(), plain);
+
+  const polled = await (await ask("/api/search/catalog/cs_abc/poll", { revision: 4 }, "proxied")).json() as { changed: boolean; snapshot: { items: Array<{ poster?: string }> } };
+  assert.equal(polled.changed, true);
+  assert.match(polled.snapshot.items[0]?.poster ?? "", /^\/api\/image\//);
+  const plainPoll = await (await ask("/api/search/catalog/cs_abc/poll", { revision: 4 })).text();
+  assert.equal(plainPoll.includes(poster), true);
+  assert.equal(plainPoll.includes("/api/image/"), false);
+
+  const everywhere = await (await ask("/api/search/everywhere", {
+    query: "alien", kind: "all", sources: ["catalog"], slotId: "slot_12345678", generation: 1,
+  }, "proxied")).json() as { snapshot: { clusters: Array<{ poster?: string; background?: string }> } };
+  assert.match(everywhere.snapshot.clusters[0]?.poster ?? "", /^\/api\/image\//);
+  assert.match(everywhere.snapshot.clusters[0]?.background ?? "", /^\/api\/image\//);
+  const plainEverywhere = await (await ask("/api/search/everywhere", {
+    query: "alien", kind: "all", sources: ["catalog"], slotId: "slot_12345678", generation: 1,
+  })).text();
+  assert.equal(plainEverywhere.includes(poster), true);
+  assert.equal(plainEverywhere.includes("/api/image/"), false);
+
+  const plainMembers = await (await api(harness.base, "/api/search/everywhere/ss_abc/members/m1")).text();
+  assert.equal(plainMembers.includes(poster), true);
+  assert.equal(plainMembers.includes("/api/image/"), false);
+  const members = await (await api(harness.base, "/api/search/everywhere/ss_abc/members/m1", {
+    headers: { "x-artwork": "proxied" },
+  })).json() as { members: Array<{ poster?: string }>; canonical?: { poster?: string } };
+  assert.match(members.members[0]?.poster ?? "", /^\/api\/image\//);
+  assert.match(members.canonical?.poster ?? "", /^\/api\/image\//);
+  assert.equal(images.source(idOf(members.members[0]!.poster!)), poster);
 });

@@ -8,7 +8,8 @@ import { test } from "node:test";
 import express from "express";
 import { messageKeyOf } from "../errors.js";
 import type { Follow, NewEpisode } from "../follows.js";
-import { images } from "../images.js";
+import { artworkRequests, images } from "../images.js";
+import { configureSecureMode } from "../secure.js";
 import { libraryPath, parseLibraryPath, relativeWithin, type LibraryRecord } from "../libraries.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import { LibrarySeenStore } from "../library-seen.js";
@@ -308,6 +309,7 @@ const mount = async (options: {
   };
   const app = express();
   app.use(express.json());
+  app.use(artworkRequests);
   const personal = registerPersonalRoutes(app, personalDeps);
   const homeDeps: HomeDeps = {
     ...personalDeps,
@@ -2902,4 +2904,43 @@ test("a catalogue position whose stored path belongs to another source stays hid
   assert.deepEqual(page.items, [], "the row is a catalogue row and the child reaches no addon");
   const rows = await allRows(harness, ALICE);
   assert.deepEqual(rows.resume!.items, []);
+});
+
+test("X-Artwork: proxied rewrites a home catalogue poster while secure mode is off", async (t) => {
+  const harness = await mount();
+  configureSecureMode(() => false);
+  t.after(async () => {
+    configureSecureMode(() => true);
+    await harness.close();
+  });
+  harness.addons.push({ key: "cinemeta", manifestUrl: "https://cinemeta/manifest.json", role: "catalog", enabled: true,
+    globalSearch: true, showOnHome: true, addedAt: "", allowedUsers: [ALICE],
+    manifest: { id: "com.linvo.cinemeta", name: "Cinemeta", version: "1", catalogs: [{ type: "movie", id: "top" }] } } as AddonRecord);
+  const movie = homeCatalogRowId("cinemeta", "movie", "top");
+  const pathname = `/api/home?rows=${movie}&shuffle=0`;
+  const ask = (artwork?: string) => fetch(`${harness.base}${pathname}`, {
+    headers: { "x-user": ALICE, ...(artwork ? { "x-artwork": artwork } : {}) },
+  });
+  // Home stamps generatedAt, so two answers a moment apart are not the same bytes.
+  const stableOf = (text: string) => {
+    const body = JSON.parse(text) as { generatedAt?: string };
+    delete body.generatedAt;
+    return JSON.stringify(body);
+  };
+  const first = await (await ask()).text();
+  const firstStable = stableOf(first);
+  assert.equal(first.includes("https://img/film.jpg"), true);
+  assert.equal(first.includes("/api/image/"), false);
+  assert.equal(stableOf(await (await ask()).text()), firstStable);
+  const body = await (await ask("proxied")).json() as { rows: Record<string, { items: Array<{ poster?: string }> }> };
+  const poster = body.rows[movie]!.items[0]?.poster ?? "";
+  assert.match(poster, /^\/api\/image\//);
+  assert.equal(images.source(poster.slice("/api/image/".length)), "https://img/film.jpg");
+  const ignored = await (await ask("Proxied")).text();
+  assert.equal(stableOf(ignored), firstStable);
+  assert.equal(ignored.includes("/api/image/"), false);
+  const again = await (await ask()).text();
+  assert.equal(stableOf(again), firstStable);
+  assert.equal(again.includes("https://img/film.jpg"), true);
+  assert.equal(again.includes("/api/image/"), false);
 });

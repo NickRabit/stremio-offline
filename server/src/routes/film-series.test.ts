@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
 import test from "node:test";
 import express from "express";
+import { artworkRequests, ImageProxy } from "../images.js";
 import type { FetchLike } from "../debrid.js";
 import type { PendingAdmissionOutcome, PendingAdmissionRequest } from "../downloads.js";
 import { clearFilmSeriesCache } from "../film-series.js";
@@ -12,6 +16,7 @@ import { defaultDownloadSettings } from "../naming.js";
 import { RULE_PRESETS, SOURCE_PROFILE_IDS } from "../source-profiles.js";
 import { defaultPrefs, type Store } from "../store.js";
 import { MediaServerError } from "../media-server-types.js";
+import { configureSecureMode } from "../secure.js";
 import { clearTmdbCache } from "../tmdb.js";
 import { emptyUserData, type UserData, type UserRecord } from "../users.js";
 import { registerFilmSeriesRoutes, type FilmSeriesRouteDeps } from "./film-series.js";
@@ -59,6 +64,7 @@ async function mount(options: {
   unaskable?: boolean;
   now?: () => number;
   viewer?: UserRecord;
+  imageProxy?: FilmSeriesRouteDeps["imageProxy"];
   /** Read again on every call, so a test can let a film reach the queue meanwhile. */
   active?: () => Map<string, "queued" | "downloading" | "landed">;
   outcomeOf?: (request: PendingAdmissionRequest) => "queued" | "alreadyQueued" | "presentLocally" | "unresolved";
@@ -108,12 +114,13 @@ async function mount(options: {
       movieIds: options.movieIds ?? (async () => undefined),
       hasUnaskableFilms: () => options.unaskable ?? false,
     },
-    imageProxy: { rewriteFilmSeries: (response) => response },
+    imageProxy: options.imageProxy ?? { rewriteFilmSeries: (response) => response },
     fetchImpl: options.fetchImpl,
     ...(options.now ? { now: options.now } : {}),
   };
   const app = express();
   app.use(express.json());
+  app.use(artworkRequests);
   registerFilmSeriesRoutes(app, deps);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
@@ -586,4 +593,32 @@ test("a film whose file has just landed counts as in the library", async (t) => 
   assert.deepEqual([part.available, part.download, part.downloadable], [["local"], undefined, undefined]);
   const answer = await answerOf(await post(harness.base, { id: "tt0088763", parts: [165], selection: byRules }));
   assert.deepEqual(answer.results, [{ tmdbId: 165, outcome: "presentLocally" }]);
+});
+
+test("X-Artwork: proxied rewrites a film series poster while secure mode is off", async (t) => {
+  clear();
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-film-art-"));
+  const proxy = new ImageProxy(directory);
+  configureSecureMode(() => false);
+  t.after(async () => {
+    configureSecureMode(() => true);
+    clear();
+    await rm(directory, { recursive: true, force: true });
+  });
+  const harness = await mount({ apiKey: "test-key", fetchImpl: seriesFetch, imageProxy: proxy });
+  t.after(harness.close);
+  const ask = (artwork?: string) => fetch(`${harness.base}/api/meta/movie/tt0088763/film-series`, {
+    headers: artwork ? { "x-artwork": artwork } : {},
+  });
+  const first = await (await ask()).text();
+  assert.equal(first.includes("https://image.tmdb.org/"), true);
+  assert.equal(first.includes("/api/image/"), false);
+  assert.equal(await (await ask()).text(), first);
+  const body = await (await ask("proxied")).json() as { series: { poster?: string; backdrop?: string; parts: Array<{ poster?: string }> } };
+  for (const link of [body.series.poster, body.series.backdrop, ...body.series.parts.map((part) => part.poster)]) {
+    assert.match(link ?? "", /^\/api\/image\//);
+    assert.match(proxy.source(link!.slice("/api/image/".length)) ?? "", /^https:\/\/image\.tmdb\.org\//);
+  }
+  assert.equal(await (await ask("token")).text(), first);
+  assert.equal(await (await ask()).text(), first);
 });
