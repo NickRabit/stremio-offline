@@ -11,6 +11,7 @@ fake_kodi.install()
 from lib.api import ApiError  # noqa: E402
 from lib.browse import CataloguePage, SearchPage  # noqa: E402
 from lib.home import Home  # noqa: E402
+from lib.library import LibrariesPage  # noqa: E402
 from lib import playing, session  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
 
@@ -388,3 +389,22 @@ class SessionTest(unittest.TestCase):
             self.assertTrue(until(lambda: over == [False, True] and not own.busy.locked()))
         finally:
             session.play, session.xbmc.Player = real, object
+
+
+class LibrariesTest(unittest.TestCase):
+    def test_both_kinds_are_listed_and_one_that_fails_does_not_hide_the_other(self):
+        root = {"path": "", "items": [{"kind": "library", "name": "Films", "path": "lib:1", "enabled": True}, {"kind": "library", "name": "Off", "path": "lib:2", "enabled": False}]}
+        servers = [{"id": "r1", "name": "Shows", "provider": "plex", "enabled": True, "order": 1}]
+        for answers, names in (((root, servers), ["Films", "Shows"]), ((ApiError(500, "x", "No"), servers), ["Shows"]), ((root, ApiError(0, "x", "No")), ["Films"])):
+            page = LibrariesPage(session=Session(Client(library=answers[0], remote_libraries=answers[1])))
+            page.onInit()
+            self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getFocusId() == 100))
+            self.assertEqual([card["name"] for card in page.cards], names)
+
+    def test_none_and_a_failure_are_told_apart(self):
+        page = LibrariesPage(session=Session(Client(library={"path": "", "items": []}, remote_libraries=[])))
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("note") == "No library is available" and page.getFocusId() == 21))
+        page = LibrariesPage(session=Session(Client(library=ApiError(0, "x", "No"), remote_libraries=ApiError(0, "x", "No"))))
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("state") == "failed"))

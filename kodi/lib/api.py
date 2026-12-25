@@ -296,3 +296,53 @@ class Client:
 
     def save_title(self, kind, title_id, name, poster, wanted):
         return self.json("/api/watchlist", {"type": kind, "id": title_id, "name": name, "poster": poster, "favorite": wanted})
+
+    # Libraries: our own files, then those of Jellyfin, Emby and Plex.
+
+    def library(self, path="", skip=0, series=None):
+        """One page of a folder; without a path the libraries, or the content of the only one."""
+        asked = {"path": path, "skip": skip, "limit": 60, "groupSeries": 1}
+        if series is not None:
+            asked["series"] = series
+        return self.json("/api/library/browse?" + urlencode(asked), timeout=40)
+
+    def library_title(self, path):
+        """{"type", "id", "name", "videoId"?} of the title a file belongs to, or {}."""
+        return self.json("/api/library/title?" + urlencode({"path": path}))
+
+    def library_next(self, source_id):
+        """{"path", "title"} of the file after a source from `library_source`, or None."""
+        return self.json("/api/library/next/" + quote(source_id, safe=""))
+
+    def remote_libraries(self):
+        return self.json("/api/remote-libraries", timeout=30).get("libraries") or []
+
+    @staticmethod
+    def _remote(library, *parts):
+        return "/api/remote-libraries/" + "/".join(quote(str(part), safe="") for part in (library,) + parts)
+
+    def remote_page(self, library, titles, parent=None, cursor=None):
+        """One page {items, cursor?}: every title of the library, or one of its folders."""
+        asked = {name: value for name, value in (("limit", 60), ("cursor", cursor), ("parentId", None if titles else parent)) if value}
+        return self.json(self._remote(library, "items" if titles else "browse") + "?" + urlencode(asked), timeout=40)
+
+    def remote_item(self, library, item):
+        return self.json(self._remote(library, "items", item), timeout=30).get("item") or {}
+
+    def remote_episodes(self, library, item, cursor=None):
+        """One page {items, cursor?} of the episodes of a series or a season."""
+        asked = {name: value for name, value in (("limit", 100), ("cursor", cursor)) if value}
+        return self.json(self._remote(library, "items", item, "episodes") + "?" + urlencode(asked), timeout=40)
+
+    def remote_sources(self, library, item):
+        return self.json(self._remote(library, "items", item, "sources"), timeout=40).get("streams") or []
+
+    def remote_state(self, library, item):
+        return self.json(self._remote(library, "items", item, "state"), timeout=20)
+
+    def save_remote_state(self, library, item, patch):
+        return self.json(self._remote(library, "items", item, "state"), patch, method="PATCH", timeout=15)
+
+    def remote_playing(self, library, item, report):
+        """Tells the media server what plays; `report` is what `readPlaybackReport` on the server takes."""
+        return self.json(self._remote(library, "items", item, "playing"), report, timeout=10)

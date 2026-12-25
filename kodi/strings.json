@@ -70,5 +70,13 @@
   "32071": ["Series", "Seriály"],
   "32072": ["Next episode", "Další díl"],
   "32073": ["Still watching?", "Pořád sleduješ?"],
-  "32074": ["Starts in %d s", "Začne za %d s"]
+  "32074": ["Starts in %d s", "Začne za %d s"],
+  "32075": ["Libraries", "Knihovny"],
+  "32076": ["The library is empty", "Knihovna je prázdná"],
+  "32077": ["No library is available", "Žádná knihovna není k dispozici"],
+  "32078": ["The library is not available now", "Knihovna teď není dostupná"],
+  "32079": ["%d films", "Počet filmů: %d"],
+  "32080": ["Library", "Knihovna"],
+  "32081": ["Folders", "Složky"],
+  "32082": ["All titles", "Všechny tituly"]
 }

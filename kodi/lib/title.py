@@ -11,11 +11,9 @@ import xbmcgui
 from . import model, title_model
 from .api import ApiError
 from .page import RETRY, RowsPage
-from .shell import BACK, explain, monitor, say, text
+from .shell import BACK, explain, say, text
 
 UNSTARRED, STARRED = 32056, 32057
-# Seconds before the next episode starts; milliseconds before "Still watching?" gives up.
-NEXT_WAIT, STILL_WAIT = 8, 600000
 
 
 class TitlePage(RowsPage):
@@ -48,7 +46,6 @@ class TitlePage(RowsPage):
         self._refresh_again = False
         self._season_lock = threading.RLock()
         self._last = None
-        self._in_row = 0
 
     def start(self):
         self.load()
@@ -406,7 +403,7 @@ class TitlePage(RowsPage):
         turn = self._claim_start()
         if turn is None:
             return
-        self._in_row = 0
+        self.in_row = 0
         self.work(self._load_and_play, beginning, episode)
 
     def _load_and_play(self, turn, beginning, episode, before=None):
@@ -531,7 +528,7 @@ class TitlePage(RowsPage):
             return
         target, source, start = self._panel_target, self.sources[index], self._panel_start
         self._close_panel(21)
-        self._in_row = 0
+        self.in_row = 0
         self._start_chosen(target, source, start)
 
     def _toggle_star(self):
@@ -607,38 +604,14 @@ class TitlePage(RowsPage):
         episode = title_model.after(self.meta or {}, season, episode)
         if not episode or not self.current(turn):
             return
-        known, most = self._optional(self.client.still_watching)
-        most = most if known else 3
-        if not self.current(turn):
-            return
         details = self._episode_details(*episode) or {}
         words = " · ".join(part for part in ("S%02dE%02d" % episode, details.get("name")) if part)
-        if most and self._in_row + 1 >= most:
-            if not xbmcgui.Dialog().yesno(text(32073), words, autoclose=STILL_WAIT):
-                return
-            self._in_row = 0
-        else:
-            if not self._count_down(turn, words):
-                return
-            self._in_row += 1
+        if not self.next_wanted(turn, words):
+            return
         claimed = self._claim_start() if self.current(turn) else None
         if claimed is not None:
             self.next_episode = episode
             self._load_and_play(claimed, False, episode, source)
-
-    def _count_down(self, turn, words):
-        """False when the person stopped it."""
-        box = xbmcgui.DialogProgress()
-        box.create(text(32072), words)
-        try:
-            for step in range(NEXT_WAIT * 5):
-                if box.iscanceled() or not self.current(turn) or monitor.abortRequested():
-                    return False
-                box.update(step * 100 // (NEXT_WAIT * 5), words + "\n" + text(32074) % (NEXT_WAIT - step // 5))
-                xbmc.sleep(200)
-            return not box.iscanceled()
-        finally:
-            box.close()
 
     def _queue_refresh(self):
         with self._lock:

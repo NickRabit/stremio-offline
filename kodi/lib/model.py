@@ -36,6 +36,15 @@ def _open(card):
     return title
 
 
+def _page(card):
+    """The library page a card leads to: ("local", path) or ("remote", library, item), or None."""
+    if card.get("kind") == "remote" and card.get("libraryId") and card.get("itemId"):
+        return "remote", card["libraryId"], card["itemId"]
+    if card.get("kind") in ("favorite", "tonight") and card.get("itemKind") not in ("file", None) and card.get("path"):
+        return "local", card["path"]
+    return None
+
+
 def _target(card):
     """How a card plays: ("file", path), ("title", type, id), or None when this version cannot."""
     kind = card.get("kind")
@@ -79,7 +88,7 @@ def card(raw):
         "poster": raw.get("poster"), "wide": raw.get("wide") or raw.get("poster"),
         "position": position, "duration": duration,
         "percent": max(0, min(100, int(100 * position / duration))) if duration else 0,
-        "open": _open(raw), "target": target, "remote": raw.get("kind") == "remote", "progressKey": _progress_key(raw, target),
+        "open": _open(raw), "page": _page(raw), "target": target, "progressKey": _progress_key(raw, target),
         "series": {"id": raw.get("id") or raw.get("metaId"), "name": str(name), "season": raw["season"], "episode": raw["episode"]}
         if target and target[0] == "title" and target[1] == "series" else None,
         "addonKey": raw.get("addonKey"), "stableKey": raw.get("stableKey"),

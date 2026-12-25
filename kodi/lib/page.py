@@ -6,10 +6,12 @@ import xbmc
 import xbmcgui
 
 from .api import ApiError
-from .shell import explain, log, say, text
+from .shell import explain, log, monitor, say, text
 
 FIRST_LIST = 100
 RETRY = 9
+# Seconds before the next episode starts; milliseconds before "Still watching?" gives up.
+NEXT_WAIT, STILL_WAIT = 8, 600000
 
 
 class Page(xbmcgui.WindowXML):
@@ -22,6 +24,8 @@ class Page(xbmcgui.WindowXML):
         self.turn = 0
         self.began = False
         self.gone = False
+        # Films that started by themselves since the person last pressed Play.
+        self.in_row = 0
 
     def onInit(self):
         if self.began:
@@ -79,10 +83,44 @@ class Page(xbmcgui.WindowXML):
         if card.get("open"):
             from .title import TitlePage
             self.session.show(TitlePage, "stremio-title.xml", card=card)
+        elif card.get("page"):
+            from .library import open_page
+            open_page(self.session, card)
         elif card["target"]:
             self.session.play(card, after=self.played)
         else:
             say(text(32025))
+
+    def next_wanted(self, turn, words):
+        """Announces what plays next and waits a moment. False when the person says no, or when
+        nobody answers "Still watching?". Call from a worker."""
+        try:
+            most = self.client.still_watching()
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            most = 3
+        if not self.current(turn):
+            return False
+        if most and self.in_row + 1 >= most:
+            if not xbmcgui.Dialog().yesno(text(32073), words, autoclose=STILL_WAIT):
+                return False
+            self.in_row = 0
+            return self.current(turn)
+        box = xbmcgui.DialogProgress()
+        box.create(text(32072), words)
+        try:
+            for step in range(NEXT_WAIT * 5):
+                if box.iscanceled() or not self.current(turn) or monitor.abortRequested():
+                    return False
+                box.update(step * 100 // (NEXT_WAIT * 5), words + "\n" + text(32074) % (NEXT_WAIT - step // 5))
+                xbmc.sleep(200)
+            if box.iscanceled():
+                return False
+        finally:
+            box.close()
+        self.in_row += 1
+        return True
 
     def played(self, ended=False):
         """A film started from this page is over; `ended` when it played to its end. Runs in a worker."""

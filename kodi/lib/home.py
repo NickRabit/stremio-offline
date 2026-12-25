@@ -10,11 +10,12 @@ from . import model
 from .api import ApiError
 from .browse import CataloguePage, SearchPage
 from .diagnostics import diagnostics
+from .library import LibrariesPage
 from .page import FIRST_LIST, RETRY, RowsPage
 from .shell import BACK, MENU, facts, text
 
 ROW_NAMES = {"resume": 32013, "favorites": 32014, "tonight": 32015, "because": 32016, "episodes": 32017, "completed": 32018, "recent": 32019}
-SEARCH, CATALOGUE, MORE = 41, 42, 43
+SEARCH, CATALOGUE, MORE, LIBRARIES = 41, 42, 43, 44
 
 
 class Home(RowsPage):
@@ -114,6 +115,8 @@ class Home(RowsPage):
             self.session.show(SearchPage, "stremio-browse.xml")
         elif control == CATALOGUE:
             self.session.show(CataloguePage, "stremio-browse.xml")
+        elif control == LIBRARIES:
+            self.session.show(LibrariesPage, "stremio-browse.xml")
         elif control == MORE:
             self.menu()
         else:

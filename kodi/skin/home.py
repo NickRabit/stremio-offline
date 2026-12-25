@@ -17,7 +17,7 @@ def xml():
             label(LEFT, 196, 1400, 40, "font13", MUTED, "$INFO[%s.Label2]" % item))
     rows = '<control type="grouplist" id="50"><left>%d</left><top>270</top><width>%d</width><height>810</height><orientation>vertical</orientation><itemgap>0</itemgap><scrolltime tween="quadratic">180</scrolltime><usecontrolcoords>true</usecontrolcoords>%s</control>' % (
         LEFT - 6, WIDTH, "".join(row(index, left=40) for index in range(model.MAX_ROWS)))
-    buttons = ((41, 32036, "search"), (42, 32037, "grid"), (43, 32038, "menu"))
+    buttons = ((41, 32036, "search"), (42, 32037, "grid"), (44, 32075, "folder"), (43, 32038, "menu"))
     strip = ('<control type="group"><animation effect="slide" start="0,0" end="360,0" time="150" condition="ControlGroup(40).HasFocus">Conditional</animation>'
              '<left>-360</left>%s<control type="grouplist" id="40"><left>0</left><top>400</top><width>360</width><height>400</height><orientation>vertical</orientation><itemgap>12</itemgap><onright>50</onright><onup>40</onup><ondown>40</ondown>%s</control></control>') % (
         image(0, 0, 360, 1080, "white.png", attributes=' colordiffuse="FF1D2430"'),

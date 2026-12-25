@@ -53,6 +53,10 @@ class GridPage(Page):
     def _items(self, cards):
         items = [xbmcgui.ListItem(card.get("name") or "", card.get("under") or "", offscreen=True) for card in cards]
         for item, card in zip(items, cards):
+            if card.get("percent"):
+                item.setProperty("bar", "bar%02d.png" % max(1, round(card["percent"] / 5)))
+            if card.get("watched"):
+                item.setProperty("watched", "1")
             self.session.art.put(item, "card", card.get("poster"))
         return items
 
@@ -75,6 +79,11 @@ class GridPage(Page):
         control.selectItem(max(0, min(select, len(cards) - 1)))
         if held:
             self.setFocusId(LIST)
+
+    def focus_list(self):
+        """The first cards are in: hand them the focus, or the button above when there are none."""
+        xbmc.sleep(50)
+        self.setFocusId(LIST if self.cards else FIRST)
 
     def _selected(self):
         if not self.cards:
