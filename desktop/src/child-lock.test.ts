@@ -38,5 +38,12 @@ test("only the connected server's sign-in, sign-out and profile switch ask for a
   assert.equal(accountMayHaveChanged("http://elsewhere:8090/api/auth/login", origin), false);
   assert.equal(accountMayHaveChanged(origin + "/api/auth/login", null), false);
   assert.equal(accountMayHaveChanged("not a url", origin), false);
-  assert.equal(ACCOUNT_REQUEST_FILTERS.length, 4);
+  assert.equal(ACCOUNT_REQUEST_FILTERS.length, 6);
+});
+
+test("a sign-in finished with a code or by a phone asks who it is as well", () => {
+  for (const path of ["/api/auth/login/code", "/api/auth/pair/poll"]) {
+    assert.equal(accountMayHaveChanged(`http://nas.local:8090${path}`, "http://nas.local:8090"), true, path);
+    assert.ok(ACCOUNT_REQUEST_FILTERS.includes(`*://*${path}`), path);
+  }
 });

@@ -168,6 +168,7 @@ let toastTimer: NodeJS.Timeout | null = null;
 let updateTimer: NodeJS.Timeout | null = null;
 /** The version this launch has already announced, so the same one is not shown twice. */
 let updateNotified: string | null = null;
+let announced: { version: string; url: string } | null = null;
 
 const shellState: ShellState = {
   platform: PLATFORM === "win32" ? "win32" : PLATFORM === "darwin" ? "darwin" : "linux",
@@ -1471,6 +1472,7 @@ const runUpdateCheck = async (): Promise<void> => {
   if (!shellState.app.prefs.checkUpdates) return;
   shellState.app = { ...shellState.app, update: release ? { version: release.version, url: release.url } : null };
   if (release && release.version !== updateNotified) {
+    announced = { version: release.version, url: release.url };
     updateNotified = release.version;
     showToast({ id: nextToastId(), kind: "update", version: release.version });
   }
@@ -1491,7 +1493,8 @@ const syncUpdateChecks = (enabled: boolean): void => {
 
 /** Opens the release page of the announced update, and only a link the feed accepted. */
 const openUpdatePage = (): void => {
-  const update = shellState.app.update;
+  // The banner outlives a check that was turned off or failed since.
+  const update = shellState.app.update ?? announced;
   if (update === null) return;
   const release: Release | null = readRelease({ tag_name: update.version, html_url: update.url });
   if (release === null) return;
@@ -1901,9 +1904,13 @@ if (process.argv.includes(SMOKE_LOCAL_BACKEND)) {
   void app.whenReady().then(runLocalBackendSmoke);
 } else if (app.requestSingleInstanceLock()) {
   // A second launch must not start a second backend against the same instance directory.
-  app.on("second-instance", () => { void showMainWindow(); });
-
-  app.on("activate", () => { void showMainWindow(); });
+  // While the first window is still being prepared, that is the window: a second one opened from
+  // here would be left behind when it arrives.
+  let prepared = false;
+  let askedEarly = false;
+  const showPrepared = () => { if (prepared) void showMainWindow(); else askedEarly = true; };
+  app.on("second-instance", showPrepared);
+  app.on("activate", showPrepared);
 
   let backendShutdownComplete = false;
   let backendShutdown: Promise<void> | null = null;
@@ -1994,13 +2001,16 @@ if (process.argv.includes(SMOKE_LOCAL_BACKEND)) {
     }
     if (PLATFORM === "win32" || PLATFORM === "linux") createTray();
     if (startHidden) {
+      prepared = true;
       pushState();
       // Starting the backend with no window lets other devices reach it and downloads resume.
       if (plan.screen === "connect" && plan.target.kind === "local" && !needsSetup()) await startLocalHidden();
       syncUpdateChecks(prefs.checkUpdates);
+      if (askedEarly && !shell) void showMainWindow();
       return;
     }
     createShell(savedWindow, startMinimized);
+    prepared = true;
     syncUpdateChecks(prefs.checkUpdates);
     if (plan.screen === "connect") void connectTarget(plan.target, { launch: true });
   });

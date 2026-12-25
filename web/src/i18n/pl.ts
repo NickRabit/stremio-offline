@@ -2591,6 +2591,7 @@ export const pl: Catalog = {
   "desktop.invalidName": "Nadaj serwerowi nazwę składającą się z maksymalnie 80 znaków.",
   "desktop.invalidAddress": "Wprowadź adres, np. http://192.168.1.20:8090.",
   "desktop.saveFailed": "Nie udało się zapisać serwera.",
+  "desktop.settingNotSaved": "Nie udało się zapisać ustawienia, nic się nie zmieniło.",
   "desktop.sectionThisMac": "Ten Mac",
   "desktop.sectionThisMacText": "Serwer uruchamiany przez samą aplikację.",
   "desktop.localRunning": "Działa",

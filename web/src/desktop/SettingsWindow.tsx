@@ -147,11 +147,14 @@ function ThisMacSection({ bridge, state }: { bridge: ShellBridge; state: ShellSt
   const [confirming, setConfirming] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [failed, setFailed] = useState(false);
+  const [unsaved, setUnsaved] = useState(false);
   const [copied, setCopied] = useState<string | null>(null);
   useEffect(() => setPort(String(local.settings.publishPort)), [local.settings.publishPort]);
 
   const store = async (settings: LocalSettings) => {
-    await bridge.setLocalSettings(settings);
+    const result = await bridge.setLocalSettings(settings).catch(() => ({ ok: false }));
+    setUnsaved(!result.ok);
+    if (!result.ok) setPort(String(local.settings.publishPort));
   };
   const commitPort = () => {
     if (!validPort(port)) return setPortError(true);
@@ -201,6 +204,7 @@ function ThisMacSection({ bridge, state }: { bridge: ShellBridge; state: ShellSt
         <span className="switch"><input type="checkbox" checked={local.settings.useSystemFfmpeg} onChange={(event) => void store({ ...local.settings, useSystemFfmpeg: event.target.checked })}/><span/></span>
       </SettingControl>}
     </div>
+    {unsaved && <p className="shell-probe bad" role="alert"><TriangleAlert/><span>{t("desktop.settingNotSaved")}</span></p>}
     {(local.restartNeeded || confirming || failed) && local.running && <div className={`shell-notice${confirming ? " warn" : ""}`} role="status">
       <Network/>
       <span>{failed ? t("desktop.restartFailed") : confirming ? t("desktop.restartBusy") : t("desktop.restartNeeded")}</span>

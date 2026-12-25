@@ -44,6 +44,12 @@ test("the update notice follows the stand-in feed and goes away when the check i
     await shell.page.evaluate(() => window.stremioShell.setAppPrefs({ openAtLogin: false, checkUpdates: false }));
     const off = await until(() => stateOf(shell.page), (state) => state.app.update === null, "the notice to clear");
     expect(off.app.prefs.checkUpdates).toBe(false);
+
+    // The banner is still on the screen, so its button still has to lead somewhere.
+    expect(off.toast?.kind).toBe("update");
+    const opened = (await openedLinks(box)).length;
+    await shell.page.evaluate((id) => window.stremioShell.toastAction(id), off.toast!.id);
+    await expect.poll(() => openedLinks(box).then((links) => links.length)).toBe(opened + 1);
   } finally {
     await new Promise<void>((resolve) => feed.close(() => resolve()));
   }

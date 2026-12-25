@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, unlink, writeFile } from "node:fs/promises";
+import { mkdir, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { renameWithRetry } from "./fs-retry.js";
+import { readTextWithRetry, renameWithRetry } from "./fs-retry.js";
 import { httpAllowed, parseServerOrigin } from "./origin.js";
 
 const FILE = "connection.json";
@@ -110,7 +110,7 @@ const readStore = (body: unknown): ProfileStore => {
 export async function readProfiles(dir: string): Promise<ProfileStore> {
   let text: string;
   try {
-    text = await readFile(path.join(dir, FILE), "utf8");
+    text = await readTextWithRetry(path.join(dir, FILE));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return emptyStore();
     throw error;

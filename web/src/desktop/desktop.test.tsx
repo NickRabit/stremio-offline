@@ -149,6 +149,18 @@ it("settings refuse a port outside 1024–65535 and store a valid one", async ()
   expect(bridge.setLocalSettings).toHaveBeenCalledWith({ allowPrivateAddons: false, publish: true, publishPort: 8095, downloadDir: null, useSystemFfmpeg: false });
 });
 
+it("a setting that could not be stored says so and goes back", async () => {
+  const state = baseState({ local: { ...baseState().local, settings: { allowPrivateAddons: false, publish: true, publishPort: 8091, downloadDir: null, useSystemFfmpeg: false }, running: true } });
+  const bridge = makeBridge("settings", state);
+  vi.mocked(bridge.setLocalSettings).mockResolvedValueOnce({ ok: false, restartNeeded: false });
+  await render(bridge);
+  const port = host.querySelector<HTMLInputElement>(".shell-port input")!;
+  await type(port, "8095");
+  await act(async () => { port.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+  expect(host.textContent).toContain("The setting could not be saved");
+  expect(port.value).toBe("8091");
+});
+
 it("a pending restart is the main process's to remember, so a reopened settings window still offers it", async () => {
   const running = { ...baseState().local, running: true };
   await render(makeBridge("settings", baseState({ local: running })));
