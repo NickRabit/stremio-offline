@@ -216,6 +216,12 @@ class Client:
     def stop(self, playback_id):
         return self.json("/api/playback/" + quote(playback_id, safe=""), method="DELETE", timeout=10)
 
+    def subtitles(self, kind, title_id):
+        return self.json("/api/subtitles/%s/%s" % (quote(kind, safe=""), quote(title_id, safe="")), timeout=20)
+
+    def subtitle(self, subtitle_id, language, offset=0):
+        return self.raw("/api/subtitle/%s?%s" % (quote(subtitle_id, safe=""), urlencode({"lang": language, "offset": offset})), timeout=20)
+
     # Titles, catalogues and search.
 
     def meta(self, kind, title_id):

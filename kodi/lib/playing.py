@@ -9,6 +9,7 @@ from . import model
 from .api import ApiError
 from .playback import Report
 from .shell import audio_settings, facts, monitor, say, text
+from .subtitles import Subtitles
 
 START_WAIT = 60
 
@@ -70,8 +71,12 @@ def play(session, card, chosen=None, start=None):
     wait = xbmcgui.DialogProgressBG()
     wait.create("Stremio Offline", text(32035))
     settings = audio_settings()
+    offered = Subtitles(client, target[1], target[2]) if target[0] == "title" else None
+    captions = []
     try:
         opened = client.play(chosen["id"], model.capabilities(settings), start)
+        if offered:
+            captions = offered.files(0 if opened.get("mode") == "direct" else opened.get("offset") or 0)
     except ApiError as error:
         if error.status in (0, 401):
             raise
@@ -101,6 +106,8 @@ def play(session, card, chosen=None, start=None):
             raise ApiError(0, "foreign")
         item = xbmcgui.ListItem(card["name"], offscreen=True)
         item.setProperty("IsPlayable", "true")
+        if captions:
+            item.setSubtitles(captions)
         tag = item.getVideoInfoTag()
         tag.setTitle(" ".join(part for part in (card["name"], card["under"]) if part))
         if direct and start:
