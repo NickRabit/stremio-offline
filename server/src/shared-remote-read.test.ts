@@ -347,6 +347,40 @@ test("a read that gave its connection up waits for a busy source, but not for ev
   }
 });
 
+test("a read that had already let go while idle waits for a busy source too", async () => {
+  const reads = new SharedRemoteReads(limits({ busyMs: 5_000 }));
+  const file = film(1024 * KIB);
+  const { read, reader } = reads.open("film", 0)!;
+  let asked = 0;
+  read.feed(Readable.from(body(file, 0).chunks), { size: file.length, end: file.length - 1, contentType: undefined }, async (at) => {
+    asked += 1;
+    if (asked < 3) throw new SourceBusy();
+    return Readable.from(body(file, at).chunks);
+  }, 0);
+  for (let i = 0; i < 20; i += 1) await settle();
+  const more = read.read(reader, file.length - 1);
+  for (let taken = 0; taken < 128 * KIB;) taken += (await more.next()).value!.length;
+  for (let i = 0; i < 20; i += 1) await settle();
+  read.detach(reader);
+  assert.equal(read.suspend(), true);
+  const from = read.base;
+  const back = reads.join("film", from)!;
+  assert.equal(read.heldBack, true);
+  read.suspend();
+  assert.ok((await collect(read.read(back.reader, file.length - 1))).equals(file.subarray(from)));
+  assert.equal(asked, 3);
+});
+
+test("requests that share a read take it in small pieces", async () => {
+  const reads = new SharedRemoteReads(limits({ ahead: 1024 * KIB }));
+  const file = film(1024 * KIB);
+  const { read, reader } = reads.open("film", 0)!;
+  read.feed(body(file, 0).chunks, { size: file.length, end: file.length - 1, contentType: undefined }, async () => { throw new Error("no reopen"); }, 0);
+  for (let i = 0; i < 200; i += 1) await settle();
+  reads.join("film", 0);
+  assert.equal((await read.read(reader, file.length - 1).next()).value!.length, 128 * KIB);
+});
+
 test("a read opened without a pin keeps nothing from where it began", async () => {
   const reads = new SharedRemoteReads(limits({ tail: 16 * KIB, ahead: 64 * KIB, pin: 128 * KIB }));
   const file = film(1024 * KIB);

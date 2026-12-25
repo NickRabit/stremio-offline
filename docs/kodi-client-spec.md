@@ -289,8 +289,14 @@ start at 30 s, an addon subtitle, the shared position, and a local library file.
 **A seek could stop for about 20 seconds.** It happened in 7 of 10 plays from our
 server and in none of 4 straight from the source. Kodi leaves its first read open
 but unread and opens a second one further on. Our server attached the second to
-the first, and neither moved. Fixed in 0.8.77. After the fix, 8 plays and 8 seeks
-ran without a stop, with no cookie in Kodi's log.
+the first, and neither moved. In 0.8.77 the second read asks the source itself once
+the first has stood still for three seconds. With that in place, every one of 15
+seeks took about 2.5 seconds, and the hand-over was used each time. An earlier
+round found no cookie in Kodi's log.
+
+A source that allows only one connection cannot serve two reads at once. The read
+that let go then keeps asking for up to a minute, and a very slow player beside
+another one can still be cut.
 
 **Second trial, screens.** Twelve rows with 240 cards from local pictures took
 about 20 MB of memory. A detail opened over Home and another over that. Playback

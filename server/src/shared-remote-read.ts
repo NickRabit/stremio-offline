@@ -60,6 +60,7 @@ export interface KeptStart { parts: Buffer[]; length: number; end: number; answe
 /** The largest piece handed to a request at once: a reader inside a long kept start would
  *  otherwise get it as one copy. */
 const MAX_PIECE = 1024 * 1024;
+const SHARED_PIECE = 128 * 1024;
 
 /** Counts the breaks of one transfer that come close together. A host may drop a connection every
  *  few minutes for the whole length of a film; each is a new hiccup as long as bytes came in
@@ -264,9 +265,9 @@ export class SharedRead {
    *  holds it back; what it holds stays. */
   suspend(): boolean {
     if (this.closed || (this.readers.size && !this.heldBack) || !this.answer || this.filled > this.answer.end) return false;
+    this.gaveWay = this.readers.size > 0;
     if (this.suspended && !this.resuming) return false;
     this.suspended = true;
-    this.gaveWay = this.readers.size > 0;
     this.suspensions += 1;
     this.asking?.abort();
     // Without an error: a body nobody iterates yet would raise it unheard.
@@ -304,6 +305,12 @@ export class SharedRead {
     this.notify();
   }
 
+  /** Small pieces while requests share the read: how often a slow player takes one is what tells
+   *  it from a player that has stopped (see `stillMs`). */
+  private piece(): number {
+    return this.readers.size > 1 ? SHARED_PIECE : MAX_PIECE;
+  }
+
   private advance(reader: SharedReader, bytes: number): void {
     reader.position += bytes;
     reader.movedAt = Date.now();
@@ -329,14 +336,14 @@ export class SharedRead {
       if (this.closed) throw new Error("The shared source read was closed.");
       if (reader.position < this.base) {
         if (reader.position < this.start || reader.position >= this.headEnd) throw new Error("The shared source read moved past this reader.");
-        const piece = this.cut(this.head, this.start, reader.position, Math.min(this.headEnd, last + 1, reader.position + MAX_PIECE));
+        const piece = this.cut(this.head, this.start, reader.position, Math.min(this.headEnd, last + 1, reader.position + this.piece()));
         this.advance(reader, piece.length);
         heldSince = undefined;
         yield piece;
         continue;
       }
       if (reader.position < this.filled) {
-        const piece = this.slice(reader.position, Math.min(this.filled, last + 1, reader.position + MAX_PIECE));
+        const piece = this.slice(reader.position, Math.min(this.filled, last + 1, reader.position + this.piece()));
         this.advance(reader, piece.length);
         heldSince = undefined;
         yield piece;
@@ -428,7 +435,11 @@ export class SharedRead {
         if (this.suspended) {
           quiet();
           // Asked again only once a request wants more than is here.
-          while (!this.closed && (!this.wanted() || this.heldBack)) await new Promise<void>((resolve) => { this.waiting.add(resolve); });
+          while (!this.closed && (!this.wanted() || this.heldBack)) {
+            busySince = 0;
+            busyWait = 0;
+            await new Promise<void>((resolve) => { this.waiting.add(resolve); });
+          }
           if (this.closed) return;
           const mark = this.suspensions;
           let next: AsyncIterable<Uint8Array>;
