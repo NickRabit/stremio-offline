@@ -2433,6 +2433,7 @@ export const de: Catalog = {
   "err.remoteMovePlaceHeld": "Von diesem Ort ist gerade ein anderer Titel weggezogen, und der Server weiß es noch nicht. Versuche es in ein paar Minuten noch einmal.",
   "err.remoteMoveSameName": "Das Element heißt schon so.",
   "err.remoteLinkMismatch": "Diese beiden Bibliotheken enthalten nicht dieselben Dateien. Mindestens drei müssen in Ort und Größe übereinstimmen.",
+  "err.remoteLinkUnclear": "Dieselben Dateien liegen auch in einem anderen Ordner, zum Beispiel in einer Sicherung. Es ist unklar, welchen der Server nutzt, deshalb wurden die Bibliotheken nicht verknüpft.",
   "err.hostUnavailable": "{host} antwortet nicht. Versuchen Sie es in {seconds} Sekunden erneut.",
   "err.offline": "Der Server hat gerade keine Internetverbindung. Nur lokale Dateien lassen sich abspielen.",
   "detail.offlineResume": "Ab {time} mit der lokalen Kopie fortsetzen",

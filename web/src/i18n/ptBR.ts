@@ -2433,6 +2433,7 @@ export const ptBR: Catalog = {
   "err.remoteMovePlaceHeld": "Outro título acabou de sair desse lugar e o servidor ainda não sabe. Tente de novo em alguns minutos.",
   "err.remoteMoveSameName": "O item já tem esse nome.",
   "err.remoteLinkMismatch": "Estas duas bibliotecas não têm os mesmos arquivos. Pelo menos três precisam coincidir em lugar e tamanho.",
+  "err.remoteLinkUnclear": "Os mesmos arquivos também estão em outra pasta, por exemplo em um backup. Não está claro qual delas o servidor usa, por isso as bibliotecas não foram vinculadas.",
   "err.hostUnavailable": "{host} não está respondendo. Tente novamente em {seconds} segundos.",
   "err.offline": "O servidor está sem conexão com a internet agora. Só é possível reproduzir arquivos locais.",
   "detail.offlineResume": "Continuar da cópia local em {time}",

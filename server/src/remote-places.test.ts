@@ -7,12 +7,17 @@ import { folderToLook, isServerPath, localPlace, pairFiles, placeKey, proveFolde
 
 const file = (path: string, size = path.length * 1000) => ({ path, size });
 const here = (relative: string, size: number) => ({ relative, size });
-const link = (folders: ReturnType<typeof proveFolders>) => ({ libraryId: "lib_0000000a", folders: folders! });
+const prove = (...sides: Parameters<typeof proveFolders>) => {
+  const folders = proveFolders(...sides);
+  assert.notEqual(folders, "unclear");
+  return folders as Exclude<typeof folders, "unclear">;
+};
+const link = (folders: ReturnType<typeof prove>) => ({ libraryId: "lib_0000000a", folders: folders! });
 
 const films = ["Alien (1979)/Alien.mkv", "Heat (1995)/Heat.mkv", "Ronin (1998)/Ronin.mkv", "Loose.mkv"];
 
 test("the same files under two names of one folder link two libraries", () => {
-  const folders = proveFolders(films.map((name, index) => file(`/srv/video/${name}`, 100 + index)), films.map((name, index) => here(name, 100 + index)));
+  const folders = prove(films.map((name, index) => file(`/srv/video/${name}`, 100 + index)), films.map((name, index) => here(name, 100 + index)));
   assert.deepEqual(folders, [{ remote: "/srv/video", local: "", seen: "" }]);
   assert.equal(localPlace(link(folders), "/srv/video/Alien (1979)/Alien.mkv"), "Alien (1979)/Alien.mkv");
   assert.equal(localPlace(link(folders), "/srv/videos/Alien (1979)/Alien.mkv"), undefined, "a folder whose name only starts the same");
@@ -29,7 +34,7 @@ test("too few, too different or merely named-alike files link nothing", () => {
 });
 
 test("a server that shows only a part of a local library is not taken to see the rest", () => {
-  const folders = proveFolders(films.map((name, index) => file(`/data/movies/${name}`, 100 + index)), films.map((name, index) => here(`movies/${name}`, 100 + index)));
+  const folders = prove(films.map((name, index) => file(`/data/movies/${name}`, 100 + index)), films.map((name, index) => here(`movies/${name}`, 100 + index)));
   assert.deepEqual(folders, [{ remote: "/data", local: "", seen: "movies" }]);
   assert.equal(seesPlace(link(folders), "movies/Kids"), true);
   assert.equal(seesPlace(link(folders), "other"), false);
@@ -38,7 +43,7 @@ test("a server that shows only a part of a local library is not taken to see the
 
 test("Windows paths and decomposed names are the same places", () => {
   const names = ["Pelíšky/Pelíšky.mkv", "Heat/Heat.mkv", "Ronin/Ronin.mkv"];
-  const folders = proveFolders(names.map((name, index) => file(`D:\\Films\\${name.replace("/", "\\").normalize("NFD")}`, 100 + index)), names.map((name, index) => here(name, 100 + index)));
+  const folders = prove(names.map((name, index) => file(`D:\\Films\\${name.replace("/", "\\").normalize("NFD")}`, 100 + index)), names.map((name, index) => here(name, 100 + index)));
   assert.equal(folders?.[0]?.remote, "D:\\Films");
   assert.equal(localPlace(link(folders), `D:\\Films\\${"Pelíšky".normalize("NFD")}\\x.mkv`), "Pelíšky/x.mkv");
   assert.equal(serverPlace(link(folders), "Heat/Heat.mkv"), "D:\\Films\\Heat\\Heat.mkv");
@@ -48,7 +53,7 @@ test("Windows paths and decomposed names are the same places", () => {
 test("a folder linked inside another one keeps its own name on the server", () => {
   const inner = ["A/a.mkv", "B/b.mkv", "C/c.mkv"];
   const outer = [...inner, "D/d.mkv"];
-  const folders = proveFolders(
+  const folders = prove(
     [...outer.map((name, index) => file(`/data/films/${name}`, 100 + index)), ...inner.map((name, index) => file(`/documentaries/${name}`, 200 + index))],
     [...outer.map((name, index) => here(`films/${name}`, 100 + index)), ...inner.map((name, index) => here(`docs/${name}`, 200 + index))]);
   assert.deepEqual(folders?.map(({ remote, local }) => [remote, local]), [["/data", ""], ["/documentaries", "docs"]]);
@@ -62,7 +67,7 @@ test("folders beside each other are linked one by one when only one of them has 
   for (const root of ["/data", ""]) for (const [films, docs] of [[20, 4], [20, 10], [10, 20]] as const) {
     const remote = [...some(`${root}/films`, films, 0, file), ...some(`${root}/documentaries`, docs, 500, file)] as PlacedFile[];
     const local = [...some("films", films, 0, here), ...some("docs", docs, 500, here)] as Array<{ relative: string; size: number }>;
-    const both = link(proveFolders(remote, local));
+    const both = link(prove(remote, local));
     const about = `${root} ${films} ${docs}`;
     assert.equal(localPlace(both, `${root}/documentaries/T1/t501.mkv`), "docs/T1/t501.mkv", about);
     assert.equal(localPlace(both, `${root}/films/T1/t1.mkv`), "films/T1/t1.mkv", about);
@@ -72,8 +77,29 @@ test("folders beside each other are linked one by one when only one of them has 
   }
 });
 
+test("a folder with copies of the same files is not taken for the one that is meant", () => {
+  const some = (folder: string, count: number, from = 0) => Array.from({ length: count }, (_, index) => [`${folder}T${from + index}/t${from + index}.mkv`, 1000 + from + index] as const);
+  const there = (...files: Array<readonly [string, number]>) => files.map(([path, size]) => file(path, size));
+  const mine = (...files: Array<readonly [string, number]>) => files.map(([path, size]) => here(path, size));
+
+  const backedUp = link(prove(there(...some("/data/films/", 20), ...some("/data/backup/", 6)), mine(...some("films/", 20))));
+  assert.equal(serverPlace(backedUp, "films/Kids/T1"), "/data/films/Kids/T1", "the server is asked about the folder of that name");
+  assert.notEqual(localPlace(backedUp, "/data/backup/T1/t1.mkv"), "films/T1/t1.mkv", "the backup of a film is not the film");
+  const partly = link(prove(there(...some("/x/", 20), ...some("/y/", 6)), mine(...some("", 20))));
+  assert.deepEqual([localPlace(partly, "/x/T1/t1.mkv"), localPlace(partly, "/y/T1/t1.mkv"), serverPlace(partly, "Kids")], ["T1/t1.mkv", undefined, "/x/Kids"]);
+  assert.equal(proveFolders(there(...some("/x/", 20), ...some("/y/", 18)), mine(...some("", 20))), "unclear", "either may be the folder that is here");
+
+  for (const [first, second] of [["backup/", "films/"], ["films/", "backup/"]] as const) {
+    const twice = mine(...some(first, 20), ...some(second, 20));
+    assert.equal(localPlace(link(prove(there(...some("/data/films/", 20)), twice)), "/data/films/T1/t1.mkv"), "films/T1/t1.mkv", first);
+    assert.equal(proveFolders(there(...some("/media/", 20)), twice), "unclear", first);
+  }
+  const old = link(prove(there(...some("/media/", 20)), mine(...some("backup/", 15), ...some("films/", 20))));
+  assert.equal(localPlace(old, "/media/T1/t1.mkv"), "films/T1/t1.mkv", "an old backup lacks what the server has");
+});
+
 test("a server that mounts folders at its very root is linked too", () => {
-  const folders = proveFolders(films.map((name, index) => file(`/movies/${name}`, 100 + index)), films.map((name, index) => here(`movies/${name}`, 100 + index)));
+  const folders = prove(films.map((name, index) => file(`/movies/${name}`, 100 + index)), films.map((name, index) => here(`movies/${name}`, 100 + index)));
   assert.deepEqual(folders, [{ remote: "/", local: "", seen: "movies" }]);
   assert.equal(localPlace(link(folders), "/movies/Loose.mkv"), "movies/Loose.mkv");
   assert.equal(serverPlace(link(folders), "movies/Kids"), "/movies/Kids");
@@ -81,7 +107,7 @@ test("a server that mounts folders at its very root is linked too", () => {
 
 test("a library at the root of a Windows disk, and names that differ only in letter case", () => {
   const names = ["A/a.mkv", "B/b.mkv", "C/c.mkv"];
-  const folders = proveFolders(names.map((name, index) => file(`D:\\${name.replace("/", "\\")}`, 100 + index)), names.map((name, index) => here(name, 100 + index)));
+  const folders = prove(names.map((name, index) => file(`D:\\${name.replace("/", "\\")}`, 100 + index)), names.map((name, index) => here(name, 100 + index)));
   assert.equal(folders?.[0]?.remote, "D:");
   assert.equal(serverPlace(link(folders), "A/a.mkv"), "D:\\A\\a.mkv");
   assert.equal(localPlace(link(folders), "D:\\A\\a.mkv"), "A/a.mkv", "the local library is told apart by case");
@@ -158,6 +184,17 @@ test("Jellyfin: a moved series is found by its folder, a renamed episode in its 
   assert.equal((await jellyfin.findPlaced!("token", "user", library, ["/s/Show B/1.mkv"], { type: "episode", seriesId: "new" })).length, 1);
   assert.deepEqual(asked.map(([, args]) => args.parentId), ["new"]);
   assert.equal((await jellyfin.findPlaced!("token", "user", library, ["/s/Show B/1.mkv"], { type: "episode", seriesId: "gone" })).length, 1);
+});
+
+test("Jellyfin: more places than one request may name are told in several", async () => {
+  const { provider: jellyfin, asked } = provider("jellyfin", () => ({}));
+  const places = Array.from({ length: 450 }, (_, index) => ({ path: `/s/${index}.mkv`, folder: false }));
+  await jellyfin.lookAgain!("token", places, { gone: true });
+  assert.deepEqual(asked.map(([, { paths }]) => (paths as string[]).length), [200, 200, 50]);
+  assert.deepEqual(asked.flatMap(([, { paths }]) => paths as string[]), places.map(({ path }) => path));
+  asked.length = 0;
+  await jellyfin.lookAgain!("token", [], { gone: false });
+  assert.equal(asked.length, 0);
 });
 
 test("Jellyfin: a show listed without its episodes is read by the server again, and found the next time", async () => {

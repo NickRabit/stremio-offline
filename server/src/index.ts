@@ -1298,6 +1298,7 @@ const mediaServerMoves = new MediaServerMoves({
   },
   queued: (moveId) => libraryOps.holdsRemoteMove(moveId),
   retried: (moveId) => libraryOps.retriesRemoteMove(moveId),
+  renamePending: (places) => renameRecovery.conflicts(places),
   inUse: remoteTitlesInUse,
   carry: (titles) => mediaServerPersonal.carryMoved(titles),
   settled: () => { remoteSearchesChanged(); mediaServerMarks.kick(); },
@@ -3602,6 +3603,7 @@ const libraryActions = createLibraryActions({
   seen,
   nfo: nfoWriter,
   setLibraryOpsWriting: (writing) => { libraryOpsWriting = writing; },
+  relocated: (from, to) => mediaServerMoves.relocated(from, to),
 });
 const { clearGeneratedArt, deleteLibraryItem, carryHandMove, transferLibraryItem, rerootItem } = libraryActions;
 
@@ -3624,6 +3626,8 @@ const renameRecovery = new LibraryRenameRecovery({
 });
 // Recovery runs before scans and watchers can interpret the interrupted tree as an ordinary
 // external move. An unresolved record deliberately remains on disk and keeps mutations away.
+// It tells the moves of media-server titles what it finished, so they are read first.
+await mediaServerMoves.load();
 await renameRecovery.load();
 
 // Manual binding of a title to a folder, for a file that did not arrive through the queue.
@@ -4268,7 +4272,6 @@ const libraryOps = new LibraryOps({
     return switchRoot(job, operation);
   },
 });
-await mediaServerMoves.load();
 await libraryOps.load();
 // Like the marks: a copy of an instance must not turn to the servers of the real one.
 if (!testInstance()) await mediaServerMoves.start();

@@ -47,6 +47,8 @@ export interface LibraryActionDeps {
   nfo: Pick<NfoWriter, "videoGone" | "emptyFolder" | "mark">;
   /** Keeps the thumbnail sweep off a library while an operation writes to it. */
   setLibraryOpsWriting(writing: boolean): void;
+  /** Hears of everything that got another place, by whatever way. */
+  relocated?(from: string, to: string): Promise<void>;
 }
 
 export interface LibraryActions {
@@ -132,6 +134,7 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
    *  deletion reaches them all for the same reason, and a replay of a move is harmless because
    *  the remap is idempotent. */
   const remapPersonalState = async (key: string, nextKey: string) => {
+    await deps.relocated?.(key, nextKey);
     await updateEveryData((data) => {
       data.favorites = [...new Set(data.favorites.map((item) => remapPath(item, key, nextKey)))];
       const progress = progressOf(data);

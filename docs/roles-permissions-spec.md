@@ -526,7 +526,9 @@ Plex 1.43.6), and built on it:
 
 - The link keeps pairs of folders, the server's and ours. It is accepted when at least three
   sampled files, and four in five of them, have the same relative path and size. The administrator's
-  client learns only which local library it is, nobody learns the server's paths.
+  client learns only which local library it is, nobody learns the server's paths. Of several copies of
+  a file, the one whose path agrees the furthest counts. When two folders explain the same files
+  equally well, the link is refused, because a move could otherwise touch the copies.
 - The preview reads the files of the title on the server and finds each in the local library by
   place and size. What moves is the title's unit there: its folder, or its files where it has none. A
   film folder whose other videos are only extras moves whole. The order repeats the paths of the
@@ -539,6 +541,8 @@ Plex 1.43.6), and built on it:
   id that changed is carried over in every account's favourites, positions, watched marks and
   ratings, seasons and series included. On Plex an id without a matching `guid` has to be the same
   twice, because Plex may show a new title first and join it with the old one a moment later.
+- Whatever moves the files on in the local library meanwhile, a job, a rename or a move noticed on the
+  disk, takes the awaited place along, and the week starts again.
 - Until then the title cannot be deleted, identified or moved again, and its marks are not sent.
   Nothing may come to the place it left, because some servers number titles by their place.
 - Jellyfin 10.11.11 can lose the episodes of a moved series from its list a few seconds after it

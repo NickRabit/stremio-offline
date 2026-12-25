@@ -8,7 +8,7 @@ import {
   type MediaServerKind,
   type RemoteLibraryType,
 } from "./media-server-types.js";
-import type { MediaServerTransport } from "./media-server-security.js";
+import { LOOK_PATHS_MAX, type MediaServerTransport } from "./media-server-security.js";
 import { createPlexProvider } from "./plex-provider.js";
 import {
   deletionNotAllowed, deletionShared, deletionUnclear, insidePlace, placesMeet, remoteFolder, samePlace,
@@ -1579,7 +1579,8 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
   }
 
   async function lookAgain(token: string, places: readonly PlaceToLook[], { gone }: { gone: boolean }, signal?: AbortSignal): Promise<void> {
-    if (places.length) await transport.requestJson("lookAgain", { paths: places.map((place) => place.path), gone }, token, signal);
+    const paths = places.map((place) => place.path);
+    for (let at = 0; at < paths.length; at += LOOK_PATHS_MAX) await transport.requestJson("lookAgain", { paths: paths.slice(at, at + LOOK_PATHS_MAX), gone }, token, signal);
   }
 
   async function searchMatches(token: string, item: { id: string; type: "movie" | "series" }, query: MatchQuery, signal?: AbortSignal): Promise<ProviderMatch[]> {
