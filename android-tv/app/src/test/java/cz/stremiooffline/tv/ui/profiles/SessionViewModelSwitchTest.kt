@@ -109,6 +109,7 @@ class SessionViewModelSwitchTest {
     )
     server.enqueue(MockResponse().setBody("""{"startView":"catalog"}"""))
     session.switchedProfile()
+    assertEquals("the old profile's Home must not wait for the new one", SessionState.Loading, session.state)
     val signedIn = signedIn(session)
     assertNotSame(firstApi, signedIn.api)
     assertEquals("jana", signedIn.username)

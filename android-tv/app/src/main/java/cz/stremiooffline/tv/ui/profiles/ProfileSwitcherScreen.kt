@@ -446,6 +446,8 @@ internal fun ProfileAvatar(
   size: Int = 100,
   interactive: Boolean = true,
 ) {
+  // The switcher opens under a key still held down; only a press that began here is a long press.
+  var pressed by remember { mutableStateOf(false) }
   Column(
     modifier = Modifier
       .then(if (profile.current) Modifier.alpha(0.45f) else Modifier)
@@ -459,12 +461,21 @@ internal fun ProfileAvatar(
             when (event.type) {
               KeyEventType.KeyDown -> {
                 if (native.isLongPress || native.repeatCount > 0) {
-                  onLongPressStarted()
-                  onLongClick()
+                  if (pressed) {
+                    pressed = false
+                    onLongPressStarted()
+                    onLongClick()
+                  }
                   true
                 } else {
+                  pressed = true
                   false
                 }
+              }
+              KeyEventType.KeyUp -> {
+                val own = pressed
+                pressed = false
+                !own
               }
               else -> false
             }

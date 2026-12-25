@@ -111,7 +111,10 @@ class ProfileSwitcherScreenTest {
     compose.waitForIdle()
   }
 
-  private fun longPress(tag: String) {
+  private fun longPress(tag: String, heldFromBefore: Boolean = false) {
+    if (!heldFromBefore) compose.onNodeWithTag(tag).performKeyPress(
+      KeyEvent(AndroidKeyEvent(AndroidKeyEvent.ACTION_DOWN, AndroidKeyEvent.KEYCODE_DPAD_CENTER)),
+    )
     compose.onNodeWithTag(tag).performKeyPress(
       KeyEvent(
         AndroidKeyEvent(
@@ -455,6 +458,18 @@ class ProfileSwitcherScreenTest {
 
     assertEquals(listOf(Triple("usr_jana", "2468", null)), api.forgetCalls)
     compose.onNodeWithTag(profileTag("usr_kids")).assertIsFocused()
+  }
+
+  @Test
+  fun `the press that opened the switcher neither removes nor switches`() {
+    val api = FakeProfileApi(household)
+    val viewModel = mount(api)
+    press(Key.DirectionRight)
+    longPress(profileTag("usr_kids"), heldFromBefore = true)
+    assertEquals(SwitcherStep.Choose, viewModel.step)
+    assertTrue(api.switchCalls.isEmpty())
+    longPress(profileTag("usr_kids"))
+    assertTrue(viewModel.step is SwitcherStep.ConfirmRemove)
   }
 
   @Test

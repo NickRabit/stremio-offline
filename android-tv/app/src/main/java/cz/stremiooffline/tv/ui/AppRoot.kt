@@ -306,6 +306,8 @@ class SessionViewModel(
 
   fun switchedProfile() {
     val address = store.serverUrl?.let(ServerAddress::parse) ?: return
+    // The cookie is the new profile's from now on; the old one's Home must not wait on screen for it.
+    state = SessionState.Loading
     viewModelScope.launch {
       val api = ApiClient(address, CookieStore(address.origin, store), deviceName = deviceName)
       appContext?.let { WatchNextPublisher.clear(it) }

@@ -21,7 +21,13 @@ data class ResumePageDto(
   val partial: Boolean = false,
 )
 
-data class ResumePage(val items: List<HomeCard>, val total: Int, val pending: Boolean)
+data class ResumePage(
+  val items: List<HomeCard>,
+  val total: Int,
+  val pending: Boolean,
+  /** How many entries the server sent, the ones of an unknown kind included: the next page starts after them. */
+  val received: Int = items.size,
+)
 
 /** Decodes one page's resume cards, dropping the kinds the app does not model. */
 fun resumeCards(page: ResumePageDto, json: Json = HomeCardsJson): List<HomeCard> =

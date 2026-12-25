@@ -518,13 +518,17 @@ class ApiClient(
       .build()
     return try {
       call(request).closing { response ->
-        val body = readBody(response, log = false)
+        // The headers already carry the new profile's cookie, so a lost body does not undo the switch.
+        val body = try {
+          readBody(response, log = false)
+        } catch (error: ApiError) {
+          if (response.isSuccessful) "" else throw error
+        }
         val error = body.decodeOrNull<ErrorBody>()
         when {
           response.isSuccessful -> {
             val parsed = body.decodeOrNull<SwitchProfileResponse>()
-              ?: return@closing SwitchOutcome.Failed(ApiFailure.Generic)
-            SwitchOutcome.Switched(parsed.username, parsed.language)
+            SwitchOutcome.Switched(parsed?.username.orEmpty(), parsed?.language)
           }
           response.code == 401 && error?.messageKey == "err.badPin" -> SwitchOutcome.WrongPin
           response.code == 401 && error?.messageKey == "err.badCredentials" -> SwitchOutcome.WrongPassword
@@ -701,7 +705,7 @@ class ApiClient(
     val query = "?filter=${filter.wire}&limit=$limit&skip=$skip"
     val page = request(Request.Builder().url(address.resolve("/api/favorites$query")).get().build())
       .decode<FavoritesPageDto>() ?: throw ApiError(ApiFailure.Generic)
-    return FavoritesPage(favoriteItems(page), page.total, page.pending, page.partial)
+    return FavoritesPage(favoriteItems(page), page.total, page.pending, page.partial, page.items.size)
   }
 
   override suspend fun lists(): ListsResponse =
@@ -828,7 +832,7 @@ class ApiClient(
     val query = "?filter=${filter.wire}&limit=$limit&skip=$skip"
     val page = request(Request.Builder().url(address.resolve("/api/resume$query")).get().build())
       .decode<ResumePageDto>() ?: throw ApiError(ApiFailure.Generic)
-    return ResumePage(resumeCards(page), page.total, page.pending)
+    return ResumePage(resumeCards(page), page.total, page.pending, page.items.size)
   }
 
   /** Forgets every stored key behind one card in a single owner-scoped write. */
