@@ -119,6 +119,8 @@ class Addon:
 def install():
     xbmc, gui, addon, vfs = (types.ModuleType(name) for name in ("xbmc", "xbmcgui", "xbmcaddon", "xbmcvfs"))
     xbmc.LOGINFO, xbmc.LOGERROR, xbmc.ISO_639_1 = 1, 4, 0
+    xbmc.ENGLISH_NAME, xbmc.getLanguage, xbmc.getRegion = 2, lambda form=0: "en", lambda what: "%d/%m/%Y"
+    xbmc.executebuiltin = lambda what: None
     xbmc.log = lambda words, level=1: None
     xbmc.sleep = lambda ms: None
     xbmc.getCondVisibility = lambda what: False

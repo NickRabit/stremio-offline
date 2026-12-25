@@ -9,7 +9,7 @@ BACKGROUND, PANEL, LINE, TEXT, MUTED, ACCENT, ACCENT2 = (COLORS[name] for name i
 LEFT, WIDTH, CARD = 96, 1824, 270
 # The TV's cards, in pixels of a 1080p page, and the room around them the focused one grows into.
 SIZES = {"poster": (220, 330), "wide": (380, 214)}
-MARGIN_X, MARGIN_Y, GAP = 12, 16, 24
+MARGIN_X, MARGIN_Y, GAP = 18, 18, 28
 HEADING, CAPTIONS, SPACE = 44, 72, 18
 
 
@@ -56,6 +56,8 @@ def card(width, focused, height=CARD):
     missing = "String.IsEmpty(ListItem.Art(card)) + String.IsEmpty(ListItem.Property(blank)) + String.IsEmpty(ListItem.Property(face))"
     look = _look(width, height, image(middle_x - 34, middle_y - 34, 68, 68, "icon-film.png", "<visible>%s</visible>" % missing, tint(MUTED))
                  + image(middle_x - 34, middle_y - 34, 68, 68, "icon-$INFO[ListItem.Property(face)].png", "<visible>!String.IsEmpty(ListItem.Property(face))</visible>", tint(TEXT)))
+    # What the page stands for is outlined even while the focus is elsewhere.
+    look += image(MARGIN_X, MARGIN_Y, width, height, "card-chosen.png", "<visible>!String.IsEmpty(ListItem.Property(chosen))%s</visible>" % (" + !" + here if focused else ""), tint("BF" + TEXT[2:], 24))
     if focused:
         grow = '<animation effect="zoom" start="100" end="106" center="%d,%d" time="120" condition="%s">Conditional</animation>' % (middle_x, middle_y, here)
         look = '<control type="group">%s%s%s</control>' % (grow, look, image(
@@ -92,6 +94,8 @@ def row(index, rows=model.MAX_ROWS, up=None, left=None, width=WIDTH):
 
 
 def window(controls, focus):
+    from .side import panel
+    controls += panel()
     return ('<?xml version="1.0" encoding="UTF-8"?>\n<window><defaultcontrol always="false">%d</defaultcontrol><controls>%s</controls></window>\n') % (focus, controls)
 
 
@@ -105,18 +109,18 @@ def page_backdrop(art):
             + image(0, 0, 1920, 1080, "veil-side.png", attributes=tint(BACKGROUND)) + image(0, 0, 1920, 1080, "veil-down.png", attributes=tint(BACKGROUND)))
 
 
-def big_name(prefix, width):
+def big_name(prefix, width, left=0):
     """The name in the font its length asks for; the window properties are `<prefix>name` and `<prefix>size`."""
-    return "".join(label(0, 0, width, height, font, TEXT, "$INFO[Window.Property(%sname)]" % prefix,
+    return "".join(label(left, 0, width, height, font, TEXT, "$INFO[Window.Property(%sname)]" % prefix,
                          "<wrapmultiline>true</wrapmultiline><visible>String.IsEqual(Window.Property(%ssize),%d)</visible>" % (prefix, at + 1))
                    for at, (font, height) in enumerate((("font_MainMenu", 80), ("font52_title", 70), ("font45_title", 116))))
 
 
-def watched_bar(prefix):
+def watched_bar(prefix, left=0):
     """How far the title was watched, from the properties `<prefix>bar` and `<prefix>watched`."""
     prop = "Window.Property(" + prefix + "%s)"
     return '<control type="group"><height>34</height><visible>!String.IsEmpty(%s)</visible>%s%s</control>' % (
-        prop % "bar", image(0, 13, 280, 6, "$INFO[%s]" % prop % "bar"), label(298, 0, 500, 32, "font10", MUTED, "$INFO[%s]" % prop % "watched"))
+        prop % "bar", image(left, 13, 280, 6, "$INFO[%s]" % prop % "bar"), label(left + 298, 0, 500, 32, "font10", MUTED, "$INFO[%s]" % prop % "watched"))
 
 
 def steps(tag, ahead):

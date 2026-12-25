@@ -348,7 +348,7 @@ class Home(Railed, RowsPage):
 
     # Keys
 
-    def onAction(self, action):
+    def acted(self, action):
         if not self.rail_action(action):
             self.moved()
 
@@ -365,7 +365,7 @@ class Home(Railed, RowsPage):
             own, about = self.session.show(page_of(own), "stremio-browse.xml", **about), {}
         self.content()
 
-    def onClick(self, control):
+    def clicked(self, control):
         if control == RETRY:
             self.load()
         elif not self.rail_click(control):

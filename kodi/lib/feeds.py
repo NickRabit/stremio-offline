@@ -153,13 +153,13 @@ class FeedPage(GridPage):
     def top_button(self):
         return FILTER + self.filter if self.FILTERED else FIRST
 
-    def onClick(self, control):
+    def clicked(self, control):
         if self.FILTERED and FILTER <= control < FILTER + len(FILTERS):
             if control - FILTER != self.filter:
                 self.filter = control - FILTER
                 self._reload()
         else:
-            super().onClick(control)
+            super().clicked(control)
 
 
 class ResumePage(FeedPage):
@@ -230,11 +230,11 @@ class ListsPage(FeedPage):
     def empty(self):
         return tv("lists_empty" if self.stored else "lists_unavailable")
 
-    def onClick(self, control):
+    def clicked(self, control):
         if control == FIRST:
             self._reload()
         else:
-            super().onClick(control)
+            super().clicked(control)
 
 
 class ListPage(FeedPage):
@@ -268,9 +268,9 @@ class ListPage(FeedPage):
     def empty(self):
         return tv("lists_empty_list")
 
-    def onClick(self, control):
+    def clicked(self, control):
         if control != FIRST:
-            super().onClick(control)
+            super().clicked(control)
         elif not self.pinning:
             self.pinning = True
             self.pinned = not self.pinned

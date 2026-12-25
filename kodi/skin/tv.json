@@ -1264,6 +1264,11 @@
     ]
   },
   "strings": {
+    "auth_language": [
+      33114,
+      "Language",
+      "Jazyk"
+    ],
     "catalog_all_genres": [
       33001,
       "All",
@@ -1288,6 +1293,21 @@
       33005,
       "series",
       "seriál"
+    ],
+    "common_cancel": [
+      33115,
+      "Cancel",
+      "Zrušit"
+    ],
+    "common_loading": [
+      33116,
+      "Loading…",
+      "Načítám…"
+    ],
+    "common_sorting": [
+      33117,
+      "Sorting",
+      "Řazení"
     ],
     "detail_action_favorite": [
       33006,
@@ -1319,10 +1339,60 @@
       "Watched",
       "Zhlédnuto"
     ],
+    "detail_in_library": [
+      33118,
+      "In a library",
+      "V knihovně"
+    ],
+    "detail_next_episode": [
+      33119,
+      "Next episode %s · %s",
+      "Další díl %s · %s"
+    ],
+    "detail_original_language": [
+      33120,
+      "Original language %s",
+      "Původní jazyk %s"
+    ],
+    "detail_original_title": [
+      33121,
+      "Original title %s",
+      "Původní název %s"
+    ],
+    "detail_people": [
+      33122,
+      "Cast and crew",
+      "Herci a tvůrci"
+    ],
+    "detail_people_hint_tv": [
+      33123,
+      "OK searches for the name",
+      "OK vyhledá jméno v katalozích"
+    ],
     "detail_related": [
       33079,
       "More like this",
       "Podobné tituly"
+    ],
+    "detail_role_creator": [
+      33124,
+      "Created by",
+      "Tvůrce"
+    ],
+    "detail_role_director": [
+      33125,
+      "Director",
+      "Režie"
+    ],
+    "detail_role_novel": [
+      33126,
+      "Novel",
+      "Předloha"
+    ],
+    "detail_role_writer": [
+      33127,
+      "Writer",
+      "Scénář"
     ],
     "detail_row_failed": [
       33012,
@@ -1334,6 +1404,81 @@
       "Show all",
       "Zobrazit vše"
     ],
+    "detail_video_behind_the_scenes": [
+      33128,
+      "Behind the scenes",
+      "Ze zákulisí"
+    ],
+    "detail_video_clip": [
+      33129,
+      "Clip",
+      "Ukázka"
+    ],
+    "detail_video_featurette": [
+      33130,
+      "Featurette",
+      "Bonus"
+    ],
+    "detail_video_teaser": [
+      33131,
+      "Teaser",
+      "Teaser"
+    ],
+    "detail_video_trailer": [
+      33132,
+      "Trailer",
+      "Trailer"
+    ],
+    "detail_videos": [
+      33133,
+      "Trailers and extras",
+      "Trailery a bonusy"
+    ],
+    "detail_will_play": [
+      33134,
+      "Will play",
+      "Přehraje se"
+    ],
+    "episodes_mark_failed": [
+      33135,
+      "The watched mark could not be saved.",
+      "Označení zhlédnutí se nepodařilo uložit."
+    ],
+    "episodes_mark_season_unwatched": [
+      33136,
+      "Mark season %s unwatched",
+      "Označit %s. sérii jako nezhlédnutou"
+    ],
+    "episodes_mark_season_watched": [
+      33137,
+      "Mark season %s watched",
+      "Označit %s. sérii jako zhlédnutou"
+    ],
+    "episodes_mark_show_unwatched": [
+      33138,
+      "Mark the whole series unwatched",
+      "Označit celý seriál jako nezhlédnutý"
+    ],
+    "episodes_mark_show_watched": [
+      33139,
+      "Mark the whole series watched",
+      "Označit celý seriál jako zhlédnutý"
+    ],
+    "episodes_mark_specials_unwatched": [
+      33140,
+      "Mark specials unwatched",
+      "Označit speciály jako nezhlédnuté"
+    ],
+    "episodes_mark_specials_watched": [
+      33141,
+      "Mark specials watched",
+      "Označit speciály jako zhlédnuté"
+    ],
+    "episodes_mark_up_to_watched": [
+      33142,
+      "Mark watched up to %s",
+      "Označit jako zhlédnuté až po %s"
+    ],
     "episodes_season_number": [
       33080,
       "Season %s",
@@ -1343,6 +1488,11 @@
       33081,
       "Specials",
       "Speciály"
+    ],
+    "episodes_watched_menu": [
+      33143,
+      "Watched marks",
+      "Označení zhlédnutí"
     ],
     "favorites_empty_all_text": [
       33090,
@@ -1363,6 +1513,46 @@
       33093,
       "Favourites",
       "Oblíbené"
+    ],
+    "follow_create_title": [
+      33144,
+      "Follow series",
+      "Sledovat seriál"
+    ],
+    "follow_dialog_title": [
+      33145,
+      "Following",
+      "Sledování seriálu"
+    ],
+    "follow_follow": [
+      33146,
+      "Follow",
+      "Sledovat"
+    ],
+    "follow_following": [
+      33147,
+      "Following",
+      "Sledujete"
+    ],
+    "follow_paused": [
+      33148,
+      "Pause following",
+      "Pozastavit sledování"
+    ],
+    "follow_paused_badge": [
+      33149,
+      "Paused",
+      "Pozastaveno"
+    ],
+    "follow_unfollow": [
+      33150,
+      "Unfollow",
+      "Přestat sledovat"
+    ],
+    "follow_unfollow_confirm": [
+      33151,
+      "Stop following this series? Downloaded files stay in the library.",
+      "Přestat sledovat tento seriál? Stažené soubory v knihovně zůstanou."
     ],
     "genre_action": [
       33013,
@@ -1609,6 +1799,11 @@
       "Tonight",
       "Co dnes večer"
     ],
+    "lists_add_to_title": [
+      33152,
+      "Add “%s” to a list",
+      "Přidat „%s“ do seznamu"
+    ],
     "lists_empty": [
       33094,
       "No lists yet. Open a title and choose Add to list.",
@@ -1654,6 +1849,11 @@
       "Some items could not be loaded.",
       "Některé položky se nepodařilo načíst."
     ],
+    "media_server_provider_unknown": [
+      33153,
+      "Media server",
+      "Mediální server"
+    ],
     "media_server_source_badge": [
       33082,
       "Remote",
@@ -1698,6 +1898,71 @@
       33069,
       "Settings",
       "Nastavení"
+    ],
+    "person_acting": [
+      33154,
+      "Acting",
+      "Herectví"
+    ],
+    "person_back_to": [
+      33155,
+      "Back to %s",
+      "Zpět na %s"
+    ],
+    "person_crew": [
+      33156,
+      "Directing and writing",
+      "Režie a scénář"
+    ],
+    "person_empty": [
+      33157,
+      "TMDB lists no films or series for this person.",
+      "TMDB u této osoby neuvádí žádné filmy ani seriály."
+    ],
+    "person_hint_tv": [
+      33158,
+      "OK shows what the person made",
+      "OK ukáže, na čem se osoba podílela"
+    ],
+    "person_in_library": [
+      33159,
+      "In your library",
+      "Ve vaší knihovně"
+    ],
+    "person_label": [
+      33160,
+      "Filmography of %s",
+      "Filmografie: %s"
+    ],
+    "person_loading": [
+      33161,
+      "Loading the filmography…",
+      "Načítá se filmografie…"
+    ],
+    "person_movie": [
+      33162,
+      "Film",
+      "Film"
+    ],
+    "person_no_imdb": [
+      33163,
+      "TMDB knows no IMDb id for this title. Some sources may be missing.",
+      "TMDB pro tento titul nezná IMDb ID. Některé zdroje mohou chybět."
+    ],
+    "person_opening": [
+      33164,
+      "Opening…",
+      "Otevírá se…"
+    ],
+    "person_search_as_text": [
+      33165,
+      "Search for “%s” as text",
+      "Hledat „%s“ jako text"
+    ],
+    "person_series": [
+      33166,
+      "Series",
+      "Seriál"
     ],
     "player_play": [
       33083,
@@ -1754,10 +2019,75 @@
       "Continue watching",
       "Pokračovat ve sledování"
     ],
+    "rules_preset_balanced": [
+      33167,
+      "Balanced",
+      "Vyvážené"
+    ],
+    "rules_preset_best": [
+      33168,
+      "Best quality",
+      "Nejlepší kvalita"
+    ],
+    "rules_preset_maximum": [
+      33169,
+      "4K Maximum",
+      "4K Maximum"
+    ],
+    "rules_preset_my_language": [
+      33170,
+      "My language only",
+      "Jen můj jazyk"
+    ],
+    "rules_preset_smaller": [
+      33171,
+      "Smaller files",
+      "Menší soubory"
+    ],
+    "rules_preset_uhd": [
+      33172,
+      "4K",
+      "4K"
+    ],
+    "rules_resolution_value": [
+      33173,
+      "%sp",
+      "%sp"
+    ],
     "save_to_library": [
       33070,
       "To library",
       "Do knihovny"
+    ],
+    "sources_addon": [
+      33174,
+      "Addon",
+      "Doplněk"
+    ],
+    "sources_all_addons": [
+      33175,
+      "All",
+      "Všechny"
+    ],
+    "sources_any_language": [
+      33176,
+      "Any",
+      "Libovolný"
+    ],
+    "sources_codec_av1": [
+      33177,
+      "AV1",
+      "AV1"
+    ],
+    "sources_codec_h264": [
+      33178,
+      "H.264",
+      "H.264"
+    ],
+    "sources_codec_hevc": [
+      33179,
+      "HEVC",
+      "HEVC"
     ],
     "sources_heading": [
       33084,
@@ -1769,10 +2099,160 @@
       "Local",
       "Lokální"
     ],
+    "sources_local_filter": [
+      33180,
+      "Local files",
+      "Lokální soubory"
+    ],
+    "sources_none": [
+      33181,
+      "No active source addon has a stream for this title.",
+      "Žádný aktivní zdrojový doplněk pro tenhle titul stream nemá."
+    ],
+    "sources_of_total": [
+      33182,
+      "%s of %s",
+      "%s z %s"
+    ],
+    "sources_range_dolby_vision": [
+      33183,
+      "Dolby Vision",
+      "Dolby Vision"
+    ],
+    "sources_range_hdr": [
+      33184,
+      "HDR",
+      "HDR"
+    ],
+    "sources_rule_breaks": [
+      33185,
+      "Does not meet the rules: %s",
+      "Nesplňuje pravidla: %s"
+    ],
+    "sources_rule_reason_cinema": [
+      33186,
+      "cinema copy (CAM/TS)",
+      "kopie z kina (CAM/TS)"
+    ],
+    "sources_rule_reason_codec": [
+      33187,
+      "unwanted codec",
+      "nevhodný kodek"
+    ],
+    "sources_rule_reason_hdr": [
+      33188,
+      "HDR / Dolby Vision",
+      "HDR / Dolby Vision"
+    ],
+    "sources_rule_reason_language": [
+      33189,
+      "other language",
+      "jiný jazyk"
+    ],
+    "sources_rule_reason_provider": [
+      33190,
+      "source not in the rules",
+      "zdroj není v pravidlech"
+    ],
+    "sources_rule_reason_resolution_high": [
+      33191,
+      "higher resolution",
+      "vyšší rozlišení"
+    ],
+    "sources_rule_reason_resolution_low": [
+      33192,
+      "lower resolution",
+      "nižší rozlišení"
+    ],
+    "sources_rule_reason_sample": [
+      33193,
+      "sample",
+      "ukázka"
+    ],
+    "sources_rule_reason_size": [
+      33194,
+      "size out of range",
+      "velikost mimo rozsah"
+    ],
+    "sources_rule_reason_subtitles": [
+      33195,
+      "no subtitles",
+      "bez titulků"
+    ],
+    "sources_rule_reason_torrent": [
+      33196,
+      "torrents not allowed",
+      "torrenty nejsou povolené"
+    ],
+    "sources_sort_addon": [
+      33197,
+      "By addon priority",
+      "Podle priority doplňku"
+    ],
+    "sources_sort_largest": [
+      33198,
+      "Largest first",
+      "Od největšího"
+    ],
+    "sources_sort_recommended": [
+      33199,
+      "Recommended",
+      "Doporučené"
+    ],
+    "sources_sort_smallest": [
+      33200,
+      "Smallest first",
+      "Od nejmenšího"
+    ],
     "title_status_action": [
       33071,
       "Status",
       "Stav"
+    ],
+    "title_status_dropped": [
+      33201,
+      "Dropped",
+      "Zahozeno"
+    ],
+    "title_status_dropped_hint": [
+      33202,
+      "A dropped title leaves Continue watching until it is played again.",
+      "Zahozený titul zmizí z Pokračovat ve sledování, dokud ho znovu nespustíte."
+    ],
+    "title_status_failed": [
+      33203,
+      "The status could not be saved.",
+      "Stav se nepodařilo uložit."
+    ],
+    "title_status_finished": [
+      33204,
+      "Finished",
+      "Dokončeno"
+    ],
+    "title_status_from_watching": [
+      33205,
+      "From watching",
+      "Podle sledování"
+    ],
+    "title_status_menu": [
+      33206,
+      "Status of this title",
+      "Stav titulu"
+    ],
+    "title_status_none": [
+      33207,
+      "No status",
+      "Bez stavu"
+    ],
+    "title_status_planned": [
+      33208,
+      "Planned",
+      "Plánuji"
+    ],
+    "title_status_watching": [
+      33209,
+      "Watching",
+      "Rozkoukáno"
     ],
     "tv_back_to_exit": [
       33072,

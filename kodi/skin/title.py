@@ -1,9 +1,11 @@
 """The title window, laid out as the title page of the Android TV app."""
 
-from . import base
-from .base import (ACCENT, ACCENT2, ADDON, MUTED, PANEL, TEXT, big_name, image, label, page_backdrop, states, steps, tint, watched_bar, window, words)
+from . import base, side
+from .base import (ACCENT, ACCENT2, ADDON, LINE, MARGIN_X, MUTED, PANEL, TEXT, big_name, image, label, page_backdrop, states, steps, tint, watched_bar, window, words)
 
-LEFT, WIDTH, STILL, ROWS = 120, 1800, 186, 8
+# Everything shares the left edge LEFT; a card's frame grows into the MARGIN_X before it.
+LEFT, STILL, ROWS, PILLS = 120, 186, 8, 8
+WIDTH = 1920 - LEFT + MARGIN_X
 HEIGHT = 88
 SERIES = "String.IsEqual(Window.Property(kind),series)"
 IS = "String.IsEqual(Window.Property(%s),1)"
@@ -29,19 +31,35 @@ def _backdrop_list():
             '<focusedlayout width="1" height="1">%s</focusedlayout></control>') % (layout, layout)
 
 
+def _pills():
+    """The age rating and the scores, each as wide as its words."""
+    out = ""
+    for at in range(PILLS):
+        out += ('<control type="button" id="%d"><width min="60" max="320">auto</width><height>40</height><enable>false</enable><textoffsetx>14</textoffsetx><align>center</align><aligny>center</aligny>'
+                '<font>font20_title</font><textcolor>%s</textcolor><disabledcolor>%s</disabledcolor><texturefocus></texturefocus><texturenofocus%s>round-line.png</texturenofocus>'
+                '<label>$INFO[Window.Property(pill%d)]</label><visible>%s</visible></control>') % (200 + at, TEXT, TEXT, tint(LINE, 16), at, HAS % ("pill%d" % at))
+    return ('<control type="grouplist"><left>%d</left><width>1520</width><height>44</height><orientation>horizontal</orientation><itemgap>12</itemgap>'
+            '<visible>%s</visible>%s</control>') % (MARGIN_X, HAS % "pill0", out)
+
+
 def _header():
-    prop = "$INFO[Window.Property(%s)]"
-    about = ('<control type="textbox"><width>1400</width><height>108</height><visible>%s</visible><font>font12</font>'
-             '<textcolor>D1%s</textcolor><label>%s</label></control>') % (HAS % "about", TEXT[2:], prop % "about")
+    prop, shown = "$INFO[Window.Property(%s)]", "<visible>%s</visible>"
+    about = ('<control type="textbox"><left>%d</left><width>1400</width><height min="34" max="138">auto</height>%s<font>font12</font>'
+             '<textcolor>D1%s</textcolor><label>%s</label></control>') % (MARGIN_X, shown % (HAS % "about"), TEXT[2:], prop % "about")
+    lines = "".join(label(MARGIN_X, 0, 1520, 34, font, color, prop % name, shown % (HAS % name)) for name, font, color in (
+        ("original", "font10", MUTED), ("facts", "font10", MUTED)))
+    after = "".join(label(MARGIN_X, 0, 1520, 36, font, color, prop % name, shown % (HAS % name)) for name, font, color in (
+        ("next", "font25_title", TEXT), ("announced", "font10", MUTED)))
     return "".join((
         '<control type="group"><height>44</height></control>',
-        label(0, 0, 1400, 28, "font20_title", ACCENT, prop % "eyebrow"), big_name("", 1520),
-        label(0, 0, 1520, 36, "font10", MUTED, prop % "facts"),
-        label(0, 0, 1520, 36, "font12", MUTED, prop % "next", "<visible>%s</visible>" % (HAS % "next")),
-        about, watched_bar("")))
+        label(MARGIN_X, 0, 1400, 28, "font20_title", ACCENT, prop % "eyebrow"), big_name("", 1520, MARGIN_X),
+        lines, _pills(), after, about, watched_bar("", MARGIN_X)))
 
 
-DOWN = '<ondown condition="%s">70</ondown><ondown>100</ondown>' % SERIES
+# What stands under the buttons, from the top: control and when it is there.
+UNDER = ((70, SERIES), (72, HAS % "people"), (73, HAS % "videos"), (100, None))
+OVER = ((73, HAS % "videos"), (72, HAS % "people"), (71, SERIES), (21, None))
+DOWN = steps("ondown", UNDER)
 
 
 def _sideways(own):
@@ -68,19 +86,19 @@ def _icon_button(own, icon, icon_on, on, caption, offered):
         if not name:
             continue
         for ink, focus in ((TEXT, "!" + here), ("FFFFFFFF", here)):
-            pictures += image(40, 26, 36, 36, "icon-%s.png" % name, "<visible>%s</visible>" % " + ".join(part for part in (when, focus) if part), tint(ink))
-    return ('<control type="group" id="%d"><width>116</width><height>%d</height><visible>%s</visible>'
-            '<control type="button" id="%d"><left>14</left><top>0</top><width>%d</width><height>%d</height><label></label>'
+            pictures += image(42, 26, 36, 36, "icon-%s.png" % name, "<visible>%s</visible>" % " + ".join(part for part in (when, focus) if part), tint(ink))
+    return ('<control type="group" id="%d"><width>120</width><height>%d</height><visible>%s</visible>'
+            '<control type="button" id="%d"><left>16</left><top>0</top><width>%d</width><height>%d</height><label></label>'
             '<texturefocus%s>round.png</texturefocus><texturenofocus%s>round.png</texturenofocus>%s</control>%s%s</control>') % (
-        own + 10, HEIGHT + 34, offered, own, HEIGHT, HEIGHT, tint(ACCENT, 16), tint(PANEL, 16), _sideways(own), pictures,
-        label(-10, HEIGHT + 4, 136, 28, "font10", MUTED, caption, "<align>center</align>"))
+        own + 10, HEIGHT + 40, offered, own, HEIGHT, HEIGHT, tint(ACCENT, 16), tint(PANEL, 16), _sideways(own), pictures,
+        label(-12, HEIGHT + 4, 140, 34, "font10", MUTED, caption, "<align>center</align>"))
 
 
 def _actions():
     parts = _wide_button(21, "$INFO[Window.Property(play)]", True) + _wide_button(23, "$INFO[Window.Property(count)]", False)
     parts += "".join(_icon_button(*icon) for icon in ICONS)
-    return ('<control type="group"><height>%d</height><control type="grouplist" id="20"><left>0</left><top>4</top><width>%d</width><height>%d</height>'
-            '<orientation>horizontal</orientation><itemgap>14</itemgap><onleft>21</onleft><onright>25</onright>%s</control></control>') % (HEIGHT + 48, WIDTH, HEIGHT + 34, parts)
+    return ('<control type="group"><height>%d</height><control type="grouplist" id="20"><left>%d</left><top>8</top><width>%d</width><height>%d</height>'
+            '<orientation>horizontal</orientation><itemgap>18</itemgap><onleft>21</onleft><onright>25</onright>%s</control></control>') % (HEIGHT + 56, MARGIN_X, WIDTH - MARGIN_X, HEIGHT + 40, parts)
 
 
 def _season_layout(focused):
@@ -93,71 +111,112 @@ def _season_layout(focused):
         label(12, 0, 196, 48, "font13", TEXT, caption, middle))
 
 
+def _heading(words, hint=""):
+    return label(MARGIN_X, 0, 1200, 40, "font30_title", TEXT, words) + (label(MARGIN_X, 42, 1200, 30, "font10", MUTED, hint) if hint else "")
+
+
+def _strip(own, top, height, across, up, down, plain, chosen):
+    """One row of the page's own cards. It starts left of the edge by the room a card's frame needs."""
+    return ('<control type="list" id="%d"><left>0</left><top>%d</top><width>%d</width><height>%d</height><orientation>horizontal</orientation>'
+            '%s%s<scrolltime tween="quadratic">180</scrolltime><preloaditems>3</preloaditems>'
+            '<itemlayout width="%d" height="%d">%s</itemlayout><focusedlayout width="%d" height="%d">%s</focusedlayout></control>') % (
+        own, top, WIDTH, height, steps("onup", up), steps("ondown", down), across, height, plain, across, height, chosen)
+
+
 def _series():
-    seasons = ('<control type="list" id="70"><left>0</left><top>0</top><width>%d</width><height>52</height>'
+    # The tabs' own inset lines their words up with the cards.
+    seasons = ('<control type="list" id="70"><left>%d</left><top>0</top><width>%d</width><height>52</height>'
                '<orientation>horizontal</orientation><onup>21</onup><ondown>71</ondown>'
                '<scrolltime tween="quadratic">180</scrolltime>%s%s</control>') % (
-        WIDTH, _season_layout(False), _season_layout(True))
-    room = STILL + 2 * base.MARGIN_Y + 46
-    episodes = ('<control type="list" id="71"><left>-12</left><top>58</top><width>%d</width><height>%d</height>'
-                '<orientation>horizontal</orientation><onup>70</onup><ondown>100</ondown>'
-                '<scrolltime tween="quadratic">180</scrolltime><preloaditems>3</preloaditems>'
-                '<itemlayout width="354" height="%d">%s</itemlayout>'
-                '<focusedlayout width="354" height="%d">%s</focusedlayout></control>') % (
-        WIDTH, room, room, base.card(330, False, STILL), room, base.card(330, True, STILL).replace("$LIST", "71"))
-    return '<control type="group"><height>%d</height><visible>%s</visible>%s%s</control>' % (58 + room + 20, SERIES, seasons, episodes)
+        MARGIN_X - 4, WIDTH, _season_layout(False), _season_layout(True))
+    room = STILL + 2 * base.MARGIN_Y + base.CAPTIONS
+    episodes = _strip(71, 56, room, 330 + base.GAP, ((70, None),), UNDER[1:], base.card(330, False, STILL), base.card(330, True, STILL).replace("$LIST", "71"))
+    return '<control type="group"><height>%d</height><visible>%s</visible>%s%s</control>' % (56 + room + 12, SERIES, seasons, episodes)
+
+
+def _person(focused):
+    here = "Control.HasFocus(72)"
+    x, size = 40, 116
+    face = image(x, 8, size, size, "circle.png", attributes=tint(PANEL))
+    face += label(x, 8, size, size, "font30_title", TEXT, "$INFO[ListItem.Property(initials)]", "<align>center</align><aligny>center</aligny>")
+    face += image(x, 8, size, size, "$INFO[ListItem.Art(card)]", '<aspectratio scalediffuse="false" aligny="top">scale</aspectratio>', ' background="true" diffuse="circle.png"')
+    if focused:
+        face += image(x - 5, 3, size + 10, size + 10, "circle-focus.png", "<visible>%s</visible>" % here, tint(ACCENT2))
+    lines = ""
+    for ink, when in ((TEXT, here), ("B3" + TEXT[2:], "!" + here)) if focused else (("B3" + TEXT[2:], ""),):
+        lines += label(4, 132, 188, 30, "font20_title", ink, "$INFO[ListItem.Label]", "<align>center</align>" + ("<visible>%s</visible>" % when if when else ""))
+    return face + lines + label(4, 160, 188, 30, "font10", MUTED, "$INFO[ListItem.Label2]", "<align>center</align>")
+
+
+def _people():
+    return '<control type="group"><height>286</height><visible>%s</visible>%s%s</control>' % (
+        HAS % "people", _heading(words("detail_people"), "$INFO[Window.Property(peopleHint)]"),
+        _strip(72, 80, 200, 196, OVER[2:], UNDER[2:], _person(False), _person(True)))
+
+
+def _videos():
+    room = STILL + 2 * base.MARGIN_Y + base.CAPTIONS
+    return '<control type="group"><height>%d</height><visible>%s</visible>%s%s</control>' % (
+        44 + room + 12, HAS % "videos", _heading(words("detail_videos")),
+        _strip(73, 40, room, 330 + base.GAP, OVER[1:], UNDER[3:], base.card(330, False, STILL), base.card(330, True, STILL).replace("$LIST", "73")))
 
 
 def _rows():
-    out = "".join(base.row(index, rows=ROWS, up=71, width=WIDTH) for index in range(ROWS))
-    return out.replace("<onup>71</onup>", '<onup condition="%s">71</onup><onup>21</onup>' % SERIES)
+    out = "".join(base.row(index, rows=ROWS, up=1, width=WIDTH) for index in range(ROWS))
+    return out.replace("<onup>1</onup>", steps("onup", OVER))
 
 
-def _panel_layout(focused):
-    second = label(24, 56, 710, 30, "font12", MUTED, "$INFO[ListItem.Label2]")
-    first = label(24, 14, 480, 34, "font13", TEXT, "$INFO[ListItem.Label]")
-    here = "String.IsEqual(ListItem.Property(fits),%s)"
-    notes = label(500, 16, 236, 28, "font12", ACCENT, "$ADDON[%s 32050]" % ADDON, "<align>right</align><visible>%s</visible>" % (here % "breaks"))
-    notes += label(500, 16, 236, 28, "font12", MUTED, "$ADDON[%s 32051]" % ADDON, "<align>right</align><visible>%s</visible>" % (here % "unverified"))
-    notes += label(500, 16, 236, 28, "font12", ACCENT2, "$INFO[ListItem.Property(badge)]", "<align>right</align><visible>!%s + !%s</visible>" % (here % "breaks", here % "unverified"))
-    frame = image(0, 0, 760, 102, "round.png", attributes=tint("26" + ACCENT[2:] if focused else "14FFFFFF", 16))
-    return frame + (image(0, 0, 760, 102, "round-focus.png", attributes=tint(ACCENT2, 20)) if focused else "") + first + second + notes
+ROW_HEIGHT, INNER = 150, side.INNER + 24
+
+
+def _source_row(focused):
+    """The badge, then who offers it, its name, its facts and why it breaks the rule."""
+    middle, prop = ROW_HEIGHT - 10, "$INFO[ListItem.Property(%s)]"
+    frame = image(0, 0, INNER, middle, "round.png", "<visible>!String.IsEmpty(ListItem.Property(mark))</visible>", tint(PANEL, 16))
+    if focused:
+        frame = image(0, 0, INNER, middle, "round.png", attributes=tint(PANEL, 16)) + image(0, 0, INNER, middle, "round-focus.png", attributes=tint(ACCENT2, 20))
+    return "".join((
+        frame, label(20, 0, 124, middle, "font20_title", TEXT, prop % "badge", "<aligny>center</aligny>"),
+        label(150, 10, 320, 28, "font10", MUTED, prop % "where"), label(470, 10, 160, 28, "font20_title", ACCENT2, prop % "mark", "<align>right</align>"),
+        label(150, 38, 480, 34, "font25_title", TEXT, "$INFO[ListItem.Label]"), label(150, 72, 480, 28, "font10", MUTED, "$INFO[ListItem.Label2]"),
+        label(150, 100, 480, 30, "font10", MUTED, prop % "note")))
+
+
+def _filter(own, name, order):
+    """A small title over the chosen value, all three of one width."""
+    prop, at = "Window.Property(filter%s)" % name, [one for one, _ in order].index(own)
+    offered = "!String.IsEmpty(%s)" % prop
+    return ('<control type="group" id="%d"><width>172</width><height>72</height><visible>%s</visible>'
+            '<control type="button" id="%d"><left>0</left><top>0</top><width>172</width><height>72</height><label></label>%s%s<onup>%d</onup><ondown>80</ondown>'
+            '<texturefocus%s>round-line.png</texturefocus><texturenofocus></texturenofocus></control>%s%s</control>') % (
+        own + 10, offered, own, steps("onleft", order[:at][::-1]), steps("onright", order[at + 1:]), own, tint(ACCENT2, 16),
+        label(12, 6, 152, 28, "font10", MUTED, "$INFO[Window.Property(filter%sTitle)]" % name), label(12, 34, 152, 32, "font20_title", TEXT, "$INFO[%s]" % prop))
 
 
 def _panel():
-    listing = ('<control type="list" id="80"><left>20</left><top>210</top><width>760</width><height>770</height>'
-               '<orientation>vertical</orientation><scrolltime tween="quadratic">180</scrolltime>'
-               '<onup condition="!String.IsEmpty(Window.Property(filterSort))">81</onup><onup>21</onup>'
-               '<itemlayout width="760" height="112">%s</itemlayout>'
-               '<focusedlayout width="760" height="112">%s</focusedlayout></control>') % (
-        _panel_layout(False), _panel_layout(True))
-    chips = ""
-    for own, prop in ((81, "filterSort"), (82, "filterAddon"), (83, "filterLanguage")):
-        chips += ('<control type="button" id="%d"><width>232</width><height>56</height><align>center</align><aligny>center</aligny>'
-                  '<font>font12</font><textcolor>%s</textcolor><focusedcolor>FFFFFFFF</focusedcolor><label>$INFO[Window.Property(%s)]</label>'
-                  '<visible>!String.IsEmpty(Window.Property(%s))</visible><texturefocus%s>round-soft.png</texturefocus>'
-                  '<texturenofocus%s>round.png</texturenofocus></control>') % (
-            own, TEXT, prop, prop,
-            tint(ACCENT, 16), tint(PANEL, 16))
-    filters = ('<control type="grouplist" id="85"><left>40</left><top>132</top><width>720</width><height>56</height>'
-               '<orientation>horizontal</orientation><itemgap>8</itemgap><ondown>80</ondown>'
-               '<visible>!String.IsEmpty(Window.Property(filterSort))</visible>%s</control>') % chips
-    count = label(40, 190, 720, 22, "font10", MUTED, "$INFO[Window.Property(filterCount)]",
-                  '<align>right</align><visible>!String.IsEmpty(Window.Property(filterCount))</visible>')
-    state = "String.IsEqual(Window.Property(panelState),%s)"
-    loading = label(40, 480, 720, 50, "font13", MUTED, "$ADDON[%s 32034]" % ADDON, "<align>center</align><visible>%s</visible>" % (state % "loading"))
-    more = label(40, 1000, 720, 40, "font12", MUTED, "$ADDON[%s 32034]" % ADDON, "<visible>%s + %s</visible>" % (IS % "panelMore", state % "ready"))
-    empty = label(40, 480, 720, 50, "font13", MUTED, "$ADDON[%s 32052]" % ADDON, "<align>center</align><visible>%s</visible>" % (state % "empty"))
-    return ('<control type="group"><left>1120</left><top>0</top><width>800</width><height>1080</height><visible>%s</visible>'
-            '%s%s%s%s%s%s%s%s%s%s</control>') % (
-        IS % "panel", image(0, 0, 800, 1080, "white.png", attributes=tint(PANEL)), image(0, 0, 2, 1080, "white.png", attributes=tint(base.LINE)),
-        label(40, 38, 720, 50, "font45_title", TEXT, "$INFO[Window.Property(count)]"), label(40, 94, 720, 34, "font12", ACCENT, "$INFO[Window.Property(panelFor)]"),
-        filters, count, listing, loading, more, empty)
+    order = [(own, HAS % ("filter" + name)) for own, name in ((81, "Sort"), (82, "Addon"), (83, "Language"))]
+    filters = ('<control type="grouplist" id="85"><left>36</left><top>148</top><width>532</width><height>72</height>'
+               '<orientation>horizontal</orientation><itemgap>8</itemgap>%s</control>') % "".join(
+        _filter(own, name, order) for own, name in ((81, "Sort"), (82, "Addon"), (83, "Language")))
+    count = label(572, 178, 100, 32, "font10", MUTED, "$INFO[Window.Property(filterCount)]", "<align>right</align>")
+    listing = ('<control type="list" id="80"><left>36</left><top>240</top><width>%d</width><height>%d</height>'
+               '<orientation>vertical</orientation><scrolltime tween="quadratic">180</scrolltime><onup condition="%s">81</onup><onup>80</onup>'
+               '<itemlayout width="%d" height="%d">%s</itemlayout><focusedlayout width="%d" height="%d">%s</focusedlayout></control>') % (
+        INNER, 5 * ROW_HEIGHT, HAS % "filterSort", INNER, ROW_HEIGHT, _source_row(False), INNER, ROW_HEIGHT, _source_row(True))
+    state = "<visible>String.IsEqual(Window.Property(panelState),%s)</visible>"
+    waiting = "$ADDON[%s 32034]" % ADDON
+    lines = label(48, 250, side.INNER, 50, "font13", MUTED, waiting, state % "loading")
+    lines += ('<control type="textbox"><left>48</left><top>250</top><width>%d</width><height>200</height><font>font13</font><textcolor>%s</textcolor><label>%s</label>%s</control>') % (
+        side.INNER, MUTED, words("sources_none"), state % "empty")
+    lines += label(48, 1000, side.INNER, 36, "font12", MUTED, waiting, "<visible>%s + String.IsEqual(Window.Property(panelState),ready)</visible>" % (IS % "panelMore"))
+    return '<control type="group"><left>%d</left><top>0</top><width>%d</width><height>1080</height><visible>%s</visible>%s%s%s%s%s%s%s</control>' % (
+        side.LEFT, side.WIDTH, IS % "panel", side.ground(), label(48, 52, side.INNER, 54, "font36_title", TEXT, words("sources_heading")),
+        label(48, 108, side.INNER, 32, "font12", ACCENT, "$INFO[Window.Property(panelFor)]"), filters, count, listing, lines)
 
 
 def xml():
     listing = ('<control type="grouplist" id="50"><left>%d</left><top>0</top><width>%d</width><height>1080</height>'
                '<orientation>vertical</orientation><itemgap>10</itemgap><scrolltime tween="quadratic">180</scrolltime>'
                '<usecontrolcoords>true</usecontrolcoords><visible>String.IsEqual(Window.Property(state),ready)</visible>'
-               '%s</control>') % (LEFT, WIDTH, _header() + _actions() + _series() + _rows())
+               '%s</control>') % (LEFT - MARGIN_X, WIDTH, _header() + _actions() + _series() + _people() + _videos() + _rows())
     return window(page_backdrop("$INFO[Container(60).ListItem.Art(card)]") + _backdrop_list() + listing + states() + _panel(), 21)

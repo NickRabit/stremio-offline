@@ -76,8 +76,8 @@ class LibrariesPage(GridPage):
         self.setProperty("state", "ready")
         self.focus_list()
 
-    def onClick(self, control):
+    def clicked(self, control):
         if control == 21:
             self.start()
         else:
-            super().onClick(control)
+            super().clicked(control)

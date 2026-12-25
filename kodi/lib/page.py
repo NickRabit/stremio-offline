@@ -7,7 +7,8 @@ import xbmc
 import xbmcgui
 
 from .api import ApiError
-from .shell import explain, log, monitor, say, text
+from .shell import BACK, explain, log, monitor, say, text
+from .side import Side
 
 FIRST_LIST = 100
 RETRY = 9
@@ -15,7 +16,7 @@ RETRY = 9
 NEXT_WAIT, STILL_WAIT = 8, 600000
 
 
-class Page(xbmcgui.WindowXML):
+class Page(Side, xbmcgui.WindowXML):
     """`start` runs once; Kodi repeats `onInit` on every return from a film or another window."""
 
     def __init__(self, *args, **about):
@@ -38,6 +39,22 @@ class Page(xbmcgui.WindowXML):
 
     def start(self):
         """Fills the page."""
+
+    def onClick(self, control):
+        if not self.side_click(control):
+            self.clicked(control)
+
+    def onAction(self, action):
+        if not self.side_open():
+            self.acted(action)
+        elif action.getId() in BACK:
+            self.back_side()
+
+    def clicked(self, control):
+        """OK on one of the page's own controls."""
+
+    def acted(self, action):
+        """A key while no panel is open."""
 
     def returned(self):
         """The person came back from a film or from a page opened over this one."""

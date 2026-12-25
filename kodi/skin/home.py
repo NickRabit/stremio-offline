@@ -2,10 +2,11 @@
 
 from lib import model
 
-from .base import ACCENT, MUTED, RAIL, TEXT, big_name, label, page_backdrop, rail, row, row_height, states, watched_bar, window, words
+from .base import ACCENT, MARGIN_X, MUTED, RAIL, TEXT, big_name, label, page_backdrop, rail, row, row_height, states, watched_bar, window, words
 
 LEFT = 184
-WIDTH, ROWS_TOP = 1920 - LEFT, 540
+# The cards stand under the panel's words; the room their frame grows into lies left of that edge.
+WIDTH, ROWS_TOP = 1920 - LEFT + MARGIN_X, 540
 HERE = 45
 
 
@@ -31,7 +32,7 @@ def _rows():
         out += one.replace("</height>", "</height>" + fade % (0, above % index) + fade % (55, "!%s + !String.IsEqual(Window.Property(top),%d)" % (above % index, index)), 1)
     return ('<control type="group" id="50"><left>%d</left><top>%d</top><width>%d</width><height>%d</height><visible>String.IsEqual(Window.Property(state),ready)</visible>%s'
             '<control type="grouplist" id="51"><left>0</left><top>0</top><width>%d</width><height>%d</height><orientation>vertical</orientation><itemgap>0</itemgap>%s</control></control>') % (
-        LEFT, ROWS_TOP, WIDTH, 1080 - ROWS_TOP, moves, WIDTH, model.MAX_ROWS * row_height(False), out)
+        LEFT - MARGIN_X, ROWS_TOP, WIDTH, 1080 - ROWS_TOP, moves, WIDTH, model.MAX_ROWS * row_height(False), out)
 
 
 def _empty():

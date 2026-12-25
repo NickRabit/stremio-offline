@@ -114,7 +114,7 @@ class GridPage(Railed, Page):
         at = self._selected()
         return 0 if at < 0 and self.cards else at
 
-    def onClick(self, control):
+    def clicked(self, control):
         if control == LIST:
             with self.lock:
                 at = self._selected()
@@ -134,7 +134,7 @@ class GridPage(Railed, Page):
         self.setProperty("note", "")
         super().failed(words)
 
-    def onAction(self, action):
+    def acted(self, action):
         if not self.rail_action(action):
             self.moved()
 
@@ -271,7 +271,7 @@ class CataloguePage(GridPage):
         self._claim()
         self.work(self._load, index, genre, chosen)
 
-    def onClick(self, control):
+    def clicked(self, control):
         if control == 21 and self.catalogues:
             at = xbmcgui.Dialog().select(text(32060), [self._words(one) for one in self.catalogues])
             if at >= 0:
@@ -284,7 +284,7 @@ class CataloguePage(GridPage):
             if at >= 0:
                 self._restart(self.index, menu[at], True)
         else:
-            super().onClick(control)
+            super().clicked(control)
 
     def moved(self):
         if self._busy or self.done or not self.catalogues:
@@ -482,11 +482,11 @@ class SearchPage(GridPage):
         finally:
             self._release(turn)
 
-    def onClick(self, control):
+    def clicked(self, control):
         if control == 21:
             self._ask(False)
         else:
-            super().onClick(control)
+            super().clicked(control)
 
     def moved(self):
         if self._busy or not self.session_id:

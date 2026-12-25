@@ -259,10 +259,12 @@ class Client:
     def watched(self, kind, title_id):
         return self.json("/api/watched/title/%s/%s" % (quote(kind, safe=""), quote(title_id, safe="")))
 
-    def mark_watched(self, kind, title_id, watched, season=None, episode=None):
-        body = {"type": kind, "id": title_id, "watched": watched, "scope": "title" if episode is None else "episode"}
+    def mark_watched(self, kind, title_id, watched, season=None, episode=None, up_to=False):
+        body = {"type": kind, "id": title_id, "watched": watched, "scope": "title" if season is None else "season" if episode is None else "upTo" if up_to else "episode"}
+        if season is not None:
+            body["season"] = season
         if episode is not None:
-            body.update(season=season, episode=episode)
+            body["episode"] = episode
         return self.json("/api/watched", body)
 
     def catalogues(self):

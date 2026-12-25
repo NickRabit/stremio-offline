@@ -3,6 +3,8 @@
 import re
 from urllib.parse import unquote_plus
 
+from . import stream
+
 MAX_ROWS = 24
 
 
@@ -243,57 +245,42 @@ def row_cards(row, words):
     return [made for made in (card(raw, words) for raw in items) if made]
 
 
-def size(value):
+def size(value, comma=False):
     if not isinstance(value, (int, float)) or value <= 0:
         return ""
-    return "%.1f GB" % (value / 1e9) if value >= 1e9 else "%d MB" % (value / 1e6)
+    said = "%.1f GB" % (value / 1e9) if value >= 1e9 else "%.0f MB" % (value / 1e6) if value >= 1e6 else "%.0f kB" % (value / 1e3)
+    return said.replace(".", ",") if comma else said
 
 
-def source(raw, rule=None):
-    """A source's two lines for a list, or None when it cannot be played here. `fits` is the
-    verdict of the account's rule: "meets", "unverified", "breaks" or None."""
+def source(raw, rule=None, title_language=None):
+    """What a source is and may do, or None when it cannot be played here. `fits` is the verdict of
+    the account's rule: "meets", "unverified", "breaks" or None. `raw` keeps the whole answer."""
     if not isinstance(raw, dict) or not raw.get("playable") or raw.get("kind") not in ("library", "remote"):
         return None
     hints = raw.get("behaviorHints") or {}
-    text = " ".join(str(raw.get(key) or "") for key in ("name", "title", "description")) + " " + str(hints.get("filename") or "")
-    quality = re.search(r"\b(2160p|4k|1080p|720p|480p)\b", text, re.I)
-    first = [quality.group(1).replace("2160p", "4K").replace("4k", "4K") if quality else ""]
-    first += [label for label, pattern in (("Dolby Vision", r"\b(dv|dovi|dolby.?vision)\b"), ("HDR", r"\bhdr(10\+?)?\b")) if re.search(pattern, text, re.I)]
-    name = hints.get("filename") or raw.get("title") or raw.get("name") or ""
-    where = raw.get("libraryName") or raw.get("addonName") or ""
     remote = raw.get("remoteItem") if isinstance(raw.get("remoteItem"), dict) else None
     capabilities = raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {}
-    queue = raw.get("kind") != "library" and (
-        bool(remote) and capabilities.get("downloadToLibrary") is True
-        or not remote and bool(raw.get("playable") or raw.get("kind") == "torrent")
-    )
-    languages = []
-    for one in list(raw.get("audioLanguages") or []) + list(raw.get("subtitleLanguages") or []):
-        value = str(one or "").strip().lower()
-        if value and value not in languages:
-            languages.append(value)
+    queue = raw.get("kind") != "library" and (not remote or capabilities.get("downloadToLibrary") is True)
     return {
-        "id": raw["sourceId"], "remote": remote, "path": raw.get("localPath"), "group": hints.get("bingeGroup"), "local": raw.get("kind") == "library", "stableKey": raw.get("stableKey"), "addonKey": raw.get("addonKey"),
-        "label": " · ".join(part for part in first + [where, size(hints.get("videoSize"))] if part) or str(name).split("\n")[0],
-        "fits": ((raw.get("rules") or {}).get(rule) or {}).get("status"),
-        "detail": str(name).replace("\n", " "),
-        "addon": str(raw.get("addonName") or ""), "where": str(where or ""),
-        "remoteLibrary": str((remote or {}).get("libraryId") or raw.get("libraryId") or ""),
-        "languages": languages, "queue": queue,
+        "id": raw["sourceId"], "remote": remote, "path": raw.get("localPath"), "group": hints.get("bingeGroup"), "local": raw.get("kind") == "library",
+        "stableKey": raw.get("stableKey"), "addonKey": raw.get("addonKey"), "fits": ((raw.get("rules") or {}).get(rule) or {}).get("status"),
+        "label": stream.name(raw), "size": stream.bytes_of(raw), "addon": str(raw.get("addonName") or ""), "provider": str(raw.get("provider") or ""),
+        "where": str(raw.get("libraryName") or raw.get("addonName") or ""), "remoteLibrary": str((remote or {}).get("libraryId") or ""),
+        "languages": stream.languages(raw, title_language), "queue": queue, "raw": raw,
     }
 
 
-def arrange(raws, order):
+def arrange(raws, order, title_language=None):
     """Playable sources in the account's order (see `Client.source_order`). What the order leaves
     equal goes our library first, then the media servers, then the addons."""
     rule = None if order in ("size-desc", "size-asc", "addon") else order
-    made = [(raw, one) for raw, one in ((raw, source(raw, rule)) for raw in raws) if one]
+    made = [(raw, one) for raw, one in ((raw, source(raw, rule, title_language)) for raw in raws) if one]
     if order != "addon" and not rule:
         sign = -1 if order == "size-desc" else 1
 
         def rank(raw):
-            bytes_ = (raw.get("behaviorHints") or {}).get("videoSize")
-            return [0, sign * bytes_] if isinstance(bytes_, (int, float)) else [1]
+            bytes_ = stream.bytes_of(raw)
+            return [0, sign * bytes_] if bytes_ else [1]
     else:
         def rank(raw):
             verdict = (raw.get("rules") or {}).get(rule)
@@ -318,26 +305,19 @@ def filter_sources(sources, addon="", language=""):
 
 
 def source_filter_options(sources):
-    """The addon and language choices present in the sources the server offered."""
-    groups = {}
-    languages = {}
+    """What the panel can be narrowed to: whether we have a copy, the media servers' libraries, the
+    addons and the languages, each with what it is called and how many rows it leaves."""
+    servers, addons, languages = {}, {}, {}
     for one in sources or []:
-        if one.get("local"):
-            key, label = "local", "local"
-        elif one.get("remoteLibrary"):
-            key, label = "remote:" + one["remoteLibrary"], "remote"
-        elif one.get("addon"):
-            key, label = "addon:" + one["addon"], one["addon"]
-        else:
-            continue
-        groups.setdefault(key, {"key": key, "label": label, "count": 0})["count"] += 1
-        for code in one.get("languages") or []:
+        if one["remote"]:
+            kept = servers.setdefault("remote:" + one["remoteLibrary"], [one["provider"], one["where"], 0])
+            kept[2] += 1
+        elif not one["local"] and one["addon"]:
+            addons["addon:" + one["addon"]] = one["addon"]
+        for code in one["languages"]:
             languages[code] = languages.get(code, 0) + 1
-    return {
-        "addons": sorted(groups.values(), key=lambda one: (-one["count"], one["label"].casefold())),
-        "languages": [{"key": code, "label": code.upper(), "count": count}
-                      for code, count in sorted(languages.items(), key=lambda pair: (-pair[1], pair[0]))],
-    }
+    return {"local": any(one["local"] for one in sources or []), "servers": servers, "addons": addons,
+            "languages": sorted(languages, key=lambda code: (-languages[code], code))}
 
 
 def origin_row(sources, origin):

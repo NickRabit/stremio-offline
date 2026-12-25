@@ -61,11 +61,11 @@ class RemoteLibraryPage(GridPage):
     def retry(self):
         self._reload()
 
-    def onClick(self, control):
+    def clicked(self, control):
         if control == FIRST:
             self._toggle()
         else:
-            super().onClick(control)
+            super().clicked(control)
 
     def moved(self):
         if self._busy or self.done:

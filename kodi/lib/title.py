@@ -8,14 +8,20 @@ from datetime import date
 import xbmc
 import xbmcgui
 
-from . import backends, labels, model, title_model
+from . import backends, labels, model, stream, title_extras, title_model
 from .api import ApiError
 from .page import RETRY, RowsPage
-from .shell import BACK, explain, say, text, tv
+from .shell import BACK, MENU, comma, explain, language, language_name, say, say_date, text, tv
+from .side import option
 from .sources import Search, enough
+from .title_actions import TitleActions
+
+YOUTUBE = "plugin.video.youtube"
+FILTERS = (("sort", "Sort", "common_sorting"), ("addon", "Addon", "sources_addon"), ("language", "Language", "auth_language"))
+BADGES = {"local": "FFFF7A5C", "remote": "FFFF7A5C", "http": "FF46D08C"}
 
 
-class TitlePage(RowsPage):
+class TitlePage(TitleActions, RowsPage):
     def __init__(self, *args, **about):
         card = about.pop("card", {})
         # Whether the film starts by itself once its sources are known.
@@ -26,6 +32,7 @@ class TitlePage(RowsPage):
         opened = self.card.get("open") if isinstance(self.card.get("open"), dict) else {}
         self.kind = opened.get("type") or ""
         self.title_id = opened.get("id") or ""
+        self.people, self.videos = [], []
         self.wanted = self.season_wanted = None
         self.card_name = str(self.card.get("name") or "")
         self.meta = None
@@ -70,11 +77,12 @@ class TitlePage(RowsPage):
     def load(self):
         turn = self.fresh()
         self.clear_rows()
-        for control in (70, 71, 80):
+        for control in (70, 71, 72, 73, 80):
             self.getControl(control).reset()
         for name in ("problem", "next", "about", "resume", "star", "mark", "panel", "panelState", "bar", "watched",
                      "count", "eyebrow", "status", "statusOn", "statusText", "follow", "followOn", "followText",
-                     "library", "libraryText", "list", "listText"):
+                     "library", "libraryText", "list", "listText", "original", "announced", "people", "videos", "filterSort", "filterCount",
+                     *("pill%d" % at for at in range(8))):
             self.clearProperty(name)
         self.meta = None
         self.extras = None
@@ -223,6 +231,7 @@ class TitlePage(RowsPage):
                         row_parts.add(name)
                         if ok and self.meta is not None:
                             self._update_texts()
+                            self._show_around()
                     elif name == "saved":
                         if ok:
                             self._show_star(data)
@@ -269,9 +278,33 @@ class TitlePage(RowsPage):
                            or self.card.get("wide") or self.card.get("poster"))
 
     def _update_texts(self):
-        if self.meta is not None:
-            ratings = (self.extras or {}).get("ratings")
-            self.setProperty("facts", labels.facts(self.meta, tv, year_known=self._card_year(), score=ratings.get("imdb") if isinstance(ratings, dict) else None))
+        """The lines under the name. A score has its own pill, so the facts do not repeat it."""
+        if self.meta is None:
+            return
+        scores = title_extras.pills(self.extras, self.meta.get("imdbRating"), comma())
+        for at in range(8):
+            self.setProperty("pill%d" % at, scores[at] if at < len(scores) else "")
+        self.setProperty("facts", labels.facts({**self.meta, "imdbRating": None}, tv, year_known=self._card_year()))
+        self.setProperty("original", title_extras.original(self.extras, self.meta.get("name"), language(), tv, language_name))
+        self.setProperty("announced", title_extras.announced(self.extras, tv, say_date))
+
+    def _show_around(self):
+        """The people and the videos. A video needs Kodi's YouTube add-on, so without it none is offered."""
+        self.people = title_extras.people(self.extras, tv)
+        self.videos = title_extras.videos(self.extras, tv) if xbmc.getCondVisibility("System.AddonIsEnabled(%s)" % YOUTUBE) else []
+        self.setProperty("peopleHint", tv("person_hint_tv" if any(one["id"] for one in self.people) else "detail_people_hint_tv"))
+        for own, name, found, picture in ((72, "people", self.people, "photo"), (73, "videos", self.videos, "thumbnail")):
+            items = []
+            for one in found:
+                item = xbmcgui.ListItem(one["name"], one["under"], offscreen=True)
+                item.setProperty("initials", one.get("initials", ""))
+                items.append(item)
+            control = self.getControl(own)
+            control.reset()
+            control.addItems(items)
+            for item, one in zip(items, found):
+                self.session.art.put(item, "card", one[picture])
+            self.setProperty(name, "1" if found else "")
 
     def _show_star(self, data):
         if not isinstance(data, list):
@@ -324,16 +357,6 @@ class TitlePage(RowsPage):
         else:
             self.clearProperty("library")
 
-    def _show_status(self):
-        status = self.status if self._status_known and isinstance(self.status, dict) and self.status.get("enabled") is not False else None
-        if status is None:
-            self.clearProperty("status")
-            return
-        labels = {"watching": 32121, "planned": 32122, "finished": 32123, "dropped": 32124}
-        self.setProperty("status", "1")
-        self.setProperty("statusOn", "1" if status.get("explicit") else "")
-        self.setProperty("statusText", text(labels[status["status"]]) if status.get("status") in labels else tv("title_status_action"))
-
     def _show_follow(self):
         if not self._follow_known or self.kind != "series" or self._account.get("child") is True or not isinstance(self.client, backends.CatalogueBackend):
             self.clearProperty("follow")
@@ -376,6 +399,7 @@ class TitlePage(RowsPage):
         self._picked, self._picked_position = episode, None
         self.next_episode = episode
         self._update_properties()
+        self._fill_episodes(episode[0], preserve=True)
         self._close_panel(21)
         self.work(self._prepare_picked, episode, self._picks)
 
@@ -512,8 +536,7 @@ class TitlePage(RowsPage):
         for episode in title_model.episodes(self.meta or {}, season):
             number = episode["episode"]
             words = "S%02dE%02d" % (season, number)
-            if episode.get("name"):
-                words += " %s" % episode["name"]
+            chosen = (season, number) == self.next_episode
             position = title_model.position_of(
                 self.positions or [], "series:%s:%d:%d" % (self.title_id, season, number))
             at, length = self._numbers(position)
@@ -523,13 +546,15 @@ class TitlePage(RowsPage):
                 if percent:
                     bar = "bar%02d.png" % max(1, round(percent / 5))
             watched = self._watching() and title_model.is_watched(self.watched, season, number)
-            item = xbmcgui.ListItem(words, offscreen=True)
+            item = xbmcgui.ListItem(words, episode.get("name") or "", offscreen=True)
+            if chosen:
+                item.setProperty("chosen", "1")
             if bar:
                 item.setProperty("bar", bar)
             if watched:
                 item.setProperty("watched", "1")
             items.append(item)
-            signature.append((words, episode.get("thumbnail") or "", bar, watched))
+            signature.append((words, episode.get("name"), episode.get("thumbnail") or "", bar, watched, chosen))
         return items, signature
 
     def _fill_episodes(self, season, selected=None, preserve=False, turn=None):
@@ -762,58 +787,68 @@ class TitlePage(RowsPage):
 
     @staticmethod
     def _profile_name(one):
-        known = {
-            "rules.preset.balanced": 32111, "rules.preset.best": 32112,
-            "rules.preset.smaller": 32113, "rules.preset.myLanguage": 32114,
-            "rules.preset.uhd": 32115, "rules.preset.maximum": 32116,
-        }
-        return str(one.get("name") or text(known[one.get("nameKey")]) if one.get("nameKey") in known
-                   else one.get("name") or one.get("id") or "")
+        key = str(one.get("nameKey") or "")
+        known = {"rules.preset.balanced": "balanced", "rules.preset.best": "best", "rules.preset.smaller": "smaller",
+                 "rules.preset.myLanguage": "my_language", "rules.preset.uhd": "uhd", "rules.preset.maximum": "maximum"}
+        return tv("rules_preset_" + known[key]) if key in known else str(one.get("name") or one.get("id") or "")
 
     def _filter_choices(self, sources):
-        profile_ids = {one.get("id") for one in self._source_profiles if isinstance(one, dict)}
-        sorting = [(one.get("id"), self._profile_name(one)) for one in self._source_profiles
-                   if isinstance(one, dict) and one.get("id")]
-        if self._source_order and self._source_order not in profile_ids and self._source_order not in ("size-desc", "size-asc", "addon"):
-            sorting.insert(0, (self._source_order, text(32101)))
-        sorting += [(one, text(name)) for one, name in (("size-desc", 32102), ("size-asc", 32103), ("addon", 32104))
-                    if one not in profile_ids]
-        options = model.source_filter_options(sources)
-        addons = [("", text(32106))] + [
-            (one["key"], text(32107) if one["label"] == "local" else
-             tv("media_server_source_badge") if one["label"] == "remote" else "%s · %d" % (one["label"], one["count"]))
-            for one in options["addons"]
-        ]
-        languages = [("", text(32109))] + [(one["key"], one["label"]) for one in options["languages"]] if options["languages"] else []
-        return {"sort": sorting, "addon": addons, "language": languages}
+        """The choices of the three filters, each a list of (value, words)."""
+        rules = [one for one in self._source_profiles if isinstance(one, dict) and one.get("id")]
+        sorting = [(one["id"], self._profile_name(one)) for one in rules]
+        if self._source_order and self._source_order not in [own for own, _ in sorting] + ["size-desc", "size-asc", "addon"]:
+            sorting.insert(0, (self._source_order, tv("sources_sort_recommended")))
+        sorting += [("size-desc", tv("sources_sort_largest")), ("size-asc", tv("sources_sort_smallest")), ("addon", tv("sources_sort_addon"))]
+        found = model.source_filter_options(sources)
+        addons = [("", tv("sources_all_addons"))] + ([("local", tv("sources_local_filter"))] if found["local"] else [])
+        addons += [(own, "%s · %d" % (stream.where({"remoteItem": True, "provider": kind, "libraryName": name}, tv), count))
+                   for own, (kind, name, count) in found["servers"].items()]
+        addons += list(found["addons"].items())
+        spoken = [("", tv("sources_any_language"))] + [(code, stream.language_label(code)) for code in found["languages"]] if found["languages"] else []
+        return {"sort": sorting, "addon": addons, "language": spoken}
 
-    def _panel_sources(self, raws, done):
-        sorted_sources = model.arrange(raws, self._source_filters["sort"] or self._source_order or "addon")
-        self._source_choices = self._filter_choices(sorted_sources)
-        visible = model.filter_sources(sorted_sources, self._source_filters["addon"], self._source_filters["language"])
-        choices = self._source_choices
-        for key, title in (("sort", 32100), ("addon", 32105), ("language", 32108)):
-            found = next((label for value, label in choices.get(key, []) if value == self._source_filters[key]), "")
-            self.setProperty("filter" + key.title(), "%s · %s" % (text(title), found) if found and len(sorted_sources) > 1 else "")
-        self.setProperty("filterCount", text(32110) % (len(visible), len(sorted_sources))
-                         if len(visible) != len(sorted_sources) and len(sorted_sources) > 1 else "")
-        return visible
+    def _panel_sources(self, raws):
+        sort, known = self._source_filters["sort"] or self._source_order or "addon", self._title_language()
+        everything = model.arrange(raws, sort, known)
+        self._source_choices = self._filter_choices(everything)
+        offered = len(everything) > 1
+        for key, name, title in FILTERS:
+            choices = self._source_choices[key]
+            found = next((words for value, words in choices if value == self._source_filters[key]), "")
+            self.setProperty("filter%sTitle" % name, tv(title))
+            self.setProperty("filter" + name, found if offered else "")
+        shown = model.filter_sources(everything, self._source_filters["addon"], self._source_filters["language"])
+        self.setProperty("filterCount", tv("sources_of_total") % (len(shown), len(everything)) if offered else "")
+        return shown
+
+    def _title_language(self):
+        return stream.title_language((self.meta or {}).get("language"))
+
+    def _source_item(self, source, default, rule):
+        """One row: who offers it, its name, size, languages and picture, and why it breaks the rule."""
+        raw = source["raw"]
+        badge = "local" if source["local"] else "remote" if source["remote"] else "http"
+        said = {"local": tv("sources_local_badge"), "remote": tv("media_server_source_badge"), "http": "HTTP"}[badge]
+        facts = [model.size(source["size"], comma())] + [stream.language_label(one) for one in source["languages"]] + stream.video(raw, tv)
+        item = xbmcgui.ListItem(source["label"], " · ".join(part for part in facts if part), offscreen=True)
+        item.setProperty("badge", "[COLOR %s]%s[/COLOR]" % (BADGES[badge], said))
+        item.setProperty("where", stream.where(raw, tv))
+        item.setProperty("note", stream.breaks(raw, rule, tv))
+        if default:
+            item.setProperty("mark", tv("tv_default"))
+        return item
 
     def _show_panel(self, turn, target, raws, start, done=True):
-        """Lists `sources`; more of them may come until `done`, and the chosen one stays chosen."""
+        """Lists the sources; more of them may come until `done`, and the chosen one stays chosen."""
         if not self.current(turn):
             return
         self._raw_sources = list(raws)
-        sources = self._panel_sources(self._raw_sources, done)
-        items = []
-        for source in sources:
-            item = xbmcgui.ListItem(source.get("label") or "", source.get("detail") or "", offscreen=True)
-            fits = source.get("fits")
-            if fits:
-                item.setProperty("fits", str(fits))
-            if source["local"] or source["remote"]:
-                item.setProperty("badge", tv("sources_local_badge" if source["local"] else "media_server_source_badge"))
-            items.append(item)
+        sources = self._panel_sources(self._raw_sources)
+        # A sort by size or addon says nothing about the rules, so the account's own rule is named.
+        rules = [one.get("id") for one in self._source_profiles if isinstance(one, dict)]
+        rule = next((one for one in (self._source_filters["sort"], self._source_order) if one in rules), None)
+        default = model.choose(model.arrange(raws, self._source_order or "addon"), target.get("position"), self._origin(target)) if target and raws else None
+        items = [self._source_item(one, bool(default) and one["id"] == default["id"], rule) for one in sources]
         control = self.getControl(80)
         with self._panel_lock:
             if self._panel_target is not target:
@@ -837,14 +872,15 @@ class TitlePage(RowsPage):
 
     def _filter_panel(self, which):
         choices = self._source_choices.get(which) or []
-        if not choices or self._panel_target is None:
-            return
-        title = text({"sort": 32100, "addon": 32105, "language": 32108}[which])
-        at = xbmcgui.Dialog().select(title, [label for _, label in choices])
-        if at < 0 or at >= len(choices):
-            return
-        self._source_filters[which] = choices[at][0]
-        self._show_panel(self.turn, self._panel_target, self._raw_sources, self._panel_start, not self.getProperty("panelMore"))
+        if choices and self._panel_target is not None:
+            title = next(name for key, _, name in FILTERS if key == which)
+            self.open_side(tv(title), [option(words, lambda value=value: self._take_filter(which, value), on=value == self._source_filters[which])
+                                       for value, words in choices])
+
+    def _take_filter(self, which, value):
+        if self._panel_target is not None:
+            self._source_filters[which] = value
+            self._show_panel(self.turn, self._panel_target, self._raw_sources, self._panel_start, not self.getProperty("panelMore"))
 
     def _close_panel(self, focus=23):
         with self._panel_lock:
@@ -862,99 +898,6 @@ class TitlePage(RowsPage):
         self._close_panel(21)
         self.in_row = 0
         self._start_chosen(target, source, start)
-
-    def _choose_status(self):
-        if not self.getProperty("status"):
-            return
-        offered = [(None, text(32125)), ("watching", text(32121)), ("planned", text(32122)),
-                   ("finished", text(32123)), ("dropped", text(32124))]
-        current = (self.status or {}).get("status")
-        at = xbmcgui.Dialog().select(text(32120), [label for _, label in offered],
-                                     preselect=next((index for index, one in enumerate(offered) if one[0] == current), 0))
-        if not 0 <= at < len(offered):
-            return
-        wanted = offered[at][0]
-        before = dict(self.status or {})
-        self.status = {**before, "enabled": True, "status": wanted, "explicit": wanted is not None}
-        self._show_status()
-        self.work(self._save_status, wanted, before)
-
-    def _save_status(self, turn, wanted, before):
-        try:
-            with self.session.writes:
-                answer = self.client.save_title_status(
-                    self.kind, self.title_id, wanted, str((self.meta or {}).get("name") or self.card_name))
-        except ApiError as error:
-            if error.status == 401:
-                raise
-            if self.current(turn):
-                self.status = before
-                self._show_status()
-                say(text(32126) if error.status not in (400, 403, 409) else explain(error))
-            return
-        if self.current(turn):
-            self.status = answer if isinstance(answer, dict) else {**before, "enabled": True, "status": wanted, "explicit": wanted is not None}
-            self._show_status()
-
-    def _choose_list(self):
-        if self.getProperty("list"):
-            self.work(self._change_list)
-
-    @staticmethod
-    def _list_origin(client):
-        origin = getattr(client, "origin", {}) or {}
-        remote = origin.get("remote") if isinstance(origin, dict) else None
-        if remote and remote.get("libraryId") and not isinstance(client, backends.CatalogueBackend):
-            return {"kind": "remote", "libraryId": remote["libraryId"]}
-        if isinstance(client, backends.FileBackend):
-            return {"kind": "local"}
-        return {"kind": "catalog"}
-
-    def _change_list(self, turn):
-        try:
-            answer = self.client.lists()
-            if isinstance(answer, dict) and answer.get("available") is False:
-                if self.current(turn):
-                    say(tv("lists_unavailable"))
-                return
-            lists = [one for one in (answer or {}).get("lists") or []
-                     if isinstance(one, dict) and one.get("own") and one.get("editable") is not False and one.get("id")]
-            contained = set(self.client.lists_containing(self.kind, self.title_id))
-            choices = [(one["id"], ("✓ " if one["id"] in contained else "") + str(one.get("name") or ""))
-                       for one in lists]
-            choices.append(("", text(32130)))
-            at = xbmcgui.Dialog().select(tv("detail_action_list"), [label for _, label in choices])
-            if not 0 <= at < len(choices) or not self.current(turn):
-                return
-            own = choices[at][0]
-            if own:
-                if own in contained:
-                    self.client.remove_from_list(own, self.kind, self.title_id)
-                    if self.current(turn):
-                        say(text(32133))
-                else:
-                    self.client.add_to_list(own, self.kind, self.title_id,
-                                            str((self.meta or {}).get("name") or self.card_name),
-                                            self._list_origin(self.real))
-                    if self.current(turn):
-                        say(text(32132))
-                return
-            name = xbmcgui.Dialog().input(text(32131))
-            if not name or not name.strip() or not self.current(turn):
-                return
-            made = self.client.create_list(name.strip())
-            if not isinstance(made, dict) or not made.get("id"):
-                raise ApiError(500, "list", "list")
-            self.client.add_to_list(made["id"], self.kind, self.title_id,
-                                    str((self.meta or {}).get("name") or self.card_name),
-                                    self._list_origin(self.real))
-            if self.current(turn):
-                say(text(32132))
-        except ApiError as error:
-            if error.status == 401:
-                raise
-            if self.current(turn):
-                say(explain(error) if error.status in (400, 403, 409) else text(32134))
 
     def _toggle_follow(self):
         if not self.getProperty("follow"):
@@ -1023,7 +966,7 @@ class TitlePage(RowsPage):
                 if self.current(turn):
                     say(text(32155))
                 return
-            at = xbmcgui.Dialog().select(text(32150), [one["label"] + (" · " + one["detail"] if one.get("detail") else "")
+            at = xbmcgui.Dialog().select(text(32150), [" · ".join(part for part in (one["where"], one["label"], model.size(one["size"], comma())) if part)
                                                        for one in queueable])
             if not 0 <= at < len(queueable) or not self.current(turn):
                 return
@@ -1114,13 +1057,24 @@ class TitlePage(RowsPage):
                 self._write_mark(before)
                 say(explain(error))
             return
-        if not self.current(turn):
-            return
+        if self.current(turn):
+            self._take_marks(turn, answer)
+
+    def _take_marks(self, turn, answer):
         self._take_watched(answer)
         if self.kind == "series":
             self._recompute_next()
         self._update_properties()
         self._refresh_episode_list(turn)
+        if self._status_known:
+            self._reload_status()
+
+    def _reload_status(self):
+        """A mark changes the status the server derives from watching."""
+        ok, status = self._optional(self.client.title_status, self.kind, self.title_id)
+        if ok:
+            self.status = status if isinstance(status, dict) else None
+            self._show_status()
 
     def returned(self):
         self._queue_refresh()
@@ -1220,7 +1174,7 @@ class TitlePage(RowsPage):
         selected = self.getControl(71).getSelectedPosition()
         self._fill_episodes(season, selected=selected, preserve=True, turn=turn)
 
-    def onAction(self, action):
+    def acted(self, action):
         if action.getId() in BACK:
             if self.getProperty("panel") == "1":
                 self._close_panel()
@@ -1228,6 +1182,12 @@ class TitlePage(RowsPage):
                 self._picks += 1
             else:
                 self.close()
+            return
+        if action.getId() == MENU and self.kind == "series" and self.getFocusId() == 71:
+            if self._watching():
+                chosen = self._chosen_episode()
+                if chosen:
+                    self._watched_menu(*chosen)
             return
         if self.kind == "series" and self._shown and self.getFocusId() == 70:
             self.work(self._season_changed)
@@ -1254,20 +1214,34 @@ class TitlePage(RowsPage):
             if self.current(turn):
                 self._fill_episodes(season, turn=turn)
 
-    def _click_episode(self):
+    def _chosen_episode(self):
         with self._season_lock:
             at, season = self.getControl(71).getSelectedPosition(), self._season_shown
         found = title_model.episodes(self.meta or {}, season) if season is not None else []
-        if not 0 <= at < len(found):
-            return
-        self._pick_episode((season, found[at]["episode"]))
+        return (season, found[at]["episode"]) if 0 <= at < len(found) else None
+
+    def _click_episode(self):
+        chosen = self._chosen_episode()
+        if chosen:
+            self._pick_episode(chosen)
+
+    def _open_person(self):
+        at = self.getControl(72).getSelectedPosition()
+        if 0 <= at < len(self.people):
+            from .person import open_person
+            open_person(self, self.people[at])
+
+    def _play_video(self):
+        at = self.getControl(73).getSelectedPosition()
+        if 0 <= at < len(self.videos):
+            xbmc.executebuiltin("PlayMedia(plugin://%s/play/?video_id=%s)" % (YOUTUBE, self.videos[at]["key"]))
 
     def _open_related(self, card):
         if sum(isinstance(window, TitlePage) for window in self.session._windows) >= 10:
             return
         self.open_card(card)
 
-    def onClick(self, control):
+    def clicked(self, control):
         if control == RETRY:
             self.load()
         elif control == 21:
@@ -1290,6 +1264,10 @@ class TitlePage(RowsPage):
             self._toggle_follow()
         elif control == 71:
             self._click_episode()
+        elif control == 72:
+            self._open_person()
+        elif control == 73:
+            self._play_video()
         elif control == 80:
             self._click_source()
         elif control in (81, 82, 83):

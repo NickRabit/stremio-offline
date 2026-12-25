@@ -37,6 +37,9 @@ def write(media, sizes):
     _save(media, "round-line.png", SIDE, SIDE, _ring(BUTTON_CORNER, 2))
     _save(media, "round-focus.png", SIDE, SIDE, _ring(BUTTON_CORNER, 3))
     _save(media, "card-focus.png", SIDE, SIDE, _ring(CARD_CORNER + 4, 4))
+    _save(media, "card-chosen.png", SIDE, SIDE, _ring(CARD_CORNER, 4))
+    _save(media, "circle.png", 128, 128, lambda x, y: _cover(x, y, 128, 128, 64))
+    _save(media, "circle-focus.png", 128, 128, lambda x, y: _cover(x, y, 128, 128, 64) - _cover(x - 5, y - 5, 118, 118, 59))
     # The page's own colour over a backdrop: solid under the words, gone at the far side.
     stops = ((0, 1), (0.55, 0.85), (0.8, 0.25), (1, 0))
     _save(media, "veil-side.png", 192, 1, lambda x, y: _between(stops, x / 191))

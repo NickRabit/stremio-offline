@@ -25,6 +25,14 @@ def until(true, seconds=3):
     return False
 
 
+def press(page, words):
+    """OK on the side panel's row that says `words`, once it is there."""
+    rows = lambda: [one.label for one in page.getControl(90).items] if page.side_open() else []
+    assert until(lambda: words in rows()), (words, rows())
+    page.getControl(90).at = rows().index(words)
+    page.onClick(90)
+
+
 class Session:
     def __init__(self, client):
         self.client, self.closing, self.busy, self.left, self.played = client, False, threading.Lock(), None, []
@@ -134,15 +142,16 @@ class TitlePageTest(unittest.TestCase):
         self.settled(page)
         self.assertTrue(until(lambda: page.getProperty("library") and page.getProperty("list") and page.getProperty("status")))
 
-        fake_kodi.Dialog.answers[:] = [1]
         page.onClick(28)
+        press(page, "Watching")
         self.assertTrue(until(lambda: ("save_title_status", "movie", "tt1", "watching", "Name") in page.client.asked))
         self.assertTrue(until(lambda: page.getProperty("statusText") == "Watching"))
 
-        fake_kodi.Dialog.answers[:] = [0]
         page.onClick(27)
+        press(page, "Mine")
         self.assertTrue(until(lambda: ("add_to_list", "mine", "movie", "tt1", "Name", {"kind": "catalog"}) in page.client.asked))
-        self.assertTrue(until(lambda: "Added to list." in fake_kodi.Dialog.said))
+        self.assertTrue(until(lambda: page.getControl(90).items and page.getControl(90).items[0].properties.get("on") == "1"))
+        page.close_side()
 
         fake_kodi.Dialog.answers[:] = [0]
         page.onClick(26)
@@ -662,20 +671,20 @@ class SourcesTest(unittest.TestCase):
         page.onClick(23)
         self.assertTrue(until(lambda: page.getFocusId() == 80 and len(page.sources) == 3),
                         (page.properties, page.sources, fake_kodi.Dialog.said))
-        self.assertEqual(page.getProperty("filterSort"), "Sort · Best quality")
+        self.assertEqual(page.getProperty("filterSort"), "Best quality")
         self.assertTrue(page.getProperty("filterAddon"))
-        fake_kodi.Dialog.answers[:] = [1]
         page.onClick(81)
+        press(page, "Largest first")
         self.assertEqual([one["id"] for one in page.sources], ["addon", "remote", "local"])
-        fake_kodi.Dialog.answers[:] = [1]
         page.onClick(82)
+        press(page, "Alpha")
         self.assertEqual([one["id"] for one in page.sources], ["addon"])
-        self.assertEqual(page.getProperty("filterCount"), "1 of 3 sources")
-        fake_kodi.Dialog.answers[:] = [2]
+        self.assertEqual(page.getProperty("filterCount"), "1 of 3")
         page.onClick(82)
+        press(page, "Local files")
         self.assertEqual([one["id"] for one in page.sources], ["local"])
-        fake_kodi.Dialog.answers[:] = [1]
         page.onClick(82)
+        press(page, "Alpha")
         self.assertEqual([one["id"] for one in page.sources], ["addon"])
 
 

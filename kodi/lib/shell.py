@@ -17,6 +17,12 @@ ART = os.path.join(PROFILE, "art")
 BACK = (10, 92)
 MENU = 117
 
+CZECH = {"ar": "arabština", "bg": "bulharština", "cs": "čeština", "da": "dánština", "de": "němčina", "el": "řečtina", "en": "angličtina",
+         "es": "španělština", "fi": "finština", "fr": "francouzština", "he": "hebrejština", "hi": "hindština", "hr": "chorvatština",
+         "hu": "maďarština", "is": "islandština", "it": "italština", "ja": "japonština", "ko": "korejština", "nl": "nizozemština",
+         "no": "norština", "pl": "polština", "pt": "portugalština", "ro": "rumunština", "ru": "ruština", "sk": "slovenština",
+         "sl": "slovinština", "sr": "srbština", "sv": "švédština", "th": "thajština", "tr": "turečtina", "uk": "ukrajinština", "zh": "čínština"}
+
 monitor = xbmc.Monitor()
 facts = {}
 
@@ -27,6 +33,30 @@ def text(number):
 
 def tv(key):
     return ADDON.getLocalizedString(NUMBERS[key])
+
+
+def language():
+    """The interface's language as a code."""
+    return xbmc.getLanguage(xbmc.ISO_639_1) or "en"
+
+
+def language_name(code):
+    """A language in words; Kodi itself only has the English names."""
+    if language() == "cs" and code in CZECH:
+        return CZECH[code]
+    return xbmc.convertLanguage(code, xbmc.ENGLISH_NAME) or code
+
+
+def comma():
+    """Whether numbers are written with a decimal comma."""
+    return language() not in ("en", "zh", "ja", "ko", "he", "th")
+
+
+def say_date(day):
+    said = xbmc.getRegion("dateshort")
+    for mark, words in (("%d", "%02d" % day.day), ("%-d", str(day.day)), ("%m", "%02d" % day.month), ("%-m", str(day.month)), ("%Y", str(day.year)), ("%y", str(day.year)[2:])):
+        said = said.replace(mark, words)
+    return said if "%" not in said else day.isoformat()
 
 
 def log(words, level=xbmc.LOGINFO):

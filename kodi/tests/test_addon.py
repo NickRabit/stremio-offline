@@ -178,7 +178,7 @@ class ModelTest(unittest.TestCase):
         self.assertIsNone(model.source({"sourceId": "s", "kind": "remote", "playable": False}))
         made = model.source({"sourceId": "s", "kind": "remote", "playable": True, "addonName": "Open", "title": "Film.2160p.HDR10",
                              "behaviorHints": {"videoSize": 14_000_000_000}})
-        self.assertEqual(made["label"], "4K · HDR · Open · 14.0 GB")
+        self.assertEqual((made["label"], made["where"], model.size(made["size"])), ("Film.2160p.HDR10", "Open", "14.0 GB"))
 
     def test_passthrough_is_off_when_kodi_does_not_offer_it(self):
         self.assertEqual(model.capabilities({"channels": 1})["audioPassthrough"], [])

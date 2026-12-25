@@ -1,10 +1,12 @@
 import tempfile
 import unittest
 import xml.dom.minidom
+from xml.etree import ElementTree
 from pathlib import Path
 
 import build
 from lib import model, title_model
+from skin import base, title
 
 
 class TitleModelTest(unittest.TestCase):
@@ -214,8 +216,33 @@ class TitlePackTest(unittest.TestCase):
                     target = "".join(child.data for child in node.childNodes if child.nodeType == child.TEXT_NODE).strip()
                     if target:
                         self.assertIn(target, found, (tag, target))
-            for required in ("9", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "50", "60", "70", "71", "80", "81", "82", "83", "85"):
+            for required in ("9", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "50", "60", "70", "71", "80", "81", "82", "83", "85", "72", "73", "89", "90"):
                 self.assertIn(required, found)
+
+    def test_the_sources_panel_leaves_room_between_its_parts(self):
+        """Whichever filters are offered, nothing in the panel may lie over anything else."""
+        panel = next(one for one in ElementTree.fromstring(title.xml()).iter("control") if one.findtext("visible") == "String.IsEqual(Window.Property(panel),1)")
+        box = lambda one: tuple(int(one.findtext(name)) for name in ("left", "top", "width", "height"))
+        parts = [box(one) for one in panel if one.tag == "control" and one.get("type") in ("label", "grouplist", "list")
+                 and "panelState" not in (one.findtext("visible") or "")]
+        self.assertEqual(len(parts), 5)
+        for at, (left, top, width, height) in enumerate(parts):
+            self.assertLessEqual(left + width, 720)
+            self.assertLessEqual(top + height, 1080)
+            for other in parts[at + 1:]:
+                apart = left + width <= other[0] or other[0] + other[2] <= left or top + height <= other[1] or other[1] + other[3] <= top
+                self.assertTrue(apart, (parts[at], other))
+        filters = next(one for one in panel if one.get("type") == "grouplist")
+        widths = [int(one.findtext("width")) for one in filters if one.tag == "control"]
+        self.assertLessEqual(sum(widths) + 8 * (len(widths) - 1), box(filters)[2])
+
+    def test_a_focused_card_at_the_left_edge_shows_its_whole_frame(self):
+        """The list cuts off what lies left of it, so the first card needs room for the zoom and the frame."""
+        for width in [across for across, _ in base.SIZES.values()] + [330]:
+            self.assertGreaterEqual(base.MARGIN_X, (width / 2 + 4) * 1.06 - width / 2)
+        page = ElementTree.fromstring(title.xml())
+        rows = [one for one in page.iter("control") if one.get("id") in ("71", "72", "73", "100")]
+        self.assertEqual([one.findtext("left") for one in rows], ["0"] * 4)
 
 
 if __name__ == "__main__":
