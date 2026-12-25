@@ -42,6 +42,9 @@ class Control:
     def getListItem(self, at):
         return self.items[at]
 
+    def setHeight(self, height):
+        self.height = height
+
     def getSelectedPosition(self):
         return self.at if self.items else -1
 

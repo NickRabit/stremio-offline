@@ -6,6 +6,8 @@ import xbmc
 import xbmcgui
 
 LIST, HOLD = 90, 89
+# The list's height, with a note under it and without one.
+TALL, SHORT = 890, 750
 
 
 def option(label, do=None, under="", on=False, keep=False, off=False):
@@ -105,6 +107,7 @@ class Side:
                         item.setProperty(name, "1")
                 items.append(item)
             control = self.getControl(LIST)
+            control.setHeight(SHORT if menu.note else TALL)
             control.reset()
             control.addItems(items)
             if items:

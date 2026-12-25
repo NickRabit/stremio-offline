@@ -167,6 +167,9 @@ class GridPage(Railed, Page):
         super().failed(words)
 
     def acted(self, action):
+        from . import shuffle
+        if shuffle.menu(self, action):
+            return
         if not self.rail_action(action):
             self.moved()
 

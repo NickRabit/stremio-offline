@@ -28,6 +28,7 @@ class Page(Side, xbmcgui.WindowXML):
         self.gone = False
         # Films that started by themselves since the person last pressed Play.
         self.in_row = 0
+        self.shuffle_run = None
 
     def onInit(self):
         if self.began:
@@ -146,6 +147,8 @@ class Page(Side, xbmcgui.WindowXML):
 
     def played(self, ended=False):
         """A film started from this page is over; `ended` when it played to its end. Runs in a worker."""
+        from . import shuffle
+        shuffle.played(self, ended)
 
 
 class RowsPage(Page):

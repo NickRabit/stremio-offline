@@ -2289,6 +2289,11 @@
       "No media-server library is shared with this account.",
       "S tímto účtem není sdílena žádná knihovna mediálního serveru."
     ],
+    "media_server_error": [
+      33434,
+      "The media library could not be loaded.",
+      "Mediální knihovnu se nepodařilo načíst."
+    ],
     "media_server_filter_all": [
       33261,
       "All",
@@ -3338,6 +3343,11 @@
       33266,
       "Type",
       "Typ"
+    ],
+    "tv_load_error": [
+      33435,
+      "The library could not be loaded.",
+      "Knihovnu se nepodařilo načíst."
     ],
     "tv_nav_search": [
       33076,

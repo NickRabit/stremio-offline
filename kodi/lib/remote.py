@@ -1,6 +1,6 @@
 """Libraries of Jellyfin, Emby and Plex, and one film or series from them."""
 
-from . import remote_model
+from . import remote_model, shuffle
 from .api import ApiError
 from .browse import LEAD, FIRST, GridPage, open_search
 from .browse_model import near_end
@@ -53,6 +53,7 @@ class RemoteLibraryPage(GridPage):
         self.setProperty("first", tv(TYPES[self.kind]))
         self.setProperty("note", "")
         self.setProperty("state", "loading")
+        shuffle.toolbar(self)
         self._claim()
         self.work(self._load)
 
@@ -73,6 +74,8 @@ class RemoteLibraryPage(GridPage):
         self._reload()
 
     def clicked(self, control):
+        if shuffle.click(self, control):
+            return
         if control == FIRST:
             self._pick_type()
         elif control == LEAD:

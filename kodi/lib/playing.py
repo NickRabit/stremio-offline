@@ -65,6 +65,8 @@ def play(session, card, chosen, start=0):
         progress, log = {"title": card["name"]}, RemotePlay(target[1], target[2], remote.get("mediaSourceId"), start)
     else:
         progress = {"key": card["progressKey"], "title": card["name"]}
+        if card.get("shuffle"):
+            progress["shuffle"] = True
         if target[0] == "title":
             progress.update({"type": target[1], "id": target[2]})
         else:

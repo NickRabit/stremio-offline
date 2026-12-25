@@ -504,6 +504,21 @@ class Client:
         """{"path", "title"} of the file after a source from `library_source`, or None."""
         return self.json("/api/library/next/" + quote(source_id, safe=""))
 
+    def start_shuffle(self, path):
+        return self.json("/api/shuffle", {"path": path}, timeout=40)
+
+    def start_remote_shuffle(self, library_id, parent_id=None):
+        remote = {"libraryId": library_id}
+        if parent_id is not None:
+            remote["parentId"] = parent_id
+        return self.json("/api/shuffle", {"remote": remote}, timeout=40)
+
+    def shuffle_next(self, own):
+        return self.json("/api/shuffle/%s/next" % quote(own, safe=""), {}, timeout=40)
+
+    def delete_shuffle(self, own):
+        return self.json("/api/shuffle/" + quote(own, safe=""), method="DELETE", timeout=10)
+
     def remote_libraries(self):
         return self.json("/api/remote-libraries", timeout=30).get("libraries") or []
 

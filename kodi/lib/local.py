@@ -1,6 +1,6 @@
 """Our own library: folders, films and episodes."""
 
-from . import local_model
+from . import local_model, shuffle
 from .api import ApiError
 from .browse import LEAD, GridPage, open_search
 from .browse_model import near_end
@@ -49,6 +49,7 @@ class LocalPage(GridPage):
         self.setProperty("lead", tv("tv_nav_search"))
         self.setProperty("note", "")
         self.setProperty("state", "loading")
+        shuffle.toolbar(self, bool(self.path))
         self._claim()
         self.work(self._load)
 
@@ -58,6 +59,8 @@ class LocalPage(GridPage):
     def clicked(self, control):
         if control == LEAD:
             self._search()
+        elif shuffle.click(self, control):
+            return
         else:
             super().clicked(control)
 

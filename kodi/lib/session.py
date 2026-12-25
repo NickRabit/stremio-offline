@@ -70,9 +70,9 @@ class Session:
             return
         self.ending = False
         ended = self._play(wanted, chosen, start)
-        if after and ended is not None and not self.closing:
+        if after and not self.closing:
             # A film that made way for another one leads to no next episode.
-            after(ended and own == self._asked)
+            after(bool(ended) and own == self._asked)
 
     def _play(self, wanted, chosen, start):
         """Whether the film played to its end, or None when it did not get that far."""
