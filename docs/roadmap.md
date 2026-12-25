@@ -865,17 +865,18 @@ CORS, HEAD and byte-range responses on the address the TV actually uses.
 
 ### Kodi client
 
-Proposed on 2026-12-25 for the owner's OSMC Vero 4K+. The
-[specification](kodi-client-spec.md) has the scope, the trial and the steps.
+Proposed on 2026-12-25 for the owner's OSMC Vero 4K+: the counterpart of the
+Android TV app for boxes with Kodi. The [specification](kodi-client-spec.md) has the
+screens, contracts, trials and steps; the
+[prototype](kodi-client-prototype/index.html) shows the screens.
 
-The add-on signs in to our server like the TV app and uses the same contracts,
-so catalogues, local libraries and Jellyfin, Emby and Plex libraries need no
-setup in Kodi. A trial add-on in Kodi 21 showed rows with related titles,
-played a file directly and shared its position. External libraries were not
-tried there.
+Version 1 has Home, catalogues, search, details with related rows, sources,
+local libraries, Jellyfin, Emby and Plex, the next episode and one shared
+position. Everything goes through our server, video and pictures included.
 
-The seek that could wait about 20 seconds in that trial is fixed in 0.8.76. The
-next step is a short trial on the Vero, which decides whether to go on.
+Two trials in Kodi 21 worked, and the seek that could wait about 20 seconds is
+fixed in 0.8.76. External libraries were not tried in Kodi. The next step is a
+short trial on the Vero, which decides whether to go on.
 
 ### Desktop
 
