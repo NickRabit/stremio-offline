@@ -579,6 +579,24 @@ class SourcesTest(unittest.TestCase):
         self.assertTrue(page.session.played)
         self.assertEqual(len(asked), 1)
 
+    def test_the_first_source_stays_chosen_when_another_arrives_above_it(self):
+        gate = threading.Event()
+        client = Client(meta={"name": "Name"}, extras={}, film_series={}, positions=[], watched={}, saved_titles=[], source_order="best")
+        earlier = {**SOURCE, "rules": {"best": {"status": "unverified", "rank": [1]}}}
+        later = {**SOURCE, "sourceId": "s2", "stableKey": "k2", "rules": {"best": {"status": "breaks", "rank": [0]}}}
+        client.source_parts = lambda *args: [lambda: [earlier], lambda: gate.wait(3) and [later]]
+
+        page = TitlePage(session=Session(client), card=FILM)
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
+        page.onClick(23)
+        self.assertTrue(until(lambda: page.getFocusId() == 80 and [one["id"] for one in page.sources] == ["s1"]))
+        gate.set()
+        self.assertTrue(until(lambda: [one["id"] for one in page.sources] == ["s2", "s1"] and not page.getProperty("panelMore")))
+        self.assertEqual(page.getControl(80).getSelectedPosition(), 1)
+        page.onClick(80)
+        self.assertEqual(page.session.played[0][1]["id"], "s1")
+
 
 class LibrariesTest(unittest.TestCase):
     def test_both_kinds_are_listed_and_one_that_fails_does_not_hide_the_other(self):

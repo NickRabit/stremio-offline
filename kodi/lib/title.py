@@ -704,7 +704,7 @@ class TitlePage(RowsPage):
                 return
             first = self.getFocusId() != 80
             at = control.getSelectedPosition()
-            kept = self.sources[at]["id"] if not first and at > 0 and at < len(self.sources) else None
+            kept = self.sources[at]["id"] if not first and 0 <= at < len(self.sources) else None
             control.reset()
             control.addItems(items)
             self.sources = sources
