@@ -30,7 +30,7 @@ export interface DeletionPreview {
 }
 
 /** `gone`: no longer on the server, although it never said that it deleted the item.
- *  `unknown`: the server does not answer, so nobody can tell. */
+ *  `unknown`: the server does not answer, or did not answer the delete and still lists the item. */
 export type DeletionOutcome = "deleted" | "gone" | "not-deleted" | "unknown";
 
 /** Titles of one server, whichever connection or library here leads to them. */
@@ -66,7 +66,7 @@ const stampOf = (change: RemoteChange, found: ProviderDeletion): string => creat
   change.connection.id, change.connection.generation, change.connection.secretRef ?? "",
   found.item.id, found.item.type, found.item.name, found.item.year ?? null, found.item.plexGuid ?? "",
   found.item.providerIds.imdb ?? "", found.item.providerIds.tmdb ?? "", found.item.providerIds.tvdb ?? "",
-  [...found.episodeIds].sort(), found.versions, found.folder ?? "", [...found.files].sort(), found.stamp,
+  [...found.episodeIds].sort(), [...found.alsoIds ?? []].sort(), found.versions, found.folder ?? "", [...found.files].sort(), found.stamp,
 ])).digest("hex");
 
 /** Deleting one title of a media server: what would go, then the delete itself, which happens
@@ -152,10 +152,13 @@ export class MediaServerDeletions {
     const paths = [...(found.folder === undefined ? [] : [found.folder]), ...found.files];
     for (const library of this.deps.mediaServers.restrictedLibraries(change)) {
       const scope = { remoteId: library.remoteId, type: library.type, ...(library.remoteUuid === undefined ? {} : { uuid: library.remoteUuid }) };
-      // A library that cannot be read may hold the files as well as not, so it counts as holding them.
+      // A library that cannot be read may hold the files as well as not, so nothing is deleted.
       const held = await change.read(() => holds.call(provider, token, connection.accountId, scope, paths, signal))
-        .catch((error: unknown) => { if (signal.aborted) throw error; return true; });
-      if (held) throw new AppError("The files are in another library too. Only an administrator can delete them.", "err.remoteDeleteElsewhere", 403);
+        .catch((error: unknown) => {
+          if (signal.aborted) throw error;
+          throw new AppError("It could not be checked whether the files are in another library too.", "err.remoteDeleteUnchecked", 409);
+        });
+      if (held) throw new AppError("The files are in another library too, where this account may not delete.", "err.remoteDeleteElsewhere", 403);
     }
     if (this.deps.inUse(this.titles(change, found))) throw inUseError();
     change.stillMay();
@@ -163,7 +166,7 @@ export class MediaServerDeletions {
   }
 
   private titles(change: RemoteChange, found: ProviderDeletion): ServerTitles {
-    return { provider: change.connection.provider, serverId: change.connection.serverId, itemIds: new Set([change.itemId, ...found.episodeIds]) };
+    return { provider: change.connection.provider, serverId: change.connection.serverId, itemIds: new Set([change.itemId, ...found.episodeIds, ...found.alsoIds ?? []]) };
   }
 
   private async send(change: RemoteChange, found: ProviderDeletion): Promise<DeletionOutcome> {
@@ -188,7 +191,9 @@ export class MediaServerDeletions {
     this.deps.mediaServers.forgetTitles(change.connection.id, titles.itemIds);
     this.deps.forgetSearches(change.connection.id);
     if (there === undefined) return "unknown";
-    if (there) return "not-deleted";
+    // Without an answer the server may still be at it: a long series takes longer than a request.
+    const answered = failure === undefined || (isMediaServerError(failure) && failure.status !== undefined);
+    if (there) return answered ? "not-deleted" : "unknown";
     await this.deps.markGone(titles).catch((error: unknown) =>
       log("WARN", "The records of a deleted media-server title were not updated", { connectionId: change.connection.id, reason: error instanceof Error ? error.message : String(error) }));
     return failure === undefined ? "deleted" : "gone";

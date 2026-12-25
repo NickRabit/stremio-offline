@@ -1612,7 +1612,7 @@ test("a title in another library is left to somebody who manages that one too", 
     assert.equal((await title.preview(ADA)).status, 200);
     harness.server.errors.libraryHolds = new MediaServerError("delete-unclear", "no titles");
     harness.server.holding = [];
-    assert.deepEqual(await keyOf(await title.preview()), [403, "err.remoteDeleteElsewhere"]);
+    assert.deepEqual(await keyOf(await title.preview()), [409, "err.remoteDeleteUnchecked"]);
     delete harness.server.errors.libraryHolds;
     harness.server.holding = ["lib-2"];
     await harness.store.update((state) => {
@@ -1634,11 +1634,29 @@ test("a title somebody plays or copies is refused, also when it starts after the
   });
 });
 
+test("the other versions a server lists as titles of their own count as part of the title", async () => {
+  await withDeletion(async (harness, title) => {
+    harness.server.detailOf.m2 = movie("m2", "Alien 4K");
+    harness.server.deletion = { alsoIds: ["m2"] };
+    harness.inUse.add("m2");
+    assert.deepEqual(await keyOf(await title.preview()), [409, "err.remoteDeleteInUse"]);
+    harness.inUse.clear();
+    await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/m2/state`, { method: "PATCH", user: ADA, body: { favorite: true } });
+    const token = await title.token();
+    harness.server.deletion = { alsoIds: ["m2", "m3"] };
+    assert.equal((await title.remove({ token })).status, 409, "another version came");
+    harness.server.deletion = { alsoIds: ["m2"] };
+    assert.deepEqual(await (await title.remove({ token: await title.token() })).json(), { outcome: "deleted" });
+    assert.deepEqual(Object.keys(harness.store.userData(ADA).remoteMedia ?? {}), []);
+  });
+});
+
 test("the answer says what became of the title, whatever the server answered, and never sends twice", async () => {
   const timeout = new MediaServerError("timeout", "too late");
   const cases: Array<[string, MediaServerError | undefined, (server: FakeServer) => void, string]> = [
     ["timed out but deleted", timeout, (server) => { delete server.detailOf.m1; }, "gone"],
-    ["timed out and not deleted", timeout, () => undefined, "not-deleted"],
+    ["timed out and still there", timeout, () => undefined, "unknown"],
+    ["failed and still there", new MediaServerError("unavailable", "broken", 500), () => undefined, "not-deleted"],
     ["accepted and still there", undefined, () => undefined, "not-deleted"],
     ["nobody answers any more", timeout, (server) => { server.errors.detail = new MediaServerError("unavailable", "down"); }, "unknown"],
   ];

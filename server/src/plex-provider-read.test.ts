@@ -774,7 +774,7 @@ test("Plex finds a season the server lists on a short second page", async () => 
   assert.deepEqual(made.calls.filter((call) => call.operation === "children" && call.args.ratingKey === "3").map((call) => call.args.start), [0, 1]);
 });
 
-const plexServer = (over: { allow?: unknown; leaves?: Array<Record<string, unknown>>; movie?: Record<string, unknown>; page?: number } = {}) => transport(({ operation, args }) => {
+const plexServer = (over: { allow?: unknown; episode?: Record<string, unknown>; children?: Array<Record<string, unknown>>; leaves?: Array<Record<string, unknown>>; movie?: Record<string, unknown>; page?: number } = {}) => transport(({ operation, args }) => {
   const episode = (id: number) => ({ ratingKey: String(id), guid: `plex://episode/${id}`, type: "episode", title: `E${id}`, Media: [{ id, Part: [{ file: `/media/shows/Show/e${id}.mkv` }] }] });
   switch (operation) {
     case "serverInfo": return { MediaContainer: { size: 0, ...("allow" in over ? over.allow === undefined ? {} : { allowMediaDeletion: over.allow } : { allowMediaDeletion: true }) } };
@@ -783,10 +783,11 @@ const plexServer = (over: { allow?: unknown; leaves?: Array<Record<string, unkno
         { id: 1, Part: [{ file: "/media/movies/Heat/a.mkv" }] },
         { id: 2, Part: [{ file: "/media/movies/Heat/b1.mkv" }, { file: "/media/movies/Heat/b2.mkv" }] },
       ], ...over.movie }
-      : { ratingKey: String(args.ratingKey), type: args.ratingKey === "3" ? "show" : "season", title: "Show", parentTitle: "Show", guid: "plex://show/3" }] } };
+      : args.ratingKey === "5" ? { ...episode(5), parentRatingKey: "4", grandparentRatingKey: "3", ...over.episode }
+      : { ratingKey: String(args.ratingKey), type: args.ratingKey === "3" ? "show" : "season", title: "Show", ...(args.ratingKey === "3" ? {} : { parentTitle: "Show", parentRatingKey: "3" }), guid: "plex://show/3" }] } };
     case "allLeaves":
     case "children": {
-      const all = over.leaves ?? [episode(5), episode(6), episode(7)];
+      const all = (operation === "children" ? over.children : undefined) ?? over.leaves ?? [episode(5), episode(6), episode(7)];
       const rows = all.slice(args.start, args.start + (over.page ?? args.size));
       return { MediaContainer: { totalSize: all.length, ...(rows.length ? { Metadata: rows } : {}) } };
     }
@@ -809,6 +810,19 @@ test("Plex: a series is read to its last episode, over pages shorter than asked"
   assert.equal(found.versions, 3);
   assert.deepEqual(calls.filter((call) => call.operation === "allLeaves").map((call) => call.args.start), [0, 2]);
   assert.equal((await provider.deletion!("token", "1", "4")).item.seriesName, "Show");
+});
+
+test("Plex: an episode or a season that shares a file with an episode outside it is refused", async () => {
+  const row = (id: number, file: string) => ({ ratingKey: String(id), guid: `plex://episode/${id}`, type: "episode", title: `E${id}`, Media: [{ id, Part: [{ file }] }] });
+  const [first, second, third] = [row(5, "/media/shows/Show/e1-e2.mkv"), row(6, "/media/shows/Show/e1-e2.mkv"), row(7, "/media/shows/Show/e3.mkv")];
+  const { provider } = plexServer({ episode: first, leaves: [first, second, third], children: [first] });
+  await assert.rejects(provider.deletion!("token", "1", "5"), { code: "delete-shared-folder" });
+  await assert.rejects(provider.deletion!("token", "1", "4"), { code: "delete-shared-folder" });
+  assert.deepEqual((await provider.deletion!("token", "1", "3")).episodeIds, ["5", "6", "7"]);
+  const whole = plexServer({ episode: first, leaves: [first, second, third], children: [first, second] }).provider;
+  assert.deepEqual((await whole.deletion!("token", "1", "4")).episodeIds, ["5", "6"]);
+  assert.deepEqual((await plexServer().provider.deletion!("token", "1", "5")).files, ["/media/shows/Show/e5.mkv"]);
+  await assert.rejects(plexServer({ leaves: [third] }).provider.deletion!("token", "1", "5"), { code: "delete-unclear" });
 });
 
 test("Plex: deleting that is switched off, or not said to be on, is refused", async () => {

@@ -20,7 +20,7 @@ interface Row {
 
 /** A server made of rows. The folders above an item are what `Ancestors` answers on a real one:
  *  the library keeps its own folder to itself, the rest is listed from the nearest up. */
-function server(kind: MediaServerKind, rows: Row[], over: { deleteInfo?: Record<string, string[]>; answers?: Record<string, unknown> } = {}): { provider: MediaServerProvider; calls: string[] } {
+function server(kind: MediaServerKind, rows: Row[], over: { deleteInfo?: Record<string, string[]>; answers?: Record<string, unknown>; page?: number; total?: (found: number) => number | undefined } = {}): { provider: MediaServerProvider; calls: string[] } {
   const calls: string[] = [];
   const byId = new Map(rows.map((row) => [row.id, row]));
   const above = (id: string): Row[] => {
@@ -51,7 +51,7 @@ function server(kind: MediaServerKind, rows: Row[], over: { deleteInfo?: Record<
         const wanted = args.rows === "titles" ? ["Movie", "Series"] : args.rows === "episodes" ? ["Episode"] : ["Movie", "Series", "Episode"];
         const found = rows.filter((row) => wanted.includes(row.type) && above(row.id).some((entry) => entry.id === args.parentId));
         const start = Number(args.startIndex);
-        return { Items: found.slice(start, start + Number(args.limit)).map(raw), TotalRecordCount: found.length };
+        return { Items: found.slice(start, start + Math.min(over.page ?? Infinity, Number(args.limit))).map(raw), TotalRecordCount: over.total ? over.total(found.length) : found.length };
       }
       if (operation === "deleteInfo") {
         const paths = over.deleteInfo?.[String(args.itemId)];
@@ -88,6 +88,8 @@ test("a path is cut and compared whichever system the server runs on", () => {
   assert.equal(placesMeet("/media/movies/Kids/a.mkv", "/media/movies/Kids"), true);
   assert.equal(placesMeet("/media/movies", "/media/movies/Kids"), true);
   assert.equal(placesMeet("/media/movies/a.mkv", "/media/movies/Kids"), false);
+  assert.equal(placesMeet("D:\\Movies\\Alien\\a.mkv", "d:/movies/"), true);
+  assert.equal(placesMeet("D:\\Movies2\\a.mkv", "d:/movies"), false);
 });
 
 test("Jellyfin: a film alone in its folder takes the whole folder", async () => {
@@ -144,6 +146,7 @@ test("Emby names the places itself", async () => {
   assert.equal((await reach(provider, "alien")).folder, `${M}/Alien`);
   assert.equal((await reach(provider, "loose")).folder, undefined);
   assert.deepEqual(await reach(provider, "heat"), { folder: `${M}/Heat`, versions: 2, episodes: [] });
+  assert.deepEqual((await provider.deletion!("token", "user", "heat")).alsoIds, ["heat4k"]);
   await assert.rejects(provider.deletion!("token", "user", "one"), { code: "delete-shared-folder" });
   await assert.rejects(provider.deletion!("token", "user", "two"), { code: "delete-not-allowed" });
 });
@@ -164,6 +167,40 @@ test("a season and a series take their folder with every real episode", async ()
   assert.deepEqual(await reach(provider, "s1"), { folder: `${S}/Show/Season 1`, versions: 3, episodes: ["e1", "e2"] });
   assert.deepEqual(await reach(provider, "show"), { folder: `${S}/Show`, versions: 3, episodes: ["e1", "e2"] });
   await assert.rejects(provider.deletion!("token", "user", "flat"), { code: "delete-unclear" });
+});
+
+test("a season whose folder holds an episode of another season is refused", async () => {
+  const stray: Row[] = [...shows, { id: "s2", type: "Season", parent: "show", series: "show", path: `${S}/Show/Season 2` },
+    { id: "stray", type: "Episode", parent: "s2", series: "show", path: `${S}/Show/Season 1/S02E01.mkv` }];
+  for (const kind of ["jellyfin", "emby"] as const) {
+    const { provider } = server(kind, stray, { deleteInfo: { s1: [`${S}/Show/Season 1`], show: [`${S}/Show`] } });
+    await assert.rejects(provider.deletion!("token", "user", "s1"), { code: "delete-shared-folder" });
+    assert.deepEqual((await reach(provider, "show")).episodes, ["e1", "e2", "stray"]);
+  }
+});
+
+test("a season or a series the server does not list whole is refused", async () => {
+  const many: Row[] = [...shows.slice(0, 4), ...Array.from({ length: 5 }, (_, at): Row => ({ id: `m${at}`, type: "Episode", parent: "s1", series: "show", path: `${S}/Show/Season 1/m${at}.mkv` }))];
+  assert.equal((await reach(server("jellyfin", many, { page: 2 }).provider, "show")).episodes.length, 5, "short pages are read to the end");
+  const unclear = async (rows: Row[], over: Parameters<typeof server>[2] = {}) => assert.rejects(server("jellyfin", rows, over).provider.deletion!("token", "user", "show"), { code: "delete-unclear" });
+  await unclear(many, { total: (found) => found + 1 });
+  await unclear(many, { total: () => undefined });
+  await unclear([...many, { id: "nowhere", type: "Episode", parent: "s1", series: "show" }]);
+  await unclear(shows.slice(0, 4));
+});
+
+test("a film is loose only when its library is right above it", async () => {
+  const { provider } = server("jellyfin", [...films, film("loose", `${M}/Loose.mkv`, "top")], { answers: { ancestors: [] } });
+  await assert.rejects(provider.deletion!("token", "user", "loose"), { code: "delete-unclear" });
+});
+
+test("a library is read past its first page for every folder it is made of", async () => {
+  const rows: Row[] = [
+    { id: "big", type: "CollectionFolder" }, { id: "one", type: "Root", parent: "big", path: "/media/one" }, { id: "two", type: "Root", parent: "big", path: "/media/shared" },
+    ...Array.from({ length: 230 }, (_, at) => film(`f${at}`, `/media/one/${at}.mkv`, "one")), film("last", "/media/shared/last.mkv", "two"),
+  ];
+  assert.equal(await server("jellyfin", rows).provider.libraryHolds!("token", "user", { remoteId: "big" }, ["/media/shared/x.mkv"]), true);
+  assert.equal(await server("jellyfin", rows).provider.libraryHolds!("token", "user", { remoteId: "big" }, ["/media/else/x.mkv"]), false);
 });
 
 test("a series put together from two folders is refused", async () => {

@@ -279,6 +279,7 @@ const REMOTE_PATH_MAX = 4096;
 const PLACES_PAGE = 200;
 const DELETE_EPISODES_MAX = 5_000;
 const LIBRARY_LOCATIONS_MAX = 16;
+const LIBRARY_TITLES_MAX = 10_000;
 
 /** Two spellings of one name compare equal across case, composition and spacing. */
 const personName = (value: string): string => value.normalize("NFC").trim().replace(/\s+/gu, " ").toLocaleLowerCase("en");
@@ -1272,10 +1273,11 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
 
   async function places(token: string, accountId: string, parentId: string, rows: "titles" | "episodes" | "all", max: number, signal?: AbortSignal): Promise<{ rows: PlaceRow[]; total: number }> {
     const found: PlaceRow[] = [];
-    for (let startIndex = 0, total = 0; ;) {
+    for (let startIndex = 0; ;) {
       const page = asObject(await transport.requestJson("places", { userId: accountId, parentId, rows, startIndex, limit: PLACES_PAGE }, token, signal), "The media-server row page");
       if (!Array.isArray(page.Items) || page.Items.length > PLACES_PAGE) throw invalidResponse("The media-server row page has no usable item array.");
-      total = optionalSafeInt(page.TotalRecordCount) ?? 0;
+      const total = optionalSafeInt(page.TotalRecordCount);
+      if (total === undefined) throw deletionUnclear();
       for (const raw of page.Items) {
         const row = asObject(raw, "The media-server row");
         if (row.LocationType === "Virtual") continue;
@@ -1291,7 +1293,8 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
         });
       }
       startIndex += page.Items.length;
-      if (startIndex >= max || page.Items.length < PLACES_PAGE) return { rows: found, total: Math.max(total, startIndex) };
+      if (startIndex >= max || startIndex >= total) return { rows: found, total: Math.max(total, startIndex) };
+      if (!page.Items.length) throw deletionUnclear();
     }
   }
 
@@ -1329,14 +1332,19 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
 
     if (item.type === "season" || item.type === "series") {
       if (named && !(named.length === 1 && samePlace(named[0]!, own))) throw deletionUnclear();
+      const episodesOf = async (id: string) => {
+        const { rows, total } = await places(token, accountId, id, "episodes", DELETE_EPISODES_MAX, signal);
+        if (!rows.length || total > DELETE_EPISODES_MAX || rows.some((row) => row.path === undefined)) throw deletionUnclear();
+        return rows;
+      };
+      const held = await episodesOf(itemId);
       if (item.type === "season") {
         const series = item.seriesId === undefined ? undefined : await rawDetail(token, accountId, item.seriesId, signal);
         const home = optionalString(series?.Path, REMOTE_PATH_MAX);
         if (home === undefined || !insidePlace(own, home)) throw deletionUnclear();
+        const ids = new Set(held.map((row) => row.id));
+        if ((await episodesOf(item.seriesId!)).some((row) => !ids.has(row.id) && insidePlace(row.path!, own))) throw deletionShared();
       }
-      const { rows } = await places(token, accountId, itemId, "episodes", DELETE_EPISODES_MAX + 1, signal);
-      if (rows.length > DELETE_EPISODES_MAX) throw deletionUnclear();
-      const held = rows.filter((row) => row.path !== undefined);
       // A series put together from several folders loses only one of them.
       if (held.some((row) => !insidePlace(row.path!, own))) throw deletionUnclear();
       return {
@@ -1353,8 +1361,8 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     })])];
     const disc = raw.VideoType === "Dvd" || raw.VideoType === "BluRay";
     const holds = (path: string) => files.some((file) => samePlace(file, path));
-    const answer = (versions: number, folder?: string): ProviderDeletion => ({
-      item, files, episodeIds: [], versions, ...(folder === undefined ? {} : { folder }), stamp: [folder ?? "", ...[...files].sort()],
+    const answer = (versions: number, folder?: string, alsoIds: string[] = []): ProviderDeletion => ({
+      item, files, episodeIds: [], alsoIds, versions, ...(folder === undefined ? {} : { folder }), stamp: [folder ?? "", ...[...files].sort()],
     });
     const parentId = item.parentId;
     const parent = parentId === undefined ? undefined : await rawDetail(token, accountId, parentId, signal);
@@ -1380,7 +1388,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
       if (!whole) throw deletionUnclear();
       // Emby may list the versions of one film as films of their own; they go together.
       if (!rest.every(sameTitle)) throw deletionShared();
-      return answer(files.length + rest.length, folder);
+      return answer(files.length + rest.length, folder, rest.map((row) => row.id));
     }
     if (item.type === "episode") {
       if (disc) throw deletionUnclear();
@@ -1393,7 +1401,9 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     if (!samePlace(parentPath, home)) return answer(files.length, home);
     const above = await transport.requestJson("ancestors", { itemId, userId: accountId }, token, signal);
     if (!Array.isArray(above)) throw invalidResponse("The ancestor response is not an array.");
-    if (!above.some((entry) => (entry as { Type?: unknown } | null)?.Type === "Folder")) return answer(files.length);
+    const nearest = (above[0] as { Type?: unknown } | undefined)?.Type;
+    if (nearest === "CollectionFolder") return answer(files.length);
+    if (nearest !== "Folder") throw deletionUnclear();
     const { rest, whole } = await others();
     if (rest.some((row) => row.path !== undefined && samePlace(remoteFolder(row.path), home))) return answer(files.length);
     if (!whole) throw deletionUnclear();
@@ -1404,7 +1414,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
   /** The folders a library is made of are told to administrators only, so they are worked out
    *  from its titles. What cannot be worked out is an error, never a no. */
   async function libraryHolds(token: string, accountId: string, library: ProviderLibraryScope, paths: readonly string[], signal?: AbortSignal): Promise<boolean> {
-    const { rows } = await places(token, accountId, library.remoteId, "titles", PLACES_PAGE, signal);
+    const { rows, total } = await places(token, accountId, library.remoteId, "titles", LIBRARY_TITLES_MAX, signal);
     const locations: string[] = [];
     for (const row of rows) {
       if (row.path === undefined) throw deletionUnclear();
@@ -1421,7 +1431,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
       if (paths.some((path) => placesMeet(path, location))) return true;
       locations.push(location);
     }
-    if (!locations.length) throw deletionUnclear();
+    if (!locations.length || total > LIBRARY_TITLES_MAX) throw deletionUnclear();
     return false;
   }
 

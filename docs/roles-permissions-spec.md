@@ -356,8 +356,11 @@ cannot identify titles.
   and names the folder** (its last part only). Emby's `DeleteInfo` decides whether it is a
   folder. On Jellyfin, which does not say, a film counts as having its own folder unless
   another title lies directly in the same one or it lies in the root of the library.
-- **A folder that also holds other titles is refused**, and so is a delete where the files
-  that would go cannot be told. Such a title has to be deleted on the server itself.
+- **A file or folder that also holds other titles is refused**: a film further down in the
+  same folder, an episode of another season in the folder of a season, or a second episode in
+  the same file. Plex 1.43.6 deleted the file of both when one of the two was deleted. A
+  delete where the files that would go cannot be told is refused too. Such a title has to be
+  deleted on the server itself.
 - Whenever a folder goes whole, the title has to be typed, as for a season or a series.
 - A film with several versions says that all of them go. Only Plex can delete a single one,
   and that is not offered in the first version.
@@ -372,19 +375,25 @@ cannot identify titles.
 - **The same title can be in several libraries of the server.** The account needs
   `manageFiles` in every attached library that holds the item or its files.
   Otherwise it is refused as something for an administrator, without naming the
-  other library. A library that is not attached here cannot be checked; the dialog
+  other library. A library that cannot be read, or that lists nothing, refuses with a reason
+  of its own. A library that is not attached here cannot be checked; the dialog
   covers it with the sentence about everybody.
-- An item playing here, or being copied from here, is refused as busy.
+- An item playing here, or being copied from here, is refused as busy. A paused download is
+  not counted: it could block the delete for ever.
+- Emby can list the versions of one film as films of their own. They go together, so they
+  are checked and marked as gone together.
 - Plex gets exactly one key, digits only. The `{ids}` in its address would accept a
   list, and this app must never send one.
 - The request is sent once and never repeated automatically. After a timeout or a
-  lost connection the item is looked up by its id, not by its library: found means
-  *not deleted*, not found means *no longer on the server*, without claiming who
-  deleted it, and no answer means *unknown*. An item that only left the library
+  lost connection the item is looked up by its id, not by its library: not found means
+  *no longer on the server*, without claiming who deleted it. Found means *not deleted*
+  only when the server had answered the delete; otherwise it may still be at it, so that is
+  *unknown*, as is no answer at all. An item that only left the library
   was not deleted.
 - After success, or when it is no longer on the server, the item is marked as gone
-  for every account. That hides it from listings, search, sources, favourites and
-  Continue watching and keeps the watch history. A new title under the same id does
+  for every account. That hides it from listings, search, sources and Continue watching
+  and keeps the watch history. The star of an identified title belongs to the catalogue
+  title and stays. A new title under the same id does
   not inherit the old record.
 
 ### Identify and refresh

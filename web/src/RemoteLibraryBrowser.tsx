@@ -199,6 +199,8 @@ type ListingSnapshot = {
   scrollTop: number;
   /** The folder that was entered from this listing, so focus can return to it. */
   focusId: string;
+  /** A title it lists was deleted, so its cursor no longer fits. */
+  stale?: boolean;
 };
 
 const PAGE_SIZE = 60;
@@ -1125,8 +1127,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     onPersonalChange?.();
     const without = (status: Status): Status => status.items.some((item) => item.id === itemId)
       ? { ...status, items: status.items.filter((item) => item.id !== itemId), total: Math.max(0, status.total - 1) } : status;
-    snapshots.current = snapshots.current.map((held) => ({ ...held, status: without(held.status) }));
-    setListing(without);
+    // A cursor counts the titles before it, so a listing with more pages is read again.
+    const part = Boolean(series && series.id !== itemId);
+    const outdated = (status: Status): boolean => status.cursor !== undefined && (!part || status.items.some((item) => item.id === itemId));
+    snapshots.current = snapshots.current.map((held) => ({ ...held, status: without(held.status), stale: held.stale || outdated(held.status) }));
+    if (outdated(listing)) setNonce((value) => value + 1);
+    else setListing(without);
     if (!detail) return;
     if (series && series.id !== itemId) {
       // The show stays open and picks an episode among those that are left.
@@ -1154,7 +1160,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     if (library && snapshot && snapshot.libraryId === library.id) {
       // Drop every deeper listing: the ones below this depth belong to a history left behind.
       snapshots.current = snapshots.current.slice(0, depth + 1);
-      pendingRestore.current = snapshot;
+      pendingRestore.current = snapshot.stale ? null : snapshot;
       pendingFocus.current = snapshot.focusId;
       setSearchInput(snapshot.searchInput);
       setQuery(snapshot.query);

@@ -73,7 +73,8 @@ export function episodePickerSeason(episodes: PickerEpisode[], selectedKey: stri
   const seasons = [...new Set(episodes.map((episode) => episode.season).filter((value): value is number => typeof value === "number"))]
     .sort((a, b) => (a === 0 ? 1 : b === 0 ? -1 : a - b));
   const selected = selectedKey === null ? undefined : episodes.find((episode) => episode.key === selectedKey);
-  return season ?? selected?.season ?? seasons.find((value) => value > 0) ?? seasons[0] ?? 0;
+  const picked = season !== null && (!seasons.length || seasons.includes(season)) ? season : null;
+  return picked ?? selected?.season ?? seasons.find((value) => value > 0) ?? seasons[0] ?? 0;
 }
 
 /** The row the viewer just pressed. A host that draws the next episode as a new detail gets the

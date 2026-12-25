@@ -3651,6 +3651,25 @@ describe("RemoteLibraryBrowser deleting on the server", () => {
     expect(tileButtons()).toHaveLength(1);
   });
 
+  it("reads a listing with more pages again, because its cursor counts the deleted title", async () => {
+    libraries = [library({ capabilities: may })];
+    let gone = false;
+    browse = () => json(page(gone ? [movie("m2", "Two"), movie("m3", "Three")] : [movie("m1", "One"), movie("m2", "Two")], { cursor: gone ? "new" : "old" }));
+    item = () => json({ item: movie("m1", "One"), capabilities: may });
+    deletion = () => json({ token: "t", name: "One", type: "movie", server: "Living room", library: "Music videos", episodes: 0, versions: 1 });
+    deleteReply = () => { gone = true; return json({ outcome: "deleted" }); };
+    await openRootLibrary();
+    await click(tileButtons()[0]!);
+    await untilTrue(() => deleteIcon()?.disabled === false);
+    await click(deleteIcon()!);
+    await untilTrue(() => dialog()?.querySelector<HTMLButtonElement>("button.primary.danger")?.disabled === false);
+    const reads = calls.browse.length;
+    await click(dialog()!.querySelector("button.primary.danger")!);
+    await untilTrue(() => host.querySelector(".browse-panel")?.textContent?.includes("Three") === true);
+    expect(calls.browse.length).toBe(reads + 1);
+    expect(calls.browse.at(-1)!.searchParams.has("cursor")).toBe(false);
+  });
+
   it("lets a show lose one episode, the season or everything, and stays on the show after an episode", async () => {
     libraries = [library({ capabilities: may })];
     const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };

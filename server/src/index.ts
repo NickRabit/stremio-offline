@@ -1266,7 +1266,7 @@ const remoteTitlesInUse = ({ provider, serverId, itemIds }: ServerTitles): boole
   const connections = store.mediaConnections();
   return [...activeMedia].some((active) => named(active.remote ?? (active.resourceId ? here(active.resourceId) : undefined)))
     || [...playbackOwners.values()].some((owned) => named(here(owned.resourceId)))
-    || queue.hasUnfinished((job) => named(job.remoteDownload))
+    || queue.hasPending((job) => named(job.remoteDownload))
     || playbackReports.plays((libraryId, itemId) => {
       const connectionId = libraries.find((library) => library.id === libraryId)?.connectionId;
       const connection = connections.find((candidate) => candidate.id === connectionId);

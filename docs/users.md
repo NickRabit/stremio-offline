@@ -82,15 +82,19 @@ server. This cannot be undone, and there is no bin here to take them from.
 - Plex deletes only the files of the title, and a folder that is left empty.
 - After a film with several versions is deleted, Jellyfin and Emby can go on listing one of
   them until their next scan.
-- A folder that holds other titles too is refused, and so is a title whose files cannot be
+- A file or folder that holds other titles too is refused, such as one file with two episodes
+  or a season folder with an episode of another season. So is a title whose files cannot be
   told. Delete such a title on the server itself.
-- A title that somebody plays or copies from here at the moment is refused as well.
+- A title that somebody plays or copies from here at the moment is refused as well. A
+  paused download does not count, and it fails once the title is gone.
 - When the same files are in another library, the account needs **Manage files** there too.
+  When that library cannot be read, or is empty, only an administrator can delete the title.
 
 What would go is read again right before the delete, and any difference brings the dialog
 back. A change on the server in the very moment between the two cannot be caught. The title
-then disappears here from listings, favourites and Continue watching; the watch history
-stays.
+then disappears here from listings and Continue watching; the watch history stays. A star
+also stays when the film or series is one the catalogue knows, because it belongs to the
+title and not to the copy that was deleted.
 
 Scanning, adding, removing and setting up a library stay with the administrator,
 and a library manager is never shown where a library lies on the host.
