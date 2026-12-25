@@ -49,7 +49,7 @@ import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-d
 import { chooseStorageMode } from "./storage/storage-mode.js";
 import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, type UserData, type UserRecord } from "./users.js";
 import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
-import type { ProgressSeries } from "./progress-series.js";
+import { watchedUpTo, type ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
 import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
@@ -3401,10 +3401,7 @@ const followService = new FollowService({
     return config ? tmdbMovieReleases(metaId, config) : null;
   },
   // The marker key is the series meta id, the same one `newEpisodes` reads.
-  watched: (ownerUserId, metaId) => {
-    const marker = (store.userData(ownerUserId).watchedSeries as Record<string, WatchedMarker> | undefined)?.[metaId];
-    return marker ? { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt } : undefined;
-  },
+  watched: (ownerUserId, metaId) => watchedUpTo(store.userData(ownerUserId), metaId),
   explicitlyUnwatched: (ownerUserId, metaId, season, episode) => {
     const identity = titleIdentity("series", metaId);
     const rows = watchedItemsOf(store.userData(ownerUserId));
@@ -3448,7 +3445,7 @@ const followService = new FollowService({
 queue.setRemovalGuard((job, reason) => followService.jobRemoving(job, reason));
 queue.setClearCompletedGuard((jobs) => followService.jobsClearing(jobs));
 
-registerFollowRoutes(app, { ...routeContext, follows: followService, followStore, nestedHidden, prefsOf, markersOf, dataOf, updateData, posterOf, cachedMeta, defaultDownloadLibrary: downloadDefaultLibrary });
+registerFollowRoutes(app, { ...routeContext, follows: followService, followStore, nestedHidden, prefsOf, dataOf, updateData, posterOf, cachedMeta, defaultDownloadLibrary: downloadDefaultLibrary });
 
 // The file operations on library items live in `library-actions.ts`; these bindings keep the
 // call sites and the route dependency objects unchanged.

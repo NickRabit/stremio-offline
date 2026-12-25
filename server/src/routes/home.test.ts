@@ -1610,7 +1610,13 @@ test("new episodes are newest first, only the caller's, and carry the title's po
   assert.equal(rows.episodes!.items[1]!.wide, images.proxied(wide));
   assert.equal(harness.metaCalls.filter((call) => call.id === "tt1").length, 1, "one title lookup serves both episodes");
   assert.deepEqual(harness.newEpisodesCalls, [ALICE]);
-  assert.deepEqual(harness.watched?.("tt1"), { season: 1, episode: 1 }, "the row reads the caller's markers");
+  assert.deepEqual({ ...harness.watched?.("tt1"), updatedAt: "" }, { season: 1, episode: 1, updatedAt: "" }, "the row reads the caller's markers");
+
+  // Starting an episode drops the marker of the show; what came before it stays watched.
+  harness.data(ALICE).watchedSeries = {};
+  harness.data(ALICE).progress = { "series:tt1:1:3": { position: 600, duration: 3_000, title: "Show", updatedAt: "2024-03-03T00:00:00.000Z" } };
+  await (await api(harness.base, "/api/home?rows=episodes", ALICE)).json();
+  assert.deepEqual(harness.watched?.("tt1"), { season: 1, episode: 2 });
 });
 
 const homeAddon = (key: string, showOnHome: boolean): AddonRecord => ({

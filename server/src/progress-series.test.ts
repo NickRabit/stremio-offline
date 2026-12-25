@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupSeriesProgress, seriesOf } from "./progress-series.js";
+import { groupSeriesProgress, seriesOf, watchedUpTo } from "./progress-series.js";
 
 test("seriesOf reads the series out of a Stremio episode key", () => {
   assert.deepEqual(seriesOf("series:tt0944947:1:5", { title: "Game of Thrones · S01E05" }), {
@@ -62,4 +62,20 @@ test("groupSeriesProgress leaves movies and local files alone", () => {
   assert.deepEqual(rows.map((row) => row.key), [movie.key, "series:tt0944947:1:5", file.key]);
   assert.deepEqual(rows[0], movie);
   assert.deepEqual(rows[2], file);
+});
+
+test("watchedUpTo counts everything before the episode being watched", () => {
+  const row = (updatedAt: string, series?: { id: string; name: string; season: number; episode: number }) => ({ title: "Show", updatedAt, ...(series ? { series } : {}) });
+  const progress = {
+    "series:tt1:3:5": row("2026-12-02T00:00:00.000Z"),
+    "series:tt1:1:2": row("2026-12-01T00:00:00.000Z"),
+    "series:tt1:0:1": row("2026-12-03T00:00:00.000Z"),
+    "series:tt2:4:1": row("2026-12-04T00:00:00.000Z"),
+    "movie:tt3": row("2026-12-05T00:00:00.000Z"),
+  };
+  assert.deepEqual(watchedUpTo({ progress }, "tt1"), { season: 3, episode: 4 }, "the newest regular episode decides");
+  assert.deepEqual(watchedUpTo({ progress }, "tt2"), { season: 4, episode: 0 }, "a season's first episode leaves the season before");
+  assert.equal(watchedUpTo({ progress }, "tt4"), undefined);
+  const marker = { season: 3, episode: 6, updatedAt: "2026-12-06T00:00:00.000Z" };
+  assert.deepEqual(watchedUpTo({ progress, watchedSeries: { tt1: marker } }, "tt1"), marker, "a finished episode is told by its marker");
 });

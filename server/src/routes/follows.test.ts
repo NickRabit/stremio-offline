@@ -187,7 +187,6 @@ const mount = async (options: {
     follows: service,
     followStore: store,
     prefsOf: () => ({ uiLanguage: "en" }) as UserPrefs,
-    markersOf: () => ({}),
     dataOf: (req) => userData[keyOfReq(req)] ?? ({} as UserData),
     updateData: async (req, mutate) => {
       const key = keyOfReq(req);

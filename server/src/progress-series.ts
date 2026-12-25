@@ -41,3 +41,21 @@ export function groupSeriesProgress<T extends { key: string; title: string; upda
   }
   return rows;
 }
+
+/** How far into a show the account has got. The marker of the last finished episode gives way to the
+ *  episode being watched now, so while one is open everything before it counts; read as "never
+ *  watched", the show would be followed from its first episode again. */
+export function watchedUpTo(
+  data: { watchedSeries?: unknown; progress?: unknown },
+  id: string,
+): { season: number; episode: number; updatedAt?: string } | undefined {
+  const marker = (data.watchedSeries as Record<string, { season: number; episode: number; updatedAt?: string }> | undefined)?.[id];
+  if (marker) return { season: marker.season, episode: marker.episode, updatedAt: marker.updatedAt };
+  let open: { season: number; episode: number; at: string } | undefined;
+  for (const [key, row] of Object.entries((data.progress ?? {}) as Record<string, { title: string; updatedAt: string; series?: ProgressSeries }>)) {
+    const series = seriesOf(key, row);
+    if (series?.id !== id || series.season < 1 || (open && open.at >= row.updatedAt)) continue;
+    open = { season: series.season, episode: series.episode - 1, at: row.updatedAt };
+  }
+  return open && { season: open.season, episode: open.episode };
+}
