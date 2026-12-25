@@ -229,7 +229,10 @@ fun SettingsRoute(
   openPermissionSettings: (Context) -> Boolean = ::openInstallPermissionSettings,
 ) {
   val viewModel = viewModel<SettingsViewModel>(factory = SettingsViewModel.factory(api, onLocale))
-  LaunchedEffect(viewModel) { viewModel.readSettings() }
+  LaunchedEffect(viewModel) {
+    viewModel.readSettings()
+    viewModel.readLists()
+  }
   val updates = LocalUpdates.current
   val check by updates.check.collectAsState()
   val updateState by updates.state.collectAsState()

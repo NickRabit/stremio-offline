@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.ui.settings
 
+import cz.stremiooffline.tv.data.LanguageDto
 import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.HomeLayoutDto
 import cz.stremiooffline.tv.data.HomeLayoutEntryDto
@@ -95,6 +96,35 @@ class SettingsViewModelTest {
     assertNull(viewModel.state.error)
     assertEquals("cs", viewModel.state.subtitleLanguage)
     assertEquals(2, api.settingsCalls)
+  }
+
+  @Test
+  fun `the pickers get their languages after an outage that outlasted the first tries`() = runTest(dispatcher) {
+    val api = fake()
+    val offered = listOf(LanguageDto("cs", "Czech"))
+    api.languagesValue = offered
+    api.languagesFailure = ApiFailure.Unreachable
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    assertTrue(viewModel.languages.isEmpty())
+
+    api.languagesFailure = null
+    viewModel.readLists()
+    advanceUntilIdle()
+    assertEquals(offered, viewModel.languages)
+  }
+
+  @Test
+  fun `a history that could not be cleared says so`() = runTest(dispatcher) {
+    val api = fake()
+    val viewModel = SettingsViewModel(api, onLocale = {})
+    advanceUntilIdle()
+    api.searchStateFailure = ApiFailure.Unreachable
+
+    viewModel.clearSearchHistory()
+    advanceUntilIdle()
+    assertEquals(ApiFailure.Unreachable, viewModel.state.error)
+    assertEquals(0, viewModel.historyCleared)
   }
 
   @Test

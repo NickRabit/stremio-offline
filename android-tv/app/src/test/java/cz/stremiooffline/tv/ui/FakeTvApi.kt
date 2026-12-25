@@ -810,6 +810,7 @@ open class FakeTvApi : TvApi, ProfileApi {
 
   override suspend fun clearSearchHistory(): SearchStateDto {
     clearHistoryCalls += 1
+    searchStateFailure?.let { throw ApiError(it) }
     searchStateValue = searchStateValue.copy(recent = emptyList())
     return searchStateValue
   }
@@ -907,7 +908,10 @@ open class FakeTvApi : TvApi, ProfileApi {
     return settingsValue
   }
 
+  var languagesFailure: ApiFailure? = null
+
   override suspend fun languages(): List<LanguageDto> {
+    languagesFailure?.let { throw ApiError(it) }
     languagesGate?.let { withContext(currentCoroutineContext()) { it.await() } }
     return languagesValue
   }

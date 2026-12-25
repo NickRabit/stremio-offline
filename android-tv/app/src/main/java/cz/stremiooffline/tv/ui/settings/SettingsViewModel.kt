@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.ui.settings
 
+import cz.stremiooffline.tv.ui.retrying
 import cz.stremiooffline.tv.ui.detail.SpoilerSetting
 import cz.stremiooffline.tv.ui.home.ResumeOpenSetting
 import androidx.compose.runtime.getValue
@@ -157,6 +158,26 @@ class SettingsViewModel(
     }
   }
 
+  private var listsJob: Job? = null
+
+  /** What the pickers offer and what the search history holds. The history changes while the app
+   *  runs, so it is read whenever the screen opens; the rest until it has been read once. */
+  fun readLists() {
+    if (listsJob?.isActive == true) return
+    listsJob = viewModelScope.launch {
+      if (languages.isEmpty()) launch { readOrNull { api.languages() }?.let { languages = it } }
+      if (sourceProfiles.isEmpty()) launch { readOrNull { api.sourceProfiles() }?.let { sourceProfiles = it } }
+      if (state.serverVersion == null) launch { readOrNull { api.serverVersion() }?.let { state = state.copy(serverVersion = it) } }
+      launch { readOrNull { api.searchState() }?.let { searchState = it } }
+    }
+  }
+
+  private suspend fun <T : Any> readOrNull(read: suspend () -> T): T? = try {
+    retrying(read)
+  } catch (_: ApiError) {
+    null
+  }
+
   private fun showSettings(settings: SettingsResponse) {
     val shown = state
     val kept = SettingsState(
@@ -196,7 +217,8 @@ class SettingsViewModel(
         api.clearSearchHistory()
       } catch (cancelled: CancellationException) {
         throw cancelled
-      } catch (_: ApiError) {
+      } catch (error: ApiError) {
+        state = state.copy(error = error.failure)
         return@launch
       }
       searchState = next
@@ -571,22 +593,8 @@ class SettingsViewModel(
   // Last, so that everything the first answers touch is there.
   init {
     readSettings()
-    viewModelScope.launch {
-      languages = runCatching { api.languages() }.getOrDefault(emptyList())
-      sourceProfiles = runCatching { api.sourceProfiles() }.getOrDefault(emptyList())
-      val version = runCatching { api.serverVersion() }.getOrNull()
-      state = state.copy(serverVersion = version)
-    }
+    readLists()
     viewModelScope.launch { loadHomeLayout() }
-    viewModelScope.launch {
-      searchState = try {
-        api.searchState()
-      } catch (cancelled: CancellationException) {
-        throw cancelled
-      } catch (_: ApiError) {
-        null
-      }
-    }
   }
 
   companion object {
