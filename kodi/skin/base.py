@@ -16,7 +16,7 @@ HEADING, CAPTIONS, SPACE = 44, 72, 18
 # The rail's pages: button, icon, when an account does not have the page.
 RAIL = 120
 SECTIONS = ((41, "rail-search", None), (45, "rail-home", None), (42, "rail-catalog", "nocatalogue"), (44, "rail-library", None),
-            (46, "rail-history", "child"), (47, "rail-star", "child"), (48, "rail-list", "child"))
+            (46, "rail-history", "child"), (47, "rail-star", "child"), (48, "rail-list", "child"), (49, "rail-download", "child"))
 
 
 def words(key):

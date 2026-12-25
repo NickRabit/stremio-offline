@@ -59,6 +59,51 @@ class Backend:
         """The card of the file after `source`, for a title without episodes."""
         return None
 
+    def lists(self):
+        return self.real.lists()
+
+    def me(self):
+        return self.real.me()
+
+    def create_list(self, name):
+        return self.real.create_list(name)
+
+    def lists_containing(self, kind, title_id):
+        return self.real.lists_containing(kind, title_id)
+
+    def add_to_list(self, own, kind, title_id, name, origin):
+        return self.real.add_to_list(own, kind, title_id, name, origin)
+
+    def remove_from_list(self, own, kind, title_id):
+        return self.real.remove_from_list(own, kind, title_id)
+
+    def title_status(self, kind, title_id):
+        return self.real.title_status(kind, title_id)
+
+    def save_title_status(self, kind, title_id, status, name=""):
+        return self.real.save_title_status(kind, title_id, status, name)
+
+    def follow_by_meta(self, kind, title_id):
+        return self.real.follow_by_meta(kind, title_id)
+
+    def follow(self, kind, title_id, name, poster=None, addon_key=None):
+        return self.real.follow(kind, title_id, name, poster, addon_key)
+
+    def update_follow(self, own, patch):
+        return self.real.update_follow(own, patch)
+
+    def unfollow(self, own):
+        return self.real.unfollow(own)
+
+    def libraries(self):
+        return self.real.libraries()
+
+    def download(self, title, source_id, media, target=None):
+        return self.real.download(title, source_id, media, target)
+
+    def downloads(self):
+        return self.real.downloads()
+
 
 class CatalogueBackend(Backend):
     """A catalogue title. Its sources come from our library, every media server and every addon."""

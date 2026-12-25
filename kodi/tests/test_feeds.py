@@ -8,6 +8,7 @@ fake_kodi.install()
 
 from lib import sections  # noqa: E402
 from lib.api import ApiError  # noqa: E402
+from lib.downloads import DownloadsPage  # noqa: E402
 from lib.feeds import FavouritesPage, ListPage, ListsPage, ResumePage  # noqa: E402
 from tests.test_pages import Client, Session, until  # noqa: E402
 
@@ -150,6 +151,35 @@ class ListsTest(unittest.TestCase):
         inner = opened(ListPage, {"list_titles": {"items": [], "total": 0}}, card={"name": "Mine", "page": ("list", "m"), "pinned": False})
         inner.onAction(Action(92))
         self.assertTrue(inner.gone)
+
+
+class DownloadsTest(unittest.TestCase):
+    def test_running_and_failed_rows_are_listed_and_completed_ones_are_left_to_the_library(self):
+        jobs = [
+            {"id": "done", "title": "Done", "status": "completed", "order": 0},
+            {"id": "late", "title": "Failed", "status": "failed", "order": 3, "libraryId": "films"},
+            {"id": "run", "title": "Running", "status": "downloading", "order": 2, "received": 40,
+             "total": 100, "libraryId": "films", "media": {"poster": "/p"}},
+        ]
+        page = DownloadsPage(session=Session(Client(downloads={"jobs": jobs}, libraries=[{"id": "films", "name": "Films"}])))
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
+        page.close()
+        control = page.getControl(100)
+        self.assertEqual([item.label for item in control.items], ["Running", "Failed"])
+        self.assertEqual(control.items[0].properties["percent"], "40 %")
+        self.assertIn("40 %", control.items[0].label2)
+        self.assertIn("Films", control.items[0].label2)
+        self.assertEqual(page.getProperty("here"), "49")
+        self.assertTrue(page.getProperty("footer"))
+
+    def test_an_empty_queue_says_so_and_keeps_the_rail_focused(self):
+        page = DownloadsPage(session=Session(Client(downloads={"jobs": [{"id": "done", "status": "completed"}]}, libraries=[])))
+        page.onInit()
+        self.assertTrue(until(lambda: page.getProperty("state") == "empty"))
+        page.close()
+        self.assertEqual(page.getProperty("here"), "49")
+        self.assertEqual(page.getControl(100).items, [])
 
 
 if __name__ == "__main__":

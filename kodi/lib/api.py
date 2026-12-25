@@ -338,8 +338,58 @@ class Client:
     def pin_list(self, own, pinned):
         return self.json("/api/lists/%s/pin" % quote(own, safe=""), {"pinned": pinned}, method="PUT")
 
+    def create_list(self, name):
+        return self.json("/api/lists", {"name": name})
+
+    def lists_containing(self, kind, title_id):
+        return self.json("/api/lists/containing?" + urlencode({"type": kind, "id": title_id})).get("lists") or []
+
+    def add_to_list(self, own, kind, title_id, name, origin):
+        return self.json("/api/lists/%s/items" % quote(own, safe=""),
+                         {"type": kind, "id": title_id, "name": name, "origin": origin})
+
+    def remove_from_list(self, own, kind, title_id):
+        return self.json("/api/lists/%s/items/%s/%s" % (quote(own, safe=""), quote(kind, safe=""), quote(title_id, safe="")),
+                         method="DELETE")
+
     def save_title(self, kind, title_id, name, poster, wanted):
         return self.json("/api/watchlist", {"type": kind, "id": title_id, "name": name, "poster": poster, "favorite": wanted})
+
+    def title_status(self, kind, title_id):
+        return self.json("/api/title-status/%s/%s" % (quote(kind, safe=""), quote(title_id, safe="")))
+
+    def save_title_status(self, kind, title_id, status, name=""):
+        return self.json("/api/title-status/%s/%s" % (quote(kind, safe=""), quote(title_id, safe="")),
+                         {"status": status, "name": name}, method="PUT")
+
+    def follow_by_meta(self, kind, title_id):
+        return self.json("/api/follows/by-meta/%s/%s" % (quote(kind, safe=""), quote(title_id, safe=""))).get("follow")
+
+    def follow(self, kind, title_id, name, poster=None, addon_key=None):
+        body = {"type": kind, "id": title_id, "name": name}
+        if poster:
+            body["poster"] = poster
+        if addon_key:
+            body["addonKey"] = addon_key
+        return self.json("/api/follows", body)
+
+    def update_follow(self, own, patch):
+        return self.json("/api/follows/%s" % quote(own, safe=""), patch, method="PATCH")
+
+    def unfollow(self, own):
+        return self.json("/api/follows/%s" % quote(own, safe=""), method="DELETE")
+
+    def libraries(self):
+        return self.json("/api/libraries") or []
+
+    def download(self, title, source_id, media, target=None):
+        body = {"title": title, "sourceId": source_id, "media": media}
+        if target:
+            body["target"] = target
+        return self.json("/api/downloads", body, timeout=30)
+
+    def downloads(self):
+        return self.json("/api/downloads")
 
     # Libraries: our own files, then those of Jellyfin, Emby and Plex.
 

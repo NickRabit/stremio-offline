@@ -123,6 +123,55 @@ class TitlePageTest(unittest.TestCase):
         self.assertTrue(until(lambda: fake_kodi.Dialog.said))
         self.assertEqual(page.getProperty("mark"), "Watched")
 
+    def test_status_list_and_library_actions_call_the_server_for_the_title(self):
+        source = {**SOURCE, "kind": "remote", "addonName": "Alpha", "behaviorHints": {"videoSize": 1_000_000_000}}
+        libraries = [{"id": "films", "name": "Films", "type": "movie", "writable": True, "enabled": True, "defaultMovie": True}]
+        page = title(FILM, me={"child": False}, title_status={"enabled": True, "status": None, "explicit": False},
+                     saved_titles=[], sources=[source], libraries=libraries,
+                     lists={"available": True, "lists": [{"id": "mine", "name": "Mine", "own": True}]},
+                     lists_containing=[], add_to_list={}, save_title_status={"enabled": True, "status": "watching", "explicit": True},
+                     download={"id": "job", "status": "queued"})
+        self.settled(page)
+        self.assertTrue(until(lambda: page.getProperty("library") and page.getProperty("list") and page.getProperty("status")))
+
+        fake_kodi.Dialog.answers[:] = [1]
+        page.onClick(28)
+        self.assertTrue(until(lambda: ("save_title_status", "movie", "tt1", "watching", "Name") in page.client.asked))
+        self.assertTrue(until(lambda: page.getProperty("statusText") == "Watching"))
+
+        fake_kodi.Dialog.answers[:] = [0]
+        page.onClick(27)
+        self.assertTrue(until(lambda: ("add_to_list", "mine", "movie", "tt1", "Name", {"kind": "catalog"}) in page.client.asked))
+        self.assertTrue(until(lambda: "Added to list." in fake_kodi.Dialog.said))
+
+        fake_kodi.Dialog.answers[:] = [0]
+        page.onClick(26)
+        self.assertTrue(until(lambda: any(call[0] == "download" for call in page.client.asked)))
+        queued = next(call for call in page.client.asked if call[0] == "download")
+        self.assertEqual((queued[2], queued[4]), ("s1", {"libraryId": "films"}))
+        self.assertEqual((queued[3]["kind"], queued[3]["id"], queued[3]["metaType"]), ("movie", "tt1", "movie"))
+
+    def test_following_a_series_can_be_created_paused_and_removed(self):
+        page = title(SHOW, me={"child": False}, follow_by_meta=None,
+                     follow={"id": "follow", "enabled": True, "type": "series", "metaId": "tt2"},
+                     update_follow={"id": "follow", "enabled": False, "type": "series", "metaId": "tt2"})
+        self.settled(page)
+        self.assertTrue(until(lambda: page.getProperty("follow") and page.getProperty("followText") == "Follow"))
+        fake_kodi.Dialog.answers[:] = [True]
+        page.onClick(29)
+        self.assertTrue(until(lambda: any(call[0] == "follow" for call in page.client.asked)))
+        self.assertTrue(until(lambda: page.getProperty("followText") == "Following"))
+
+        fake_kodi.Dialog.answers[:] = [0]
+        page.onClick(29)
+        self.assertTrue(until(lambda: ("update_follow", "follow", {"enabled": False}) in page.client.asked))
+        self.assertTrue(until(lambda: page.getProperty("followText") == "Paused"))
+
+        fake_kodi.Dialog.answers[:] = [1, True]
+        page.onClick(29)
+        self.assertTrue(until(lambda: ("unfollow", "follow") in page.client.asked))
+        self.assertTrue(until(lambda: page.getProperty("followText") == "Follow"))
+
     def test_a_series_offers_the_next_episode_and_moves_on(self):
         page = title(SHOW, watched={"enabled": True, "episodes": [], "floor": {"season": 1, "episode": 3}},
                      mark_watched={"enabled": True, "episodes": [], "floor": {"season": 2, "episode": 1}})

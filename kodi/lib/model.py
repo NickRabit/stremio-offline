@@ -262,6 +262,11 @@ def source(raw, rule=None):
     name = hints.get("filename") or raw.get("title") or raw.get("name") or ""
     where = raw.get("libraryName") or raw.get("addonName") or ""
     remote = raw.get("remoteItem") if isinstance(raw.get("remoteItem"), dict) else None
+    capabilities = raw.get("capabilities") if isinstance(raw.get("capabilities"), dict) else {}
+    queue = raw.get("kind") != "library" and (
+        bool(remote) and capabilities.get("downloadToLibrary") is True
+        or not remote and bool(raw.get("playable") or raw.get("kind") == "torrent")
+    )
     languages = []
     for one in list(raw.get("audioLanguages") or []) + list(raw.get("subtitleLanguages") or []):
         value = str(one or "").strip().lower()
@@ -274,7 +279,7 @@ def source(raw, rule=None):
         "detail": str(name).replace("\n", " "),
         "addon": str(raw.get("addonName") or ""), "where": str(where or ""),
         "remoteLibrary": str((remote or {}).get("libraryId") or raw.get("libraryId") or ""),
-        "languages": languages,
+        "languages": languages, "queue": queue,
     }
 
 

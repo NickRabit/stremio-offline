@@ -12,7 +12,11 @@ HAS = "!String.IsEmpty(Window.Property(%s))"
 # so, what stands under it, when it is offered.
 ICONS = (
     (22, "replay", None, None, words("detail_action_from_start"), IS % "resume"),
+    (26, "download", None, None, "$INFO[Window.Property(libraryText)]", HAS % "library"),
     (24, "star", "star-on", "starred", "$INFO[Window.Property(star)]", HAS % "star"),
+    (27, "list-add", None, None, "$INFO[Window.Property(listText)]", HAS % "list"),
+    (28, "status", None, "statusOn", "$INFO[Window.Property(statusText)]", HAS % "status"),
+    (29, "bell", "bell-ring", "followOn", "$INFO[Window.Property(followText)]", HAS % "follow"),
     (25, "eye", "eye-off", "marked", "$INFO[Window.Property(mark)]", HAS % "mark"),
 )
 

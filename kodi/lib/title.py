@@ -60,6 +60,9 @@ class TitlePage(RowsPage):
         self._source_profiles = []
         self._source_filters = {"sort": "", "addon": "", "language": ""}
         self._source_choices = {}
+        self.status = self.follow = None
+        self._account = {}
+        self._status_known = self._follow_known = False
 
     def start(self):
         self.load()
@@ -69,7 +72,9 @@ class TitlePage(RowsPage):
         self.clear_rows()
         for control in (70, 71, 80):
             self.getControl(control).reset()
-        for name in ("problem", "next", "about", "resume", "star", "mark", "panel", "panelState", "bar", "watched", "count", "eyebrow"):
+        for name in ("problem", "next", "about", "resume", "star", "mark", "panel", "panelState", "bar", "watched",
+                     "count", "eyebrow", "status", "statusOn", "statusText", "follow", "followOn", "followText",
+                     "library", "libraryText", "list", "listText"):
             self.clearProperty(name)
         self.meta = None
         self.extras = None
@@ -90,6 +95,9 @@ class TitlePage(RowsPage):
         self._source_profiles = []
         self._source_filters = {"sort": "", "addon": "", "language": ""}
         self._source_choices = {}
+        self.status = self.follow = None
+        self._account = {}
+        self._status_known = self._follow_known = False
         self.setProperty("kind", self.kind)
         self.setProperty("state", "loading")
         self.setProperty("count", tv("sources_heading"))
@@ -166,9 +174,13 @@ class TitlePage(RowsPage):
             pool.submit(self._optional, self._positions): "positions",
             pool.submit(self._optional, self.client.watched, self.kind, self.title_id): "watched",
             pool.submit(self._optional, self.client.saved_titles): "saved",
+            pool.submit(self._optional, self.client.me): "account",
+            pool.submit(self._optional, self.client.title_status, self.kind, self.title_id): "status",
         }
         if self.kind == "movie":
             jobs[pool.submit(self._optional, self.client.film_series, self.title_id)] = "film_series"
+        if self.kind == "series":
+            jobs[pool.submit(self._optional, self.client.follow_by_meta, self.kind, self.title_id)] = "follow"
         core = set()
         row_parts = set()
         try:
@@ -214,6 +226,18 @@ class TitlePage(RowsPage):
                     elif name == "saved":
                         if ok:
                             self._show_star(data)
+                    elif name == "account":
+                        self._account = data if ok and isinstance(data, dict) else {}
+                        self._show_actions()
+                        self._show_follow()
+                    elif name == "status":
+                        self._status_known = True
+                        self.status = data if ok and isinstance(data, dict) else None
+                        self._show_status()
+                    elif name == "follow":
+                        self._follow_known = True
+                        self.follow = data if ok and isinstance(data, dict) else None
+                        self._show_follow()
                     elif name == "film_series":
                         self.film_series = data if ok and isinstance(data, dict) else None
                         row_parts.add(name)
@@ -285,6 +309,43 @@ class TitlePage(RowsPage):
             if self.autoplay:
                 self.autoplay = False
                 self._begin_play(first=False)
+
+    def _show_actions(self):
+        catalogue = isinstance(self.client, backends.CatalogueBackend)
+        child = self._account.get("child") is True
+        if catalogue and self.kind in ("movie", "series"):
+            self.setProperty("list", "1")
+            self.setProperty("listText", tv("detail_action_list"))
+        else:
+            self.clearProperty("list")
+        if catalogue and not child:
+            self.setProperty("library", "1")
+            self.setProperty("libraryText", tv("save_to_library"))
+        else:
+            self.clearProperty("library")
+
+    def _show_status(self):
+        status = self.status if self._status_known and isinstance(self.status, dict) and self.status.get("enabled") is not False else None
+        if status is None:
+            self.clearProperty("status")
+            return
+        labels = {"watching": 32121, "planned": 32122, "finished": 32123, "dropped": 32124}
+        self.setProperty("status", "1")
+        self.setProperty("statusOn", "1" if status.get("explicit") else "")
+        self.setProperty("statusText", text(labels[status["status"]]) if status.get("status") in labels else tv("title_status_action"))
+
+    def _show_follow(self):
+        if not self._follow_known or self.kind != "series" or self._account.get("child") is True or not isinstance(self.client, backends.CatalogueBackend):
+            self.clearProperty("follow")
+            return
+        self.setProperty("follow", "1")
+        if isinstance(self.follow, dict) and self.follow.get("id"):
+            enabled = self.follow.get("enabled") is not False
+            self.setProperty("followOn", "1" if enabled else "")
+            self.setProperty("followText", text(32141 if enabled else 32142))
+        else:
+            self.setProperty("followOn", "")
+            self.setProperty("followText", text(32140))
 
     def _align_season(self, turn):
         """The season on screen can move once the positions of the first guess are known."""
@@ -802,6 +863,204 @@ class TitlePage(RowsPage):
         self.in_row = 0
         self._start_chosen(target, source, start)
 
+    def _choose_status(self):
+        if not self.getProperty("status"):
+            return
+        offered = [(None, text(32125)), ("watching", text(32121)), ("planned", text(32122)),
+                   ("finished", text(32123)), ("dropped", text(32124))]
+        current = (self.status or {}).get("status")
+        at = xbmcgui.Dialog().select(text(32120), [label for _, label in offered],
+                                     preselect=next((index for index, one in enumerate(offered) if one[0] == current), 0))
+        if not 0 <= at < len(offered):
+            return
+        wanted = offered[at][0]
+        before = dict(self.status or {})
+        self.status = {**before, "enabled": True, "status": wanted, "explicit": wanted is not None}
+        self._show_status()
+        self.work(self._save_status, wanted, before)
+
+    def _save_status(self, turn, wanted, before):
+        try:
+            with self.session.writes:
+                answer = self.client.save_title_status(
+                    self.kind, self.title_id, wanted, str((self.meta or {}).get("name") or self.card_name))
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if self.current(turn):
+                self.status = before
+                self._show_status()
+                say(text(32126) if error.status not in (400, 403, 409) else explain(error))
+            return
+        if self.current(turn):
+            self.status = answer if isinstance(answer, dict) else {**before, "enabled": True, "status": wanted, "explicit": wanted is not None}
+            self._show_status()
+
+    def _choose_list(self):
+        if self.getProperty("list"):
+            self.work(self._change_list)
+
+    @staticmethod
+    def _list_origin(client):
+        origin = getattr(client, "origin", {}) or {}
+        remote = origin.get("remote") if isinstance(origin, dict) else None
+        if remote and remote.get("libraryId") and not isinstance(client, backends.CatalogueBackend):
+            return {"kind": "remote", "libraryId": remote["libraryId"]}
+        if isinstance(client, backends.FileBackend):
+            return {"kind": "local"}
+        return {"kind": "catalog"}
+
+    def _change_list(self, turn):
+        try:
+            answer = self.client.lists()
+            if isinstance(answer, dict) and answer.get("available") is False:
+                if self.current(turn):
+                    say(tv("lists_unavailable"))
+                return
+            lists = [one for one in (answer or {}).get("lists") or []
+                     if isinstance(one, dict) and one.get("own") and one.get("editable") is not False and one.get("id")]
+            contained = set(self.client.lists_containing(self.kind, self.title_id))
+            choices = [(one["id"], ("✓ " if one["id"] in contained else "") + str(one.get("name") or ""))
+                       for one in lists]
+            choices.append(("", text(32130)))
+            at = xbmcgui.Dialog().select(tv("detail_action_list"), [label for _, label in choices])
+            if not 0 <= at < len(choices) or not self.current(turn):
+                return
+            own = choices[at][0]
+            if own:
+                if own in contained:
+                    self.client.remove_from_list(own, self.kind, self.title_id)
+                    if self.current(turn):
+                        say(text(32133))
+                else:
+                    self.client.add_to_list(own, self.kind, self.title_id,
+                                            str((self.meta or {}).get("name") or self.card_name),
+                                            self._list_origin(self.real))
+                    if self.current(turn):
+                        say(text(32132))
+                return
+            name = xbmcgui.Dialog().input(text(32131))
+            if not name or not name.strip() or not self.current(turn):
+                return
+            made = self.client.create_list(name.strip())
+            if not isinstance(made, dict) or not made.get("id"):
+                raise ApiError(500, "list", "list")
+            self.client.add_to_list(made["id"], self.kind, self.title_id,
+                                    str((self.meta or {}).get("name") or self.card_name),
+                                    self._list_origin(self.real))
+            if self.current(turn):
+                say(text(32132))
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if self.current(turn):
+                say(explain(error) if error.status in (400, 403, 409) else text(32134))
+
+    def _toggle_follow(self):
+        if not self.getProperty("follow"):
+            return
+        current = self.follow if isinstance(self.follow, dict) and self.follow.get("id") else None
+        if current is None:
+            if xbmcgui.Dialog().yesno(text(32146), str((self.meta or {}).get("name") or self.card_name)):
+                self.work(self._save_follow, "follow")
+            return
+        enabled = current.get("enabled") is not False
+        choices = [("pause" if enabled else "resume", text(32143 if enabled else 32144)), ("unfollow", text(32145))]
+        at = xbmcgui.Dialog().select(text(32141 if enabled else 32142), [label for _, label in choices])
+        if not 0 <= at < len(choices):
+            return
+        action = choices[at][0]
+        if action == "unfollow" and not xbmcgui.Dialog().yesno(text(32145), text(32147)):
+            return
+        self.work(self._save_follow, action, current.get("id"))
+
+    def _save_follow(self, turn, action, own=None):
+        try:
+            with self.session.writes:
+                if action == "follow":
+                    self.follow = self.client.follow(
+                        self.kind, self.title_id, str((self.meta or {}).get("name") or self.card_name),
+                        (self.meta or {}).get("poster") or self.card.get("poster"),
+                        self.card.get("addonKey"))
+                elif action == "unfollow":
+                    self.client.unfollow(own)
+                    self.follow = None
+                else:
+                    self.follow = self.client.update_follow(own, {"enabled": action == "resume"})
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if self.current(turn):
+                say(explain(error))
+            return
+        if self.current(turn):
+            self._show_follow()
+
+    def _choose_library_version(self):
+        if not self.getProperty("library"):
+            return
+        self.work(self._add_to_library)
+
+    def _library_sources(self, target):
+        search = self._search(target)
+        raws = []
+        while self.current(self.turn):
+            done, known = search.done, len(raws)
+            raws = search.wait(known)
+            if done:
+                break
+        order = self.client.source_order()
+        return model.arrange(raws, order), {str(one.get("sourceId") or ""): one for one in raws if isinstance(one, dict)}
+
+    def _add_to_library(self, turn):
+        target = self._target()
+        if not target:
+            return
+        try:
+            sources, raws = self._library_sources(target)
+            queueable = [one for one in sources if one.get("queue")]
+            if not queueable:
+                if self.current(turn):
+                    say(text(32155))
+                return
+            at = xbmcgui.Dialog().select(text(32150), [one["label"] + (" · " + one["detail"] if one.get("detail") else "")
+                                                       for one in queueable])
+            if not 0 <= at < len(queueable) or not self.current(turn):
+                return
+            chosen = queueable[at]
+            libraries = [one for one in self.client.libraries()
+                         if isinstance(one, dict) and one.get("id") and one.get("enabled") is not False and one.get("writable")
+                         and one.get("type") in (self.kind, "mixed")]
+            if not libraries:
+                if self.current(turn):
+                    say(text(32152))
+                return
+            library = next((one for one in libraries if one.get("defaultMovie" if self.kind == "movie" else "defaultSeries")), libraries[0])
+            if len(libraries) > 1:
+                picked = xbmcgui.Dialog().select(text(32151), [str(one.get("name") or one["id"]) for one in libraries])
+                if not 0 <= picked < len(libraries) or not self.current(turn):
+                    return
+                library = libraries[picked]
+            title = str((self.meta or {}).get("name") or self.card_name)
+            media = {
+                "kind": "episode" if self.kind == "series" else "movie", "title": title,
+                "id": self.title_id, "metaType": self.kind,
+                "poster": (self.meta or {}).get("poster") or self.card.get("poster"),
+                "background": (self.meta or {}).get("background") or self.card.get("wide"),
+            }
+            if self.kind == "series":
+                media.update(season=target["season"], episode=target["episode"], episodeTitle=target.get("episode_name") or "")
+            job = self.client.download(self._episode_words(target["season"], target["episode"], target["name"])
+                                       if self.kind == "series" else title,
+                                       chosen["id"], media, {"libraryId": library["id"]})
+            if self.current(turn):
+                say(text(32163) if isinstance(job, dict) and job.get("status") == "waiting" else text(32153))
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if self.current(turn):
+                say(text(32154) if error.status == 403 else explain(error))
+
     def _toggle_star(self):
         if not self.getProperty("star"):
             return
@@ -1021,6 +1280,14 @@ class TitlePage(RowsPage):
             self._toggle_star()
         elif control == 25:
             self._toggle_watched()
+        elif control == 26:
+            self._choose_library_version()
+        elif control == 27:
+            self._choose_list()
+        elif control == 28:
+            self._choose_status()
+        elif control == 29:
+            self._toggle_follow()
         elif control == 71:
             self._click_episode()
         elif control == 80:

@@ -214,7 +214,7 @@ class TitlePackTest(unittest.TestCase):
                     target = "".join(child.data for child in node.childNodes if child.nodeType == child.TEXT_NODE).strip()
                     if target:
                         self.assertIn(target, found, (tag, target))
-            for required in ("9", "20", "21", "22", "23", "24", "25", "50", "60", "70", "71", "80", "81", "82", "83", "85"):
+            for required in ("9", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "50", "60", "70", "71", "80", "81", "82", "83", "85"):
                 self.assertIn(required, found)
 
 

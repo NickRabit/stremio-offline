@@ -8,8 +8,8 @@ import xbmcgui
 from .diagnostics import diagnostics
 from .shell import BACK, MENU, text, tv
 
-SEARCH, HOME, CATALOGUE, LIBRARIES, MORE, RESUME, FAVOURITES, LISTS = 41, 45, 42, 44, 43, 46, 47, 48
-RAIL = (SEARCH, HOME, CATALOGUE, LIBRARIES, RESUME, FAVOURITES, LISTS, MORE)
+SEARCH, HOME, CATALOGUE, LIBRARIES, MORE, RESUME, FAVOURITES, LISTS, DOWNLOADS = 41, 45, 42, 44, 43, 46, 47, 48, 49
+RAIL = (SEARCH, HOME, CATALOGUE, LIBRARIES, RESUME, FAVOURITES, LISTS, DOWNLOADS, MORE)
 LEAVE_WAIT = 2
 PROFILE_COLORS = ("FF9B3F36", "FF8A5A2B", "FF477A48", "FF2F7474", "FF3B63A0", "FF704C9B", "FF9A3F6E", "FF666B75")
 
@@ -28,9 +28,11 @@ def _profile(account):
 
 def page_of(own):
     from .browse import CataloguePage, SearchPage
+    from .downloads import DownloadsPage
     from .feeds import FavouritesPage, ListsPage, ResumePage
     from .library import LibrariesPage
-    return {SEARCH: SearchPage, CATALOGUE: CataloguePage, LIBRARIES: LibrariesPage, RESUME: ResumePage, FAVOURITES: FavouritesPage, LISTS: ListsPage}[own]
+    return {SEARCH: SearchPage, CATALOGUE: CataloguePage, LIBRARIES: LibrariesPage, RESUME: ResumePage,
+            FAVOURITES: FavouritesPage, LISTS: ListsPage, DOWNLOADS: DownloadsPage}[own]
 
 
 class Railed:
