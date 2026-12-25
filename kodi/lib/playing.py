@@ -28,7 +28,7 @@ def choose_source(session, target):
     wait = xbmcgui.DialogProgressBG()
     wait.create("Stremio Offline", text(32034))
     try:
-        found = [one for one in map(model.source, client.sources(target[1], target[2])) if one]
+        found = model.arrange(client.sources(target[1], target[2]), client.source_order())
     finally:
         wait.close()
     stay(session)

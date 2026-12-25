@@ -124,8 +124,9 @@ def size(value):
     return "%.1f GB" % (value / 1e9) if value >= 1e9 else "%d MB" % (value / 1e6)
 
 
-def source(raw):
-    """A source's two lines for the picker, or None when it cannot be played here."""
+def source(raw, rule=None):
+    """A source's two lines for a list, or None when it cannot be played here. `fits` is the
+    verdict of the account's rule: "meets", "unverified", "breaks" or None."""
     if not isinstance(raw, dict) or not raw.get("playable") or raw.get("kind") not in ("library", "remote"):
         return None
     hints = raw.get("behaviorHints") or {}
@@ -138,8 +139,37 @@ def source(raw):
     return {
         "id": raw["sourceId"], "stableKey": raw.get("stableKey"), "addonKey": raw.get("addonKey"),
         "label": " · ".join(part for part in first + [where, size(hints.get("videoSize"))] if part) or str(name).split("\n")[0],
+        "fits": ((raw.get("rules") or {}).get(rule) or {}).get("status"),
         "detail": str(name).replace("\n", " "),
     }
+
+
+def arrange(raws, order):
+    """Playable sources in the account's order (see `Client.source_order`): copies in a library
+    first, then the rest."""
+    made = [(raw, one) for raw, one in ((raw, source(raw, order)) for raw in raws) if one]
+    if order in ("size-desc", "size-asc"):
+        sign = -1 if order == "size-desc" else 1
+
+        def rank(raw):
+            bytes_ = (raw.get("behaviorHints") or {}).get("videoSize")
+            return [0, sign * bytes_] if isinstance(bytes_, (int, float)) else [1]
+    else:
+        def rank(raw):
+            verdict = (raw.get("rules") or {}).get(order)
+            return [0] + list(verdict.get("rank") or []) if verdict else [1]
+    return [one for raw, one in sorted(made, key=lambda pair: (not pair[0].get("localPath"), rank(pair[0])))]
+
+
+def pick(sources, stable_key=None):
+    """What Play starts: the one played last, else the first that fits, then the first of unknown
+    quality. None when every one breaks the rule."""
+    for wanted in (lambda one: stable_key and one["stableKey"] == stable_key, lambda one: one["fits"] in ("meets", None),
+                   lambda one: one["fits"] == "unverified"):
+        found = next((one for one in sources if wanted(one)), None)
+        if found:
+            return found
+    return None
 
 
 PASSTHROUGH = (("ac3", "ac3passthrough"), ("eac3", "eac3passthrough"), ("dts", "dtspassthrough"), ("truehd", "truehdpassthrough"))

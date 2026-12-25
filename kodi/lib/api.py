@@ -270,3 +270,18 @@ class Client:
 
     def search_end(self, search_id):
         return self.json("/api/search/catalog/" + quote(search_id, safe=""), method="DELETE", timeout=10)
+
+    def source_order(self):
+        """The account's source order: a rule's id, "size-desc", "size-asc" or "addon"."""
+        order = str(self.json("/api/settings").get("streamSort") or "")
+        profiles = [one.get("id") for one in self.json("/api/source-profiles").get("profiles") or []]
+        if order.startswith("rule:") and order[5:] in profiles:
+            return order[5:]
+        return order if order in ("size-desc", "size-asc", "addon") else (profiles[0] if profiles else "size-desc")
+
+    def saved_titles(self):
+        """The titles with a star; `key` is "type:id"."""
+        return self.json("/api/watchlist")
+
+    def save_title(self, kind, title_id, name, poster, wanted):
+        return self.json("/api/watchlist", {"type": kind, "id": title_id, "name": name, "poster": poster, "favorite": wanted})

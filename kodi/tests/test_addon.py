@@ -282,5 +282,26 @@ class PackTest(unittest.TestCase):
         self.assertIsNone(picture.qr("x" * 200))
 
 
+class SourceOrderTest(unittest.TestCase):
+    @staticmethod
+    def raw(name, **more):
+        return {"sourceId": name, "stableKey": name, "kind": "library", "playable": True, "title": name, **more}
+
+    def test_the_rule_orders_and_picks(self):
+        raws = [self.raw("bad", rules={"r": {"status": "breaks", "rank": [2]}}), self.raw("odd", rules={"r": {"status": "unverified", "rank": [1]}}),
+                self.raw("good", rules={"r": {"status": "meets", "rank": [0, 5]}}), self.raw("silent"), self.raw("copy", localPath="a.mkv")]
+        found = model.arrange(raws, "r")
+        self.assertEqual([one["id"] for one in found], ["copy", "good", "odd", "bad", "silent"])
+        self.assertEqual(model.pick(found[1:4])["id"], "good")
+        self.assertEqual(model.pick(found[2:4])["id"], "odd")
+        self.assertIsNone(model.pick(found[3:4]))
+        self.assertEqual(model.pick(found, "bad")["id"], "bad")
+
+    def test_size_orders_and_unknown_sizes_come_last(self):
+        raws = [self.raw("small", behaviorHints={"videoSize": 1}), self.raw("unknown"), self.raw("large", behaviorHints={"videoSize": 9})]
+        self.assertEqual([one["id"] for one in model.arrange(raws, "size-desc")], ["large", "small", "unknown"])
+        self.assertEqual([one["id"] for one in model.arrange(raws, "size-asc")], ["small", "large", "unknown"])
+
+
 if __name__ == "__main__":
     unittest.main()
