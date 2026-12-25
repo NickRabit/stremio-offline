@@ -1181,12 +1181,14 @@ test("a real copy records the source and completed staged object before publicat
     assert.equal(written[0]?.phase, "moving");
     assert.equal(written[0]?.publishedIdentity, null);
     assert.deepEqual(written[0]?.sourceIdentity, await identityAt(root, "Films/Heat.mkv"));
-    const staged = written[1];
+    assert.match(written[1]?.staging ?? "", /^Heat\.mkv\.[0-9a-f]{16}\.part$/, "the staging name is recorded before the copy");
+    assert.equal(written[1]?.publishedIdentity, null);
+    const staged = written[2];
     assert.equal(staged?.phase, "moving");
     assert.ok(staged?.publishedIdentity, "the completed staged object is recorded");
     assert.deepEqual(staged?.publishedIdentity, await identityAt(root, "Archive/Heat.mkv"));
     assert.deepEqual(staged?.sourceIdentity, written[0]?.sourceIdentity, "publication keeps the source proof");
-    assert.equal(targetDuringWrite[1], false, "the proof was written before the target name was published");
+    assert.equal(targetDuringWrite[2], false, "the proof was written before the target name was published");
     assert.deepEqual(written.at(-1)?.publishedIdentity, staged?.publishedIdentity, "the final record keeps the publication proof");
   });
 });
@@ -1206,5 +1208,16 @@ test("a first run leaves an empty subtitle at the destination alone", async () =
     await actions.transferLibraryItem(`${LIBRARY_ID}/Films/Heat.mkv`, `${LIBRARY_ID}/Archive`);
     assert.equal(await readFile(path.join(root, "Archive/Heat.srt"), "utf8"), "");
     assert.equal(await exists(path.join(root, "Films/Heat.srt")), true);
+  });
+});
+
+test("a folder that could be deleted only in part is read again", { skip: process.platform === "win32" || process.getuid?.() === 0 }, async () => {
+  await withRoot(["Show/a.mkv", "Show/locked/b.mkv"], async (root, actions, calls) => {
+    const locked = path.join(root, "Show/locked");
+    await chmod(locked, 0o555);
+    try {
+      await assert.rejects(actions.deleteLibraryItem(`${LIBRARY_ID}/Show`));
+      assert.equal(calls.invalidated, 1);
+    } finally { await chmod(locked, 0o755); }
   });
 });

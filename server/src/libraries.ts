@@ -369,6 +369,13 @@ export async function playingUnder(libraries: LibraryRecord[], urls: readonly (s
   return targets.some((target) => target && isInside(target.absolute, root));
 }
 
+/** Whether a running download writes into `root`. */
+export async function downloadingUnder(libraries: LibraryRecord[], jobs: ReadonlyArray<{ target?: string; status: string }>, root: string): Promise<boolean> {
+  const writing = jobs.filter((job) => job.target && (job.status === "checking" || job.status === "downloading"));
+  const targets = await Promise.all(writing.map((job) => resolveLibraryPath(libraries, job.target!).catch(() => undefined)));
+  return targets.some((target) => target && isInside(target.absolute, root));
+}
+
 export function isLibraryId(value: string): boolean {
   return LIBRARY_ID.test(normalize(value));
 }
