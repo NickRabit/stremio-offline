@@ -220,11 +220,11 @@ class TitlePackTest(unittest.TestCase):
                     for node in document.getElementsByTagName(tag):
                         target = "".join(child.data for child in node.childNodes if child.nodeType == child.TEXT_NODE).strip()
                         if target:
-                            self.assertIn(target, found, (name, tag, target))
+                            self.assertIn(target, found + ["noop"], (name, tag, target))
                 self.assertTrue(required <= set(found), (name, required - set(found)))
                 if name == "stremio-person.xml":
                     kinds = {control.getAttribute("id"): control.getAttribute("type") for control in controls}
-                    self.assertEqual((kinds["31"], kinds["32"], kinds["100"]), ("togglebutton", "togglebutton", "panel"))
+                    self.assertEqual((kinds["31"], kinds["32"], kinds["100"]), ("button", "button", "panel"))
 
     def test_the_sources_panel_leaves_room_between_its_parts(self):
         """Whichever filters are offered, nothing in the panel may lie over anything else."""

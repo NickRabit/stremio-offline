@@ -662,7 +662,7 @@ class SearchSkinTest(unittest.TestCase):
                 target = "".join(child.data for child in node.childNodes if child.nodeType == child.TEXT_NODE).strip()
                 if target:
                     named.append(target)
-                    self.assertIn(target, ids, (tag, target))
+                    self.assertIn(target, ids + ["noop"], (tag, target))
         self.assertTrue(named)
         text = document.toxml()
         self.assertNotIn("$LIST", text)

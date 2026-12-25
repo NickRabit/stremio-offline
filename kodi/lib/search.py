@@ -215,8 +215,9 @@ class SearchPage(GridPage):
             hint = tv("tv_global_search_library_hint" if self.library else "tv_global_search_hint")
             self.setProperty("field", self.committed or hint)
             self.setProperty("kind", "%s · %s" % (tv("catalog_type"), self._kind_label(self.kind)))
-            self.setProperty("sources", "all" if not self.sources else "catalog" if self.sources == {"catalog"}
-                             else "libraries" if self.sources == search_model.LIBRARY_SOURCES else "custom")
+            named, lit = (("all", ALL_SOURCE) if not self.sources else ("catalog", CATALOG_SOURCE) if self.sources == {"catalog"}
+                          else ("libraries", LIBRARY_SOURCE) if self.sources == search_model.LIBRARY_SOURCES else ("custom", None))
+            self.pick("sources", named, (ALL_SOURCE, CATALOG_SOURCE, LIBRARY_SOURCE), lit)
             scoped = self._catalogue_available() and self.library is None and search_model.includes_catalogue(self.sources, True)
             self.setProperty("scope", search_model.scope_label(self.scope, self.searchable_items, tv) if scoped else "")
             self.setProperty("library", tv("tv_search_library_chip") % self.library["title"] if self.library else "")

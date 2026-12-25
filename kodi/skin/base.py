@@ -1,6 +1,7 @@
 """Pieces of Kodi skin XML shared by all windows."""
 
 from lib import model
+from lib.browse_model import LIT
 
 from .tv import COLORS, STRINGS
 
@@ -30,16 +31,24 @@ def tint(color, border=0):
     return (' border="%d"' % border if border else "") + ' colordiffuse="%s"' % color
 
 
-def chip(own, prop, picked=None):
-    """A button above a grid. One with `picked` is lit while that value is chosen."""
-    look = ('<height>62</height><textoffsetx>30</textoffsetx><align>center</align><aligny>center</aligny><font>font12</font><textcolor>%s</textcolor><focusedcolor>FFFFFFFF</focusedcolor>'
-            '<texturefocus%s>round.png</texturefocus><texturenofocus%s>round.png</texturenofocus><label>$INFO[Window.Property(%s)]</label>') % (
-        TEXT, tint(ACCENT, 16), tint(PANEL, 16), prop)
-    if picked is None:
-        return '<control type="button" id="%d"><width min="180" max="900">auto</width>%s<visible>!String.IsEmpty(Window.Property(%s))</visible></control>' % (own, look, prop)
-    return ('<control type="togglebutton" id="%d"><width min="160" max="420">auto</width>%s<altlabel>$INFO[Window.Property(%s)]</altlabel><usealttexture>String.IsEqual(Window.Property(picked),%d)</usealttexture>'
-            '<alttexturefocus%s>round.png</alttexturefocus><alttexturenofocus%s>round-soft.png</alttexturenofocus><visible>!String.IsEmpty(Window.Property(%s))</visible></control>') % (
-        own, look, prop, picked, tint(ACCENT, 16), tint(ACCENT, 16), prop)
+def chip(own, words, shown=None, lit=None):
+    """A button above a grid, as wide as its words. `shown` says when it is offered. One with `lit`, the condition under which it
+    is the chosen one, is drawn twice, plain and lit: a togglebutton cannot be reached from Python and keeps a wrong width."""
+    def look(number, face, when):
+        visible = " + ".join(one for one in (shown, when) if one)
+        return ('<control type="button" id="%d"><width min="140" max="900">auto</width><height>62</height><textoffsetx>30</textoffsetx><align>center</align><aligny>center</aligny>'
+                '<font>font12</font><textcolor>%s</textcolor><focusedcolor>FFFFFFFF</focusedcolor><texturefocus%s>round.png</texturefocus>%s<label>%s</label>%s</control>') % (
+            number, TEXT, tint(ACCENT, 16), face, words, "<visible>%s</visible>" % visible if visible else "")
+    plain = '<texturenofocus%s>round.png</texturenofocus>' % tint(PANEL, 16)
+    if not lit:
+        return look(own, plain, None)
+    return look(own, plain, "!" + lit) + look(own + LIT, '<texturenofocus%s>round-soft.png</texturenofocus>' % tint(ACCENT, 16), lit)
+
+
+def prop_chip(own, prop, picked=None):
+    """A chip whose words are the window property `prop`; without them it is not there."""
+    return chip(own, "$INFO[Window.Property(%s)]" % prop, "!String.IsEmpty(Window.Property(%s))" % prop,
+                None if picked is None else "String.IsEqual(Window.Property(picked),%d)" % picked)
 
 
 def image(left, top, width, height, texture, more="", attributes=""):
@@ -147,9 +156,9 @@ def row(index, rows=model.MAX_ROWS, up=None, left=None, width=WIDTH):
     title = label(MARGIN_X, 0, width - 60, HEADING, "font30_title", TEXT, "$INFO[Window.Property(row%d)]$INFO[Window.Property(row%d.note),   [COLOR %s],[/COLOR]]" % (index, index, MUTED))
     return ('<control type="group"><height>%d</height><visible>%s</visible>%s'
             '<control type="list" id="%d"><left>0</left><top>%d</top><width>%d</width><height>%d</height><orientation>horizontal</orientation>'
-            '<onup>%d</onup><ondown>%d</ondown>%s<scrolltime tween="quadratic">180</scrolltime><preloaditems>3</preloaditems>%s</control></control>'
+            '<onup>%d</onup><ondown>%d</ondown>%s%s<scrolltime tween="quadratic">180</scrolltime><preloaditems>3</preloaditems>%s</control></control>'
             '<control type="group"><height>%d</height><visible>%s + !%s</visible></control>') % (
-        row_height(True), here, title, own, HEADING, width, room, own - 1 if index else up or own, min(100 + rows - 1, own + 1),
+        row_height(True), here, title, own, HEADING, width, room, own - 1 if index else up or own, min(100 + rows - 1, own + 1), STAY,
         "<onleft>%d</onleft>" % left if left else "", layouts, row_height(False) - row_height(True), here, shape)
 
 
@@ -181,6 +190,11 @@ def watched_bar(prefix, left=0):
     prop = "Window.Property(" + prefix + "%s)"
     return '<control type="group"><height>34</height><visible>!String.IsEmpty(%s)</visible>%s%s</control>' % (
         prop % "bar", image(left, 13, 280, 6, "$INFO[%s]" % prop % "bar"), label(left + 298, 0, 500, 32, "font10", MUTED, "$INFO[%s]" % prop % "watched"))
+
+
+# Without a way on Kodi goes from the last card back to the first; the TV stays.
+STAY = "<onright>noop</onright>"
+STAY_BELOW = STAY + "<ondown>noop</ondown>"
 
 
 def steps(tag, ahead):
@@ -241,15 +255,10 @@ def to_rail():
     return '<onleft condition="String.IsEmpty(Window.Property(here))">45</onleft>' + "".join('<onleft condition="String.IsEqual(Window.Property(here),%d)">%d</onleft>' % (own, own) for own, _, _ in SECTIONS)
 
 
-def button(own, left, top, width, height, words, more="", chosen=None):
+def button(own, left, top, width, height, words, more=""):
     look = ('<left>%d</left><top>%d</top><width>%d</width><height>%d</height><align>center</align><aligny>center</aligny><font>font25_title</font>'
             '<textcolor>%s</textcolor><focusedcolor>FFFFFFFF</focusedcolor><texturefocus%s>round.png</texturefocus><texturenofocus%s>round.png</texturenofocus>') % (
         left, top, width, height, TEXT, tint(ACCENT, 16), tint(PANEL, 16))
-    if chosen:
-        return ('<control type="togglebutton" id="%d">%s<label>%s</label><altlabel>%s</altlabel>'
-                '<usealttexture>%s</usealttexture><alttexturefocus%s>round.png</alttexturefocus>'
-                '<alttexturenofocus%s>round.png</alttexturenofocus>%s</control>') % (
-            own, look, words, words, chosen, tint(ACCENT, 16), tint(ACCENT, 16), more)
     return '<control type="button" id="%d">%s<label>%s</label>%s</control>' % (own, look, words, more)
 
 

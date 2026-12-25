@@ -5,6 +5,9 @@ from .model import title_card
 COLUMNS = 7
 # The first of the buttons All, Films and Series above a grid.
 FILTER = 31
+FILTER_BUTTONS = (31, 32, 33)
+# The lit twin of a button has this much higher id.
+LIT = 300
 
 
 def _extra(raw):

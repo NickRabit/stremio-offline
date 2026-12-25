@@ -7,6 +7,7 @@ import xbmc
 import xbmcgui
 
 from .api import ApiError
+from .browse_model import LIT
 from .shell import BACK, explain, log, monitor, say, text
 from .side import Side
 
@@ -24,6 +25,7 @@ class Page(Side, xbmcgui.WindowXML):
         self.session = about["session"]
         self.client = self.session.client
         self.turn = 0
+        self.lit = None
         self.began = False
         self.gone = False
         # Films that started by themselves since the person last pressed Play.
@@ -42,6 +44,8 @@ class Page(Side, xbmcgui.WindowXML):
         """Fills the page."""
 
     def onClick(self, control):
+        if self.lit and control == self.lit + LIT:
+            control = self.lit
         if not self.side_click(control):
             self.clicked(control)
 
@@ -63,6 +67,23 @@ class Page(Side, xbmcgui.WindowXML):
     def close(self):
         self.gone = True
         super().close()
+
+    def pick(self, name, value, buttons, lit=None):
+        """Lights `lit`, one of `buttons`. The skin draws every one twice, plain and lit, see `chip` there."""
+        focused = self.getFocusId()
+        self.setProperty(name, value)
+        self.lit = lit
+        if focused in buttons:
+            # Kodi hides the one that had the focus with the next frame.
+            xbmc.sleep(50)
+            self.setFocusId(focused)
+
+    def setFocusId(self, control):
+        super().setFocusId(control + LIT if control == self.lit else control)
+
+    def getFocusId(self):
+        focused = super().getFocusId()
+        return focused - LIT if self.lit and focused == self.lit + LIT else focused
 
     def fresh(self):
         """Starts a new turn; workers of the turns before it must stop writing to the page."""

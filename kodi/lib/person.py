@@ -205,7 +205,7 @@ class PersonPage(GridPage):
             else:
                 self.clearProperty(prop)
         self.active = min(self.active, len(self.sections) - 1) if self.sections else 0
-        self.setProperty("picked", str(self.active) if self.sections else "")
+        self.pick("picked", str(self.active) if self.sections else "", (31, 32), 31 + self.active if self.sections else None)
 
     def _show_cards(self, select=None):
         cards = self.sections[self.active]["cards"] if self.sections else []

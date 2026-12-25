@@ -2,7 +2,7 @@
 
 from lib.browse_model import COLUMNS
 
-from .base import GAP, MUTED, PANEL, SIZES, TEXT, backdrop, chip, grid_layouts, image, label, states, tint, window, words
+from .base import GAP, MUTED, PANEL, SIZES, TEXT, backdrop, prop_chip, grid_layouts, image, label, states, tint, window, words, STAY, STAY_BELOW
 
 LEFT, WIDTH, LIST, SEARCH = 96, 1728, 100, 21
 TOP = 326
@@ -28,18 +28,18 @@ def _backdrop_list():
 
 
 def _bar():
-    controls = chip(SEARCH, "search") + chip(31, "section0", 0) + chip(32, "section1", 1)
+    controls = prop_chip(SEARCH, "search") + prop_chip(31, "section0", 0) + prop_chip(32, "section1", 1)
     return ('<control type="grouplist" id="20"><left>%d</left><top>238</top><width>%d</width><height>62</height>'
-            '<orientation>horizontal</orientation><itemgap>14</itemgap><ondown>%d</ondown>%s</control>') % (
-        LEFT, WIDTH, LIST, controls)
+            '<orientation>horizontal</orientation><itemgap>14</itemgap><ondown>%d</ondown>%s%s</control>') % (
+        LEFT, WIDTH, LIST, STAY, controls)
 
 
 def _grid():
     across = COLUMNS * (SIZES["poster"][0] + GAP)
     return ('<control type="panel" id="%d"><left>%d</left><top>%d</top><width>%d</width><height>%d</height>'
-            '<orientation>vertical</orientation><onup>20</onup><scrolltime tween="quadratic">180</scrolltime>'
+            '<orientation>vertical</orientation><onup>20</onup>%s<scrolltime tween="quadratic">180</scrolltime>'
             '<preloaditems>2</preloaditems>%s</control>') % (
-        LIST, LEFT - 18, TOP, across, 1080 - TOP - 28, grid_layouts(LIST))
+        LIST, LEFT - 18, TOP, across, 1080 - TOP - 28, STAY_BELOW, grid_layouts(LIST))
 
 
 def xml():

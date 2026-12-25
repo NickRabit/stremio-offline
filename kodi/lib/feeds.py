@@ -3,7 +3,7 @@
 from . import model, sections
 from .api import ApiError
 from .browse import LEAD, LIST, GridPage
-from .browse_model import FILTER, near_end
+from .browse_model import FILTER, FILTER_BUTTONS, near_end
 from .shell import explain, say, text, tv, tv_count
 
 PAGE = 60
@@ -51,7 +51,7 @@ class FeedPage(GridPage):
         self.fresh()
         self._clear()
         self.skip, self.done = 0, False
-        self.setProperty("picked", str(self.filter))
+        self.pick("picked", str(self.filter), FILTER_BUTTONS, FILTER + self.filter)
         self.setProperty("note", "")
         self.setProperty("state", "loading")
         self._claim()
@@ -229,7 +229,7 @@ class ListsPage(FeedPage):
         if not shared:
             self.filter = 0
         self._name_filters((tv("lists_own"), tv("lists_shared")) if shared else ("", ""))
-        self.setProperty("picked", str(self.filter))
+        self.pick("picked", str(self.filter), FILTER_BUTTONS, FILTER + self.filter)
         return {"items": shared if self.filter else [one for one in found if one.get("own")]}
 
     def make(self, raw):

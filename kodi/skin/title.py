@@ -1,7 +1,7 @@
 """The title window, laid out as the title page of the Android TV app."""
 
 from . import base, side
-from .base import (ACCENT, ACCENT2, ADDON, LINE, MARGIN_X, MUTED, PANEL, TEXT, big_name, image, label, page_backdrop, states, steps, tint, watched_bar, window, words)
+from .base import (ACCENT, ACCENT2, ADDON, LINE, MARGIN_X, MUTED, PANEL, STAY, TEXT, big_name, image, label, page_backdrop, states, steps, tint, watched_bar, window, words)
 
 # Everything shares the left edge LEFT; a card's frame grows into the MARGIN_X before it.
 LEFT, STILL, ROWS, PILLS = 120, 186, 8, 8
@@ -118,17 +118,17 @@ def _heading(words, hint=""):
 def _strip(own, top, height, across, up, down, plain, chosen):
     """One row of the page's own cards. It starts left of the edge by the room a card's frame needs."""
     return ('<control type="list" id="%d"><left>0</left><top>%d</top><width>%d</width><height>%d</height><orientation>horizontal</orientation>'
-            '%s%s<scrolltime tween="quadratic">180</scrolltime><preloaditems>3</preloaditems>'
+            '%s%s%s<scrolltime tween="quadratic">180</scrolltime><preloaditems>3</preloaditems>'
             '<itemlayout width="%d" height="%d">%s</itemlayout><focusedlayout width="%d" height="%d">%s</focusedlayout></control>') % (
-        own, top, WIDTH, height, steps("onup", up), steps("ondown", down), across, height, plain, across, height, chosen)
+        own, top, WIDTH, height, steps("onup", up), steps("ondown", down), STAY, across, height, plain, across, height, chosen)
 
 
 def _series():
     # The tabs' own inset lines their words up with the cards.
     seasons = ('<control type="list" id="70"><left>%d</left><top>0</top><width>%d</width><height>52</height>'
                '<orientation>horizontal</orientation><onup>21</onup><ondown>71</ondown>'
-               '<scrolltime tween="quadratic">180</scrolltime>%s%s</control>') % (
-        MARGIN_X - 4, WIDTH, _season_layout(False), _season_layout(True))
+               '%s<scrolltime tween="quadratic">180</scrolltime>%s%s</control>') % (
+        MARGIN_X - 4, WIDTH, STAY, _season_layout(False), _season_layout(True))
     room = STILL + 2 * base.MARGIN_Y + base.CAPTIONS
     episodes = _strip(71, 56, room, 330 + base.GAP, ((70, None),), UNDER[1:], base.card(330, False, STILL), base.card(330, True, STILL).replace("$LIST", "71"))
     return '<control type="group"><height>%d</height><visible>%s</visible>%s%s</control>' % (56 + room + 12, SERIES, seasons, episodes)

@@ -1,7 +1,7 @@
 """Global search: the field, filters, recent rows, people and result cards."""
 
-from .base import (ACCENT, ACCENT2, LINE, MARGIN_X, MUTED, PANEL, TEXT, backdrop, button, grid_layouts, image, label,
-                   person, rail, states, steps, tint, to_rail, window, words)
+from .base import (ACCENT, ACCENT2, LINE, MARGIN_X, MUTED, PANEL, TEXT, backdrop, button, chip, grid_layouts, image, label,
+                   person, rail, states, steps, tint, to_rail, window, words, STAY, STAY_BELOW)
 
 LEFT, WIDTH, TOP = 160, 1660, 262
 FIELD, RESET, STRIP, UNIDENTIFIED, REMOVE = 21, 22, 23, 24, 25
@@ -22,36 +22,20 @@ def _field():
     clear = '<control type="button" id="%d"><width>76</width><height>76</height><label></label><texturefocus%s>round.png</texturefocus><texturenofocus%s>round.png</texturenofocus></control>' % (
         RESET, tint(ACCENT, 16), tint(PANEL, 16))
     return ('<control type="grouplist" id="20"><left>%d</left><top>82</top><width>%d</width><height>76</height>'
-            '<orientation>horizontal</orientation><itemgap>18</itemgap>%s<ondown>30</ondown>%s%s</control>') % (
-        LEFT, WIDTH, to_rail(), field, clear) + image(LEFT + 1540 + 18 + 20, 102, 36, 36, "icon-reset.png", attributes=tint(TEXT))
-
-
-def _filter(own, text, more="", chosen=None):
-    """One of the buttons above the results, as wide as its words."""
-    look = ('<width min="120" max="700">auto</width><height>62</height><textoffsetx>30</textoffsetx><align>center</align><aligny>center</aligny><font>font12</font>'
-            '<textcolor>%s</textcolor><focusedcolor>FFFFFFFF</focusedcolor><texturefocus%s>round.png</texturefocus><texturenofocus%s>round.png</texturenofocus><label>%s</label>%s') % (
-        TEXT, tint(ACCENT, 16), tint(PANEL, 16), text, more)
-    if not chosen:
-        return '<control type="button" id="%d">%s</control>' % (own, look)
-    return ('<control type="togglebutton" id="%d">%s<altlabel>%s</altlabel><usealttexture>String.IsEqual(Window.Property(sources),%s)</usealttexture>'
-            '<alttexturefocus%s>round.png</alttexturefocus><alttexturenofocus%s>round-soft.png</alttexturenofocus></control>') % (
-        own, look, text, chosen, tint(ACCENT, 16), tint(ACCENT, 16))
+            '<orientation>horizontal</orientation><itemgap>18</itemgap>%s%s<ondown>30</ondown>%s%s</control>') % (
+        LEFT, WIDTH, to_rail(), STAY, field, clear) + image(LEFT + 1540 + 18 + 20, 102, 36, 36, "icon-reset.png", attributes=tint(TEXT))
 
 
 def _filters():
-    catalog = "<visible>%s</visible>" % _shown("catalog")
-    values = (
-        _filter(ALL_SOURCE, words("tv_global_search_source_all"), catalog, "all"),
-        _filter(CATALOG_SOURCE, words("tv_global_search_source_catalog"), catalog, "catalog"),
-        _filter(LIBRARY_SOURCE, words("tv_global_search_source_libraries"), chosen="libraries"),
-        _filter(KIND, "$INFO[Window.Property(kind)]"),
-        _filter(SCOPE, "$INFO[Window.Property(scope)]", "<visible>%s</visible>" % _shown("scope")),
-        _filter(LIBRARY, "$INFO[Window.Property(library)]", "<visible>%s</visible>" % _shown("library")),
-    )
+    values = "".join(chip(own, words("tv_global_search_source_" + name), shown, "String.IsEqual(Window.Property(sources),%s)" % name)
+                     for own, name, shown in ((ALL_SOURCE, "all", _shown("catalog")), (CATALOG_SOURCE, "catalog", _shown("catalog")),
+                                              (LIBRARY_SOURCE, "libraries", None)))
+    values += "".join(chip(own, "$INFO[Window.Property(%s)]" % name, shown)
+                      for own, name, shown in ((KIND, "kind", None), (SCOPE, "scope", _shown("scope")), (LIBRARY, "library", _shown("library"))))
     down = steps("ondown", ((STRIP, _shown("strip")), (PEOPLE, _shown("people")), (RECENT, _shown("recent")), (LIST, None)))
     return ('<control type="grouplist" id="30"><left>%d</left><top>172</top><width>%d</width><height>62</height>'
-            '<orientation>horizontal</orientation><itemgap>14</itemgap><onup>20</onup>%s%s%s</control>') % (
-        LEFT, WIDTH, to_rail(), down, "".join(values))
+            '<orientation>horizontal</orientation><itemgap>14</itemgap><onup>20</onup>%s%s%s%s</control>') % (
+        LEFT, WIDTH, to_rail(), STAY, down, values)
 
 
 def _strip():
@@ -67,9 +51,9 @@ def _people_layout(focused):
 
 def _people():
     listing = ('<control type="list" id="%d"><left>%d</left><top>42</top><width>%d</width><height>200</height>'
-               '<orientation>horizontal</orientation><onup>30</onup><ondown>%d</ondown>%s'
+               '<orientation>horizontal</orientation><onup>30</onup><ondown>%d</ondown>%s%s'
                '<scrolltime tween="quadratic">180</scrolltime><preloaditems>3</preloaditems>%s%s</control>') % (
-        PEOPLE, LEFT - MARGIN_X, WIDTH + MARGIN_X, LIST, to_rail(), _people_layout(False), _people_layout(True))
+        PEOPLE, LEFT - MARGIN_X, WIDTH + MARGIN_X, LIST, to_rail(), STAY, _people_layout(False), _people_layout(True))
     return ('<control type="group"><left>0</left><top>%d</top><width>1920</width><height>244</height><visible>%s</visible>'
             '<animation effect="slide" start="0,0" end="0,68" time="120" condition="%s">Conditional</animation>'
             '%s%s</control>') % (
@@ -91,9 +75,9 @@ def _results():
     closer = '<animation effect="slide" start="0,0" end="0,-52" time="0" condition="%s">Conditional</animation>' % nothing_above
     up = steps("onup", ((UNIDENTIFIED, _shown("unidentified")), (PEOPLE, people), (STRIP, strip), (30, None)))
     listing = ('<control type="panel" id="%d"><left>%d</left><top>56</top><width>%d</width><height>650</height>'
-               '<orientation>vertical</orientation>%s%s<ondown>%d</ondown><scrolltime tween="quadratic">180</scrolltime>'
+               '<orientation>vertical</orientation>%s%s%s<scrolltime tween="quadratic">180</scrolltime>'
                '<preloaditems>2</preloaditems>%s%s</control>') % (
-        LIST, LEFT - MARGIN_X, WIDTH + MARGIN_X, up, to_rail(), LIST, closer, grid_layouts(LIST))
+        LIST, LEFT - MARGIN_X, WIDTH + MARGIN_X, up, to_rail(), STAY_BELOW, closer, grid_layouts(LIST))
     loose = button(UNIDENTIFIED, LEFT, 0, 340, 52, "$INFO[Window.Property(unidentified)]",
                    "<visible>%s</visible><onup>30</onup><ondown>%d</ondown>" % (_shown("unidentified"), LIST))
     limit = label(LEFT + 360, 8, WIDTH - 360, 38, "font12", MUTED, "$INFO[Window.Property(limit)]",
@@ -113,9 +97,9 @@ def _recent_layout(focused):
 
 def _recent():
     listing = ('<control type="list" id="%d"><left>%d</left><top>50</top><width>1050</width><height>690</height>'
-               '<orientation>vertical</orientation><onup>%d</onup><ondown>%d</ondown><onleft condition="String.IsEqual(Window.Property(here),41)">41</onleft>'
+               '<orientation>vertical</orientation><onup>%d</onup><ondown>noop</ondown><onleft condition="String.IsEqual(Window.Property(here),41)">41</onleft>'
                '<onright>%d</onright><scrolltime tween="quadratic">180</scrolltime>%s%s</control>') % (
-        RECENT, LEFT, FIELD, RECENT, REMOVE, _recent_layout(False), _recent_layout(True))
+        RECENT, LEFT, FIELD, REMOVE, _recent_layout(False), _recent_layout(True))
     remove = button(REMOVE, LEFT + 1064, 50, 260, 60, words("common_remove"),
                     "<onleft>%d</onleft><onup>%d</onup><ondown>%d</ondown>" % (RECENT, FIELD, REMOVE))
     return ('<control type="group"><left>0</left><top>%d</top><width>1920</width><height>740</height><visible>%s</visible>'

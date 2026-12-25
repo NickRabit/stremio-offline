@@ -2,7 +2,7 @@
 
 from .api import ApiError
 from .browse import GridPage
-from .browse_model import FILTER
+from .browse_model import FILTER, FILTER_BUTTONS
 from .model import mosaic
 from .sections import LIBRARIES
 from .shell import text, tv
@@ -70,7 +70,7 @@ class LibrariesPage(GridPage):
         self.setProperty("heading", tv("tv_library_title"))
         for at, words in enumerate(self.FILTERS):
             self.setProperty("filter%d" % at, tv(words))
-        self.setProperty("picked", str(self.filter))
+        self.pick("picked", str(self.filter), FILTER_BUTTONS, FILTER + self.filter)
         self.setProperty("note", "")
         self.setProperty("state", "loading")
         self.work(self._load)
@@ -127,7 +127,7 @@ class LibrariesPage(GridPage):
         if FILTER <= control < FILTER + len(self.FILTERS):
             with self.lock:
                 self.filter = control - FILTER
-                self.setProperty("picked", str(self.filter))
+                self.pick("picked", str(self.filter), FILTER_BUTTONS, FILTER + self.filter)
                 self._narrow()
         else:
             super().clicked(control)

@@ -144,7 +144,7 @@ class SkinTest(unittest.TestCase):
                 self.assertIsNotNone(node.firstChild)
                 named.append(node.firstChild.nodeValue.strip())
         self.assertTrue(named)
-        self.assertTrue(set(named) <= set(ids))
+        self.assertTrue(set(named) <= set(ids) | {"noop"})
         text = document.toxml()
         self.assertIn("<preloaditems>2</preloaditems>", text)
         self.assertNotIn("$LIST", text)

@@ -42,6 +42,9 @@ class Control:
     def getListItem(self, at):
         return self.items[at]
 
+    def setWidth(self, width):
+        self.width = width
+
     def setHeight(self, height):
         self.height = height
 
