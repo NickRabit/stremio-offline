@@ -4972,7 +4972,11 @@ test("a start names its session before the conversion opens the source", async (
   assert.deepEqual(order, [`named ${started.id}`, `spawn ${started.id}`]);
 });
 
-test("a hardware pass that only waited for its source is not the accelerator's failure", { timeout: 20_000 }, async (t) => {
+test("a hardware pass that only waited for its source is not the accelerator's failure", {
+  timeout: 20_000,
+  // The fake FFmpeg is a script run through its shebang.
+  skip: process.platform === "win32" ? "Windows cannot run a script as the FFmpeg binary" : false,
+}, async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), "playback-starved-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const fake = path.join(directory, "ffmpeg");
