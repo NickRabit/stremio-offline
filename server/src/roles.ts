@@ -211,7 +211,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "PATCH", pattern: /^\/remote-libraries\/[^/]+\/items\/[^/]+\/state$/ },
   { method: "POST", pattern: /^\/remote-libraries\/[^/]+\/items\/[^/]+\/playing$/ },
   // Changes of a title on its server. The right in that library decides.
-  { method: "POST", pattern: /^\/remote-libraries\/[^/]+\/items\/[^/]+\/(deletion|delete|matches|match|refresh)$/ },
+  { method: "POST", pattern: /^\/remote-libraries\/[^/]+\/items\/[^/]+\/(deletion|delete|matches|match|refresh|placement|move|rename)$/ },
   { method: "GET", pattern: /^\/home$/ },
   { method: "GET", pattern: /^\/home\/layout$/ },
   { method: "GET", pattern: /^\/catalogs$/ },

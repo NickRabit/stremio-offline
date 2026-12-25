@@ -34,6 +34,21 @@ export function withoutRatedItems(all: Ratings, gone: ReadonlySet<string>): Rati
   }));
 }
 
+/** The ratings with the items of a server under the ids they have there now. */
+export function withMovedItems(all: Ratings, moved: ReadonlyMap<string, string>): Ratings {
+  const next: Ratings = {};
+  for (const [key, entry] of Object.entries(all)) {
+    const { ids } = entry as StoredTitleRating;
+    const changed = ids?.some((id) => moved.has(id));
+    const after = changed ? [...new Set(ids.map((id) => moved.get(id) ?? id))] : ids;
+    const to = changed ? titleStatusKey(key.startsWith("movie:") ? "movie" : "series", after[0]!) : key;
+    const value = changed ? { ...entry as StoredTitleRating, ids: after } : entry;
+    const other = next[to] as StoredTitleRating | undefined;
+    if (!other || String((value as StoredTitleRating).updatedAt) > String(other.updatedAt)) next[to] = value;
+  }
+  return next;
+}
+
 /** The ratings with this title's own changed, or taken away by `null`. `undefined` means there is
  *  no room for another title. */
 export function withRating(all: Ratings | undefined, type: Kind, ids: readonly string[], value: number | null): Ratings | undefined {

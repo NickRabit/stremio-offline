@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { describeError } from "./api";
 import { t } from "./i18n";
@@ -6,11 +6,12 @@ import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 
 /** Asks for one name. The browser's own prompt() does not exist in the desktop application. */
-export function NameDialog({ title, label, submitLabel, initial = "", onClose, onSubmit }: {
+export function NameDialog({ title, label, submitLabel, initial = "", note, onClose, onSubmit }: {
   title: string;
   label: string;
   submitLabel: string;
   initial?: string;
+  note?: ReactNode;
   onClose(): void;
   onSubmit(name: string): Promise<void>;
 }) {
@@ -47,6 +48,7 @@ export function NameDialog({ title, label, submitLabel, initial = "", onClose, o
             const extension = /\.[a-z0-9]{2,4}$/i.exec(event.target.value);
             event.target.setSelectionRange(0, extension?.index || event.target.value.length);
           }} onChange={(event) => setName(event.target.value)}/></label>
+        {note}
         {error && <p className="login-error" role="alert">{error}</p>}
       </div>
       <footer className="dialog-foot">

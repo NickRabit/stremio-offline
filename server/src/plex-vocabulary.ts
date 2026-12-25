@@ -9,6 +9,7 @@ import type {
   OriginalMediaRequest,
 } from "./media-server-security.js";
 import { PLEX_MATCH_GUID } from "./remote-matching.js";
+import { isServerPath } from "./remote-places.js";
 import { MEDIA_SERVER_CHANGE_DEADLINE_MS, MediaServerError } from "./media-server-types.js";
 import { isTitleRating } from "./title-rating.js";
 
@@ -39,6 +40,8 @@ export interface PlexOperationArgs {
   searchMatches: { ratingKey: string; title: string; year?: number };
   applyMatch: { ratingKey: string; guid: string; name: string; year?: number };
   refreshItem: { ratingKey: string };
+  /** Asks for a look at one folder of a library, or without a path at the whole of it. */
+  lookAgain: { key: string; path?: string };
   watched: { ratingKey: string; on: boolean };
   rate: { ratingKey: string; rating?: number };
   photo: {
@@ -251,6 +254,12 @@ const serverJson = <O extends keyof PlexOperationArgs>(operation: O, args: PlexO
       const checked = plainObject(args);
       onlyKeys(checked, ["ratingKey"]);
       return { method: "PUT", url: `/library/metadata/${ratingKey(checked.ratingKey)}/refresh`, token: "required" };
+    }
+    case "lookAgain": {
+      const checked = plainObject(args);
+      onlyKeys(checked, ["key"], ["path"]);
+      if (checked.path !== undefined && !isServerPath(checked.path)) throw invalid("The Plex folder is malformed.");
+      return { method: "GET", url: `/library/sections/${ratingKey(checked.key)}/refresh${checked.path === undefined ? "" : `?${new URLSearchParams({ path: checked.path }).toString()}`}`, token: "required" };
     }
     case "rate": {
       const checked = plainObject(args);

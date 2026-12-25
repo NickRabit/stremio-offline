@@ -18,11 +18,13 @@ import {
   type ProviderLibrary,
   type ProviderLibraryScope,
   type ProviderPage,
+  type ProviderPlacement,
   type ProviderTarget,
   type ProviderVersion,
   type RemoteAccountPolicy,
 } from "./media-server-provider.js";
 import { imdbNumber, internetPicture, PLEX_MATCH_GUID, type ChangeRights, type MatchQuery, type ProviderMatch } from "./remote-matching.js";
+import { folderToLook, placeKey, type PlacedFile, type PlaceHint, type PlaceToLook } from "./remote-places.js";
 import { deletionNotAllowed, deletionShared, deletionUnclear, placesMeet, type ProviderDeletion } from "./remote-deletion.js";
 import type { MediaServerTransport } from "./media-server-security.js";
 import {
@@ -49,6 +51,8 @@ const STREAMS_MAX = 64;
 const SUBTITLE_INDEX_MAX = 1023;
 const EPISODES_MAX = 5_000;
 const PATH_MAX = 4_096;
+/** Films or episodes read at most when a moved title is looked for. */
+const FIND_MAX = 50_000;
 
 export const OWNER_POLICY: RemoteAccountPolicy = Object.freeze({
   disabled: false,
@@ -1220,11 +1224,14 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     };
   }
 
+  async function sectionEntries(token: string, signal?: AbortSignal): Promise<Record<string, unknown>[]> {
+    const container = containerFrom((await requestJson("sections", {}, token, signal)).body, "The Plex library response");
+    return (Array.isArray(container.Directory) ? container.Directory : []).map((raw) => asObject(raw, "The Plex library entry"));
+  }
+
   async function libraryHolds(token: string, _accountId: string, rawLibrary: ProviderLibraryScope, paths: readonly string[], signal?: AbortSignal): Promise<boolean> {
     const library = libraryScope(rawLibrary);
-    const container = containerFrom((await requestJson("sections", {}, token, signal)).body, "The Plex library response");
-    const section = (Array.isArray(container.Directory) ? container.Directory : [])
-      .map((raw) => asObject(raw, "The Plex library entry"))
+    const section = (await sectionEntries(token, signal))
       .find((entry) => sectionNumber(entry.key) === library.remoteId && (library.uuid === undefined || entry.uuid === library.uuid));
     if (!Array.isArray(section?.Location) || !section.Location.length) throw deletionUnclear();
     return section.Location.some((raw) => {
@@ -1291,6 +1298,112 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     await requestJson("rate", { ratingKey: requiredDigits(itemId, "item id"), ...(rating === null ? {} : { rating }) }, token, signal);
   }
 
+  const placedFiles = (row: Record<string, unknown>): PlacedFile[] => {
+    const type = row.type === "movie" || row.type === "episode" ? row.type : undefined;
+    const itemId = optionalDigits(row.ratingKey);
+    if (type === undefined || itemId === undefined || !Array.isArray(row.Media)) return [];
+    const text = (value: unknown) => optionalString(value, 512);
+    const [guid, seasonGuid, seriesGuid] = [text(row.guid), text(row.parentGuid), text(row.grandparentGuid)];
+    const [seasonId, seriesId] = [optionalDigits(row.parentRatingKey), optionalDigits(row.grandparentRatingKey)];
+    return row.Media.flatMap((media) => {
+      const parts = asObject(media, "The Plex media entry").Part;
+      return (Array.isArray(parts) ? parts : []).flatMap((raw): PlacedFile[] => {
+        const part = asObject(raw, "The Plex media part");
+        const path = optionalString(part.file, PATH_MAX);
+        const size = optionalSafeInt(part.size);
+        const sourceId = partId(part.id);
+        if (path === undefined) return [];
+        return [{
+          itemId, type, path,
+          ...(size === undefined ? {} : { size }),
+          ...(sourceId === undefined ? {} : { sourceId }),
+          ...(guid === undefined ? {} : { guid }),
+          ...(type === "movie" ? {} : {
+            number: `${optionalSafeInt(row.parentIndex) ?? ""}x${optionalSafeInt(row.index) ?? ""}`,
+            ...(seasonId === undefined ? {} : { seasonId }),
+            ...(seriesId === undefined ? {} : { seriesId }),
+            ...(seasonGuid === undefined ? {} : { seasonGuid }),
+            ...(seriesGuid === undefined ? {} : { seriesGuid }),
+          }),
+        }];
+      });
+    });
+  };
+
+  async function placement(token: string, _accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderPlacement> {
+    const key = requiredDigits(itemId, "item id");
+    const row = metadataRow((await requestJson("metadata", { ratingKey: key }, token, signal)).body, key);
+    const item = mapItem(row);
+    if (!item || item.type === "folder") throw new MediaServerError("not-found", "The Plex item does not exist.");
+    if (item.type === "series") return { item, files: (await episodeRows(token, "allLeaves", key, signal)).flatMap(placedFiles) };
+    const files = placedFiles(row);
+    if (item.type !== "episode" || item.seriesId === undefined) return { item, files };
+    const own = new Set(files.map((file) => placeKey(file.path)));
+    const beside = (await episodeRows(token, "allLeaves", item.seriesId, signal)).flatMap(placedFiles);
+    return { item, files: [...files, ...beside.filter((file) => file.itemId !== key && own.has(placeKey(file.path)))] };
+  }
+
+  async function sectionRows(token: string, library: ProviderLibraryScope, type: 1 | 2 | 4, start: number, guid?: string, signal?: AbortSignal): Promise<{ rows: Record<string, unknown>[]; total: number }> {
+    const page = await requestJson("sectionAll", { key: library.remoteId, type, sort: "titleSort", start, size: PAGE_MAX, ...(guid === undefined ? {} : { guid }) }, token, signal);
+    const container = containerFrom(page.body, "The Plex library page");
+    return {
+      rows: Array.isArray(container.Metadata) ? container.Metadata.map((raw) => asObject(raw, "The Plex metadata row")) : [],
+      total: totalFrom(container, page.headers),
+    };
+  }
+
+  async function placeSample(token: string, _accountId: string, rawLibrary: ProviderLibraryScope, signal?: AbortSignal): Promise<PlacedFile[]> {
+    const library = libraryScope(rawLibrary);
+    const section = (await sectionEntries(token, signal)).find((entry) => sectionNumber(entry.key) === library.remoteId && (library.uuid === undefined || entry.uuid === library.uuid));
+    if (!section) throw new MediaServerError("not-found", "The Plex library does not exist.");
+    return (await sectionRows(token, library, section.type === "show" ? 4 : 1, 0, undefined, signal)).rows.flatMap(placedFiles);
+  }
+
+  async function findPlaced(token: string, _accountId: string, rawLibrary: ProviderLibraryScope, paths: readonly string[], hint: PlaceHint, signal?: AbortSignal): Promise<PlacedFile[]> {
+    const library = libraryScope(rawLibrary);
+    const wanted = new Set(paths.map(placeKey));
+    const found = new Map<string, PlacedFile>();
+    const take = (rows: Record<string, unknown>[]) => {
+      for (const file of rows.flatMap(placedFiles)) if (wanted.has(placeKey(file.path))) found.set(`${file.itemId}\u0000${placeKey(file.path)}`, file);
+      return new Set([...found.values()].map((file) => placeKey(file.path))).size === wanted.size;
+    };
+    const film = hint.type === "movie";
+    const { guid } = hint;
+    // Most titles keep their address in the Plex catalogue, which finds them without reading the library.
+    if (guid !== undefined && PLEX_MATCH_GUID.test(guid)) {
+      const { rows } = await sectionRows(token, library, film ? 1 : 2, 0, guid, signal);
+      for (const row of rows) {
+        if (take(film ? [row] : await episodeRows(token, "allLeaves", requiredDigits(row.ratingKey, "item id"), signal))) return [...found.values()];
+      }
+    }
+    for (let start = 0; start < FIND_MAX;) {
+      const { rows, total } = await sectionRows(token, library, film ? 1 : 4, start, undefined, signal);
+      if (take(rows) || !rows.length) break;
+      start += rows.length;
+      if (start >= total) break;
+    }
+    return [...found.values()];
+  }
+
+  async function lookAgain(token: string, places: readonly PlaceToLook[], { whole }: { gone: boolean; whole?: boolean }, signal?: AbortSignal): Promise<void> {
+    const sections = await sectionEntries(token, signal);
+    const asked = new Set<string>();
+    for (const place of places) {
+      const folder = folderToLook(place);
+      for (const section of sections) {
+        const key = sectionNumber(section.key);
+        const holds = (Array.isArray(section.Location) ? section.Location : []).some((raw) => {
+          const location = optionalString(asObject(raw, "The Plex library folder").path, PATH_MAX);
+          return location !== undefined && `${placeKey(folder)}/`.startsWith(`${placeKey(location).replace(/\/$/, "")}/`);
+        });
+        const id = whole ? key : `${key}\u0000${folder}`;
+        if (key === undefined || !holds || asked.has(id!)) continue;
+        asked.add(id!);
+        await requestJson("lookAgain", { key, ...(whole ? {} : { path: folder }) }, token, signal);
+      }
+    }
+  }
+
   function forgetTitles(): void {
     metadataCache.clear();
     indexes.clear();
@@ -1341,6 +1454,10 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
     refreshItem,
     setMark,
     setRating,
+    placement,
+    placeSample,
+    findPlaced,
+    lookAgain,
     forgetTitles,
   };
 }

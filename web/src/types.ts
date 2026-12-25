@@ -425,6 +425,8 @@ export interface AdminRemoteLibrary {
    *  had. */
   provider?: MediaServerProvider;
   connectionName?: string;
+  /** The local library with the same files, through which titles are moved and renamed. */
+  linkedLibraryId?: string;
   /** Display-only settings. Absent means the effective default: mixed libraries browse
    *  folders, movie/series libraries browse titles, and both mosaic and Favourites are on. */
   browseMode?: RemoteBrowseMode; mosaic?: boolean; showInFavorites?: boolean; showInSearch?: boolean;
@@ -444,6 +446,19 @@ export interface RemoteDeletion {
   confirmTitle?: string;
 }
 export type RemoteDeletionOutcome = "deleted" | "gone" | "not-deleted" | "unknown";
+/** What a move or a rename of a media server's title would touch in the linked local library. */
+export interface RemotePlacement {
+  name: string; type: "movie" | "series" | "episode"; server: string; library: string;
+  /** Sent back with the order, so nothing else can move. */
+  paths: string[];
+  folder: boolean;
+  /** Other videos in the folder, which go along. */
+  others: number;
+  /** Whether it can be renamed: only a single file or folder can. */
+  rename: boolean;
+  /** The local folders the server is known to look into. */
+  sees: string[];
+}
 /** What the media server's own search found for a title. `id` is only a place in this answer. */
 export interface RemoteMatches {
   token: string; name: string; type: "movie" | "series"; server: string; library: string;

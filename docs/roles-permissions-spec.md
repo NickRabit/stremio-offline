@@ -1,7 +1,6 @@
 # Roles, library rights and changes on media servers
 
-Status: accepted for building on 2026-12-24. Part A is implemented, of part B the first two steps
-(B1 deleting, B2 identify and refresh).
+Status: accepted for building on 2026-12-24. Parts A and B are implemented.
 The owner asked for the
 direction: roles made of rights, the administrator decides who gets them, and
 remote libraries can be changed where their server supports it. The details
@@ -448,7 +447,7 @@ cannot identify titles.
 - The connection switch is a new key of the connection patch. It is not in the
   settings backup, so a restore leaves it off.
 - The `RemoteCapabilities` literals `false` become values computed on the server.
-  `writeArtwork` stays `false`; `move` and `rename` follow the link of step B4.
+  `writeArtwork` stays `false`; `move` and `rename` follow the link of [a shared folder](#moves-in-a-shared-folder).
 - Log lines never hold the token, the address or the remote file path. `DeleteInfo`
   paths never reach a client.
 
@@ -515,12 +514,38 @@ where the same folder is mounted for both.
   It is recognised by its new path in the linked folder, not by its name.
 - Without a link the interface says that this server cannot move files.
 
+Measured on disposable servers on 2026-12-25 (Jellyfin 12.4 and 10.11.11, Emby 4.9.3.0,
+Plex 1.43.6), and built on it:
+
+| | Jellyfin | Emby | Plex |
+| --- | --- | --- | --- |
+| Request | `POST /Library/Media/Updated` | the same | `GET /library/sections/{id}/refresh?path=` |
+| Any account may ask | yes | yes | the owner's token |
+| The title is at its new place | after about a minute | after half a minute to a minute and a half | after seconds |
+| Its id | always another | always another | the same for a film when the new folder is named first and the old one a few seconds later; some episodes of a series get another |
+
+- The link keeps pairs of folders, the server's and ours. It is accepted when at least three
+  sampled files, and four in five of them, have the same relative path and size. The administrator's
+  client learns only which local library it is, nobody learns the server's paths.
+- The preview reads the files of the title on the server and finds each in the local library by
+  place and size. What moves is the title's unit there: its folder, or its files where it has none. A
+  film folder whose other videos are only extras moves whole. The order repeats the paths of the
+  preview, so nothing else can move.
+- The move is written to `remote-moves.json` before its job is queued, and the job carries its
+  number. The right on the server's side is read again right before the files are touched, and
+  the job waits while somebody plays or copies the title from the server.
+- Afterwards the app looks for the title at its new path: first when the server should have it, then
+  at growing intervals for a week. From the fourth look it asks the server again each time. An
+  id that changed is carried over in every account's favourites, positions, watched marks and
+  ratings, seasons and series included. On Plex an id without a matching `guid` has to be the same
+  twice, because Plex may show a new title first and join it with the old one a moment later.
+- Until then the title cannot be deleted, identified or moved again, and its marks are not sent.
+
 ### Documents that change with it
 
 - With B1: the read-only sentences in [users.md](users.md),
   [media-server-libraries-spec.md](media-server-libraries-spec.md),
-  [plex-provider-spec.md](plex-provider-spec.md) and the roadmap. Until B4 moving, renaming
-  and writing artwork stay forbidden.
+  [plex-provider-spec.md](plex-provider-spec.md) and the roadmap. Writing artwork stays forbidden.
 - With B2: the same sentences about identify and re-scan.
 - With B3: the history isolation rule, for the one chosen account only. Playing a
   title still marks nothing as watched there by this app's own decision.

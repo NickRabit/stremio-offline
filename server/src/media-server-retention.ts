@@ -1,6 +1,6 @@
 import { isMediaServerKind, MEDIA_SERVER_LIMITS, remoteProgressKey, type MediaConnectionRecord } from "./media-server-types.js";
 import type { RemoteLibraryRecord } from "./media-server-types.js";
-import { withoutRatedItems } from "./title-rating.js";
+import { withMovedItems, withoutRatedItems } from "./title-rating.js";
 import type { UserData, UserRecord } from "./users.js";
 
 /** The state one history pass reads. Structural, so a caller can look at the records without
@@ -149,6 +149,62 @@ export function releaseGoneTitles(state: RemoteHistoryState, titles: { provider:
   if (!gone.size) return false;
   for (const data of Object.values(state.userData ?? {})) if (data.ratings) data.ratings = withoutRatedItems(data.ratings, gone);
   return true;
+}
+
+/** What an item of a server became when its files moved. */
+export interface MovedItem {
+  id: string;
+  remoteLibraryId: string;
+  libraryUuid?: string;
+  guid?: string;
+  seriesId?: string;
+  /** The versions of the item, old to new. */
+  sources: ReadonlyMap<string, string>;
+}
+
+/** Puts the records every account has of moved titles under the ids the server gave them. A record
+ *  the account already has there joins the old one: the later play wins, a mark on either stays. */
+export function carryMovedTitles(state: RemoteHistoryState, titles: { provider: string; serverId: string; items: ReadonlyMap<string, MovedItem> }): boolean {
+  let any = false;
+  for (const data of Object.values(state.userData ?? {})) {
+    const map = data.remoteMedia;
+    if (!map) continue;
+    const next = { ...map };
+    const keys = new Map<string, string>();
+    forEachRow({ userData: { own: data } }, (row, _map, key) => {
+      const moved = row.provider === titles.provider && row.serverId === titles.serverId && key === row.key ? titles.items.get(row.itemId) : undefined;
+      if (!moved) return;
+      const { mediaSourceId, remoteGuid, series, libraryUuid: _uuid, ...rest } = map[key] as Record<string, unknown>;
+      const namespaced = row.libraryUuid !== undefined && moved.libraryUuid !== undefined;
+      const to = remoteProgressKey({
+        provider: row.provider as MediaConnectionRecord["provider"], serverId: row.serverId, accountId: row.accountId, itemId: moved.id,
+        ...(namespaced ? { libraryNamespace: moved.libraryUuid } : {}),
+      });
+      const source = typeof mediaSourceId === "string" ? moved.sources.get(mediaSourceId) : undefined;
+      const guid = moved.guid ?? remoteGuid;
+      const seriesId = moved.seriesId;
+      const record: Record<string, unknown> = {
+        ...rest, key: to, itemId: moved.id, remoteLibraryId: moved.remoteLibraryId,
+        ...(namespaced ? { libraryUuid: moved.libraryUuid } : {}),
+        ...(source === undefined ? {} : { mediaSourceId: source }),
+        ...(guid === undefined ? {} : { remoteGuid: guid }),
+        ...(series === undefined ? {} : { series: seriesId === undefined ? series : { ...series as object, id: seriesId } }),
+      };
+      const there = to === key ? undefined : next[to] as Record<string, unknown> | undefined;
+      if (to !== key) { delete next[key]; keys.set(key, to); }
+      const [later, earlier] = there && String(there.updatedAt) > String(record.updatedAt) ? [there, record] : [record, there];
+      next[to] = earlier === undefined ? record : {
+        ...earlier, ...later,
+        favorite: record.favorite === true || there!.favorite === true,
+        watched: record.watched === true || there!.watched === true,
+        ...(record.unsent === undefined && there!.unsent === undefined ? {} : { unsent: { ...record.unsent as object | undefined, ...there!.unsent as object | undefined } }),
+      };
+      any = true;
+    });
+    data.remoteMedia = next;
+    if (keys.size && data.ratings) data.ratings = withMovedItems(data.ratings, keys);
+  }
+  return any;
 }
 
 /** Marks the history of one removed scope as orphaned, once. A row whose countdown is already

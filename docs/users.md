@@ -47,7 +47,7 @@ rows, and sees only the libraries and addons granted to them. A role adds four r
 | **Download to the library** | Queue downloads onto the server. |
 | **Save to this device** | Save allowed content to the device the person is using. |
 | **Edit titles** | Match a file to its title, confirm suggestions, change artwork and the choices about lookups. Where a library writes NFO files, a confirmed match writes one. In a library of a media server it covers [identifying titles there](#identifying-on-a-media-server). |
-| **Manage files** | Delete, move, copy and rename files and create folders. A delete takes the favourites and playback positions of everybody for that file with it, and the question before it says so. In a library of a media server it covers [deleting titles there](#deleting-on-a-media-server). |
+| **Manage files** | Delete, move, copy and rename files and create folders. A delete takes the favourites and playback positions of everybody for that file with it, and the question before it says so. In a library of a media server it covers [deleting titles there](#deleting-on-a-media-server), and [moving and renaming them](#moving-and-renaming-on-a-media-server) where that is set up. |
 
 **Settings → Users → Roles** lists the roles and who holds them, and adds up to 20
 of your own from the same four rights. A change applies at once to everybody who
@@ -119,6 +119,35 @@ account has to be an administrator of the server.
   name somebody changed by hand and did not lock there. It goes on in the background, and what it found
   shows the next time the title is opened. On Emby the connected account need not be an
   administrator for it.
+
+### Moving and renaming on a media server
+
+Jellyfin, Emby and Plex cannot move or rename a file themselves. This app can do it for them when
+the same files are also in one of its own libraries, for example when both use the same folder
+on a NAS.
+
+An administrator sets it up in **Settings → Libraries**: tick **Allow changes on this server** at the
+connection, open the library of the server and pick the **Library with the same files**. The app
+compares the two before it accepts the choice. At least three files have to agree in their place and
+size, and at least four out of five of those it compares. The setting is not part of a backup.
+
+A film or a series then has **Move** and **Rename** in its detail and its menu. An episode has them
+in its menu where the library is browsed by folders. The account needs **Manage files** in both libraries.
+
+- It is an ordinary move in the local library, in the same queue, so it waits for playback and
+  survives a restart. A film or a series with a folder of its own moves whole, with subtitles,
+  pictures and extras. The dialog says when other videos would go along.
+- **Rename** changes the folder or the file on the disk, not the title on the server. A server that
+  does not know the title may name it after the folder.
+- The app then asks the server to look at both places. **The title may be missing there for a
+  minute or two**, on Plex for a few seconds.
+- Jellyfin and Emby take a moved title for a new one. Favourites, positions, watched marks and ratings
+  of every account here move on to it; the app knows it by its new place, not by its name. What the
+  server itself remembered about the title can be lost there. Until the server shows the title,
+  it cannot be deleted, identified or moved again from here.
+- The dialog warns when the server probably does not look into the chosen folder. The title then
+  disappears from the server, and the files stay where they were put. The app keeps looking for it for a week.
+- When the files do not make one title in the local library, they have to be moved there.
 
 ### Sending marks to a media server
 
@@ -224,8 +253,9 @@ dialog:
 The local and the remote libraries share one **Libraries** pane, one row each,
 the remote rows carrying their provider and type. A remote library is read only:
 unless an administrator allowed changes on its server (see
-[Deleting](#deleting-on-a-media-server) and
-[Identifying](#identifying-on-a-media-server) on a media server) or chose an account whose
+[Deleting](#deleting-on-a-media-server),
+[Identifying](#identifying-on-a-media-server) and
+[Moving](#moving-and-renaming-on-a-media-server) on a media server) or chose an account whose
 [marks are sent there](#sending-marks-to-a-media-server), this app
 changes nothing there. It keeps position and favourites to itself, and an
 attached library arrives administrator-only like a local one. The ticks are the

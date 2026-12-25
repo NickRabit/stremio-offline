@@ -16,7 +16,7 @@ import {
   type RemoteLibraryRecord,
 } from "./media-server-types.js";
 import { log } from "./logger.js";
-import { releaseGoneTitles } from "./media-server-retention.js";
+import { carryMovedTitles, releaseGoneTitles } from "./media-server-retention.js";
 import { ResourceError } from "./media-resources.js";
 import type { State, Store } from "./store.js";
 import { isTitleRating, ratingOf, withRating } from "./title-rating.js";
@@ -1069,6 +1069,14 @@ export class MediaServerPersonal {
     }));
     if (!releaseGoneTitles({ userData: held }, titles, Date.now())) return;
     await this.store.update((next) => { releaseGoneTitles(next, titles, Date.now()); });
+  }
+
+  /** Puts the records of moved titles under the ids their server gave them, for every account. */
+  async carryMoved(titles: Parameters<typeof carryMovedTitles>[1]): Promise<void> {
+    const held = Object.fromEntries(this.store.users().map((user) => [user.id, { ...this.store.userData(user.id) }]));
+    for (const id of titles.items.keys()) for (const key of [...this.seriesTitles.keys()]) if (key.endsWith(`\u0000${id}`)) this.seriesTitles.delete(key);
+    if (!carryMovedTitles({ userData: held }, titles)) return;
+    await this.store.update((state) => { carryMovedTitles(state, titles); });
   }
 
   /** Puts another title into every account's records of an item its server was told about: the

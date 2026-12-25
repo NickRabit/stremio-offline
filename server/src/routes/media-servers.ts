@@ -9,6 +9,7 @@ import { normalizeMediaServerUrl } from "../media-server-security.js";
 import { MEDIA_SERVER_LIMITS, MediaServerError, isMediaServerError } from "../media-server-types.js";
 import { REMOTE_IMAGE_CACHE_CONTROL, type MediaServerAuthority, type MediaServerManager } from "../media-server-manager.js";
 import { composeMosaic, MosaicCache, mosaicShape } from "../mosaic.js";
+import type { MediaServerMoves } from "../media-server-moves.js";
 import type { MediaServerDeletions } from "../media-server-delete.js";
 import type { MediaServerMatching } from "../media-server-match-title.js";
 import type { MediaServerPersonal, RemoteCards } from "../media-server-personal.js";
@@ -28,6 +29,7 @@ export interface MediaServersDeps extends RouteContext {
   mediaSources: MediaServerSources;
   remotePersonal: MediaServerPersonal;
   deletions: MediaServerDeletions;
+  moves: MediaServerMoves;
   matching: MediaServerMatching;
   playbackReports: MediaServerPlaybackReporter;
   ownerOf(req: express.Request): ResourceOwner;
@@ -419,6 +421,8 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
     mediaServers.removeConnection(authority, req.params.id, signal, removalOptions(req)), 204));
   app.patch("/api/remote-libraries/:id", handle(async (req, authority, signal) =>
     mediaServers.patchLibrary(authority, req.params.id, body(req), signal)));
+  app.put("/api/remote-libraries/:id/folder-link", jsonOnly, handle(async (req, authority, signal) =>
+    deps.moves.link(authority, req.params.id, body(req), signal)));
   app.delete("/api/remote-libraries/:id", handle(async (req, authority, signal) =>
     mediaServers.deleteLibrary(authority, req.params.id, signal, removalOptions(req)), 204));
   app.get("/api/remote-libraries", handle(async (req, authority, signal) => {
@@ -643,6 +647,18 @@ export function registerMediaServerRoutes(app: express.Application, deps: MediaS
   app.post("/api/remote-libraries/:id/items/:itemId/refresh", noStore, handle(async (req, authority, signal) => {
     assertNoQuery(req.query);
     return deps.matching.refresh(authority, req.params.id, req.params.itemId, signal);
+  }, 202, true));
+  app.post("/api/remote-libraries/:id/items/:itemId/placement", noStore, handle(async (req, authority, signal) => {
+    assertNoQuery(req.query);
+    return deps.moves.preview(authority, req.params.id, req.params.itemId, signal);
+  }, 200, true));
+  app.post("/api/remote-libraries/:id/items/:itemId/move", noStore, jsonOnly, handle(async (req, authority, signal) => {
+    assertNoQuery(req.query);
+    return deps.moves.move(authority, req.params.id, req.params.itemId, body(req), signal);
+  }, 202, true));
+  app.post("/api/remote-libraries/:id/items/:itemId/rename", noStore, jsonOnly, handle(async (req, authority, signal) => {
+    assertNoQuery(req.query);
+    return deps.moves.rename(authority, req.params.id, req.params.itemId, body(req), signal);
   }, 202, true));
   app.post("/api/remote-libraries/:id/items/:itemId/playing", handle(async (req, authority) => {
     assertNoQuery(req.query);

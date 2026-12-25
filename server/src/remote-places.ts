@@ -1,0 +1,151 @@
+import { posixBase } from "./libraries.js";
+import { MediaServerError } from "./media-server-types.js";
+
+/** One file of a film or an episode as its server sees it, with every id that may change when the
+ *  file moves. The path is the server's own: it is compared here and never reaches a client or a log line. */
+export interface PlacedFile {
+  itemId: string;
+  type: "movie" | "episode";
+  path: string;
+  size?: number;
+  /** The version the file is, as playback names it. */
+  sourceId?: string;
+  /** Tells apart the episodes one file holds. */
+  number?: string;
+  seasonId?: string;
+  seriesId?: string;
+  guid?: string;
+  seasonGuid?: string;
+  seriesGuid?: string;
+}
+
+/** The same folder as the server names it and as the local library does; `local` is relative to
+ *  it. `seen` is the part of it where files of the server were found: what lies beside may be out
+ *  of its sight. */
+export interface FolderPair { remote: string; local: string; seen?: string }
+
+/** Which local library holds the files of a remote one. */
+export interface FolderLink { libraryId: string; folders: FolderPair[] }
+
+/** What helps to find a moved title: whose file it is and, for an episode that stays in its
+ *  series, the series. */
+export interface PlaceHint { type: "movie" | "episode"; guid?: string; seriesId?: string }
+
+/** A folder or a file a server is asked to look at. */
+export interface PlaceToLook { path: string; folder: boolean }
+
+export const REMOTE_PATH_MAX = 4096;
+/** So many files have to be the same on both sides, and so many of those a server lists. */
+const PROOF_FILES = 3;
+const PROOF_SHARE = 0.8;
+const FOLDERS_MAX = 16;
+
+export const moveNotAllowed = () => new MediaServerError("change-not-allowed", "The media server cannot be told about moved files.");
+
+const nfc = (value: string): string => value.normalize("NFC");
+/** Only a path of another system may use a backslash as a separator; elsewhere it is a letter. */
+const separatorOf = (path: string): "/" | "\\" => path.startsWith("/") || !path.includes("\\") ? "/" : "\\";
+const partsOf = (path: string): string[] => (separatorOf(path) === "/" ? path.split("/") : path.split(/[/\\]/));
+/** A path of the server in the one form paths are compared in. */
+export const placeKey = (path: string): string => nfc(partsOf(path).join("/"));
+
+/** A path a server may be asked about: whole, bounded and without control characters. */
+export const isServerPath = (value: unknown): value is string => typeof value === "string" && value.length <= REMOTE_PATH_MAX
+  && /^(?:\/|\\\\|[A-Za-z]:[/\\])/.test(value) && !/[\u0000-\u001f\u007f]/.test(value);
+
+/** The folder a server is to look at for a place: the place itself, or the one its file is in. */
+export const folderToLook = ({ path, folder }: PlaceToLook): string => {
+  if (folder) return path;
+  const at = path.lastIndexOf(separatorOf(path));
+  return at > 0 ? path.slice(0, at) : path.slice(0, at + 1);
+};
+
+const under = (path: string, folder: string): string | undefined =>
+  folder === "" ? path : path === folder ? "" : path.startsWith(`${folder}/`) ? path.slice(folder.length + 1) : undefined;
+
+/** Where a file of the server is in the linked local library, relative to it. */
+export function localPlace(link: FolderLink, path: string): string | undefined {
+  const key = placeKey(path);
+  for (const { remote, local } of link.folders) {
+    const rest = under(key, placeKey(remote));
+    if (rest) return local ? `${local}/${rest}` : rest;
+  }
+  return undefined;
+}
+
+/** What the server calls a place of the linked local library. */
+export function serverPlace(link: FolderLink, relative: string): string | undefined {
+  for (const { remote, local } of link.folders) {
+    const rest = under(nfc(relative), nfc(local));
+    if (rest === undefined) continue;
+    const separator = separatorOf(remote);
+    return rest === "" ? remote : [remote.endsWith(separator) ? remote.slice(0, -1) : remote, ...rest.split("/")].join(separator);
+  }
+  return undefined;
+}
+
+/** The deepest folder that holds every one of the files. */
+const folderOfAll = (files: readonly string[]): string => files.map((file) => file.split("/").slice(0, -1)).reduce((shared, parts) => {
+  const differs = shared.findIndex((part, index) => parts[index] !== part);
+  return differs < 0 ? shared : shared.slice(0, differs);
+}).join("/");
+
+/** Whether the server is known to look into that folder of the local library. */
+export const seesPlace = (link: FolderLink, folder: string): boolean =>
+  link.folders.some(({ local, seen }) => under(nfc(folder), nfc(seen ?? local)) !== undefined);
+
+/** Works out which folders of the server are folders of the local library, from files with the same
+ *  path below them and the same size. Undefined when too few agree to be sure. */
+export function proveFolders(remote: ReadonlyArray<Pick<PlacedFile, "path" | "size">>, local: ReadonlyArray<{ relative: string; size: number }>): FolderPair[] | undefined {
+  const byName = new Map<string, Array<{ relative: string; size: number }>>();
+  const sizes = new Map<string, number>();
+  for (const file of local) {
+    const relative = nfc(file.relative);
+    sizes.set(relative, file.size);
+    const name = posixBase(relative);
+    byName.set(name, [...byName.get(name) ?? [], { relative, size: file.size }]);
+  }
+  const known = [...new Map(remote.flatMap((file) => file.size ? [[placeKey(file.path), file as { path: string; size: number }] as const] : [])).entries()];
+  const votes = new Map<string, FolderPair>();
+  const counts = new Map<string, number>();
+  for (const [key, { path, size }] of known) {
+    for (const candidate of byName.get(posixBase(key)) ?? []) {
+      if (candidate.size !== size) continue;
+      const there = key.split("/");
+      const here = candidate.relative.split("/");
+      let shared = 0;
+      while (shared < here.length && shared < there.length - 1 && here.at(-1 - shared) === there.at(-1 - shared)) shared += 1;
+      const parts = partsOf(path);
+      const folder = parts.slice(0, parts.length - shared).join(separatorOf(path)) || separatorOf(path);
+      const pair = { remote: folder, local: here.slice(0, here.length - shared).join("/") };
+      const id = `${placeKey(pair.remote)}\u0000${pair.local}`;
+      votes.set(id, pair);
+      counts.set(id, (counts.get(id) ?? 0) + 1);
+    }
+  }
+  const proved: FolderPair[] = [];
+  for (const [id] of [...counts].sort((left, right) => right[1] - left[1])) {
+    const pair = votes.get(id)!;
+    const root = placeKey(pair.remote);
+    if (proved.some((other) => under(root, placeKey(other.remote)) !== undefined || under(placeKey(other.remote), root) !== undefined)) continue;
+    const inside = known.filter(([key]) => under(key, root === "/" ? "" : root));
+    const agreed = inside.filter(([, { path, size }]) => sizes.get(localPlace({ libraryId: "", folders: [pair] }, path) ?? "") === size);
+    if (agreed.length < PROOF_FILES || agreed.length < inside.length * PROOF_SHARE) continue;
+    proved.push({ ...pair, seen: folderOfAll(agreed.map(([, { path }]) => localPlace({ libraryId: "", folders: [pair] }, path)!)) });
+    if (proved.length === FOLDERS_MAX) break;
+  }
+  return proved.length ? proved : undefined;
+}
+
+/** Which new file each old one became, by where it was moved to. A file with several episodes gives
+ *  each its own. */
+export function pairFiles(files: readonly PlacedFile[], found: readonly PlacedFile[], placeAfter: (path: string) => string | undefined): Array<{ from: PlacedFile; to: PlacedFile }> {
+  const byPath = new Map<string, PlacedFile[]>();
+  for (const file of found) byPath.set(placeKey(file.path), [...byPath.get(placeKey(file.path)) ?? [], file]);
+  return files.flatMap((from) => {
+    const after = placeAfter(from.path);
+    const rows = after === undefined ? [] : byPath.get(placeKey(after)) ?? [];
+    const to = rows.find((row) => row.number === from.number) ?? (rows.length === 1 ? rows[0] : undefined);
+    return to && to.type === from.type ? [{ from, to }] : [];
+  });
+}

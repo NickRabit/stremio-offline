@@ -2,7 +2,7 @@ import { cloneElement, Fragment, useEffect, useLayoutEffect, useMemo, useRef, us
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
-import { Check, ChevronDown, CirclePlay, Download, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Play, RefreshCw, RotateCcw, Sparkles, Star, Trash2, Tv, Users, X } from "lucide-react";
+import { Check, ChevronDown, CirclePlay, Download, FolderInput, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Pencil, Play, RefreshCw, RotateCcw, Sparkles, Star, Trash2, Tv, Users, X } from "lucide-react";
 import { ClampedDescription, CrewLine, DetailFavoriteButton, DetailIcon, DetailTrailerButton } from "./detail-copy";
 import { DetailBackdrop, DetailHero, LIBRARY_HERO_EMPTY_GRADIENT, useBackdrop } from "./DetailHero";
 import type { GalleryImage } from "./gallery-images";
@@ -86,6 +86,10 @@ export interface LibraryTitleDetailProps {
   onRefreshData?: () => void;
   refreshDataDisabled?: boolean;
   /** Deleting the title where it is kept. Disabled until its server says it would. */
+  /** Moving and renaming the title's files, where the application can. */
+  onMove?: () => void;
+  onRename?: () => void;
+  moveDisabled?: boolean;
   onDelete?: () => void;
   deleteDisabled?: boolean;
   /** The playable versions, or null while they are still being read. */
@@ -215,7 +219,7 @@ function factPieces(facts: string): ReactNode {
   return parts.map((fact, index) => <Fragment key={index}>{index > 0 ? " " : null}<span className="meta-fact">{fact}{index < parts.length - 1 ? " ·" : null}</span></Fragment>);
 }
 
-export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, rated, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, onIdentify, identifyDisabled, onRefreshData, refreshDataDisabled, onDelete, deleteDisabled, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, rated, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, onIdentify, identifyDisabled, onRefreshData, refreshDataDisabled, onMove, onRename, moveDisabled, onDelete, deleteDisabled, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
   useI18n();
   const tv = useLiveTv();
   const party = useParty();
@@ -708,6 +712,8 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
         {onOpenFolder && <DetailIcon icon={<FolderOpen/>} label={t("detail.action.folder")} aria-label={t("library.openFolder")} title={t("library.openFolder")} onClick={onOpenFolder}/>}
         {onIdentify && <DetailIcon icon={<Sparkles/>} label={t("detail.action.identify")} aria-label={t("remoteMatch.title")} title={t("remoteMatch.title")} disabled={identifyDisabled ?? false} onClick={onIdentify}/>}
         {onRefreshData && <DetailIcon icon={<RefreshCw/>} label={t("detail.action.refresh")} aria-label={t("remoteRefresh.action")} title={t("remoteRefresh.action")} disabled={refreshDataDisabled ?? false} onClick={onRefreshData}/>}
+        {onRename && <DetailIcon icon={<Pencil/>} label={t("library.rename")} aria-label={t("library.rename")} title={t("library.rename")} disabled={moveDisabled ?? false} onClick={onRename}/>}
+        {onMove && <DetailIcon icon={<FolderInput/>} label={t("library.move")} aria-label={t("library.move")} title={t("library.move")} disabled={moveDisabled ?? false} onClick={onMove}/>}
         {onDelete && <DetailIcon icon={<Trash2/>} label={t("common.delete")} aria-label={t("remoteDelete.title")} title={t("remoteDelete.title")} disabled={deleteDisabled ?? false} onClick={onDelete}/>}
       </div>
     </div>

@@ -193,6 +193,7 @@ import { reconcilePendingSignIns } from "./sign-in-issuance.js";
 import { consumeLegacySeed, migrateRememberedAccounts } from "./remembered-accounts-migration.js";
 import { MediaServerMatching } from "./media-server-match-title.js";
 import { MediaServerDeletions, type ServerTitles } from "./media-server-delete.js";
+import { MediaServerMoves } from "./media-server-moves.js";
 import { MediaServerMarks } from "./media-server-marks.js";
 import { MediaServerPersonal } from "./media-server-personal.js";
 import { MediaServerPlaybackReporter, closePlaybackReporting } from "./media-server-playing.js";
@@ -1275,14 +1276,36 @@ const remoteTitlesInUse = ({ provider, serverId, itemIds }: ServerTitles): boole
       return named(connection && { provider: connection.provider, serverId: connection.serverId, itemId });
     });
 };
+const remoteSearchesChanged = () => {
+  searchSessions?.invalidateContent();
+  catalogSearchSessions?.invalidateContent();
+};
+const mediaServerMoves = new MediaServerMoves({
+  file: path.join(DATA_DIR, "remote-moves.json"),
+  mediaServers,
+  connections: () => store.mediaConnections(),
+  remoteLibraries: () => store.remoteLibraries(),
+  rights: { may: (...asked) => libraryRights.may(...asked), require: (...asked) => libraryRights.require(...asked) },
+  localFiles: () => libraryFiles(),
+  localUnits: () => libraryUnits(),
+  libraryKey: (value) => libraryKey(value),
+  wirePath: (key) => wirePath(key),
+  busy: (items) => libraryPathBusy(items),
+  enqueue: (operation) => libraryOps.enqueue(operation),
+  queued: (moveId) => libraryOps.holdsRemoteMove(moveId),
+  inUse: remoteTitlesInUse,
+  carry: (titles) => mediaServerPersonal.carryMoved(titles),
+  settled: () => { remoteSearchesChanged(); mediaServerMarks.kick(); },
+  administrator: () => {
+    const admin = store.users().find((user) => user.role === "admin" && !user.disabled);
+    return admin && playbackAuthority(admin.id);
+  },
+});
 const remoteTitleChanges = {
   mediaServers,
-  inUse: remoteTitlesInUse,
+  inUse: (titles: ServerTitles) => remoteTitlesInUse(titles) || mediaServerMoves.holds(titles),
   markGone: (titles: ServerTitles) => mediaServerPersonal.forgetGoneTitles(titles),
-  forgetSearches: () => {
-    searchSessions?.invalidateContent();
-    catalogSearchSessions?.invalidateContent();
-  },
+  forgetSearches: remoteSearchesChanged,
   running: new Set<string>(),
 };
 const mediaServerDeletions = new MediaServerDeletions(remoteTitleChanges);
@@ -1305,7 +1328,9 @@ mediaServerGuard.start();
 const mediaServerMarks = new MediaServerMarks({
   connections: () => store.mediaConnections(),
   mediaServers,
-  unsent: (userId, connection) => mediaServerPersonal.unsent(userId, connection),
+  // The old id of a moved title would read as gone; the mark waits for the new one.
+  unsent: (userId, connection) => mediaServerPersonal.unsent(userId, connection)
+    .filter(({ itemId }) => !mediaServerMoves.holds({ provider: connection.provider, serverId: connection.serverId, itemIds: new Set([itemId]) })),
   settle: (userId, mark, rows) => mediaServerPersonal.settle(userId, mark, rows),
   authorityOf: playbackAuthority,
 });
@@ -4083,6 +4108,15 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
 const playbackUnder = (root: string) =>
   playingUnder(store.libraries(), playback.active().map((session) => session.stream.url), root);
 
+// The root follows the content, and only once all of it is across: a run that failed or
+// was cancelled left items behind, and those items are still under the old root. This
+// hangs off the job reaching its terminal state, so a job restored from disk after a
+// restart switches the root the same way.
+const switchRoot = switchRerootedRoot({
+  libraries: () => store.libraries(),
+  update: (mutate) => store.update(mutate),
+  switched: async () => { invalidateLibrary(); await refreshLibraryHealth(); markNfoLibraries(); },
+});
 const libraryOps = new LibraryOps({
   file: path.join(DATA_DIR, "library-ops.json"),
   pause: async (operation, item) => {
@@ -4131,6 +4165,7 @@ const libraryOps = new LibraryOps({
       if (libraryHealth.get(library.id)?.unreachable) return "library";
     }
     if (resolved && await playbackUnder(resolved.absolute)) return "playback";
+    if ("remoteMove" in operation && operation.remoteMove && mediaServerMoves.waits(operation.remoteMove)) return "playback";
     if (operation.op === "move" || operation.op === "copy") {
       const target = await resolveLibraryPath(store.libraries(), operation.target);
       if (target && await downloadingUnder(store.libraries(), queue.list(), target.absolute)) return "download";
@@ -4155,7 +4190,10 @@ const libraryOps = new LibraryOps({
       stillMay: await libraryRights.prepare({ id: operation.ownerUserId! }, asks),
       by: changedBy(findUserById(store.users(), operation.ownerUserId!)),
     } : {};
-    if (!journal.recorded) change.stillMay?.();
+    if (!journal.recorded) {
+      if ("remoteMove" in operation && operation.remoteMove) mediaServerMoves.assertMayRun(operation.remoteMove);
+      change.stillMay?.();
+    }
     libraryOpsWriting = operation.op === "move" || operation.op === "copy" || operation.op === "delete" || operation.op === "rename";
     try {
       if (operation.op === "move" || operation.op === "copy") {
@@ -4209,17 +4247,15 @@ const libraryOps = new LibraryOps({
       return {};
     } finally { libraryOpsWriting = false; }
   },
-  // The root follows the content, and only once all of it is across: a run that failed or
-  // was cancelled left items behind, and those items are still under the old root. This
-  // hangs off the job reaching its terminal state, so a job restored from disk after a
-  // restart switches the root the same way.
-  finished: switchRerootedRoot({
-    libraries: () => store.libraries(),
-    update: (mutate) => store.update(mutate),
-    switched: async () => { invalidateLibrary(); await refreshLibraryHealth(); markNfoLibraries(); },
-  }),
+  finished: async (job, operation) => {
+    await mediaServerMoves.finished(job, operation);
+    return switchRoot(job, operation);
+  },
 });
+await mediaServerMoves.load();
 await libraryOps.load();
+// Like the marks: a copy of an instance must not turn to the servers of the real one.
+if (!testInstance()) await mediaServerMoves.start();
 markNfoLibraries();
 artworks.protectFromEviction(file => {
   const id = path.basename(path.dirname(file));
@@ -4352,6 +4388,7 @@ registerMediaServerRoutes(app, {
   mediaSources: mediaServerSources,
   remotePersonal: mediaServerPersonal,
   deletions: mediaServerDeletions,
+  moves: mediaServerMoves,
   matching: mediaServerMatching,
   playbackReports,
   partyRecorder,
@@ -4615,7 +4652,7 @@ const flushDatabaseStores = async () => { await Promise.allSettled(databaseFlush
 const trackerShutdown = async () => {
   trackerScrobbler.stop();
   trackerConnect.stop();
-  await Promise.all([trackerWorker.stop(), trackerSync.stop(), mediaServerMarks.stop()]);
+  await Promise.all([trackerWorker.stop(), trackerSync.stop(), mediaServerMarks.stop(), mediaServerMoves.stop()]);
 };
 const shutdown = createShutdown({
   inFlight,

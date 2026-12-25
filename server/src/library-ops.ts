@@ -15,10 +15,11 @@ import { preserveDamaged, readStateFile } from "./state-file.js";
  *  the list. */
 export interface LibraryOpActor { ownerUserId?: string }
 
+/** `remoteMove` names the media-server title the files belong to, for a job asked for there. */
 export type LibraryOp = LibraryOpActor & (
-  | { op: "move"; items: string[]; target: string; confirmTypeMismatch?: boolean; units?: Record<string, string> }
+  | { op: "move"; items: string[]; target: string; confirmTypeMismatch?: boolean; units?: Record<string, string>; remoteMove?: string }
   | { op: "copy"; items: string[]; target: string; confirmTypeMismatch?: boolean; units?: Record<string, string> }
-  | { op: "rename"; items: string[]; names: Record<string, string> }
+  | { op: "rename"; items: string[]; names: Record<string, string>; remoteMove?: string }
   | { op: "reroot"; items: string[]; libraryId: string; from: string; to: string }
   | { op: "delete"; items: string[] }
   | { op: "favorite"; items: string[]; favorite: boolean }
@@ -244,6 +245,12 @@ export class LibraryOps {
         if (operation.op === "rename") return [...operation.items, ...operation.items.map((item) => posixJoin(posixDir(item), operation.names[item]!))];
         return operation.items;
       });
+  }
+
+  /** Whether a job of that media-server title still runs, or has not reported its end yet. */
+  holdsRemoteMove(id: string): boolean {
+    return this.jobs.some(({ operation, status, notifyPending }) => (operation.op === "move" || operation.op === "rename")
+      && operation.remoteMove === id && (!isTerminal(status) || notifyPending === true));
   }
 
   /** The folders a `reroot` job that has not finished moves between, as absolute paths: the root
