@@ -1,8 +1,8 @@
 # Kodi client: specification
 
 Status: step 1, a [trial add-on](../kodi/README.md), is built and waits for a real
-box. Written on 2026-12-25 against 0.8.77, after two trials in Kodi 21.2. The [roadmap](roadmap.md) owns the priority; this
-file owns the scope and the contracts. The screens are drawn in the
+box. Written on 2026-12-25 against 0.8.77, after trials in Kodi 21.2. The
+[roadmap](roadmap.md) owns the priority; this file owns the scope and the contracts. The screens are drawn in the
 [prototype](kodi-client-prototype/index.html).
 
 ## Outcome
@@ -305,8 +305,11 @@ the film. Back returned to the same card on each level. A panel over the running
 film took the OK button while the film played on. Kodi reported start, pause,
 seek, stop and end.
 
-**Not tried:** Jellyfin, Emby and Plex in Kodi (read in the code only), converted
-films, series, and anything on a real box.
+A converted film plays from the start or from a saved position. Kodi reports no length
+for it and ignores a seek, so a seek has to ask the server for a new start.
+
+**Not tried:** Jellyfin, Emby and Plex in Kodi (read in the code only), series, and
+anything on a real box.
 
 ## Vero 4K+
 

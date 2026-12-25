@@ -7,6 +7,9 @@ to find out whether the idea works on a real box.
 Not there yet: catalogues, search, title pages, series pages, folders, Jellyfin, Emby
 and Plex, addon subtitles, a password sign-in, automatic updates.
 
+A film the server has to convert plays and resumes, but cannot be seeked and shows no
+length.
+
 ## Build and test
 
 ```bash

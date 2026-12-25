@@ -66,5 +66,7 @@ class Report:
             self.saved = int(self.position)
 
     def finish(self):
-        self._save(True)
-        self._call(self.client.stop, self.id)
+        try:
+            self._save(True)
+        finally:
+            self._call(self.client.stop, self.id)

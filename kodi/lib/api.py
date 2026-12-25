@@ -1,5 +1,6 @@
 """Requests to the Stremio Offline server. No Kodi imports, so it runs under plain Python."""
 
+import http.client
 import json
 import os
 import threading
@@ -22,8 +23,15 @@ class _SameOriginOnly(urllib.request.HTTPRedirectHandler):
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if origin(newurl) != origin(req.full_url):
-            raise ApiError(code, "redirect", "The server sent the request elsewhere.")
+            before, after = urlsplit(req.full_url), urlsplit(newurl)
+            if before.scheme == "http" and after.scheme == "https" and before.hostname == after.hostname:
+                raise ApiError(0, "https", newurl)
+            raise ApiError(0, "redirect", "The server sent the request elsewhere.")
+        # Python before 3.11 does not know 308, which differs from 307 only in being permanent.
+        code = 307 if code == 308 else code
         return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    http_error_308 = urllib.request.HTTPRedirectHandler.http_error_302
 
 
 def origin(url):
@@ -43,7 +51,7 @@ def normalize_address(text):
         parts.port
     except ValueError:
         return None
-    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.query or parts.fragment:
+    if parts.scheme not in ("http", "https") or not parts.hostname or parts.username or parts.query or parts.fragment or any(one.isspace() for one in text):
         return None
     return text.rstrip("/")
 
@@ -124,11 +132,11 @@ class Client:
             with error:
                 try:
                     said = json.loads(error.read(65536).decode("utf-8"))
-                except (ValueError, OSError):
+                except (ValueError, OSError, http.client.HTTPException):
                     said = {}
             said = said if isinstance(said, dict) else {}
             raise ApiError(error.code, str(said.get("messageKey") or ""), str(said.get("error") or "")) from None
-        except (OSError, ValueError) as error:
+        except (OSError, ValueError, http.client.HTTPException) as error:
             raise ApiError(0, "unreachable", type(error).__name__) from None
 
     def json(self, path, body=None, method=None, timeout=None):
@@ -141,6 +149,15 @@ class Client:
             raise ApiError(0, "not-the-app", "The answer is not from Stremio Offline.") from None
 
     # What the add-on asks for.
+
+    def secure_base(self):
+        """The https address this server sends to instead, or None."""
+        try:
+            self.status()
+        except ApiError as error:
+            if error.key == "https" and str(error).endswith("/api/status"):
+                return str(error)[:-len("/api/status")]
+        return None
 
     def status(self):
         said = self.json("/api/status", timeout=8)

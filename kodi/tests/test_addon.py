@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import stat
 import tempfile
 import threading
@@ -65,7 +66,7 @@ class ClientTest(unittest.TestCase):
     def test_addresses(self):
         self.assertEqual(normalize_address(" 192.168.1.10:8090/ "), "http://192.168.1.10:8090")
         self.assertEqual(normalize_address("https://films.example/app"), "https://films.example/app")
-        for bad in ("", None, "ftp://nas", "http://", "http://me:secret@nas", "http://nas:port", "http://nas/?a=1"):
+        for bad in ("", None, "ftp://nas", "http://", "http://me:secret@nas", "http://nas:port", "http://nas/?a=1", "192.168.1. 10:8090"):
             self.assertIsNone(normalize_address(bad), bad)
 
     def test_the_cookie_is_kept_for_its_own_server_only(self):
@@ -110,6 +111,34 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(ApiError) as caught:
             Client("http://127.0.0.1:1").status()
         self.assertEqual(caught.exception.status, 0)
+
+    def test_an_answer_that_breaks_off_or_is_not_http_is_an_api_error(self):
+        for said in (b"SSH-2.0-OpenSSH_9\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{", b""):
+            with socket.create_server(("127.0.0.1", 0)) as door:
+                def once():
+                    peer, _ = door.accept()
+                    with peer:
+                        peer.recv(65536)
+                        peer.sendall(said)
+                threading.Thread(target=once, daemon=True).start()
+                with self.assertRaises(ApiError) as caught:
+                    Client("http://127.0.0.1:%d" % door.getsockname()[1]).status()
+                self.assertEqual((caught.exception.status, caught.exception.key), (0, "unreachable"), said)
+
+    def test_a_server_that_moved_to_https_says_where(self):
+        for code in (301, 302, 308):
+            server = self.serve({"/app/api/status": (code, {"Location": "https://127.0.0.1/app/api/status"}, None)})
+            client = Client(server.base + "/app")
+            with self.assertRaises(ApiError) as caught:
+                client.status()
+            self.assertEqual((caught.exception.status, caught.exception.key), (0, "https"), code)
+            self.assertEqual(client.secure_base(), "https://127.0.0.1/app")
+        server = self.serve({"/api/status": (301, {"Location": "https://other.example/api/status"}, None)})
+        self.assertIsNone(Client(server.base).secure_base())
+
+    def test_a_permanent_redirect_on_the_same_server_is_followed(self):
+        server = self.serve({"/api/status": (308, {"Location": "/status"}, None), "/status": (200, {}, {"status": "ok"})})
+        self.assertEqual(Client(server.base).status(), {"status": "ok"})
 
     def test_one_failing_half_does_not_hide_the_other_sources(self):
         server = self.serve({"/api/streams/movie/tt1": (200, {}, [{"sourceId": "s"}])})
@@ -219,6 +248,18 @@ class ReportTest(unittest.TestCase):
         report.tick(1, 900, 6000, False)
         report.finish()
         self.assertFalse(report.lost)
+
+
+    def test_the_session_ends_even_when_the_last_save_breaks(self):
+        class Broken(Told):
+            def save_progress(self, body):
+                raise RuntimeError()
+        told = Broken()
+        report = Report(told, "p", {"key": "movie:tt1"})
+        report.tick(0, 10, 6000, False)
+        with self.assertRaises(RuntimeError):
+            report.finish()
+        self.assertEqual(told.calls[-1], ("stop",))
 
 
 class PackTest(unittest.TestCase):

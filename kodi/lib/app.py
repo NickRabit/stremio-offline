@@ -50,7 +50,7 @@ def say(words):
 
 def explain(error):
     if error.status == 0:
-        return text(32005) if error.key in ("not-the-app", "redirect") else text(32002)
+        return text(32005) if error.key in ("not-the-app", "redirect", "https") else text(32002)
     if error.status == 401:
         return text(32031)
     if error.status in (403, 404):
@@ -140,6 +140,9 @@ class Pairing(xbmcgui.WindowXMLDialog):
                 pass
         except ApiError as error:
             self.error = error
+        except Exception as error:
+            log("pairing failed: %s" % type(error).__name__, xbmc.LOGERROR)
+            self.error = ApiError(0, "not-the-app")
         self.close()
 
     def _one_code(self):
@@ -254,6 +257,10 @@ class Home(xbmcgui.WindowXML):
                 self.leave("auth")
             elif not self.shown:
                 self._fail("%s. %s" % (text(32012), explain(error)))
+        except Exception as error:
+            log("Home failed: %s line %s" % (type(error).__name__, error.__traceback__.tb_lineno), xbmc.LOGERROR)
+            if turn == self.round and not self.closing and not self.shown:
+                self._fail(text(32012))
 
     def _fail(self, words):
         self.setProperty("problem", words)
@@ -347,6 +354,8 @@ class Home(xbmcgui.WindowXML):
     def _open(self, card):
         try:
             play(self, card)
+        except Left:
+            pass
         except ApiError as error:
             if error.status == 401:
                 self.leave("auth")
@@ -361,13 +370,24 @@ class Home(xbmcgui.WindowXML):
             self.busy.release()
 
 
-def choose_source(client, target):
+class Left(Exception):
+    """Home was closed while a title was being opened."""
+
+
+def stay(home):
+    if home.closing or monitor.abortRequested():
+        raise Left()
+
+
+def choose_source(home, target):
+    client = home.client
     wait = xbmcgui.DialogProgressBG()
     wait.create("Stremio Offline", text(32034))
     try:
         found = [one for one in map(model.source, client.sources(target[1], target[2])) if one]
     finally:
         wait.close()
+    stay(home)
     if not found:
         say(text(32026))
         return None
@@ -382,17 +402,19 @@ def play(home, card):
         raw = client.library_source(target[1])
         chosen = {"id": raw["sourceId"], "stableKey": raw.get("stableKey"), "addonKey": None}
     else:
-        chosen = choose_source(client, target)
+        chosen = choose_source(home, target)
         if not chosen:
             return
     start = 0
     known = client.progress(card["progressKey"]) or {}
+    stay(home)
     position, duration = known.get("position") or card["position"], known.get("duration") or card["duration"]
     if position > 30 and duration and position / duration < 0.94:
         at = xbmcgui.Dialog().contextmenu([text(32028) % model.seconds(position), text(32029)])
         if at < 0:
             return
         start = position if at == 0 else 0
+    stay(home)
 
     wait = xbmcgui.DialogProgressBG()
     wait.create("Stremio Offline", text(32035))
@@ -406,11 +428,14 @@ def play(home, card):
     finally:
         wait.close()
     if not opened:
+        stay(home)
         return say(text(32030))
     direct = opened.get("mode") == "direct"
     progress = {"key": card["progressKey"], "title": card["name"]}
     if target[0] == "title":
         progress.update({"type": target[1], "id": target[2]})
+    else:
+        progress["path"] = target[1]
     if card["series"]:
         progress["series"] = card["series"]
     for name in ("addonKey", "stableKey"):
@@ -419,6 +444,7 @@ def play(home, card):
     report = Report(client, opened["id"], progress, start, 0 if direct else opened.get("offset") or 0)
     started = False
     try:
+        stay(home)
         address = client.url(opened["url"])
         if not address:
             raise ApiError(0, "foreign")
@@ -455,7 +481,8 @@ def watch(home, player, address, report, asked, opened, settings):
         except RuntimeError:
             ours = False
         now = time.time()
-        if ours and duration > 0:
+        # A film still being converted has no length yet.
+        if ours and (duration > 0 or position > 0):
             if began is None:
                 began = now
                 home.film = address
@@ -463,7 +490,7 @@ def watch(home, player, address, report, asked, opened, settings):
             if not told and now - began > 5:
                 told = True
                 note_film(opened, settings)
-            full = duration if opened.get("mode") == "direct" else opened.get("duration") or duration + report.offset
+            full = duration if opened.get("mode") == "direct" else opened.get("duration") or 0
             report.tick(now, position, full, xbmc.getCondVisibility("Player.Paused"))
         elif began is not None:
             return True
@@ -520,6 +547,10 @@ def connect():
             ADDON.setSetting("server", address)
             return client
         except ApiError as error:
+            secure = client.secure_base() if error.key == "https" else None
+            if secure:
+                address = secure
+                continue
             again = xbmcgui.Dialog().yesnocustom("Stremio Offline", explain(error), text(32020), text(32004), text(32003))
             if again in (-1, 2):
                 return None
