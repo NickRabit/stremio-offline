@@ -25,6 +25,8 @@ const BEFORE_GONE_MS = 5_000;
 /** Jellyfin and Emby gather what they were told for a minute before they look. */
 const FIRST_LOOK_MS: Record<MediaServerKind, number> = { plex: 3_000, jellyfin: 62_000, emby: 62_000 };
 const NEXT_LOOK_MS = 15_000;
+/** Jellyfin reads a show again just after it appears, and can lose its episodes from the list. */
+const SHOW_LOOK_MS = 30_000;
 const LOOK_MAX_MS = 6 * 60 * 60_000;
 /** From this look on the server is asked again each time, and Plex for the whole library. */
 const ASK_AGAIN_FROM = 3;
@@ -51,7 +53,7 @@ export interface MovePreview {
 }
 
 interface Waiting { file: PlacedFile; to: string }
-interface Moved { at: string; asked?: true; gone: PlaceToLook[]; came: PlaceToLook[]; waiting: Waiting[] }
+interface Moved { at: string; asked?: true; gone: PlaceToLook[]; came: PlaceToLook[]; waiting: Waiting[]; shows?: Array<{ id: string; libraryId: string }> }
 
 /** One move from the moment it is queued until the server shows the title at its new place. */
 interface PendingMove {
@@ -391,7 +393,7 @@ export class MediaServerMoves {
     const places = operation.op === "move" || operation.op === "rename"
       ? operation.items.flatMap((item) => this.serverPlaces(move, destination(operation, item) ?? "").map(({ path: place }) => place)) : [];
     return this.moves.some((other) => other.provider === move.provider && other.serverId === move.serverId
-      && other.moved?.gone.some((left) => places.some((place) => placesMeet(left.path, place))));
+      && other.moved?.waiting.length && other.moved.gone.some((left) => places.some((place) => placesMeet(left.path, place))));
   }
 
   private schedule(): void {
@@ -444,6 +446,20 @@ export class MediaServerMoves {
       const administrator = this.deps.administrator();
       if (!administrator) throw new MediaServerError("unavailable", "No administrator can look at the server.");
       const { provider, token, read } = await this.deps.mediaServers.openServer(administrator, connection.id);
+      if (moved.asked && !moved.waiting.length && moved.shows) {
+        for (const show of moved.shows) {
+          const library = this.deps.remoteLibraries().find(({ id }) => id === show.libraryId);
+          if (!library || !provider.refreshItem) continue;
+          const { total } = await read(() => provider.pageItems(token, connection.accountId, { kind: "item", id: show.id }, providerLibraryScope(library), { limit: 1 }));
+          if (total) continue;
+          await read(() => provider.refreshItem!(token, show.id));
+          log("INFO", "A moved series had no episodes on the media server, which was asked to read it again", about);
+        }
+        this.drop(move);
+        await this.save();
+        this.deps.settled(move.connectionId);
+        return;
+      }
       const again = look.count >= ASK_AGAIN_FROM;
       if (!moved.asked || again) {
         const whole = again;
@@ -490,6 +506,9 @@ export class MediaServerMoves {
             if (files.some((file) => !moved.came.some((place) => within(file.path, place.path)))) strange.add(to.seriesId);
           }
           note(items, move, library, taken, strange);
+          if (move.type === "series" && move.provider !== "plex") for (const id of unique(taken.flatMap(({ to }) => to.seriesId ?? []))) {
+            if (!moved.shows?.some((show) => show.id === id)) (moved.shows ??= []).push({ id, libraryId: library.id });
+          }
           unsure ||= move.provider === "plex" && taken.length < pairs.length && look.count < WHOLE_TITLE_LOOKS;
           const done = new Set(taken.map(({ from }) => from));
           open = open.filter((entry) => !done.has(entry.file));
@@ -504,7 +523,8 @@ export class MediaServerMoves {
         look.at = this.now() + (unsure ? FIRST_LOOK_MS.plex : Math.min(NEXT_LOOK_MS * 2 ** (look.count - 1), LOOK_MAX_MS));
       }
       if (moved.waiting.length) return;
-      this.drop(move);
+      if (moved.shows) look.at = this.now() + SHOW_LOOK_MS;
+      else this.drop(move);
       await this.save();
       this.deps.settled(move.connectionId);
       log("INFO", "The media server shows a moved title at its new place", about);

@@ -2805,6 +2805,13 @@ test("a whole series takes its seasons and episodes along; one moved episode lea
       const rows = Object.values(harness.store.userData(BOB).remoteMedia ?? {}) as Array<{ itemId: string; series?: { id?: string } }>;
       assert.deepEqual(rows.map((row) => [row.itemId, row.series?.id]).sort(), whole ? [["f1", "new"], ["new", "new"]] : [["f1", "kids"], ["show", "show"]]);
       assert.equal(harness.local.timers.length, whole ? 1 : 0, "the other episode of the series is still awaited");
+      if (!whole) return;
+      harness.server.files.push(episode("f2", 2, "new", "Kids/Show/2.mkv"));
+      await harness.local.pass();
+      assert.equal(harness.moves.holds({ provider: "jellyfin", serverId: "server-1", itemIds: new Set(["show", "e2", "new"]) }), false);
+      assert.deepEqual(harness.server.refreshed, [], "the server is given a while");
+      await harness.local.pass();
+      assert.deepEqual([harness.server.refreshed, harness.local.timers.length], [["new"], 0], "it lost the episodes of the show");
     });
   }
 });
@@ -2872,6 +2879,9 @@ test("a series put into the folder of another one gives it no favourite of its o
     harness.server.files[0] = episode("f1", 1, "other", "Other/Show/1.mkv");
     await harness.local.pass();
     assert.deepEqual(bobsRows(harness), ["f1", "show"]);
+    harness.server.items.other = [harness.server.detailOf.e1!];
+    await harness.local.pass();
+    assert.deepEqual(harness.server.refreshed, [], "its episodes are listed");
     assert.equal(harness.local.timers.length, 0);
   });
 });
