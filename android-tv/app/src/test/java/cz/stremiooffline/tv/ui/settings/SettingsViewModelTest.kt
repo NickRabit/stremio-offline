@@ -138,6 +138,7 @@ class SettingsViewModelTest {
   @Test
   fun `source profiles added while the app runs are offered on the next visit`() = runTest(dispatcher) {
     val api = fake()
+    api.sourceProfilesValue = listOf(SourceProfileDto(id = "rule:first"))
     val viewModel = SettingsViewModel(api, onLocale = {})
     advanceUntilIdle()
     val profiles = listOf(SourceProfileDto(id = "rule:added"))
