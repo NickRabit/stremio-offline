@@ -24,9 +24,10 @@ import { MediaServerSources } from "../media-server-sources.js";
 import { MediaServerError } from "../media-server-types.js";
 import type { PlaybackManager } from "../playback.js";
 import { RangeCache } from "../range-cache.js";
+import { sourcePace } from "../conversion-pace.js";
 import { mp4Patches, mp4SourceKey } from "../mp4-layout.js";
 import { RemoteReadAhead, type OpenRange } from "../remote-read-ahead.js";
-import { SharedRemoteReads } from "../shared-remote-read.js";
+import { SHARED_READ_LIMITS, SharedRemoteReads } from "../shared-remote-read.js";
 import { isUserAllowed } from "../roles.js";
 import type { StatsLog } from "../stats.js";
 import { defaultInstanceSettings, defaultPrefs, type Store } from "../store.js";
@@ -186,6 +187,7 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
     SOURCE_RETRY_MS: 400,
     SOURCE_RESUMES: 5,
     SOURCE_HEADER_MS: 30_000,
+    SOURCE_SILENT_MS: 15_000,
     SOURCE_QUIET_HEADER_MS: 6_000,
     ...over,
   };
@@ -2225,6 +2227,233 @@ test("a media-server hand-over that runs past the range is cancelled at the sour
   assert.deepEqual(Buffer.from(await response.arrayBuffer()), file.subarray(0, 192));
   await waitFor(() => cancelled);
 });
+
+test("a source that stops sending without closing the connection is asked again from the next byte", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { SOURCE_SILENT_MS: 60 });
+  t.after(harness.close);
+  const file = filmBytes(256);
+  const host = await scriptedHost(t, (req, res, index) => {
+    const part = partOf(file, String(req.headers.range));
+    res.writeHead(206, part.headers);
+    if (index === 0) return void res.write(file.subarray(0, 100));
+    res.end(file.subarray(part.start, part.end + 1));
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-255" }, signal: AbortSignal.timeout(3_000) });
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), file);
+  assert.deepEqual(host.ranges, ["bytes=0-255", "bytes=100-255"]);
+});
+
+test("the wait for a source's first answer counts as waiting for the source", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
+  t.after(harness.close);
+  const file = filmBytes(256);
+  const host = await scriptedHost(t, (req, res) => { setTimeout(() => answerPart(req, res, file), 120); });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+  harness.playbackOwners.set("pb_waits", { owner: ADA, resourceId });
+  harness.playback.touch = () => undefined;
+  t.after(() => { harness.playbackOwners.delete("pb_waits"); sourcePace.forget("pb_waits"); });
+
+  await (await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" } })).arrayBuffer();
+  assert.ok(sourcePace.read("pb_waits").sourceMs >= 110, `waited ${sourcePace.read("pb_waits").sourceMs} ms`);
+});
+
+test("the wait for a source counts while it lasts, through its silence and the pick-up", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true, SOURCE_SILENT_MS: 60, SOURCE_HEADER_MS: 5_000 });
+  t.after(harness.close);
+  const file = filmBytes(256);
+  // Without ranges in its first answer it is read by the ordinary transfer, not in blocks.
+  const host = await scriptedHost(t, (req, res, index) => {
+    if (index > 1) return;
+    if (index === 0) return void res.writeHead(200, { "content-type": "video/x-msvideo", "content-length": 256 }).end(file);
+    res.writeHead(206, partOf(file, String(req.headers.range)).headers);
+    res.write(file.subarray(0, 100));
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+  harness.playbackOwners.set("pb_waits_on", { owner: ADA, resourceId });
+  harness.playback.touch = () => undefined;
+  t.after(() => { harness.playbackOwners.delete("pb_waits_on"); sourcePace.forget("pb_waits_on"); });
+
+  const leave = new AbortController();
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" }, signal: leave.signal });
+  void response.arrayBuffer().catch(() => undefined);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal(host.ranges.length, 3, "the pick-up is still waiting for its answer");
+  assert.ok(sourcePace.read("pb_waits_on").sourceMs >= 350, `waited ${sourcePace.read("pb_waits_on").sourceMs} ms`);
+  leave.abort();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const after = sourcePace.read("pb_waits_on").sourceMs;
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.equal(sourcePace.read("pb_waits_on").sourceMs, after, "nobody waits once the reader has left");
+});
+
+for (const where of ["addon", "media server"] as const) {
+  test(`the first wait of a new conversion is its own before the start has answered (${where})`, async (t) => {
+    const id = `pb_new_${where.length}`;
+    const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
+    t.after(harness.close);
+    t.after(() => sourcePace.forget(id));
+    const file = filmBytes(256);
+    if (where === "addon") {
+      const host = await scriptedHost(t, (req, res) => { res.writeHead(206, partOf(file, String(req.headers.range)).headers); res.flushHeaders(); });
+      harness.useSource({ url: `${host.base}/film.avi` } as StreamItem);
+    } else {
+      const sources = harness.mediaSources as unknown as { open(...args: unknown[]): Promise<Response>; assertCurrent(): void; authorize(): Promise<void> };
+      sources.assertCurrent = () => undefined;
+      sources.authorize = async () => undefined;
+      sources.open = () => new Promise<Response>(() => undefined);
+      harness.useSource({ url: sealedRemote() } as StreamItem);
+    }
+    let waited = 0;
+    harness.playback.start = async (stream: StreamItem, _caps: unknown, options: { onSession?: (name: string) => void }) => {
+      options.onSession?.(id);
+      // What FFmpeg does while the start waits for its first segments.
+      await fetch(`${harness.base}${registry.path(stream)}`, { headers: { "x-user": "ada", range: "bytes=0-" }, signal: AbortSignal.timeout(250) }).catch(() => undefined);
+      waited = sourcePace.read(id).sourceMs;
+      return { id, url: `/api/playback/${id}/0/master.m3u8` };
+    };
+    const response = await api(harness.base, "/api/playback", { method: "POST", user: "ada", body: {} });
+    assert.equal(response.status, 201);
+    assert.ok(waited >= 200, `waited ${waited} ms`);
+  });
+}
+
+test("a conversion's source that sends only its headers is given up on", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true, SOURCE_HEADER_MS: 150 });
+  t.after(harness.close);
+  const file = filmBytes(256);
+  const host = await scriptedHost(t, (req, res, index) => {
+    if (index === 0) return void res.writeHead(200, { "content-type": "video/x-msvideo", "content-length": 256 }).end(file);
+    res.writeHead(206, partOf(file, String(req.headers.range)).headers);
+    res.flushHeaders();
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" }, signal: AbortSignal.timeout(3_000) });
+  assert.ok(response.status >= 500, `${response.status}`);
+});
+
+test("a media server's pauses inside the film count as waiting for the source, and a slow reader does not", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
+  t.after(harness.close);
+  const sources = harness.mediaSources as unknown as { open(...args: unknown[]): Promise<Response>; assertCurrent(): void };
+  sources.assertCurrent = () => undefined;
+  // No range in the answer, so the read-ahead leaves the film to the ordinary transfer.
+  sources.open = async () => {
+    let pieces = 0;
+    return new Response(new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        await new Promise((resolve) => setTimeout(resolve, 150));
+        if (++pieces > 2) controller.close(); else controller.enqueue(new Uint8Array(1024));
+      },
+    }, { highWaterMark: 0 }), { status: 200, headers: { "content-type": "video/x-matroska" } });
+  };
+  const resourceId = registry.mediaStream({ url: sealedRemote() } as StreamItem, ADA).resourceId;
+  harness.playbackOwners.set("pb_remote", { owner: ADA, resourceId });
+  harness.playback.touch = () => undefined;
+  t.after(() => { harness.playbackOwners.delete("pb_remote"); sourcePace.forget("pb_remote"); });
+
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" } });
+  assert.equal((await response.arrayBuffer()).byteLength, 2048);
+  const { sourceMs, readerMs, bytes } = sourcePace.read("pb_remote");
+  assert.ok(sourceMs >= 420, `waited ${sourceMs} ms`);
+  assert.ok(readerMs < 100, `the reader took ${readerMs} ms`);
+  assert.equal(bytes, 2048);
+});
+
+test("a block that sends only its headers counts as waiting for the source", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { internalMediaRequest: () => true });
+  t.after(harness.close);
+  const file = filmBytes(256);
+  const host = await scriptedHost(t, (req, res) => { res.writeHead(206, partOf(file, String(req.headers.range)).headers); res.flushHeaders(); });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+  harness.playbackOwners.set("pb_block", { owner: ADA, resourceId });
+  harness.playback.touch = () => undefined;
+  t.after(() => { harness.playbackOwners.delete("pb_block"); sourcePace.forget("pb_block"); });
+
+  await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" }, signal: AbortSignal.timeout(250) }).catch(() => undefined);
+  assert.ok(sourcePace.read("pb_block").sourceMs >= 200, `waited ${sourcePace.read("pb_block").sourceMs} ms`);
+});
+
+test("a television's open-ended read and its seek ride out a silent source", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { SOURCE_SILENT_MS: 60, sharedReads: new SharedRemoteReads({ ...SHARED_READ_LIMITS, silentMs: 60 }) });
+  t.after(harness.close);
+  const file = filmBytes(4 * 1024 * 1024);
+  const heard = new Set<number>();
+  // Every first read from a place goes silent halfway; the pick-up from the next byte runs through.
+  const host = await scriptedHost(t, (req, res) => {
+    const part = partOf(file, String(req.headers.range));
+    res.writeHead(206, part.headers);
+    if (heard.has(part.start) || heard.size >= 2) return void res.end(file.subarray(part.start, part.end + 1));
+    heard.add(part.start);
+    res.write(file.subarray(part.start, part.start + 1024 * 1024));
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.mkv` } as StreamItem, ADA).resourceId;
+  const read = (from: number, signal: AbortSignal) => fetch(`${harness.base}/api/media/${resourceId}`, {
+    headers: { "x-user": "ada", "user-agent": "okhttp/5.1.0", range: `bytes=${from}-` }, signal,
+  });
+
+  const left = new AbortController();
+  const first = (await read(0, left.signal)).body!.getReader();
+  await first.read();
+  left.abort();
+  await first.read().catch(() => undefined);
+  const seek = 2 * 1024 * 1024 + 17;
+  const [start, moved] = await Promise.all([0, seek].map(async (from) =>
+    Buffer.from(await (await read(from, AbortSignal.timeout(5_000))).arrayBuffer())));
+  assert.ok(start!.equals(file), "the film from its beginning is whole");
+  assert.ok(moved!.equals(file.subarray(seek)), "so is the one from the place sought");
+});
+
+test("a player that stops reading is not taken for a silent source", async (t) => {
+  const harness = await mount(new RemoteReadAhead(), { SOURCE_SILENT_MS: 60 });
+  t.after(harness.close);
+  const file = filmBytes(24 * 1024 * 1024);
+  const host = await scriptedHost(t, (req, res) => {
+    const part = partOf(file, String(req.headers.range));
+    res.writeHead(206, part.headers);
+    res.end(file.subarray(part.start, part.end + 1));
+  });
+  const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+
+  const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-" } });
+  const reader = response.body!.getReader();
+  const parts: Uint8Array[] = [(await reader.read()).value!];
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+  }
+  assert.ok(Buffer.concat(parts).equals(file));
+  assert.equal(host.ranges.length, 1, "the connection the player let stand was kept");
+});
+
+for (const [name, apart, whole] of [["far apart", 31_000, true], ["close together", 1_000, false]] as const) {
+  test(`a transfer that breaks more often than it may be picked up, ${name}`, async (t) => {
+    const harness = await mount();
+    t.after(harness.close);
+    const file = filmBytes(256);
+    let now = Date.now();
+    t.mock.method(Date, "now", () => now);
+    const host = await scriptedHost(t, (req, res, index) => {
+      const part = partOf(file, String(req.headers.range));
+      res.writeHead(206, part.headers);
+      now += apart;
+      if (index >= 8) return void res.end(file.subarray(part.start, part.end + 1));
+      res.write(file.subarray(part.start, part.start + 20));
+      setTimeout(() => res.destroy(), 10);
+    });
+    const resourceId = registry.mediaStream({ url: `${host.base}/film.avi` } as StreamItem, ADA).resourceId;
+
+    const response = await fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: "bytes=0-255" } });
+    const got = await response.arrayBuffer().then((bytes) => Buffer.from(bytes), () => undefined);
+    if (whole) assert.deepEqual(got, file);
+    else assert.equal(got, undefined);
+    assert.equal(host.ranges.length, whole ? 9 : 6);
+  });
+}
 
 test("an ordinary addon transfer resumed with the wrong part of the file is cut, never spliced", async (t) => {
   const harness = await mount();

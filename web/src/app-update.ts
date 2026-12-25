@@ -99,11 +99,22 @@ export function takeUpdateResume(): { view?: string; account?: string; expected?
   };
 }
 
+/** How long a reload may take to arrive before the page is taken to stay after all. */
+const RELOAD_MS = 15_000;
+let reloadUntil = 0;
+
+/** True while the page is being loaded again: a step through the history would cancel it. */
+export const reloadingPage = (): boolean => performance.now() < reloadUntil;
+
+/** Every reload goes through here. A menu that has just closed steps back a moment later, and a
+ *  reload still waiting for its answer would be dropped for that step. */
 export function reloadPage(): void {
+  reloadUntil = performance.now() + RELOAD_MS;
   (reloadOverride ?? (() => window.location.reload()))();
 }
 
 export function setReloadForTests(reload: (() => void) | null): void {
+  reloadUntil = 0;
   reloadOverride = reload;
 }
 

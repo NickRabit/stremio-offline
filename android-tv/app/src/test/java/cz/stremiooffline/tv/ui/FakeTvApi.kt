@@ -70,6 +70,7 @@ import cz.stremiooffline.tv.data.RemoteItemStatePatch
 import cz.stremiooffline.tv.data.RemoteItemsPageDto
 import cz.stremiooffline.tv.data.RemoteLibraryDto
 import cz.stremiooffline.tv.data.RemotePersonalPage
+import cz.stremiooffline.tv.data.PlayingTracks
 import cz.stremiooffline.tv.data.RemotePlaybackReport
 import cz.stremiooffline.tv.data.RemotePreviewDto
 import cz.stremiooffline.tv.data.SearchStateDto
@@ -1486,7 +1487,7 @@ open class FakeTvApi : TvApi, ProfileApi {
   val escalatedTimes: MutableList<Double> = mutableListOf()
 
   /** A forced conversion, as the server answers it: no copy left in the session. */
-  override suspend fun escalatePlayback(id: String, time: Double): PlaybackDescriptorDto {
+  override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?, copy: Boolean): PlaybackDescriptorDto {
     escalatedTimes += time
     return PlaybackDescriptorDto(
       id = id,

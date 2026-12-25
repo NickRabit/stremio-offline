@@ -1,4 +1,5 @@
 import { Component, createRef, type ErrorInfo, type ReactNode } from "react";
+import { reloadPage } from "./app-update";
 import { t } from "./i18n";
 
 type ViewBoundaryProps = {
@@ -8,7 +9,7 @@ type ViewBoundaryProps = {
   resetKey: string;
   /** Present only where the view covers the screen (the player): adds a Close button. */
   onClose?: () => void;
-  /** Overridable for tests; defaults to window.location.reload(). */
+  /** Overridable for tests; defaults to reloadPage(). */
   reload?: () => void;
   /** Added to the fallback where the container styles its children by class. */
   fallbackClassName?: string;
@@ -55,7 +56,7 @@ export class ViewBoundary extends Component<ViewBoundaryProps, ViewBoundaryState
       <p>{t("viewError.message")}</p>
       <div className="view-error-actions">
         <button type="button" ref={this.retryButton} onClick={() => this.setState({ failed: false })}>{t("common.retry")}</button>
-        <button type="button" onClick={() => (this.props.reload ?? (() => window.location.reload()))()}>{t("viewError.reload")}</button>
+        <button type="button" onClick={() => (this.props.reload ?? reloadPage)()}>{t("viewError.reload")}</button>
         {this.props.onClose && <button type="button" onClick={this.props.onClose}>{t("common.close")}</button>}
       </div>
     </div>;

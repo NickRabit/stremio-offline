@@ -51,6 +51,22 @@ export interface KeptStart { parts: Buffer[]; length: number; end: number; answe
  *  otherwise get it as one copy. */
 const MAX_PIECE = 1024 * 1024;
 
+/** Counts the breaks of one transfer that come close together. A host may drop a connection every
+ *  few minutes for the whole length of a film; each is a new hiccup as long as bytes came in
+ *  between, and only a host that keeps breaking runs out of pick-ups. */
+export const breakCounter = () => {
+  let count = 0;
+  let at = 0;
+  let reached = -1;
+  return (position: number): number => {
+    const now = Date.now();
+    if (now - at > 30_000 && position > reached) count = 0;
+    at = now;
+    reached = position;
+    return ++count;
+  };
+};
+
 /** Asks the source again from `from` after the transfer broke off, or -- `resumed` -- once a
  *  read that let go of its source while nobody followed it is wanted again. */
 export type ReopenSource = (from: number, signal: AbortSignal, resumed?: boolean) => Promise<AsyncIterable<Uint8Array>>;
@@ -310,7 +326,8 @@ export class SharedRead {
     current: () => AsyncIterable<Uint8Array>, replace: (next: AsyncIterable<Uint8Array>) => void,
     watch: () => void, quiet: () => void, end: number, reopen: ReopenSource, resumes: number,
   ): Promise<void> {
-    for (let resumed = 0; ;) {
+    const broken = breakCounter();
+    for (;;) {
       try {
         watch();
         for await (const chunk of current()) {
@@ -375,8 +392,7 @@ export class SharedRead {
           this.lastArrival = Date.now();
           continue;
         }
-        if (resumed >= resumes) return this.fail(error);
-        resumed += 1;
+        if (broken(this.filled) > resumes) return this.fail(error);
         quiet();
         const mark = this.suspensions;
         const asking = new AbortController();

@@ -905,7 +905,9 @@ class ApiClient(
         json.encodeToString(TrackAudioRequest.serializer(), TrackAudioRequest(change.index, change.time))
       }
       is TrackChange.Subtitle -> json.encodeToString(TrackSubtitleRequest.serializer(), TrackSubtitleRequest(change.index, change.time))
-      is TrackChange.Quality -> trackJson.encodeToString(TrackQualityRequest.serializer(), TrackQualityRequest(change.quality, change.time))
+      is TrackChange.Quality -> change.playing?.let {
+        trackJson.encodeToString(TrackQualityPlayingRequest.serializer(), TrackQualityPlayingRequest(change.quality, change.time, it.audio, it.subtitle))
+      } ?: trackJson.encodeToString(TrackQualityRequest.serializer(), TrackQualityRequest(change.quality, change.time))
     }
     return request(Request.Builder().url(address.resolve("/api/playback/$id/track")).post(payload.toRequestBody(mediaType)).build(), playbackClient)
       .decode<PlaybackDescriptorDto>() ?: throw ApiError(ApiFailure.Generic)
@@ -927,8 +929,15 @@ class ApiClient(
     request(Request.Builder().url(address.resolve("/api/playback/$id/status")).get().build(), statusClient)
       .decode<PlaybackStatusDto>()
 
-  override suspend fun escalatePlayback(id: String, time: Double): PlaybackDescriptorDto {
-    val payload = json.encodeToString(TimeRequest.serializer(), TimeRequest(time))
+  override suspend fun escalatePlayback(id: String, time: Double, playing: PlayingTracks?, copy: Boolean): PlaybackDescriptorDto {
+    val payload = buildJsonObject {
+      put("time", time)
+      if (copy) put("stalled", true)
+      if (playing != null) {
+        put("audio", playing.audio)
+        put("subtitle", playing.subtitle)
+      }
+    }.toString()
     return request(Request.Builder().url(address.resolve("/api/playback/$id/escalate")).post(payload.toRequestBody(mediaType)).build(), playbackClient)
       .decode<PlaybackDescriptorDto>() ?: throw ApiError(ApiFailure.Generic)
   }
@@ -1927,6 +1936,9 @@ private data class TrackSubtitleRequest(val subtitle: Int?, val time: Double)
 
 @Serializable
 private data class TrackQualityRequest(val quality: Int?, val time: Double)
+
+@Serializable
+private data class TrackQualityPlayingRequest(val quality: Int?, val time: Double, val audio: Int, val subtitle: Int?)
 
 @Serializable
 private data class ProgressRequest(

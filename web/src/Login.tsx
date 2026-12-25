@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { ChevronLeft, CirclePlay, KeyRound, Languages, LogOut, ShieldAlert, Smartphone } from "lucide-react";
+import { reloadPage } from "./app-update";
 import { announceAccountChange, api, ApiError, describeError } from "./api";
 import type { DesktopRecoveryKeyStatus, Session, TwoFactorApp, TwoFactorStatus } from "./types";
 import { SettingControl, SettingsSectionHead } from "./settings-ui";
@@ -76,7 +77,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
     const next = current && !("setup" in current) && current.username === signedIn.username ? current : signedIn;
     if (adding) {
       clearHomeCache();
-      location.reload();
+      reloadPage();
       return;
     }
     onSession(next);
@@ -273,7 +274,7 @@ export function PasswordChangeRequired({ session, onSession }: {
 
   const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { await changeAccount(() => api.logout(false, endpoint)); } finally { location.reload(); }
+    try { await changeAccount(() => api.logout(false, endpoint)); } finally { reloadPage(); }
   };
 
   return <div className="login-screen">
@@ -407,7 +408,7 @@ export function AccountSettings({ session, onSession, onNotify, onError, restric
 
   const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { await changeAccount(() => api.logout(false, endpoint)); } finally { location.reload(); }
+    try { await changeAccount(() => api.logout(false, endpoint)); } finally { reloadPage(); }
   };
 
   const savePin = async () => {
@@ -642,7 +643,7 @@ export function TwoFactorSetupRequired({ session, onSession }: {
   const [locked, setLocked] = useState(false);
   const signOut = async () => {
     const endpoint = await currentSubscription().then((subscription) => subscription?.endpoint).catch(() => undefined);
-    try { await changeAccount(() => api.logout(false, endpoint)); } finally { location.reload(); }
+    try { await changeAccount(() => api.logout(false, endpoint)); } finally { reloadPage(); }
   };
   const finish = async () => {
     const current = await api.me().catch(() => null);

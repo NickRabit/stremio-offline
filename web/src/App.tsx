@@ -496,7 +496,7 @@ export function App() {
   useEffect(() => {
     return onAccountChange(() => {
       clearHomeCache();
-      location.reload();
+      reloadPage();
     });
   }, []);
   const requestViewRef = useRef<(target: View) => void>(() => undefined);
@@ -1880,7 +1880,7 @@ export function App() {
       }, meIdentity);
       if (!remaining) setRememberedAccounts(null);
     }
-    finally { location.reload(); }
+    finally { reloadPage(); }
   };
   const applyOwnAvatar = (answer: { avatar: Avatar | null }) => {
     const avatar = answer.avatar ?? undefined;

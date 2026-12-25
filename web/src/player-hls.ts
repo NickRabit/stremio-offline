@@ -221,6 +221,47 @@ export function recordDecodeRecover(stamps: number[], now = Date.now()) {
   return [...stamps.filter((at) => now - at < DECODE_RECOVER_WINDOW_MS), now];
 }
 
+export type MediaReset = { position: number; at: number };
+
+const RESET_SAME_PLACE_S = 10;
+const RESET_LIMIT = 4;
+
+/** hls.js answers a decoder failure by giving the element a new MediaSource, as often as it takes,
+ *  and a segment buffered in between says nothing: a phone that cannot decode the copy fails again
+ *  a few seconds later, forever. Only playback that got past the place does. */
+export function recordMediaReset(resets: MediaReset[], reset: MediaReset): { resets: MediaReset[]; stuck: boolean } {
+  const recent = resets.filter((one) => reset.at - one.at < DECODE_RECOVER_WINDOW_MS);
+  const stuck = recent.length + 1 >= RESET_LIMIT
+    || recent.some((one) => Math.abs(reset.position - one.position) < RESET_SAME_PLACE_S);
+  return { resets: [...recent, reset], stuck };
+}
+
+const RESET_STANDS_S = 5;
+
+type ResetVideo = Pick<HTMLVideoElement, "buffered" | "currentTime" | "ended" | "paused" | "readyState">;
+
+/** Safari can also stop for good after one reset: it takes the new data and never shows a frame,
+ *  and moving the element does not wake it. Only seconds spent standing on data it holds count,
+ *  so neither a slow source nor a paused film is taken for that. */
+export function watchAfterReset(video: ResetVideo, isCurrent: () => boolean, onStuck: () => void) {
+  let last = video.currentTime;
+  let stood = 0;
+  const timer = setInterval(() => {
+    const at = video.currentTime;
+    const plays = video.readyState >= 3 && at > last;
+    if (!isCurrent() || video.ended || plays) { clearInterval(timer); return; }
+    last = at;
+    const { buffered } = video;
+    const holds = Array.from({ length: buffered.length }, (_, i) => i).some((i) => buffered.start(i) <= at + 0.5 && buffered.end(i) > at + 2);
+    if (video.paused || video.readyState >= 3 || !holds) { stood = 0; return; }
+    stood += 1;
+    if (stood < RESET_STANDS_S) return;
+    clearInterval(timer);
+    onStuck();
+  }, 1000);
+  return () => clearInterval(timer);
+}
+
 export type DecodeAction = "escalate" | "restart" | "give-up";
 
 /** What to do about a decoder failure. Repeating the same conversion is pointless: the

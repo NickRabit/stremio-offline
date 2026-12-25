@@ -62,6 +62,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.exoplayer.upstream.Loader
 import androidx.media3.session.MediaSession
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -1317,7 +1318,7 @@ fun PlayerScreen(
         if (outdated()) return
         val details = playerErrorDetails(error, controller.position.toLong())
         when {
-          isDecoderError(error) -> controller.onDecoderError(details)
+          isDecoderError(error) -> controller.onDecoderError(details, isContainerError(error))
           isMediaLost(error) -> {
             // A viewer who paused, or a screensaver, keeps the picture still through the restart.
             if (!exoPlayer.playWhenReady) startPaused = true
@@ -1787,7 +1788,7 @@ fun PlayerScreen(
       if (event.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
       stillWatching.noteInput()
       sleep.noteInput()
-      seat.mediaKey(event.key) ?: mediaKey(event.key, exoPlayer, playing, onExit) ?: false
+      seat.mediaKey(event.key) ?: mediaKey(event.key, exoPlayer, playing, controller::onPlayRequested, onExit) ?: false
     },
     topLayer = {
       if (state.error == null) {
@@ -2138,18 +2139,16 @@ internal fun playerStartMs(target: Double, state: PlaybackState): Long {
  * The media keys work whether or not the OSD is up; a null answer means the key is not ours. Back
  * is deliberately absent: the overlay's own rule owns it and hides the controls first.
  */
-internal fun mediaKey(key: Key, player: ExoPlayer, playing: Boolean, onExit: (String?) -> Unit): Boolean? = when (key) {
-  Key.MediaPlayPause -> { if (playing || player.playWhenReady) player.pause() else player.play(); true }
-  Key.MediaPlay -> { player.play(); true }
+internal fun mediaKey(key: Key, player: ExoPlayer, playing: Boolean, onPlay: () -> Unit = {}, onExit: (String?) -> Unit): Boolean? = when (key) {
+  Key.MediaPlayPause -> { if (playing || player.playWhenReady) player.pause() else { onPlay(); player.play() }; true }
+  Key.MediaPlay -> { onPlay(); player.play(); true }
   Key.MediaPause -> { player.pause(); true }
   else -> null
 }
 
 // A container the player cannot parse is handed to the server like a codec it cannot decode:
 // ffmpeg rewrites a damaged or unusual file that ExoPlayer's extractors refuse.
-internal fun isDecoderError(error: PlaybackException): Boolean = error.errorCode in setOf(
-  PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
-  PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+internal fun isDecoderError(error: PlaybackException): Boolean = isContainerError(error) || error.errorCode in setOf(
   PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
   PlaybackException.ERROR_CODE_DECODER_QUERY_FAILED,
   PlaybackException.ERROR_CODE_DECODING_FAILED,
@@ -2162,9 +2161,22 @@ internal fun isDecoderError(error: PlaybackException): Boolean = error.errorCode
 private const val ADDON_RENEW_TIMEOUT_MS = 8_000L
 internal val RENEW_PLAYING_WAITS_MS = longArrayOf(0, 5_000, 10_000, 20_000, 30_000)
 
-/** The server forgot the media (a restart answers 404 or 410) or was not there for a moment. */
+/** The file cannot be read as it is. 416: it is cut short, and its index lies past its end. Such a
+ *  file can also make an extractor throw, which ExoPlayer reports as a failed load. */
+internal fun isContainerError(error: PlaybackException): Boolean =
+  httpResponseCode(error) == 416 || extractorThrew(error) || error.errorCode in setOf(
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED,
+    PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+  )
+
+private fun extractorThrew(error: PlaybackException): Boolean =
+  generateSequence<Throwable>(error) { it.cause }.take(8)
+    .any { it is Loader.UnexpectedLoaderException && it.cause is RuntimeException }
+
+/** The server forgot the media (a restart answers 404 or 410) or was not there for a moment; a
+ *  proxy in front of it then answers 502 to 504, and so does the server for a source that is away. */
 internal fun isMediaLost(error: PlaybackException): Boolean =
-  httpResponseCode(error) in setOf(404, 410) || error.errorCode in setOf(
+  httpResponseCode(error) in setOf(404, 410, 502, 503, 504) || error.errorCode in setOf(
     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
   )

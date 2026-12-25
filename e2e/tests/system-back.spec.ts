@@ -52,3 +52,23 @@ test("the browser's Forward returns through a detail and the folders of the libr
   await expect(back).toBeVisible();
   await expect(page.locator("main.view-library nav.crumbs")).toHaveText(opened, { useInnerText: true });
 });
+
+// Closing the menu steps back in the history a moment later, and the browser used to drop the reload for it:
+// the account was signed out and its page stayed.
+test("signing out loads the page again over a slow server", async ({ page }) => {
+  await page.goto("/");
+  const account = page.locator(".account-trigger");
+  await expect(account).toBeVisible();
+  // The session itself stays, the other journeys go on with it.
+  await page.route("**/api/auth/logout", (route) => route.fulfill({ json: { remaining: 1 } }));
+  await page.route((url) => url.pathname === "/", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    await route.continue();
+  });
+  await account.click();
+  await expect.poll(() => page.evaluate(() => Number(history.state?.inside ?? 0))).toBeGreaterThan(0);
+  await page.evaluate(() => { (window as { before?: boolean }).before = true; });
+  await page.locator(".account-menu [role='menuitem']").last().click();
+  await expect.poll(() => page.evaluate(() => (window as { before?: boolean }).before ?? false).catch(() => true), { timeout: 5_000 }).toBe(false);
+  await expect(account).toBeVisible();
+});

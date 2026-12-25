@@ -142,6 +142,8 @@ export interface PlaybackOptions {
   limit?: RemoteQualityTier;
   /** Whether the start request came from away; carried for the start log. */
   away?: boolean;
+  /** Told the session's id before a conversion opens the source, long before the start answers. */
+  onSession?: (id: string) => void;
 }
 
 export interface PlaybackChapter { start: number; end: number; title?: string }
@@ -488,9 +490,13 @@ export const describeFailure = (stderr: string, code: number | null) => {
   return lines.length ? lines.slice(-2).join(" ") : `FFmpeg exited with code ${code}.`;
 };
 
+const SOURCE_STARVED = "The conversion spent its 40 seconds waiting for the source.";
+/** This much of the wait spent on the source leaves the encoder nothing to be blamed for. */
+const STARVED_MS = 20_000;
+
 /** Named one by one: FFmpeg also says "Error opening input" over a hardware option it does not
  *  know, and there the software pass has to follow. */
-const sourceNotOpened = (reason: string | undefined) => reason === SOURCE_UNREACHABLE
+const sourceNotOpened = (reason: string | undefined) => reason === SOURCE_UNREACHABLE || reason === SOURCE_STARVED
   || /Error opening input files?: (?:Invalid data found|Input\/output error|End of file|Connection |Operation timed out)/i.test(reason ?? "");
 
 export const DOLBY_VISION_UNITS_FILTER = "filter_units=remove_types=62|63";
@@ -1026,6 +1032,7 @@ export class PlaybackManager {
       accountUserId,
     };
     this.sessions.set(id, session);
+    options.onSession?.(id);
     const summary = {
       video: info?.video?.codec, audio: info?.audio?.codec, audioTracks: audioTracks.length, subtitleTracks: subtitleTracks.length,
       dolbyVisionEnhancementLayer: info?.video?.dolbyVisionEnhancementLayer,
@@ -1123,11 +1130,20 @@ export class PlaybackManager {
 
   /** The browser refused what the server sent. Repeating it is pointless: the copy is dropped
    * and the session starts again as a real transcode. */
-  async escalate(id: string, time: number, stalled = false, channelCap?: number | null) {
+  async escalate(id: string, time: number, stalled = false, channelCap?: number | null, playing: { audio?: number; subtitle?: number | null } = {}) {
     const session = this.require(id);
     session.pausedSince = undefined;
     return session.operations.run(() => {
-      const restore = this.takeChannelCap(session, channelCap);
+      const restoreCap = this.takeChannelCap(session, channelCap);
+      // A client that played the file itself may have changed its tracks without a word.
+      const { audioTrack, subtitleTrack } = session;
+      if (playing.audio !== undefined) session.audioTrack = Math.max(0, playing.audio);
+      if (playing.subtitle !== undefined) session.subtitleTrack = playing.subtitle;
+      const restore = () => {
+        restoreCap?.();
+        session.audioTrack = audioTrack;
+        session.subtitleTrack = subtitleTrack;
+      };
       // A direct start that never loaded says nothing against the codecs: the file is copied into
       // a stream the browser can take, and only a refusal of that copy costs a transcode.
       if (stalled && session.mode === "direct" && !session.copyRejected) {
@@ -2305,6 +2321,7 @@ export class PlaybackManager {
     const playlist = isPlaylistSource(session.stream, session.info) ? await playlistArgs("ffmpeg") : [];
     const args = this.args(session, offset, directory, hardware, playlist);
     const startedAt = Date.now();
+    const waitedBefore = sourcePace.read(session.id).sourceMs;
     log("DEBUG", "FFmpeg starting", {
       id: session.id, generation: session.generation, mode: session.mode, hardware,
       offset: Math.round(offset), args: args.join(" "),
@@ -2399,7 +2416,8 @@ export class PlaybackManager {
       // exitCode/signalCode stay null until the child's exit event, which can come after the
       // retry's purge: remembered here, the purge knows this one is no longer writing.
       this.abandoned.add(child);
-      session.error ||= "The conversion did not get going within 40 seconds.";
+      session.error ||= sourcePace.read(session.id).sourceMs - waitedBefore >= STARVED_MS
+        ? SOURCE_STARVED : "The conversion did not get going within 40 seconds.";
     }
     session.error ||= describeFailure(stderr, exitCode);
     log("ERROR", "The conversion could not be started", {

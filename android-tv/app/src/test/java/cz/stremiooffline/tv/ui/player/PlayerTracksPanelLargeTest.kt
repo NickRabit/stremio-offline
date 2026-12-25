@@ -3,7 +3,10 @@
 package cz.stremiooffline.tv.ui.player
 
 import androidx.activity.ComponentActivity
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.assertIsFocused
@@ -33,6 +36,8 @@ class PlayerTracksPanelLargeTest {
 
   private val subtitles = (0 until 300).map { AddonSubtitleDto(subtitleId = "sid-$it", lang = "cs", addonName = "OpenSubtitles") }
 
+  private var offered by mutableStateOf(subtitles)
+
   private fun mount(subtitle: SubtitleChoice) {
     compose.setContent {
       PlayerTracksPanel(
@@ -40,7 +45,7 @@ class PlayerTracksPanelLargeTest {
         audioTrackIndex = 0,
         subtitleTracks = emptyList(),
         subtitle = subtitle,
-        addonSubtitles = subtitles,
+        addonSubtitles = offered,
         capabilities = ClientCapabilitiesDto(),
         delay = 0.0,
         delayEnabled = false,
@@ -68,5 +73,26 @@ class PlayerTracksPanelLargeTest {
       compose.waitForIdle()
     }
     compose.onNodeWithTag(addonRowTag(160)).assertIsFocused()
+  }
+
+  @Test
+  fun `subtitles that answer while the panel is open leave the remote where it is`() {
+    offered = subtitles.take(5)
+    mount(SubtitleChoice.Off)
+    compose.onNodeWithTag(TagSubtitleOffRow).assertIsFocused()
+    repeat(3) {
+      compose.onRoot().performKeyInput { pressKey(Key.DirectionDown) }
+      compose.waitForIdle()
+    }
+    compose.onNodeWithTag(addonRowTag(2)).assertIsFocused()
+
+    offered = subtitles
+    compose.waitForIdle()
+    compose.onNodeWithTag(addonRowTag(2)).assertIsFocused()
+
+    // The row under the remote is gone: it goes back to the one in use.
+    offered = emptyList()
+    compose.waitForIdle()
+    compose.onNodeWithTag(TagSubtitleOffRow).assertIsFocused()
   }
 }

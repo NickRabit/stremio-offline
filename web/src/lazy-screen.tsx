@@ -1,4 +1,5 @@
 import { Component, lazy, useState, type ComponentType, type ReactNode } from "react";
+import { reloadPage } from "./app-update";
 import { t } from "./i18n";
 
 /**
@@ -48,6 +49,6 @@ export class LazyScreenBoundary extends Component<{ children: ReactNode; reload?
 
   render() {
     if (!this.state.failed) return this.props.children;
-    return <div className="home-note bad"><span>{t("api.unreachable")}</span><button className="home-retry" onClick={() => (this.props.reload ?? (() => window.location.reload()))()}>{t("common.retry")}</button></div>;
+    return <div className="home-note bad"><span>{t("api.unreachable")}</span><button className="home-retry" onClick={() => (this.props.reload ?? reloadPage)()}>{t("common.retry")}</button></div>;
   }
 }

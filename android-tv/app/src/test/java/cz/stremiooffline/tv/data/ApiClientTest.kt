@@ -969,6 +969,21 @@ class ApiClientTest {
   }
 
   @Test
+  fun `a conversion that takes over from direct play is told the tracks playing`() = runTest {
+    server.enqueue(MockResponse().setBody(DESCRIPTOR))
+    server.enqueue(MockResponse().setBody(DESCRIPTOR))
+    val client = client(start())
+    client.trackPlayback("p1", TrackChange.Quality(720, 120.0, PlayingTracks(1, null)))
+    client.escalatePlayback("p1", 120.0, PlayingTracks(1, 2), copy = false)
+    server.enqueue(MockResponse().setBody(DESCRIPTOR))
+    client.escalatePlayback("p1", 120.0, null, copy = true)
+
+    assertEquals("""{"quality":720,"time":120.0,"audio":1,"subtitle":null}""", server.takeRequest().body.readUtf8())
+    assertEquals("""{"time":120.0,"audio":1,"subtitle":2}""", server.takeRequest().body.readUtf8())
+    assertEquals("""{"time":120.0,"stalled":true}""", server.takeRequest().body.readUtf8())
+  }
+
+  @Test
   fun `going back to the original posts the explicit null quality`() = runTest {
     server.enqueue(MockResponse().setBody(DESCRIPTOR))
     client(start()).trackPlayback("p1", TrackChange.Quality(null, 60.0))
