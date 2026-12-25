@@ -655,14 +655,14 @@ class SourcesTest(unittest.TestCase):
         addon = {**SOURCE, "sourceId": "addon", "stableKey": "addon", "kind": "remote",
                  "addonName": "Alpha", "audioLanguages": ["cs"], "behaviorHints": {"videoSize": 3_000_000_000}}
         client = Client(meta={"name": "Name"}, extras={}, film_series={}, positions=[], watched={}, saved_titles=[],
-                        source_order="best", source_profiles=[{"id": "best", "name": "Best"}], sources=[local, remote, addon])
+                        source_order="best", source_profiles=[{"id": "best", "nameKey": "rules.preset.best"}], sources=[local, remote, addon])
         page = TitlePage(session=Session(client), card=FILM)
         page.onInit()
         self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
         page.onClick(23)
         self.assertTrue(until(lambda: page.getFocusId() == 80 and len(page.sources) == 3),
                         (page.properties, page.sources, fake_kodi.Dialog.said))
-        self.assertEqual(page.getProperty("filterSort"), "Sort · Best")
+        self.assertEqual(page.getProperty("filterSort"), "Sort · Best quality")
         self.assertTrue(page.getProperty("filterAddon"))
         fake_kodi.Dialog.answers[:] = [1]
         page.onClick(81)

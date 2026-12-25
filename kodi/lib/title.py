@@ -763,9 +763,9 @@ class TitlePage(RowsPage):
     @staticmethod
     def _profile_name(one):
         known = {
-            "rules.preset.balanced": "32111", "rules.preset.best": "32112",
-            "rules.preset.smaller": "32113", "rules.preset.myLanguage": "32114",
-            "rules.preset.uhd": "32115", "rules.preset.maximum": "32116",
+            "rules.preset.balanced": 32111, "rules.preset.best": 32112,
+            "rules.preset.smaller": 32113, "rules.preset.myLanguage": 32114,
+            "rules.preset.uhd": 32115, "rules.preset.maximum": 32116,
         }
         return str(one.get("name") or text(known[one.get("nameKey")]) if one.get("nameKey") in known
                    else one.get("name") or one.get("id") or "")

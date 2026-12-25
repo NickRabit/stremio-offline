@@ -1,6 +1,7 @@
 """What all full screens share: filling once, background work, rows of cards."""
 
 import threading
+import traceback
 
 import xbmc
 import xbmcgui
@@ -68,7 +69,9 @@ class Page(xbmcgui.WindowXML):
             else:
                 self.failed(explain(error))
         except Exception as error:  # A fault here must not leave the page waiting for ever.
-            log("page failed: %s line %s" % (type(error).__name__, error.__traceback__.tb_lineno), xbmc.LOGERROR)
+            for frame in traceback.extract_tb(error.__traceback__):
+                log("page failed frame: %s:%s in %s" % (frame.filename.rsplit("/", 2)[-1], frame.lineno, frame.name), xbmc.LOGERROR)
+            log("page failed: %s: %s" % (type(error).__name__, error), xbmc.LOGERROR)
             if self.current(turn):
                 self.failed(text(32033) % type(error).__name__)
 
