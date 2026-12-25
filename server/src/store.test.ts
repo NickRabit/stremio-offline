@@ -1186,6 +1186,9 @@ for (const sqlite of [false, true]) test(`a replaced role is on disk before an o
     await first.update((state) => {
       state.users = [storedAccount("usr_00000001", { roleId: "library-manager", permissions: bothDownloads })] as never;
     });
+    // With a database the first save goes on to stamp the watch history in the background, and
+    // two stores in one directory would write the same .tmp file.
+    while (sqlite && !(await readFile(file, "utf8")).includes("watchHistoryMigratedAt")) await new Promise((done) => setTimeout(done, 5));
     assert.equal((await open()).users()[0]!.roleId, "library-manager");
 
     await olderEdit({ permissions: { downloadToLibrary: false, downloadToDevice: true } });
