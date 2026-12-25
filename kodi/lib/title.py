@@ -119,7 +119,19 @@ class TitlePage(RowsPage):
         ok, known = self._optional(self.client.progress, key)
         return known if ok and isinstance(known, dict) else None
 
+    def _ready(self, turn):
+        """The page may read. A remote title uses this to fetch its item before the requests below."""
+        return self.current(turn)
+
+    def _arrange(self, raws, order):
+        return model.arrange(raws or [], order)
+
+    def _follow(self, sources, before, stable):
+        return model.follow(sources, before, stable)
+
     def _load(self, turn):
+        if not self._ready(turn):
+            return
         pool = ThreadPoolExecutor(max_workers=6)
         jobs = {
             pool.submit(self.client.meta, self.kind, self.title_id): "meta",
@@ -432,14 +444,14 @@ class TitlePage(RowsPage):
                     done, known = search.done, len(raws)
                     raws = search.wait(known)
                     if len(raws) != known:
-                        sources = model.arrange(raws, order)
+                        sources = self._arrange(raws, order)
                     if done or enough(search, sources, stable):
                         break
             finally:
                 wait.close()
             if not self.current(turn):
                 return
-            chosen = model.follow(sources, before, stable)
+            chosen = self._follow(sources, before, stable)
             if chosen:
                 self._start_chosen(target, chosen, start, position)
             elif sources:
@@ -492,7 +504,7 @@ class TitlePage(RowsPage):
                     done, known = search.done, len(raws)
                     raws = search.wait(known)
                     if len(raws) != known or done:
-                        self._show_panel(turn, target, model.arrange(raws, order), start, done)
+                        self._show_panel(turn, target, self._arrange(raws, order), start, done)
             except ApiError as error:
                 if error.status == 401:
                     raise

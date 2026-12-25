@@ -7,7 +7,7 @@ import xbmcgui
 
 from . import model
 from .api import ApiError
-from .playback import Report
+from .playback import RemotePlay, Report
 from .shell import audio_settings, facts, monitor, say, text
 from .sources import Search
 from .subtitles import Subtitles
@@ -62,8 +62,11 @@ def play(session, card, chosen=None, start=None):
     """Plays `card["target"]`; True when it played to its end. `chosen` is a source as `model.source` makes it, `start` a position
     in seconds; without them the person is asked."""
     client, target = session.client, card["target"]
+    remote = target[0] == "remote"
     if chosen:
         pass
+    elif remote:
+        return
     elif target[0] == "file":
         raw = client.library_source(target[1])
         chosen = {"id": raw["sourceId"], "stableKey": raw.get("stableKey"), "addonKey": None}
@@ -71,7 +74,7 @@ def play(session, card, chosen=None, start=None):
         chosen = choose_source(session, target)
         if not chosen:
             return
-    known = client.progress(card["progressKey"]) or {}
+    known = {} if remote else client.progress(card["progressKey"]) or {}
     stay(session)
     position, duration = known.get("position") or card["position"], known.get("duration") or card["duration"]
     if start is not None:
@@ -104,17 +107,21 @@ def play(session, card, chosen=None, start=None):
         stay(session)
         return say(text(32030))
     direct = opened.get("mode") == "direct"
-    progress = {"key": card["progressKey"], "title": card["name"]}
-    if target[0] == "title":
-        progress.update({"type": target[1], "id": target[2]})
+    log = None
+    if remote:
+        progress, log = {"title": card["name"]}, RemotePlay(target[1], target[2], chosen.get("mediaSourceId"), start)
     else:
-        progress["path"] = target[1]
-    if card["series"]:
-        progress["series"] = card["series"]
-    for name in ("addonKey", "stableKey"):
-        if chosen.get(name):
-            progress[name] = chosen[name]
-    report = Report(client, opened["id"], progress, start, 0 if direct else opened.get("offset") or 0)
+        progress = {"key": card["progressKey"], "title": card["name"]}
+        if target[0] == "title":
+            progress.update({"type": target[1], "id": target[2]})
+        else:
+            progress["path"] = target[1]
+        if card["series"]:
+            progress["series"] = card["series"]
+        for name in ("addonKey", "stableKey"):
+            if chosen.get(name):
+                progress[name] = chosen[name]
+    report = Report(client, opened["id"], progress, start, 0 if direct else opened.get("offset") or 0, log)
     started = False
     try:
         stay(session)
@@ -131,6 +138,7 @@ def play(session, card, chosen=None, start=None):
             item.setProperty("StartOffset", str(start))
         player = Film()
         asked = time.time()
+        report.play.open(client, asked, True)
         player.play(address, item)
         started = watch(session, player, address, report, asked, opened, settings)
     finally:

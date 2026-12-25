@@ -53,13 +53,9 @@ class LibrariesPage(GridPage):
     def retry(self):
         self.start()
 
-    def offered(self):
-        # Media servers join once `remote.py` has their pages.
-        return ((self.client.library, local_libraries),)
-
     def _load(self, turn):
         found, failure = [], None
-        for ask, read in self.offered():
+        for ask, read in ((self.client.library, local_libraries), (self.client.remote_libraries, remote_libraries)):
             try:
                 found += read(ask())
             except ApiError as error:

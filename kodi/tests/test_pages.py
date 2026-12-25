@@ -11,7 +11,7 @@ fake_kodi.install()
 from lib.api import ApiError  # noqa: E402
 from lib.browse import CataloguePage, SearchPage  # noqa: E402
 from lib.home import Home  # noqa: E402
-from lib.library import LibrariesPage, local_libraries, remote_libraries  # noqa: E402
+from lib.library import LibrariesPage  # noqa: E402
 from lib.sources import Search, enough  # noqa: E402
 from lib import playing, session  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
@@ -503,11 +503,6 @@ class SourcesTest(unittest.TestCase):
 
 
 class LibrariesTest(unittest.TestCase):
-    def setUp(self):
-        real = LibrariesPage.offered
-        LibrariesPage.offered = lambda page: ((page.client.library, local_libraries), (page.client.remote_libraries, remote_libraries))
-        self.addCleanup(setattr, LibrariesPage, "offered", real)
-
     def test_both_kinds_are_listed_and_one_that_fails_does_not_hide_the_other(self):
         root = {"path": "", "items": [{"kind": "library", "name": "Films", "path": "lib:1", "enabled": True}, {"kind": "library", "name": "Off", "path": "lib:2", "enabled": False}]}
         servers = [{"id": "r1", "name": "Shows", "provider": "plex", "enabled": True, "order": 1}]
