@@ -266,7 +266,7 @@ class PackTest(unittest.TestCase):
     def test_the_package_is_whole(self):
         with tempfile.TemporaryDirectory() as folder:
             target = build.build(Path(folder))
-            self.assertEqual(target.name, "script.stremio.offline-0.1.0.zip")
+            self.assertEqual(target.name, "script.stremio.offline-0.2.0.zip")
             root = Path(folder) / build.ADDON
             for path in list(root.rglob("*.xml")):
                 xml.dom.minidom.parse(str(path))

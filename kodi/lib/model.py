@@ -19,6 +19,23 @@ def _numbers(card):
     return ""
 
 
+def resumable(position, duration):
+    return bool(position and position > 30 and duration and position / duration < 0.94)
+
+
+def _open(card):
+    """The title page a card leads to, or None: {"type", "id"} and for an episode its numbers."""
+    kind = card.get("kind")
+    if kind not in ("resume-catalogue", "discovery", "favorite-catalogue", "list-title", "episode"):
+        return None
+    title = {"type": "series" if kind == "episode" else card.get("type"), "id": card.get("metaId") if kind == "episode" else card.get("id")}
+    if title["type"] not in ("movie", "series") or not title["id"]:
+        return None
+    if isinstance(card.get("season"), int) and isinstance(card.get("episode"), int):
+        title.update(season=card["season"], episode=card["episode"])
+    return title
+
+
 def _target(card):
     """How a card plays: ("file", path), ("title", type, id), or None when this version cannot."""
     kind = card.get("kind")
@@ -62,11 +79,19 @@ def card(raw):
         "poster": raw.get("poster"), "wide": raw.get("wide") or raw.get("poster"),
         "position": position, "duration": duration,
         "percent": max(0, min(100, int(100 * position / duration))) if duration else 0,
-        "target": target, "remote": raw.get("kind") == "remote", "progressKey": _progress_key(raw, target),
+        "open": _open(raw), "target": target, "remote": raw.get("kind") == "remote", "progressKey": _progress_key(raw, target),
         "series": {"id": raw.get("id") or raw.get("metaId"), "name": str(name), "season": raw["season"], "episode": raw["episode"]}
         if target and target[0] == "title" and target[1] == "series" else None,
         "addonKey": raw.get("addonKey"), "stableKey": raw.get("stableKey"),
     }
+
+
+def title_card(raw, kind=None):
+    """A card for a title from a catalogue, a search or a related row; None without a page to open."""
+    if not isinstance(raw, dict):
+        return None
+    return card({"kind": "discovery", "type": raw.get("type") or kind, "id": raw.get("id"), "name": raw.get("name"),
+                 "year": str(raw.get("releaseInfo") or raw.get("year") or "")[:4], "poster": raw.get("poster"), "wide": raw.get("background")})
 
 
 def _progress_key(raw, target):

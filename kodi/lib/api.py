@@ -6,7 +6,7 @@ import os
 import threading
 import urllib.error
 import urllib.request
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 
 class ApiError(Exception):
@@ -115,7 +115,7 @@ class Client:
         full = self.url(path)
         if not full:
             raise ApiError(0, "foreign", "The address is not on this server.")
-        headers = {"Accept": "*/*", "X-Device-Name": quote(self.device)}
+        headers = {"Accept": "*/*", "X-Device-Name": quote(self.device), "X-Artwork": "proxied"}
         data = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
@@ -215,3 +215,58 @@ class Client:
 
     def stop(self, playback_id):
         return self.json("/api/playback/" + quote(playback_id, safe=""), method="DELETE", timeout=10)
+
+    # Titles, catalogues and search.
+
+    def meta(self, kind, title_id):
+        return self.json("/api/meta/%s/%s" % (quote(kind, safe=""), quote(title_id, safe="")), timeout=40)
+
+    def extras(self, kind, title_id):
+        return self.json("/api/meta/%s/%s/extras" % (quote(kind, safe=""), quote(title_id, safe="")), timeout=60)
+
+    def film_series(self, title_id):
+        return self.json("/api/meta/movie/%s/film-series" % quote(title_id, safe=""), timeout=60)
+
+    def positions(self):
+        """Every saved position of the account, newest first."""
+        return self.json("/api/progress")
+
+    def watched(self, kind, title_id):
+        return self.json("/api/watched/title/%s/%s" % (quote(kind, safe=""), quote(title_id, safe="")))
+
+    def mark_watched(self, kind, title_id, watched, season=None, episode=None):
+        body = {"type": kind, "id": title_id, "watched": watched, "scope": "title" if episode is None else "episode"}
+        if episode is not None:
+            body.update(season=season, episode=episode)
+        return self.json("/api/watched", body)
+
+    def catalogues(self):
+        return self.json("/api/catalogs")
+
+    def catalogue(self, addon, kind, catalogue_id, skip=0, genre=None):
+        ask = {"addon": addon, "type": kind, "id": catalogue_id}
+        if skip:
+            ask["skip"] = skip
+        if genre:
+            ask["genre"] = genre
+        return self.json("/api/catalog?" + urlencode(ask), timeout=40)
+
+    def search(self, query, cursor=None):
+        """The whole answer at once, for a server without search sessions."""
+        ask = {"query": query}
+        if cursor:
+            ask["cursor"] = cursor
+        return self.json("/api/search?" + urlencode(ask), timeout=60)
+
+    def search_start(self, query, slot, generation):
+        return self.json("/api/search/catalog", {"query": query, "slotId": slot, "generation": generation}, timeout=40)
+
+    def search_poll(self, search_id, revision):
+        """Waits on the server until something newer than `revision` is known."""
+        return self.json("/api/search/catalog/%s/poll" % quote(search_id, safe=""), {"revision": revision}, timeout=60)
+
+    def search_more(self, search_id):
+        return self.json("/api/search/catalog/%s/page" % quote(search_id, safe=""), {})
+
+    def search_end(self, search_id):
+        return self.json("/api/search/catalog/" + quote(search_id, safe=""), method="DELETE", timeout=10)

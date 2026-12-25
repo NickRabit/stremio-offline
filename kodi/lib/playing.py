@@ -1,0 +1,157 @@
+"""Choosing a source and following one film from its start to its end."""
+
+import time
+
+import xbmc
+import xbmcgui
+
+from . import model
+from .api import ApiError
+from .playback import Report
+from .shell import audio_settings, facts, monitor, say, text
+
+START_WAIT = 60
+
+
+class Left(Exception):
+    """The person left while a title was being opened."""
+
+
+def stay(session):
+    if session.closing or monitor.abortRequested():
+        raise Left()
+
+
+def choose_source(session, target):
+    """The person's pick from the plain picker, or None."""
+    client = session.client
+    wait = xbmcgui.DialogProgressBG()
+    wait.create("Stremio Offline", text(32034))
+    try:
+        found = [one for one in map(model.source, client.sources(target[1], target[2])) if one]
+    finally:
+        wait.close()
+    stay(session)
+    if not found:
+        say(text(32026))
+        return None
+    lines = [xbmcgui.ListItem(one["label"], one["detail"], offscreen=True) for one in found]
+    at = xbmcgui.Dialog().select(text(32027), lines, useDetails=True)
+    return found[at] if at >= 0 else None
+
+
+def play(session, card, chosen=None, start=None):
+    """Plays `card["target"]`. `chosen` is a source as `model.source` makes it, `start` a position
+    in seconds; without them the person is asked."""
+    client, target = session.client, card["target"]
+    if chosen:
+        pass
+    elif target[0] == "file":
+        raw = client.library_source(target[1])
+        chosen = {"id": raw["sourceId"], "stableKey": raw.get("stableKey"), "addonKey": None}
+    else:
+        chosen = choose_source(session, target)
+        if not chosen:
+            return
+    known = client.progress(card["progressKey"]) or {}
+    stay(session)
+    position, duration = known.get("position") or card["position"], known.get("duration") or card["duration"]
+    if start is not None:
+        pass
+    elif model.resumable(position, duration):
+        at = xbmcgui.Dialog().contextmenu([text(32028) % model.seconds(position), text(32029)])
+        if at < 0:
+            return
+        start = position if at == 0 else 0
+    else:
+        start = 0
+    stay(session)
+
+    wait = xbmcgui.DialogProgressBG()
+    wait.create("Stremio Offline", text(32035))
+    settings = audio_settings()
+    try:
+        opened = client.play(chosen["id"], model.capabilities(settings), start)
+    except ApiError as error:
+        if error.status in (0, 401):
+            raise
+        opened = None
+    finally:
+        wait.close()
+    if not opened:
+        stay(session)
+        return say(text(32030))
+    direct = opened.get("mode") == "direct"
+    progress = {"key": card["progressKey"], "title": card["name"]}
+    if target[0] == "title":
+        progress.update({"type": target[1], "id": target[2]})
+    else:
+        progress["path"] = target[1]
+    if card["series"]:
+        progress["series"] = card["series"]
+    for name in ("addonKey", "stableKey"):
+        if chosen.get(name):
+            progress[name] = chosen[name]
+    report = Report(client, opened["id"], progress, start, 0 if direct else opened.get("offset") or 0)
+    started = False
+    try:
+        stay(session)
+        address = client.url(opened["url"])
+        if not address:
+            raise ApiError(0, "foreign")
+        item = xbmcgui.ListItem(card["name"], offscreen=True)
+        item.setProperty("IsPlayable", "true")
+        tag = item.getVideoInfoTag()
+        tag.setTitle(" ".join(part for part in (card["name"], card["under"]) if part))
+        if direct and start:
+            item.setProperty("StartOffset", str(start))
+        player = xbmc.Player()
+        asked = time.time()
+        player.play(address, item)
+        started = watch(session, player, address, report, asked, opened, settings)
+    finally:
+        report.finish()
+    if not started and not session.closing:
+        say(text(32030))
+
+
+def watch(session, player, address, report, asked, opened, settings):
+    """Follows the film until it ends. False when it never began."""
+    began = None
+    told = False
+    while not monitor.abortRequested():
+        if session.closing and began is None:
+            player.stop()
+            return True
+        try:
+            ours = player.isPlayingVideo() and player.getPlayingFile() == address
+            position, duration = (player.getTime(), player.getTotalTime()) if ours else (0, 0)
+        except RuntimeError:
+            ours = False
+        now = time.time()
+        # A film still being converted has no length yet.
+        if ours and (duration > 0 or position > 0):
+            if began is None:
+                began = now
+                session.film = address
+                facts["start of the film"] = "%d ms" % ((now - asked) * 1000)
+            if not told and now - began > 5:
+                told = True
+                note_film(opened, settings)
+            full = duration if opened.get("mode") == "direct" else opened.get("duration") or 0
+            report.tick(now, position, full, xbmc.getCondVisibility("Player.Paused"))
+        elif began is not None:
+            return True
+        elif now - asked > START_WAIT or (now - asked > 5 and not player.isPlaying() and not xbmc.getCondVisibility("Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)")):
+            player.stop()
+            return False
+        monitor.waitForAbort(0.5)
+    return began is not None
+
+
+def note_film(opened, settings):
+    label = xbmc.getInfoLabel
+    facts["film"] = ", ".join(part for part in (
+        opened.get("mode"), label("VideoPlayer.VideoCodec"), label("VideoPlayer.VideoResolution"), label("VideoPlayer.HdrType") or "SDR",
+        label("Player.Process(videodecoder)"), "hardware" if xbmc.getCondVisibility("Player.Process(videohwdecoder)") else "software",
+        label("Player.Process(videofps)") + " fps", label("VideoPlayer.AudioCodec"), label("VideoPlayer.AudioChannels") + " ch", label("Player.Process(audiodecoder)")) if part)
