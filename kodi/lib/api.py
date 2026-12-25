@@ -249,6 +249,12 @@ class Client:
     def extras(self, kind, title_id):
         return self.json("/api/meta/%s/%s/extras" % (quote(kind, safe=""), quote(title_id, safe="")), timeout=60)
 
+    def person(self, tmdb_id):
+        return self.json("/api/person/%s" % quote(str(tmdb_id), safe=""), timeout=40)
+
+    def person_title(self, kind, tmdb_id):
+        return self.json("/api/person/title/%s/%s" % (quote(kind, safe=""), quote(str(tmdb_id), safe="")), timeout=40)
+
     def film_series(self, title_id):
         return self.json("/api/meta/movie/%s/film-series" % quote(title_id, safe=""), timeout=60)
 

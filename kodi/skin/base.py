@@ -9,6 +9,8 @@ BACKGROUND, PANEL, LINE, TEXT, MUTED, ACCENT, ACCENT2 = (COLORS[name] for name i
 LEFT, WIDTH, CARD = 96, 1824, 270
 # The TV's cards, in pixels of a 1080p page, and the room around them the focused one grows into.
 SIZES = {"poster": (220, 330), "wide": (380, 214)}
+# A library's tile, two in a row.
+TILE = (812, 328)
 MARGIN_X, MARGIN_Y, GAP = 18, 18, 28
 HEADING, CAPTIONS, SPACE = 44, 72, 18
 
@@ -26,6 +28,18 @@ def words(key):
 
 def tint(color, border=0):
     return (' border="%d"' % border if border else "") + ' colordiffuse="%s"' % color
+
+
+def chip(own, prop, picked=None):
+    """A button above a grid. One with `picked` is lit while that value is chosen."""
+    look = ('<height>62</height><textoffsetx>30</textoffsetx><align>center</align><aligny>center</aligny><font>font12</font><textcolor>%s</textcolor><focusedcolor>FFFFFFFF</focusedcolor>'
+            '<texturefocus%s>round.png</texturefocus><texturenofocus%s>round.png</texturenofocus><label>$INFO[Window.Property(%s)]</label>') % (
+        TEXT, tint(ACCENT, 16), tint(PANEL, 16), prop)
+    if picked is None:
+        return '<control type="button" id="%d"><width min="180" max="900">auto</width>%s<visible>!String.IsEmpty(Window.Property(%s))</visible></control>' % (own, look, prop)
+    return ('<control type="togglebutton" id="%d"><width min="160" max="420">auto</width>%s<altlabel>$INFO[Window.Property(%s)]</altlabel><usealttexture>String.IsEqual(Window.Property(picked),%d)</usealttexture>'
+            '<alttexturefocus%s>round.png</alttexturefocus><alttexturenofocus%s>round-soft.png</alttexturenofocus><visible>!String.IsEmpty(Window.Property(%s))</visible></control>') % (
+        own, look, prop, picked, tint(ACCENT, 16), tint(ACCENT, 16), prop)
 
 
 def image(left, top, width, height, texture, more="", attributes=""):
@@ -87,6 +101,17 @@ def card(width, focused, height=CARD):
         for ink, when in ((color, here), (dim, "!" + here)) if focused else ((dim, ""),):
             lines += label(MARGIN_X, top + 28 * at, width, 28, "font10", ink, "$INFO[ListItem.%s]" % what, "<visible>%s</visible>" % when if when else "")
     return look + lines
+
+
+def grid_layouts(own):
+    """The looks of a grid's cards; the window property `shape` picks one of them."""
+    out = ""
+    for focused in (False, True):
+        tag = "focusedlayout" if focused else "itemlayout"
+        looks = [(name, across + GAP, row_height(name == "wide") - 44, card(across, focused, down)) for name, (across, down) in SIZES.items()]
+        for name, across, down, look in looks + [("tile", TILE[0] + GAP, TILE[1] + GAP + 8, tile(*TILE, focused))]:
+            out += '<%s width="%d" height="%d" condition="String.IsEqual(Window.Property(shape),%s)">%s</%s>' % (tag, across, down, name, look.replace("$LIST", str(own)), tag)
+    return out
 
 
 def row_height(wide):
@@ -199,9 +224,11 @@ def button(own, left, top, width, height, words, more=""):
             '<label>%s</label>%s</control>') % (own, left, top, width, height, TEXT, tint(ACCENT, 16), tint(PANEL, 16), words, more)
 
 
-def states():
+def states(loading=None, retry=None):
     """The loading and failed looks of a page; they follow the window property `state`."""
-    return (label(0, 500, 1920, 60, "font13", MUTED, "$ADDON[%s 32010]" % ADDON, "<align>center</align><visible>String.IsEqual(Window.Property(state),loading)</visible>")
+    loading = loading or "$ADDON[%s 32010]" % ADDON
+    retry = retry or "$ADDON[%s 32003]" % ADDON
+    return (label(0, 500, 1920, 60, "font13", MUTED, loading, "<align>center</align><visible>String.IsEqual(Window.Property(state),loading)</visible>")
             + '<control type="group"><visible>String.IsEqual(Window.Property(state),failed)</visible>%s%s</control>' % (
                 label(160, 440, 1600, 60, "font13", TEXT, "$INFO[Window.Property(problem)]", "<align>center</align>"),
-                button(9, 760, 560, 400, 80, "$ADDON[%s 32003]" % ADDON)))
+                button(9, 760, 560, 400, 80, retry)))

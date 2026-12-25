@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 from lib import picture  # noqa: E402
-from skin import base, browse, downloads, home, icons, pair, shapes, title, tv  # noqa: E402
+from skin import base, browse, downloads, home, icons, pair, person, shapes, title, tv  # noqa: E402
 
 ADDON = "script.stremio.offline"
 
@@ -45,7 +45,7 @@ def build(out):
         shutil.copy(path, root / "lib" / path.name)
     shutil.copy(HERE.parent / "web/public/icon-512.png", root / "resources/media/icon.png")
     shutil.copy(HERE.parent / "LICENSE", root / "LICENSE.txt")
-    for name, page in (("home", home), ("pair", pair), ("title", title), ("browse", browse), ("downloads", downloads)):
+    for name, page in (("home", home), ("pair", pair), ("title", title), ("person", person), ("browse", browse), ("downloads", downloads)):
         (skin / ("stremio-%s.xml" % name)).write_text(page.xml(), "utf-8")
     icons.write(media)
     shapes.write(media, base.SIZES)

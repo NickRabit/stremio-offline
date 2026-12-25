@@ -1584,6 +1584,16 @@
       "No space left on the disk.",
       "Na disku není místo."
     ],
+    "err_person_lookup_failed": [
+      33267,
+      "The filmography could not be loaded. Try again later.",
+      "Filmografii se nepodařilo načíst. Zkuste to později."
+    ],
+    "err_person_unavailable": [
+      33268,
+      "Nothing is known about this person.",
+      "O této osobě nejsou žádné údaje."
+    ],
     "err_quota_spent": [
       33228,
       "The disk quota is used up.",
@@ -2153,6 +2163,11 @@
       33164,
       "Opening…",
       "Otevírá se…"
+    ],
+    "person_retry": [
+      33269,
+      "Try again",
+      "Zkusit znovu"
     ],
     "person_search_as_text": [
       33165,

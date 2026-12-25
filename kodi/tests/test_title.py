@@ -202,22 +202,29 @@ class TitleModelTest(unittest.TestCase):
 
 
 class TitlePackTest(unittest.TestCase):
-    def test_the_title_skin_has_unique_controls_and_existing_navigation_targets(self):
+    def test_the_detail_skins_have_unique_controls_and_existing_navigation_targets(self):
         with tempfile.TemporaryDirectory() as folder:
             build.build(Path(folder))
-            path = (Path(folder) / build.ADDON /
-                    "resources/skins/Default/1080i/stremio-title.xml")
-            document = xml.dom.minidom.parse(str(path))
-            controls = document.getElementsByTagName("control")
-            found = [control.getAttribute("id") for control in controls if control.getAttribute("id")]
-            self.assertEqual(len(found), len(set(found)), found)
-            for tag in ("onup", "ondown", "onleft", "onright"):
-                for node in document.getElementsByTagName(tag):
-                    target = "".join(child.data for child in node.childNodes if child.nodeType == child.TEXT_NODE).strip()
-                    if target:
-                        self.assertIn(target, found, (tag, target))
-            for required in ("9", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "50", "60", "70", "71", "80", "81", "82", "83", "85", "72", "73", "89", "90"):
-                self.assertIn(required, found)
+            skins = {
+                "stremio-title.xml": {"9", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "50", "60",
+                                      "70", "71", "72", "73", "80", "81", "82", "83", "85", "89", "90"},
+                "stremio-person.xml": {"9", "20", "21", "31", "32", "60", "89", "90", "100"},
+            }
+            for name, required in skins.items():
+                path = Path(folder) / build.ADDON / "resources/skins/Default/1080i" / name
+                document = xml.dom.minidom.parse(str(path))
+                controls = document.getElementsByTagName("control")
+                found = [control.getAttribute("id") for control in controls if control.getAttribute("id")]
+                self.assertEqual(len(found), len(set(found)), (name, found))
+                for tag in ("onup", "ondown", "onleft", "onright"):
+                    for node in document.getElementsByTagName(tag):
+                        target = "".join(child.data for child in node.childNodes if child.nodeType == child.TEXT_NODE).strip()
+                        if target:
+                            self.assertIn(target, found, (name, tag, target))
+                self.assertTrue(required <= set(found), (name, required - set(found)))
+                if name == "stremio-person.xml":
+                    kinds = {control.getAttribute("id"): control.getAttribute("type") for control in controls}
+                    self.assertEqual((kinds["31"], kinds["32"], kinds["100"]), ("togglebutton", "togglebutton", "panel"))
 
     def test_the_sources_panel_leaves_room_between_its_parts(self):
         """Whichever filters are offered, nothing in the panel may lie over anything else."""

@@ -10,6 +10,7 @@ import xml.dom.minidom
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socketserver import TCPServer
+from unittest import mock
 
 import build
 from lib import model, picture
@@ -113,6 +114,14 @@ class ClientTest(unittest.TestCase):
         with self.assertRaises(ApiError) as caught:
             Client("http://127.0.0.1:1").status()
         self.assertEqual(caught.exception.status, 0)
+
+    def test_person_calls_use_the_server_routes(self):
+        client = Client("http://nas:8090")
+        with mock.patch.object(client, "json", return_value={"id": 138}) as ask:
+            self.assertEqual(client.person(138), {"id": 138})
+            self.assertEqual(client.person_title("series", 12), {"id": 138})
+        self.assertEqual([call.args[0] for call in ask.call_args_list],
+                         ["/api/person/138", "/api/person/title/series/12"])
 
     def test_an_answer_that_breaks_off_or_is_not_http_is_an_api_error(self):
         for said in (b"SSH-2.0-OpenSSH_9\r\n", b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\n{", b""):

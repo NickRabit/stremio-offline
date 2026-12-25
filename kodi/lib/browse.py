@@ -341,6 +341,7 @@ class SearchPage(GridPage):
     HERE = SEARCH
 
     def __init__(self, *args, **about):
+        self.preset = str(about.pop("query", "") or "").strip()
         super().__init__(*args, **about)
         self.slot = grid.new_slot()
         self.generation = 0
@@ -359,7 +360,11 @@ class SearchPage(GridPage):
         self.setProperty("heading", "")
         self.setProperty("note", "")
         self.setProperty("state", "ready")
-        self._ask(True)
+        if self.preset:
+            words, self.preset = self.preset, ""
+            self._begin(words)
+        else:
+            self._ask(True)
 
     def _ask(self, opening):
         typed = xbmcgui.Dialog().input(text(32063))
