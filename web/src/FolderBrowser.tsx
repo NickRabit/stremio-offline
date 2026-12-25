@@ -11,12 +11,14 @@ const parentOf = (folder: string) => folder.includes("/") ? folder.slice(0, fold
  *  name the library first, with a single one they are bare. The caller keeps the walk inside
  *  one library by passing a `folder` that starts there. Loading errors reach the dialog that
  *  owns the footer through `onError`. */
-export function FolderBrowser({ libraries, folder, onFolder, onError, disabledPaths = [] }: {
+export function FolderBrowser({ libraries, folder, onFolder, onError, disabledPaths = [], forFiles = false }: {
   libraries: LibraryView[];
   folder: string;
   onFolder: (folder: string) => void;
   onError: (message: string) => void;
   disabledPaths?: string[];
+  /** The destination of a move or a copy, which takes the right to manage files there. */
+  forFiles?: boolean;
 }) {
   const [answer, setAnswer] = useState<{ place: string; folders: LibraryFolder[]; failed?: boolean } | null>(null);
   const [attempt, setAttempt] = useState(0);
@@ -32,11 +34,11 @@ export function FolderBrowser({ libraries, folder, onFolder, onError, disabledPa
 
   useEffect(() => {
     let cancelled = false;
-    void api.libraryFolders(folder)
+    void (forFiles ? api.libraryFolders(folder, true) : api.libraryFolders(folder))
       .then((result) => { if (!cancelled) { setAnswer({ place, folders: result.folders }); onError(""); } })
       .catch((value) => { if (!cancelled) { setAnswer({ place, folders: [], failed: true }); onError(describeError(value)); } });
     return () => { cancelled = true; };
-  }, [folder, place, onError, attempt]);
+  }, [folder, place, onError, attempt, forFiles]);
 
   // One library speaks bare paths on the wire, several name the library first.
   const qualified = libraries.length > 1;

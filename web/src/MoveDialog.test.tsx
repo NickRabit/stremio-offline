@@ -213,6 +213,33 @@ it("a copy out of a read-only library opens in a library that takes it and never
   expect(host.textContent).toContain("Copies into Films.");
 });
 
+it("offers only libraries where the account may put files", async () => {
+  fetchMock.mockImplementation(async () => folders("Archive"));
+  const libraries = [library("lib_aaaaaaaa", "Films", "movie"), library("lib_bbbbbbbb", "Theirs", "movie"), library("lib_cccccccc", "Mixed", "mixed")];
+  await act(async () => {
+    root.render(<MoveDialog path="lib_aaaaaaaa/Heat.mkv" label="Heat" itemType="movie" libraries={libraries}
+      mayWrite={(entry) => entry.name !== "Theirs"} onClose={vi.fn()} onQueued={vi.fn()}/>);
+  });
+  await settle();
+  expect([...host.querySelectorAll(".move-libraries button")].map((chip) => chip.textContent)).toEqual(["Films", "Mixed"]);
+  expect(fetchMock.mock.calls[0]?.[0]).toContain("for=files");
+});
+
+it("keeps the library in the path for an account that sees only one of several", async () => {
+  fetchMock.mockImplementation((_url: string, options?: RequestInit) =>
+    Promise.resolve(options?.method === "POST" ? json({ id: "job-1" }, 202) : json({ path: "", folders: [{ path: "lib_aaaaaaaa/Archive", name: "Archive" }] })));
+  await act(async () => {
+    root.render(<MoveDialog path="lib_aaaaaaaa/Friends/pilot.mkv" label="pilot" libraries={[library("lib_aaaaaaaa", "Films", "movie")]} onClose={vi.fn()} onQueued={vi.fn()}/>);
+  });
+  await settle();
+  await click([...host.querySelectorAll(".move-crumbs button")].find((button) => button.textContent?.includes("Films"))!);
+  await settle();
+  await click(confirmButton());
+  await settle();
+  const post = fetchMock.mock.calls.find(([, options]) => (options as RequestInit | undefined)?.method === "POST")!;
+  expect(JSON.parse(String((post[1] as RequestInit).body))).toMatchObject({ op: "move", target: "lib_aaaaaaaa" });
+});
+
 it("refuses a destination inside a read-only library and says why", async () => {
   fetchMock.mockResolvedValue(folders("Season 1"));
   await act(async () => {

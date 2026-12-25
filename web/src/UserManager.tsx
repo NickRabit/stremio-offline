@@ -12,7 +12,9 @@ import { useRovingTabs } from "./use-roving-tabs";
 import { libraryTypeLabel } from "./LibraryManager";
 import { Avatar } from "./Avatar";
 import { AvatarPicker } from "./AvatarPicker";
-import type { Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, RemoteQualitySetting, RemoteQualityTier, Session, UserAccount, UserPermissions, UserRole } from "./types";
+import { RoleManager } from "./RoleManager";
+import { accountRoleName, offeredLibraryRoles, offeredRoles, roleName, roleSummary } from "./account-roles";
+import type { AccountRole, Addon, AdminRemoteLibrary, Avatar as AvatarValue, LibraryView, RemoteQualitySetting, RemoteQualityTier, Session, UserAccount, UserRole } from "./types";
 import { PasswordInput } from "./PasswordInput";
 import { TvAddonSettings } from "./TvAddonSettings";
 
@@ -27,7 +29,6 @@ const SESSION_LIFETIME_KEYS = {
   365: "users.sessionLifetime365",
 } as const;
 
-const roleLabel = (role: UserRole) => t(role === "admin" ? "users.administrator" : "users.ordinary");
 const addonRoleLabel = (role: Addon["role"]) =>
   t(role === "catalog" ? "addons.roleCatalog" : role === "source" ? "addons.roleSource" : "addons.roleBoth");
 
@@ -66,6 +67,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   const [libraries, setLibraries] = useState<LibraryView[]>([]);
   const [remoteLibraries, setRemoteLibraries] = useState<AdminRemoteLibrary[]>([]);
   const [addons, setAddons] = useState<Addon[]>([]);
+  const [roles, setRoles] = useState<AccountRole[]>([]);
   const [signInLocks, setSignInLocks] = useState<Map<string, number>>(new Map());
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -79,8 +81,8 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
   const load = async () => {
     setLoaded(false);
     setFailed(false);
-    const [rows, nextLibraries, nextAddons, nextRemote, servers, nextLocks] = await Promise.allSettled([
-      api.users(), api.libraries(), api.addons(),
+    const [rows, nextLibraries, nextAddons, nextRoles, nextRemote, servers, nextLocks] = await Promise.allSettled([
+      api.users(), api.libraries(), api.addons(), api.roles(),
       restricted ? Promise.resolve<AdminRemoteLibrary[]>([]) : api.adminRemoteLibraries(),
       restricted ? Promise.resolve({ connections: [], keyConfigured: true }) : api.mediaServers(),
       restricted ? Promise.resolve({ available: false } as const) : api.signInLocks(),
@@ -88,6 +90,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     if (rows.status === "fulfilled") setAccounts(rows.value);
     if (nextLibraries.status === "fulfilled") setLibraries(nextLibraries.value);
     if (nextAddons.status === "fulfilled") setAddons(nextAddons.value);
+    if (nextRoles.status === "fulfilled") setRoles(nextRoles.value);
     if (nextRemote.status === "fulfilled") setRemoteLibraries(nextRemote.value.map((library) => ({
       ...library, connectionName: servers.status === "fulfilled"
         ? servers.value.connections.find((connection) => connection.id === library.connectionId)?.name : undefined,
@@ -97,7 +100,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         ? new Map(nextLocks.value.locks.map((lock) => [lock.userId, lock.until]))
         : new Map());
     }
-    const failure = [rows, nextLibraries, nextAddons, nextRemote, servers]
+    const failure = [rows, nextLibraries, nextAddons, nextRoles, nextRemote, servers]
       .find((result) => result.status === "rejected");
     if (failure?.status === "rejected") { setFailed(true); throw failure.reason; }
     setLoaded(true);
@@ -172,7 +175,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
               <strong>{account.username}</strong>
             </div>
             <small className="user-admin-state">
-              {roleLabel(account.role)}
+              {accountRoleName(account, roles)}
               {account.child && <i className="library-badge profile-marker" title={t("users.childHint")}>{t("users.childBadge")}</i>}
               {account.disabled && <i className="library-badge off">{t("users.disabled")}</i>}
               {account.mustChangePassword && <i className="library-badge warn">{t("users.mustChangePassword")}</i>}
@@ -206,9 +209,11 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
     })}
     {(failed || !loaded && !accounts.length) && <SettingsLoad failed={failed} onRetry={read}/>}
     {loaded && !accounts.length && <p className="identify-hint">{t("users.empty")}</p>}
+    {roles.length > 0 && <RoleManager roles={roles} restricted={restricted} onNotify={onNotify} onError={onError}
+      onChanged={async () => { await load(); }}/>}
     {devicesOf && <UserDevicesDialog account={devicesOf} session={session} onClose={() => setDevicesOf(null)} onNotify={onNotify} onError={onError}
       onChanged={() => void api.users().then(setAccounts).catch(onError)}/>}
-    {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => read()}
+    {(creating || editing) && <UserEditDialog account={editing} accounts={accounts} roles={roles} libraries={libraries} remoteLibraries={remoteLibraries} addons={addons} grantsReady={loaded} onRetryGrants={() => read()}
       session={session} restricted={restricted} onSignInHere={onSignInHere} onClose={() => { setCreating(false); setEditingId(null); }}
       onReloadAccounts={async () => { await load(); }}
       onCreated={async (created) => {
@@ -220,7 +225,7 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
         await load().catch(onError);
         onChanged?.();
       }}
-      onUpdated={(next) => { replace(next); onAccountsChanged?.(); }} onLibraryUpdated={(library) => {
+      onUpdated={(next) => { replace(next); onAccountsChanged?.(); void api.roles().then(setRoles).catch(() => undefined); }} onLibraryUpdated={(library) => {
         updateGrantCounts("libraries", libraries.find((row) => row.id === library.id)?.visibleTo ?? [], library.visibleTo ?? []);
         setLibraries((rows) => rows.map((row) => row.id === library.id ? library : row));
       }}
@@ -239,9 +244,9 @@ export function UserManager({ session, restricted = false, onChanged, onAccounts
 
 /** Everything an administrator decides about one person. Each block writes on its own, the
  *  way the rest of Settings does, so the dialog has no save button to press. */
-function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons, grantsReady, onRetryGrants, session, restricted = false, onSignInHere, onClose, onCreated, onUpdated,
+function UserEditDialog({ account, accounts, roles, libraries, remoteLibraries, addons, grantsReady, onRetryGrants, session, restricted = false, onSignInHere, onClose, onCreated, onUpdated,
   onLibraryUpdated, onRemoteLibraryUpdated, onAddonUpdated, onChanged, onRemove, onNotify, onError, onReloadAccounts }: {
-  account: UserAccount | null; accounts: UserAccount[]; libraries: LibraryView[];
+  account: UserAccount | null; accounts: UserAccount[]; roles: AccountRole[]; libraries: LibraryView[];
   remoteLibraries: AdminRemoteLibrary[]; addons: Addon[]; session: Session; restricted?: boolean; grantsReady: boolean; onRetryGrants: () => void;
   onSignInHere?: (username: string) => void;
   onClose: () => void; onCreated: (created: UserAccount) => Promise<void>; onUpdated: (next: UserAccount) => void;
@@ -258,7 +263,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const [name, setName] = useState("");
   const [password, setPassword] = useState("");
   const [role, setRole] = useState<UserRole>("user");
-  const [permissions, setPermissions] = useState<UserPermissions>({ downloadToLibrary: false, downloadToDevice: true });
+  const [roleId, setRoleId] = useState("viewer");
   const [busy, setBusy] = useState(false);
   const [pinEditing, setPinEditing] = useState(false);
   const [pin, setPin] = useState("");
@@ -280,7 +285,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
    *  small box scrolling inside a long page that also scrolled -- two scrollbars fighting over
    *  one gesture, and on a phone held sideways the whole thing was a squeeze. A pane fills the
    *  dialog instead, so each list scrolls where the eye already is. */
-  const [tab, setTab] = useState<"account" | "libraries" | "addons" | "downloads">("account");
+  const [tab, setTab] = useState<"account" | "libraries" | "addons">("account");
   const [override, setOverride] = useState<Record<string, boolean>>({});
   // One map over two namespaces, so a library id and an addon key are kept apart.
   const willGrant = (key: string, enabled: boolean) => override[key] ?? enabled;
@@ -314,7 +319,16 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   };
   // Both views of one account: what it is now, and what a new one is being asked to be.
   const currentRole = creating ? role : account.role;
-  const currentPermissions = creating ? permissions : account.permissions;
+  const currentRoleId = creating ? roleId : account.roleId;
+  const heldRole = roles.find((entry) => entry.id === currentRoleId);
+  const pickRole = (value: string) => {
+    if (creating) {
+      setRole(value === "admin" ? "admin" : "user");
+      if (value !== "admin") setRoleId(value);
+      return;
+    }
+    void patch(value === "admin" ? { role: "admin" } : { role: "user", roleId: value });
+  };
   const locked = Boolean(account && isLastAdmin(account, accounts));
   const self = Boolean(account && sameName(account.username, session.username));
   const trakt = account?.trackers?.find((tracker) => tracker.provider === "trakt");
@@ -334,7 +348,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     });
   };
 
-  const patch = (body: { role?: UserRole; disabled?: boolean; permissions?: Partial<UserPermissions>; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null; subtitleAutoSync?: boolean; styledSubtitles?: boolean }) => {
+  const patch = (body: { role?: UserRole; roleId?: string; disabled?: boolean; unlock?: "none" | "pin"; child?: boolean; catalogue?: boolean; homeList?: string | null; sessionDays?: number; remoteQuality?: RemoteQualitySetting | null; subtitleAutoSync?: boolean; styledSubtitles?: boolean }) => {
     if (!account) return Promise.resolve();
     return run(async () => { onUpdated(await api.updateUser(account.id, body)); });
   };
@@ -388,8 +402,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
   const applyPassword = () => void run(async () => {
     if (creating) {
       const created = await api.createUser({
-        username: name.trim(), password, role,
-        permissions: { downloadToLibrary: permissions.downloadToLibrary, downloadToDevice: permissions.downloadToDevice },
+        username: name.trim(), password, role, ...(role === "admin" ? {} : { roleId }),
       });
       setPassword("");
       // The account exists from here on, so a grant that fails must not look like a creation
@@ -424,9 +437,33 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     setPassword("");
     onNotify(t("users.passwordSet"));
   });
-  const setDownload = (key: keyof UserPermissions, value: boolean) => {
-    if (creating) { setPermissions((current) => ({ ...current, [key]: value })); return; }
-    void patch({ permissions: key === "downloadToLibrary" ? { downloadToLibrary: value } : { downloadToDevice: value } });
+  const libraryRoleOf = (libraryId: string) => account?.libraryRoles?.find((entry) => entry.libraryId === libraryId)?.roleId;
+  const withLibraryRole = (libraryId: string, next: string | null): UserAccount => ({
+    ...account!, libraryRoles: [
+      ...(account!.libraryRoles ?? []).filter((entry) => entry.libraryId !== libraryId),
+      ...(next === null ? [] : [{ libraryId, roleId: next }]),
+    ],
+  });
+  const setLibraryRole = (library: LibraryView, next: string | null) => {
+    if (!account) return;
+    void run(async () => {
+      await api.setLibraryRole(library.id, account.id, next);
+      onUpdated(withLibraryRole(library.id, next));
+    });
+  };
+  /** A child may change nothing whatever its stored roles say; switching the child off brings
+   *  them back, so it is said before it happens. */
+  const setChild = async (value: boolean) => {
+    if (!account) return;
+    if (!value) {
+      const named = (id?: string) => { const entry = roles.find((candidate) => candidate.id === id); return entry ? roleName(entry) : ""; };
+      const kept = [named(account.roleId), ...(account.libraryRoles ?? []).flatMap((entry) => {
+        const library = libraries.find((candidate) => candidate.id === entry.libraryId);
+        return library ? [`${library.name}: ${named(entry.roleId)}`] : [];
+      })].filter(Boolean).join(" · ");
+      if (kept && !await askConfirm(t("users.childOffConfirm", { name: account.username, roles: kept }), t("users.childOff"), false)) return;
+    }
+    await patch({ child: value });
   };
   /** A tick writes to the resource, not to the account: the grant list lives on the library
    *  and on the addon, and the whole list goes back so a refusal leaves the row as it was. */
@@ -436,6 +473,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
       const current = library.visibleTo ?? [];
       const next = granted ? [...new Set([...current, account.id])] : current.filter((entry) => entry !== account.id);
       onLibraryUpdated(await api.updateLibrary(library.id, { visibleTo: next }));
+      if (!granted && libraryRoleOf(library.id)) onUpdated(withLibraryRole(library.id, null));
       onChanged?.();
     });
   };
@@ -459,20 +497,18 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
     });
   };
 
-  /** An administrator sees every library and addon by role and downloads without a
-   *  permission, so those three panes would each hold one sentence. They are left out, and a
-   *  strip of one tab is not drawn at all. A child never downloads, whatever its switches said. */
+  /** An administrator sees every library and addon by role, so those two panes would each hold
+   *  one sentence. They are left out, and a strip of one tab is not drawn at all. */
   const tabs = currentRole === "admin"
     ? [{ id: "account" as const, label: t("users.accountHeading"), count: undefined }]
     : [
       { id: "account" as const, label: t("users.accountHeading"), count: undefined },
       { id: "libraries" as const, label: t("users.librariesHeading"), count: libraries.length + remoteLibraries.length },
       { id: "addons" as const, label: t("users.addonsHeading"), count: addons.length },
-      ...(account?.child ? [] : [{ id: "downloads" as const, label: t("users.downloadsHeading"), count: undefined }]),
     ];
   // Promoting somebody while their addons are on screen must not leave the dialog empty.
-  useEffect(() => { if (!tabs.some((entry) => entry.id === tab)) setTab("account"); }, [currentRole, account?.child]);
-  const tabProps = useRovingTabs<"account" | "libraries" | "addons" | "downloads">(
+  useEffect(() => { if (!tabs.some((entry) => entry.id === tab)) setTab("account"); }, [currentRole]);
+  const tabProps = useRovingTabs<"account" | "libraries" | "addons">(
     tabs.map((entry) => entry.id), tab, setTab);
 
   /** The tab already names the pane, so repeating it inside is noise -- and on a phone held
@@ -519,11 +555,12 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
                 : <input value={account.username} readOnly aria-label={t("auth.username")}/>}
             </label>
             <label className="user-edit-field"><span>{t("users.role")}</span>
-              <select value={currentRole} disabled={busy || locked} aria-label={t("users.role")}
-                onChange={(event) => { const next = event.target.value as UserRole; if (creating) setRole(next); else void patch({ role: next }); }}>
+              <select value={currentRole === "admin" ? "admin" : currentRoleId} disabled={busy || locked || !roles.length} aria-label={t("users.role")}
+                onChange={(event) => pickRole(event.target.value)}>
+                {offeredRoles(roles, currentRoleId).map((entry) => <option key={entry.id} value={entry.id}>{roleName(entry)}</option>)}
                 <option value="admin">{t("users.administrator")}</option>
-                <option value="user">{t("users.ordinary")}</option>
               </select>
+              {currentRole !== "admin" && heldRole && <small>{account?.child ? t("roles.notForChild") : roleSummary(heldRole)}</small>}
             </label>
             {account && <label className="user-edit-field">
               <span>{t("settings.remoteQuality")}</span>
@@ -563,7 +600,7 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
           </div>}
           {locked && <p className="identify-hint">{t("users.lastAdminHint")}</p>}
           {account && currentRole === "user" && <>
-            {switchFor(t("users.child"), t("users.childHint"), Boolean(account.child), false, (value) => void patch({ child: value }))}
+            {switchFor(t("users.child"), t("users.childHint"), Boolean(account.child), false, (value) => void setChild(value))}
             {account.child && switchFor(t("users.catalogue"), t("users.catalogueHint"), Boolean(account.catalogue), false,
               (value) => void patch({ catalogue: value }))}
             {account.child && <label className="user-edit-field">
@@ -658,12 +695,21 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
               <div className="user-grant-list">
                 {!grantsReady && <button type="button" disabled={busy} onClick={onRetryGrants}>{t("common.refresh")}</button>}
                 {libraries.length > 0 && <div className="user-grant-head">{t("users.localLibraries")}</div>}
-                {libraries.map((library) =>
-                  grant(library.name, <><i className="library-badge">{libraryTypeLabel(library.type)}</i>
+                {libraries.map((library) => {
+                  const held = libraryRoleOf(library.id);
+                  const seen = account ? (library.visibleTo ?? []).includes(account.id) : false;
+                  return <div className="user-grant-library" key={library.id}>{grant(library.name, <><i className="library-badge">{libraryTypeLabel(library.type)}</i>
                     {!library.enabled && <i className="library-badge off">{t("library.disabled")}</i>}</>,
                     account ? (library.visibleTo ?? []).includes(account.id) : willGrant(libraryKey(library.id), library.enabled),
                     t("users.grantLibrary", { library: library.name }),
-                    (value) => account ? setLibraryGrant(library, value) : pick(libraryKey(library.id), value)))}
+                    (value) => account ? setLibraryGrant(library, value) : pick(libraryKey(library.id), value))}
+                    {seen && !account?.child && <select value={held ?? ""} disabled={busy || !grantsReady || restricted} aria-label={t("roles.inLibraryLabel", { library: library.name })}
+                      onChange={(event) => setLibraryRole(library, event.target.value || null)}>
+                      <option value="">{t("roles.sameAsAccount")}</option>
+                      {offeredLibraryRoles(roles, held).map((entry) => <option key={entry.id} value={entry.id}>{roleName(entry)}</option>)}
+                    </select>}
+                  </div>;
+                })}
                 {remoteLibraries.length > 0 && <div className="user-grant-head">{t("mediaServer.remoteTitle")}</div>}
                 {remoteLibraries.map((remote) =>
                   grant(duplicateRemoteName(remote, remoteLibraries) ? `${remote.name} (${remote.connectionName || remote.connectionId})` : remote.name, <>{remote.provider && <i className="library-badge">{mediaServerLabel(remote.provider)}</i>}
@@ -673,7 +719,8 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
                     remoteGrantLabel(remote, remoteLibraries),
                     (value) => account ? setRemoteLibraryGrant(remote, value) : pick(remoteKey(remote.id), value), remoteKey(remote.id)))}
               </div>
-              {creating && <p className="identify-hint">{t("users.grantsOnCreate")}</p>}
+              {creating ? <p className="identify-hint">{t("users.grantsOnCreate")}</p>
+                : !account.child && libraries.length > 0 && <p className="identify-hint">{t("roles.libraryHint")}</p>}
             </>}
         </section>}
         {tab === "addons" && <section className="user-edit-section">
@@ -686,15 +733,6 @@ function UserEditDialog({ account, accounts, libraries, remoteLibraries, addons,
                   account ? (addon.allowedUsers ?? []).includes(account.id) : willGrant(addonKey(addon.key), addon.enabled),
                   t("users.grantAddon", { addon: addon.manifest.name }),
                   (value) => account ? setAddonGrant(addon, value) : pick(addonKey(addon.key), value)))}</div>}
-        </section>}
-        {tab === "downloads" && currentRole !== "admin" && <section className="user-edit-section">
-          {heading(t("users.downloadsHeading"))}
-          <div className="user-edit-switches">
-            {switchFor(t("users.downloadToLibrary"), t("users.downloadToLibraryHint"), currentPermissions.downloadToLibrary, false,
-              (value) => setDownload("downloadToLibrary", value))}
-            {switchFor(t("users.downloadToDevice"), t("users.downloadToDeviceHint"), currentPermissions.downloadToDevice, false,
-              (value) => setDownload("downloadToDevice", value))}
-          </div>
         </section>}
       </div>
       {avatarPicker && account && <AvatarPicker

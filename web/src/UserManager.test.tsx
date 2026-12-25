@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { UserManager } from "./UserManager";
-import type { Addon, AdminRemoteLibrary, LibraryView, Session, SignInLock, UserAccount } from "./types";
+import type { AccountRole, Addon, AdminRemoteLibrary, LibraryView, Session, SignInLock, UserAccount } from "./types";
 import { localeTag, setLocale } from "./i18n";
 import { en } from "./i18n/en";
 
@@ -15,8 +15,18 @@ const ordinary: Session = { username: "bob", role: "user" };
 const account = (over: Partial<UserAccount> = {}): UserAccount => ({
   id: "usr_00000001", username: "ada", role: "admin", disabled: false, mustChangePassword: false,
   createdAt: "2026-01-01T00:00:00.000Z", permissions: { downloadToLibrary: true, downloadToDevice: true },
-  unlock: "password", hasPin: false, sessionDays: 30, libraries: 0, addons: 0, ...over,
+  unlock: "password", hasPin: false, sessionDays: 30, libraries: 0, addons: 0, roleId: "downloader", libraryRoles: [], ...over,
 });
+const role = (id: string, rights: Array<keyof AccountRole["rights"]>, over: Partial<AccountRole> = {}): AccountRole => ({
+  id, builtIn: true, accounts: [], libraries: [],
+  rights: { downloadToLibrary: rights.includes("downloadToLibrary"), downloadToDevice: rights.includes("downloadToDevice"),
+    editMetadata: rights.includes("editMetadata"), manageFiles: rights.includes("manageFiles") }, ...over,
+});
+const builtInRoles = (): AccountRole[] => [
+  role("viewer", ["downloadToDevice"]), role("downloader", ["downloadToLibrary", "downloadToDevice"]),
+  role("watch-only", []), role("library-downloads", ["downloadToLibrary"]),
+  role("library-manager", ["downloadToLibrary", "downloadToDevice", "editMetadata", "manageFiles"]),
+];
 const library = (over: Partial<LibraryView> = {}): LibraryView => ({
   id: "lib_ab12cd34", name: "Films", type: "movie", root: "/downloads/Films",
   enabled: true, order: 0, addedAt: "2026-09-01T00:00:00.000Z", writeArtwork: true, autoScanMetadata: true,
@@ -57,8 +67,8 @@ afterEach(() => {
  *  answered as a 200, and `undefined` as an empty object. */
 const flush = async () => { await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
 const onAccountsChanged = vi.fn();
-const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], lists = [], locks = [], failLocks = false, failRemote = false, restricted = false, tvAddonActive = false, onWrite, onAddonsChanged, onSignInHere, onNotify = vi.fn(), onError = vi.fn() }:
-  { session: Session; users: UserAccount[]; libraries?: LibraryView[]; remoteLibraries?: AdminRemoteLibrary[]; addons?: Addon[];
+const mount = async ({ session, users, libraries = [], remoteLibraries = [], addons = [], roles = builtInRoles(), lists = [], locks = [], failLocks = false, failRemote = false, restricted = false, tvAddonActive = false, onWrite, onAddonsChanged, onSignInHere, onNotify = vi.fn(), onError = vi.fn() }:
+  { session: Session; users: UserAccount[]; libraries?: LibraryView[]; remoteLibraries?: AdminRemoteLibrary[]; addons?: Addon[]; roles?: AccountRole[];
     lists?: Array<{ id: string; name: string; own?: boolean }>; locks?: SignInLock[]; failLocks?: boolean; failRemote?: boolean; restricted?: boolean; tvAddonActive?: boolean;
     onWrite?: (url: string, body: Record<string, unknown>) => unknown; onAddonsChanged?: () => void; onSignInHere?: (username: string) => void; onNotify?: (message: string) => void;
     onError?: (error: unknown) => void }) => {
@@ -74,6 +84,7 @@ const mount = async ({ session, users, libraries = [], remoteLibraries = [], add
     if (url === "/api/media-servers") return json({ connections: remoteLibraries.map((row) => ({ id: row.connectionId, name: row.connectionId })), keyConfigured: true });
     if (url === "/api/libraries") return json(libraries);
     if (url === "/api/addons") return json(addons);
+    if (url === "/api/roles") return json(roles);
     if (url.startsWith("/api/tv-addon/installation")) return json({ active: tvAddonActive });
     if (url === "/api/security/locks") return failLocks ? json({ error: "down", messageKey: "err.signInUnavailable" }, 503) : json({ available: true, locks });
     if (url === "/api/media-servers/libraries") {
@@ -311,7 +322,7 @@ it("a demoted account gets its grant panes back with the ticks it had", async ()
 
   const role = host.querySelector<HTMLSelectElement>('select[aria-label="Role"]')!;
   const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-  await act(async () => { setter.call(role, "user"); role.dispatchEvent(new Event("change", { bubbles: true })); });
+  await act(async () => { setter.call(role, "viewer"); role.dispatchEvent(new Event("change", { bubbles: true })); });
 
   // The grants were never swept, so the panes come back reading what they read before the
   // promotion: the administrator has nothing to rebuild by hand.
@@ -468,21 +479,123 @@ it("the delete confirmation names all three outcomes", async () => {
   expect(deleted).toEqual(["/api/users/usr_00000002"]);
 });
 
-it("hides the downloads block from an administrator, and shows it to an ordinary account", async () => {
-  await mount({ session: admin, users: [account(), account({ id: "usr_00000002", username: "bob", role: "user" })] });
-  await clickText("Edit");
-  expect(host.querySelectorAll('[role="tab"]').length, "an administrator has nothing to switch between").toBe(0);
-  expect(host.textContent).not.toContain("Download to the library");
-  expect(host.textContent).not.toContain("Save to this device");
-  expect(host.textContent, "an administrator's libraries are role, not grants").toContain("Sees every library and addon by role.");
-  await clickLabel("Close");
+const choose = async (label: string, value: string) => {
+  const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`)!;
+  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
+  await act(async () => { setter.call(select, value); select.dispatchEvent(new Event("change", { bubbles: true })); });
+  await flush();
+};
+const options = (label: string) => [...host.querySelectorAll<HTMLOptionElement>(`select[aria-label="${label}"] option`)].map((option) => option.textContent);
 
-  const edits = [...host.querySelectorAll("button")].filter((button) => button.textContent?.trim() === "Edit");
-  await act(async () => { edits[1].click(); await Promise.resolve(); });
-  // An ordinary account has the pane; an administrator has no tab strip at all.
-  await openPane("Downloads");
-  expect(host.textContent).toContain("Download to the library");
-  expect(host.textContent).toContain("Save to this device");
+it("offers the roles, the old ones only to an account that holds one, and says what the role allows", async () => {
+  const custom = role("role_0000000a", ["downloadToDevice", "editMetadata"], { name: "Librarian" });
+  delete custom.builtIn;
+  await mount({ session: admin, roles: [...builtInRoles(), custom], users: [
+    account({ id: "usr_00000002", username: "bob", role: "user", roleId: "viewer" }),
+    account({ id: "usr_00000003", username: "carl", role: "user", roleId: "watch-only" }), account(),
+  ] });
+  await editAccount("bob");
+  expect(options("Role")).toEqual(["Viewer", "Downloader", "Library manager", "Librarian", "Administrator"]);
+  const dialog = () => host.querySelector('[role="dialog"]')!;
+  expect(dialog().textContent).toContain("Save to this device");
+  expect(dialog().textContent).not.toContain("Download to the library");
+  await clickLabel("Close");
+  await editAccount("carl");
+  expect(options("Role")).toEqual(["Viewer", "Downloader", "Watching only", "Library manager", "Librarian", "Administrator"]);
+  expect(dialog().textContent).toContain("Only plays what it can see");
+});
+
+it("a picked role is sent by its id, and the administrator switch goes with it", async () => {
+  const sent: Array<Record<string, unknown>> = [];
+  let bob = account({ id: "usr_00000002", username: "bob", role: "user", roleId: "viewer" });
+  await mount({ session: admin, users: [bob, account()], onWrite: (_url, body) => { sent.push(body); bob = { ...bob, ...body }; return bob; } });
+  await editAccount("bob");
+  await choose("Role", "library-manager");
+  await choose("Role", "admin");
+  await choose("Role", "downloader");
+  expect(sent).toEqual([{ role: "user", roleId: "library-manager" }, { role: "admin" }, { role: "user", roleId: "downloader" }]);
+});
+
+it("a library the account sees can give it another role, and unticking the library drops it", async () => {
+  const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
+  await mount({ session: admin, users: [account({ id: "usr_00000002", username: "bob", role: "user", roleId: "viewer" }), account()],
+    libraries: [library({ visibleTo: ["usr_00000002"] }), library({ id: "lib_00000002", name: "Shows" })],
+    onWrite: (url, body) => { sent.push({ url, body }); return url.includes("/roles/") ? { libraryId: "lib_ab12cd34", userId: "usr_00000002", roleId: body.roleId } : library({ visibleTo: [] }); } });
+  await editAccount("bob");
+  await openPane("Libraries");
+  expect(options("Role in Films")).toEqual(["Same as the account", "Viewer", "Library manager"]);
+  expect(options("Role in Shows"), "nothing to decide about a library the account does not see").toEqual([]);
+  await choose("Role in Films", "library-manager");
+  expect(sent.at(-1)).toEqual({ url: "/api/libraries/lib_ab12cd34/roles/usr_00000002", body: { roleId: "library-manager" } });
+  expect(host.querySelector<HTMLSelectElement>('select[aria-label="Role in Films"]')!.value).toBe("library-manager");
+  await choose("Role in Films", "");
+  expect(sent.at(-1)!.body).toEqual({ roleId: null });
+  await clickBox("Films is visible to this account");
+  await flush();
+  expect(host.querySelector('select[aria-label="Role in Films"]')).toBeNull();
+});
+
+it("says which roles come back before it turns a child account off", async () => {
+  const confirm = vi.fn(() => false);
+  vi.stubGlobal("confirm", confirm);
+  const sent: Array<Record<string, unknown>> = [];
+  const kid = account({ id: "usr_00000009", username: "kid", role: "user", child: true, roleId: "downloader", libraryRoles: [{ libraryId: "lib_ab12cd34", roleId: "library-manager" }] });
+  await mount({ session: admin, users: [kid, account()], libraries: [library({ visibleTo: ["usr_00000009"] })],
+    onWrite: (_url, body) => { sent.push(body); return { ...kid, ...body }; } });
+  await editAccount("kid");
+  await clickBox("Child account");
+  await flush();
+  expect(confirm).toHaveBeenCalledWith("Turn off the child account for kid? It gets back what its role allows: Downloader · Films: Library manager.");
+  expect(sent).toEqual([]);
+  confirm.mockReturnValue(true);
+  await clickBox("Child account");
+  await flush();
+  expect(sent).toEqual([{ child: false }]);
+});
+
+it("lists the roles with who holds them, and adds, changes and deletes one of one's own", async () => {
+  vi.stubGlobal("confirm", vi.fn(() => true));
+  const custom = role("role_0000000a", ["editMetadata"], { name: "Librarian", libraries: [{ id: "lib_ab12cd34", name: "Films", userId: "usr_00000002", username: "bob" }] });
+  delete custom.builtIn;
+  const roles = [...builtInRoles(), custom];
+  roles[0]!.accounts.push({ id: "usr_00000003", username: "carl" });
+  const sent: Array<{ url: string; body: Record<string, unknown> }> = [];
+  await mount({ session: admin, users: [account()], roles, onWrite: (url, body) => { sent.push({ url, body }); return {}; } });
+  const rows = [...host.querySelectorAll(".role-row")].map((row) => row.textContent);
+  expect([...host.querySelectorAll(".role-row strong")].map((name) => name.textContent)).toEqual(["Viewer", "Downloader", "Library manager", "Librarian"]);
+  expect(rows[0]).toContain("Used by: carl");
+  expect(rows[1]).toContain("Not used by any account");
+  expect(rows[3]).toContain("Used by: bob (in Films)");
+  expect(host.querySelector('button[aria-label="Edit the role “Viewer”"]')).toBeNull();
+
+  await clickText("Add role");
+  const name = host.querySelector<HTMLInputElement>('[role="dialog"] input:not([type="checkbox"])')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Cleaner"); name.dispatchEvent(new Event("input", { bubbles: true })); });
+  await clickBox("Manage files");
+  await clickText("Save");
+  await flush();
+  expect(sent.at(-1)).toEqual({ url: "/api/roles", body: { name: "Cleaner", rights: { downloadToLibrary: false, downloadToDevice: true, editMetadata: false, manageFiles: true } } });
+  expect(host.querySelector('[role="dialog"]')).toBeNull();
+
+  await clickLabel("Edit the role “Librarian”");
+  expect(host.querySelector('[role="dialog"]')!.textContent).toContain("The change applies at once to everybody who holds this role.");
+  await clickBox("Edit titles");
+  await clickText("Save");
+  await flush();
+  expect(sent.at(-1)).toMatchObject({ url: "/api/roles/role_0000000a", body: { name: "Librarian", rights: { editMetadata: false } } });
+  await clickLabel("Delete the role “Librarian”");
+  await flush();
+  expect(sent.at(-1)!.url).toBe("/api/roles/role_0000000a");
+});
+
+it("keeps the role dialog open with the reason when the server refuses it", async () => {
+  await mount({ session: admin, users: [account()], onWrite: () => json({ error: "Another role already has that name.", messageKey: "err.roleNameTaken" }, 409) });
+  await clickText("Add role");
+  const name = host.querySelector<HTMLInputElement>('[role="dialog"] input:not([type="checkbox"])')!;
+  await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Librarian"); name.dispatchEvent(new Event("input", { bubbles: true })); });
+  await clickText("Save");
+  await flush();
+  expect(host.querySelector('[role="dialog"] [role="alert"]')!.textContent).toBe("Another role already has that name.");
 });
 
 it("the account dialog keeps a new account's name editable and an existing one read-only", async () => {
@@ -703,7 +816,7 @@ it("refuses a malformed PIN before sending it", async () => {
   expect(writes).toEqual([]);
 });
 
-it("creates an account with the role and the download permissions the dialog was set to", async () => {
+it("creates an account with the role the dialog was set to", async () => {
   const posted: Array<Record<string, unknown>> = [];
   await mount({
     session: admin, users: [account()],
@@ -715,17 +828,9 @@ it("creates an account with the role and the download permissions the dialog was
   await clickText("Create account");
 
   expect(posted).toEqual([{
-    url: "/api/users", username: "carol", password: "hunter2", role: "user",
-    permissions: { downloadToLibrary: false, downloadToDevice: true },
+    url: "/api/users", username: "carol", password: "hunter2", role: "user", roleId: "viewer",
   }]);
 });
-
-const choose = async (label: string, value: string) => {
-  const select = host.querySelector<HTMLSelectElement>(`select[aria-label="${label}"]`);
-  expect(select, `"${label}" is on screen`).toBeTruthy();
-  const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value")!.set!;
-  await act(async () => { setter.call(select, value); select!.dispatchEvent(new Event("change", { bubbles: true })); });
-};
 
 it("an ordinary user makes no administrator read at all", async () => {
   await mount({ session: ordinary, users: [account()], remoteLibraries: [remoteLibrary()] });
@@ -1042,11 +1147,4 @@ it("an addon grant changed here tells the shared addon list to catch up", async 
   await clickBox("Alpha is available to this account");
   await flush();
   expect(onAddonsChanged).toHaveBeenCalledTimes(1);
-});
-
-it("offers no download permissions for a child, who never downloads", async () => {
-  await mount({ session: admin, users: [account({ id: "usr_00000009", username: "kid", role: "user", child: true })] });
-  await clickText("Edit");
-  const tabs = [...host.querySelectorAll('[role="dialog"] [role="tab"]')].map((tab) => tab.textContent?.replace(/\d+$/, "").trim());
-  expect(tabs).toEqual(["Account", "Libraries", "Addons"]);
 });

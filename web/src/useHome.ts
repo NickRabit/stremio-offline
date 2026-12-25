@@ -36,6 +36,8 @@ export function useHome({ active, account, admin, playerOpen, serverAway = false
   const orderRef = useRef<HomeOrderEntry[]>(initial?.order ?? []);
   const request = useRef(0);
   const builtinRows = useMemo(() => homeRowsFor(admin), [admin]);
+  /** An ordinary account may hold the right to confirm titles; the server's order says so. */
+  const namedByServer = useCallback((row: HomeRowId) => isHomeOrderRow(row) || row === "confirm" && !admin, [admin]);
   /** Addon shelves that have come into view, kept across visits until the account changes. */
   const shown = useRef(shownCatalogueRows(initial?.rows ?? {}));
   const retries = useRef(new Map<HomeRowId, number>());
@@ -76,7 +78,7 @@ export function useHome({ active, account, admin, playerOpen, serverAway = false
         if (generation !== epoch.current) return;
         setOrder(response.order);
         orderRef.current = response.order;
-        const namedRows = response.order.map((entry) => entry.id).filter((id) => isHomeOrderRow(id) && !orderRowsAsked.current.has(id));
+        const namedRows = response.order.map((entry) => entry.id).filter((id) => namedByServer(id) && !orderRowsAsked.current.has(id));
         if (namedRows.length) {
           for (const id of namedRows) orderRowsAsked.current.add(id);
           refresh(namedRows, options);
@@ -94,7 +96,7 @@ export function useHome({ active, account, admin, playerOpen, serverAway = false
       },
       () => setRows((current) => homeReducer(current, { type: "fail", rows, request: number })),
     );
-  }, [later]);
+  }, [later, namedByServer]);
 
   /** Shelves that came into view in the same moment go out as one request. */
   const reveal = useCallback((row: HomeRowId) => {
@@ -120,11 +122,11 @@ export function useHome({ active, account, admin, playerOpen, serverAway = false
     }
     if (builtinRows.includes("because")) refresh(["because"]);
     orderRowsAsked.current.clear();
-    const namedRows = orderRef.current.map((entry) => entry.id).filter(isHomeOrderRow);
+    const namedRows = orderRef.current.map((entry) => entry.id).filter(namedByServer);
     for (const id of namedRows) orderRowsAsked.current.add(id);
     refresh(namedRows);
     refresh(orderRef.current.filter((entry) => isHomeCatalogRow(entry.id) && shown.current.has(entry.id)).map((entry) => entry.id));
-  }, [builtinRows, refresh]);
+  }, [builtinRows, namedByServer, refresh]);
 
   // A sign-out or an account switch discards every row and any answer still on its way.
   useEffect(() => {
