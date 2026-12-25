@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { copyFile, mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { forgetFilm } from "./film-progress";
-import { goToView, menuItem } from "./nav";
+import { goToView, menuItem, reload } from "./nav";
 
 // Home is built from what the account already holds, so the journeys seed that state through
 // the API and read it back through the page. Layout across the viewport matrix is covered by
@@ -111,7 +111,7 @@ test.describe("phone Home loading", () => {
     });
 
     try {
-      await page.reload();
+      await reload(page);
       await goToView(page, "Domů");
       await expect.poll(() => requests).toBeGreaterThan(0);
       await expect(continueWatching.locator(".browse-item", { hasText: "Zkušební film" })).toBeVisible();

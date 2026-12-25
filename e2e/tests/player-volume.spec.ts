@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { addonManifest } from "../../playwright.config";
 import { chooseCatalog } from "./catalog-picker";
 import { pickAddonStream } from "./catalog-sources";
+import { reload } from "./nav";
 
 /** Closes the player and opens the fixture film again: the overlay, and with it the `<video>`,
  *  is unmounted in between, so a volume that survives this is one that was remembered. */
@@ -38,7 +39,7 @@ test("the player keeps the volume it was left at", async ({ page, request }) => 
   await expect(page.locator("input.volume")).toHaveValue("25");
 
   // And it outlives the page: the point of remembering it on the device rather than in the tab.
-  await page.reload();
+  await reload(page);
   await openFilm(page);
   await expect(page.locator("input.volume")).toHaveValue("25");
   await expect.poll(() => volumeOf(page)).toBeCloseTo(0.25, 2);
