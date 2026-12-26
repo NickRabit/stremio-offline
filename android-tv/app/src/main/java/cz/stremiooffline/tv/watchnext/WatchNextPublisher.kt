@@ -16,6 +16,9 @@ import cz.stremiooffline.tv.data.TvApi
 import cz.stremiooffline.tv.diagnostics.AppLog
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.SecureRandom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -25,6 +28,7 @@ import okhttp3.Request
 
 object WatchNextPublisher {
   private val mutex = Mutex()
+  private var unstoredSecret: ByteArray? = null
 
   /** False when the list could not be read or written, so that it is worth asking again. */
   suspend fun publish(context: Context, api: TvApi): Boolean {
@@ -38,8 +42,9 @@ object WatchNextPublisher {
           )
           val artDir = File(context.filesDir, ART_DIRECTORY)
           artDir.mkdirs()
+          val secret = artSecret(context)
           val artFiles = entries.mapNotNull { entry ->
-            entry.artPath?.let { path -> watchNextArtName(path) to path }
+            entry.artPath?.let { path -> watchNextArtName(path, secret) to path }
           }.toMap()
           for ((name, path) in artFiles) {
             val file = File(artDir, name)
@@ -81,13 +86,13 @@ object WatchNextPublisher {
           for ((id, entry) in plan.update) {
             resolver.update(
               ContentUris.withAppendedId(WatchNextPrograms.CONTENT_URI, id),
-              entry.contentValues(context, artDir),
+              entry.contentValues(context, artDir, secret),
               null,
               null,
             )
           }
           for (entry in plan.insert) {
-            resolver.insert(WatchNextPrograms.CONTENT_URI, entry.contentValues(context, artDir))
+            resolver.insert(WatchNextPrograms.CONTENT_URI, entry.contentValues(context, artDir, secret))
           }
           true
         } catch (error: Throwable) {
@@ -120,9 +125,10 @@ object WatchNextPublisher {
     try {
       api.http.newCall(Request.Builder().url(api.url(path)).get().build()).execute().use { response ->
         if (!response.isSuccessful) throw IOException("Art download failed")
+        if (response.body.contentLength() > MAX_ART_BYTES) throw IOException("Art too large")
         temporary = File.createTempFile("watchnext-", ".tmp", target.parentFile)
         response.body.byteStream().use { input ->
-          temporary!!.outputStream().use(input::copyTo)
+          temporary!!.outputStream().use { output -> input.copyAtMost(output, MAX_ART_BYTES) }
         }
         val downloaded = temporary!!
         if (!downloaded.renameTo(target)) throw IOException("Could not store art")
@@ -135,8 +141,36 @@ object WatchNextPublisher {
     }
   }
 
+  private fun InputStream.copyAtMost(output: OutputStream, limit: Long) {
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    var total = 0L
+    while (true) {
+      val count = read(buffer)
+      if (count < 0) return
+      total += count
+      if (total > limit) throw IOException("Art too large")
+      output.write(buffer, 0, count)
+    }
+  }
+
+  /** Kept outside the picture directory, which is emptied at every sign-out. A television that
+   *  cannot store it still publishes, with names that last until the app is closed. */
+  private fun artSecret(context: Context): ByteArray {
+    val file = File(context.filesDir, ART_SECRET)
+    val stored = runCatching { file.readBytes() }.getOrNull()?.takeIf { it.size == ART_SECRET_BYTES }
+    if (stored != null) return stored
+    val secret = unstoredSecret ?: ByteArray(ART_SECRET_BYTES).also(SecureRandom()::nextBytes)
+    unstoredSecret = secret
+    try {
+      file.writeBytes(secret)
+    } catch (error: IOException) {
+      logFailure("art secret", error)
+    }
+    return secret
+  }
+
   @SuppressLint("RestrictedApi")
-  private fun WatchNextEntry.contentValues(context: Context, artDir: File): ContentValues {
+  private fun WatchNextEntry.contentValues(context: Context, artDir: File, secret: ByteArray): ContentValues {
     val builder = WatchNextProgram.Builder()
       .setWatchNextType(WatchNextPrograms.WATCH_NEXT_TYPE_CONTINUE)
       .setInternalProviderId(key)
@@ -155,8 +189,8 @@ object WatchNextPublisher {
     } else {
       builder.setType(WatchNextPrograms.TYPE_MOVIE)
     }
-    val artName = artPath?.let(::watchNextArtName)
-    if (artName != null && File(artDir, artName).isFile) {
+    val artName = artPath?.let { watchNextArtName(it, secret) }?.takeIf { File(artDir, it).isFile }
+    if (artName != null) {
       builder.setPosterArtUri(
         Uri.Builder()
           .scheme("content")
@@ -172,6 +206,8 @@ object WatchNextPublisher {
     return builder.build().toContentValues().apply {
       put(WatchNextPrograms.COLUMN_LAST_PLAYBACK_POSITION_MILLIS, positionMs)
       put(WatchNextPrograms.COLUMN_DURATION_MILLIS, durationMs)
+      // An update keeps what it does not name, and that would be the address of a deleted picture.
+      if (artName == null) putNull(WatchNextPrograms.COLUMN_POSTER_ART_URI)
     }
   }
 
@@ -180,4 +216,9 @@ object WatchNextPublisher {
   }
 
   private const val ART_DIRECTORY = "watchnext"
+  private const val ART_SECRET = "watchnext-secret"
+  private const val ART_SECRET_BYTES = 32
+
+  /** As much as the server itself reads of a picture from elsewhere. */
+  private const val MAX_ART_BYTES = 8L * 1024 * 1024
 }

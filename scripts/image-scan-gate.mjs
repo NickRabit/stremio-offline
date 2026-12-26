@@ -21,17 +21,24 @@ const assertDigest = (value, what) => {
 /** The image manifests of an index by platform, each with the attestation manifest that describes it. */
 export function indexPlatforms(index) {
   if (!Array.isArray(index?.manifests)) throw new Error("not an image index: it lists no manifests");
-  const isAttestation = (entry) => entry.annotations?.["vnd.docker.reference.type"] === "attestation-manifest";
+  // The platform counts too: an entry that names a real one can be pulled and run, whatever its label says.
+  const isAttestation = (entry) => entry.annotations?.["vnd.docker.reference.type"] === "attestation-manifest"
+    && entry.platform?.os === "unknown" && entry.platform.architecture === "unknown";
+  const describes = (entry) => entry.annotations["vnd.docker.reference.digest"];
+  const attestations = index.manifests.filter(isAttestation);
   const images = new Map();
   for (const entry of index.manifests.filter((item) => !isAttestation(item))) {
     const platform = `${entry.platform?.os}/${entry.platform?.architecture}`;
     if (images.has(platform)) throw new Error(`the index holds more than one image for ${platform}`);
     const digest = assertDigest(entry.digest, `the ${platform} manifest`);
-    const attestation = index.manifests.find((item) =>
-      isAttestation(item) && item.annotations["vnd.docker.reference.digest"] === digest)?.digest;
-    if (!attestation) throw new Error(`the ${platform} image carries no attestation manifest`);
-    images.set(platform, { digest, attestation: assertDigest(attestation, `the ${platform} attestation`) });
+    const own = attestations.filter((item) => describes(item) === digest);
+    if (!own.length) throw new Error(`the ${platform} image carries no attestation manifest`);
+    if (own.length > 1) throw new Error(`the ${platform} image carries more than one attestation manifest`);
+    images.set(platform, { digest, attestation: assertDigest(own[0].digest, `the ${platform} attestation`) });
   }
+  const listed = new Set([...images.values()].map((entry) => entry.digest));
+  const stray = attestations.find((item) => !listed.has(describes(item)));
+  if (stray) throw new Error(`the attestation ${stray.digest} describes no image of the index`);
   return images;
 }
 

@@ -27,12 +27,19 @@ export function expectedPackages(version, apk) {
   ];
 }
 
-/** Throws when a package is missing, or an APK is there although the release was planned without one. */
+/** The source archives of FFmpeg and what is built into it, attached beside the packages. */
+const SOURCE_ARCHIVE = /^(?:ffmpeg-[\d.]+\.tar\.xz|(?:openssl|nv-codec-headers)-[\d.]+\.tar\.gz)$/;
+
+/** Throws when a package is missing, or when there is a file nobody planned: everything here gets
+ *  a checksum, an attestation and a place on the release page. */
 export function assertPackages(names, version, apk) {
-  const missing = expectedPackages(version, apk).filter((name) => !names.includes(name));
+  const expected = expectedPackages(version, apk);
+  const missing = expected.filter((name) => !names.includes(name));
   if (missing.length) throw new Error(`the release is missing ${missing.join(", ")}`);
   const unplanned = apk ? undefined : names.find((name) => name.endsWith(".apk"));
   if (unplanned) throw new Error(`the release was planned without an APK but has ${unplanned}`);
+  const unknown = names.filter((name) => !expected.includes(name) && !SOURCE_ARCHIVE.test(name));
+  if (unknown.length) throw new Error(`the release has files nobody planned: ${unknown.join(", ")}`);
 }
 
 /**

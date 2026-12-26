@@ -1,4 +1,5 @@
 import { AppError } from "./errors.js";
+import { addonMeta, addonMetas } from "./addon-meta.js";
 import { createHash, randomUUID } from "node:crypto";
 import type { Viewer } from "./libraries.js";
 import type { Store } from "./store.js";
@@ -22,6 +23,8 @@ export const STREAM_TIMEOUT_MS = Number(process.env.STREAM_ADDON_TIMEOUT_MS ?? 6
  *  broken, and reading it whole would only fill the server's memory for the length of the timeout. */
 const ADDON_MAX_BYTES = 16 * 1024 * 1024;
 
+const notJson = () => new AppError("The addon did not return JSON.", "err.addonNotJson");
+
 async function jsonFetch<T>(rawUrl: string, timeoutMs = TIMEOUT_MS, interactive = false, signal?: AbortSignal): Promise<T> {
   const url = await validateRemoteUrl(rawUrl);
   try {
@@ -35,7 +38,7 @@ async function jsonFetch<T>(rawUrl: string, timeoutMs = TIMEOUT_MS, interactive 
     });
   } catch (error) {
     if (!(error instanceof OutboundError)) throw error;
-    if (error.code === "invalid-json") throw new AppError("The addon did not return JSON.", "err.addonNotJson");
+    if (error.code === "invalid-json") throw notJson();
     if (error.code === "too-large") throw new Error(`The addon answered with more than ${Math.round(ADDON_MAX_BYTES / (1024 * 1024))} MB.`);
     const status = /^http-(\d+)$/.exec(error.code)?.[1];
     if (status) throw new AppError(`The addon answered HTTP ${status}.`, "err.addonHttp", undefined, { status: Number(status) });
@@ -182,8 +185,12 @@ export async function catalogWithExtras(
   interactive = false,
   signal?: AbortSignal,
 ) {
-  const response = await jsonFetch<{ metas?: MetaItem[] }>(resourceUrl(addon, "catalog", type, catalogId, extras), TIMEOUT_MS, interactive, signal);
-  return response.metas ?? [];
+  const response = await jsonFetch<{ metas?: unknown } | null>(resourceUrl(addon, "catalog", type, catalogId, extras), TIMEOUT_MS, interactive, signal);
+  try {
+    return addonMetas(response?.metas, type);
+  } catch (error) {
+    throw error instanceof OutboundError ? notJson() : error;
+  }
 }
 
 export async function catalog(
@@ -323,7 +330,7 @@ export async function fetchCatalogPage(target: CatalogTarget, query: string, ski
     if (typeof error === "object" && error !== null) invalidCatalogUrls.add(error);
     throw error;
   }
-  const payload = await guardedJson<{ metas?: MetaItem[] }>(url.toString(), {
+  const payload = await guardedJson<{ metas?: unknown } | null>(url.toString(), {
     headers: { accept: "application/json", "user-agent": "StremioOffline/0.3.1" },
   }, {
     signal: options?.signal,
@@ -332,8 +339,7 @@ export async function fetchCatalogPage(target: CatalogTarget, query: string, ski
     deadlineMs: SEARCH_TIMEOUT_MS,
     maxBytes: CATALOG_MAX_BYTES,
   });
-  const metas = Array.isArray(payload?.metas) ? payload.metas : [];
-  return metas.map((meta) => ({ ...meta, type: meta.type || definition.type }));
+  return addonMetas(payload?.metas, definition.type);
 }
 
 /** Every source returns batches of a different size, so each carries its own offset. A shared
@@ -432,18 +438,19 @@ export async function addonMetadata(
   signal?: AbortSignal,
 ): Promise<MetaItem | null> {
   if (!addon.enabled || addon.role === "source" || !supports(addon, "meta", type, id)) return null;
-  const response = await jsonFetch<{ meta?: MetaItem }>(resourceUrl(addon, "meta", type, id), TIMEOUT_MS, interactive, signal);
-  if (!response.meta) return null;
+  const response = await jsonFetch<{ meta?: unknown } | null>(resourceUrl(addon, "meta", type, id), TIMEOUT_MS, interactive, signal);
+  const answered = addonMeta(response?.meta);
+  if (!answered) return null;
   // The internal field is the server's alone: an addon that sends it itself could credit its list
   // to another addon.
-  let meta: MetaItem = { ...response.meta };
+  let meta: MetaItem = answered;
   delete meta[OFFLINE_RELATED_FIELD];
-  if (response.meta.stremioOffline !== undefined) {
+  if (answered.stremioOffline !== undefined) {
     meta = {
       ...meta,
       [OFFLINE_RELATED_FIELD]: {
         addon: addon.key,
-        extension: response.meta.stremioOffline,
+        extension: answered.stremioOffline,
       } satisfies OfflineRelatedSource,
     };
     delete meta.stremioOffline;

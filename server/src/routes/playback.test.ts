@@ -2942,13 +2942,15 @@ const heldFilm = async (t: TestContext, oneConnection: boolean | "strict") => {
     http.get(`${harness.base}/api/media/${resourceId}`, { agent: false, headers: { "x-user": "ada", range: "bytes=0-" } }, resolve).on("error", reject);
   });
   first.pause();
-  const MIB = 1024 * 1024;
-  const furthest = () => { let at = 0; while (reads.covers(`${resourceId}:`, at + 64 * 1024)) at += 64 * 1024; return at; };
-  // It stands still once the player's side is full and the read is as far ahead as it may be.
-  let edge = -1;
-  for (let same = 0; same < 5;) { await new Promise((resolve) => setTimeout(resolve, 20)); const now = furthest(); same = now === edge && now > 4 * MIB ? same + 1 : 0; edge = now; }
-  const parked = edge - MIB;
-  assert.ok(parked < 40 * MIB, `parked at ${parked}`);
+  // The read is parked once it waits for the player and no longer moves. Linux takes what the
+  // player leaves unread in steps some 40 ms apart, and a busy machine stretches them.
+  const [read] = [...reads["reads"].values()].flat();
+  let parked = 0;
+  for (let since = Date.now(); !read!.heldBack || Date.now() - since < 500;) {
+    if (read!.filled !== parked) { parked = read!.filled; since = Date.now(); }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  assert.ok(parked < 40 * 1024 * 1024, `parked at ${parked}`);
   const get = (from: number) => fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: `bytes=${from}-` }, signal: AbortSignal.timeout(5_000) });
   return { file, ranges, refused, first, parked, get };
 };

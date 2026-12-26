@@ -32,11 +32,18 @@ test("one name for two different files, a name with a space and an empty release
 
 test("a release has every package, and an APK exactly when it was planned", () => {
   const names = expectedPackages("1.2.3", true);
-  assertPackages([...names, "ffmpeg.tar.xz"], "1.2.3", true);
+  assertPackages([...names, "ffmpeg-9.0.2.tar.xz", "nv-codec-headers-12.1.14.0.tar.gz", "openssl-3.5.9.tar.gz"], "1.2.3", true);
   assert.throws(() => assertPackages(names.slice(1), "1.2.3", true), /missing Stremio-Offline-1\.2\.3-arm64-unsigned\.dmg/);
   assert.throws(() => assertPackages(names.slice(0, -1), "1.2.3", true), /missing stremio-offline-tv-1\.2\.3\.apk/);
   assertPackages(names.slice(0, -1), "1.2.3", false);
   assert.throws(() => assertPackages(names, "1.2.3", false), /planned without an APK/);
+});
+
+test("a file nobody planned is refused, however close its name is to a package", () => {
+  const names = expectedPackages("1.2.3", true);
+  for (const extra of ["Stremio-Offline-1.2.3-x64-setup.exe", "stremio-offline-tv-1.2.3.apk.zip", "stremio-offline-tv-1.2.3.APK", "ffmpeg-9.0.2.tar.xz.exe", "ffmpeg.tar.xz"]) {
+    assert.throws(() => assertPackages([...names, extra], "1.2.3", true), /nobody planned/, extra);
+  }
 });
 
 test("the notes show all three digests and record a release without an APK", () => {
