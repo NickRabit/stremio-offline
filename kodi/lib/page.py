@@ -54,6 +54,8 @@ class Page(Side, xbmcgui.WindowXML):
             self.acted(action)
         elif action.getId() in BACK:
             self.back_side()
+        else:
+            self.side_action(action)
 
     def clicked(self, control):
         """OK on one of the page's own controls."""

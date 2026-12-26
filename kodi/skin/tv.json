@@ -1279,6 +1279,21 @@
       "Signed in as %s",
       "Přihlášen jako %s"
     ],
+    "avatar_change": [
+      33498,
+      "Change picture",
+      "Změnit obrázek"
+    ],
+    "avatar_pick": [
+      33499,
+      "Pick a picture",
+      "Vyberte obrázek"
+    ],
+    "avatar_use_initial": [
+      33500,
+      "Use the initial",
+      "Použít písmeno"
+    ],
     "bulk_add": [
       33270,
       "Add to queue",
@@ -2524,6 +2539,16 @@
       "Play",
       "Přehrát"
     ],
+    "profiles_add_account": [
+      33501,
+      "Add account",
+      "Přidat účet"
+    ],
+    "profiles_back": [
+      33502,
+      "Back to profiles",
+      "Zpět na profily"
+    ],
     "profiles_current": [
       33385,
       "Current",
@@ -2569,10 +2594,35 @@
       "The PIN is locked after too many wrong attempts. Enter the password.",
       "PIN je po příliš mnoha chybných pokusech zamčený. Zadejte heslo."
     ],
+    "profiles_remove": [
+      33503,
+      "Remove",
+      "Odebrat"
+    ],
+    "profiles_remove_confirm": [
+      33504,
+      "Remove %s from this device? They can sign in here again later.",
+      "Odebrat %s z tohoto zařízení? Později se tu může znovu přihlásit."
+    ],
+    "profiles_remove_title": [
+      33505,
+      "Remove %s",
+      "Odebrat %s"
+    ],
+    "profiles_sign_out_device": [
+      33506,
+      "Sign out of all accounts on this device",
+      "Odhlásit všechny účty na tomto zařízení"
+    ],
     "profiles_switch": [
       33394,
       "Switch profile",
       "Přepnout profil"
+    ],
+    "profiles_who_is_watching": [
+      33507,
+      "Who is watching?",
+      "Kdo se dívá?"
     ],
     "resume_empty_all_text": [
       33103,

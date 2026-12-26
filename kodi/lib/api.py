@@ -8,6 +8,9 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
+SESSION_COOKIE = "stremio_offline_session"
+DEVICE_COOKIE = "stremio_offline_device"
+
 
 class ApiError(Exception):
     """`status` is 0 when the server did not answer at all."""
@@ -66,6 +69,7 @@ class Client:
         self.timeout = timeout
         self._lock = threading.Lock()
         self._cookies = {}
+        self._cookie_epoch = 0
         self._source_profile_list = None
         self._opener = urllib.request.build_opener(_SameOriginOnly)
         if cookie_file and os.path.exists(cookie_file):
@@ -80,24 +84,67 @@ class Client:
 
     @property
     def signed_in(self):
-        return bool(self._cookies)
+        return SESSION_COOKIE in self._cookies
 
     def forget(self):
         with self._lock:
             self._cookies = {}
-            if self.cookie_file and os.path.exists(self.cookie_file):
+            self._cookie_epoch += 1
+            self._save_cookies()
+
+    def forget_session(self):
+        with self._lock:
+            self._cookies.pop(SESSION_COOKIE, None)
+            self._cookie_epoch += 1
+            self._save_cookies()
+
+    def staged_for_add(self):
+        """A separate client for adding an account with this device, but without replacing its session."""
+        with self._lock:
+            device = self._cookies.get(DEVICE_COOKIE)
+        if not device:
+            return None
+        other = Client(self.base, None, self.device, self.timeout)
+        other._cookies = {DEVICE_COOKIE: device}
+        return other
+
+    def adopt(self, other):
+        """Replace this client's cookies with an approved staging client."""
+        if self.base != other.base:
+            raise ValueError("Cookies belong to another server")
+        with other._lock:
+            cookies = dict(other._cookies)
+        with self._lock:
+            self._cookies = cookies
+            self._cookie_epoch += 1
+            self._source_profile_list = None
+            self._save_cookies()
+
+    def _save_cookies(self):
+        if not self.cookie_file:
+            return
+        if not self._cookies:
+            if os.path.exists(self.cookie_file):
                 os.remove(self.cookie_file)
+            return
+        part = self.cookie_file + ".part"
+        handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(handle, "w", encoding="utf-8") as file:
+            json.dump({"base": self.base, "cookies": self._cookies}, file)
+        os.replace(part, self.cookie_file)
 
     def url(self, path):
         """An address on this server, or None for one that leads anywhere else."""
         full = self.base + path if path.startswith("/") and not path.startswith("//") else urljoin(self.base + "/", path)
         return full if origin(full) == origin(self.base) else None
 
-    def _keep(self, headers):
+    def _keep(self, headers, epoch=None, rotate=False):
         fresh = headers.get_all("Set-Cookie") or []
         if not fresh:
             return
         with self._lock:
+            if epoch is not None and epoch != self._cookie_epoch:
+                return
             before = dict(self._cookies)
             for line in fresh:
                 pair, _, rest = line.partition(";")
@@ -107,14 +154,12 @@ class Client:
                     self._cookies.pop(name, None)
                 else:
                     self._cookies[name] = value
-            if self._cookies != before and self.cookie_file:
-                part = self.cookie_file + ".part"
-                handle = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(handle, "w", encoding="utf-8") as file:
-                    json.dump({"base": self.base, "cookies": self._cookies}, file)
-                os.replace(part, self.cookie_file)
+            if self._cookies != before:
+                if rotate:
+                    self._cookie_epoch += 1
+                self._save_cookies()
 
-    def raw(self, path, body=None, method=None, timeout=None):
+    def raw(self, path, body=None, method=None, timeout=None, rotate=False):
         full = self.url(path)
         if not full:
             raise ApiError(0, "foreign", "The address is not on this server.")
@@ -124,12 +169,13 @@ class Client:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         with self._lock:
+            cookie_epoch = self._cookie_epoch
             if self._cookies:
                 headers["Cookie"] = "; ".join("%s=%s" % pair for pair in self._cookies.items())
         request = urllib.request.Request(full, data, headers, method=method or ("POST" if data is not None else "GET"))
         try:
             with self._opener.open(request, timeout=timeout or self.timeout) as answer:
-                self._keep(answer.headers)
+                self._keep(answer.headers, cookie_epoch, rotate)
                 return answer.read()
         except urllib.error.HTTPError as error:
             with error:
@@ -148,8 +194,8 @@ class Client:
         except (OSError, ValueError, http.client.HTTPException) as error:
             raise ApiError(0, "unreachable", type(error).__name__) from None
 
-    def json(self, path, body=None, method=None, timeout=None):
-        data = self.raw(path, body, method, timeout)
+    def json(self, path, body=None, method=None, timeout=None, rotate=False):
+        data = self.raw(path, body, method, timeout, rotate)
         if not data:
             return None
         try:
@@ -186,8 +232,12 @@ class Client:
     def pair_cancel(self, token):
         return self.json("/api/auth/pair/cancel", {"pollToken": token})
 
-    def sign_out(self):
-        return self.json("/api/auth/logout", {})
+    def sign_out(self, device=False):
+        return self.json("/api/auth/logout", {"device": True} if device else {})
+
+    def device_credential(self):
+        """Enrol this signed-in device when its server issued the session before device accounts."""
+        return self.json("/api/auth/device", {}, method="POST")
 
     def profiles(self):
         return self.json("/api/profiles")
@@ -202,7 +252,7 @@ class Client:
         with self._lock:
             before = dict(self._cookies)
         try:
-            answer = self.json("/api/profiles/switch", body)
+            answer = self.json("/api/profiles/switch", body, rotate=True)
         except ApiError as error:
             with self._lock:
                 rotated = self._cookies != before
@@ -225,6 +275,41 @@ class Client:
             raise
         self._source_profile_list = None
         return {"status": "ok", "username": (answer or {}).get("username", "")}
+
+    def forget_profile(self, own, pin=None, password=None):
+        body = {"id": own}
+        if pin is not None:
+            body["pin"] = pin
+        elif password is not None:
+            body["password"] = password
+        try:
+            self.json("/api/profiles/forget", body)
+        except ApiError as error:
+            status = {
+                (401, "err.badPin"): "pin",
+                (401, "err.badCredentials"): "password",
+                (403, "err.pinLocked"): "locked",
+            }.get((error.status, error.key))
+            if status:
+                return {"status": status}
+            if error.status == 404:
+                return {"status": "unavailable"}
+            if error.status == 429:
+                seconds = error.data.get("seconds", error.retry_after or 0)
+                return {"status": "wait", "seconds": seconds}
+            raise
+        return {"status": "ok"}
+
+    def avatar_presets(self):
+        answer = self.json("/api/avatar/presets")
+        values = answer.get("presets") if isinstance(answer, dict) else []
+        return [str(one) for one in values] if isinstance(values, list) else []
+
+    def set_avatar(self, preset):
+        answer = self.json("/api/auth/avatar", {"preset": preset}, method="PATCH")
+        if not isinstance(answer, dict) or "avatar" not in answer:
+            raise ApiError(0, "not-the-app", "The picture was not saved.")
+        return answer["avatar"]
 
     def update_settings(self, patch):
         return self.json("/api/settings", patch, method="PATCH")

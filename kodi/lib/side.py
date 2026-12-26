@@ -10,9 +10,10 @@ from .side_rows import LINE_LETTERS, NOTE_LINE, ROOM, ROWS, note_lines
 LIST, HOLD = 90, 89
 
 
-def option(label, do=None, under="", on=False, keep=False, off=False):
+def option(label, do=None, under="", on=False, keep=False, off=False, art=""):
     """One row. OK closes the panel and calls `do`; with `keep` the panel stays. `off` cannot be chosen."""
-    return {"label": str(label), "do": do, "under": str(under or ""), "on": bool(on), "keep": keep, "off": off}
+    return {"label": str(label), "do": do, "under": str(under or ""), "on": bool(on), "keep": keep, "off": off,
+            "art": str(art or "")}
 
 
 class Menu:
@@ -79,7 +80,7 @@ class Side:
         return menu in self._menus if menu else bool(self._menus)
 
     def _hide_side(self):
-        for name in ("side", "side.ready", "side.busy", "side.note"):
+        for name in ("side", "side.ready", "side.busy", "side.note", "side.picture"):
             self.clearProperty(name)
         back, self._side_from = self._side_from, None
         if back:
@@ -99,6 +100,7 @@ class Side:
             self.setProperty("side.lines", str(lines))
             tall = max((1 + (len(one["under"]) > LINE_LETTERS) if one["under"] else 0 for one in options), default=0)
             self.setProperty("side.tall", str(tall))
+            self.setProperty("side.picture", "1" if any(one.get("art") for one in options) else "")
             self.setProperty("side.busy", "1" if menu.options is None else "")
             self.setProperty("side.ready", "1" if options else "")
             self.setProperty("side", "1")
@@ -108,6 +110,8 @@ class Side:
                 for name in ("on", "off"):
                     if one[name]:
                         item.setProperty(name, "1")
+                if one.get("art"):
+                    item.setArt({"icon": one["art"]})
                 items.append(item)
             control = self.getControl(LIST)
             control.setHeight((ROOM - lines * NOTE_LINE) // ROWS[tall] * ROWS[tall])
@@ -133,6 +137,9 @@ class Side:
                 self.close_side()
             one["do"]()
         return True
+
+    def side_action(self, action):
+        return False
 
     def ask(self, title, words, yes, do):
         """A question before something that cannot be taken back; Cancel is offered first."""

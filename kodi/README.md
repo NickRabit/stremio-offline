@@ -5,6 +5,8 @@ code, the rows of Home, catalogues, search, libraries, title pages with sources 
 related titles, seasons and episodes, addon subtitles, and playing in Kodi's own player.
 
 - Leaving a film with Back stops it.
+- Accounts remembered on this device are offered when a session expires. Account settings can add
+  or remove an account and change its picture.
 - When an episode ends, the next one is announced for 8 seconds and then plays. After
   several in a row Kodi asks whether you are still watching, by the account's setting.
 - Sources are looked for as soon as a title page opens. Every library and addon is

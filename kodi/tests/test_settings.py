@@ -16,6 +16,7 @@ import xbmcgui  # noqa: E402
 from lib.api import ApiError, Client as ApiClient  # noqa: E402
 from lib import app  # noqa: E402
 from lib.page import RowsPage  # noqa: E402
+from lib.profiles import ProfileChooser  # noqa: E402
 from lib.sections import HOME, Railed  # noqa: E402
 from .test_pages import Client, until  # noqa: E402
 
@@ -122,6 +123,14 @@ def open_settings(made):
 
 def asked(made, entry):
     assert until(lambda: entry in made.client.asked), (entry, made.client.asked)
+
+
+class Action:
+    def __init__(self, own):
+        self.own = own
+
+    def getId(self):
+        return self.own
 
 
 class RailPictureTest(unittest.TestCase):
@@ -416,7 +425,7 @@ class ProfileTest(unittest.TestCase):
         made = page(**answers)
         open_settings(made)
         press(made, "Account")
-        self.assertEqual(labels(made), ["Server address", "Account", "Switch profile"])
+        self.assertEqual(labels(made), ["Server address", "Account", "Change picture", "Switch profile"])
         press(made, "Switch profile")
         self.assertTrue(until(lambda: "Bob" in labels(made)))
         return made
@@ -481,7 +490,7 @@ class ProfileTest(unittest.TestCase):
         made.back_side()
         gate.set()
         time.sleep(0.05)
-        self.assertEqual(labels(made), ["Server address", "Account", "Switch profile"])
+        self.assertEqual(labels(made), ["Server address", "Account", "Change picture", "Switch profile"])
 
         made = page(profiles=lambda: ApiError(502, "x", "No"))
         open_settings(made)
@@ -501,10 +510,10 @@ class ProfileTest(unittest.TestCase):
         fake_kodi.Dialog.answers[:] = ["1111"]
         press(made, "Bob")
         made.back_side()
-        self.assertEqual(labels(made), ["Server address", "Account", "Switch profile"])
+        self.assertEqual(labels(made), ["Server address", "Account", "Change picture", "Switch profile"])
         gate.set()
         time.sleep(0.05)
-        self.assertEqual(labels(made), ["Server address", "Account", "Switch profile"])
+        self.assertEqual(labels(made), ["Server address", "Account", "Change picture", "Switch profile"])
         self.assertEqual(made.getProperty("side.note"), "")
 
     def test_a_real_session_expiry_is_still_raised_for_the_page_to_sign_out(self):
@@ -515,13 +524,257 @@ class ProfileTest(unittest.TestCase):
         self.assertTrue(until(lambda: made.session.left == "auth"))
 
 
+class AccountActionsTest(unittest.TestCase):
+    def setUp(self):
+        fake_kodi.Dialog.said.clear()
+        fake_kodi.Dialog.answers.clear()
+        fake_kodi.Dialog.asked.clear()
+
+    def profile_answers(self, **more):
+        return dict(PROFILE_ANSWER, canAdd=True, canRemove=True, **more)
+
+    def profiles(self, **answers):
+        profile_answer = answers.pop("profiles", self.profile_answers())
+        made = page(profiles=profile_answer, **answers)
+        open_settings(made)
+        press(made, "Account")
+        press(made, "Switch profile")
+        self.assertTrue(until(lambda: "Ada" in labels(made)))
+        return made
+
+    def test_add_account_is_last_only_when_the_server_allows_it_and_the_account_is_not_a_child(self):
+        made = self.profiles()
+        self.assertEqual(labels(made)[-1], "Add account")
+
+        child = page(profiles=self.profile_answers(), me={**ACCOUNT, "child": True})
+        open_settings(child)
+        press(child, "Account")
+        press(child, "Switch profile")
+        self.assertTrue(until(lambda: "Ada" in labels(child)))
+        self.assertNotIn("Add account", labels(child))
+
+        made = page(profiles=dict(PROFILE_ANSWER, canAdd=False))
+        open_settings(made)
+        press(made, "Account")
+        press(made, "Switch profile")
+        self.assertTrue(until(lambda: "Ada" in labels(made)))
+        self.assertNotIn("Add account", labels(made))
+
+    def test_add_account_pairs_in_a_staging_client_and_only_adopts_it_after_approval(self):
+        class Stage:
+            def me(self):
+                return {"id": "bob", "username": "Bob"}
+
+        class Cancelled:
+            calls = []
+
+            def __init__(self, *args, **kwargs):
+                self.client = kwargs["client"]
+                self.done, self.error = False, None
+                Cancelled.calls.append(self)
+
+            def doModal(self):
+                pass
+
+        class Approved(Cancelled):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                self.done = True
+
+        stage = Stage()
+        with mock.patch("lib.pairing.Pairing", Cancelled):
+            made = self.profiles(staged_for_add=lambda: stage, adopt=ApiError(500, "x", "No"))
+            press(made, "Add account")
+        self.assertIs(Cancelled.calls[-1].client, stage)
+        self.assertEqual(made.session.left, None)
+        self.assertNotIn("adopt", [call[0] for call in made.client.asked])
+
+        with mock.patch("lib.pairing.Pairing", Approved):
+            made = self.profiles(staged_for_add=lambda: stage, adopt=None)
+            press(made, "Add account")
+            self.assertTrue(until(lambda: made.session.left == "profile"))
+        asked(made, ("adopt", stage))
+
+    def test_menu_removing_an_unlocked_account_uses_the_tv_question_then_refreshes_the_list(self):
+        removed = []
+        listed = [dict(one, unlock="none") if one["id"] == "bob" else one for one in PROFILE_ANSWER["profiles"]]
+
+        def profiles():
+            return {"profiles": [one for one in listed if one["id"] not in removed],
+                    "canAdd": True, "canRemove": True}
+
+        def forget(own, pin, password):
+            removed.append(own)
+            return {"status": "ok"}
+
+        made = self.profiles(profiles=profiles, forget_profile=forget)
+        made.getControl(90).selectItem(1)
+        made.onAction(Action(117))
+        self.assertEqual(labels(made), ["Remove"])
+        press(made, "Remove")
+        self.assertEqual(labels(made), ["Back to profiles", "Remove"])
+        self.assertEqual(made.getProperty("side.note"),
+                         "Remove Bob from this device? They can sign in here again later.")
+        press(made, "Remove")
+        asked(made, ("forget_profile", "bob", None, None))
+        self.assertTrue(until(lambda: "Ada" in labels(made) and "Bob" not in labels(made)))
+
+    def test_removing_a_pin_or_password_profile_asks_the_same_way_as_the_tv(self):
+        for name, asked_as, secret in (
+            ("Bob", ("numeric", 0, "Remove Bob", "", True), "2468"),
+            ("Cara", ("input", "Remove Cara", xbmcgui.ALPHANUM_HIDE_INPUT), "word"),
+        ):
+            fake_kodi.Dialog.asked.clear()
+            made = self.profiles(forget_profile={"status": "ok"})
+            made.getControl(90).selectItem(labels(made).index(name))
+            made.onAction(Action(117))
+            fake_kodi.Dialog.answers[:] = [secret]
+            press(made, "Remove")
+            self.assertEqual(fake_kodi.Dialog.asked[-1], asked_as)
+            asked(made, ("forget_profile", name.lower(),
+                         secret if name == "Bob" else None,
+                         secret if name == "Cara" else None))
+
+    def test_a_locked_pin_moves_to_the_password_prompt_and_its_error_words_stay_on_the_list(self):
+        outcomes = [{"status": "locked"}, {"status": "password"}]
+        made = self.profiles(forget_profile=lambda *args: outcomes.pop(0))
+        made.getControl(90).selectItem(labels(made).index("Bob"))
+        made.onAction(Action(117))
+        fake_kodi.Dialog.answers[:] = ["1234", "word"]
+        press(made, "Remove")
+        self.assertTrue(until(lambda: ("forget_profile", "bob", None, "word") in made.client.asked))
+        self.assertEqual(fake_kodi.Dialog.asked[-1], ("input", "Remove Bob", xbmcgui.ALPHANUM_HIDE_INPUT))
+        self.assertEqual(made.getProperty("side.note").strip(), "Wrong username or password.")
+
+    def test_avatar_picker_uses_the_server_presets_and_changes_the_rail_at_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            media = Path(folder) / "resources/skins/Default/media/avatars"
+            media.mkdir(parents=True)
+            for name in ("cat-face", "dog-face"):
+                (media / (name + ".png")).write_bytes(b"png")
+            made = page(avatar_presets=["cat-face", "dog-face"],
+                        set_avatar={"kind": "preset", "id": "cat-face"})
+            with mock.patch("lib.settings.FOLDER", folder), mock.patch("lib.sections.FOLDER", folder):
+                open_settings(made)
+                press(made, "Account")
+                press(made, "Change picture")
+                self.assertTrue(until(lambda: labels(made) == ["Use the initial", "cat-face", "dog-face"]))
+                self.assertEqual(made.getControl(90).items[1].art["icon"], str(media / "cat-face.png"))
+                made.getControl(90).selectItem(1)
+                made.onClick(90)
+                self.assertTrue(until(lambda: made.session.account.get("avatar") == {
+                    "kind": "preset", "id": "cat-face"}))
+                self.assertTrue(until(lambda: made.getControl(43).items[0].art.get("avatar") ==
+                                      str(media / "cat-face.png")))
+        asked(made, ("set_avatar", "cat-face"))
+
+    def test_avatar_failure_keeps_the_picture_and_shows_the_tv_error(self):
+        made = page(avatar_presets=["cat-face"], set_avatar=ApiError(0, "unreachable"))
+        made.session.account = {"username": "Ada", "avatar": {"kind": "preset", "id": "dog-face"}}
+        open_settings(made)
+        press(made, "Account")
+        press(made, "Change picture")
+        self.assertTrue(until(lambda: "cat-face" in labels(made)))
+        made.getControl(90).selectItem(1)
+        made.onClick(90)
+        self.assertTrue(until(lambda: made.getProperty("side.note") ==
+                              "The server is not answering. Check the address and that the server is running."))
+        self.assertEqual(made.session.account["avatar"]["id"], "dog-face")
+
+
+class StartupChooserTest(unittest.TestCase):
+    def test_an_old_signed_in_session_is_enrolled_with_the_device_before_account_choices(self):
+        class Client:
+            def __init__(self):
+                self.asked = []
+
+            def me(self):
+                return {"id": "ada", "username": "Ada", "deviceCredential": False}
+
+            def device_credential(self):
+                self.asked.append("device")
+
+        client = Client()
+        self.assertIs(app.sign_in(client), True)
+        self.assertEqual(client.asked, ["device"])
+
+    def test_an_expired_session_keeps_the_device_cookie_and_asks_who_is_watching(self):
+        class Client:
+            def __init__(self):
+                self.cookies = {"session": "old", "device": "remembered"}
+                self.asked = []
+
+            def me(self):
+                self.asked.append("me")
+                raise ApiError(401, "err.notSignedIn", "Expired")
+
+            def forget_session(self):
+                self.cookies.pop("session", None)
+
+            def profiles(self):
+                self.asked.append(("profiles", dict(self.cookies)))
+                return {"profiles": [{"id": "ada", "username": "Ada"}], "canAdd": True}
+
+        client = Client()
+        self.assertEqual(app.sign_in(client), app.CHOOSER)
+        self.assertEqual(client.cookies, {"device": "remembered"})
+        self.assertEqual(client.asked[-1], ("profiles", {"device": "remembered"}))
+
+    def test_the_chooser_loads_people_and_switches(self):
+        answer = {"profiles": [
+            {"id": "ada", "username": "Ada", "unlock": "none"},
+            {"id": "bob", "username": "Bob", "unlock": "none"},
+        ], "canAdd": True, "canRemove": True}
+        client = Client(profiles=answer, switch_profile={"status": "ok", "username": "Bob"})
+        client.base = "http://box:8090"
+        session = PageSession(client)
+        chooser = ProfileChooser(session=session)
+        chooser.onInit()
+        self.assertTrue(until(lambda: "Bob" in labels(chooser)))
+        self.assertEqual(chooser.getProperty("side.title"), "Who is watching?")
+        press(chooser, "Bob")
+        self.assertTrue(until(lambda: session.left == "profile"))
+
+    def test_back_on_the_chooser_leaves_the_add_on(self):
+        chooser = ProfileChooser(session=PageSession(Client(profiles=PROFILE_ANSWER)))
+        chooser.onInit()
+        self.assertTrue(until(lambda: "Bob" in labels(chooser)))
+        chooser.onAction(Action(92))
+        self.assertEqual(chooser.session.left, "close")
+
+    def test_signing_out_keeps_the_device_only_while_it_remembers_other_people(self):
+        for answer, kept in (({"remaining": 2}, True), (None, False), (ApiError(0, "unreachable"), True)):
+            client = ApiClient("http://nas:8090")
+            client._cookies = {"stremio_offline_session": "s", "stremio_offline_device": "d"}
+            with mock.patch.object(client, "sign_out", side_effect=answer if isinstance(answer, Exception) else None,
+                                   return_value=answer), mock.patch.object(app.shutil, "rmtree"):
+                app.sign_out(client)
+            self.assertFalse(client.signed_in)
+            self.assertEqual("stremio_offline_device" in client._cookies, kept)
+
+    def test_the_chooser_can_sign_the_whole_device_out_when_the_server_allows_it(self):
+        answer = {"profiles": [{"id": "ada", "username": "Ada", "unlock": "none"}],
+                  "canAdd": True, "canRemove": True, "canSignOut": True}
+        signed_out = []
+        client = Client(profiles=answer, sign_out=lambda device=False: signed_out.append(device))
+        client.base = "http://box:8090"
+        session = PageSession(client)
+        chooser = ProfileChooser(session=session)
+        chooser.onInit()
+        self.assertTrue(until(lambda: "Sign out of all accounts on this device" in labels(chooser)))
+        press(chooser, "Sign out of all accounts on this device")
+        self.assertTrue(until(lambda: session.left == "auth"))
+        self.assertEqual(signed_out, [True])
+        self.assertIn(("forget",), client.asked)
+
+
 class ApiContractTest(unittest.TestCase):
     class Stub(ApiClient):
         def __init__(self, answer=None, error=None):
             super().__init__("http://box:8090")
             self.answer, self.error, self.calls = answer, error, []
 
-        def json(self, path, body=None, method=None, timeout=None):
+        def json(self, path, body=None, method=None, timeout=None, rotate=False):
             self.calls.append((path, body, method))
             if self.error:
                 raise self.error
@@ -551,7 +804,7 @@ class ApiContractTest(unittest.TestCase):
 
     def test_a_rotated_cookie_is_a_switch_even_when_the_body_is_lost(self):
         class LostBody(self.Stub):
-            def json(self, path, body=None, method=None, timeout=None):
+            def json(self, path, body=None, method=None, timeout=None, rotate=False):
                 self.calls.append((path, body, method))
                 self._cookies = {"stremio_offline_session": "new-person"}
                 raise ApiError(0, "unreachable")
@@ -559,6 +812,70 @@ class ApiContractTest(unittest.TestCase):
         client = LostBody()
         client._cookies = {"stremio_offline_session": "old-person"}
         self.assertEqual(client.switch_profile("bob", pin="2468"), {"status": "ok", "username": ""})
+
+    def test_account_changes_use_the_profile_avatar_and_device_routes(self):
+        client = self.Stub(answer=None)
+        self.assertEqual(client.forget_profile("bob"), {"status": "ok"})
+        self.assertEqual(client.calls[-1], ("/api/profiles/forget", {"id": "bob"}, None))
+
+        for error, expected in (
+            (ApiError(401, "err.badPin"), {"status": "pin"}),
+            (ApiError(401, "err.badCredentials"), {"status": "password"}),
+            (ApiError(403, "err.pinLocked"), {"status": "locked"}),
+            (ApiError(404, "err.profileUnavailable"), {"status": "unavailable"}),
+            (ApiError(429, "err.tooManyAttempts", data={"seconds": 7}), {"status": "wait", "seconds": 7}),
+        ):
+            client.error = error
+            self.assertEqual(client.forget_profile("bob", pin="1"), expected)
+        client.error = None
+        client.answer = {"presets": ["cat-face", "dog-face"]}
+        self.assertEqual(client.avatar_presets(), ["cat-face", "dog-face"])
+        self.assertEqual(client.calls[-1], ("/api/avatar/presets", None, None))
+        client.answer = {"avatar": {"kind": "preset", "id": "fox"}}
+        self.assertEqual(client.set_avatar("fox"), {"kind": "preset", "id": "fox"})
+        self.assertEqual(client.calls[-1], ("/api/auth/avatar", {"preset": "fox"}, "PATCH"))
+        client.set_avatar(None)
+        self.assertEqual(client.calls[-1], ("/api/auth/avatar", {"preset": None}, "PATCH"))
+        client.device_credential()
+        self.assertEqual(client.calls[-1], ("/api/auth/device", {}, "POST"))
+
+    def test_adding_an_account_stages_the_device_cookie_and_never_touches_the_saved_session_before_adoption(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "session.json"
+            client = ApiClient("http://box:8090", str(file))
+            client._cookies = {"stremio_offline_session": "ada", "stremio_offline_device": "this-device"}
+            client._save_cookies()
+            before = file.read_bytes()
+            before_adoption = client._cookie_epoch
+
+            staged = client.staged_for_add()
+            self.assertEqual(staged._cookies, {"stremio_offline_device": "this-device"})
+            staged._cookies["stremio_offline_session"] = "bob"
+            self.assertEqual(file.read_bytes(), before)
+            self.assertEqual(client._cookies["stremio_offline_session"], "ada")
+
+            client.adopt(staged)
+            self.assertEqual(client._cookies, {
+                "stremio_offline_device": "this-device", "stremio_offline_session": "bob"})
+            self.assertNotEqual(file.read_bytes(), before)
+
+            class Late:
+                @staticmethod
+                def get_all(name):
+                    return ["stremio_offline_session=revoked-old-session; Path=/"]
+
+            client._keep(Late(), before_adoption)
+            self.assertEqual(client._cookies["stremio_offline_session"], "bob")
+
+            client.forget_session()
+            self.assertEqual(client._cookies, {"stremio_offline_device": "this-device"})
+            self.assertTrue(file.exists())
+            self.assertEqual(client.staged_for_add()._cookies, {"stremio_offline_device": "this-device"})
+
+    def test_an_old_session_without_a_device_cookie_cannot_start_a_safe_add(self):
+        client = ApiClient("http://box:8090")
+        client._cookies = {"stremio_offline_session": "ada"}
+        self.assertIsNone(client.staged_for_add())
 
 
 if __name__ == "__main__":

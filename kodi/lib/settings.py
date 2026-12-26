@@ -1,5 +1,7 @@
 """The account settings and profile switch, kept in the side panel."""
 
+import os
+import re
 import threading
 from urllib.parse import unquote
 
@@ -7,7 +9,7 @@ import xbmcgui
 
 from .api import ApiError
 from .diagnostics import diagnostics
-from .shell import ADDON, explain, language, language_name, say, text, tv
+from .shell import ADDON, FOLDER, explain, language, language_name, say, text, tv
 from .side import option
 
 UI_LANGUAGES = (
@@ -38,6 +40,7 @@ CONTENT_LANGUAGES = {
     "sr": ("Serbian", "srbština"), "sv": ("Swedish", "švédština"), "tr": ("Turkish", "turečtina"),
     "uk": ("Ukrainian", "ukrajinština"), "zh": ("Chinese", "čínština"),
 }
+AVATAR_PRESET = re.compile(r"^[a-z0-9-]+$")
 
 
 class SettingsMixin:
@@ -57,6 +60,8 @@ class SettingsMixin:
         self._settings_lock = threading.RLock()
         self._profile_loads = {}
         self._profile_requests = 0
+        self._profile_removes = 0
+        self._avatar_requests = 0
 
     def open_settings(self):
         """Open the settings root and read the account's current values."""
@@ -209,6 +214,7 @@ class SettingsMixin:
         options = [
             option(tv("tv_server_address"), self._sign_out, under=self.client.base),
             option(tv("tv_account"), self._sign_out, under=tv("auth_signed_in_as") % name if name else ""),
+            option(tv("avatar_change"), do=lambda: self._open_avatar_picker(epoch, menu), keep=True),
         ]
         if self._settings_account.get("canSwitch"):
             options.append(option(tv("profiles_switch"),
@@ -739,18 +745,40 @@ class SettingsMixin:
                 or self._profile_loads.get(menu) != generation):
             return
         profiles = [dict(one) for one in (answer or {}).get("profiles", []) if isinstance(one, dict) and one.get("id")]
-        self._show_profiles(epoch, root, menu, profiles)
+        if getattr(menu, "chooser", False) and not profiles:
+            self.client.forget()
+            if not self.session.closing:
+                self.session.leave("auth")
+            return
+        self._show_profiles(epoch, root, menu, profiles, answer if isinstance(answer, dict) else {})
 
-    def _show_profiles(self, epoch, root, menu, profiles):
+    def _show_profiles(self, epoch, root, menu, profiles, answer):
         switchable = [one for one in profiles if not one.get("current")]
         menu.profiles = profiles
+        menu.can_add = bool(answer.get("canAdd"))
+        menu.can_remove = bool(answer.get("canRemove"))
+        menu.can_sign_out = bool(answer.get("canSignOut"))
+        live = getattr(self.session, "account", None) or {}
+        menu.child = bool(live.get("child") or self._settings_account.get("child"))
+        menu.settings_epoch = epoch
+        menu.profile_root = root
+        options = self._profile_options(epoch, root, menu, profiles)
+        note = tv("profiles_empty") if not switchable and not (menu.can_add and not menu.child) else ""
+        self.fill_side(menu, options, note=note)
+
+    def _profile_options(self, epoch, root, menu, profiles):
         options = [option(str(one.get("username") or ""),
                           do=lambda profile=one: self._choose_profile(epoch, root, menu, profile),
                           under=self._profile_hint(one), on=bool(one.get("current")),
                           off=bool(one.get("current")), keep=True)
                    for one in profiles]
-        note = tv("profiles_empty") if not switchable else ""
-        self.fill_side(menu, options, note=note)
+        if getattr(menu, "can_add", False) and not getattr(menu, "child", False):
+            options.append(option(tv("profiles_add_account"),
+                                  do=lambda: self._start_add_account(epoch, root, menu), keep=True))
+        if getattr(menu, "chooser", False) and getattr(menu, "can_sign_out", False):
+            options.append(option(tv("profiles_sign_out_device"),
+                                  do=lambda: self._begin_device_sign_out(epoch, root, menu), keep=True))
+        return options
 
     def _profile_hint(self, profile):
         if profile.get("current"):
@@ -832,10 +860,255 @@ class SettingsMixin:
     def _profiles_after_failure(self, menu, words):
         profiles = list(getattr(menu, "profiles", []))
         switchable = [one for one in profiles if not one.get("current")]
-        options = [option(str(one.get("username") or ""),
-                          do=lambda profile=one: self._choose_profile(self._settings_epoch, self._root_menu(), menu, profile),
-                          under=self._profile_hint(one), on=bool(one.get("current")),
-                          off=bool(one.get("current")), keep=True)
-                   for one in profiles]
-        note = (words + "\n" if words else "") + (tv("profiles_empty") if not switchable else "")
+        epoch = getattr(menu, "settings_epoch", self._settings_epoch)
+        root = getattr(menu, "profile_root", None) or self._root_menu()
+        options = self._profile_options(epoch, root, menu, profiles)
+        empty = not switchable and not (getattr(menu, "can_add", False) and not getattr(menu, "child", False))
+        note = (words + "\n" if words else "") + (tv("profiles_empty") if empty else "")
         self.fill_side(menu, options, note=note)
+
+    def side_action(self, action):
+        from .shell import MENU
+        if action.getId() != MENU:
+            return False
+        with self._side_lock:
+            menu = self._menus[-1] if self._menus else None
+        if (not menu or not getattr(menu, "profiles", None) or not getattr(menu, "can_remove", False)
+                or getattr(menu, "child", False)):
+            return False
+        at = self._side_at()
+        profile = menu.profiles[at] if 0 <= at < len(menu.profiles) else None
+        if not profile or profile.get("current"):
+            return False
+        self._open_profile_actions(menu, profile)
+        return True
+
+    def _open_profile_actions(self, profiles, profile):
+        epoch = getattr(profiles, "settings_epoch", self._settings_epoch)
+        root = getattr(profiles, "profile_root", None) or self._root_menu()
+        menu = self.open_side(str(profile.get("username") or ""), None)
+        menu.profile_actions = True
+        self.fill_side(menu, [
+            option(tv("profiles_remove"),
+                   do=lambda: self._take_profile_action(epoch, root, profiles, menu, profile), keep=True),
+        ])
+
+    def _take_profile_action(self, epoch, root, profiles, actions, profile):
+        if self._menus and self._menus[-1] is actions:
+            self.back_side()
+        self._start_profile_removal(epoch, root, profiles, profile)
+
+    def _begin_device_sign_out(self, epoch, root, menu):
+        self.fill_side(menu, None)
+        self.work(self._device_sign_out, epoch, root, menu)
+
+    def _device_sign_out(self, turn, epoch, root, menu):
+        try:
+            self.client.sign_out(device=True)
+        except ApiError:
+            pass
+        self.client.forget()
+        if self.current(turn):
+            self.session.leave("auth")
+
+    def _start_profile_removal(self, epoch, root, menu, profile):
+        if profile.get("current") or not getattr(menu, "can_remove", False) or getattr(menu, "child", False):
+            return
+        unlock = str(profile.get("unlock") or "none")
+        password = profile.get("expired") or unlock == "password" or (unlock == "pin" and profile.get("pinLocked"))
+        if password:
+            hint = (tv("profiles_expired_hint") if profile.get("expired")
+                    else tv("profiles_pin_locked") if unlock == "pin" and profile.get("pinLocked") else "")
+            secret = self._remove_secret(profile, "password", hint)
+            if secret:
+                self._begin_profile_removal(epoch, root, menu, profile, "password", secret)
+            return
+        if unlock == "pin":
+            secret = self._remove_secret(profile, "pin")
+            if secret:
+                self._begin_profile_removal(epoch, root, menu, profile, "pin", secret)
+            return
+        name = str(profile.get("username") or "")
+        confirm = self.open_side(tv("profiles_remove_title") % name, None)
+        confirm.profile_confirmation = True
+        self.fill_side(confirm, [
+            option(tv("profiles_back"), do=self.back_side, keep=True),
+            option(tv("profiles_remove"),
+                   do=lambda: self._begin_profile_removal(epoch, root, menu, profile, "none", None), keep=True),
+        ], note=tv("profiles_remove_confirm") % name)
+
+    def _remove_secret(self, profile, method, hint=""):
+        name = str(profile.get("username") or "")
+        heading = tv("profiles_remove_title") % name
+        if method == "pin":
+            return xbmcgui.Dialog().numeric(0, heading, "", True)
+        if hint:
+            self._say_profile_hint(hint)
+        return xbmcgui.Dialog().input(heading, option=xbmcgui.ALPHANUM_HIDE_INPUT)
+
+    def _say_profile_hint(self, words):
+        with self._side_lock:
+            top = self._menus[-1] if self._menus else None
+        if top:
+            self.fill_side(top, top.options, note=words)
+
+    def _begin_profile_removal(self, epoch, root, menu, profile, method, secret):
+        with self._side_lock:
+            top = self._menus[-1] if self._menus else None
+        if top is not None and getattr(top, "profile_confirmation", False):
+            self.back_side()
+        self._profile_removes += 1
+        request = self._profile_removes
+        self.fill_side(menu, None)
+        self.work(self._remove_profile, epoch, root, menu, request, profile, method, secret)
+
+    def _remove_profile(self, turn, epoch, root, menu, request, profile, method, secret):
+        try:
+            outcome = self.client.forget_profile(str(profile.get("id")), secret if method == "pin" else None,
+                                                 secret if method == "password" else None)
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if self._settings_alive(turn, epoch, root) and self._profile_removes == request:
+                self._profiles_after_failure(menu, self._profile_error(error))
+            return
+        if (not self._settings_alive(turn, epoch, root) or not self.side_open(menu)
+                or self._profile_removes != request):
+            return
+        status = outcome.get("status") if isinstance(outcome, dict) else ""
+        if status == "ok":
+            self._load_profiles(epoch, root, menu)
+            return
+        if status == "locked":
+            profile["pinLocked"] = True
+            self._profiles_after_failure(menu, tv("profiles_pin_locked"))
+            password = self._remove_secret(profile, "password", tv("profiles_pin_locked"))
+            if not self.current(turn) or self._profile_removes != request:
+                return
+            if password:
+                self._begin_profile_removal(epoch, root, menu, profile, "password", password)
+            return
+        if status == "unavailable":
+            self._profiles_after_failure(menu, tv("err_profile_unavailable"))
+            return
+        if status == "wait":
+            words = tv("err_too_many_attempts") % outcome.get("seconds", 0)
+        else:
+            words = {"pin": tv("err_bad_pin"), "password": tv("err_bad_credentials")}.get(status)
+        self._profiles_after_failure(menu, words or tv("tv_err_generic"))
+
+    def _start_add_account(self, epoch, root, menu):
+        if not getattr(menu, "can_add", False) or getattr(menu, "child", False):
+            return
+        staged = self.client.staged_for_add() if hasattr(self.client, "staged_for_add") else None
+        if staged is None:
+            menu.note = tv("tv_err_generic")
+            self.fill_side(menu, menu.options, note=menu.note)
+            return
+        from .pairing import Pairing
+        window = Pairing("stremio-pair.xml", FOLDER, "Default", "1080i", client=staged)
+        window.doModal()
+        if not window.done:
+            if window.error and self._settings_alive(self.turn, epoch, root):
+                self.fill_side(menu, menu.options, note=self._profile_error(window.error))
+            return
+        if self.current(self.turn):
+            self.fill_side(menu, None)
+            self.work(self._adopt_added_account, epoch, root, menu, staged)
+
+    def _adopt_added_account(self, turn, epoch, root, menu, staged):
+        try:
+            account = staged.me()
+        except ApiError as error:
+            if self.current(turn):
+                self._profiles_after_failure(menu, self._profile_error(error))
+            return
+        if (not isinstance(account, dict) or account.get("setup") or not account.get("username")
+                or not self.current(turn) or self.session.closing):
+            if self.current(turn):
+                self._profiles_after_failure(menu, tv("tv_err_generic"))
+            return
+        self.client.adopt(staged)
+        self.session.account = account
+        self.session.leave("profile")
+
+    def _avatar_preset_path(self, own):
+        if not AVATAR_PRESET.fullmatch(str(own)):
+            return ""
+        path = os.path.join(FOLDER, "resources", "skins", "Default", "media", "avatars", own + ".png")
+        return path if os.path.isfile(path) else ""
+
+    def _open_avatar_picker(self, epoch, section):
+        picker = self.open_side(tv("avatar_pick"), None)
+        picker.avatar_picker = True
+        picker.settings_epoch = epoch
+        picker.avatar_section = section
+        self._avatar_requests += 1
+        request = self._avatar_requests
+        self.work(self._read_avatar_presets, epoch, picker, request)
+
+    def _read_avatar_presets(self, turn, epoch, picker, request):
+        error = None
+        try:
+            presets = self.client.avatar_presets()
+        except ApiError as caught:
+            if caught.status == 401:
+                raise
+            error = caught
+            presets = []
+        if (not self.current(turn) or epoch != self._settings_epoch or not self.side_open(picker)
+                or request != self._avatar_requests):
+            return
+        picker.avatar_presets = [str(one) for one in presets if AVATAR_PRESET.fullmatch(str(one))]
+        options = self._avatar_options(epoch, picker, picker.avatar_presets)
+        self.fill_side(picker, options, note=self._profile_error(error) if error else "")
+
+    def _avatar_options(self, epoch, picker, presets):
+        account = getattr(self.session, "account", None) or self._settings_account or {}
+        avatar = account.get("avatar") if isinstance(account, dict) else None
+        avatar = avatar if isinstance(avatar, dict) else {}
+        selected = avatar.get("id") if avatar.get("kind") == "preset" else None
+        options = [option(tv("avatar_use_initial"),
+                          do=lambda: self._pick_avatar(epoch, picker, None), on=not selected, keep=True)]
+        options += [option(own, do=lambda value=own: self._pick_avatar(epoch, picker, value),
+                           art=self._avatar_preset_path(own), on=selected == own, keep=True)
+                    for own in presets]
+        return options
+
+    def _pick_avatar(self, epoch, picker, preset):
+        if getattr(picker, "avatar_busy", False):
+            return
+        picker.avatar_busy = True
+        self._avatar_requests += 1
+        request = self._avatar_requests
+        self.work(self._save_avatar, epoch, picker, request, preset)
+
+    def _save_avatar(self, turn, epoch, picker, request, preset):
+        try:
+            avatar = self.client.set_avatar(preset)
+        except ApiError as caught:
+            if caught.status == 401:
+                raise
+            if request == self._avatar_requests:
+                picker.avatar_busy = False
+            if (self.current(turn) and epoch == self._settings_epoch and self.side_open(picker)
+                    and request == self._avatar_requests):
+                self.fill_side(picker, self._avatar_options(epoch, picker, getattr(picker, "avatar_presets", [])),
+                               note=self._profile_error(caught))
+            return
+        if not self.current(turn) or request != self._avatar_requests:
+            return
+        picker.avatar_busy = False
+        account = dict(self._settings_account or getattr(self.session, "account", None) or {})
+        if isinstance(avatar, dict):
+            account["avatar"] = dict(avatar)
+        else:
+            account.pop("avatar", None)
+        with self._settings_lock:
+            self._settings_account = dict(account)
+        self.session.account = dict(account)
+        draw = getattr(self, "draw_rail", None)
+        if draw:
+            draw()
+        if self._settings_alive(turn, epoch, picker):
+            self.back_side()

@@ -15,6 +15,8 @@ from .session import Session
 from .shell import ADDON, ART, FOLDER, PROFILE, explain, monitor, say, text
 from .subtitles import FOLDER as SUBTITLES
 
+CHOOSER = "chooser"
+
 
 def connect():
     """A client that reaches the server, or None when the person gave up."""
@@ -48,16 +50,37 @@ def connect():
 
 
 def sign_in(client):
-    """True once an account is signed in."""
+    """True once an account is signed in, or CHOOSER when the device remembers people."""
     try:
-        if (client.me() or {}).get("setup"):
+        account = client.me() or {}
+        if account.get("setup"):
             say(text(32006))
             return False
+        if account.get("deviceCredential") is False:
+            try:
+                client.device_credential()
+            except ApiError as error:
+                if error.status == 401:
+                    return _device_chooser(client)
         return True
     except ApiError as error:
         if error.status != 401:
             say(explain(error))
             return False
+    return _device_chooser(client)
+
+
+def _device_chooser(client):
+    client.forget_session()
+    try:
+        answer = client.profiles()
+    except ApiError as error:
+        if error.status not in (401, 404):
+            say(explain(error))
+            return False
+    else:
+        if any(isinstance(one, dict) for one in (answer or {}).get("profiles", [])):
+            return CHOOSER
     client.forget()
     window = Pairing("stremio-pair.xml", FOLDER, "Default", "1080i", client=client)
     window.doModal()
@@ -76,17 +99,38 @@ def start_page(client, force_home=False):
     return {"catalog": CATALOGUE, "library": LIBRARIES}.get(wanted, HOME)
 
 
+def sign_out(client):
+    """Leaves this account; the others remembered on the device stay, as on the TV."""
+    try:
+        left = (client.sign_out() or {}).get("remaining", 0)
+    except ApiError:
+        left = None
+    if left == 0:
+        client.forget()
+    else:
+        client.forget_session()
+    for folder in (ART, SUBTITLES):
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def main():
     os.makedirs(PROFILE, exist_ok=True)
     client = connect()
     profile_restart = False
-    while client and not monitor.abortRequested() and sign_in(client):
+    while client and not monitor.abortRequested():
+        access = sign_in(client)
+        if not access:
+            return
         session = Session(client, Artwork(client))
-        own = start_page(client, profile_restart)
-        profile_restart = False
-        while own and not session.closing:
-            page = Home if own == HOME else page_of(own)
-            own = session.show(page, page.SKIN)
+        if access == CHOOSER:
+            from .profiles import ProfileChooser
+            session.show(ProfileChooser, ProfileChooser.SKIN)
+        else:
+            own = start_page(client, profile_restart)
+            profile_restart = False
+            while own and not session.closing:
+                page = Home if own == HOME else page_of(own)
+                own = session.show(page, page.SKIN)
         session.closing = True
         if session.film:
             player = xbmc.Player()
@@ -102,11 +146,5 @@ def main():
             profile_restart = True
             continue
         if session.result == "signout":
-            try:
-                client.sign_out()
-            except ApiError:
-                pass
-            client.forget()
-            for folder in (ART, SUBTITLES):
-                shutil.rmtree(folder, ignore_errors=True)
-            return
+            sign_out(client)
+            continue
