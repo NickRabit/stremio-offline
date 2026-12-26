@@ -41,6 +41,7 @@ struct PosterCard: View {
     var caption = ""
     var progress: Double?
     var seen = false
+    var glyph = Glyph.film
     let act: () -> Void
 
     var body: some View {
@@ -48,7 +49,7 @@ struct PosterCard: View {
             .drawn { _, focused in
                 VStack(alignment: .leading, spacing: 5.dp) {
                     CardFrame(focused: focused) {
-                        Artwork(path: picture, side: 500) { NoPicture() }
+                        Artwork(path: picture, side: 500) { NoPicture(glyph: glyph) }
                             .overlay(alignment: .bottom) { if let progress { ProgressLine(share: progress) } }
                             .overlay(alignment: .topTrailing) { if seen { SeenMark() } }
                             .frame(width: 110.dp, height: 165.dp)

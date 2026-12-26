@@ -1,0 +1,247 @@
+import XCTest
+@testable import OfflineCore
+
+@MainActor final class GridTests: XCTestCase {
+    private let server = FakeServer()
+    private func film(_ id: Int) -> JSON { ["type": "movie", "id": .string("tt\(id)"), "name": .string("Film \(id)")] }
+    private func films(_ range: Range<Int>) -> JSON { .array(range.map(film)) }
+    private func paged(_ line: String, _ all: Range<Int>, size: Int = 60, kind: JSON = "catalog") {
+        for skip in stride(from: all.lowerBound, to: all.upperBound, by: size) {
+            let part = skip..<min(skip + size, all.upperBound)
+            server.on("\(line)\(skip)", ["items": .array(part.map { film($0).with("kind", kind) }), "total": .number(Double(all.upperBound))])
+        }
+    }
+
+    // Catalogues
+
+    private func catalogues() {
+        server.on("GET /api/catalogs", [["type": "movie", "id": "top", "name": "Popular", "addonKey": "a", "addonName": "One", "extra": [["name": "genre", "options": ["Drama", "Horror"]], ["name": "skip"]]],
+                                        ["type": "series", "id": "year", "name": "By year", "addonKey": "b", "addonName": "Two", "extra": [["name": "genre", "options": ["2001"], "isRequired": true]]],
+                                        ["type": "movie", "id": "find", "addonKey": "b", "extra": [["name": "search", "isRequired": true]]], ["type": "tv", "id": "live", "addonKey": "b"]])
+    }
+
+    func testACatalogueGrowsNearItsEndAndStopsWhenNothingNewComes() async {
+        catalogues()
+        server.on("GET /api/catalog?addon=a&type=movie&id=top", films(0..<40))
+        server.on("GET /api/catalog?addon=a&type=movie&id=top&skip=40", films(30..<70))
+        server.on("GET /api/catalog?addon=a&type=movie&id=top&skip=80", films(30..<70))
+        let page = CatalogueModel(client(server), english)
+        await page.load()
+        await until("first page") { page.grid.phase == .ready && !page.grid.asking }
+        XCTAssertEqual(page.catalogues.map(\.id), ["a:movie:top", "b:series:year"], "what needs a search or is no film cannot be browsed")
+        XCTAssertEqual(page.current?.fullTitle(english), "One · Popular (movie)")
+        XCTAssertEqual(page.genres, [nil, "Drama", "Horror"])
+        page.grid.reached(page.grid.cards[5].id)
+        XCTAssertFalse(page.grid.asking, "the end is far")
+        page.grid.reached(page.grid.cards[25].id)
+        await until("second page") { page.grid.cards.count == 70 && !page.grid.asking }
+        page.grid.reached(page.grid.cards[69].id)
+        await until("last page") { !page.grid.asking }
+        page.grid.reached(page.grid.cards[69].id)
+        XCTAssertFalse(page.grid.asking)
+        XCTAssertEqual(page.grid.cards.count, 70)
+    }
+
+    func testARequiredGenreOpensOnItsFirstAndShowAllNamesTheCatalogue() async {
+        catalogues()
+        server.on("GET /api/catalog?addon=b&type=series&id=year&genre=2001", [["id": "tt9", "name": "Show"]])
+        server.on("GET /api/catalog?addon=a&type=movie&id=top", films(0..<1))
+        server.on("GET /api/catalog?addon=a&type=movie&id=top&genre=Horror", films(5..<6))
+        let page = CatalogueModel(client(server), english)
+        page.open(addon: "b", kind: "series", id: "year")
+        await page.load()
+        await until("titles") { page.grid.phase == .ready }
+        XCTAssertEqual([page.current?.id, page.genre], ["b:series:year", "2001"])
+        XCTAssertEqual(page.genres, ["2001"])
+        XCTAssertEqual(page.grid.cards.first?.about, TitleRef("series", "tt9"), "the title takes the kind of its catalogue")
+        page.open(addon: "a", kind: "movie", id: "top")
+        page.choose(genre: "Horror")
+        await until("genre") { page.grid.cards.map(\.name) == ["Film 5"] }
+    }
+
+    func testAFailedPageKeepsTheCardsAndCanBeAskedAgain() async {
+        paged("GET /api/favorites?filter=all&limit=60&skip=", 0..<60)
+        server.on("GET /api/favorites?filter=all&limit=60&skip=0", ["items": .array((0..<60).map { film($0).with("kind", "catalog") }), "total": 61])
+        server.on("GET /api/favorites?filter=all&limit=60&skip=60", ["error": "x"], status: 500)
+        let page = FeedModel(client(server), .favorites, english)
+        await page.load().value
+        page.grid.reached(page.grid.cards[59].id)
+        await until("failure") { page.grid.moreFailed }
+        XCTAssertEqual(page.grid.cards.count, 60)
+        server.on("GET /api/favorites?filter=all&limit=60&skip=60", ["items": [film(60).with("kind", "catalog")], "total": 61])
+        page.grid.more()
+        await until("the rest") { page.grid.cards.count == 61 }
+        XCTAssertFalse(page.grid.moreFailed)
+    }
+
+    func testAReturnReadsAsMuchAsWasShown() async {
+        paged("GET /api/resume?filter=all&limit=60&skip=", 0..<70, kind: "resume-catalogue")
+        let page = FeedModel(client(server), .resume, english)
+        await page.load().value
+        page.grid.reached(page.grid.cards[59].id)
+        await until("all") { page.grid.cards.count == 70 && !page.grid.asking }
+        paged("GET /api/resume?filter=all&limit=60&skip=", 1..<70, kind: "resume-catalogue")
+        server.on("GET /api/resume?filter=all&limit=60&skip=0", ["items": .array((1..<61).map { film($0).with("kind", "resume-catalogue") }), "total": 69])
+        server.on("GET /api/resume?filter=all&limit=60&skip=60", ["items": .array((61..<70).map { film($0).with("kind", "resume-catalogue") }), "total": 69])
+        await page.grid.refresh()?.value
+        XCTAssertEqual(page.grid.cards.count, 69)
+        XCTAssertEqual(page.grid.cards.first?.name, "Film 1")
+        server.on("GET /api/resume?filter=all&limit=60&skip=0", ["error": "x"], status: 500)
+        await page.grid.refresh()?.value
+        XCTAssertEqual(page.grid.cards.count, 69, "a refresh that fails changes nothing")
+    }
+
+    func testFiltersAskAnewAndAnOldAnswerIsDropped() async {
+        server.on("GET /api/favorites?filter=all&limit=60&skip=0") { _ in
+            Thread.sleep(forTimeInterval: 0.05)
+            return Reply(body: Data(#"{"items":[{"kind":"catalog","type":"movie","id":"tt1","name":"Late"}],"total":1}"#.utf8))
+        }
+        server.on("GET /api/favorites?filter=series&limit=60&skip=0", ["items": [], "total": 0, "partial": true])
+        let page = FeedModel(client(server), .favorites, english)
+        let first = page.load()
+        page.choose(.series)
+        await first.value
+        await until("answer") { page.grid.phase == .ready }
+        XCTAssertTrue(page.grid.isEmpty)
+        XCTAssertTrue(page.grid.partial)
+        XCTAssertEqual(page.emptyText, english("favorites_empty_series_text"))
+    }
+
+    // Lists
+
+    func testListsStandInTwoRowsAndAPinThatFailsGoesBack() async {
+        server.on("GET /api/lists", ["available": true, "lists": [["id": "l1", "name": "Mine", "own": true, "count": 1, "pinned": true], ["id": "l2", "name": "Theirs", "own": false, "owner": ["name": "Eva"], "count": 3, "source": ["type": "x"]]]])
+        let page = ListsModel(client(server), english)
+        await page.load()
+        XCTAssertEqual(page.own.map(\.caption), ["1 title · On Home"])
+        XCTAssertEqual(page.shared.map(\.caption), ["3 titles · From Eva · MDBList"])
+        server.on("GET /api/lists/l1?offset=0&limit=60", ["list": ["name": "Mine", "pinned": true, "count": 1], "items": [film(1)], "total": 1])
+        let list = ListModel(client(server), "l1", name: "", english)
+        await list.load().value
+        XCTAssertEqual([list.name, list.grid.cards.first?.name], ["Mine", "Film 1"])
+        XCTAssertTrue(list.pinned)
+        await list.togglePin()
+        XCTAssertTrue(list.pinned)
+        XCTAssertNotNil(list.failure)
+        server.on("PUT /api/lists/l1/pin", [:])
+        await list.togglePin()
+        XCTAssertFalse(list.pinned)
+        XCTAssertEqual(server.bodies("PUT /api/lists/l1/pin").last, ["pinned": false])
+        server.on("GET /api/lists/l1?offset=0&limit=60", ["error": "x"], status: 404)
+        await list.grid.refresh()?.value
+        XCTAssertTrue(list.grid.gone, "a list deleted meanwhile closes")
+    }
+
+    // Our library
+
+    func testLibrariesAreTilesAndOneAloneStandsForItsContent() async {
+        server.on("GET /api/library/browse", ["items": [["kind": "library", "name": "Films", "path": "lib_1", "libraryId": "lib_1", "fileCount": 12, "mosaic": "/m?shape=wide&v=1"], ["kind": "library", "name": "Old disk", "path": "lib_2", "unreachable": true]]])
+        server.on("GET /api/remote-libraries", ["libraries": [["id": "s2", "name": "Second", "provider": "plex", "order": 2], ["id": "s1", "name": "First", "provider": "emby", "order": 1, "mosaic": true], ["id": "s0", "name": "Off", "enabled": false]]])
+        server.on("GET /api/remote-libraries/s1/preview", ["posters": ["/p1"]])
+        let page = LibraryModel(client(server), Account([:]), english)
+        await page.load()
+        XCTAssertEqual(page.cards.map(\.name), ["Films", "Old disk", "First", "Second"])
+        XCTAssertEqual(page.cards.map(\.caption), ["12 files", english("library_unreachable"), "Emby", "Plex"])
+        XCTAssertEqual(page.cards[0].poster, "/m?v=1&shape=poster")
+        XCTAssertEqual(page.cards[2].poster, "/p1")
+        XCTAssertTrue(page.away)
+        page.choose(.servers)
+        XCTAssertEqual(page.cards.count, 2)
+
+        server.on("GET /api/library/browse", ["items": [["kind": "folder", "path": "A", "fileCount": 3], ["kind": "file", "path": "b.mkv"]]])
+        server.on("GET /api/libraries", [["id": "lib_9", "name": "Only"]])
+        server.on("GET /api/remote-libraries", ["error": "x"], status: 500)
+        let single = LibraryModel(client(server), Account([:]), english)
+        await single.load()
+        XCTAssertEqual(single.cards.map(\.name), ["Only"])
+        XCTAssertEqual(single.cards.first?.count, 4)
+        XCTAssertEqual(single.cards.first?.way, .folder(Folder("", trail: ["Only"], library: "lib_9")))
+    }
+
+    func testAFolderLeadsToTitlesAndSeasonsStayFolders() async {
+        server.on("GET /api/library/browse?path=lib_1&skip=0&limit=60&groupSeries=1", ["total": 5, "items": [
+            ["kind": "folder", "path": "lib_1/Show", "name": "Show", "match": "matched", "titleType": "series", "titleId": "tt5", "catalogName": "The Show", "year": 2001, "fileCount": 8],
+            ["kind": "folder", "path": "lib_1/Other", "name": "Other", "match": "unmatched", "fileCount": 2],
+            ["kind": "file", "path": "lib_1/Film.mkv", "name": "Film.mkv", "match": "matched", "titleType": "movie", "titleId": "tt6", "progress": ["position": 95, "duration": 100]],
+            ["kind": "file", "path": "lib_1/Home video.MKV", "name": "Home video.MKV"],
+            ["kind": "series", "path": "lib_1", "seriesId": "c1", "name": "Trilogy", "filmCount": 3, "posters": ["/t"]]]])
+        let page = FolderModel(client(server), Folder("lib_1", trail: ["Films"], library: "lib_1"), Account([:]), english)
+        await page.load().value
+        let cards = page.grid.cards
+        XCTAssertEqual(cards.map(\.name), ["The Show", "Other", "Film", "Home video", "Trilogy"])
+        XCTAssertEqual(cards[0].way, .title(TitleRef("series", "tt5"), nil, Origin()))
+        XCTAssertEqual(cards[0].caption, "2001 · 8 files")
+        XCTAssertEqual(cards[1].way, .folder(Folder("lib_1/Other", trail: ["Films", "Other"], library: "lib_1")))
+        XCTAssertEqual(cards[2].way, .title(TitleRef("movie", "tt6"), nil, Origin(path: "lib_1/Film.mkv")))
+        XCTAssertTrue(cards[2].seen)
+        XCTAssertEqual(cards[3].way, .file("lib_1/Home video.MKV"))
+        XCTAssertEqual(cards[4].way, .folder(Folder("lib_1", trail: ["Films", "Trilogy"], group: "c1", library: "lib_1")))
+
+        server.on("GET /api/library/title?path=lib_1/Show", ["type": "series", "id": "tt5"])
+        server.on("GET /api/library/browse?path=lib_1/Show&skip=0&limit=60&groupSeries=1", ["total": 1, "items": [["kind": "folder", "path": "lib_1/Show/Season 1", "name": "Season 1", "titleType": "series", "titleId": "tt5"]]])
+        let show = FolderModel(client(server), Folder("lib_1/Show"), Account([:]), english)
+        await show.load().value
+        guard case .folder(let season)? = show.grid.cards.first?.way else { return XCTFail("a season is not a show") }
+        XCTAssertEqual(season.path, "lib_1/Show/Season 1")
+        XCTAssertEqual(season.searchPlace, ["libraryId": "lib_1", "path": "Show/Season 1"])
+    }
+
+    func testPendingPostersAreReadOnceMore() async {
+        server.on("GET /api/library/browse", ["pending": true, "total": 1, "items": [["kind": "folder", "path": "A", "name": "A"]]])
+        let page = FolderModel(client(server), Folder("x"), Account([:]), english, pause: { _ in try await Task.sleep(for: .milliseconds(100)) })
+        await page.load().value
+        XCTAssertNil(page.grid.cards.first?.poster)
+        server.on("GET /api/library/browse", ["pending": true, "total": 1, "items": [["kind": "folder", "path": "A", "name": "A", "poster": "/a"]]])
+        await until("poster") { page.grid.cards.first?.poster == "/a" }
+    }
+
+    // Media servers
+
+    func testAShelfFollowsTheCursorAndDropsWhatTheFilterHides() async {
+        server.on("GET /api/remote-libraries/s1/browse?limit=60&mode=folders", ["cursor": "c2", "items": [["id": "f", "type": "folder", "name": "Inside"], ["id": "m", "type": "movie", "name": "Film", "year": 1999]]])
+        server.on("GET /api/remote-libraries/s1/browse?limit=60&mode=folders&cursor=c2", ["cursor": "c2", "items": [["id": "e", "type": "episode", "name": "Pilot", "season": 1, "episode": 2], ["id": "x", "type": "photo"]]])
+        server.on("GET /api/remote-libraries/s1/browse?limit=60&mode=folders&type=movie", ["items": [["id": "f", "type": "folder", "name": "Inside"], ["id": "m", "type": "movie", "name": "Film"], ["id": "s", "type": "series", "name": "Show"]]])
+        server.on("GET /api/remote-libraries/s1/preview?parentId=f", ["mosaic": "/mix"])
+        let shelf = Shelf(["id": "s1", "name": "Disk", "provider": "jellyfin", "type": "mixed", "mosaic": true]), page = ShelfModel(client(server), shelf, english)
+        await page.load().value
+        XCTAssertEqual(page.grid.cards.map(\.caption), ["", "1999", "S01E02"])
+        await until("borrowed picture") { page.grid.cards.first?.poster == "/mix?shape=poster" }
+        guard case .shelf(let inner)? = page.grid.cards.first?.way else { return XCTFail("a folder opens") }
+        XCTAssertEqual([inner.parent, inner.mode, inner.trail.joined(separator: "/")], ["f", "folders", "Disk/Inside"])
+        page.choose("movie")
+        await until("filter") { page.grid.phase == .ready && !page.grid.asking }
+        XCTAssertEqual(page.grid.cards.map(\.id), ["f", "m"])
+        XCTAssertEqual(Shelf(["id": "p", "provider": "plex", "browseMode": "folders"]).mode, "titles")
+    }
+
+    // Play random
+
+    func testARandomRunPlaysOneVersionAfterAnotherAndEnds() async {
+        server.on("POST /api/shuffle", ["id": "run", "item": ["path": "A/One.mkv", "title": "One"], "upcoming": ["title": "Two"]])
+        server.on("POST /api/library/source", ["sourceId": "f1", "name": "One.mkv"])
+        server.on("POST /api/shuffle/run/next", ["item": ["path": "A/Two.mkv", "title": "Two"]])
+        server.on("DELETE /api/shuffle/run", [:])
+        let run = Shuffle(client(server), .folder("A"), account: Account([:]), preferences: Preferences(), english)
+        let first = await run.start()
+        XCTAssertEqual([first?.key, first?.name, run.next?.line], ["file:A/One.mkv", "One", "Two"])
+        XCTAssertEqual(first?.start, 0)
+        XCTAssertFalse(server.lines.contains { $0.contains("/api/library/title") || $0.contains("stream") }, "the catalogue is not asked")
+        let second = await run.goOn()
+        XCTAssertEqual(second?.key, "file:A/Two.mkv")
+        XCTAssertNil(run.next)
+        server.on("POST /api/shuffle/run/next", ["error": "x"], status: 404)
+        let third = await run.goOn()
+        XCTAssertNil(third)
+        await run.end()
+        XCTAssertTrue(server.lines.contains("DELETE /api/shuffle/run"))
+    }
+
+    func testAnEmptyLibrarySaysSo() async {
+        server.on("POST /api/shuffle", ["error": "x"], status: 404)
+        let run = Shuffle(client(server), .shelf("s1", nil), account: Account([:]), preferences: Preferences(), english)
+        let order = await run.start()
+        XCTAssertNil(order)
+        XCTAssertEqual(run.failure, english("library_play_random_empty"))
+        XCTAssertEqual(server.bodies("POST /api/shuffle"), [["remote": ["libraryId": "s1"]]])
+    }
+}

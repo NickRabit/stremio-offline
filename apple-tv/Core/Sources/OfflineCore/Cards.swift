@@ -58,7 +58,10 @@ public struct Origin: Hashable, Sendable {
 public enum Way: Hashable, Sendable {
     case title(TitleRef, Episode?, Origin)
     case file(String)
-    case folder(String)
+    case folder(Folder)
+    /// A library of a media server, or a folder in it.
+    case shelf(Shelf)
+    case list(id: String, name: String)
     case server(ServerItem)
     /// Plays at once; there is no page for it.
     case play(String)
@@ -84,6 +87,23 @@ public struct Card: Identifiable, Hashable, Sendable {
     /// The title whose description the card may show.
     public var about: TitleRef?
     public var forgetKeys: [String]
+    /// Watched to the end.
+    public var seen = false
+    /// How many files a library holds.
+    public var count: Int?
+    public var isFolder = false
+    /// The picture was found inside the folder.
+    public private(set) var borrowed = false
+
+    init(id: String, kind: String, name: String, caption: String = "", poster: String? = nil, way: Way?) {
+        (self.id, self.kind, self.name, self.caption, self.poster, wide, self.way) = (id, kind, name, caption, poster, poster, way)
+        (code, year, subtitle, isWide, progress, pending, about, forgetKeys) = ("", "", "", false, nil, false, nil, [])
+    }
+
+    /// Only the name under the picture, as in the grids of a catalogue and a list.
+    var plain: Card { var card = self; card.caption = ""; return card }
+
+    mutating func lend(_ picture: String?) { (poster, wide, borrowed) = (picture, picture, true) }
 
     private static let known: Set = ["resume-file", "resume-catalogue", "completed", "favorite", "favorite-catalogue", "recent",
                                      "episode", "discovery", "list-title", "tonight", "remote"]
@@ -125,6 +145,32 @@ public struct Card: Identifiable, Hashable, Sendable {
         self.init(made, texts)
     }
 
+    /// An entry of the Favourites page.
+    public init?(favourite raw: JSON, _ texts: Texts) {
+        switch raw["kind"].string {
+        case "library": self.init(raw.with("kind", "favorite").with("key", .string("library:" + raw["path"].words)), texts)
+        case "catalog": self.init(raw.with("kind", "favorite-catalogue").with("key", .string("catalog:\(raw["type"].words):\(raw["id"].words)")), texts)
+        case "remote" where ServerItem(raw) != nil: self.init(raw.with("key", .string("remote:\(raw["libraryId"].words):\(raw["itemId"].words)")), texts)
+        default: return nil
+        }
+    }
+
+    /// A title of a list.
+    public init?(listed raw: JSON, _ texts: Texts) {
+        self.init(raw.with("kind", "discovery").with("key", .string("\(raw["type"].words):\(raw["id"].words)")), texts)
+        if way == nil { return nil }
+    }
+
+    /// A whole list.
+    public init?(list raw: JSON, _ texts: Texts) {
+        guard let id = raw["id"].text else { return nil }
+        let owner = raw["own"].isTrue ? nil : raw["owner"]["name"].text
+        self.init(id: id, kind: "list", name: raw["name"].words,
+                  caption: [texts.count("lists_count", raw["count"].int ?? 0), owner.map { texts("lists_shared_by", $0) } ?? "", raw["source"].isObject ? texts("lists_linked") : "",
+                            raw["pinned"].isTrue ? texts("lists_pinned") : ""].joinedBy(" · "),
+                  poster: raw["posters"].items.first?.text, way: .list(id: id, name: raw["name"].words))
+    }
+
     private static func about(_ raw: JSON, _ kind: String) -> TitleRef? {
         switch kind {
         case "resume-file", "remote": TitleRef(raw["identity"])
@@ -147,7 +193,7 @@ public struct Card: Identifiable, Hashable, Sendable {
             return path.map { .file($0) }
         case "favorite", "tonight":
             let folder = raw["itemKind"].string == "folder"
-            return title(TitleRef(raw["title"]), Origin(path: folder ? nil : path)) ?? path.map { folder ? .folder($0) : .play($0) }
+            return title(TitleRef(raw["title"]), Origin(path: folder ? nil : path)) ?? path.map { folder ? .folder(Folder($0)) : .play($0) }
         case "resume-catalogue":
             return title(TitleRef(raw), Origin(server: ServerItem(raw["remote"]), path: path, stableKey: raw["stableKey"].text), numbered: true)
         case "episode":
@@ -158,7 +204,7 @@ public struct Card: Identifiable, Hashable, Sendable {
             let agrees = raw["itemType"].string == "movie" && identity?.kind == "movie" || raw["itemType"].string == "episode" && identity?.kind == "series"
             return agrees ? title(identity, Origin(server: item), numbered: true) : .server(item)
         case "list-title":
-            if let own = raw["local"]["path"].text { return raw["local"]["itemKind"].string == "folder" ? .folder(own) : .play(own) }
+            if let own = raw["local"]["path"].text { return raw["local"]["itemKind"].string == "folder" ? .folder(Folder(own)) : .play(own) }
             if let item = ServerItem(raw["remote"]) { return .server(item) }
             return title(TitleRef(raw))
         default:

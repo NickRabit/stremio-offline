@@ -3,10 +3,47 @@ import SwiftUI
 
 /// Something a press opens over the page.
 struct Opening: Identifiable {
+    enum Target {
+        case way(Way), random(Shuffle.Place)
+        /// The search, limited to a place in a library.
+        case search(place: JSON, title: String, sources: [String])
+        case person(Extras.Person, from: String)
+    }
     let id = UUID()
-    let way: Way
+    let target: Target
     var card: Card?
     var autoplay = false
+
+    init(way: Way, card: Card? = nil, autoplay: Bool = false, random: Shuffle.Place? = nil) { (target, self.card, self.autoplay) = (random.map(Target.random) ?? .way(way), card, autoplay) }
+    init(search place: JSON, title: String, sources: [String]) { target = .search(place: place, title: title, sources: sources) }
+}
+
+/// The page something opens on.
+struct PageOf: View {
+    let opening: Opening
+    @Environment(Session.self) private var session
+    init(_ opening: Opening) { self.opening = opening }
+
+    var body: some View {
+        switch opening.target {
+        case .random(let place): RandomPage(session, place)
+        case .way(.folder(let folder)): FolderPage(session, folder)
+        case .way(.shelf(let shelf)): ShelfPage(session, shelf)
+        case .way(.list(let id, let name)): ListPage(session, id, name)
+        case .way(let way): TitlePage(session, way, card: opening.card, autoplay: opening.autoplay)
+        case .search, .person: EmptyView()
+        }
+    }
+}
+
+extension View {
+    /// A page that covers the whole screen, the rail with it.
+    func page() -> some View { frame(width: 1920, height: 1080).ignoresSafeArea().appBackground() }
+}
+
+extension EnvironmentValues {
+    /// Changes when the page is entered from the rail; 0 while it is not on screen.
+    @Entry var entered = 0
 }
 
 /// The rail with the pages of the app beside it.
@@ -15,8 +52,10 @@ struct Shell: View {
     @State private var section = Account.Section.home
     @State private var visited: Set<Account.Section> = [.home]
     @State private var leaving = false
+    @State private var wanted: HomeModel.Whole?
     @FocusState private var rail: Item?
-    @FocusState private var content: Bool
+    /// Grows when a page is entered from the rail, which hands it the focus.
+    @State private var entries = 0
     @Environment(\.scenePhase) private var phase
     @State private var left: Date?
 
@@ -27,11 +66,11 @@ struct Shell: View {
             menu.zIndex(1)
             ZStack {
                 ForEach(session.account.sections.filter(visited.contains), id: \.self) { one in
-                    page(one).opacity(one == section ? 1 : 0).disabled(one != section)
+                    page(one).environment(\.entered, one == section ? entries : 0).opacity(one == section ? 1 : 0).disabled(one != section)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .focusSection().focused($content)
+            .focusSection()
             .onExitCommand { rail = .section(section) }
         }
         .frame(width: 1920, height: 1080).ignoresSafeArea().appBackground()
@@ -54,8 +93,7 @@ struct Shell: View {
             BrandMark(size: 32, corner: 9).padding(.bottom, 4.dp)
             ForEach(session.account.sections, id: \.self) { one in
                 item(.section(one), Self.glyphs[one]!, session.texts(Self.names[one]!)) {
-                    (section, visited) = (one, visited.union([one]))
-                    content = true
+                    go(to: one)
                 }
             }
             Spacer(minLength: 0)
@@ -68,6 +106,18 @@ struct Shell: View {
         .onChange(of: rail) { before, now in
             // The rail is entered at the page on screen, whatever was nearest.
             if before == nil, now != nil, now != .section(section) { rail = .section(section) }
+        }
+    }
+
+    private func go(to one: Account.Section) {
+        (section, visited) = (one, visited.union([one]))
+        entries += 1
+    }
+
+    private func showAll(_ whole: HomeModel.Whole) {
+        switch whole {
+        case .catalogue: wanted = whole; go(to: .catalog)
+        case .section(let one): go(to: one)
         }
     }
 
@@ -105,7 +155,12 @@ struct Shell: View {
 
     @ViewBuilder private func page(_ section: Account.Section) -> some View {
         switch section {
-        case .home: HomePage(session)
+        case .home: HomePage(session) { showAll($0) }
+        case .catalog: CataloguePage(session, wanted: $wanted)
+        case .library: LibraryPage(session)
+        case .resume: FeedPage(session, .resume)
+        case .favorites: FeedPage(session, .favorites)
+        case .lists: ListsPage(session)
         default: Waiting(name: session.texts(Self.names[section]!))
         }
     }

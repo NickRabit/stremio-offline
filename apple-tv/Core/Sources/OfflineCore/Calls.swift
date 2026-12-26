@@ -76,6 +76,53 @@ extension Client {
     public func titleStatus(_ title: TitleRef) async throws -> JSON { try await json("/api/title-status" + at(title.kind, title.id)) }
     public func follow(of title: TitleRef) async throws -> JSON { try await json("/api/follows/by-meta" + at(title.kind, title.id))["follow"] }
 
+    // Catalogues and the account's own pages
+
+    public func catalogues() async throws -> [JSON] { try await json("/api/catalogs").items }
+    public func catalogue(_ one: Catalogue, genre: String?, skip: Int) async throws -> [JSON] {
+        let answer = try await json("/api/catalog" + query(["addon": one.addon, "type": one.kind, "id": one.own, "skip": skip > 0 ? String(skip) : nil, "genre": genre]), timeout: 40)
+        return answer.list ?? answer["metas"].items
+    }
+    /// How many cards one page of the server holds.
+    static let page = 60
+    /// Where the page after `skip` starts, by how many there are in all.
+    static func next(_ answer: JSON, _ skip: Int) -> String? {
+        let read = skip + answer["items"].items.count
+        guard read > skip, let total = answer["total"].int, read < total else { return nil }
+        return String(read)
+    }
+    public func feed(_ name: String, _ filter: String, skip: Int) async throws -> JSON {
+        try await json("/api" + at(name) + query(["filter": filter, "limit": String(Self.page), "skip": String(skip)]), timeout: 40)
+    }
+    public func lists() async throws -> JSON { try await json("/api/lists") }
+    public func list(_ id: String, skip: Int) async throws -> JSON { try await json("/api/lists" + at(id) + query(["offset": String(skip), "limit": String(Self.page)])) }
+    public func pin(list id: String, _ wanted: Bool) async throws { _ = try await json("/api/lists" + at(id, "pin"), ["pinned": .bool(wanted)], method: "PUT") }
+
+    // Libraries
+
+    public func libraries() async throws -> [JSON] { try await json("/api/libraries").items }
+    /// One page of a folder; without a path the libraries, or what is in the only one.
+    public func folder(_ path: String, group: String? = nil, skip: Int = 0) async throws -> JSON {
+        try await json("/api/library/browse" + query(["path": path, "skip": String(skip), "limit": String(Self.page), "groupSeries": "1", "series": group]), timeout: 40)
+    }
+    public func shelf(_ library: String, mode: String, parent: String?, cursor: String?, kind: String?) async throws -> JSON {
+        try await json("/api/remote-libraries" + at(library, "browse") + query(["limit": String(Self.page), "parentId": parent, "mode": mode, "cursor": cursor, "type": kind]), timeout: 40)
+    }
+    /// Posters from inside a library or a folder that has no picture of its own.
+    public func shelfPosters(_ library: String, parent: String?) async throws -> JSON {
+        try await json("/api/remote-libraries" + at(library, "preview") + query(["parentId": parent]), timeout: 30)
+    }
+
+    public func startShuffle(_ place: Shuffle.Place) async throws -> JSON {
+        let body: JSON = switch place {
+        case .folder(let path): ["path": .string(path)]
+        case .shelf(let library, let parent): ["remote": .object(["libraryId": .string(library)].merging(parent.map { ["parentId": .string($0)] } ?? [:]) { $1 })]
+        }
+        return try await json("/api/shuffle", body, timeout: 40)
+    }
+    public func nextInShuffle(_ run: String) async throws -> JSON { try await json("/api/shuffle" + at(run, "next"), [:], timeout: 40) }
+    public func endShuffle(_ run: String) async throws { _ = try await json("/api/shuffle" + at(run), method: "DELETE", timeout: 10) }
+
     // Sources
 
     public func localSources(_ kind: String, _ id: String) async throws -> [JSON] { try await json("/api/local-streams" + at(kind, id), timeout: 60).items }

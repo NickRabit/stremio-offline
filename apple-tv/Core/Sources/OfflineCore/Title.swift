@@ -70,10 +70,12 @@ public final class TitleModel {
     private var beginning = false
     private var waiting: Task<Void, Never>?
     private var autoplay: Bool
+    /// Only the version it was opened from counts, not the catalogue.
+    private let own: Bool
     private let now: @Sendable () -> Date
 
-    public init(_ client: Client, _ way: Way, card: Card? = nil, account: Account, preferences: Preferences, _ texts: Texts, autoplay: Bool = false, now: @escaping @Sendable () -> Date = { Date() }) {
-        (self.client, self.way, self.card, self.account, self.preferences, self.texts, self.autoplay, self.now) = (client, way, card, account, preferences, texts, autoplay, now)
+    public init(_ client: Client, _ way: Way, card: Card? = nil, account: Account, preferences: Preferences, _ texts: Texts, autoplay: Bool = false, own: Bool = false, now: @escaping @Sendable () -> Date = { Date() }) {
+        (self.client, self.way, self.card, self.account, self.preferences, self.texts, self.autoplay, self.own, self.now) = (client, way, card, account, preferences, texts, autoplay, own, now)
     }
 
     // What the page says
@@ -123,10 +125,10 @@ public final class TitleModel {
         do {
             var opened: Opened?
             do {
-                opened = try await Titles.open(client, way, card: card)
+                opened = try await Titles.open(client, way, card: card, own: own)
                 guard let opened else { throw ApiError(404, "missing") }
                 meta = try await opened.backend.meta()
-            } catch let error as ApiError where !error.signedOut && error.status != 0 {
+            } catch let error as ApiError where !own && !error.signedOut && error.status != 0 {
                 // The catalogue cannot answer for the title; the version it was opened from still can.
                 guard let own = try await Titles.open(client, way, card: card, own: true) else { throw error }
                 opened = own

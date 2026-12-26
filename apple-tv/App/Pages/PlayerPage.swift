@@ -9,7 +9,8 @@ struct PlayerPage: View {
     @Environment(\.dismiss) private var dismiss
     @State private var engine: SystemEngine
     @State private var player: PlayerModel
-    let title: TitleModel
+    @State private var title: TitleModel
+    private let run: Shuffle?
     @State private var controls = false
     @State private var strip = false
     @State private var panel: Panel?
@@ -21,9 +22,10 @@ struct PlayerPage: View {
     enum Panel: String, Identifiable { case tracks, sources, quality, chapters, facts; var id: String { rawValue } }
     enum Control: Hashable { case picture, timeline, back, play, forward, tracks, sources, quality, chapters, next, skip, facts }
 
-    init(_ session: Session, _ title: TitleModel, _ order: PlayOrder) {
+    init(_ session: Session, _ title: TitleModel, _ order: PlayOrder, run: Shuffle? = nil) {
         let engine = SystemEngine()
-        self.title = title
+        _title = State(initialValue: title)
+        self.run = run
         _fills = State(initialValue: session.client.device[.pictureFill] == "1")
         _zoom = State(initialValue: min(150, max(100, session.client.device[.pictureZoom].flatMap(Int.init) ?? 100)))
         _engine = State(initialValue: engine)
@@ -52,13 +54,15 @@ struct PlayerPage: View {
         }
         .ignoresSafeArea()
         .task {
-            player.next = title.next
             player.leave = { close() }
-            player.goOn = { [title, player] in title.goOn(from: player.order.source) }
-            title.begin = { [player, title] order in
-                Task {
-                    await player.take(order)
-                    player.next = title.next
+            if let run { follow(run) } else {
+                player.next = title.next
+                player.goOn = { [title, player] in title.goOn(from: player.order.source) }
+                title.begin = { [player, title] order in
+                    Task {
+                        await player.take(order)
+                        player.next = title.next
+                    }
                 }
             }
             focus = .picture
@@ -79,6 +83,19 @@ struct PlayerPage: View {
         .onChange(of: zoom) { _, now in session.client.device[.pictureZoom] = String(now) }
         .onChange(of: focus) { _, _ in touched += 1 }
         .over($panel, clear: true, closed: { touched += 1 }) { which in panels(which).environment(session) }
+    }
+
+    /// Films played at random follow one another without a page of their own.
+    private func follow(_ run: Shuffle) {
+        player.next = run.next
+        player.goOn = {
+            Task {
+                guard let order = await run.goOn(), let made = run.title else { return close() }
+                title = made
+                await player.take(order)
+                player.next = run.next
+            }
+        }
     }
 
     private var asking: Bool { player.offersNext || player.asksStillWatching }
@@ -501,7 +518,7 @@ private struct NextCard: View {
             .drawn { _, _ in
                 PromptCard {
                     Text(texts("player_up_next")).type(10, .bold, .accent, tracking: 1.8)
-                    Text([next.at.code, next.name].filter { !$0.isEmpty }.joined(separator: " · ")).type(18, .heavy).lineLimit(2)
+                    Text(next.line).type(18, .heavy).lineLimit(2)
                     if let rating { Text("★ " + Extras.score(rating, texts)).type(14, .bold, .muted) }
                     Text(texts("player_up_next_countdown", seconds)).type(12, .regular, .muted)
                     Text(texts("player_play_now")).type(13, .bold)
@@ -529,7 +546,7 @@ private struct StillWatching: View {
         PromptCard {
             Text(texts("player_still_watching_title")).type(18, .heavy)
             Text(texts("player_still_watching_body")).type(13, .regular, .muted, line: 18)
-            if let next { Text(texts("player_up_next") + " " + [next.at.code, next.name].filter { !$0.isEmpty }.joined(separator: " · ")).type(12, .bold, .accent) }
+            if let next { Text(texts("player_up_next") + " " + next.line).type(12, .bold, .accent) }
             HStack(spacing: 10.dp) {
                 FocusButton(texts("player_still_watching_continue"), .primary, act: goOn).focused($focused)
                 FocusButton(texts("player_still_watching_stop"), act: stop)

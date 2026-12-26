@@ -10,8 +10,11 @@ struct HomePage: View {
     @State private var opened: Opening?
     @State private var arrived = false
     @FocusState private var focus: Spot?
+    @Environment(\.entered) private var entered
 
-    init(_ session: Session) { _model = State(initialValue: HomeModel(session.client, session.account, session.texts)) }
+    let showAll: (HomeModel.Whole) -> Void
+
+    init(_ session: Session, showAll: @escaping (HomeModel.Whole) -> Void) { self.showAll = showAll; _model = State(initialValue: HomeModel(session.client, session.account, session.texts)) }
 
     private var texts: Texts { session.texts }
 
@@ -34,7 +37,11 @@ struct HomePage: View {
             if !arrived, let row = model.rows.first, let first { (arrived, focus) = (true, Spot(row: row.id, card: first)) }
         }
         .onChange(of: focus) { before, now in moved(from: before, to: now) }
-        .over($opened, closed: { session.changes += 1 }) { TitlePage(session, $0) }
+        .onChange(of: entered) { _, now in
+            guard now > 0, let row = model.rows.first(where: { $0.id == place }) ?? model.rows.first, let card = remembered[row.id] ?? row.cards.first?.id else { return }
+            Task { focus = Spot(row: row.id, card: card) }
+        }
+        .over($opened, closed: { session.changes += 1 }) { PageOf($0).environment(session) }
     }
 
     private func moved(from before: Spot?, to now: Spot?) {
@@ -86,7 +93,7 @@ struct HomePage: View {
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 14.dp) {
                 ForEach(model.rows) { row in
-                    RowView(row: row, model: model, focus: $focus) { opened = Opening(way: $0, card: $1, autoplay: row.id == "resume" && session.preferences.resumePlays) }
+                    RowView(row: row, model: model, focus: $focus, showAll: showAll) { opened = Opening(way: $0, card: $1, autoplay: row.id == "resume" && session.preferences.resumePlays) }
                         .opacity(above(row) ? 0.55 : 1).id(row.id)
                 }
             }
@@ -108,6 +115,7 @@ private struct RowView: View {
     let row: HomeModel.Row
     let model: HomeModel
     @FocusState.Binding var focus: Spot?
+    let showAll: (HomeModel.Whole) -> Void
     let open: (Way, Card) -> Void
     @Environment(Session.self) private var session
 
@@ -139,7 +147,7 @@ private struct RowView: View {
                     }
                 }.focused($focus, equals: Spot(row: row.id, card: card.id))
             }
-            if model.whole(row) != nil { ShowAllCard(wide: row.cards.last.map(row.isWide) ?? false, text: session.texts("detail_row_show_all")) {}.focused($focus, equals: Spot(row: row.id, card: "all")) }
+            if let whole = model.whole(row) { ShowAllCard(wide: row.cards.last.map(row.isWide) ?? false, text: session.texts("detail_row_show_all")) { showAll(whole) }.focused($focus, equals: Spot(row: row.id, card: "all")) }
         }
     }
 

@@ -17,8 +17,8 @@ struct TitlePage: View {
         let order: PlayOrder
     }
 
-    init(_ session: Session, _ opening: Opening) {
-        _model = State(initialValue: TitleModel(session.client, opening.way, card: opening.card, account: session.account, preferences: session.preferences, session.texts, autoplay: opening.autoplay))
+    init(_ session: Session, _ way: Way, card: Card?, autoplay: Bool = false) {
+        _model = State(initialValue: TitleModel(session.client, way, card: card, account: session.account, preferences: session.preferences, session.texts, autoplay: autoplay))
     }
 
     private var texts: Texts { session.texts }
@@ -42,7 +42,7 @@ struct TitlePage: View {
         .panel($asksForget) { forgetPanel }
         .over($marking, clear: true) { MarksPanel(model: model, episode: $0).environment(session) }
         .over($film, closed: { listen(); Task { await model.refresh(); session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
-        .over($opened, closed: { Task { await model.refresh() } }) { TitlePage(session, $0).environment(session) }
+        .over($opened, closed: { Task { await model.refresh() } }) { PageOf($0).environment(session) }
         .onPlayPauseCommand { model.start() }
         .onExitCommand(perform: model.play == .waiting ? { model.cancelPlay() } : nil)
     }

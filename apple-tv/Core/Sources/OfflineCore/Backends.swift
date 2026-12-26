@@ -202,7 +202,7 @@ public enum Titles {
             return Opened(backend: CatalogueBackend(client, title, origin: Origin(path: path), opened: wanted), wanted: wanted, season: nil)
         case .server(let server):
             return try await item(client, server, own: own)
-        case .folder:
+        case .folder, .shelf, .list:
             return nil
         }
     }

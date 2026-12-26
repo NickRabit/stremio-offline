@@ -22,6 +22,12 @@ public struct EpisodeInfo: Identifiable, Hashable, Sendable {
         videoId = video["id"].text
     }
 
+    /// Something that has a name and no number.
+    public init(name: String) { (at, self.name, released, overview, thumbnail, videoId) = (Episode(-1, -1), name, "", "", nil, nil) }
+
+    /// "S01E02 · Name".
+    public var line: String { [at.season < 0 ? "" : at.code, name].joinedBy(" · ") }
+
     /// Not out yet on `today`, written as "2026-12-26".
     public func isFuture(_ today: String) -> Bool { Day.of(released).map { $0 > today } ?? false }
 }
