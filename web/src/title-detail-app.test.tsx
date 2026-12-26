@@ -314,6 +314,7 @@ beforeEach(() => {
     if (path === "/api/watchlist") return json(watchlistItems);
     if (path === "/api/progress") return json([]);
     if (path === "/api/remote-libraries") return json({ libraries: remoteLibraries });
+    if (path === "/api/remote-libraries/personal") return json({ items: [], total: 0 });
     if (/^\/api\/remote-libraries\/[^/]+\/browse$/.test(path)) {
       return json({ items: [jelly], total: 1, asOf: "2026-01-01T00:00:00Z", stale: false, capabilities: remoteCapabilities });
     }
