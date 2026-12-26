@@ -9,44 +9,46 @@ needs VAAPI. See [Hardware acceleration](hardware-acceleration.md) for the setup
 
 ## Direction and delivery order
 
-Rechecked against `origin/main` at `b69999e9` (0.8.0) on 2026-12-23.
-The order the owner set on 2026-11-29 and 2026-12-04 is complete: notifications,
-following a series from the television, and collections, lists and smarter Home
-rows have all shipped, and the private addon for Stremio and Nuvio on a Samsung
-TV is built and works on a real television (owner, 2026-12-10). The watch
-history per film and episode, which the owner put first on 2026-12-10, shipped
-in 0.7.235 and 0.7.237. On 2026-12-12 the owner chose **Trakt** as the next
-item (row 1 below); its six Trakt slices shipped in 0.7.246, 0.7.254 and
-0.7.259; the owner declined Simkl on 2026-12-19. Since then the device list (0.7.258),
-related titles sent by an addon (0.7.261) and, chosen by the owner on
-2026-12-16, subtitles after a skip back (0.7.262) have shipped, followed by
-addon rows on the detail (0.7.264 to 0.7.266) and source renewal after a
-pause (0.7.267). On 2026-12-17 the owner chose
-**Still watching?**, on by default and switchable per account; it shipped in
-0.7.268 on the web, desktop and Android TV. The owner then chose a **second
-subtitle language**, which shipped in 0.7.270 with a subtitle menu limited to
-the account's languages; the second audio language followed in 0.7.276. Real TMDB
-episode names on the series detail shipped in 0.7.269. Remembered
-accounts per device then shipped in 0.7.271, followed by the full title
-detail's poster column and episode cards in 0.7.272 and their loading and
-still-delivery fixes in 0.7.273. Android TV self-updates from the server's
-version shipped in 0.7.274, and the coverage-report cache repair shipped in
-0.7.275. Since then the second audio language (0.7.276), a status per title
-(0.7.279 and 0.7.280), dialogue boost with the remote bitrate cap (0.7.282),
-smaller sources away from home (0.7.283), automatic subtitle timing (0.7.287),
-a custom zoom (0.7.293), playing on the television from a phone (0.7.296) and
-watching together (0.8.0) have shipped. On 2026-12-23 the owner asked for the
-designs of the two approved features that remained, NFO files and styled ASS/SSA
-subtitles. Reading NFO files is implemented (0.8.13), and the web and desktop draw
-styled subtitles (0.8.15). Writing NFO files is implemented too (0.8.27); styled
-subtitles on Android TV are not. The other **Proposed** rows have no order.
-The rows marked **Proposed** come from a comparison with Plex, Jellyfin, Emby,
-Stremio and Nuvio on 2026-11-05, extended on 2026-11-18, 2026-11-29 and 2026-12-03 (see
-[Ideas from comparable apps](#ideas-from-comparable-apps)); they have no order
-until the owner sets one. [Implementation risk](#implementation-risk) says
-which items need the strongest model for design and review. The dated engineering audit later in this file is
-retained as a historical record, not a description of today's stores, probes
-or file counts.
+Rechecked against `origin/main` at `324b4d8b9` (0.9.2) and the merged pull
+requests on 2026-12-26. The latest release is v0.9.0; 0.9.1 and 0.9.2 are merged
+and wait for the next one.
+
+Everything the owner put in order between 2026-11-29 and 2026-12-23 has shipped,
+except styled subtitles on Android TV: notifications, following from the
+television, collections and lists, the addon for Stremio and Nuvio, watch history,
+Trakt, the second languages, remembered accounts, playing on the television and
+watching together, and NFO files. On 2026-12-24 and 2026-12-25 the owner added
+roles with changes on media servers and a Kodi client; both have shipped as well.
+Simkl was declined on 2026-12-19.
+
+### What is left
+
+| State | Item | What remains |
+| --- | --- | --- |
+| In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2, and titles of Jellyfin, Emby and Plex have a status since 0.9.3. |
+| In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. Left: a threat model and an outside review, scans of Kotlin and Gradle dependencies, `actionlint`, HSTS, signed desktop packages. |
+| Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
+| Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
+| Proposed | [Backups](#backups) | Restore from the app, then a backup as one encrypted download. |
+| Proposed | [Quality gates](#platform-enforced-quality-gates-and-test-effectiveness), [architecture checks](#architecture-fitness-checks) | Not started. `main` has no required checks and the repository no rulesets. |
+| Proposed | Title detail | An unwatched count on series posters, quality chips, and the poster beside the title on Android TV ([specification](title-detail-poster-spec.md)). |
+| Proposed | [Home rows](#smarter-home-rows) | Jellyfin, Emby and Plex libraries in filter rows, automatic MDBList rows, a one-tap action for a missing next episode. |
+| Proposed | [Subtitles](#subtitles) | Automatic timing for addon and media-server sources; own fonts, outline width and subtitles on trailers. |
+| Proposed | Sources and library | A [source filter by description text](#rechecked-on-2026-11-29), a [bulk rename](#library) that swaps names, and the open [media-server follow-ups](#next-media-server-work). |
+| Later | [Access and multi-instance](#access-and-multi-instance), [*arr](#external-automation), [desktop](#desktop) | Age filter, locking a device to a child, a home-network address, one instance using another, the *arr bridge, signed packages. |
+
+Much of what shipped since 0.8.0 was tried only in browsers, emulators and
+throwaway servers. Still to be tried for real: a television (the sleep timer,
+voice search, the two sound switches, a similar version for a lost source), an
+iPhone, the Stremio and Nuvio position reports, and changes on a media server that
+is in use.
+
+The **Proposed** rows have no order until the owner sets one. They come from the
+comparisons under [Ideas from comparable apps](#ideas-from-comparable-apps) and
+from this project's own reviews. [Implementation risk](#implementation-risk) says
+which items need the strongest model for design and review. The dated engineering
+audit later in this file is a historical record, not a description of today's
+stores, probes or file counts.
 
 The core product is now broad: following and automatic episode downloads,
 Home, enhanced search, and desktop apps for macOS, Windows, and Linux have
@@ -55,7 +57,9 @@ while keeping data recovery and the existing queue contracts reliable. Keep
 desktop clients on the same server contracts; do not create a second downloader,
 metadata store, or scheduler for each platform.
 
-| Order | Current opportunity | What remains |
+### Every item and its state
+
+| State | Item | What it is and what remains |
 | --- | --- | --- |
 | Implemented | Trakt; Simkl declined | Trakt shipped in six slices ([trakt-simkl-spec.md](trakt-simkl-spec.md)): connect and send on the web and desktop (0.7.246); history import with a sync every three hours and **Sync now**, the watchlist as a synced list pinned to Home, and connecting from the Android TV settings with a code and QR (0.7.254); *Mark unwatched* as a history removal, editing the watchlist from here and live scrobbling (0.7.259). The owner declined Simkl on 2026-12-19. Later, not planned: ratings, a one-time Stremio import. See [Trakt and Simkl](#trakt-and-simkl). |
 | Implemented | Second audio language | When a file has no audio track in the first language, the player starts the account's second one instead of a hard-coded English; English by default, can be set to none. Web, desktop and Android TV settings; source ranking and downloads are unchanged (0.7.276). See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
@@ -65,7 +69,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Android TV self-updates | The TV app updates itself from the APK attached to the release matching the signed-in server's version. It verifies the package, version and signing certificate; on Android 12 and newer it installs automatically after the viewer leaves the app or the screen turns off outside playback, while Android 7 to 11 offers the update on Home and in Settings. Automatic updates can be switched off (0.7.274). [Updates](install-android-tv.md#updates), [Android TV](android-tv-spec.md#distribution-and-versions). |
 | Implemented | Collections, lists and smarter Home rows | Four steps in the order the owner set on 2026-12-04: film series in the title detail (shipped in 0.7.187 on the web and the Android TV catalogue detail) and then optionally grouped in the library (0.7.188, web); lists an adult shares read-only and pins to Home, with one list as a child's fourth Home row chosen by an administrator (0.7.189, web and Android TV); a "Because you watched" row from TMDB recommendations of a recently finished title, local copies first (0.7.190, web and Android TV); Home rows from a filter (0.7.191, edited on the web, drawn on both). Since 0.7.194, **To list** sits in the library menus as well. Still open: Jellyfin and Emby libraries in filter rows and an automatic MDBList Home row. Missing films of a series can be downloaded from its row in the title detail since 0.8.30, on the web and desktop. Linked MDBList lists already reach Home by pinning. [Specification](collections-lists-spec.md); see also [Collections and lists](#collections-and-lists) and [Smarter Home rows](#smarter-home-rows). |
 | Implemented | Notifications | ntfy (0.7.177) and Web Push in desktop browsers, Android Chrome and the iPhone home-screen app (0.7.185). The owner closed this track on 2026-12-03: no Telegram or desktop system notifications are planned. See [Notifications](#notifications). |
-| Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). See [Android TV](#android-tv). |
+| Implemented | Following a series from the television | A bell on the Android TV catalogue detail follows a series, only to be told or with automatic downloads (start, rules, audio wait, library), and shows, changes, pauses or ends an existing follow (0.7.186). On the web the library and media-server details offer it too since 0.8.78. See [Android TV](#android-tv). |
 | Implemented | Player extras on the web | Playback speed, picture in picture and subtitle styling (size, colour, background, edge and position, with a separate HDR style) on the web and desktop (0.7.170). Since 0.7.171, picture in picture follows Safari's own answer, so an iPhone home-screen app hides the button it cannot use. Speed and subtitle styling followed on Android TV in 0.7.213, with night audio. Dialogue boost, loudness levelling and the bitrate cap outside the home network followed in 0.7.282. See [Player extras](#player-extras). |
 | Implemented | Queue controls: download window, speed limit, queue-finished notice | Runs only inside an administrator's window, shares one speed cap and reports one in-memory in-app notice per account when a run finishes. |
 | Implemented | Family home and kids mode | A child account: a flag on an ordinary account, enforced by a second server allow-list, with a small app on the web, the desktop apps and Android TV, Home fixed to three rows, no downloads or settings, addons only with *Catalogue browsing*, and the way out through another profile's PIN or password (0.7.108). No age filter and no locking of the device into the profile. [Child accounts](users.md#child-accounts), [specification](kids-mode-spec.md). |
@@ -86,9 +90,9 @@ metadata store, or scheduler for each platform.
 | Implemented | Home spotlight | A slow slideshow of large pictures at the top of Home from up to three rows the account picks in Settings → Home, a click opening the title, like Stremio's Board Spotlight; web and desktop, never for a child (0.7.229). See [Spotlight](home-spec.md#spotlight). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
 | Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). The owner confirmed it works on a real Samsung TV on 2026-12-10. Since 0.8.55 what is watched there reaches the app's Continue watching; not tried on a real TV yet. See [Samsung TV addon](#samsung-tv-addon). |
-| Implemented | Kodi client | A Kodi add-on for boxes such as the OSMC Vero 4K+: Home, addon catalogues, search, local and external libraries, title details with related rows, lists, following and downloads, Kodi's own player and one shared position (0.9.0). The Docker image carries it with a repository, so Kodi installs and updates it from the server. It follows the Android TV app page by page. Tried in Kodi 21; the Vero is untried, and the desktop builds do not carry it yet. [Guide](kodi.md), [specification](kodi-client-spec.md), [summary](#kodi-client). |
+| Implemented | Kodi client | A Kodi add-on for boxes such as the OSMC Vero 4K+: Home, addon catalogues, search, local and external libraries, title details with related rows, lists, following and downloads, Kodi's own player and one shared position (0.9.0). The Docker image carries it with a repository, so Kodi installs and updates it from the server. It follows the Android TV app page by page. Tried in Kodi 21; the Vero is untried, the desktop builds do not carry it yet and no workflow runs its tests. [Guide](kodi.md), [specification](kodi-client-spec.md), [summary](#kodi-client). |
 | Implemented | Addon order per resource | Separate addon orders for sources, catalogs and search, with administrator defaults and ordinary-account overrides, edited in **Settings → Add-ons** (0.7.218). See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
-| Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only, every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
+| Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only unless an administrator allows changes (0.8.74), every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
 | Implemented | Related titles from an addon | An addon can send the related titles of a title page in its metadata, without IMDb or TMDB ids; a non-empty list replaces the TMDB one, and wide or square cards keep their shape on the web, desktop and Android TV (0.7.261). Since 0.7.264 an addon can also send up to three studio, performer or collection rows, each opening its full list as a grid with **Show all** (0.7.265 and 0.7.266 put that button beside every row heading). [Agent task](addon-related-titles-agent-task.md), [title detail](title-detail-spec.md). |
 | Implemented | Subtitles after a skip back | With subtitles off or hidden, a skip back of up to 30 seconds shows them for the replayed seconds, as Emby 4.10.2 does, on the web, desktop and Android TV (0.7.262). An account setting turns it off. See [Audio tracks and subtitles](playback.md#audio-tracks-and-subtitles). |
@@ -111,9 +115,12 @@ metadata store, or scheduler for each platform.
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
-| In progress | Security assurance and release supply chain | Built, first used by the next release: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit. Still open: CodeQL for Kotlin, signatures on images and desktop packages where credentials exist, a written threat model and an adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
+| In progress | Security assurance and release supply chain | Used by every release since v0.8.45: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit. Still open: scans of Kotlin and of Gradle dependencies, `actionlint`, HSTS, signatures on images and desktop packages where credentials exist, a written threat model and an adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
 | Implemented | Roles and library rights | Roles made of four rights (Viewer, Downloader, Library manager and up to 20 custom ones beside the Administrator), given to an account and changeable for one library, so somebody can look after a library without being an administrator (0.8.73). Changes on media servers build on it. See [Accounts](users.md#roles) and the [specification](roles-permissions-spec.md), part A. |
-| Implemented | Changes on media servers | Deleting a title with its files on Jellyfin, Emby and Plex is done (0.8.74), and so is telling the server which film or series a title is and having it look up what is missing (0.8.75). The favourites, watched marks and ratings of one chosen account can be sent to the server, and every account can rate films and series from 1 to 10 (0.8.76). Everything that writes to a server is off by default for each connection (see [Deleting](users.md#deleting-on-a-media-server) and [Identifying](users.md#identifying-on-a-media-server) on a media server and [Sending marks](users.md#sending-marks-to-a-media-server)). Titles whose files are also in a local library can be moved and renamed, and their favourites, positions and ratings follow them (0.8.79, see [Moving](users.md#moving-and-renaming-on-a-media-server)). Tried on real servers on 2026-12-25. [Specification](roles-permissions-spec.md), part B. |
+| Implemented | Changes on media servers | Deleting a title with its files on Jellyfin, Emby and Plex is done (0.8.74), and so is telling the server which film or series a title is and having it look up what is missing (0.8.75). The favourites, watched marks and ratings of one chosen account can be sent to the server, and every account can rate films and series from 1 to 10 (0.8.76). Everything that writes to a server is off by default for each connection (see [Deleting](users.md#deleting-on-a-media-server) and [Identifying](users.md#identifying-on-a-media-server) on a media server and [Sending marks](users.md#sending-marks-to-a-media-server)). Titles whose files are also in a local library can be moved and renamed, and their favourites, positions and ratings follow them (0.8.79, see [Moving](users.md#moving-and-renaming-on-a-media-server)); two later reviews found cases where they did not, fixed in 0.8.80 and 0.9.1. Tried on throwaway servers on 2026-12-25, the later fixes only by tests. Web and desktop only. [Specification](roles-permissions-spec.md), part B. |
+| In progress | One title detail | The library, the catalogue and media servers should show a title the same way and offer the same actions, on every client. The own library shows the catalogue's episode names, pictures, synopses and ratings since 0.9.2, and media-server titles have the title status since 0.9.3. See [One title detail](#one-title-detail). |
+| Implemented | Sleep timer | Pauses after 15 minutes to 2 hours, or stops when the title ends: web and desktop since 0.8.16, Android TV since 0.8.24. See [Player controls](playback.md#player-controls). |
+| Implemented | Online backups | The server backs itself up on a schedule while it runs, and the settings export can be locked or made without secrets (0.8.8). Administrators hear about a failed backup, and an import shows what it would change (0.8.39). Restoring from the app is open. See [Backups](#backups). |
 | Proposed | Platform-enforced quality gates | Protect `main` and release tags, require CI and security checks, separate implementation access from release authority, and require the owner to review changes to the gates themselves. Add changed-code coverage and targeted mutation testing. See [Platform-enforced quality gates](#platform-enforced-quality-gates-and-test-effectiveness). |
 | Proposed | Architecture fitness checks | Enforce a small declared dependency model, important cycles, ownership of persistent-data writes, complexity ratchets for critical components and changes to public API contracts. These are architecture guards, not arbitrary file-size limits. See [Architecture fitness checks](#architecture-fitness-checks). |
 | Implemented | Library file fingerprint | Re-associates metadata, favourites, resume positions, artwork and first-seen dates when a file is moved outside the app, using size, modification time and a partial content hash. [Libraries](libraries.md#files-moved-outside-the-app). |
@@ -123,7 +130,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Intro skip and next-episode threshold | Skip intro, recap and credits from IntroDB (server-side, secure mode included) with optional auto-skip; Up next at a chosen point or where the credits start. Web, desktop and Android TV. |
 | Implemented | Richer title detail | Cast and crew with photos, similar titles, ratings, the age rating, trailers and what will play, from one server route on the web, desktop and Android TV (0.6.24 to 0.6.28). [Specification](title-detail-spec.md). |
 | Implemented | Personal Home layout | Each account arranges its own Home: which rows show, their order, and extra catalogue feeds from the addons it may use. The instance's Show on Home switches stay the default. |
-| Implemented | Jellyfin and Emby libraries | Native read-only libraries, per-library grants, proxy/FFmpeg and local history. [Specification](media-server-libraries-spec.md). |
+| Implemented | Jellyfin and Emby libraries | Native libraries, read-only unless an administrator allows changes, per-library grants, proxy/FFmpeg and local history. [Specification](media-server-libraries-spec.md). |
 | Later | Desktop distribution and external automation | Test clean install/upgrade on real target systems; signing/notarization need credentials. The *arr bridge remains a spec/probe, not a supported integration. |
 
 This is a suggested order, not a commitment to bundle unrelated work. Physical
@@ -140,6 +147,49 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **The same episode data in the library** (0.9.2, not released yet): a matched
+  show opened from the own library has the catalogue's episode names, pictures,
+  synopses and ratings, and the source list keeps what the server read from the
+  file. Web and desktop. [One title detail](#one-title-detail).
+- **Kodi add-on** (0.9.0): Home, catalogues, search, libraries, details, lists,
+  following and downloads in Kodi, installed and updated from the server.
+  [Kodi](kodi.md).
+- **Changes on media servers** (0.8.74 to 0.8.80): delete, identify, move and
+  rename titles on Jellyfin, Emby and Plex, and send one account's marks there.
+  Off by default for each connection. Every account can rate films and series.
+  Records that a move could leave behind are fixed in 0.9.1, not released yet.
+  [Accounts](users.md#deleting-on-a-media-server).
+- **Following from every web detail** (0.8.78): a series opened from the library
+  or a media server can be followed too, under any id it goes by.
+- **Roles and library rights** (0.8.73): four rights in built-in and custom roles,
+  changeable for one library. [Roles](users.md#roles).
+- **Page-by-page review** (0.8.40 to 0.8.72): every page of the web and the
+  television, the desktop app and the server's background work, walked with slow
+  and failing servers. Pages keep what they show when a refresh fails and say when
+  something could not be loaded; the player recovers from silent sources, damaged
+  files and short outages.
+- **Stremio and Nuvio positions** (0.8.55): what is played through the private
+  addon goes to Continue watching. [How to use it](tv-addon.md).
+- **Similar version for a lost source** (0.8.46): when a source no longer exists,
+  the television tries one version with the same resolution, HDR range and language.
+- **Search on the television** (0.8.35 and 0.8.45): voice search listens inside the
+  app, and results come while typing.
+- **Missing films of a series** (0.8.30): download one or all of them from the
+  title detail on the web and desktop.
+  [Specification](collections-lists-spec.md#1c-downloading-the-missing-films).
+- **Sleep timer** (0.8.16 and 0.8.24): on the web, desktop and Android TV; the web
+  player also has a mute button and shows subtitles while muted.
+  [Player controls](playback.md#player-controls).
+- **NFO files** (0.8.13 and 0.8.27): read during identification, written after a
+  confirmed match, each off by default. [NFO files](library-metadata.md#nfo-files).
+- **ASS and SSA subtitles** (0.8.14 and 0.8.15): readable everywhere, drawn as
+  their author styled them on the web and desktop when an account wants it.
+  [Specification](styled-subtitles-spec.md).
+- **Online backups** (0.8.8 and 0.8.39): scheduled backups of a running server,
+  a locked or secret-free settings export and an import preview.
+  [Backup](backup.md).
+- **The device's own Back and Forward** (0.7.303 to 0.8.5): each takes one step
+  inside the application, with a swipe or a button.
 - **Watching together** (0.8.0): up to eight devices play one title in step,
   each signed in to its own account and with its own source; invited by a code
   or a QR link, with one recorder of progress per account and an optional
@@ -518,6 +568,25 @@ Android TV poster remain in
 `People` are still not read: a remote title gets its extras through its
 catalogue identity.
 
+### One title detail
+
+The owner's goal of 2026-12-25: one or two details for everything, on the web, the
+television and in Kodi, so that an action added in one place is not missing in
+another. The catalogue's side panel and its full detail stay as they are; the
+library and media-server details move towards the full one, one pull request at a
+time.
+
+- Following is one shared part of all four web details (0.8.78).
+- The own library shows the catalogue's episode data (0.9.2).
+- Titles of Jellyfin, Emby and Plex have the title status, and all web details take
+  the star, the list, the rating and the status from one shared part (0.9.3).
+  Android TV and Kodi open a known title of a media server in the catalogue detail,
+  which has the status already.
+
+Proposed next, each for the owner to choose: watched marks for media-server titles;
+episode ratings there and season posters in both kinds of library; matching and deleting inside the
+own-library detail.
+
 ### Search by cast and crew
 
 Implemented in 0.7.105 as [person-filmography-spec.md](person-filmography-spec.md)
@@ -738,6 +807,12 @@ Android 8 and newer (#759), and the download queue opens on the television
 (#760). Since 0.7.186 a catalogue series can be followed from its detail, with
 or without automatic downloads.
 
+Since 0.8.24 it has a sleep timer, since 0.8.35 voice search that listens inside
+the app, since 0.8.45 search while typing, since 0.8.46 a similar version when a
+source is gone, and since 0.9.0 a **Show all** card at the end of Home rows. The
+settings are split into six sections. None of these has been confirmed on a real
+television yet.
+
 Since 0.7.213 the television has playback speed, the account's subtitle
 styles (set on the web or in the TV's own settings) and night audio (see
 [Player extras](#player-extras)).
@@ -878,7 +953,7 @@ Shipped in 0.9.0: version 1 and, after the Android TV app, lists, following, dow
 to the server, several accounts, the account's settings, and skipping intros. The Docker
 image carries the add-on and its update repository; the [guide](kodi.md) covers installing.
 Tried in Kodi 21. The Vero is untried and decides about smoothness, HDR and passthrough.
-Next: the desktop builds, and a job that runs the add-on's tests on GitHub.
+Left: the desktop builds, and a job that runs the add-on's tests on GitHub.
 
 ### Desktop
 
@@ -1082,7 +1157,9 @@ subtitles on 2026-12-19.
 - **Styled ASS/SSA subtitles** (Stremio's Smart TV app, November 2026): show
   anime and fansub subtitles with their original fonts, colours and positions
   instead of flattening them to plain text. A per-account setting, off by
-  default, on the web and desktop since 0.8.15; Android TV is still to come. Design:
+  default, on the web and desktop since 0.8.15. Android TV waits for a stable
+  libass-android for Media3 1.11: on 2026-12-26 the newest stable was 0.5.1, for
+  Media3 1.8, and 0.6.0 was a release candidate. Design:
   [styled-subtitles-spec.md](styled-subtitles-spec.md).
 
 ### Night audio on the television
@@ -1503,8 +1580,9 @@ release as security-hardened or production-ready.
    them ([SECURITY.md](../SECURITY.md#checking-a-download)). The copy on Docker
    Hub has to have the same digest as the one on GHCR. A release without the
    signing key or the certificate pin fails before it publishes anything, unless
-   `RELEASE_WITHOUT_APK` names its tag. The next release is the first to run
-   this. Still open: an image signature separate from the attestation, and
+   `RELEASE_WITHOUT_APK` names its tag. v0.8.45 was the first release to run
+   this. Checked on v0.9.0: the checksums, both platform digests and an
+   attestation for every listed file and the image index are there. Still open: an image signature separate from the attestation, and
    signed desktop packages, which need certificates.
 
 3. **Scan the release candidates and make the result a release gate.**
@@ -1537,7 +1615,8 @@ release as security-hardened or production-ready.
    it pushed and applies no tag unless `scripts/image-scan-gate.mjs` finds a
    clean scan for each one; the run summary records the digests, the scanner and
    the age of its database. The weekly scan uses the same version and policy.
-   `SECURITY.md` lists what no scan covers. Still open: Kotlin, Gradle
+   `SECURITY.md` lists what no scan covers. Releases since v0.8.45 have gone
+   through this gate. Still open: Kotlin, Gradle
    dependencies, and an arm64 build in the weekly scan.
 
 4. **Write the threat model and request an adversarial release review.**
@@ -1577,7 +1656,7 @@ rejects force pushes and deletion and applies to administrators, but required
 status checks were not enabled and the repository had no rulesets. A zero
 general approval requirement is deliberate for this project and is not a gap;
 the missing part is technical enforcement and protection of the gate
-definitions themselves. A repository file cannot close that gap.
+definitions themselves. Checked again on 2026-12-26: nothing has changed. A repository file cannot close that gap.
 
 The existing measurements are useful but advisory: coverage runs on `main`
 and on changes to its own configuration and uploads a report without a
@@ -2095,17 +2174,20 @@ provider boundaries, acceptance criteria and suggested delivery stages.
 - All media flows through our backend proxy. The remote server provides original
   media; our existing playback planner/FFmpeg handles client compatibility.
 - History and favourites remain local and per user. Do not merge household
-  activity into the shared remote account's history.
-- Keep remote media management read-only, with explicit unavailable states and
-  the same authorization/revocation guarantees as existing libraries.
+  activity into the shared remote account's history. The one exception, since
+  0.8.76, is an account an administrator picks, whose marks are sent to the server.
+- Nothing on the server changes unless an administrator allows it for the
+  connection. Since 0.8.74 titles can then be deleted, identified, moved and
+  renamed there by accounts with the right to do so. See
+  [Accounts](users.md#deleting-on-a-media-server).
 
 The [repository analysis](media-server-libraries-analysis.md) and
 [delivery tasks](media-server-libraries-tasks.md) record the read-only boundary
 and sequential implementation. Original-media access, external SRT subtitles
 and history isolation are verified against local Docker instances of both
 products. Remote-source copying into local libraries is implemented. Remote transcoding,
-direct client connections and remote history synchronization remain outside the
-read-only integration scope. Nuvio is an architectural reference, not a compatibility guarantee.
+direct client connections and reading the server's history remain outside the
+integration's scope. Nuvio is an architectural reference, not a compatibility guarantee.
 
 ### Next media-server work
 
@@ -2127,6 +2209,8 @@ Recorded follow-ups, not part of this verification block:
   one show, and bounding the upstream transfers of a large batch.
 - App-local manual catalogue matching for unidentified remote items, without
   changing the provider metadata; use the match for enrichment and addon sources.
+  Since 0.8.75 such a title can be identified on the server itself where changes
+  are allowed, so this matters only for servers that stay read-only.
 
 ### Unified source selection and administrator-managed profiles
 
