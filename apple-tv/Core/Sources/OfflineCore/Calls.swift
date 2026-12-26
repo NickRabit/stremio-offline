@@ -98,6 +98,25 @@ extension Client {
     public func list(_ id: String, skip: Int) async throws -> JSON { try await json("/api/lists" + at(id) + query(["offset": String(skip), "limit": String(Self.page)])) }
     public func pin(list id: String, _ wanted: Bool) async throws { _ = try await json("/api/lists" + at(id, "pin"), ["pinned": .bool(wanted)], method: "PUT") }
 
+    // Search
+
+    public func startSearch(_ body: JSON) async throws -> JSON { try await json("/api/search/everywhere", body, timeout: 40) }
+    public func pollSearch(_ id: String, after revision: Int) async throws -> JSON { try await json("/api/search/everywhere" + at(id, "poll"), ["revision": .number(Double(revision))]) }
+    public func moreSearch(_ id: String) async throws { _ = try await json("/api/search/everywhere" + at(id, "page"), [:]) }
+    public func retrySearch(_ id: String, source: String) async throws { _ = try await json("/api/search/everywhere" + at(id, "sources", source, "retry"), [:]) }
+    public func searchMembers(_ id: String, _ member: String, from: Int) async throws -> JSON { try await json("/api/search/everywhere" + at(id, "members", member) + "?from=\(from)") }
+    public func endSearch(_ id: String) async throws { _ = try await json("/api/search/everywhere" + at(id), method: "DELETE", timeout: 10) }
+    public func searchable() async throws -> [JSON] { try await json("/api/searchable").items }
+    public func searchState() async throws -> JSON { try await json("/api/search/state") }
+    public func recordSearch(_ query: String) async throws { _ = try await json("/api/search/history", ["query": .string(query)]) }
+    public func forgetSearch(_ query: String) async throws -> JSON { try await json("/api/search/history/forget", ["query": .string(query)]) }
+
+    // People
+
+    public func people(named query: String) async throws -> JSON { try await json("/api/person/search" + OfflineCore.query(["query": query])) }
+    public func person(_ id: String) async throws -> JSON { try await json("/api/person" + at(id), timeout: 40) }
+    public func personTitle(_ kind: String, _ tmdb: String) async throws -> JSON { try await json("/api/person/title" + at(kind, tmdb)) }
+
     // Downloads
 
     public func downloads() async throws -> [JSON] { try await json("/api/downloads")["jobs"].items }
