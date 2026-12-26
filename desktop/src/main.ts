@@ -1055,6 +1055,31 @@ const restartLocal = async (): Promise<{ ok: boolean }> => {
   });
 };
 
+/** The server went down to restore a backup. The page stays up and waits for it, unless it comes
+ *  back on another port. A backup it cannot start with makes the first start fail; the next one
+ *  has the previous data again. */
+const resumeLocal = async (): Promise<void> => {
+  const before = localOrigin();
+  localConnection = null;
+  localStreaming = false;
+  localDownloading = false;
+  syncAwake();
+  pushState();
+  await queue.run(async () => {
+    const backend = localBackend;
+    if (!backend) return;
+    const ok = await startLocalInBackground(backend) || await startLocalInBackground(backend);
+    const connection = shellState.connection;
+    if (shellState.screen.kind !== "connected" || connection?.target.kind !== "local") return;
+    if (!ok) { failConnected("local-startup"); return; }
+    if (localOrigin() === before) return;
+    const standIn = connection.fallbackFrom !== null && shellState.chosen?.kind === "profile"
+      ? findProfile(profileStore, shellState.chosen.id) : null;
+    await startLocal(nextRequest(), standIn ? shellState.chosen as Target : { kind: "local" },
+      standIn ? { profileName: standIn.name, origin: standIn.origin } : null, false);
+  });
+};
+
 /** A login start opens no window: the backend comes up on its own so other devices can reach it
  *  and downloads resume, and the tray is the only way in. A failure leaves it in the tray. */
 const startLocalHidden = (): Promise<void> => {
@@ -1843,6 +1868,7 @@ const createLocalBackend = (): LocalBackend => new LocalBackend({
     syncAwake();
     failConnected("local-startup");
   },
+  onPlannedRestart: () => { void resumeLocal(); },
   log: (line) => console.warn("local backend: " + line),
 });
 

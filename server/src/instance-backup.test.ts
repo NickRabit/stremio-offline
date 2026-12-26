@@ -5,7 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test, type TestContext } from "node:test";
 import { messageKeyOf } from "./errors.js";
-import { BACKUPS_KEPT, InstanceBackups, type BackupSchedule, type InstanceBackupsOptions } from "./instance-backup.js";
+import { BACKUPS_KEPT, InstanceBackups, SAFETY_COPIES_KEPT, type BackupSchedule, type InstanceBackupsOptions } from "./instance-backup.js";
 import { openAppDatabase, type AppDatabase } from "./storage/app-database.js";
 
 const HOUR = 60 * 60_000;
@@ -333,4 +333,51 @@ test("an unreadable folder is a failure only until it can be read again", async 
   await backups.runIfDue();
   assert.equal((await backups.status()).failedAt, undefined);
   assert.deepEqual(told, ["healthy", "failed", "healthy"]);
+});
+
+test("a backup lists its files, so a restore can tell when one is missing", async (t) => {
+  const { dataDir, folder, backups } = await setup(t);
+  await mkdir(path.join(dataDir, "library", "deep"), { recursive: true });
+  await writeFile(path.join(dataDir, "library", "deep", "one.json"), "one");
+  const { name, bytes } = await backups.create();
+  const { files } = JSON.parse(await readFile(path.join(folder, name, "backup.json"), "utf8")) as { files: Record<string, { bytes: number; sha256: string }> };
+  assert.deepEqual(Object.keys(files).sort(), ["application.sqlite", "library/deep/one.json", "state.json"]);
+  assert.deepEqual(files["library/deep/one.json"], { bytes: 3, sha256: "7692c3ad3540bb803c020b3aee66cd8887123234ea0c6e7143c0add73ff431ed" });
+  assert.equal(Object.values(files).reduce((sum, file) => sum + file.bytes, 0), bytes);
+});
+
+test("safety copies are kept apart from the ordinary backups and never push out the one being restored", async (t) => {
+  const { backups, clock } = await setup(t);
+  const ordinary: string[] = [];
+  for (let index = 0; index < BACKUPS_KEPT; index += 1) { ordinary.push((await backups.create()).name); clock.now += HOUR; }
+  const safety: string[] = [];
+  for (let index = 0; index < SAFETY_COPIES_KEPT + 1; index += 1) { safety.push((await backups.createSafetyCopy(ordinary[0]!)).name); clock.now += HOUR; }
+  const names = async (before: boolean) => (await backups.list()).filter((backup) => Boolean(backup.beforeRestore) === before).map(({ name }) => name).sort();
+  assert.deepEqual(await names(false), ordinary);
+  assert.deepEqual(await names(true), safety.slice(1));
+  // Going back to the oldest safety copy must not delete it on the way.
+  await backups.createSafetyCopy(safety[1]!);
+  assert.ok((await names(true)).includes(safety[1]!));
+});
+
+test("a safety copy waits for a running backup, gets a name of its own and does not count for the schedule", async (t) => {
+  const { backups, schedule, clock } = await setup(t);
+  schedule.value = "daily";
+  const running = backups.create();
+  const safety = await backups.createSafetyCopy("2026-12-01_030000");
+  assert.notEqual(safety.name, (await running).name, "two copies made in one second are two folders");
+  clock.now += 25 * HOUR;
+  await backups.createSafetyCopy("2026-12-01_030000");
+  await backups.runIfDue();
+  assert.equal((await backups.list()).filter((backup) => !backup.beforeRestore).length, 2, "the daily backup is still due");
+});
+
+test("the schedule waits while a restore runs", async (t) => {
+  let paused = true;
+  const { backups } = await setup(t, { paused: () => paused });
+  await backups.runIfDue();
+  assert.equal((await backups.list()).length, 0);
+  paused = false;
+  await backups.runIfDue();
+  assert.equal((await backups.list()).length, 1);
 });

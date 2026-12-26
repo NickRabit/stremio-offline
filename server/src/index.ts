@@ -44,8 +44,9 @@ import { GuardRejection, guardedFetch, outbound } from "./outbound.js";
 import { deadArtwork } from "./dead-artwork.js";
 import { artworkAsked, artworkRequests, images } from "./images.js";
 import { configureSecureMode, contentSecurityPolicy, secureMode, securityHeaders, subtitleRendererPolicy } from "./secure.js";
-import { Store, type State, type UserPrefs, type WatchlistEntry, type StoredProgress, type WatchedMarker } from "./store.js";
+import { SCHEMA_VERSION, Store, type State, type UserPrefs, type WatchlistEntry, type StoredProgress, type WatchedMarker } from "./store.js";
 import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-database.js";
+import { MIGRATIONS } from "./storage/migrations.js";
 import { chooseStorageMode } from "./storage/storage-mode.js";
 import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, workingAdmin, type UserData, type UserRecord } from "./users.js";
 import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
@@ -69,7 +70,7 @@ import { ExternalIdStore } from "./external-ids.js";
 import { FollowService, FollowStore } from "./follows.js";
 import { createFollowQueueAdapter } from "./follow-queue.js";
 import { currentLevel, flushLog, initLogger, log, parseLevel, startLogMaintenance, setLevel } from "./logger.js";
-import { reportProgress, resolveListenTarget, startServer, utilityParentPort } from "./server-start.js";
+import { announceRestart, reportProgress, resolveListenTarget, startServer, utilityParentPort } from "./server-start.js";
 import { loopbackHostCheck } from "./host-check.js";
 import { InFlight } from "./in-flight.js";
 import { apiRequestLimiter, authRequestLimiter, isMediaTransferRequest, pageRequestLimiter } from "./request-limits.js";
@@ -79,6 +80,8 @@ import { killRunningMedia } from "./media-tools.js";
 import { browseDirectory, describePath, entryDirectory, heldTree, isPathWithin, isVideo, listVideos, listVideosChecked, walkLibrary, pageFiles, summarize, buildLibrary, withinLibraryRoot, type FoundFile, type HeldTree, type LibraryEntry } from "./library.js";
 import { createArtworkSweep, type SweepDeps, type SweepLibrary } from "./artwork-sweep.js";
 import { DEFAULT_BACKUP_SCHEDULE, InstanceBackups } from "./instance-backup.js";
+import { InstanceRestores } from "./instance-restore.js";
+import { applyPendingRestore } from "./restore-swap.js";
 import { createMaintenance } from "./maintenance.js";
 import { SignInPolicy } from "./sign-in-policy.js";
 import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
@@ -249,6 +252,9 @@ try {
   console.error(error instanceof Error ? error.message : String(error));
   process.exit(1);
 }
+// First of all: a planned restore swaps the files everything below opens.
+const unconfirmedRestore = await applyPendingRestore(DATA_DIR);
+reportProgress();
 // Before anything reads the state: a v1 file gains its library and qualified keys.
 const libraryMigration = await migrateStateFile(DATA_DIR, DOWNLOAD_DIR);
 reportProgress();
@@ -735,7 +741,7 @@ const existingLocalCopyDeps = (): ExistingLocalCopyDeps => ({
 });
 const queue = new DownloadQueue(() => store.settings().concurrentDownloads, () => store.settings().parallelPerProvider ?? 1, undefined, undefined, {
   segments: () => store.settings().downloadSegments ?? 1,
-  holdOnLoad: testInstance(),
+  holdOnLoad: testInstance() || unconfirmedRestore !== undefined,
   downloadWindow: () => store.settings().downloadWindow,
   speedLimit: () => (store.settings().downloadSpeedLimitMbps ?? 0) * 125_000,
   libraries: () => probedLibraries(),
@@ -2243,8 +2249,22 @@ const instanceBackups = new InstanceBackups({
     await metaStore.flushAll();
   },
   betweenStateWrites: (work) => store.betweenWrites(work),
+  paused: () => instanceRestores.active,
   onScheduledFailure: backupNotifier.failed,
   onHealthy: backupNotifier.healthy,
+});
+let restartServer!: () => void;
+const instanceRestores = new InstanceRestores({
+  dataDir: DATA_DIR,
+  backups: instanceBackups,
+  version: build.version,
+  databaseSchema: Math.max(...MIGRATIONS.map(({ version }) => version)),
+  stateSchema: SCHEMA_VERSION,
+  keyFile: mediaServerKeyFile,
+  users: () => store.users(),
+  libraryBusy: () => libraryWritingNow() || libraryOps.activeItems().length > 0 || libraryOps.unfinished().length > 0,
+  destinations: async () => (await database?.all<{ id: string }>("SELECT id FROM notification_destinations") ?? []).map(({ id }) => id),
+  restart: () => restartServer(),
 });
 const maintenance = createMaintenance({
   tasks: [
@@ -4406,7 +4426,7 @@ registerDeviceRoutes(app, { ...routeContext, stats, countBytes, deviceDownloadTi
 registerDownloadRoutes(app, { ...routeContext, queue, mediaSources: mediaServerSources, deviceTransfers, jobView, sourceOf, ownerOf, mediaSource, posterOf, rememberTitle, titleKey, saveCatalogPoster, libraryKey, nestedHidden, cachedMeta, prefsOf, defaultDownloadLibrary: downloadDefaultLibrary });
 const freeSpace = async (target: string) => ({ path: target, ...await volumeSpace(target) });
 registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, playbackUserId: (id) => playbackOwners.get(id)?.owner.userId, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
-registerBackupRoutes(app, { ...routeContext, backups: instanceBackups });
+registerBackupRoutes(app, { ...routeContext, backups: instanceBackups, restores: instanceRestores, verifyAccount });
 registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, streamCache, publicAddonView });
 registerNetworkRoutes(app, routeContext);
 const introSegments = new IntroSegmentsCache();
@@ -4621,6 +4641,8 @@ try {
 } catch (error) {
   log("WARN", "Sources of running playback could not be read back", { reason: error instanceof Error ? error.message : String(error) });
 }
+// Every store has loaded, so what follows can no longer be the backup's fault.
+await unconfirmedRestore?.confirm();
 try {
   const bound = await startServer({ app, ...listenTarget });
   markServerReady();
@@ -4708,7 +4730,7 @@ const shutdown = createShutdown({
   now: () => Date.now(),
   setTimer: (callback, ms) => setTimeout(callback, ms),
 });
-installSignalHandlers(async (signal) => {
+const { restart } = installSignalHandlers(async (signal) => {
   void nfoWriter.stop();
   parties.close();
   liveHub.close();
@@ -4717,3 +4739,9 @@ installSignalHandlers(async (signal) => {
   localSearchIndex?.close();
   await shutdown(signal);
 });
+restartServer = () => {
+  announceRestart();
+  // Outside Docker and the desktop app nothing starts the server again.
+  console.log("The server ends now to restore a backup. If nothing starts it again by itself, start it by hand; the restore then finishes.");
+  restart();
+};
