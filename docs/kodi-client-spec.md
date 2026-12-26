@@ -406,6 +406,22 @@ Steps 2 to 5 together were meant as version 1. The server's image carries the ad
 server's version and serves it with a repository at `/kodi/`, so the two always fit
 together and Kodi updates by itself. Kodi's official repository is not planned at first.
 
+## Possible later
+
+The add-on is complete without these. They are ideas, not a plan, and the TV app is the
+model for each of them.
+
+- Switching the source during a film. Until then: stop, choose another source on the title
+  page and play; it goes on from the same place.
+- Lower quality, or forcing a conversion, from the player.
+- Automatic timing of subtitles.
+- Night audio and louder dialogue.
+- Voice search, playing on Kodi from the phone, watching together.
+- The add-on in the desktop apps, which do not carry it.
+- A workflow that runs the add-on's tests.
+
+The sleep timer, zoom and the look of subtitles stay with Kodi's own.
+
 ## Verification
 
 - `api`, `model` and `playback` tests on Python 3.9 and 3.14, against recorded

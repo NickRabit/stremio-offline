@@ -53,7 +53,6 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._episode_signature = None
         self._season_posters = {}
         self._panel_target = None
-        self._panel_start = 0
         self._lock = threading.Lock()
         # Held while a star or a mark is on its way to the server.
         self._writing = threading.Lock()
@@ -826,7 +825,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                 self._start_chosen(target, chosen, chosen_start, beginning, claim)
             elif sources:
                 if self._aim_panel(claim, target):
-                    self._show_panel(turn, target, raws, start)
+                    self._show_panel(turn, target, raws)
             else:
                 say(text(32026))
         except ApiError as error:
@@ -925,12 +924,11 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                 return
             target = self._target()
             if not target:
-                self._show_panel(turn, None, [], 0)
+                self._show_panel(turn, None, [])
                 return
             try:
                 position = self._position(target["key"])
                 target["position"] = position
-                start = self._numbers(position)[0] if self._resumable(position) else 0
                 if not self._aim_panel(claim, target):
                     return
                 self._end_start(claim)
@@ -942,7 +940,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                     done, known = search.done, len(raws)
                     raws = search.wait(known)
                     if len(raws) != known or done:
-                        self._show_panel(turn, target, raws, start, done)
+                        self._show_panel(turn, target, raws, done)
             except ApiError as error:
                 if error.status == 401:
                     raise
@@ -1109,7 +1107,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             item.setProperty("chosen", "1")
         return item
 
-    def _show_panel(self, turn, target, raws, start, done=True):
+    def _show_panel(self, turn, target, raws, done=True):
         """Lists the sources; more of them may come until `done`, and the chosen one stays chosen."""
         if not self.current(turn):
             return
@@ -1120,10 +1118,6 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         rule = next((one for one in (self._source_filters["sort"], self._source_order) if one in rules), None)
         default = model.choose(model.arrange(raws, self._source_order or "addon"), target.get("position"), self._origin(target)) if target and raws else None
         picked = self._chosen_among(sources, target)
-        default_start = start
-        if default:
-            default_position = model.source_position(target.get("position"), default)
-            default_start = self._numbers(default_position)[0] if self._resumable(default_position) else 0
         items = [self._source_item(one, bool(default) and one["id"] == default["id"], one is picked, rule) for one in sources]
         control = self.getControl(80)
         with self._panel_lock:
@@ -1135,7 +1129,6 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             control.reset()
             control.addItems(items)
             self.sources = sources
-            self._panel_start = default_start
             if first:
                 kept = (picked or default or {}).get("id")
             if kept:
@@ -1158,7 +1151,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
     def _take_filter(self, which, value):
         if self._panel_target is not None:
             self._source_filters[which] = value
-            self._show_panel(self.turn, self._panel_target, self._raw_sources, self._panel_start, not self.getProperty("panelMore"))
+            self._show_panel(self.turn, self._panel_target, self._raw_sources, not self.getProperty("panelMore"))
 
     def _close_panel(self, focus=23):
         with self._panel_lock:
