@@ -106,8 +106,9 @@ export const seesPlace = (link: FolderLink, folder: string): boolean =>
   link.folders.some(({ local, seen }) => under(nfc(folder), nfc(seen ?? local)) !== undefined);
 
 /** Works out which folders of the server are folders of the local library, from files with the same
- *  path below them and the same size. Undefined when too few agree to be sure. */
-export function proveFolders(remote: ReadonlyArray<Pick<PlacedFile, "path" | "size">>, local: ReadonlyArray<{ relative: string; size: number }>): FolderPair[] | undefined {
+ *  path below them and the same size. Undefined when too few agree to be sure, "unclear" when a
+ *  second folder holds copies of the same files and nothing tells the two apart. */
+export function proveFolders(remote: ReadonlyArray<Pick<PlacedFile, "path" | "size">>, local: ReadonlyArray<{ relative: string; size: number }>): FolderPair[] | "unclear" | undefined {
   const byName = new Map<string, Array<{ relative: string; size: number }>>();
   const sizes = new Map<string, number>();
   for (const file of local) {
@@ -116,39 +117,68 @@ export function proveFolders(remote: ReadonlyArray<Pick<PlacedFile, "path" | "si
     const name = posixBase(relative);
     byName.set(name, [...byName.get(name) ?? [], { relative, size: file.size }]);
   }
-  const known = [...new Map(remote.flatMap((file) => file.size ? [[plainKey(file.path), file as { path: string; size: number }] as const] : [])).entries()];
+  const listed = [...new Map(remote.flatMap((file) => file.size ? [[plainKey(file.path), file as { path: string; size: number }] as const] : [])).entries()];
+  const matches = listed.flatMap(([key, { path, size }]) => (byName.get(posixBase(key)) ?? []).flatMap((candidate) => {
+    if (candidate.size !== size) return [];
+    const there = key.split("/");
+    const here = candidate.relative.split("/");
+    let shared = 0;
+    while (shared < here.length && shared < there.length - 1 && here.at(-1 - shared) === there.at(-1 - shared)) shared += 1;
+    return [{ key, path, here, relative: candidate.relative, shared }];
+  })).sort((left, right) => right.shared - left.shared);
+  // Of several copies of a file, the two whose paths agree the furthest are the same one.
+  const [remoteAt, localAt] = [new Map<string, number>(), new Map<string, number>()];
   const votes = new Map<string, FolderPair>();
   const counts = new Map<string, number>();
-  for (const [key, { path, size }] of known) {
-    for (const candidate of byName.get(posixBase(key)) ?? []) {
-      if (candidate.size !== size) continue;
-      const there = key.split("/");
-      const here = candidate.relative.split("/");
-      let shared = 0;
-      while (shared < here.length && shared < there.length - 1 && here.at(-1 - shared) === there.at(-1 - shared)) shared += 1;
-      const parts = partsOf(path);
-      const folder = parts.slice(0, parts.length - shared).join(separatorOf(path)) || separatorOf(path);
-      const pair = { remote: folder, local: here.slice(0, here.length - shared).join("/") };
-      const id = `${plainKey(pair.remote)}\u0000${pair.local}`;
-      votes.set(id, pair);
-      counts.set(id, (counts.get(id) ?? 0) + 1);
-    }
+  for (const { key, path, here, relative, shared } of matches) {
+    if ((remoteAt.get(key) ?? 0) > shared || (localAt.get(relative) ?? 0) > shared) continue;
+    remoteAt.set(key, shared);
+    localAt.set(relative, shared);
+    const parts = partsOf(path);
+    const folder = parts.slice(0, parts.length - shared).join(separatorOf(path)) || separatorOf(path);
+    const pair = { remote: folder, local: here.slice(0, here.length - shared).join("/") };
+    const id = `${plainKey(pair.remote)}\u0000${pair.local}`;
+    votes.set(id, pair);
+    counts.set(id, (counts.get(id) ?? 0) + 1);
   }
+  const copies = new Set(matches.map(({ key }) => key).filter((key) => !remoteAt.has(key)));
+  const known = listed.filter(([key]) => !copies.has(key));
+
   const proved: FolderPair[] = [];
+  const explained = new Set<string>();
   const candidates = [...counts].sort((left, right) => right[1] - left[1]).map(([id]) => votes.get(id)!);
+  /** The files a pair says something about, and where those it is right about are here. */
+  const explain = (pair: FolderPair, files: typeof known) => {
+    const inside = files.flatMap(([key, { path, size }]) => {
+      const place = localPlace({ libraryId: "", folders: [pair] }, path);
+      return place === undefined ? [] : [{ key, place, agrees: sizes.get(place) === size && !explained.has(place) }];
+    });
+    return { inside: inside.length, agreed: new Map(inside.flatMap(({ key, place, agrees }) => agrees ? [[key, place] as const] : [])) };
+  };
   // Folders beside each other may go by other names here, so each counts only for the files that no
   // pair explains yet, and one refused for the files of another is tried again after that one.
   for (let open = known, before = -1; proved.length > before && proved.length < FOLDERS_MAX;) {
     before = proved.length;
     for (const pair of candidates) {
       if (proved.includes(pair) || proved.length === FOLDERS_MAX) continue;
-      const place = (path: string) => localPlace({ libraryId: "", folders: [pair] }, path);
-      const inside = open.filter(([, { path }]) => place(path) !== undefined);
-      const agreed = inside.filter(([, { path, size }]) => sizes.get(place(path)!) === size);
-      if (agreed.length < PROOF_FILES || agreed.length < inside.length * PROOF_SHARE) continue;
+      const { inside, agreed } = explain(pair, open);
+      if (agreed.size < PROOF_FILES || agreed.size < inside * PROOF_SHARE) continue;
+      const places = new Set(agreed.values());
+      for (const rival of candidates) {
+        if (rival === pair || proved.includes(rival) || counts.get(`${plainKey(rival.remote)}\u0000${rival.local}`)! < PROOF_FILES) continue;
+        const other = [...explain(rival, open).agreed];
+        // The same files of the server lie here twice, and it may read either folder.
+        const twiceHere = other.filter(([key, place]) => agreed.has(key) && agreed.get(key) !== place).length;
+        if (twiceHere >= PROOF_FILES && other.length > agreed.size - PROOF_FILES) return "unclear";
+        // Two folders of the server hold what is here once. Only a sample of them is known, so a
+        // small one is a copy of a part, and one of a like size may be the right one.
+        const twiceThere = other.filter(([key, place]) => !agreed.has(key) && places.has(place)).length;
+        if (twiceThere >= PROOF_FILES && other.length * 2 > agreed.size) return "unclear";
+      }
       proved.push(pair);
-      pair.seen = folderOfAll(agreed.map(([, { path }]) => place(path)!));
-      open = open.filter((entry) => !agreed.includes(entry));
+      pair.seen = folderOfAll([...places]);
+      for (const place of places) explained.add(place);
+      open = open.filter(([key]) => !agreed.has(key));
     }
   }
   return proved.length ? proved : undefined;

@@ -39,6 +39,7 @@ const harness = (options: {
   carveOuts?: ReadonlySet<string>;
   units?: TitleUnit[] | (() => TitleUnit[]);
   nfo?: LibraryActionDeps["nfo"];
+  relocated?: LibraryActionDeps["relocated"];
 } = {}) => {
   const calls = {
     relocate: [] as Array<{ from: string; to: string; pin: boolean; unit?: string }>,
@@ -94,6 +95,7 @@ const harness = (options: {
     },
     nfo: options.nfo ?? { videoGone: async () => undefined, emptyFolder: async () => undefined, mark: () => undefined },
     setLibraryOpsWriting: () => undefined,
+    ...(options.relocated ? { relocated: options.relocated } : {}),
   };
   return { actions: createLibraryActions(deps), calls };
 };
@@ -622,11 +624,11 @@ const withCarry = async (
   carryOptions: Parameters<typeof harness>[0] = {},
 ) => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "library-carry-"));
+  const metaStore = new LibraryMetaStore(dataDir);
+  const seen = new LibrarySeenStore(dataDir);
   try {
-    const metaStore = new LibraryMetaStore(dataDir);
     await metaStore.load();
     await metaStore.update(LIBRARY_ID, (file) => { file.meta = records; });
-    const seen = new LibrarySeenStore(dataDir);
     await seen.load();
     seen.observe(LIBRARY_ID, [], new Date("2026-01-01T00:00:00.000Z"));
     seen.observe(LIBRARY_ID, seenFiles.map((relative) => ({ relative, size: 1, modified: "2026-01-02T00:00:00.000Z" })),
@@ -653,6 +655,8 @@ const withCarry = async (
       updateEveryData: async (mutate) => { mutate(data); },
     });
   } finally {
+    // Their writes are put off, and one that lands during the cleanup keeps the folder from going.
+    await Promise.all([metaStore.flush(), seen.flush()]);
     await rm(dataDir, { recursive: true, force: true });
   }
 };
@@ -800,10 +804,13 @@ test("remapPersonalState keeps the later progress row and deduplicates favourite
       [`file:${to}`]: { position: 90, duration: 100, title: "Test", path: to, updatedAt },
     },
   } as unknown as UserData;
+  const heard: string[][] = [];
   await harness({
+    relocated: async (...places) => { heard.push(places); },
     progressOf: (value) => value.progress as ReturnType<LibraryActionDeps["progressOf"]>,
     updateEveryData: async (mutate) => { mutate(targetNewer); },
   }).actions.remapPersonalState(from, to);
+  assert.deepEqual(heard, [[from, to]], "whoever follows files hears of it");
   assert.equal((targetNewer.progress as Record<string, { position: number }>)[`file:${to}`]?.position, 90);
   assert.deepEqual(targetNewer.favorites, [to]);
 
