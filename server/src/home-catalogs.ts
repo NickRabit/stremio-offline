@@ -1,3 +1,4 @@
+import { distinctMetas } from "./addon-meta.js";
 import { addonMetadata, catalogWithExtras, pinnedCatalogue } from "./addons.js";
 import { homeCatalogSelectionKey } from "./home.js";
 import { log } from "./logger.js";
@@ -133,7 +134,7 @@ export class HomeCatalogCache {
     const slot = target.addon.key;
     const started = (async () => {
       const listed = await this.limited(slot, () => this.fetch(target.addon, target.definition.type, target.definition.id, homeCatalogExtras(target.definition)));
-      const items = await this.withArtwork(target.addon, listed);
+      const items = await this.withArtwork(target.addon, distinctMetas(listed));
       this.store(key, items);
       return items;
     })().finally(() => this.inFlight.delete(key));

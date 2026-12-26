@@ -55,6 +55,16 @@ test("an image without a scan of its exact digest blocks the index", () => {
   assert.throws(() => verifyIndex(index(), other), /was not scanned/);
 });
 
+test("an unscanned image cannot pass as an attestation", () => {
+  const runnable = { ...attestation(digest("e"), digest("a")), platform: { os: "linux", architecture: "amd64" } };
+  assert.throws(() => verifyIndex({ manifests: [runnable, ...index().manifests] }, evidence()), /the linux\/amd64 image carries no attestation/);
+  assert.throws(() => verifyIndex({ manifests: [...index().manifests, runnable] }, evidence()), /more than one image for linux\/amd64/);
+  const stray = attestation(digest("e"), digest("f"));
+  assert.throws(() => verifyIndex({ manifests: [...index().manifests, stray] }, evidence()), /attestation .* describes no image/);
+  const second = attestation(digest("e"), digest("a"));
+  assert.throws(() => verifyIndex({ manifests: [...index().manifests, second] }, evidence()), /more than one attestation/);
+});
+
 test("a scan that found something, or does not say, blocks the index", () => {
   for (const blocking of [1, undefined, null]) {
     const scans = evidence();

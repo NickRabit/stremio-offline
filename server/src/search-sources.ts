@@ -144,7 +144,12 @@ const catalogSource = (
         throw catalogFailure(error);
       }
       const records: RawSearchRecord[] = [];
+      const listed = new Set<string>();
       for (const [index, meta] of metas.entries()) {
+        // A later repeat would take the place of the first one and its position in the order.
+        const listedAs = `${meta.type}:${meta.id}`;
+        if (listed.has(listedAs)) continue;
+        listed.add(listedAs);
         if (meta.type !== "movie" && meta.type !== "series") continue;
         const id = String(meta.id);
         const name = typeof meta.name === "string" ? meta.name : "";

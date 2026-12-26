@@ -198,6 +198,7 @@ class AddonRowsState {
       entry.items = answer
         .map { it.toAddonRelatedTitle(more.type) }
         .filterNot { it.type == sourceType && it.id == sourceId }
+        .distinctBy { it.type to it.id }
         .take(AddonRowPreview)
       entry.shape = entry.row.shape ?: sharedPosterShape(answer)
       entry.load = AddonRowLoad.Ready
