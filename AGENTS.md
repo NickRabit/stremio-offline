@@ -24,6 +24,22 @@ The single set of rules for any coding agent working in this repository.
   server sends to the interface carries English text plus a catalogue key
   (`AppError`); one that only reaches the log stays plain English.
 
+## Every client
+
+The product has several clients: the web (`web/`), Android TV (`android-tv/`) and Kodi
+(`kodi/`).
+
+- A change people can see, or one that alters behaviour, goes to every client it makes
+  sense on, in the same pull request where possible. Otherwise the pull request says which
+  client is left out and why.
+- The TV clients stay as alike as possible: the same pages, order, words, icons, keys and
+  focus. The Android TV app is the model for the others.
+- Prefer deciding on the server, so every client gets it at once. An answer may gain fields,
+  never lose or rename them: clients update later than the server.
+- Texts travel one way: `web/src/i18n`, then `scripts/android-strings.mjs`, then
+  `kodi/sync_tv.py`. Never edit the generated files.
+- The full procedure is the skill `.claude/skills/sync-clients`, if it exists locally.
+
 ## Dependencies
 
 - Add or bump a dependency at the latest stable version compatible with the
