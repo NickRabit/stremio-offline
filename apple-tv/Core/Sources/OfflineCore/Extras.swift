@@ -15,6 +15,9 @@ public struct Extras: Equatable, Sendable {
         public let name: String
         public let photo: String?
         public let under: String
+
+        public init(id: String, known: String?, name: String, photo: String?, under: String) { (self.id, self.known, self.name, self.photo, self.under) = (id, known, name, photo, under) }
+
         public var initials: String {
             let words = name.split(separator: " ")
             return ((words.first?.prefix(1) ?? "") + (words.count > 1 ? words.last!.prefix(1) : "")).uppercased()

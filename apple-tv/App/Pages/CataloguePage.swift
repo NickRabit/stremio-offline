@@ -45,7 +45,7 @@ struct CataloguePage: View {
     private func label(_ genre: String?) -> String { genre.map { Labels.genre($0, texts) } ?? texts("catalog_all_genres") }
 
     @ViewBuilder private var buttons: some View {
-        FocusButton(texts("tv_nav_search")) { session.search(model.current.map { ["addonKey": .string($0.addon), "type": .string($0.kind), "id": .string($0.own)] } ?? .null) }.focused($focus, equals: .button("search"))
+        FocusButton(texts("tv_nav_search")) { opened = Opening(search: SearchPreset(scope: model.current.map { SearchScope(addon: $0.addon, kind: $0.kind, catalogue: $0.own) } ?? SearchScope())) }.focused($focus, equals: .button("search"))
         if let current = model.current {
             FocusButton(current.fullTitle(texts)) { picking = true }.focused($focus, equals: .button("catalogue"))
             if !current.genres.isEmpty { FocusButton(label(model.genre)) { narrowing = true }.focused($focus, equals: .button("genre")) }

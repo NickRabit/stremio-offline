@@ -42,6 +42,8 @@ struct PosterCard: View {
     var progress: Double?
     var seen = false
     var glyph = Glyph.film
+    /// More lines in place of the one caption.
+    var lines: [String]?
     let act: () -> Void
 
     var body: some View {
@@ -55,11 +57,13 @@ struct PosterCard: View {
                             .frame(width: 110.dp, height: 165.dp)
                     }
                     Text(name).type(11, .semibold).padding(.top, focused ? 7.dp : 0)
-                    Text(caption.isEmpty ? " " : caption).type(9.5, .regular, .muted)
+                    if let lines { ForEach(Array(lines.enumerated()), id: \.offset) { at, line in Text(line).type(at == 0 ? 10 : 9, .regular, .muted) } } else {
+                        Text(caption.isEmpty ? " " : caption).type(9.5, .regular, .muted)
+                    }
                 }
                 .lineLimit(1).frame(width: 110.dp, alignment: .leading).opacity(focused ? 1 : 0.7)
             }
-            .accessibilityLabel([name, caption].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityLabel(([name] + (lines ?? [caption])).filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 
@@ -122,5 +126,33 @@ struct CardRow<Inside: View>: View {
         ScrollView(.horizontal) { LazyHStack(alignment: .top, spacing: gap.dp) { inside() }.scrollTargetLayout() }
             .scrollIndicators(.hidden).scrollClipDisabled().scrollTargetBehavior(.viewAligned).contentMargins(.horizontal, edge, for: .scrollContent)
             .focusSection()
+    }
+}
+
+struct PersonCard: View {
+    let person: Extras.Person
+    var size = 72.0
+    var width = 96.0
+    let act: () -> Void
+
+    var body: some View {
+        Button(action: act) { Color.clear }
+            .drawn { _, focused in
+                VStack(spacing: 5.dp) {
+                    Portrait(person: person, size: size)
+                        .overlay { Circle().strokeBorder(focused ? Tone.accent2.color : .clear, lineWidth: 4) }.scaleEffect(focused ? 1.08 : 1)
+                    Text(person.name).type(size < 70 ? 10.5 : 11, .semibold).padding(.top, focused ? 4.dp : 0)
+                    Text(person.under.isEmpty ? " " : person.under).type(9.5, .regular, .muted)
+                }.lineLimit(1).frame(width: width.dp).opacity(focused ? 1 : 0.8)
+            }
+            .accessibilityLabel([person.name, person.under].filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+}
+
+struct Portrait: View {
+    let person: Extras.Person
+    let size: Double
+    var body: some View {
+        Artwork(path: person.photo, side: 280) { Tone.panel2.color.overlay { Text(person.initials).type(size / 4, .bold, .muted) } }.frame(width: size.dp, height: size.dp).clipShape(Circle())
     }
 }

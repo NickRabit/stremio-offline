@@ -161,7 +161,7 @@ struct TitlePage: View {
         let people = model.extras.people(texts)
         if !people.isEmpty {
             section(texts("detail_people"), hint: texts("person_hint_tv")) {
-                ForEach(people) { one in PersonCard(person: one).focused($focus, equals: .extra(Spot(row: "people", card: one.id))) }
+                ForEach(people) { one in PersonCard(person: one) { opened = Opening(person: one, from: model.name) }.focused($focus, equals: .extra(Spot(row: "people", card: one.id))) }
             }
         }
         ForEach(model.extras.rows(filmSeries: model.filmSeries, texts)) { row in
@@ -187,23 +187,6 @@ struct TitlePage: View {
             }.padding(.leading, 60.dp)
             CardRow(edge: 60.dp, inside: cards)
         }.padding(.top, 6.dp)
-    }
-}
-
-private struct PersonCard: View {
-    let person: Extras.Person
-    var body: some View {
-        Button {} label: { Color.clear }
-            .drawn { _, focused in
-                VStack(spacing: 5.dp) {
-                    Artwork(path: person.photo, side: 280) { Tone.panel2.color.overlay { Text(person.initials).type(18, .bold, .muted) } }
-                        .frame(width: 72.dp, height: 72.dp).clipShape(Circle())
-                        .overlay { Circle().strokeBorder(focused ? Tone.accent2.color : .clear, lineWidth: 4) }.scaleEffect(focused ? 1.08 : 1)
-                    Text(person.name).type(11, .semibold).padding(.top, focused ? 4.dp : 0)
-                    Text(person.under.isEmpty ? " " : person.under).type(9.5, .regular, .muted)
-                }.lineLimit(1).frame(width: 96.dp).opacity(focused ? 1 : 0.8)
-            }
-            .accessibilityLabel([person.name, person.under].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 

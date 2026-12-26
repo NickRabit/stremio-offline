@@ -101,12 +101,13 @@ struct Field: View {
     var secret = false
     var address = false
     var done: () -> Void = {}
-    @State private var typing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4.dp) {
             Text(label.uppercased()).type(8.5, .heavy, .muted, tracking: 0.8)
-            Button { typing = true } label: {
+            Button {
+                Keyboard.open(label: label, text: text, secret: secret, address: address) { text = $0; done() }
+            } label: {
                 Text(secret ? String(repeating: "•", count: text.count) : text.isEmpty ? " " : text).lineLimit(1).truncationMode(.head).frame(maxWidth: .infinity, alignment: .leading)
             }
             .drawn { label, focused in
@@ -115,44 +116,39 @@ struct Field: View {
                     .overlay { shape.strokeBorder(focused ? Tone.accent2.color : Tone.line.color, lineWidth: focused ? 4 : 2) }
             }
             .accessibilityLabel(label).accessibilityValue(secret ? "" : text)
-            .background { Keyboard(label: label, text: $text, open: $typing, secret: secret, address: address, done: done).frame(width: 1, height: 1).opacity(0.01) }
         }
     }
 }
 
-private struct Keyboard: UIViewRepresentable {
-    let label: String
-    @Binding var text: String
-    @Binding var open: Bool
-    let secret: Bool
-    let address: Bool
-    let done: () -> Void
+/// The full-screen keyboard of the system. It belongs to a text field, which exists only while somebody types:
+/// one kept in the page would stand in the way of the focus.
+@MainActor private final class Keyboard: NSObject, UITextFieldDelegate {
+    private static var current: Keyboard?
+    private let field = UITextField()
+    private let typed: (String) -> Void
 
-    final class Silent: UITextField { override var canBecomeFocused: Bool { false } }
-    final class Watcher: NSObject, UITextFieldDelegate {
-        var owner: Keyboard
-        init(_ owner: Keyboard) { self.owner = owner }
-        func textFieldDidEndEditing(_ field: UITextField) {
-            owner.text = field.text ?? ""
-            owner.open = false
-            owner.done()
-        }
-        func textFieldShouldReturn(_ field: UITextField) -> Bool { field.resignFirstResponder(); return true }
-    }
+    private init(_ typed: @escaping (String) -> Void) { self.typed = typed }
 
-    func makeCoordinator() -> Watcher { Watcher(self) }
-    func makeUIView(context: Context) -> Silent {
-        let field = Silent()
-        field.delegate = context.coordinator
+    static func open(label: String, text: String, secret: Bool, address: Bool, typed: @escaping (String) -> Void) {
+        #if DEBUG
+        // The simulator cannot press the letters, so a walk through the pages says beforehand what is typed.
+        if let given = ProcessInfo.processInfo.environment["ATV_TYPED"] { return typed(given) }
+        #endif
+        guard current == nil, let window = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow }).first else { return }
+        let made = Keyboard(typed), field = made.field
+        (field.frame, field.alpha, field.delegate, field.text) = (CGRect(x: 0, y: 0, width: 1, height: 1), 0.01, made, text)
         (field.placeholder, field.isSecureTextEntry, field.returnKeyType) = (label, secret, .done)
         (field.autocapitalizationType, field.autocorrectionType, field.keyboardType) = (.none, .no, address ? .URL : .default)
-        return field
+        window.addSubview(field)
+        if field.becomeFirstResponder() { current = made } else { field.removeFromSuperview() }
     }
-    func updateUIView(_ field: Silent, context: Context) {
-        context.coordinator.owner = self
-        if !field.isFirstResponder { field.text = text }
-        if open, !field.isFirstResponder { DispatchQueue.main.async { field.becomeFirstResponder() } }
+
+    func textFieldDidEndEditing(_ field: UITextField) {
+        typed(field.text ?? "")
+        field.removeFromSuperview()
+        Self.current = nil
     }
+    func textFieldShouldReturn(_ field: UITextField) -> Bool { field.resignFirstResponder(); return true }
 }
 
 /// A panel over the right side of the page. Back closes it and the focus returns where it was.

@@ -12,9 +12,6 @@ final class Session {
     /// Grows when something was played or marked, so that pages under the one on top read again.
     var changes = 0
 
-    /// Opens the search, perhaps limited to one catalogue.
-    @ObservationIgnored var search: (JSON) -> Void = { _ in }
-
     init(_ client: Client, _ account: Account, _ texts: Texts) { (self.client, self.account, self.texts) = (client, account, texts) }
 
     func readPreferences() async {

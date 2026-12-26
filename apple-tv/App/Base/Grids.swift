@@ -115,6 +115,15 @@ extension View {
     }
 }
 
+/// Sends the focus to something that may only just be coming on screen.
+@MainActor func claim<Place: Hashable>(_ focus: FocusState<Place?>.Binding, _ spot: Place) async {
+    for _ in 0..<20 where !Task.isCancelled {
+        focus.wrappedValue = spot
+        try? await Task.sleep(for: .milliseconds(40))
+        if focus.wrappedValue == spot { return }
+    }
+}
+
 private struct Arrival: ViewModifier {
     let phase: CardGrid.Phase
     let focus: FocusState<GridSpot?>.Binding
@@ -146,11 +155,7 @@ private struct Arrival: ViewModifier {
         asking?.cancel()
         guard let spot else { return }
         asking = Task {
-            for _ in 0..<20 where !Task.isCancelled {
-                focus.wrappedValue = spot
-                try? await Task.sleep(for: .milliseconds(40))
-                if focus.wrappedValue == spot { break }
-            }
+            await claim(focus, spot)
             if !Task.isCancelled, spot != .waiting { arriving = false }
         }
     }

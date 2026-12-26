@@ -115,7 +115,7 @@ struct FolderPage: View {
             let next = Opening(way: way, card: card)
             if let deeper, way.isLevel { deeper(next) } else { opened = next }
         } buttons: {
-            FocusButton(texts("tv_nav_search")) { opened = Opening(search: folder.searchPlace ?? .null, title: folder.trail.joined(separator: "  ›  "), sources: ["local"]) }.focused($focus, equals: .button("search"))
+            FocusButton(texts("tv_nav_search")) { opened = Opening(search: SearchPreset(library: folder.searchPlace, source: "local", title: folder.trail.joined(separator: "  ›  "))) }.focused($focus, equals: .button("search"))
             if folder.shuffles { ShuffleButton { opened = Opening(way: .folder(folder), random: .folder(folder.path)) } }
         } empty: {
             Text(model.emptyText).type(12, .regular, .muted)
@@ -153,7 +153,7 @@ struct ShelfPage: View {
             let next = Opening(way: way, card: card)
             if let deeper, way.isLevel { deeper(next) } else { opened = next }
         } buttons: {
-            FocusButton(texts("tv_nav_search")) { opened = Opening(search: shelf.searchPlace, title: trail, sources: ["remote"]) }.focused($focus, equals: .button("search"))
+            FocusButton(texts("tv_nav_search")) { opened = Opening(search: SearchPreset(library: shelf.searchPlace, source: "remote", title: trail)) }.focused($focus, equals: .button("search"))
             FocusButton(model.label(model.kind)) { narrowing = true }.focused($focus, equals: .button("kind"))
             ShuffleButton { opened = Opening(way: .shelf(shelf), random: .shelf(shelf.library, shelf.parent)) }
         } empty: { Text(texts("media_server_empty_items")).type(12, .regular, .muted) }

@@ -5,9 +5,7 @@ import SwiftUI
 struct Opening: Identifiable {
     enum Target {
         case way(Way), random(Shuffle.Place)
-        /// The search, limited to a place in a library.
-        case search(place: JSON, title: String, sources: [String])
-        case person(Extras.Person, from: String)
+        case search(SearchPreset), person(Extras.Person, from: String)
     }
     let id = UUID()
     let target: Target
@@ -15,7 +13,9 @@ struct Opening: Identifiable {
     var autoplay = false
 
     init(way: Way, card: Card? = nil, autoplay: Bool = false, random: Shuffle.Place? = nil) { (target, self.card, self.autoplay) = (random.map(Target.random) ?? .way(way), card, autoplay) }
-    init(search place: JSON, title: String, sources: [String]) { target = .search(place: place, title: title, sources: sources) }
+    init(search preset: SearchPreset) { target = .search(preset) }
+    /// Somebody without an id of their own is searched by name.
+    init(person: Extras.Person, from title: String = "") { target = person.known == nil ? .search(SearchPreset(query: person.name)) : .person(person, from: title) }
 }
 
 /// The page something opens on.
@@ -31,7 +31,8 @@ struct PageOf: View {
         case .way(.shelf(let shelf)): ShelfPage(session, shelf)
         case .way(.list(let id, let name)): ListPage(session, id, name)
         case .way(let way): TitlePage(session, way, card: opening.card, autoplay: opening.autoplay)
-        case .search, .person: EmptyView()
+        case .search(let preset): SearchPage(session, preset)
+        case .person(let person, let title): PersonPage(session, person, from: title)
         }
     }
 }
@@ -115,6 +116,8 @@ struct Shell: View {
     }
 
     private func go(to one: Account.Section) {
+        // A search begins anew every time it is entered.
+        if section == .search, one != .search { visited.remove(.search) }
         (section, visited) = (one, visited.union([one]))
         entries += 1
     }
@@ -160,6 +163,7 @@ struct Shell: View {
 
     @ViewBuilder private func page(_ section: Account.Section) -> some View {
         switch section {
+        case .search: SearchPage(session)
         case .home: HomePage(session) { showAll($0) }
         case .catalog: CataloguePage(session, wanted: $wanted)
         case .library: LibraryPage(session)
@@ -167,7 +171,6 @@ struct Shell: View {
         case .favorites: FeedPage(session, .favorites)
         case .lists: ListsPage(session)
         case .downloads: DownloadsPage(session)
-        default: Waiting(name: session.texts(Self.names[section]!))
         }
     }
 }
@@ -179,17 +182,5 @@ struct Face: View {
     var body: some View {
         Text(name.prefix(1).uppercased()).font(.system(size: (size / 2).dp, weight: .bold)).foregroundStyle(.white).frame(width: size.dp, height: size.dp)
             .background(LinearGradient(colors: [Tone.accent.color, Tone.plum.color], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
-    }
-}
-
-/// Stands for a page that is not built yet.
-private struct Waiting: View {
-    let name: String
-    @Environment(Session.self) private var session
-    var body: some View {
-        VStack(spacing: 8.dp) {
-            Text(name).type(22, .heavy)
-            Text(session.texts("tv_placeholder_title")).type(12, .regular, .muted)
-        }.frame(maxWidth: .infinity, maxHeight: .infinity).focusable()
     }
 }
