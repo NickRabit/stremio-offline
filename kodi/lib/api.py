@@ -418,12 +418,16 @@ class Client:
                 return found
             return ask
 
-        def addon(key):
-            return lambda: self.json("/api/streams/%s?addon=%s" % (where, quote(key, safe="")), timeout=60)
+        def addon(position, key):
+            def ask():
+                found = self.json("/api/streams/%s?addon=%s" % (where, quote(key, safe="")), timeout=60)
+                return [{**one, "_addonOrder": position} if isinstance(one, dict) else one for one in found or []]
+            return ask
 
         return [lambda: self.json("/api/local-streams/" + where, timeout=60),
                 lambda: [matched(one["id"]) for one in self.remote_libraries() if one.get("id") and one.get("enabled") is not False],
-                lambda: [addon(one["key"]) for one in self.json("/api/stream-sources/" + where, timeout=30) or []]]
+                lambda: [addon(position, one["key"]) for position, one in enumerate(
+                    self.json("/api/stream-sources/" + where, timeout=30) or [])]]
 
     def library_source(self, path):
         return self.json("/api/library/source", {"path": path})
@@ -570,8 +574,7 @@ class Client:
         """The source order for playback: this device's own when set, else the account's."""
         settings = self.json("/api/settings")
         settings = settings if isinstance(settings, dict) else {}
-        answer = self.json("/api/source-profiles")
-        self._source_profile_list = (answer.get("profiles") or []) if isinstance(answer, dict) else []
+        self._source_profile_list = self._read_profiles()
         profiles = [str(one.get("id")) for one in self._source_profile_list if isinstance(one, dict) and one.get("id")]
         wire = effective_order(
             settings.get("streamSort"), settings.get("streamSortAway"),
@@ -584,9 +587,18 @@ class Client:
 
     def source_profiles(self):
         if self._source_profile_list is None:
-            answer = self.json("/api/source-profiles")
-            self._source_profile_list = (answer.get("profiles") or []) if isinstance(answer, dict) else []
+            self._source_profile_list = self._read_profiles()
         return self._source_profile_list
+
+    def _read_profiles(self):
+        """The source rules; an account without the catalogue has none, and still plays its libraries."""
+        try:
+            answer = self.json("/api/source-profiles")
+        except ApiError as error:
+            if error.status != 403:
+                raise
+            return []
+        return (answer.get("profiles") or []) if isinstance(answer, dict) else []
 
     def settings(self):
         answer = self.json("/api/settings")

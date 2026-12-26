@@ -525,8 +525,8 @@ class LibraryTitleTest(unittest.TestCase):
         self.assertEqual((page.getProperty("name"), page.session.played[1][0]["progressKey"]), ("Second", "file:b"))
         page.played(True)
         self.assertTrue(until(lambda: ("library_next", "b") in page.real.asked))
-        page.onClick(25)
-        self.assertTrue(until(lambda: any(call[0] == "save_progress" and call[1]["key"] == "file:b" and call[1]["final"] for call in page.real.asked)))
+        # The server has nowhere to keep that such a file was watched, so the page does not offer it.
+        self.assertEqual(page.getProperty("mark"), "")
 
 
 class Told:

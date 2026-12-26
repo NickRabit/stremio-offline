@@ -181,9 +181,10 @@ def finished(state):
 
 
 def movie_progress(state):
-    state = state if isinstance(state, dict) else {}
+    if not isinstance(state, dict):
+        return None
     position = 0 if state.get("watched") is True else _seconds(state.get("position"))
-    return {"position": position, "duration": _seconds(state.get("duration"))}
+    return {"position": position, "duration": _seconds(state.get("duration")), "mediaSourceId": state.get("mediaSourceId")}
 
 
 def episode_progress(state):
@@ -205,6 +206,7 @@ def position_rows(title_id, episodes, states, season):
         rows.append({
             "key": "series:%s:%d:%d" % (title_id, season, episode["episode"]),
             "position": position, "duration": _seconds(state.get("duration")), "updatedAt": state.get("updatedAt") or "",
+            "mediaSourceId": state.get("mediaSourceId"),
         })
     rows.sort(key=lambda row: row["updatedAt"], reverse=True)
     return rows

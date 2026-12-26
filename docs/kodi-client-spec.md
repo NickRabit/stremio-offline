@@ -168,7 +168,8 @@ titles, collection, studio, cast. Film-series parts come from
 `/api/meta/:type/:id/film-series`. The card shape comes from the server.
 
 A card opens another detail on top. Back closes one detail and returns to the
-same card. After ten open details the oldest one is dropped.
+same card. The tenth open detail is the last window; a card in it
+shows the next title in its place.
 
 ### Sources
 

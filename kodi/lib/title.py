@@ -75,6 +75,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._source_order = ""
         self._source_profiles = []
         self._source_filters = {"sort": "", "addon": "", "language": ""}
+        self._source_target_key = ""
         self._source_choices = {}
         self._source_display_order = ""
         self._preview_target = None
@@ -126,6 +127,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._source_order = ""
         self._source_profiles = []
         self._source_filters = {"sort": "", "addon": "", "language": ""}
+        self._source_target_key = ""
         self._source_choices = {}
         self._source_display_order = ""
         self._preview_target = None
@@ -184,10 +186,10 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
 
     def _position(self, key):
         known = self._known_position(key)
-        if known or self.kind == "movie":
+        if known or self.kind == "movie" and self.positions is not None:
             return known
-        ok, known = self._optional(self.client.progress, key)
-        return known if ok and isinstance(known, dict) else None
+        known = self.client.progress(key)
+        return known if isinstance(known, dict) else None
 
     def _resolve(self, turn, own):
         """Finds out what the card stands for. False when there is nothing to go on with."""
@@ -376,6 +378,9 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             self._ensure_ratings(turn)
         self._update_properties()
         target = self._target()
+        if self._picked and not target:
+            self.failed(text(32184))
+            return
         if target:
             self._look(target)
         if self._picked and not self._known_position(target["key"]):
@@ -774,7 +779,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             target = self._target(episode)
             if not target:
                 return
-            position = self._position(target["key"])
+            position = None if beginning else self._position(target["key"])
             target["position"] = position
             start = 0 if beginning or not self._resumable(position) else self._numbers(position)[0]
             wait = xbmcgui.DialogProgressBG()
@@ -799,7 +804,9 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                 return
             chosen = model.choose(sources, position, origin, before)
             if chosen:
-                self._start_chosen(target, chosen, start, beginning)
+                chosen_position = model.source_position(position, chosen)
+                chosen_start = 0 if beginning or not self._resumable(chosen_position) else self._numbers(chosen_position)[0]
+                self._start_chosen(target, chosen, chosen_start, beginning, claim)
             elif sources:
                 if self._aim_panel(claim, target):
                     self._show_panel(turn, target, raws, start)
@@ -821,9 +828,10 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         remote = origin.get("remote")
         return {"remote": {"libraryId": remote["libraryId"]}} if remote else {}
 
-    def _start_chosen(self, target, source, start, beginning=False):
+    def _start_chosen(self, target, source, start, beginning=False, claim=None):
+        position = model.source_position(target.get("position"), source)
         card = title_model.play_card(
-            self.kind, self.title_id, target["name"], target["poster"], target.get("position"),
+            self.kind, self.title_id, target["name"], target["poster"], position,
             season=target["season"], episode=target["episode"], episode_name=target["episode_name"])
         card["nextName"] = self._next_title(target)
         card["nextSource"] = source["id"] if source.get("local") and not card["nextName"] else ""
@@ -834,9 +842,9 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             return
         self._last = (target["season"], target["episode"], source)
         if source["remote"] and not beginning and not target.get("position"):
-            self.work(self._start_from_its_server, card, source)
+            self.work(self._start_from_its_server, card, source, claim or (self.turn, self._picks))
         else:
-            self.session.play(card, source, start, after=self.played, refused=self._refused)
+            self.session.play(card, source, start, after=self.played, refused=self._play_refused)
 
     def _next_title(self, target):
         if self.kind != "series" or target.get("season") is None:
@@ -848,7 +856,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         line = self._episode_words(*episode, details.get("name"))
         return " · ".join(part for part in (target["name"], line) if part)
 
-    def _start_from_its_server(self, turn, card, source):
+    def _start_from_its_server(self, turn, card, source, claim):
         """A version of a media server the title has no position for goes on where that server left it."""
         ref = source["remote"]
         try:
@@ -857,14 +865,15 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             if error.status == 401:
                 raise
             # Starting from zero would be told to the server and lose the place there.
-            if self.current(turn):
+            if self._wanted_still(claim):
                 say(explain(error))
             return
         state = state if isinstance(state, dict) and state.get("watched") is not True and state.get("mediaSourceId") in (None, ref.get("mediaSourceId")) else {}
-        if self.current(turn):
-            self.session.play(card, source, self._numbers(state)[0] if self._resumable(state) else 0, after=self.played, refused=self._refused)
+        if self._wanted_still(claim):
+            self.session.play(card, source, self._numbers(state)[0] if self._resumable(state) else 0,
+                              after=self.played, refused=self._play_refused)
 
-    def _refused(self):
+    def _play_refused(self):
         """The source did not start: the others are one key away."""
         if self.current(self.turn) and not self.side_open() and self._panel_target is None:
             self._begin_sources()
@@ -876,6 +885,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self.work(self._load_sources, claim)
 
     def _load_sources(self, turn, claim):
+        target = None
         try:
             if not self._wanted_still(claim):
                 return
@@ -883,13 +893,13 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             if not target:
                 self._show_panel(turn, None, [], 0)
                 return
-            position = self._position(target["key"])
-            target["position"] = position
-            start = self._numbers(position)[0] if self._resumable(position) else 0
-            if not self._aim_panel(claim, target):
-                return
-            self._end_start(claim)
             try:
+                position = self._position(target["key"])
+                target["position"] = position
+                start = self._numbers(position)[0] if self._resumable(position) else 0
+                if not self._aim_panel(claim, target):
+                    return
+                self._end_start(claim)
                 search = self._search(target)
                 self._read_order()
                 raws, done = [], False
@@ -902,8 +912,9 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             except ApiError as error:
                 if error.status == 401:
                     raise
-                if self.current(turn) and self._panel_target is target:
-                    self._close_panel()
+                if self._wanted_still(claim):
+                    if self._panel_target is target:
+                        self._close_panel()
                     say(explain(error))
         finally:
             self._end_start(claim)
@@ -922,6 +933,9 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         """The search for one film or episode; it runs from the moment the page knows what Play would play."""
         key = target["source_id"]
         with self._lock:
+            if self._source_target_key != key:
+                self._source_target_key = key
+                self._source_filters = {"sort": "", "addon": "", "language": ""}
             search = self._searches.get(key)
             if not search or not search.usable:
                 search = self._searches[key] = Search(self.client.source_parts(self.kind, key))
@@ -1029,6 +1043,10 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         sort, known = self._source_filters["sort"] or self._source_order or "addon", self._title_language()
         everything = model.arrange(raws, sort, known)
         self._source_choices = self._filter_choices(everything)
+        for key in ("addon", "language"):
+            selected = self._source_filters[key]
+            if selected and not any(value == selected for value, _ in self._source_choices[key]):
+                self._source_filters[key] = ""
         offered = len(everything) > 1
         for key, name, title in FILTERS:
             choices = self._source_choices[key]
@@ -1066,6 +1084,10 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         rules = [one.get("id") for one in self._source_profiles if isinstance(one, dict)]
         rule = next((one for one in (self._source_filters["sort"], self._source_order) if one in rules), None)
         default = model.choose(model.arrange(raws, self._source_order or "addon"), target.get("position"), self._origin(target)) if target and raws else None
+        default_start = start
+        if default:
+            default_position = model.source_position(target.get("position"), default)
+            default_start = self._numbers(default_position)[0] if self._resumable(default_position) else 0
         items = [self._source_item(one, bool(default) and one["id"] == default["id"], rule) for one in sources]
         control = self.getControl(80)
         with self._panel_lock:
@@ -1077,7 +1099,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             control.reset()
             control.addItems(items)
             self.sources = sources
-            self._panel_start = start
+            self._panel_start = default_start
             if kept:
                 control.selectItem(next((at for at, one in enumerate(sources) if one["id"] == kept), 0))
             self.setProperty("panelState", "ready" if items else "empty" if done else "loading")
@@ -1112,10 +1134,12 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             index = self.getControl(80).getSelectedPosition()
             if not self._panel_target or not 0 <= index < len(self.sources) or self.session.opening():
                 return
-            target, source, start = self._panel_target, self.sources[index], self._panel_start
+            target, source = self._panel_target, self.sources[index]
+            position = model.source_position(target.get("position"), source)
+            start = self._numbers(position)[0] if self._resumable(position) else 0
         self._close_panel(21)
         self.in_row = 0
-        self._start_chosen(target, source, start)
+        self._start_chosen(target, source, start, claim=(self.turn, self._picks))
 
     def _toggle_star(self):
         if not self.getProperty("star"):
@@ -1376,9 +1400,18 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             xbmc.executebuiltin("PlayMedia(plugin://%s/play/?video_id=%s)" % (YOUTUBE, self.videos[at]["key"]))
 
     def _open_related(self, card):
-        if sum(isinstance(window, TitlePage) for window in self.session._windows) >= 25:
+        if sum(isinstance(window, TitlePage) for window in self.session._windows) < 10:
+            self.open_card(card)
             return
-        self.open_card(card)
+        self.card = card if isinstance(card, dict) else {}
+        opened = self.card.get("open") if isinstance(self.card.get("open"), dict) else {}
+        self.kind = opened.get("type") or ""
+        self.title_id = opened.get("id") or ""
+        self.card_name = str(self.card.get("name") or "")
+        self.autoplay = False
+        self._last = None
+        self._searches, self._rating_cache = {}, {}
+        self.load()
 
     @staticmethod
     def _row_card(name="", **about):

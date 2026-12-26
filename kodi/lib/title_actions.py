@@ -161,6 +161,8 @@ class TitleActions:
         ]
         if season and not one:
             options.insert(1, option(tv("episodes_mark_up_to_watched") % code, lambda: self._mark(True, season=season, episode=episode, up_to=True)))
+        if isinstance(self.client, backends.RemoteBackend):
+            options = options[:1]
         self.open_side(tv("episodes_watched_menu"), options)
 
     def _mark(self, wanted, **which):

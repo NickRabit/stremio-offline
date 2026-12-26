@@ -881,7 +881,7 @@ class SourcesTest(unittest.TestCase):
         page = TitlePage(session=Session(client), card=FILM)
         page.onInit()
         self.assertTrue(until(lambda: page.getProperty("state") == "ready"))
-        page._refused()
+        page._play_refused()
         self.assertTrue(until(lambda: page.getFocusId() == 80))
 
     def test_a_star_waits_for_the_one_before(self):

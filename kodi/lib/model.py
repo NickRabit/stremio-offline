@@ -283,7 +283,12 @@ def arrange(raws, order, title_language=None):
     equal goes our library first, then the media servers, then the addons."""
     rule = None if order in ("size-desc", "size-asc", "addon") else order
     made = [(raw, one) for raw, one in ((raw, source(raw, rule, title_language)) for raw in raws) if one]
-    if order != "addon" and not rule:
+    if order == "addon":
+        def rank(raw):
+            ordinal = raw.get("_addonOrder")
+            return [0 if raw.get("kind") == "library" else 1 if raw.get("remoteItem") else 2,
+                    ordinal if isinstance(ordinal, int) and not isinstance(ordinal, bool) else float("inf")]
+    elif not rule:
         sign = -1 if order == "size-desc" else 1
 
         def rank(raw):
@@ -354,12 +359,24 @@ def pick(sources, stable_key=None):
     return None
 
 
+def source_position(position, source):
+    """The stored position when it belongs to `source`. One of a media server may name the version it is for."""
+    if not isinstance(position, dict):
+        return None
+    media = position.get("mediaSourceId")
+    return position if not media or (source.get("remote") or {}).get("mediaSourceId") == media else None
+
+
 def choose(sources, position, origin, before=None):
     """The source Play starts. `position` is the stored one, `before` the source of the episode
     that has just ended."""
     position = position if isinstance(position, dict) else {}
     stable = position.get("stableKey")
-    played = next((one for one in sources if stable and one["stableKey"] == stable), None)
+    media = position.get("mediaSourceId")
+    if media:
+        played = next((one for one in sources if (one.get("remote") or {}).get("mediaSourceId") == media), None)
+    else:
+        played = next((one for one in sources if stable and one["stableKey"] == stable), None)
     if played and (before or resumable(position.get("position") or 0, position.get("duration") or 0)):
         return played
     if before:

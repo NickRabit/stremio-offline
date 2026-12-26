@@ -160,7 +160,7 @@ class ClientTest(unittest.TestCase):
             while not search.done:
                 search.wait(len(search.raws))
             return search.wait(0)
-        self.assertEqual(found("tt1"), [{"sourceId": "s"}])
+        self.assertEqual([one["sourceId"] for one in found("tt1")], ["s"])
         with self.assertRaises(ApiError):
             found("tt2")
 

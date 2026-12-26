@@ -172,7 +172,8 @@ class CatalogueBackend(Backend):
             return known
         if remote.get("mediaSourceId") and state.get("mediaSourceId") not in (None, remote["mediaSourceId"]):
             return known
-        return {"position": state["position"], "duration": state.get("duration") or 0, "updatedAt": state.get("updatedAt") or ""}
+        return {"position": state["position"], "duration": state.get("duration") or 0, "updatedAt": state.get("updatedAt") or "",
+                "mediaSourceId": state.get("mediaSourceId")}
 
 
 class FileBackend(Backend):
@@ -190,16 +191,7 @@ class FileBackend(Backend):
         return self.real.progress(self.key)
 
     def watched(self, kind, title_id):
-        known = self.real.progress(self.key) or {}
-        position, duration = known.get("position") or 0, known.get("duration") or 0
-        return {"enabled": True, "watched": bool(duration and position / duration >= 0.94)}
-
-    def mark_watched(self, kind, title_id, wanted, season=None, episode=None):
-        if wanted:
-            self.real.save_progress({"key": self.key, "path": self.path, "title": self.meta(kind, title_id)["name"], "position": 1, "duration": 1, "final": True})
-        else:
-            self.real.forget_progress([self.key])
-        return {"enabled": True, "watched": bool(wanted)}
+        return {"enabled": False}
 
     def saved_titles(self):
         """Nobody tells whether a single file has a star, so the page shows none."""
@@ -310,7 +302,7 @@ class RemoteView:
             return False
         return item
 
-    def _one(self, item_id):
+    def _one(self, item_id, strict=False):
         with self.fetch_lock:
             if not self.alive():
                 return False
@@ -318,6 +310,8 @@ class RemoteView:
                 state = self.client.remote_state(self.library_id, item_id)
             except ApiError as error:
                 if error.status == 401:
+                    raise
+                if strict:
                     raise
                 return None
             if not self.alive():
@@ -440,7 +434,7 @@ class RemoteBackend(Backend):
         if not item_id:
             return None
         if item_id not in self.view.states:
-            state = self.view._one(item_id)
+            state = self.view._one(item_id, strict=True)
             if state is False:
                 return None
             if isinstance(state, dict):
