@@ -6,7 +6,7 @@ import time
 import xbmc
 import xbmcgui
 
-from .shell import FOLDER, tv
+from .shell import FOLDER, drawable, tv
 
 NEXT_EPISODE_COUNTDOWN = 5
 STILL_WATCHING_WAIT = 10 * 60
@@ -100,7 +100,7 @@ class Overlay(xbmcgui.WindowXMLDialog):
         self._present("skip")
 
     def present_next(self, title, seconds):
-        self.setProperty("next", title)
+        self.setProperty("next", drawable(title))
         self.update_countdown(seconds)
         self._present("next")
 
@@ -108,7 +108,7 @@ class Overlay(xbmcgui.WindowXMLDialog):
         self.setProperty("countdown", tv("player_up_next_countdown") % seconds if seconds is not None else "")
 
     def present_still(self, title):
-        self.setProperty("still.next", (tv("player_up_next") + " " + title).strip())
+        self.setProperty("still.next", drawable(tv("player_up_next") + " " + title).strip())
         self._focus = "continue"
         self.setProperty("stillFocus", self._focus)
         self._present("still")
@@ -127,6 +127,11 @@ def ask_next(title, still, alive):
     """The same card, or question, over a page once an episode has ended. "chosen", "timer" or
     None for no; `alive` says whether the page still waits. Call from a worker."""
     answers = []
+
+    def said():
+        answer = next((one for one in answers if one != "action"), None)
+        return answer and ("chosen" if answer in ("select", "continue", "play") else "no")
+
     dialog = Overlay("stremio-overlay.xml", FOLDER, "Default", "1080i",
                      command=lambda kind, value=None: answers.append(value if kind == "still" else kind))
     seconds = STILL_WATCHING_WAIT if still else NEXT_EPISODE_COUNTDOWN
@@ -138,12 +143,12 @@ def ask_next(title, still, alive):
         for step in range(seconds * 10):
             if not alive():
                 return None
-            answer = next((one for one in answers if one != "action"), None)
-            if answer:
-                return "chosen" if answer in ("select", "continue", "play") else None
+            if said():
+                break
             if not still and step % 10 == 0:
                 dialog.update_countdown(seconds - step // 10)
             xbmc.sleep(100)
-        return None if still else "timer"
+        answer = said() or ("no" if still else "timer")
+        return None if answer == "no" else answer
     finally:
         dialog.hide()

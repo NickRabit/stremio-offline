@@ -41,7 +41,7 @@ class Page(Side, xbmcgui.WindowXML):
             self.start()
 
     def setProperty(self, name, value):
-        super().setProperty(name, drawable(value))
+        super().setProperty(name, value if name.endswith(".art") else drawable(value))
 
     def start(self):
         """Fills the page."""

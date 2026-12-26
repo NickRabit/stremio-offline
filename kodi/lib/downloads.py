@@ -167,7 +167,7 @@ class DownloadsPage(sections.Railed, Page):
 
     def _write(self, item, job):
         item.setLabel(drawable(str(job.get("title") or "")))
-        item.setLabel2(detail(job, self.names.get(job.get("libraryId"))))
+        item.setLabel2(drawable(detail(job, self.names.get(job.get("libraryId")))))
         done, state = percent(job), job.get("status")
         for name, value in (("status", status(job)), ("tone", state), ("moving", "" if state == "failed" else "1"), ("numbers", numbers(job)),
                             ("percent", "%d %%" % done if done is not None else "—"), ("bar", "bar%02d.png" % max(1, round(done / 5)) if done else "")):

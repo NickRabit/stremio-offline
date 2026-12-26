@@ -183,6 +183,31 @@ class DrawableTest(unittest.TestCase):
         self.assertEqual((item.label, item.label2), ("Films", "CZ"))
 
 
+class LastMomentTest(unittest.TestCase):
+    def ask(self, answer):
+        """The person answers during the very last wait of the countdown."""
+        made, waits = [], []
+        real = overlay.Overlay.__init__
+
+        def init(window, *args, **more):
+            made.append(more["command"])
+            real(window, *args, **more)
+
+        def sleep(milliseconds):
+            waits.append(milliseconds)
+            if len(waits) == overlay.NEXT_EPISODE_COUNTDOWN * 10:
+                made[0](answer)
+
+        with mock.patch.object(overlay.Overlay, "__init__", init), mock.patch.object(overlay.xbmc, "sleep", sleep, create=True), \
+                mock.patch.object(overlay.Overlay, "show", lambda window: None, create=True):
+            return overlay.ask_next("\U0001F3AC S01E02", False, lambda: True)
+
+    def test_an_answer_in_the_last_moment_of_the_countdown_still_counts(self):
+        self.assertIsNone(self.ask("back"))
+        self.assertEqual(self.ask("select"), "chosen")
+        self.assertEqual(self.ask("action"), "timer")
+
+
 class ConditionTest(unittest.TestCase):
     def test_conditions_group_with_the_brackets_kodi_knows(self):
         from skin import browse, downloads, home, pair, person, profiles, search, title

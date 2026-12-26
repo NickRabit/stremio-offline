@@ -11,7 +11,7 @@ import xbmcgui
 from . import backends, labels, model, stream, title_extras, title_model
 from .api import ApiError
 from .page import RETRY, RowsPage
-from .shell import BACK, MENU, comma, explain, language, language_name, list_item, say, say_date, text, tv
+from .shell import BACK, MENU, comma, drawable, explain, language, language_name, list_item, say, say_date, text, tv
 from .side import option
 from .sources import Search, enough
 from .title_actions import TitleActions
@@ -1050,7 +1050,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         facts = [model.size(source["size"], comma())] + [stream.language_label(one) for one in source["languages"]] + stream.video(raw, tv)
         item = list_item(source["label"], " · ".join(part for part in facts if part))
         item.setProperty("badge", "[COLOR %s]%s[/COLOR]" % (BADGES[badge], said))
-        item.setProperty("where", stream.where(raw, tv))
+        item.setProperty("where", drawable(stream.where(raw, tv)))
         item.setProperty("note", stream.breaks(raw, rule, tv))
         if default:
             item.setProperty("mark", tv("tv_default"))

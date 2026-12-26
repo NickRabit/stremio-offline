@@ -12,7 +12,7 @@ from lib.api import ApiError  # noqa: E402
 from lib.browse import CataloguePage  # noqa: E402
 from lib.library import LibrariesPage  # noqa: E402
 from lib.sources import Search, enough  # noqa: E402
-from lib import overlay, playing, session  # noqa: E402
+from lib import home, overlay, playing, session  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
 from lib.title_row import TitleRowPage  # noqa: E402
 
@@ -669,6 +669,13 @@ class BrowsePagesTest(unittest.TestCase):
         grid.at = 99
         page.onAction(MOVE)
         self.assertTrue(until(lambda: page.done and not page._busy))
+
+    def test_only_shown_texts_lose_their_pictures(self):
+        page = home.Home.__new__(home.Home)
+        page.properties = {}
+        page.setProperty("hero.text", "\U0001F3AC A film")
+        page.setProperty("hero.art", "/profile\U0001F3AC/art/1.jpg")
+        self.assertEqual((page.getProperty("hero.text"), page.getProperty("hero.art")), ("A film", "/profile\U0001F3AC/art/1.jpg"))
 
     def test_films_and_series_of_one_addon_are_told_apart_and_a_row_opens_its_own(self):
         raws = [{"addonKey": "a", "addonName": "A", "type": kind, "id": "top", "name": "Popular"} for kind in ("movie", "series")]
