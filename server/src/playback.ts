@@ -59,8 +59,10 @@ export interface ClientCapabilities {
   aac?: boolean; mp3?: boolean; opus?: boolean; vorbis?: boolean; ac3?: boolean; eac3?: boolean; flac?: boolean;
   /** The most decoded audio channels the player can take from one stream. */
   maxAudioChannels?: number;
-  /** Present only for a native client: the containers it plays as they are ("mp4", "webm", "mkv", "ts"). */
+  /** Present only for a native client: the containers it plays as they are ("mp4", "webm", "mkv", "ts", "avi", "mpeg", "asf", "flv"). */
   containers?: string[];
+  /** Eight-bit video codecs, by ffprobe name ("mpeg4", "mpeg2video", "vc1", ...), it decodes beside the flags above. */
+  videoDecode?: string[];
   /** Audio codecs, by ffprobe name ("aac", "ac3", "eac3", "dts", "truehd", "flac", "opus", ...), the device decodes. */
   audioDecode?: string[];
   /** Audio codecs the device passes to a receiver as a bitstream. */
@@ -76,7 +78,7 @@ export interface ClientCapabilities {
 }
 
 const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac", "startsInside", "styledSubtitles"] as const;
-const CAPABILITY_LISTS = ["containers", "audioDecode", "audioPassthrough", "subtitles", "deepColor"] as const;
+const CAPABILITY_LISTS = ["containers", "videoDecode", "audioDecode", "audioPassthrough", "subtitles", "deepColor"] as const;
 const CAPABILITY_ENTRY = /^[a-z0-9._-]{1,32}$/;
 const CAPABILITY_LIST_LIMIT = 32;
 
@@ -359,7 +361,7 @@ const nativeVideoPlayable = (video: MediaInfo["video"], caps: ClientCapabilities
     case "hevc": return deep ? caps.hevc10 === true || deepOk("hevc") : caps.hevc === true;
     case "vp8": return caps.vp8 === true && !deep;
     case "vp9": case "av1": return caps[video.codec] === true && (!deep || deepOk(video.codec));
-    default: return false;
+    default: return !deep && (caps.videoDecode?.includes(video.codec ?? "") ?? false);
   }
 };
 
@@ -1832,7 +1834,7 @@ export class PlaybackManager {
 
   /** The container a native client has to have declared. The probe wins; the extension only fills
    *  in when ffprobe named no format at all. */
-  private nativeContainer(stream: StreamItem, info: MediaInfo): "mp4" | "webm" | "mkv" | "ts" | "hls" | undefined {
+  private nativeContainer(stream: StreamItem, info: MediaInfo): "mp4" | "webm" | "mkv" | "ts" | "hls" | "avi" | "mpeg" | "asf" | "flv" | undefined {
     const tokens = new Set((info.container ?? "").toLowerCase().split(",").map((item) => item.trim()).filter(Boolean));
     const video = info.video?.codec ?? "";
     if ([...tokens].some((token) => MP4_FORMAT.has(token))) return "mp4";
@@ -1840,12 +1842,14 @@ export class PlaybackManager {
     if (tokens.has("matroska")) return tokens.has("webm") && WEBM_VIDEO.has(video) ? "webm" : "mkv";
     if (tokens.has("webm")) return "webm";
     if (tokens.has("mpegts")) return "ts";
+    for (const kind of ["avi", "mpeg", "asf", "flv"] as const) if (tokens.has(kind)) return kind;
     if (!tokens.size) {
       const extension = this.extension(stream);
       if (DIRECT_MP4.has(extension)) return "mp4";
       if (extension === ".webm") return "webm";
       if (extension === ".mkv") return "mkv";
       if (extension === ".ts" || extension === ".m2ts") return "ts";
+      if (extension === ".avi") return "avi";
     }
     return undefined;
   }

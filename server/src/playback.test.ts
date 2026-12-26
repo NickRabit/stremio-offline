@@ -1944,6 +1944,27 @@ test("a native client never gets 4:2:2 or 4:4:4 video directly, nor copied into 
   assert.equal(started.copy?.video, false);
 });
 
+test("old films in AVI, MPEG and Windows Media reach only a native client that declares them", () => {
+  const manager = new PlaybackManager(tmp("test-native-old-films")) as any;
+  const film = (container: string, codec: string, audio: string) => ({
+    container, video: { codec, pixelFormat: "yuv420p" }, audio: { codec: audio }, audioTracks: [{ index: 0, codec: audio }], subtitleTracks: [],
+  });
+  const old = { ...nativeCaps, containers: ["mkv", "mp4", "avi", "mpeg", "asf"], videoDecode: ["mpeg4", "msmpeg4v3", "mpeg2video", "wmv3"], audioDecode: ["mp3", "ac3", "mp2", "wmav2"] };
+  for (const [name, info] of [
+    ["film.avi", film("avi", "mpeg4", "mp3")], ["film.avi", film("avi", "msmpeg4v3", "ac3")], ["film.mpg", film("mpeg", "mpeg2video", "mp2")],
+    ["film.wmv", film("asf", "wmv3", "wmav2")], ["film.mkv", film("matroska,webm", "mpeg4", "ac3")],
+  ] as const) {
+    const stream = { url: `https://cdn.example/${name}` };
+    assert.equal(manager.directPlay(stream, info, old).ok, true, `${name} ${info.video.codec}`);
+    assert.equal(manager.directPlay(stream, info, { ...nativeCaps, audioDecode: old.audioDecode }).ok, false, `${name} for a client that says nothing`);
+    assert.equal(manager.directPlay(stream, info, { ...old, videoDecode: [] }).ok, false, `${name} without its picture`);
+    assert.equal(manager.directPlay(stream, info, playCaps).ok, false, `${name} in a browser`);
+  }
+  const deep = { ...film("avi", "mpeg4", "mp3"), video: { codec: "mpeg4", pixelFormat: "yuv422p" } };
+  assert.equal(manager.directPlay({ url: "https://cdn.example/film.avi" }, deep, old).ok, false);
+  assert.deepEqual(clientCapabilities({ videoDecode: ["MPEG4", 7, "mpeg4"] }).videoDecode, ["mpeg4"]);
+});
+
 test("a native client that does not declare mkv does not play an mkv directly", async () => {
   const manager = new PlaybackManager(tmp("test-native-container")) as any;
   manager.inspect = async () => nativeInfo();

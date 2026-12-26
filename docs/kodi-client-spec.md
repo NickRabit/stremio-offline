@@ -249,7 +249,10 @@ the app has, from the same source as the web and TV texts.
 
 ### Capabilities
 
-- `containers`: `mp4`, `webm`, `mkv`, `ts`.
+- `containers`: `mp4`, `webm`, `mkv`, `ts`, `avi`, `mpeg`, `asf`, `flv`.
+- `videoDecode`: the older eight-bit picture codecs of those files, `mpeg4` (DivX and
+  Xvid), `mpeg2video`, `vc1`, `wmv3` and others. A server older than 0.8.81 does not
+  know it and converts them; a converted film cannot be seeked.
 - `audioDecode`: everything Kodi decodes itself, including `dts` and `truehd`.
 - `audioPassthrough`: from Kodi's audio settings over JSON-RPC. The settings are
   missing when the output cannot pass anything through; that means off.
