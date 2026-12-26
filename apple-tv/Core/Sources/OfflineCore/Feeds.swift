@@ -52,24 +52,55 @@ public final class CatalogueModel {
         phase = .loading
         do {
             catalogues = try await client.catalogues().compactMap(Catalogue.init)
-            phase = .ready
-            if let first = catalogues.first(where: { $0.id == wanted }) ?? catalogues.first(where: { $0.id == current?.id }) ?? catalogues.first { choose(first) } else { current = nil }
+            let requested = wanted
             wanted = nil
+            phase = .ready
+            if let requested {
+                guard let found = catalogues.first(where: { $0.id == requested }) else {
+                    current = nil
+                    genre = nil
+                    phase = .failed
+                    grid.open { _ in throw ApiError(404, "missing") }
+                    return
+                }
+                ask(found, found.needsGenre ? found.genres.first : nil)
+            } else if let first = catalogues.first(where: { $0.id == current?.id }) ?? catalogues.first {
+                ask(first, first.needsGenre ? first.genres.first : nil)
+            } else {
+                current = nil
+                genre = nil
+            }
         } catch { phase = .failed }
     }
 
     /// Opens on the catalogue Show all named, now or once the list of them is here.
     public func open(addon: String, kind: String, id: String) {
         wanted = "\(addon):\(kind):\(id)"
-        guard phase == .ready, let found = catalogues.first(where: { $0.id == wanted }) else { return }
+        guard phase == .ready else {
+            if phase == .failed { Task { await load() } }
+            return
+        }
+        guard let found = catalogues.first(where: { $0.id == wanted }) else {
+            current = nil
+            genre = nil
+            phase = .loading
+            Task { await load() }
+            return
+        }
         wanted = nil
-        choose(found)
+        ask(found, found.needsGenre ? found.genres.first : nil)
     }
 
-    public func choose(_ catalogue: Catalogue) { ask(catalogue, catalogue.needsGenre ? catalogue.genres.first : nil) }
-    public func choose(genre: String?) { if let current { ask(current, genre) } }
-    /// The choices of the genre panel. A catalogue that insists on a genre has no All.
-    public var genres: [String?] { (current?.needsGenre == true ? [] : [nil]) + (current?.genres ?? []) }
+    public func choose(_ catalogue: Catalogue) {
+        guard catalogue.id != current?.id else { return }
+        ask(catalogue, catalogue.needsGenre ? catalogue.genres.first : nil)
+    }
+    public func choose(genre: String?) {
+        guard let current, genre != self.genre else { return }
+        ask(current, genre)
+    }
+    /// The choices of the genre panel.
+    public var genres: [String?] { [nil] + (current?.genres ?? []) }
 
     private func ask(_ catalogue: Catalogue, _ genre: String?) {
         (current, self.genre) = (catalogue, genre)

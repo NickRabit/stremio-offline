@@ -25,6 +25,8 @@ public actor PlayKeeper {
     private var duration = 0.0
     private var paused = true
     private var told = false, ended = false
+    /// Chosen at random, which the server keeps out of Continue watching.
+    private var shuffled = false
     private var saves = InTurn(), reports = InTurn()
     /// The server no longer knows this playback; it has to be started anew.
     public private(set) var lost = false
@@ -38,6 +40,8 @@ public actor PlayKeeper {
         about["path"] = path.map { .string($0) }
         about["addonKey"] = addonKey.map { .string($0) }
     }
+
+    func markAsShuffle() { shuffled = true }
 
     public func begin(_ playback: String, at start: Double, now: Double) {
         (self.playback, pinged, savedAt, lost) = (playback, now, now, false)
@@ -82,6 +86,7 @@ public actor PlayKeeper {
         saved = Int(position)
         var body: [String: JSON] = ["position": .number((position * 10).rounded() / 10), "duration": .number((duration * 10).rounded() / 10)]
         if final { body["final"] = true }
+        if shuffled { body["shuffle"] = true }
         switch place {
         case .title(let key, let stable, let source):
             body.merge(about) { $1 }

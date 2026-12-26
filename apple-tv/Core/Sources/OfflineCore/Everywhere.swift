@@ -94,21 +94,25 @@ public struct SearchScope: Hashable, Sendable {
 public struct SearchPreset: Equatable, Sendable {
     public var query = ""
     public var scope = SearchScope()
+    /// The source area another page asked Search to open on.
+    public var area: SearchModel.Area?
     /// A place in a library, "local" or "remote", with its name.
     public var library: JSON = .null
     public var source = ""
     public var title = ""
     public var libraries = false
 
-    public init(query: String = "") { self.query = query }
-    public init(scope: SearchScope) { self.scope = scope }
-    public init(library: JSON?, source: String, title: String) { (self.library, self.source, self.title, libraries) = (library ?? .null, source, title, true) }
+    public init(query: String = "", area: SearchModel.Area? = nil) { (self.query, self.area) = (query, area) }
+    public init(scope: SearchScope, area: SearchModel.Area? = nil) { (self.scope, self.area) = (scope, area) }
+    public init(library: JSON?, source: String, title: String, area: SearchModel.Area? = .libraries) {
+        (self.library, self.source, self.title, libraries, self.area) = (library ?? .null, source, title, true, area)
+    }
 }
 
 /// The search in every catalogue and library at once.
 @MainActor @Observable
 public final class SearchModel {
-    public enum Area: CaseIterable, Sendable { case all, catalogue, libraries }
+    public enum Area: CaseIterable, Equatable, Sendable { case all, catalogue, libraries }
     public enum Kind: String, CaseIterable, Sendable { case all, movie, series }
     public struct SourceRow: Identifiable, Equatable, Sendable {
         public let id: String, label: String, state: String
@@ -184,7 +188,10 @@ public final class SearchModel {
     // Asking
 
     private func apply(_ preset: SearchPreset) {
-        if preset.libraries { area = .libraries } else if seesCatalogue, !preset.scope.addon.isEmpty { (scope, area) = (preset.scope, .catalogue) }
+        if let requested = preset.area ?? (preset.libraries ? .libraries : !preset.scope.addon.isEmpty ? .catalogue : nil) {
+            area = seesCatalogue || requested == .libraries ? requested : .libraries
+            if area == .catalogue, seesCatalogue, !preset.scope.addon.isEmpty { scope = preset.scope }
+        }
         library = !preset.library.isNull && ["local", "remote"].contains(preset.source) ? preset : nil
     }
 
@@ -199,21 +206,26 @@ public final class SearchModel {
         if !query.isEmpty { begin(query, records: query != committed) }
     }
 
+    private func unsent(_ typed: String) -> Bool {
+        let query = typed.trimmed
+        return !query.isEmpty && query != committed
+    }
+
     public func choose(_ area: Area, typed: String = "") {
-        guard area != self.area || library != nil && area != .libraries else { return }
+        guard area != self.area || library != nil && area != .libraries || unsent(typed) else { return }
         self.area = area
         if area == .libraries { scope = SearchScope() } else { library = nil }
         again(typed)
     }
 
     public func choose(_ kind: Kind, typed: String = "") {
-        guard kind != self.kind else { return }
+        guard kind != self.kind || unsent(typed) else { return }
         self.kind = kind
         again(typed)
     }
 
     public func choose(_ scope: SearchScope, typed: String = "") {
-        guard picksScope, scope != self.scope else { return }
+        guard picksScope, scope != self.scope || unsent(typed) else { return }
         self.scope = scope
         again(typed)
     }
@@ -386,9 +398,29 @@ public final class SearchModel {
 
     /// Asks the running search for more. A failure leaves the results as they are.
     private func ask(_ what: @escaping (Client) async throws -> Void) {
-        asking = Task {
-            do { try await what(client) } catch { if (error as? ApiError)?.status == 0 { moreAsked = nil } }
-            if !Task.isCancelled { run() }
+        let mine = turn
+        asking = Task { [weak self] in
+            var attempt = 0
+            while let self, !Task.isCancelled, self.active, self.turn == mine, self.isCurrent, self.session != nil {
+                do {
+                    try await what(self.client)
+                    break
+                } catch is CancellationError {
+                    return
+                } catch let error as ApiError {
+                    if error.status == 410 || error.status == 404 && self.session != nil { break }
+                    let capped = ["err.searchSessionLimit", "err.searchCapacityLimit"].contains(error.key)
+                    let passes = !capped && (error.status == 0 ? error.key == "unreachable" : error.status == 408 || error.status >= 500)
+                    if !passes { break }
+                    self.moreAsked = nil
+                    do { try await self.pause(.seconds(min(15, 1 << min(attempt, 4)))) } catch { return }
+                    attempt += 1
+                } catch {
+                    break
+                }
+            }
+            guard let self, !Task.isCancelled, self.active, self.turn == mine else { return }
+            self.run()
         }
     }
 

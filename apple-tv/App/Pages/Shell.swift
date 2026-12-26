@@ -11,8 +11,11 @@ struct Opening: Identifiable {
     let target: Target
     var card: Card?
     var autoplay = false
+    var notice: String?
 
-    init(way: Way, card: Card? = nil, autoplay: Bool = false, random: Shuffle.Place? = nil) { (target, self.card, self.autoplay) = (random.map(Target.random) ?? .way(way), card, autoplay) }
+    init(way: Way, card: Card? = nil, autoplay: Bool = false, random: Shuffle.Place? = nil, notice: String? = nil) {
+        (target, self.card, self.autoplay, self.notice) = (random.map(Target.random) ?? .way(way), card, autoplay, notice)
+    }
     init(search preset: SearchPreset) { target = .search(preset) }
     /// Somebody without an id of their own is searched by name.
     init(person: Extras.Person, from title: String = "") { target = person.known == nil ? .search(SearchPreset(query: person.name)) : .person(person, from: title) }
@@ -30,7 +33,9 @@ struct PageOf: View {
         case .way(.folder(let folder)): FolderPage(session, folder)
         case .way(.shelf(let shelf)): ShelfPage(session, shelf)
         case .way(.list(let id, let name)): ListPage(session, id, name)
-        case .way(let way): TitlePage(session, way, card: opening.card, autoplay: opening.autoplay)
+        case .way(let way):
+            TitlePage(session, way, card: opening.card, autoplay: opening.autoplay)
+                .overlay(alignment: .bottom) { if let notice = opening.notice { Hint(notice) } }
         case .search(let preset): SearchPage(session, preset)
         case .person(let person, let title): PersonPage(session, person, from: title)
         }

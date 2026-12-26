@@ -52,11 +52,42 @@ import XCTest
         await page.load()
         await until("titles") { page.grid.phase == .ready }
         XCTAssertEqual([page.current?.id, page.genre], ["b:series:year", "2001"])
-        XCTAssertEqual(page.genres, ["2001"])
+        XCTAssertEqual(page.genres, [nil, "2001"])
         XCTAssertEqual(page.grid.cards.first?.about, TitleRef("series", "tt9"), "the title takes the kind of its catalogue")
+        server.on("GET /api/catalog?addon=b&type=series&id=year", [["id": "tt10", "name": "All genres"]])
+        page.choose(genre: nil)
+        await until("all genres") { page.genre == nil && page.grid.cards.first?.name == "All genres" }
         page.open(addon: "a", kind: "movie", id: "top")
         page.choose(genre: "Horror")
         await until("genre") { page.grid.cards.map(\.name) == ["Film 5"] }
+    }
+
+    func testAnUnknownRequestedCatalogueFailsWithoutShowingAnother() async {
+        catalogues()
+        server.on("GET /api/catalog?addon=a&type=movie&id=top", films(0..<1))
+        let page = CatalogueModel(client(server), english)
+        page.open(addon: "missing", kind: "movie", id: "gone")
+        await page.load()
+        await until("failed grid") { page.grid.phase == .failed }
+        XCTAssertNil(page.current)
+        XCTAssertEqual(page.phase, .failed)
+        XCTAssertTrue(page.grid.cards.isEmpty)
+        XCTAssertFalse(server.lines.contains { $0.contains("/api/catalog?") })
+    }
+
+    func testChoosingTheCurrentCatalogueOrGenreKeepsTheRows() async {
+        catalogues()
+        server.on("GET /api/catalog?addon=a&type=movie&id=top", films(0..<1))
+        let page = CatalogueModel(client(server), english)
+        await page.load()
+        await until("first page") { page.grid.phase == .ready }
+        let cards = page.grid.cards, requests = server.lines.filter { $0.contains("/api/catalog?") }.count
+        page.choose(page.current!)
+        page.choose(genre: page.genre)
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(page.grid.phase, .ready)
+        XCTAssertEqual(page.grid.cards, cards)
+        XCTAssertEqual(server.lines.filter { $0.contains("/api/catalog?") }.count, requests)
     }
 
     func testAFailedPageKeepsTheCardsAndCanBeAskedAgain() async {
@@ -218,14 +249,29 @@ import XCTest
 
     func testARandomRunPlaysOneVersionAfterAnotherAndEnds() async {
         server.on("POST /api/shuffle", ["id": "run", "item": ["path": "A/One.mkv", "title": "One"], "upcoming": ["title": "Two"]])
+        server.on("GET /api/library/title?path=A/One.mkv", ["type": "movie", "id": "tt1"])
+        server.on("GET /api/meta/movie/tt1", ["name": "Film One", "poster": "/one.jpg", "background": "/one-wide.jpg"])
         server.on("POST /api/library/source", ["sourceId": "f1", "name": "One.mkv"])
         server.on("POST /api/shuffle/run/next", ["item": ["path": "A/Two.mkv", "title": "Two"]])
         server.on("DELETE /api/shuffle/run", [:])
+        server.on("POST /api/progress", ["ok": true])
         let run = Shuffle(client(server), .folder("A"), account: Account([:]), preferences: Preferences(), english)
         let first = await run.start()
         XCTAssertEqual([first?.key, first?.name, run.next?.line], ["file:A/One.mkv", "One", "Two"])
+        XCTAssertEqual(first?.kind, "movie")
+        XCTAssertEqual(first?.videoId, "tt1")
+        XCTAssertEqual(first?.poster, "/one.jpg")
         XCTAssertEqual(first?.start, 0)
-        XCTAssertFalse(server.lines.contains { $0.contains("/api/library/title") || $0.contains("stream") }, "the catalogue is not asked")
+        XCTAssertTrue(server.lines.contains("GET /api/library/title?path=A/One.mkv"))
+        XCTAssertFalse(server.lines.contains { $0.contains("/api/local-streams") || $0.contains("/api/streams") })
+        if let keeper = first?.keeper {
+            await keeper.begin("p1", at: 0, now: 0)
+            await keeper.tick(20, 100, paused: false, now: 1)
+            await keeper.finish()
+        } else {
+            XCTFail("no keeper")
+        }
+        XCTAssertEqual(server.bodies("POST /api/progress").last?["shuffle"], true)
         let second = await run.goOn()
         XCTAssertEqual(second?.key, "file:A/Two.mkv")
         XCTAssertNil(run.next)
@@ -234,6 +280,53 @@ import XCTest
         XCTAssertNil(third)
         await run.end()
         XCTAssertTrue(server.lines.contains("DELETE /api/shuffle/run"))
+    }
+
+    func testALocalShuffleUsesASeriesBindingForSubtitles() async {
+        server.on("POST /api/shuffle", ["id": "run", "item": ["path": "A/Show.S01E02.mkv", "title": "Pilot"], "upcoming": [:]])
+        server.on("GET /api/library/title?path=A/Show.S01E02.mkv", ["type": "series", "id": "tt5", "videoId": "tt5:1:2"])
+        server.on("GET /api/meta/series/tt5", ["name": "Show", "poster": "/show.jpg"])
+        server.on("POST /api/library/source", ["sourceId": "f2", "name": "Pilot.mkv"])
+        let run = Shuffle(client(server), .folder("A"), account: Account([:]), preferences: Preferences(), english)
+        let order = await run.start()
+        XCTAssertEqual(order?.key, "file:A/Show.S01E02.mkv")
+        XCTAssertEqual(order?.kind, "series")
+        XCTAssertEqual(order?.videoId, "tt5:1:2")
+        XCTAssertEqual(order?.poster, "/show.jpg")
+        XCTAssertEqual(order?.source.path, "A/Show.S01E02.mkv")
+    }
+
+    func testARemoteShuffleUsesItsCatalogueSubtitleIdentity() async {
+        let remote: JSON = ["libraryId": "L", "itemId": "I"]
+        server.on("POST /api/shuffle", ["id": "run", "item": ["remote": remote, "title": "Film"], "upcoming": [:]])
+        server.on("GET /api/remote-libraries/L/items/I", ["item": ["id": "I", "type": "movie", "name": "Film", "poster": "/film.jpg", "providerIds": ["imdb": "tt9"]]])
+        server.on("GET /api/remote-libraries/L/items/I/state", ["watched": false])
+        server.on("GET /api/remote-libraries/L/items/I/sources", ["streams": [stream("s1", kind: "remote", rule: nil, rank: 0, ["remoteItem": remote])]])
+        server.on("PATCH /api/remote-libraries/L/items/I/state", ["ok": true])
+        let run = Shuffle(client(server), .shelf("L", nil), account: Account([:]), preferences: Preferences(), english)
+        let order = await run.start()
+        XCTAssertEqual(order?.videoId, "tt9")
+        XCTAssertEqual(order?.kind, "movie")
+        XCTAssertEqual(order?.poster, "/film.jpg")
+        XCTAssertEqual(order?.source.kind, .server)
+        if let keeper = order?.keeper {
+            await keeper.begin("p2", at: 0, now: 0)
+            await keeper.tick(20, 100, paused: false, now: 1)
+            await keeper.finish()
+        }
+        XCTAssertEqual(server.bodies("PATCH /api/remote-libraries/L/items/I/state").last?["shuffle"], .null)
+    }
+
+    func testASelectedShuffleItemWithoutAPlayableSourceIsALoadError() async {
+        let remote: JSON = ["libraryId": "L", "itemId": "I"]
+        server.on("POST /api/shuffle", ["id": "run", "item": ["remote": remote, "title": "Film"], "upcoming": [:]])
+        server.on("GET /api/remote-libraries/L/items/I", ["item": ["id": "I", "type": "movie", "name": "Film", "providerIds": ["imdb": "tt9"]]])
+        server.on("GET /api/remote-libraries/L/items/I/state", ["watched": false])
+        server.on("GET /api/remote-libraries/L/items/I/sources", ["streams": []])
+        let run = Shuffle(client(server), .shelf("L", nil), account: Account([:]), preferences: Preferences(), english)
+        let order = await run.start()
+        XCTAssertNil(order)
+        XCTAssertEqual(run.failure, english("media_server_error"))
     }
 
     func testAnEmptyLibrarySaysSo() async {

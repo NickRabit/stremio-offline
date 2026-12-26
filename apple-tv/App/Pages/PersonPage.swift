@@ -51,7 +51,7 @@ struct PersonPage: View {
             async let asked: Void = model.load()
             await claim($focus, .waiting)
             await asked
-            if model.phase == .ready { typed = model.name }
+            if model.phase == .ready, typed == person.name { typed = model.name }
             await claim($focus, model.phase == .failed ? .retry : model.sections.first?.titles.first.map { .title($0.id) } ?? .text)
         }
     }
@@ -60,7 +60,7 @@ struct PersonPage: View {
 
     private var header: some View {
         HStack(spacing: 14.dp) {
-            Portrait(person: Extras.Person(id: person.id, known: person.known, name: model.name, photo: model.photo, under: ""), size: 64)
+            Artwork(path: model.photo, side: 280) { Tone.panel2.color }.frame(width: 64.dp, height: 64.dp).clipShape(Circle())
             VStack(alignment: .leading, spacing: 3.dp) {
                 Text(model.name).type(15, .bold)
                 Text(model.under).type(11, .regular, .muted)
@@ -78,7 +78,11 @@ struct PersonPage: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18.dp, alignment: .topLeading), count: 6), alignment: .leading, spacing: 14.dp) {
                         ForEach(section.titles) { one in
                             PosterCard(name: one.card.name, picture: one.card.poster, lines: model.captions(one)) {
-                                Task { if let card = await model.open(one), let way = card.way, opened == nil, focus == .title(one.id) { opened = Opening(way: way, card: card) } }
+                                Task {
+                                    if let card = await model.open(one), let way = card.way, opened == nil, focus == .title(one.id) {
+                                        opened = Opening(way: way, card: card, notice: model.notice)
+                                    }
+                                }
                             }.focused($focus, equals: .title(one.id))
                         }
                     }.focusSection()

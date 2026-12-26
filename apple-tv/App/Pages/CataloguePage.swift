@@ -19,7 +19,7 @@ struct CataloguePage: View {
     private var texts: Texts { session.texts }
 
     var body: some View {
-        GridPage(eyebrow: texts("nav_catalog"), title: texts("catalog_title"), grid: model.grid, before: model.catalogues.isEmpty ? model.phase : nil, retry: model.catalogues.isEmpty ? { Task { await model.load() } } : nil,
+        GridPage(eyebrow: texts("nav_catalog"), title: texts("catalog_title"), grid: model.grid, before: model.phase, retry: model.phase == .failed ? { Task { await model.load() } } : nil,
                  startsAbove: model.current == nil ? "search" : "catalogue", focus: $focus) { card in
             if let way = card.way { opened = Opening(way: way, card: card) }
         } buttons: { buttons } empty: { Text(texts("detail_row_empty")).type(12, .regular, .muted).padding(24.dp) }
@@ -45,7 +45,10 @@ struct CataloguePage: View {
     private func label(_ genre: String?) -> String { genre.map { Labels.genre($0, texts) } ?? texts("catalog_all_genres") }
 
     @ViewBuilder private var buttons: some View {
-        FocusButton(texts("tv_nav_search")) { opened = Opening(search: SearchPreset(scope: model.current.map { SearchScope(addon: $0.addon, kind: $0.kind, catalogue: $0.own) } ?? SearchScope())) }.focused($focus, equals: .button("search"))
+        FocusButton(texts("tv_nav_search")) {
+            let scope = model.current.map { SearchScope(addon: $0.addon, kind: $0.kind, catalogue: $0.own) } ?? SearchScope()
+            opened = Opening(search: SearchPreset(scope: scope, area: .catalogue))
+        }.focused($focus, equals: .button("search"))
         if let current = model.current {
             FocusButton(current.fullTitle(texts)) { picking = true }.focused($focus, equals: .button("catalogue"))
             if !current.genres.isEmpty { FocusButton(label(model.genre)) { narrowing = true }.focused($focus, equals: .button("genre")) }

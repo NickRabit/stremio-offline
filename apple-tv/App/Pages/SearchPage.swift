@@ -32,7 +32,7 @@ struct SearchPage: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8.dp) {
             HStack(alignment: .bottom, spacing: 10.dp) {
-                Field(label: texts("tv_global_search_title"), text: $typed) { if typed.trimmingCharacters(in: .whitespaces) != model.committed { model.submit(typed) } }.focused($focus, equals: .field)
+                Field(label: texts("tv_global_search_title"), text: $typed) { model.submit(typed) }.focused($focus, equals: .field)
                 Button { (typed, expanded, showsStrangers) = ("", false, false); model.reset() } label: { Color.clear }
                     .drawn { _, focused in Icon(.reset, 18).foregroundStyle(focused ? .white : Tone.text.color).frame(width: 38.dp, height: 38.dp).background { ButtonBack(focused: focused, primary: false) }.scaleEffect(focused ? 1.06 : 1).glow(focused) }
                     .accessibilityLabel(texts("tv_global_search_reset")).focused($focus, equals: .reset)
@@ -160,7 +160,7 @@ struct SearchPage: View {
                 if !model.people.isEmpty {
                     VStack(alignment: .leading, spacing: 5.dp) {
                         Text(texts("search_all_people")).type(14, .bold)
-                        CardRow(edge: 0, gap: 16) {
+                        CardRow(edge: 24, gap: 16) {
                             ForEach(model.people) { one in PersonCard(person: one, size: 58, width: 82) { opened = Opening(person: one) }.focused($focus, equals: .hit(one.id)) }
                         }
                     }

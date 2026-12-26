@@ -59,11 +59,12 @@ public final class PersonModel {
     }
 
     private func title(_ raw: JSON, _ section: String) -> Title? {
-        guard let title = TitleRef(raw), !raw["tmdbId"].words.isEmpty else { return nil }
+        let tmdb = raw["tmdbId"].words
+        guard let title = TitleRef(raw), title.id.hasPrefix("tt") || title.id.hasPrefix("tmdb:") && !tmdb.isEmpty else { return nil }
         let jobs = raw["jobs"].items.compactMap(\.string).filter { ["director", "writer", "creator", "novel"].contains($0) }.map { texts("detail_role_" + $0) }.joined(separator: " · ")
         let captions = [raw["year"].words, texts(title.isSeries ? "person_series" : "person_movie"), jobs, raw["character"].words, raw["inLibrary"].isTrue ? texts("person_in_library") : ""].filter { !$0.isEmpty }
-        return Title(id: "\(section):\(title.kind):\(raw["tmdbId"].words)", captions: captions,
-                     card: Card(id: title.id, kind: title.kind, name: raw["name"].words, poster: raw["poster"].text ?? raw["background"].text, way: .title(title, nil, Origin())), tmdb: raw["tmdbId"].words)
+        return Title(id: "\(section):\(title.kind):\(tmdb.isEmpty ? title.id : tmdb)", captions: captions,
+                     card: Card(id: title.id, kind: title.kind, name: raw["name"].words, poster: raw["poster"].text ?? raw["background"].text, way: .title(title, nil, Origin())), tmdb: tmdb)
     }
 
     public func captions(_ title: Title) -> [String] { opening == title.id ? [texts("person_opening")] : title.captions }

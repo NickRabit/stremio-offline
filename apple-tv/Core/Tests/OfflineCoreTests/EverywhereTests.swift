@@ -143,6 +143,86 @@ import XCTest
         page.leave()
     }
 
+    func testLoadMoreRetriesTransientFailures() async {
+        starts(snapshot(1, (0..<12).map { cluster("k\($0)") }, sources: [["id": "a", "label": "A", "state": "ready", "hasMore": true]]))
+        let line = "POST /api/search/everywhere/s/page", server = self.server
+        server.on(line) { _ in
+            switch server.bodies(line).count {
+            case 1: throw URLError(.cannotConnectToHost)
+            case 2: Reply(status: 503, body: Data(#"{"error":"busy"}"#.utf8))
+            case 3: Reply(status: 408, body: Data(#"{"error":"timeout"}"#.utf8))
+            default: Reply(body: Data("{}".utf8))
+            }
+        }
+        let page = page()
+        page.submit("x")
+        await until("hits") { page.hits.count == 12 }
+        page.reached("k111")
+        await until("page retried") { server.bodies(line).count == 4 }
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(server.bodies(line).count, 4)
+        page.leave()
+    }
+
+    func testSourceRetryRetriesTransientFailures() async {
+        starts(snapshot(1, [cluster("a")], sources: [["id": "a", "label": "A", "state": "failed", "retryable": true]]))
+        let line = "POST /api/search/everywhere/s/sources/a/retry", server = self.server
+        server.on(line) { _ in
+            server.bodies(line).count == 1
+                ? Reply(status: 503, body: Data(#"{"error":"busy"}"#.utf8))
+                : Reply(body: Data("{}".utf8))
+        }
+        let page = page()
+        page.submit("x")
+        await until("status") { page.status == "1 source did not answer" }
+        page.retry("a")
+        await until("source retried") { server.bodies(line).count == 2 }
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(server.bodies(line).count, 2)
+        page.leave()
+    }
+
+    func testSubmittingTheSameQueryAgainStartsANewSearch() async {
+        starts(snapshot(1, [cluster("a")]))
+        let page = page()
+        page.submit("dune")
+        await until("first search") { self.asked.count == 1 && page.hits.count == 1 }
+        page.submit(" dune ")
+        await until("second search") { self.asked.count == 2 }
+        page.leave()
+    }
+
+    func testChoosingTheSameFilterUsesAnUnsentDraft() async {
+        starts(snapshot(1, [cluster("a")]))
+        server.on("GET /api/searchable", [["addonKey": "x", "addonName": "One", "type": "movie", "id": "top", "name": "Top"]])
+        let page = page()
+        page.submit("one")
+        await until("first") { self.asked.count == 1 }
+        page.choose(SearchModel.Area.all, typed: " two ")
+        await until("same area") { self.asked.count == 2 && self.asked.last?["query"] == "two" }
+        page.choose(.series, typed: "three")
+        await until("other kind") { self.asked.count == 3 && self.asked.last?["kind"] == "series" }
+        page.choose(.series, typed: " four ")
+        await until("same kind") { self.asked.count == 4 && self.asked.last?["query"] == "four" }
+        await page.readSearchable()
+        let scope = SearchScope(addon: "x", kind: "movie", catalogue: "top")
+        page.choose(scope, typed: "five")
+        await until("other scope") { self.asked.count == 5 && self.asked.last?["scope"] != .null }
+        page.choose(scope, typed: " six ")
+        await until("same scope") { self.asked.count == 6 && self.asked.last?["query"] == "six" }
+        page.leave()
+    }
+
+    func testACataloguePresetSelectsCatalogueSearchWithoutAScope() async {
+        starts(snapshot(1, []))
+        let page = page(preset: SearchPreset(scope: SearchScope(), area: .catalogue))
+        XCTAssertEqual(page.area, .catalogue)
+        page.submit("ab")
+        await until("asked") { self.asked.count == 1 }
+        XCTAssertEqual(asked[0]["sources"], ["catalog"])
+        page.leave()
+    }
+
     func testTheLineOverTheResultsSaysWhoDidNotAnswer() async {
         starts(snapshot(1, [cluster("a")], sources: [["id": "a", "label": "A", "state": "failed", "retryable": true], ["id": "b", "label": "B", "state": "ready"]]))
         server.on("POST /api/search/everywhere/s/sources/a/retry", [:])
@@ -201,7 +281,8 @@ import XCTest
 
     func testAPersonHasTheirWorkInSections() async {
         server.on("GET /api/person/7", ["name": "Ann Lee", "knownFor": "crew", "total": 2, "sections": [
-            ["key": "acting", "titles": [["type": "movie", "id": "tmdb:5", "tmdbId": 5, "name": "One", "year": "1999", "character": "Bob", "inLibrary": true]]],
+            ["key": "acting", "titles": [["type": "movie", "id": "tmdb:5", "tmdbId": 5, "name": "One", "year": "1999", "character": "Bob", "inLibrary": true],
+                                        ["type": "movie", "id": "tt7", "name": "Older response", "year": "1984"]]],
             ["key": "crew", "titles": [["type": "series", "id": "tt2", "tmdbId": 6, "name": "Two", "jobs": ["director", "odd"]]]], ["key": "else", "titles": []],
         ]])
         server.on("GET /api/person/title/movie/5", ["id": "tt5", "imdb": "none"])
@@ -210,9 +291,12 @@ import XCTest
         XCTAssertEqual([page.name, page.under], ["Ann Lee", "Directing and writing · 2 titles"])
         XCTAssertEqual(page.sections.map(\.name), ["Acting", "Directing and writing"])
         XCTAssertEqual(page.sections[0].titles[0].captions, ["1999", "Film", "Bob", "In your library"])
+        XCTAssertEqual(page.sections[0].titles.map(\.card.id), ["tmdb:5", "tt7"])
         XCTAssertEqual(page.sections[1].titles[0].captions, ["Series", english("detail_role_director")])
         let direct = await page.open(page.sections[1].titles[0])
         XCTAssertEqual(direct?.id, "tt2")
+        let legacy = await page.open(page.sections[0].titles[1])
+        XCTAssertEqual(legacy?.id, "tt7")
         let looked = await page.open(page.sections[0].titles[0])
         XCTAssertEqual(looked?.way, .title(TitleRef("movie", "tt5"), nil, Origin()))
         XCTAssertEqual(page.notice, english("person_no_imdb"))
