@@ -78,7 +78,6 @@ struct PlayerPage: View {
 
     private func show() {
         (controls, strip) = (true, false)
-        focus = .play
         touched += 1
     }
 
@@ -91,10 +90,7 @@ struct PlayerPage: View {
         if asking { player.declineNext(); focus = .picture } else if controls { hide() } else { close() }
     }
 
-    private func close() {
-        title.begin = { _ in }
-        dismiss()
-    }
+    private func close() { dismiss() }
 
     private func press(_ press: RemotePress) {
         player.touched()
@@ -159,7 +155,8 @@ struct PlayerPage: View {
                 }.focusSection()
             }
             .padding(.horizontal, Look.sideEdge).padding(.vertical, Look.topEdge).background(LinearGradient(colors: [.clear, .black.opacity(0.82)], startPoint: .top, endPoint: .bottom))
-        }
+        }        // Only what is on screen can take the focus.
+        .onAppear { Task { focus = .play } }
     }
 
     private func round(_ which: Control, _ text: String, _ name: String, act: @escaping () -> Void) -> some View {

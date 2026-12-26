@@ -33,11 +33,17 @@ struct SeriesRows: View {
                         .focused($focus, equals: .episode(one.at)).id(one.at)
                     }
                 }
-                .onAppear { if let at = model.episode { scroll.scrollTo(at, anchor: .leading) } }
-                .onChange(of: model.season) { _, _ in if let first = model.episodes.first?.at { scroll.scrollTo(model.episodes.contains { $0.at == model.episode } ? model.episode ?? first : first, anchor: .leading) } }
+                .onAppear { reveal(scroll) }
+                .onChange(of: model.season) { _, _ in reveal(scroll) }
             }
         }
         .onChange(of: focus) { before, now in entered(before, now) }
+    }
+
+    /// One earlier card stays in view, so the row still reads as a sequence.
+    private func reveal(_ scroll: ScrollViewProxy) {
+        let shown = model.episodes, at = shown.firstIndex { $0.at == model.episode } ?? 0
+        if let card = shown.dropFirst(max(0, at - 1)).first { scroll.scrollTo(card.at, anchor: UnitPoint(x: 0.035, y: 0.5)) }
     }
 
     /// The seasons are entered at the one on screen, the episodes at the one Play is about.

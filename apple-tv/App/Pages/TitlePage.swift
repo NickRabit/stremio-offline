@@ -34,18 +34,21 @@ struct TitlePage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea().appBackground()
         .task {
-            model.begin = { film = Film(order: $0) }
+            listen()
             if model.phase != .ready { await model.load() }
         }
         .onChange(of: model.phase) { _, now in if now == .ready { focus = .play } }
         .panel($model.panelOpen) { SourcesPanel(model: model).environment(session) }
         .panel($asksForget) { forgetPanel }
         .over($marking, clear: true) { MarksPanel(model: model, episode: $0).environment(session) }
-        .over($film, closed: { Task { await model.refresh(); session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
+        .over($film, closed: { listen(); Task { await model.refresh(); session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
         .over($opened, closed: { Task { await model.refresh() } }) { TitlePage(session, $0).environment(session) }
         .onPlayPauseCommand { model.start() }
         .onExitCommand(perform: model.play == .waiting ? { model.cancelPlay() } : nil)
     }
+
+    /// The player takes the starts over while it is open, to play them in itself.
+    private func listen() { model.begin = { film = Film(order: $0) } }
 
     private var background: some View {
         Artwork(path: model.backdrop, side: 1920)

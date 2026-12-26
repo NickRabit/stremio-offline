@@ -29,7 +29,7 @@ struct SourcesPanel: View {
                 }.padding(.bottom, 40.dp)
             }.scrollIndicators(.hidden).scrollClipDisabled()
         }
-        .onAppear { focus = (playing ?? model.current)?.id }
+        .onAppear { focus = (playing ?? model.current ?? model.sources.first)?.id }
         .over($menu, clear: true) { one in FilterPanel(model: model, menu: one).environment(session) }
     }
 
