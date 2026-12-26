@@ -61,6 +61,7 @@ interface Harness {
   /** Every media-server star the account cleared, and every title whose position was forgotten. */
   clearedTitles: string[];
   forgottenTitles: string[][];
+  notedMarks: unknown[];
   /** How many writes reached `updateData`, so a single-operation forget can be counted. */
   updates: number;
   /** How many update helpers actually changed the account. */
@@ -97,6 +98,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
   const remoteCalls: Harness["remoteCalls"] = [];
   const clearedTitles: string[] = [];
   const forgottenTitles: string[][] = [];
+  const notedMarks: unknown[] = [];
   let updates = 0;
   let mutations = 0;
   let beforeUpdateUnlessUnchanged: Harness["beforeUpdateUnlessUnchanged"];
@@ -217,6 +219,9 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     remotePersonal: {
       clearTitleFavorites: (_data: unknown, typeId: string) => { clearedTitles.push(typeId); },
       noteRating: () => undefined,
+      noteWatched: (_data: unknown, type: string, ids: string[], episodes: Array<{ season: number; episode: number }>, watched: boolean, userId?: string) => {
+        notedMarks.push({ type, ids, episodes: episodes.map((one) => `${one.season}:${one.episode}`), watched, userId });
+      },
       ratedIds: (_data: unknown, _type: unknown, ids: string[]) => ids,
       forgetTitlePositions: async (_userId: string | undefined, keys: ReadonlySet<string>) => { forgottenTitles.push([...keys]); },
       cards: async (_authority: unknown, options: { filter: string; skip?: number; limit?: number }) => {
@@ -268,6 +273,7 @@ const mount = async (libraries: LibraryRecord[] = [], backing?: Store): Promise<
     remoteCalls,
     clearedTitles,
     forgottenTitles,
+    notedMarks,
     get updates() { return updates; },
     get mutations() { return mutations; },
     get beforeUpdateUnlessUnchanged() { return beforeUpdateUnlessUnchanged; },
@@ -1063,6 +1069,19 @@ test("POST /api/watched marks a film both ways and answers like GET", async (t) 
   assert.equal("lastPlayed" in (unwatched ?? {}), false);
   assert.equal("movie:tt9" in harness.data(ALICE).watchedTitles, false);
   assert.deepEqual(await unmarked.json(), await (await api(harness.base, "/api/watched/title/movie/tt9", { user: ALICE })).json());
+});
+
+test("POST /api/watched tells the media-server records which film and episodes it marked", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  t.after(useWatchMeta());
+  const mark = (body: Record<string, unknown>) => api(harness.base, "/api/watched", { method: "POST", user: ALICE, body });
+  await mark({ type: "movie", id: "tt0133093", scope: "title", watched: true });
+  await mark({ type: "series", id: "tt1", scope: "season", season: 2, watched: false });
+  assert.deepEqual(harness.notedMarks, [
+    { type: "movie", ids: ["tt0133093", "tmdb:603"], episodes: [], watched: true, userId: ALICE },
+    { type: "series", ids: ["tt1"], episodes: ["2:1", "2:2", "2:3"], watched: false, userId: ALICE },
+  ]);
 });
 
 test("POST /api/watched marks one episode without moving the pointer", async (t) => {

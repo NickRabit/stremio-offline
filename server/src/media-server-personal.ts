@@ -21,7 +21,10 @@ import { ResourceError } from "./media-resources.js";
 import type { State, Store } from "./store.js";
 import { isTitleRating, ratingOf, withRating } from "./title-rating.js";
 import { withoutStatusesBefore, type StoredTitleStatus } from "./title-status.js";
+import type { TrackerProvider } from "./trackers/types.js";
 import { emptyUserData, findUserById, type UserData, type UserRecord } from "./users.js";
+import { isEpisodeWatched, isFilmWatched } from "./watch-history.js";
+import { markByHand, stepBackBefore, type MarkedItem } from "./watched-marks.js";
 
 /** What one account sees for one verified remote item. Never carries a URL, token, seal or
  *  owner stamp. */
@@ -539,6 +542,16 @@ const seriesOf = (item: ProviderItem): RemoteSeries | undefined => {
   return undefined;
 };
 
+/** The watched marks every part of the app shares, kept with the title. Off, a mark stays with the
+ *  media-server item it was made at. */
+export interface SharedHistory {
+  enabled(): boolean;
+  /** The trackers the account is connected to. */
+  trackers(userId: string): readonly TrackerProvider[];
+  /** Called when something waits for a tracker. */
+  queued(userId: string): void;
+}
+
 /** One account's own state for verified remote items. It is kept apart from the generic
  *  progress map, and every write re-proves the account, the grant and the connection against
  *  the state the write lands on. */
@@ -554,10 +567,28 @@ export class MediaServerPersonal {
   /** `titleOfPath`, when given, reads which title a starred library path stands for, so clearing a
    *  remote title's star clears the library copies' stars of that title too. It is read before a
    *  write, because the reading waits on the library's units. `titleIds` names a title by every id
-   *  known for it now, which may be more than were known when something was kept under one. */
+   *  known for it now, which may be more than were known when something was kept under one.
+   *  `history` is where the account's watched marks of known titles live. */
   constructor(private readonly store: Store, private readonly manager: MediaServerManager,
     private readonly titleOfPath?: () => Promise<(path: string) => string | undefined>,
-    private readonly titleIds: (type: "movie" | "series", id: string) => string[] = (_type, id) => [id]) {}
+    private readonly titleIds: (type: "movie" | "series", id: string) => string[] = (_type, id) => [id],
+    private readonly history?: SharedHistory) {}
+
+  /** The film or the episode the item is in the shared history; nothing for a title nobody can name. */
+  private historyItem({ type, title, series }: Pick<RemoteMediaRecord, "type" | "title" | "series">): { ids: string[]; item: MarkedItem } | undefined {
+    if (!title || !this.history?.enabled()) return undefined;
+    if (type === "movie" && title.type === "movie") return { ids: this.titleIds("movie", title.id), item: { kind: "movie" } };
+    if (type !== "episode" || title.type !== "series" || !Number.isInteger(series?.season) || !Number.isInteger(series?.episode)) return undefined;
+    return { ids: this.titleIds("series", title.id), item: { kind: "episode", season: series!.season!, episode: series!.episode! } };
+  }
+
+  /** Whether the account has seen the item. The shared history decides for a known title, so an item
+   *  reads the same here as in the catalogue; any other has only its own mark. */
+  private seen(data: UserData, record: Pick<RemoteMediaRecord, "type" | "title" | "series" | "watched">): boolean {
+    const known = this.historyItem(record);
+    if (!known) return record.watched;
+    return known.item.kind === "movie" ? isFilmWatched(data, known.ids) : isEpisodeWatched(data, known.ids, known.item.season, known.item.episode);
+  }
 
   /** Called when a mark waits for its server. */
   onUnsent?: () => void;
@@ -611,13 +642,17 @@ export class MediaServerPersonal {
     const resolved = await this.resolve(authority, libraryId, itemId, signal);
     const stored = projectableRecord(resolved.key, this.mapOf(resolved.userId)[resolved.key]);
     const record = stored && recordAttachedTo(stored, resolved.library) ? stored : undefined;
+    const show = resolved.item.type === "episode" && this.history?.enabled()
+      ? await this.titleOfWrite(authority, resolved.library.id, resolved.item, signal) : undefined;
     authority.assertCurrent();
     const data = this.store.userData(resolved.userId);
     const { type, providerIds } = resolved.item;
-    const title = type === "movie" || type === "series" ? remoteTitleOf(type, providerIds) : undefined;
+    const title = type === "movie" || type === "series" ? remoteTitleOf(type, providerIds) : show?.title;
+    const series = seriesOf(resolved.item);
+    const watched = this.seen(data, { type, watched: record?.watched ?? false, ...(title ?? record?.title ? { title: title ?? record!.title! } : {}), ...(series ? { series } : {}) });
     return record
-      ? { ...stateOf(record, watchlistOf(data), data.ratings), ...ratingAnswer(data.ratings, ratedAs({ ...record, ...(title ? { title } : {}) })) }
-      : { key: resolved.key, position: 0, duration: 0, favorite: false, watched: false, ...ratingAnswer(data.ratings, ratedAs({ key: resolved.key, type, ...(title ? { title } : {}) })) };
+      ? { ...stateOf(record, watchlistOf(data), data.ratings), watched, ...ratingAnswer(data.ratings, ratedAs({ ...record, ...(title ? { title } : {}) })) }
+      : { key: resolved.key, position: 0, duration: 0, favorite: false, watched, ...ratingAnswer(data.ratings, ratedAs({ key: resolved.key, type, ...(title ? { title } : {}) })) };
   }
 
   /** The catalogue title one write stands for, resolved from the provider's own ids. An episode
@@ -689,7 +724,8 @@ export class MediaServerPersonal {
         }
         if (noteUnsent(next.mediaConnections ?? [], before.userId, this.mapOf(before.userId, next), map)) this.onUnsent?.();
         next.userData = { ...(next.userData ?? {}), [before.userId]: { ...data, remoteMedia: map, watchlist, favorites } };
-        state = stateOf(validRecord(map[key]) ?? cleared, watchlist, data.ratings);
+        const kept = validRecord(map[key]) ?? cleared;
+        state = { ...stateOf(kept, watchlist, data.ratings), watched: this.seen(data, kept) };
       });
     } catch (error) {
       if (error instanceof MediaServerError && error.code === "not-found") throw gone;
@@ -737,10 +773,11 @@ export class MediaServerPersonal {
     const explicit = patch.final === true || patch.watched !== undefined || (patch.position === 0 && patch.duration === 0);
     if (!explicit && previous && patch.favorite === undefined && sameRemoteRecord(previous, record)) {
       const data = this.store.userData(resolved.userId);
-      const same = stateOf(previous, watchlistOf(data), data.ratings);
+      const same = { ...stateOf(previous, watchlistOf(data), data.ratings), watched: this.seen(data, previous) };
       if (patch.rating === undefined || patch.rating === (same.rating ?? null)) return same;
     }
     let state!: RemoteItemState;
+    let queued = 0;
     const apply = (next: State) => {
       this.assertWrite(next, authority, resolved);
       const stored = projectableRecord(resolved.key, this.mapOf(resolved.userId, next)[resolved.key]);
@@ -748,14 +785,16 @@ export class MediaServerPersonal {
       // An explicit change that changes nothing is judged here, in the store's chain, so a
       // concurrent write that failed and rolled back cannot make this one skip its own change.
       // Only a deferred change still owed is written then, and a failure still rejects.
-      if (explicit && stored && patch.favorite === undefined && patch.rating === undefined && sameRemoteRecord(stored, built)) {
-        const held = next.userData?.[resolved.userId] ?? emptyUserData();
-        state = stateOf(stored, watchlistOf(held), held.ratings);
+      const held = next.userData?.[resolved.userId] ?? emptyUserData();
+      const seen = this.seen(held, built);
+      if (explicit && stored && patch.favorite === undefined && patch.rating === undefined && sameRemoteRecord(stored, built)
+        && (patch.watched === undefined || patch.watched === seen)) {
+        state = { ...stateOf(stored, watchlistOf(held), held.ratings), watched: seen };
         return false;
       }
       const map: Record<string, unknown> = { ...this.mapOf(resolved.userId, next), [resolved.key]: built };
       this.enforceBound(map, resolved.key);
-      const data = next.userData?.[resolved.userId] ?? emptyUserData();
+      const data = { ...held };
       // One star per title: starring a remote item stars its title, and clearing the star clears
       // every remote record of that title with it.
       let watchlist = { ...watchlistOf(data) };
@@ -781,13 +820,20 @@ export class MediaServerPersonal {
         if (!ratings) throw new MediaServerError("busy", "There is no room for another rating.");
         if (noteUnsentRating(next.mediaConnections ?? [], resolved.userId, map, as.type, as.ids)) this.onUnsent?.();
       }
-      // A film marked here is a film marked: the status chosen before it gives way, as it does for a
-      // mark made in the catalogue. A show's status follows its episodes' history, which is not here.
-      const titleStatus = patch.watched === true && !stored?.watched && built.title?.type === "movie"
+      // A mark of a known title is the title's own: it goes to the history the catalogue reads. With
+      // no history a film's mark still takes over from the status chosen before it.
+      const known = patch.watched === undefined ? undefined : this.historyItem(built);
+      if (known) {
+        const trackers = this.trackProgressOf(next, resolved.userId) ? this.history!.trackers(resolved.userId) : [];
+        queued = markByHand(data, known.ids, known.item, patch.watched!, new Date(), trackers);
+        if (!patch.watched && known.item.kind === "episode") stepBackBefore(data, known.ids, known.item.season, known.item.episode);
+      }
+      const titleStatus = !known && patch.watched === true && !stored?.watched && built.title?.type === "movie"
         ? withoutStatusesBefore((data.titleStatus ?? {}) as Record<string, StoredTitleStatus>, "movie", this.titleIds("movie", built.title.id), new Date())
         : undefined;
       next.userData = { ...(next.userData ?? {}), [resolved.userId]: { ...data, remoteMedia: map, watchlist, favorites, ...(ratings ? { ratings } : {}), ...(titleStatus ? { titleStatus } : {}) } };
-      state = stateOf(validRecord(map[resolved.key]) ?? built, watchlist, ratings);
+      const kept = validRecord(map[resolved.key]) ?? built;
+      state = { ...stateOf(kept, watchlist, ratings), watched: this.seen(next.userData[resolved.userId]!, kept) };
     };
     const progressOnly = patch.position !== undefined || patch.duration !== undefined || patch.mediaSourceId !== undefined;
     // Clearing a position is an explicit action, not a periodic report: it is written at once,
@@ -798,6 +844,7 @@ export class MediaServerPersonal {
     } else {
       await this.store.update(apply);
     }
+    if (queued) this.history!.queued(resolved.userId);
     authority.assertCurrent();
     return state;
   }
@@ -993,6 +1040,26 @@ export class MediaServerPersonal {
     }
     if (!touched) return;
     if (userId && noteUnsent(this.store.mediaConnections(), userId, data.remoteMedia ?? {}, map)) this.onUnsent?.();
+    data.remoteMedia = map;
+  }
+
+  /** A mark made elsewhere reaches the account's own items of that film or of those episodes, inside
+   *  a write the caller already has open, so their server hears of it as of a mark made here. */
+  noteWatched(data: UserData, type: "movie" | "series", ids: readonly string[],
+    episodes: ReadonlyArray<{ season: number; episode: number }>, watched: boolean, userId: string | undefined): void {
+    const before = data.remoteMedia ?? {};
+    const wanted = new Set(episodes.map(({ season, episode }) => `${season}:${episode}`));
+    const map = { ...before };
+    let touched = false;
+    for (const [key, value] of Object.entries(before)) {
+      const record = projectableRecord(key, value);
+      if (!record || record.watched === watched || record.title?.type !== type || !ids.includes(record.title.id)) continue;
+      if (type === "movie" ? record.type !== "movie" : record.type !== "episode" || !wanted.has(`${record.series?.season}:${record.series?.episode}`)) continue;
+      map[key] = { ...(value as RemoteMediaRecord), watched };
+      touched = true;
+    }
+    if (!touched) return;
+    if (userId && noteUnsent(this.store.mediaConnections(), userId, before, map)) this.onUnsent?.();
     data.remoteMedia = map;
   }
 

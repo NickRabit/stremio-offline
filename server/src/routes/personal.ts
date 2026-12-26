@@ -33,16 +33,17 @@ import type { MetaItem } from "../types.js";
 import type { UserData } from "../users.js";
 import { applyPatch, parseViews } from "../views.js";
 import { WATCHED_FILM_ID, watchedFilmIds } from "../watched-films.js";
+import { markByHand } from "../watched-marks.js";
 import {
-  contiguousWatchedEnd, filmWatchState, isEpisodeWatched, remoteWatchedTitles, isFilmWatched, markItem, parseWatchedItemKey, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
+  contiguousWatchedEnd, filmWatchState, remoteWatchedTitles, markItem, parseWatchedItemKey, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
 } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
-import { outboxOf, queueTrackerRemoval, queueTrackerSend } from "../trackers/outbox.js";
+import { outboxOf, queueTrackerSend } from "../trackers/outbox.js";
 import type { ScrobbleReport } from "../trackers/scrobble.js";
 import type { TrackerProvider } from "../trackers/types.js";
 import { isTitleRating, ratingOf, TITLE_RATING_LIMIT, withRating } from "../title-rating.js";
 import {
-  droppedIndex, effectiveTitleStatus, isTitleStatus, storedStatusOf, titleStatusKey, withoutStatusesBefore,
+  droppedIndex, effectiveTitleStatus, isTitleStatus, storedStatusOf, titleStatusKey,
   type StoredTitleStatus, type TitleStatusAnswer,
 } from "../title-status.js";
 
@@ -499,10 +500,6 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
    *  library's titles; a catalogue title's does not. */
   const localStatusMemo = async (ids: readonly string[]): Promise<TitleStatusMemo | undefined> =>
     ids[0]?.startsWith("local:") ? { units: await libraryUnits() } : undefined;
-  const retireStatusesBefore = (data: UserData, type: "movie" | "series", ids: readonly string[], at: Date): void => {
-    const next = withoutStatusesBefore(titleStatusOf(data), type, ids, at);
-    if (next) data.titleStatus = next;
-  };
   const titleStatusOfIds = (
     req: express.Request,
     type: "movie" | "series",
@@ -1064,36 +1061,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (kind === "movie") {
       let queued = 0;
       await updateData(req, (data) => {
-        const wasWatched = !markWatched && queueMark && isFilmWatched(data, ids);
-        const changed = markItem(data, "movie", ids, 0, 0, markWatched, now);
-        if (changed && markWatched) retireStatusesBefore(data, "movie", ids, now);
-        if (changed && markWatched && queueMark) {
-          queued += queueTrackerSend(data, linkedTrackers(userId), {
-            kind: "movie",
-            titleId: ids[0]!,
-            aliases: ids.slice(1),
-            season: 0,
-            episode: 0,
-          }, "released", now);
-        } else if (wasWatched) {
-          queued += queueTrackerRemoval(data, linkedTrackers(userId), {
-            kind: "movie",
-            titleId: ids[0]!,
-            aliases: ids.slice(1),
-            season: 0,
-            episode: 0,
-          }, now);
-        }
-        const titles = { ...watchedOf(data) };
-        if (markWatched) {
-          const canonical = ids[0]!;
-          if (WATCHED_FILM_ID.test(canonical) && !ids.some((itemId) => Object.prototype.hasOwnProperty.call(titles, `movie:${itemId}`))) {
-            titles[`movie:${canonical}`] = { finishedAt: now.toISOString() };
-          }
-        } else {
-          for (const itemId of ids) delete titles[`movie:${itemId}`];
-        }
-        data.watchedTitles = titles;
+        queued = markByHand(data, ids, { kind: "movie" }, markWatched, now, queueMark ? linkedTrackers(userId) : []);
+        remotePersonal.noteWatched(data, "movie", ids, [], markWatched, userId);
       });
       if (queued) trackerQueued(userId);
       res.set("Cache-Control", "no-store");
@@ -1136,29 +1105,11 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     let queued = 0;
     await updateData(req, (data) => {
       // Read inside the write: a disconnect that lands during the metadata fetch must win.
-      const providers = linkedTrackers(userId);
+      const providers = queueMark ? linkedTrackers(userId) : [];
       for (const item of targets) {
-        const wasWatched = !markWatched && queueMark && isEpisodeWatched(data, ids, item.season, item.episode);
-        const changed = markItem(data, "episode", ids, item.season, item.episode, markWatched, now);
-        if (changed && markWatched) retireStatusesBefore(data, "series", ids, now);
-        if (changed && markWatched && queueMark) {
-          queued += queueTrackerSend(data, providers, {
-            kind: "episode",
-            titleId: ids[0]!,
-            aliases: ids.slice(1),
-            season: item.season,
-            episode: item.episode,
-          }, "released", now);
-        } else if (wasWatched) {
-          queued += queueTrackerRemoval(data, providers, {
-            kind: "episode",
-            titleId: ids[0]!,
-            aliases: ids.slice(1),
-            season: item.season,
-            episode: item.episode,
-          }, now);
-        }
+        queued += markByHand(data, ids, { kind: "episode", season: item.season, episode: item.episode }, markWatched, now, providers);
       }
+      remotePersonal.noteWatched(data, "series", ids, targets, markWatched, userId);
       const markers = { ...markersOf(data) };
       const pointerId = ids.find((itemId) => Object.prototype.hasOwnProperty.call(markers, itemId));
       const pointerKey = pointerId ?? pointer;

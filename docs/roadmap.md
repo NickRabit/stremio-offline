@@ -582,9 +582,12 @@ time.
   the star, the list, the rating and the status from one shared part (0.9.3).
   Android TV and Kodi open a known title of a media server in the catalogue detail,
   which has the status already.
+- Watched marks of media-server titles are the catalogue's own, decided on the server:
+  ticks at the episodes, a mark for a season, the whole series or up to an episode, and
+  the first episode not seen opens (0.9.4).
 
-Proposed next, each for the owner to choose: watched marks for media-server titles;
-episode ratings there and season posters in both kinds of library; matching and deleting inside the
+Proposed next, each for the owner to choose: episode ratings at media-server titles
+and season posters in both kinds of library; matching and deleting inside the
 own-library detail.
 
 ### Search by cast and crew
