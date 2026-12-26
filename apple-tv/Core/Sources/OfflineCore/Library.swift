@@ -60,6 +60,25 @@ enum Pictures {
     static func poster(_ raw: JSON) -> String? { mosaic(raw["mosaic"].text) ?? raw["poster"].text ?? raw["wide"].text ?? raw["posters"].items.first?.text }
 }
 
+extension Folder {
+    /// What the folder leads to when a single file is all it holds.
+    public func onlyFile(_ client: Client) async -> Way? {
+        guard !path.isEmpty, group == nil, let answer = try? await client.folder(path), let one = answer["items"].items.first,
+              answer["items"].items.count == 1, one["kind"].string == "file", let file = one["path"].text else { return nil }
+        return .file(file)
+    }
+}
+
+extension Way {
+    /// Another level of a library, not a title.
+    public var isLevel: Bool {
+        switch self {
+        case .folder, .shelf: true
+        default: false
+        }
+    }
+}
+
 /// Every library the account sees, as wide tiles.
 @MainActor @Observable
 public final class LibraryModel {

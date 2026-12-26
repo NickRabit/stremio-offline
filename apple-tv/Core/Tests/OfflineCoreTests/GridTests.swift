@@ -244,4 +244,14 @@ import XCTest
         XCTAssertEqual(run.failure, english("library_play_random_empty"))
         XCTAssertEqual(server.bodies("POST /api/shuffle"), [["remote": ["libraryId": "s1"]]])
     }
+
+    func testAFolderWithOneFileIsThatFile() async {
+        server.on("GET /api/library/browse", ["items": [["kind": "file", "path": "A/One.mkv"]]])
+        let one = await Folder("A").onlyFile(client(server))
+        XCTAssertEqual(one, .file("A/One.mkv"))
+        server.on("GET /api/library/browse", ["items": [["kind": "file", "path": "A/One.mkv"], ["kind": "file", "path": "A/Two.mkv"]]])
+        let two = await Folder("A").onlyFile(client(server)), root = await Folder("").onlyFile(client(server))
+        XCTAssertNil(two)
+        XCTAssertNil(root)
+    }
 }

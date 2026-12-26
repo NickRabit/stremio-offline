@@ -39,11 +39,16 @@ struct PageOf: View {
 extension View {
     /// A page that covers the whole screen, the rail with it.
     func page() -> some View { frame(width: 1920, height: 1080).ignoresSafeArea().appBackground() }
+    @ViewBuilder func covering(_ whole: Bool) -> some View { if whole { page() } else { self } }
+    /// Keeps a page alive behind the one on screen.
+    func shown(_ now: Bool) -> some View { opacity(now ? 1 : 0).disabled(!now) }
 }
 
 extension EnvironmentValues {
     /// Changes when the page is entered from the rail; 0 while it is not on screen.
     @Entry var entered = 0
+    /// Opens a level inside the library section; nothing for a page that covers the whole screen.
+    @Entry var deeper: ((Opening) -> Void)?
 }
 
 /// The rail with the pages of the app beside it.
@@ -66,7 +71,7 @@ struct Shell: View {
             menu.zIndex(1)
             ZStack {
                 ForEach(session.account.sections.filter(visited.contains), id: \.self) { one in
-                    page(one).environment(\.entered, one == section ? entries : 0).opacity(one == section ? 1 : 0).disabled(one != section)
+                    page(one).environment(\.entered, one == section ? entries : 0).shown(one == section)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

@@ -14,7 +14,7 @@ struct PageHead<Buttons: View>: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9.dp) {
             if !eyebrow.isEmpty { Text(eyebrow.uppercased()).type(10, .bold, .accent, tracking: 1.8) }
-            Text(title).type(26, .heavy, tracking: -0.8).lineLimit(2)
+            if !title.isEmpty { Text(title).type(26, .heavy, tracking: -0.8).lineLimit(2) }
             if !under.isEmpty { Text(under).type(10, .medium, .muted).lineLimit(1).truncationMode(.head) }
             HStack(spacing: 9.dp) { buttons() }
         }
@@ -42,12 +42,13 @@ struct GridPage<Buttons: View, Empty: View>: View {
     @ViewBuilder let buttons: () -> Buttons
     @ViewBuilder let empty: () -> Empty
     @Environment(Session.self) private var session
+    @Environment(\.deeper) private var deeper
 
     private var phase: CardGrid.Phase { before.flatMap { $0 == .ready ? nil : $0 } ?? grid.phase }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9.dp) {
-            PageHead(eyebrow: eyebrow, title: title, under: under, buttons: buttons)
+            PageHead(eyebrow: eyebrow, title: deeper == nil ? title : "", under: under, buttons: buttons)
             ZStack(alignment: .topLeading) {
                 switch phase {
                 case .loading: ShimmerCards()
@@ -57,7 +58,7 @@ struct GridPage<Buttons: View, Empty: View>: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(.top, Look.topEdge).padding(.horizontal, Look.sideEdge)
+        .padding(.top, deeper == nil ? Look.topEdge : 0).padding(.horizontal, deeper == nil ? Look.sideEdge : 0)
         .arrives(phase, $focus) { startsAbove.map { .button($0) } ?? grid.cards.first.map { .card($0.id) } }
         .task(id: grid.moreFailed) {
             // The next cards are asked for again by themselves.
@@ -119,6 +120,9 @@ private struct Arrival: ViewModifier {
     let focus: FocusState<GridSpot?>.Binding
     let first: () -> GridSpot?
     @State private var last: GridSpot?
+    /// Entered, and nothing in the page has the focus yet.
+    @State private var arriving = false
+    @State private var asking: Task<Void, Never>?
     @Environment(\.entered) private var entered
 
     func body(content: Content) -> some View {
@@ -128,14 +132,28 @@ private struct Arrival: ViewModifier {
                 if phase == .loading || focus.wrappedValue == .waiting { Color.clear.frame(width: 600, height: 300).focusable().focused(focus, equals: .waiting) }
             }
             .onChange(of: focus.wrappedValue) { _, now in if let now, now != .waiting { last = now } }
-            .onChange(of: entered, initial: true) { _, now in if now > 0 { go(phase == .loading ? .waiting : phase == .failed ? .retry : last ?? first()) } }
+            .onChange(of: entered, initial: true) { _, now in
+                arriving = now > 0
+                if now > 0 { go(phase == .loading ? .waiting : phase == .failed ? .retry : last ?? first()) }
+            }
             .onChange(of: phase) { _, now in
-                if now != .loading, [.waiting, .retry].contains(focus.wrappedValue) { go(now == .failed ? .retry : first()) }
+                if now != .loading, arriving || [.waiting, .retry].contains(focus.wrappedValue) { go(now == .failed ? .retry : first()) }
             }
     }
 
-    /// Only what is on screen can take the focus.
-    private func go(_ spot: GridSpot?) { if let spot { Task { focus.wrappedValue = spot } } }
+    /// Only what is on screen can take the focus, so a page that has just come asks a few times.
+    private func go(_ spot: GridSpot?) {
+        asking?.cancel()
+        guard let spot else { return }
+        asking = Task {
+            for _ in 0..<20 where !Task.isCancelled {
+                focus.wrappedValue = spot
+                try? await Task.sleep(for: .milliseconds(40))
+                if focus.wrappedValue == spot { break }
+            }
+            if !Task.isCancelled, spot != .waiting { arriving = false }
+        }
+    }
 }
 
 /// Places of the cards that are on their way.

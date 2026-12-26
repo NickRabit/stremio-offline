@@ -6,7 +6,12 @@ struct LibraryPage: View {
     @State private var model: LibraryModel
     @State private var opened: Opening?
     @State private var random: Card?
+    /// The libraries and folders gone into, under the same heading.
+    @State private var levels: [Opening] = []
+    @State private var steps = 0
+    @State private var reading: Task<Void, Never>?
     @FocusState private var focus: GridSpot?
+    @Environment(\.entered) private var entered
 
     init(_ session: Session) { _model = State(initialValue: LibraryModel(session.client, session.account, session.texts)) }
 
@@ -18,17 +23,25 @@ struct LibraryPage: View {
                 Spacer()
                 HStack(spacing: 9.dp) {
                     ForEach(LibraryModel.Filter.allCases, id: \.self) { one in
-                        FocusButton(model.label(one), one == model.filter ? .primary : .normal) { model.choose(one) }.focused($focus, equals: .button(model.label(one)))
+                        FocusButton(model.label(one), one == model.filter ? .primary : .normal) { levels = []; model.choose(one) }.focused($focus, equals: .button(model.label(one)))
                     }
                 }
             }.focusSection()
             ZStack(alignment: .topLeading) {
-                switch model.phase {
-                case .loading: ShimmerCards()
-                case .failed: LoadFailed(text: texts("tv_load_error"), focus: $focus) { Task { await model.load() } }
-                case .ready: if model.cards.isEmpty { Text(model.emptyText).type(12, .regular, .muted).padding(.top, 12.dp) } else { tiles }
+                Group {
+                    switch model.phase {
+                    case .loading: ShimmerCards()
+                    case .failed: LoadFailed(text: texts("tv_load_error"), focus: $focus) { Task { await model.load() } }
+                    case .ready: if model.cards.isEmpty { Text(model.emptyText).type(12, .regular, .muted).padding(.top, 12.dp) } else { tiles }
+                    }
+                }.shown(levels.isEmpty)
+                ForEach(levels) { level in
+                    let top = level.id == levels.last?.id
+                    PageOf(level).environment(\.deeper) { deepen($0) }.environment(\.entered, top && entered > 0 ? entered + steps : 0).shown(top)
                 }
-            }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .onExitCommand(perform: levels.isEmpty ? nil : { levels.removeLast(); steps += 1 })
         }
         .padding(.top, Look.topEdge).padding(.horizontal, Look.sideEdge)
         .task {
@@ -37,16 +50,30 @@ struct LibraryPage: View {
             while (try? await Task.sleep(for: .seconds(30))) != nil { if model.away { await model.load() } }
         }
         .onChange(of: session.changes) { Task { await model.load() } }
+        .environment(\.entered, levels.isEmpty && entered > 0 ? entered + steps : 0)
         .arrives(model.phase, $focus) { model.cards.first.map { .card($0.id) } ?? .button(model.label(model.filter)) }
-        .over($opened, closed: { session.changes += 1 }) { PageOf($0).environment(session) }
+        .over($opened, closed: { session.changes += 1 }) { PageOf($0).environment(session).environment(\.deeper, nil) }
         .over($random, clear: true) { RandomPanel(card: $0) { opened = $0 }.environment(session) }
+    }
+
+    private func deepen(_ level: Opening) {
+        reading?.cancel()
+        reading = Task {
+            // A folder with one film in it is that film.
+            if case .way(.folder(let folder)) = level.target, let file = await folder.onlyFile(session.client) {
+                if !Task.isCancelled { opened = Opening(way: file, card: level.card) }
+            } else if !Task.isCancelled {
+                levels.append(level)
+                steps += 1
+            }
+        }
     }
 
     private var tiles: some View {
         ScrollView(.vertical) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18.dp), count: 2), spacing: 18.dp) {
                 ForEach(model.cards) { card in
-                    LibraryTile(card: card) { if let way = card.way { opened = Opening(way: way, card: card) } }.holding { random = card }.focused($focus, equals: .card(card.id))
+                    LibraryTile(card: card) { if let way = card.way { deepen(Opening(way: way, card: card)) } }.holding { random = card }.focused($focus, equals: .card(card.id))
                 }
             }.padding(.horizontal, 24.dp).padding(.top, 10.dp).padding(.bottom, 40.dp)
         }.scrollIndicators(.hidden).scrollClipDisabled().focusSection()
@@ -77,27 +104,30 @@ struct FolderPage: View {
     @State private var opened: Opening?
     @State private var random: Card?
     @FocusState private var focus: GridSpot?
+    @Environment(\.deeper) private var deeper
 
     init(_ session: Session, _ folder: Folder) { _model = State(initialValue: FolderModel(session.client, folder, session.account, session.texts)) }
 
     var body: some View {
         let texts = session.texts, folder = model.folder
         GridPage(title: folder.name, under: folder.trail.joined(separator: "  ›  "), grid: model.grid, failure: "tv_load_error", focus: $focus, hold: { random = $0 }) { card in
-            if let way = card.way { opened = Opening(way: way, card: card) }
+            guard let way = card.way else { return }
+            let next = Opening(way: way, card: card)
+            if let deeper, way.isLevel { deeper(next) } else { opened = next }
         } buttons: {
             FocusButton(texts("tv_nav_search")) { opened = Opening(search: folder.searchPlace ?? .null, title: folder.trail.joined(separator: "  ›  "), sources: ["local"]) }.focused($focus, equals: .button("search"))
             if folder.shuffles { ShuffleButton { opened = Opening(way: .folder(folder), random: .folder(folder.path)) } }
         } empty: {
             Text(model.emptyText).type(12, .regular, .muted)
         }
-        .page()
+        .covering(deeper == nil)
         .task {
             model.load()
             while (try? await Task.sleep(for: .seconds(30))) != nil { if model.grid.unreachable { model.grid.refresh() } }
         }
-        .onAppear { Task { focus = .waiting } }
+        .onAppear { if deeper == nil { Task { focus = .waiting } } }
         .onChange(of: model.grid.isEmpty) { _, now in if now { Task { focus = .button("search") } } }
-        .over($opened, closed: { model.grid.refresh() }) { PageOf($0).environment(session) }
+        .over($opened, closed: { model.grid.refresh() }) { PageOf($0).environment(session).environment(\.deeper, nil) }
         .over($random, clear: true) { card in
             RandomPanel(card: card.isFolder && Shuffle.Place(card.way) != nil ? card : card.standing(for: folder)) { opened = $0 }.environment(session)
         }
@@ -112,23 +142,26 @@ struct ShelfPage: View {
     @State private var random: Card?
     @State private var narrowing = false
     @FocusState private var focus: GridSpot?
+    @Environment(\.deeper) private var deeper
 
     init(_ session: Session, _ shelf: Shelf) { _model = State(initialValue: ShelfModel(session.client, shelf, session.texts)) }
 
     var body: some View {
         let texts = session.texts, shelf = model.shelf, trail = shelf.trail.joined(separator: "  ›  ")
         GridPage(title: shelf.name, under: trail, grid: model.grid, failure: "media_server_error", focus: $focus, hold: { if $0.isFolder { random = $0 } }) { card in
-            if let way = card.way { opened = Opening(way: way, card: card) }
+            guard let way = card.way else { return }
+            let next = Opening(way: way, card: card)
+            if let deeper, way.isLevel { deeper(next) } else { opened = next }
         } buttons: {
             FocusButton(texts("tv_nav_search")) { opened = Opening(search: shelf.searchPlace, title: trail, sources: ["remote"]) }.focused($focus, equals: .button("search"))
             FocusButton(model.label(model.kind)) { narrowing = true }.focused($focus, equals: .button("kind"))
             ShuffleButton { opened = Opening(way: .shelf(shelf), random: .shelf(shelf.library, shelf.parent)) }
         } empty: { Text(texts("media_server_empty_items")).type(12, .regular, .muted) }
-        .page()
+        .covering(deeper == nil)
         .task { model.load() }
-        .onAppear { Task { focus = .waiting } }
+        .onAppear { if deeper == nil { Task { focus = .waiting } } }
         .onChange(of: model.grid.isEmpty) { _, now in if now, focus == nil || focus == .waiting { Task { focus = .button("kind") } } }
-        .over($opened, closed: { model.grid.refresh() }) { PageOf($0).environment(session) }
+        .over($opened, closed: { model.grid.refresh() }) { PageOf($0).environment(session).environment(\.deeper, nil) }
         .over($random, clear: true) { RandomPanel(card: $0) { opened = $0 }.environment(session) }
         .panel($narrowing) {
             SidePanel(title: texts("tv_library_type_panel")) {
