@@ -61,6 +61,7 @@ class Control:
 class WindowXML:
     def __init__(self, *args):
         self.properties, self.controls, self.focus = {}, {}, 0
+        self.shown = False
 
     def getControl(self, own):
         return self.controls.setdefault(own, Control())
@@ -80,8 +81,11 @@ class WindowXML:
     def getFocusId(self):
         return self.focus
 
+    def show(self):
+        self.shown = True
+
     def close(self):
-        pass
+        self.shown = False
 
 
 class Dialog:

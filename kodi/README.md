@@ -7,8 +7,12 @@ related titles, seasons and episodes, addon subtitles, and playing in Kodi's own
 - Leaving a film with Back stops it.
 - Accounts remembered on this device are offered when a session expires. Account settings can add
   or remove an account and change its picture.
-- When an episode ends, the next one is announced for 8 seconds and then plays. After
-  several in a row Kodi asks whether you are still watching, by the account's setting.
+- Skip intro, recap and credits appear over the picture. The account decides whether intros
+  and recaps are skipped automatically.
+- The next episode is offered at the account's chosen point before the end, or after the
+  episode when that is the account's setting. The before-end card plays it after 5 seconds;
+  OK plays it now and Back declines. After several episodes in a row Kodi asks whether you
+  are still watching.
 - Sources are looked for as soon as a title page opens. Every library and addon is
   asked at once, and the list fills as they answer.
 - OK on an episode chooses it. Play, Sources and Watched then belong to that episode.

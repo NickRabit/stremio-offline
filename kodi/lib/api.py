@@ -368,6 +368,12 @@ class Client:
     def play(self, source_id, capabilities, start=0):
         return self.json("/api/playback", {"sourceId": source_id, "capabilities": capabilities, "time": start}, timeout=90)
 
+    def intro_segments(self, imdb, season=None, episode=None):
+        query = {"imdb": imdb}
+        if season is not None and episode is not None:
+            query.update({"season": season, "episode": episode})
+        return self.json("/api/intro-segments?" + urlencode(query), timeout=10)
+
     def ping(self, playback_id, paused):
         return self.json("/api/playback/%s/ping" % quote(playback_id, safe=""), {"paused": paused}, timeout=10)
 

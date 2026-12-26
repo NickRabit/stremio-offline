@@ -58,7 +58,7 @@ for large 4K files.
 | Next episode | Yes | Yes |
 | Player controls, track menus, subtitle look | Our own | Kodi's own |
 | Decoding, HDR, passthrough | ExoPlayer | Kodi and the box |
-| Skip intro and recap | Yes | Step 6 |
+| Skip intro and recap | Yes | Yes |
 | Lists, following, downloads to the server | Yes | Later |
 | Account switching on the device | Yes | Later |
 | Play from the phone, watch together | Yes | Not planned |
@@ -170,11 +170,16 @@ at once, and the list fills as they answer. *Play* waits for all of them, unless
 source played last time is there, or five seconds have passed and a source that meets
 the account's rule is there.
 
-### Next episode
+### Player overlays
 
-A countdown after the end of an episode, with *Cancel*. It follows *Still watching?*
-of the account. The account's earlier times for the offer, before the end, are not
-used yet.
+*Skip intro*, *Skip recap* and *Skip credits* sit over Kodi's picture without replacing
+its player. The account can skip intros and recaps by itself. Credits with a next episode
+play that episode; without one they lead to the end.
+
+The account chooses when to offer the next episode. Before the end, a card counts down
+from 5 seconds. OK plays the next episode now, Back declines, and the film plays on
+without asking again. *Still watching?* pauses before the next episode after several in a
+row. With the offer set for the end, the existing announcement after the episode remains.
 
 - Catalogue series: the next episode in the series metadata.
 - Local files: `GET /api/library/next/:sourceId`.

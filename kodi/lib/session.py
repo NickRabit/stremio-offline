@@ -16,6 +16,8 @@ class Session:
         self.busy = threading.Lock()
         self.film = None
         self.ending = False
+        self.watch_result = None
+        self.worker = None
         # How many times a page came back to the screen; tells `watch` the picture was left.
         self.returns = 0
         self._asked = 0

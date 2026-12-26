@@ -1,6 +1,7 @@
 """What all full screens share: filling once, background work, rows of cards."""
 
 import threading
+import time
 import traceback
 
 import xbmc
@@ -8,8 +9,8 @@ import xbmcgui
 
 from .api import ApiError
 from .browse_model import LIT
-from .shell import BACK, explain, log, monitor, say, text
-from .side import Side
+from .shell import BACK, explain, log, monitor, say, text, tv
+from .side import Side, option
 
 FIRST_LIST = 100
 RETRY = 9
@@ -149,17 +150,18 @@ class Page(Side, xbmcgui.WindowXML):
         if not self.current(turn):
             return False
         if most and self.in_row + 1 >= most:
-            if not xbmcgui.Dialog().yesno(text(32073), words, autoclose=STILL_WAIT):
+            if not self._still_watching():
                 return False
             self.in_row = 0
             return self.current(turn)
         box = xbmcgui.DialogProgress()
-        box.create(text(32072), words)
+        box.create(tv("player_up_next"), words)
         try:
             for step in range(NEXT_WAIT * 5):
                 if box.iscanceled() or not self.current(turn) or monitor.abortRequested():
                     return False
-                box.update(step * 100 // (NEXT_WAIT * 5), words + "\n" + text(32074) % (NEXT_WAIT - step // 5))
+                box.update(step * 100 // (NEXT_WAIT * 5),
+                           words + "\n" + tv("player_up_next_countdown") % (NEXT_WAIT - step // 5))
                 xbmc.sleep(200)
             if box.iscanceled():
                 return False
@@ -167,6 +169,25 @@ class Page(Side, xbmcgui.WindowXML):
             box.close()
         self.in_row += 1
         return True
+
+    def _still_watching(self):
+        answer = {"value": False}
+        ready = threading.Event()
+
+        def choose(value):
+            answer["value"] = value
+            ready.set()
+
+        self.open_side(tv("player_still_watching_title"), [
+            option(tv("player_still_watching_continue"), lambda: choose(True)),
+            option(tv("player_still_watching_stop"), lambda: choose(False)),
+        ], note=tv("player_still_watching_body"), left=lambda: choose(False))
+        ends = time.monotonic() + STILL_WAIT / 1000
+        while not ready.wait(0.2):
+            if time.monotonic() >= ends or monitor.abortRequested() or not self.current(self.turn):
+                self.close_side()
+                return False
+        return answer["value"]
 
     def played(self, ended=False):
         """A film started from this page is over; `ended` when it played to its end. Runs in a worker."""

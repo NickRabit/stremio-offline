@@ -43,7 +43,17 @@ def menu(page, action):
 def played(page, ended=False):
     """A shuffled film a page started is over; runs in a worker."""
     run = getattr(page, "shuffle_run", None)
-    if run:
+    result = getattr(page.session, "watch_result", None) or {}
+    if run and result.get("kind") == "next":
+        automatic = result.get("automatic")
+        if automatic is True:
+            page.in_row += 1
+        elif automatic is False:
+            page.in_row = 0
+        page.work(_next, page, run, False)
+    elif run and result.get("kind") == "decline":
+        page.work(_finish, page, run)
+    elif run:
         _after(page, run, ended)
 
 
@@ -98,7 +108,7 @@ def _ask(turn, page, target):
     _play(page, turn, run, True)
 
 
-def _next(turn, page, run):
+def _next(turn, page, run, ask=True):
     if not page.current(turn) or getattr(page, "shuffle_run", None) is not run:
         _forget(page, run, delete=True)
         return
@@ -106,7 +116,7 @@ def _next(turn, page, run):
     if not upcoming:
         _forget(page, run, delete=True)
         return
-    if not page.next_wanted(turn, upcoming):
+    if ask and not page.next_wanted(turn, upcoming):
         _forget(page, run, delete=True)
         return
     if not page.current(turn) or getattr(page, "shuffle_run", None) is not run:
@@ -154,6 +164,9 @@ def _play(page, turn, run, starting):
         say(_problem_words(problem, run["kind"], starting))
         _forget(page, run, delete=True)
         return
+    card["nextName"] = run.get("upcoming") or ""
+    card["inRow"] = page.in_row
+    page.session.worker = page.work
     page.session.play(card, chosen, 0, after=lambda ended: _after(page, run, ended))
 
 

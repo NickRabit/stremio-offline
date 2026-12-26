@@ -373,13 +373,35 @@ class TitlePageTest(unittest.TestCase):
             page.played(True)
             self.assertTrue(until(lambda: len(page.session.played) == count))
         self.assertEqual([one[0]["progressKey"][-3:] + one[1]["id"] for one in page.session.played], ["1:1y", "1:2y", "1:3y"])
-        fake_kodi.Dialog.answers[:] = [False]
         page.played(True)
-        self.assertTrue(until(lambda: not fake_kodi.Dialog.answers))
-        fake_kodi.Dialog.answers[:] = [True]
+        self.assertTrue(until(page.side_open))
+        press(page, "Stop")
         page.played(True)
+        self.assertTrue(until(page.side_open))
+        press(page, "Continue")
         self.assertTrue(until(lambda: len(page.session.played) == 4))
         self.assertEqual(page.session.played[3][0]["progressKey"], "series:tt2:2:1")
+
+    def test_a_next_episode_chosen_before_the_end_skips_the_old_prompt(self):
+        page = title(SHOW, still_watching=3)
+        self.settled(page)
+        page.onClick(21)
+        self.assertTrue(until(lambda: len(page.session.played) == 1))
+        page.session.watch_result = {"kind": "next", "automatic": True}
+        page.played(True)
+        self.assertTrue(until(lambda: len(page.session.played) == 2))
+        self.assertEqual((page.session.played[1][0]["progressKey"], page.in_row, page.side_open()),
+                         ("series:tt2:1:2", 1, False))
+
+    def test_a_declined_pre_end_offer_does_not_ask_again_at_the_end(self):
+        page = title(SHOW)
+        self.settled(page)
+        page.onClick(21)
+        self.assertTrue(until(lambda: len(page.session.played) == 1))
+        page.session.watch_result = {"kind": "decline", "automatic": False}
+        page.played(True)
+        self.assertTrue(until(lambda: page._refreshing_turn is None))
+        self.assertEqual((len(page.session.played), page.side_open()), (1, False))
 
     def test_a_stopped_episode_or_a_cancelled_countdown_starts_nothing(self):
         page = title(SHOW, still_watching=0)
@@ -520,6 +542,18 @@ class TitlePageTest(unittest.TestCase):
         self.assertEqual(calls[0], (("a", "movie", "studio-acme", 0), {"extra": {"studio": "Acme"}}))
         self.assertEqual([card["name"] for card in page.shown[0]["cards"]], ["One", "Show all"])
         self.assertEqual(page.getProperty("row0.note"), "")
+
+    def test_play_with_nothing_that_fits_opens_the_sources_with_their_reasons_and_no_default(self):
+        big = {**SOURCE, "kind": "remote", "rules": {"best": {"status": "breaks", "rank": [1], "reasons": ["size"]}}}
+        rules = [{"id": "best", "nameKey": "rules.preset.best"}]
+        page = title(FILM, source_order="best", source_profiles=rules, sources=[big, {**big, "sourceId": "s2", "stableKey": "k2"}])
+        self.settled(page)
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.getProperty("panelState") == "ready"))
+        self.assertTrue(page.getProperty("filterSort"))
+        rows = [page.getControl(80).getListItem(at) for at in range(2)]
+        self.assertEqual([one.properties.get("mark", "") for one in rows], ["", ""])
+        self.assertTrue(all(one.properties.get("note") for one in rows))
 
     def test_will_play_names_the_source_the_accounts_order_will_start(self):
         local = {**SOURCE, "sourceId": "local", "stableKey": "local", "kind": "library",

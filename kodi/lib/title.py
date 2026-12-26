@@ -782,7 +782,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             try:
                 stable = position.get("stableKey") if start and isinstance(position, dict) else None
                 search = self._search(target)
-                order = self.client.source_order()
+                order = self._read_order()
                 raws, sources = [], []
                 while self._wanted_still(claim):
                     done, known = search.done, len(raws)
@@ -824,6 +824,10 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         card = title_model.play_card(
             self.kind, self.title_id, target["name"], target["poster"], target.get("position"),
             season=target["season"], episode=target["episode"], episode_name=target["episode_name"])
+        card["nextName"] = self._next_title(target)
+        card["nextSource"] = source["id"] if source.get("local") and not card["nextName"] else ""
+        card["inRow"] = self.in_row
+        self.session.worker = self.work
         if not self.client.aim(card, target):
             say(text(32026))
             return
@@ -832,6 +836,16 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             self.work(self._start_from_its_server, card, source)
         else:
             self.session.play(card, source, start, after=self.played, refused=self._refused)
+
+    def _next_title(self, target):
+        if self.kind != "series" or target.get("season") is None:
+            return ""
+        episode = title_model.after(self.meta or {}, target["season"], target["episode"])
+        if not episode:
+            return ""
+        details = self._episode_details(*episode) or {}
+        line = self._episode_words(*episode, details.get("name"))
+        return " · ".join(part for part in (target["name"], line) if part)
 
     def _start_from_its_server(self, turn, card, source):
         """A version of a media server the title has no position for goes on where that server left it."""
@@ -876,13 +890,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             self._end_start(claim)
             try:
                 search = self._search(target)
-                order = self.client.source_order()
-                self._source_order = order
-                self._source_display_order = order
-                self._show_will_play()
-                self._source_profiles = self.client.source_profiles() or []
-                if not self._source_filters["sort"]:
-                    self._source_filters["sort"] = order
+                self._read_order()
                 raws, done = [], False
                 self.setProperty("panelMore", "1")
                 while not done and self.current(turn) and self._panel_target is target:
@@ -898,6 +906,16 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                     say(explain(error))
         finally:
             self._end_start(claim)
+
+    def _read_order(self):
+        """The account's order and rules, which the panel needs however it opens."""
+        order = self.client.source_order()
+        self._source_order = self._source_display_order = order
+        self._show_will_play()
+        self._source_profiles = self.client.source_profiles() or []
+        if not self._source_filters["sort"]:
+            self._source_filters["sort"] = order
+        return order
 
     def _search(self, target):
         """The search for one film or episode; it runs from the moment the page knows what Play would play."""
@@ -1180,6 +1198,22 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._queue_refresh()
 
     def played(self, ended=False):
+        result = getattr(self.session, "watch_result", None) or {}
+        if result.get("kind") in ("next", "decline"):
+            automatic = result.get("automatic")
+            if automatic is True:
+                self.in_row += 1
+            elif automatic is False:
+                self.in_row = 0
+            if ended:
+                self._picked = self._picked_position = None
+            self._queue_refresh()
+            if result.get("kind") == "next" and self._last:
+                if self.kind == "series":
+                    self.work(self._go_on, *self._last, False)
+                else:
+                    self.work(self._next_file, self._last[2], False)
+            return
         if ended:
             self._picked = self._picked_position = None
         self._queue_refresh()
@@ -1189,14 +1223,14 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             else:
                 self.work(self._next_file, self._last[2])
 
-    def _next_file(self, turn, source):
+    def _next_file(self, turn, source, ask=True):
         """After a file without a catalogue title comes the next one in its folder."""
         card = self.client.following(source)
-        if card and self.current(turn) and self.next_wanted(turn, card["name"]):
+        if card and self.current(turn) and (not ask or self.next_wanted(turn, card["name"])):
             self.card, self.card_name, self.autoplay = card, card["name"], True
             self.load()
 
-    def _go_on(self, turn, season, episode, source):
+    def _go_on(self, turn, season, episode, source, ask=True):
         """Offers the next episode and plays it, unless the person says no."""
         episode = title_model.after(self.meta or {}, season, episode)
         if not episode or not self.current(turn):
@@ -1207,7 +1241,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self.next_episode = episode
         self._update_properties()
         self._look(self._target(episode))
-        if not self.next_wanted(turn, words):
+        if ask and not self.next_wanted(turn, words):
             return
         claim = self._claim_start() if self.current(turn) else None
         if claim is not None:

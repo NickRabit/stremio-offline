@@ -1,5 +1,6 @@
 """Choosing a source and following one film from its start to its end."""
 
+import threading
 import time
 
 import xbmc
@@ -7,11 +8,17 @@ import xbmcgui
 
 from . import model
 from .api import ApiError
+from .overlay import Overlay
 from .playback import RemotePlay, Report
-from .shell import audio_settings, facts, monitor, text
+from .segments import (OUTRO, active_segment, fit_segments, intro_query, playback_settings,
+                       should_ask_still_watching, up_next_point, UpNextTrigger)
+from .shell import FOLDER, audio_settings, facts, monitor, text, tv
 from .subtitles import Subtitles
 
 START_WAIT = 60
+NEXT_EPISODE_COUNTDOWN = 5
+STILL_WATCHING_WAIT = 10 * 60
+SKIP_WORDS = {"intro": "player_skip_intro", "recap": "player_skip_recap", "outro": "player_skip_outro"}
 
 
 class Film(xbmc.Player):
@@ -33,6 +40,68 @@ class Left(Exception):
     """The person left while a title was being opened."""
 
 
+class PlaybackInfo:
+    """Settings and segments read after the picture starts."""
+
+    def __init__(self, next_title="", next_source=None):
+        self.lock = threading.Lock()
+        self.settings = playback_settings({})
+        self.segments = None
+        self.next_title = next_title
+        self.next_source = next_source if isinstance(next_source, str) and next_source else None
+
+    def read(self, client, key):
+        try:
+            settings = playback_settings(client.settings())
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            settings = playback_settings({})
+        with self.lock:
+            self.settings = settings
+        if self.next_source and not self.next_title:
+            try:
+                following = client.library_next(self.next_source)
+            except ApiError as error:
+                if error.status == 401:
+                    raise
+                following = None
+            if isinstance(following, dict) and isinstance(following.get("path"), str) and following["path"]:
+                title = following.get("title") if isinstance(following.get("title"), str) else ""
+                with self.lock:
+                    self.next_title = title.strip() or following["path"].rsplit("/", 1)[-1]
+        query = intro_query(key)
+        if not query:
+            return
+        try:
+            segments = client.intro_segments(query.imdb, query.season, query.episode)
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            segments = None
+        with self.lock:
+            self.segments = segments if isinstance(segments, dict) else None
+
+    def snapshot(self):
+        with self.lock:
+            segments = dict(self.segments) if isinstance(self.segments, dict) else self.segments
+            return dict(self.settings), segments, self.next_title
+
+
+class _Commands:
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = []
+
+    def push(self, kind, value=None):
+        with self.lock:
+            self.items.append((kind, value))
+
+    def take(self):
+        with self.lock:
+            return self.items.pop(0) if self.items else None
+
+
 def stay(session):
     if session.closing or monitor.abortRequested():
         raise Left()
@@ -44,6 +113,7 @@ def play(session, card, chosen, start=0):
     client, target = session.client, card["target"]
     remote = chosen.get("remote") or {}
     stay(session)
+    session.watch_result = None
 
     wait = xbmcgui.DialogProgressBG()
     wait.create("Stremio Offline", text(32035))
@@ -87,6 +157,7 @@ def play(session, card, chosen, start=0):
             if remote.get("mediaSourceId"):
                 progress["remote"] = {name: remote[name] for name in ("libraryId", "itemId", "mediaSourceId")}
     report = Report(client, opened["id"], progress, start, 0 if direct else opened.get("offset") or 0, log)
+    info = PlaybackInfo(card.get("nextName") or "", card.get("nextSource"))
     started = False
     try:
         stay(session)
@@ -105,65 +176,255 @@ def play(session, card, chosen, start=0):
         asked = time.time()
         report.play.open(client, asked, True)
         player.play(address, item)
+        report.playback_info = info
+        report.next_title = card.get("nextName") or ""
+        report.auto_count = card.get("inRow") or 0
         started = watch(session, player, address, report, asked, opened, settings)
     finally:
         session.ending = True
         report.finish()
     if not started and not session.closing:
         raise Refused()
-    return started and player.ended
+    result = getattr(session, "watch_result", None) or {}
+    return started and (player.ended or result.get("kind") in ("next", "decline"))
 
 
-def watch(session, player, address, report, asked, opened, settings):
+def _read_info(session, info, key):
+    def job(*args):
+        info.read(session.client, key)
+
+    worker = getattr(session, "worker", None)
+    if callable(worker):
+        worker(job)
+        return
+
+    def run():
+        try:
+            job()
+        except ApiError as error:
+            if error.status == 401 and callable(getattr(session, "leave", None)):
+                session.leave("auth")
+
+    threading.Thread(target=run, daemon=True).start()
+
+
+def watch(session, player, address, report, asked, opened, settings, info=None, next_title="", auto_count=0):
     """Follows the film until it ends. False when it never began."""
     began = None
     told = seen = asked_full = False
     returns = session.returns
     away = 0
-    while not monitor.abortRequested():
-        if session.closing and began is None:
-            player.stop()
-            return True
-        try:
-            ours = player.isPlayingVideo() and player.getPlayingFile() == address
-            position, duration = (player.getTime(), player.getTotalTime()) if ours else (0, 0)
-        except RuntimeError:
-            ours = False
-        now = time.time()
-        # Kodi plays on behind the windows when the person leaves the picture. Here that means stop,
-        # also while the film is still on its way to the first frame.
-        if ours:
-            if xbmc.getCondVisibility("Window.IsActive(fullscreenvideo)"):
-                seen, away = True, 0
-            elif (seen or session.returns != returns) and not xbmc.getCondVisibility("System.ScreenSaverActive | System.DPMSActive"):
-                away += 1
-                if away > 1:
-                    player.stop()
-                    if began is None:
+    info = info or getattr(report, "playback_info", None) or PlaybackInfo()
+    next_title = next_title or getattr(report, "next_title", "")
+    auto_count = auto_count or getattr(report, "auto_count", 0)
+    commands = _Commands()
+    dialog = Overlay("stremio-overlay.xml", FOLDER, "Default", "1080i", command=commands.push)
+    trigger = UpNextTrigger()
+    auto_skipped = set()
+    suppressed = None
+    previous_position = 0.0
+    skip_shown = next_card = still_prompt = None
+    paused_for_prompt = False
+    point_known = False
+    offset = getattr(report, "offset", 0) or 0
+
+    def result(kind, automatic=False):
+        session.watch_result = {"kind": kind, "automatic": automatic}
+
+    def pause_for_prompt():
+        nonlocal paused_for_prompt
+        if not paused_for_prompt:
+            xbmc.executebuiltin("Action(PlayPause)")
+            paused_for_prompt = True
+
+    def resume_after_prompt():
+        nonlocal paused_for_prompt
+        if paused_for_prompt:
+            xbmc.executebuiltin("Action(PlayPause)")
+            paused_for_prompt = False
+
+    def seek(film_position):
+        target = max(0.0, film_position - offset)
+        player.seekTime(target)
+        return target
+
+    try:
+        while not monitor.abortRequested():
+            if session.closing:
+                player.stop()
+                return began is not None
+            try:
+                ours = player.isPlayingVideo() and player.getPlayingFile() == address
+                position, duration = (player.getTime(), player.getTotalTime()) if ours else (0, 0)
+            except RuntimeError:
+                ours = False
+            now = time.time()
+            # Kodi plays on behind the windows when the person leaves the picture. Here that means stop,
+            # also while the film is still on its way to the first frame.
+            if ours:
+                on_screen = xbmc.getCondVisibility(
+                    "Window.IsActive(fullscreenvideo) | Window.IsVisible(fullscreenvideo)")
+                if on_screen:
+                    seen, away = True, 0
+                elif (seen or session.returns != returns) and not xbmc.getCondVisibility("System.ScreenSaverActive | System.DPMSActive"):
+                    away += 1
+                    if away > 1:
+                        player.stop()
+                        if began is None:
+                            return True
+                elif not asked_full and not seen and began is not None and now - began > 2:
+                    asked_full = True
+                    xbmc.executebuiltin("ActivateWindow(fullscreenvideo)")
+            # A film still being converted has no length yet.
+            if ours and (duration > 0 or position > 0):
+                if began is None:
+                    began = now
+                    session.film = address
+                    facts["start of the film"] = "%d ms" % ((now - asked) * 1000)
+                    key = (getattr(report, "progress", None) or {}).get("key")
+                    if intro_query(key) or next_title or info.next_source:
+                        _read_info(session, info, key)
+                if not told and now - began > 5:
+                    told = True
+                    note_film(opened, settings)
+                full = duration if opened.get("mode") == "direct" else opened.get("duration") or 0
+                paused = bool(xbmc.getCondVisibility("Player.Paused"))
+                report.tick(now, position, full, paused)
+                playing = not paused
+                film_position = position + offset
+                player_settings, raw_segments, resolved_next = info.snapshot()
+                next_title = resolved_next or next_title
+                segments = fit_segments(raw_segments, full) or {}
+                active = active_segment(segments, film_position)
+                point = up_next_point(player_settings["upNextAt"], full, segments.get(OUTRO)) if next_title else None
+                if point is not None and not point_known:
+                    trigger.reset()
+                    point_known = True
+
+                command = commands.take()
+                while command:
+                    kind, value = command
+                    if kind == "still" and still_prompt:
+                        dialog.hide()
+                        still_prompt = None
+                        if value == "stop":
+                            result("decline")
+                            player.stop()
+                            return True
+                        resume_after_prompt()
+                        result("next", False)
+                        player.stop()
                         return True
-            elif not asked_full and not seen and began is not None and now - began > 2:
-                asked_full = True
-                xbmc.executebuiltin("ActivateWindow(fullscreenvideo)")
-        # A film still being converted has no length yet.
-        if ours and (duration > 0 or position > 0):
-            if began is None:
-                began = now
-                session.film = address
-                facts["start of the film"] = "%d ms" % ((now - asked) * 1000)
-            if not told and now - began > 5:
-                told = True
-                note_film(opened, settings)
-            full = duration if opened.get("mode") == "direct" else opened.get("duration") or 0
-            report.tick(now, position, full, xbmc.getCondVisibility("Player.Paused"))
-        elif began is not None:
-            # The word that it ended can come a moment after the picture is gone.
-            monitor.waitForAbort(0.3)
-            return True
-        elif now - asked > START_WAIT or (now - asked > 5 and not player.isPlaying() and not xbmc.getCondVisibility("Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)")):
-            player.stop()
-            return False
-        monitor.waitForAbort(0.5 if began else 0.2)
-    return began is not None
+                    if kind == "back":
+                        if still_prompt:
+                            dialog.hide()
+                            still_prompt = None
+                            resume_after_prompt()
+                            trigger.dismiss()
+                            result("decline")
+                        elif next_card:
+                            dialog.hide()
+                            next_card = None
+                            trigger.dismiss()
+                            result("decline")
+                        elif active:
+                            dialog.hide()
+                            skip_shown = None
+                            suppressed = (active.kind, active.range["start"], active.range["end"])
+                    elif kind == "select":
+                        if next_card:
+                            dialog.hide()
+                            result("next", False)
+                            player.stop()
+                            return True
+                        if active:
+                            dialog.hide()
+                            skip_shown = None
+                            suppressed = (active.kind, active.range["start"], active.range["end"])
+                            if active.kind == OUTRO and next_title:
+                                result("next", None)
+                                player.stop()
+                                return True
+                            own_target = seek(active.range["end"])
+                            report.tick(now, own_target, full, paused)
+                    elif kind == "action" and active:
+                        dialog.hide()
+                        skip_shown = None
+                        suppressed = (active.kind, active.range["start"], active.range["end"])
+                    command = commands.take()
+
+                if still_prompt:
+                    if now - still_prompt["at"] >= STILL_WATCHING_WAIT:
+                        dialog.hide()
+                        still_prompt = None
+                        result("decline")
+                        player.stop()
+                        return True
+                    previous_position = film_position
+                    monitor.waitForAbort(0.25)
+                    continue
+
+                if active is None:
+                    suppressed = None
+                jumped = False
+                if (player_settings["skipSegmentsAuto"] and playing and active and active.kind != OUTRO
+                        and active.kind not in auto_skipped
+                        and previous_position is not None and previous_position < active.range["start"] + 1):
+                    auto_skipped.add(active.kind)
+                    own_target = seek(active.range["end"])
+                    report.tick(now, own_target, full, paused)
+                    jumped = True
+
+                crossed = trigger.observe(film_position, point, playing)
+                if next_card and film_position < point:
+                    dialog.hide()
+                    next_card = None
+                    skip_shown = None
+                if crossed and not next_card and not jumped:
+                    skip_shown = None
+                    if should_ask_still_watching(player_settings["stillWatching"], auto_count):
+                        pause_for_prompt()
+                        still_prompt = {"at": now}
+                        dialog.present_still(next_title)
+                    else:
+                        seconds = NEXT_EPISODE_COUNTDOWN
+                        next_card = {"at": now, "seconds": seconds}
+                        dialog.present_next(next_title, seconds)
+
+                if next_card:
+                    seconds = max(0, NEXT_EPISODE_COUNTDOWN - int(now - next_card["at"]))
+                    if seconds != next_card["seconds"]:
+                        next_card["seconds"] = seconds
+                        dialog.update_countdown(seconds)
+                    if seconds <= 0:
+                        dialog.hide()
+                        result("next", True)
+                        player.stop()
+                        return True
+                elif not jumped and active and suppressed != (
+                        active.kind, active.range["start"], active.range["end"]):
+                    key = (active.kind, active.range["start"], active.range["end"])
+                    if skip_shown != key:
+                        dialog.present_skip(tv(SKIP_WORDS[active.kind]))
+                        skip_shown = key
+                else:
+                    if skip_shown:
+                        dialog.hide()
+                        skip_shown = None
+                previous_position = film_position
+            elif began is not None:
+                # The word that it ended can come a moment after the picture is gone.
+                if next_card and getattr(player, "ended", False):
+                    result("next", True)
+                monitor.waitForAbort(0.3)
+                return True
+            elif now - asked > START_WAIT or (now - asked > 5 and not player.isPlaying() and not xbmc.getCondVisibility("Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)")):
+                player.stop()
+                return False
+            monitor.waitForAbort(0.25 if began else 0.2)
+        return began is not None
+    finally:
+        dialog.hide()
 
 
 def note_film(opened, settings):

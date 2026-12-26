@@ -2554,6 +2554,56 @@
       "Play",
       "Přehrát"
     ],
+    "player_play_now": [
+      33511,
+      "Play now",
+      "Přehrát hned"
+    ],
+    "player_skip_intro": [
+      33512,
+      "Skip intro",
+      "Přeskočit úvod"
+    ],
+    "player_skip_outro": [
+      33513,
+      "Skip credits",
+      "Přeskočit titulky"
+    ],
+    "player_skip_recap": [
+      33514,
+      "Skip recap",
+      "Přeskočit rekapitulaci"
+    ],
+    "player_still_watching_body": [
+      33515,
+      "Several episodes played one after another without any input, so playback is paused.",
+      "Několik dílů proběhlo za sebou bez ovládání, proto je přehrávání pozastavené."
+    ],
+    "player_still_watching_continue": [
+      33516,
+      "Continue",
+      "Pokračovat"
+    ],
+    "player_still_watching_stop": [
+      33517,
+      "Stop",
+      "Ukončit"
+    ],
+    "player_still_watching_title": [
+      33518,
+      "Still watching?",
+      "Ještě se díváte?"
+    ],
+    "player_up_next": [
+      33519,
+      "UP NEXT",
+      "NÁSLEDUJE"
+    ],
+    "player_up_next_countdown": [
+      33520,
+      "Starts in %ss",
+      "Spustí se za %s s"
+    ],
     "profiles_add_account": [
       33501,
       "Add account",
