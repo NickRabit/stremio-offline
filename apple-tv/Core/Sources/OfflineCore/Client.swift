@@ -1,0 +1,193 @@
+import Foundation
+
+public struct ApiError: Error, Equatable, Sendable {
+    /// 0 when the server did not answer at all.
+    public let status: Int
+    public let key: String
+    public let message: String
+    public let vars: JSON
+    public let retryAfter: Int?
+    public let challenge: String?
+
+    public init(_ status: Int, _ key: String = "", message: String = "", vars: JSON = .null, retryAfter: Int? = nil, challenge: String? = nil) {
+        (self.status, self.key, self.message, self.vars, self.retryAfter, self.challenge) = (status, key, message, vars, retryAfter, challenge)
+    }
+
+    public static let unreachable = ApiError(0, "unreachable")
+    public static let foreign = ApiError(0, "foreign")
+    public static let notTheApp = ApiError(0, "not-the-app")
+    public var signedOut: Bool { status == 401 }
+}
+
+public struct Reply: Sendable {
+    public var status: Int
+    public var headers: [String: String]
+    public var cookies: [String]
+    public var body: Data
+
+    public init(status: Int = 200, headers: [String: String] = [:], cookies: [String] = [], body: Data = Data()) {
+        (self.status, self.headers, self.cookies, self.body) = (status, headers, cookies, body)
+    }
+}
+
+/// Carries one request to the server. Tests answer it themselves.
+public protocol Transport: Sendable {
+    func send(_ request: URLRequest) async throws -> Reply
+}
+
+/// Where the session's cookies are kept between starts.
+public protocol SessionStore: Sendable {
+    func load(_ base: String) -> [String: String]
+    func save(_ base: String, _ cookies: [String: String])
+}
+
+public final class Client: @unchecked Sendable {
+    public static let sessionCookie = "stremio_offline_session"
+    public static let deviceCookie = "stremio_offline_device"
+
+    public let address: Address
+    public let device: DeviceChoices
+    private let transport: Transport
+    private let store: SessionStore?
+    private let lock = NSLock()
+    private var cookies: [String: String]
+    // A change of account. An answer asked for before it changes no cookies any more.
+    private var epoch = 0
+    private var outside = false
+    private var left: (@Sendable () -> Void)?
+
+    public init(_ address: Address, transport: Transport, store: SessionStore? = nil, device: DeviceChoices = DeviceChoices()) {
+        (self.address, self.transport, self.store, self.device) = (address, transport, store, device)
+        cookies = store?.load(address.base) ?? [:]
+    }
+
+    public var signedIn: Bool { lock.withLock { cookies[Self.sessionCookie] != nil } }
+    /// Called when the server no longer knows this session.
+    public func onSignedOut(_ call: @escaping @Sendable () -> Void) { lock.withLock { left = call } }
+    /// Whether the server sees this device outside the home network.
+    public var away: Bool { lock.withLock { outside } }
+
+    /// The cookies for the player, which asks for the film itself.
+    public var playerCookies: [HTTPCookie] {
+        guard let url = URL(string: address.base), let host = url.host else { return [] }
+        return lock.withLock { cookies }.compactMap { name, value in
+            HTTPCookie(properties: [.name: name, .value: value, .domain: host, .path: "/"])
+        }
+    }
+
+    /// A separate client for one sign-in; its cookies count only once `adopt` takes them.
+    public func staged() -> Client {
+        let other = Client(address, transport: transport, device: device)
+        other.cookies = lock.withLock { cookies }.filter { $0.key == Self.deviceCookie }
+        return other
+    }
+
+    public func adopt(_ other: Client) {
+        let fresh = other.lock.withLock { other.cookies }
+        change { $0 = fresh }
+    }
+
+    /// Forgets the session. The device stays known, so its accounts can still be switched.
+    public func forgetSession() { change { $0[Self.sessionCookie] = nil } }
+
+    private func change(_ edit: (inout [String: String]) -> Void) {
+        lock.withLock {
+            edit(&cookies)
+            epoch += 1
+            store?.save(address.base, cookies)
+        }
+    }
+
+    public func request(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20) throws -> URLRequest {
+        guard let url = address.url(path) else { throw ApiError.foreign }
+        var request = URLRequest(url: url, timeoutInterval: timeout)
+        request.httpMethod = method ?? (body == nil ? "GET" : "POST")
+        request.setValue(quoted(device.name), forHTTPHeaderField: "X-Device-Name")
+        request.setValue("proxied", forHTTPHeaderField: "X-Artwork")
+        if let body {
+            request.httpBody = body.data
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let known = lock.withLock { cookies }
+        if !known.isEmpty {
+            request.setValue(known.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
+        }
+        return request
+    }
+
+    public func data(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20) async throws -> Data {
+        try await reply(path, body, method: method, timeout: timeout).body
+    }
+
+    /// Subtitles the server is still reading out of the file, or the address they have moved to.
+    public func sidecar(_ path: String) async throws -> (text: String, complete: Bool, moved: String?) {
+        let reply = try await reply(path, allowed: [410])
+        if reply.status == 410 { return ("", false, (try? JSON(data: reply.body))?["sidecarUrl"].text) }
+        return (String(decoding: reply.body, as: UTF8.self), reply.headers["x-sidecar-complete"] == "1", nil)
+    }
+
+    private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = []) async throws -> Reply {
+        let request = try request(path, body, method: method, timeout: timeout)
+        let asked = lock.withLock { epoch }
+        let reply: Reply
+        do {
+            reply = try await transport.send(request)
+        } catch let error as ApiError {
+            throw error
+        } catch {
+            if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            throw ApiError.unreachable
+        }
+        lock.withLock {
+            if asked == epoch { keep(reply.cookies) }
+            if let place = reply.headers["x-network"], ["home", "away"].contains(place) { outside = place == "away" }
+        }
+        if (200..<300).contains(reply.status) || allowed.contains(reply.status) { return reply }
+        let said = (try? JSON(data: reply.body)) ?? .null
+        if reply.status == 401, !path.hasPrefix("/api/auth/login"), !path.hasPrefix("/api/auth/pair") {
+            lock.withLock { asked == epoch ? left : nil }?()
+        }
+        throw ApiError(reply.status, said["messageKey"].string ?? "", message: said["error"].string ?? "", vars: said["vars"],
+                       retryAfter: reply.headers["retry-after"].flatMap(Int.init), challenge: said["challenge"].string ?? said["vars"]["challenge"].string)
+    }
+
+    private func keep(_ lines: [String]) {
+        let before = cookies
+        for line in lines {
+            let parts = line.split(separator: ";", maxSplits: 1).map(String.init)
+            let pair = (parts.first ?? "").split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false).map { String($0).trimmed }
+            guard pair.count == 2, !pair[0].isEmpty else { continue }
+            let gone = pair[1].isEmpty || parts.count > 1 && parts[1].lowercased().replacingOccurrences(of: " ", with: "").contains("max-age=0")
+            cookies[pair[0]] = gone ? nil : pair[1]
+        }
+        if cookies != before { store?.save(address.base, cookies) }
+    }
+
+    public func json(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20) async throws -> JSON {
+        let data = try await data(path, body, method: method, timeout: timeout)
+        if data.isEmpty { return .null }
+        do { return try JSON(data: data) } catch { throw ApiError.notTheApp }
+    }
+}
+
+/// What this device alone remembers.
+public final class DeviceChoices: @unchecked Sendable {
+    public enum Key: String, CaseIterable, Sendable {
+        case deviceName, streamSort, streamSortAway, serverConversion, subtitleSize, playerSpeed
+    }
+
+    private let read: (String) -> String?
+    private let write: (String, String?) -> Void
+    public let model: String
+
+    public init(model: String = "Apple TV", read: @escaping (String) -> String? = { _ in nil }, write: @escaping (String, String?) -> Void = { _, _ in }) {
+        (self.model, self.read, self.write) = (model, read, write)
+    }
+
+    public subscript(key: Key) -> String? {
+        get { read(key.rawValue).flatMap { $0.trimmed.isEmpty ? nil : $0 } }
+        set { write(key.rawValue, newValue?.trimmed) }
+    }
+
+    public var name: String { self[.deviceName] ?? model }
+}

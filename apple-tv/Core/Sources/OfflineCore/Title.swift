@@ -1,0 +1,350 @@
+import Foundation
+import Observation
+
+/// One film to play, from which source and where to begin.
+@MainActor
+public struct PlayOrder {
+    public let source: Source
+    /// Seconds from the beginning.
+    public let start: Double
+    public let name: String
+    /// "S01E02 · Name" for an episode.
+    public let line: String
+    public let poster: String?
+    public let key: String
+    public let kind: String
+    /// The id subtitles of addons are asked with; nothing for a title no catalogue knows.
+    public let videoId: String?
+    public let keeper: PlayKeeper
+    public let episode: Episode?
+}
+
+/// The page of one title, wherever it came from.
+@MainActor @Observable
+public final class TitleModel {
+    public enum Phase: Equatable { case loading, ready, failed(String) }
+    public enum Playing: Equatable { case idle, waiting }
+
+    public private(set) var phase = Phase.loading
+    public private(set) var meta: JSON = .null
+    public private(set) var series = Series(.null)
+    public private(set) var watched = Watched()
+    public private(set) var extras = Extras()
+    public private(set) var filmSeries: JSON = .null
+    public private(set) var extrasLoaded = false
+    /// The season on screen.
+    public private(set) var season: Int?
+    /// The episode Play is about.
+    public private(set) var episode: Episode?
+    public private(set) var position: JSON = .null
+    public private(set) var positions: [JSON] = []
+    public private(set) var ratings: [Episode: Double] = [:]
+    /// Nothing while nobody knows.
+    public private(set) var starred: Bool?
+    public private(set) var notice: String?
+    public private(set) var play = Playing.idle
+
+    // Sources
+    public private(set) var raws: [JSON] = []
+    public private(set) var asking = false
+    public private(set) var sourcesFailed = false
+    public private(set) var profiles: [JSON] = []
+    public private(set) var order = Order.largest
+    public private(set) var filter = SourceFilter()
+    /// What the person chose; nothing leaves the choice to the rule.
+    private var chosenId: String?
+    /// Opens the panel, because every source breaks the rule.
+    public var panelOpen = false
+    /// Called when a play may begin.
+    @ObservationIgnored public var begin: (PlayOrder) -> Void = { _ in }
+
+    public let texts: Texts
+    public let account: Account
+    public let preferences: Preferences
+    private let client: Client
+    private let way: Way
+    private let card: Card?
+    private var backend: (any TitleBackend)?
+    private var searches: [String: SourceSearch] = [:]
+    private var ratedSeasons = Set<Int>()
+    private var beginning = false
+    private var waiting: Task<Void, Never>?
+    private var autoplay: Bool
+    private let now: @Sendable () -> Date
+
+    public init(_ client: Client, _ way: Way, card: Card? = nil, account: Account, preferences: Preferences, _ texts: Texts, autoplay: Bool = false, now: @escaping @Sendable () -> Date = { Date() }) {
+        (self.client, self.way, self.card, self.account, self.preferences, self.texts, self.autoplay, self.now) = (client, way, card, account, preferences, texts, autoplay, now)
+    }
+
+    // What the page says
+
+    public var name: String { meta["name"].text ?? card?.name ?? "" }
+    public var isSeries: Bool { backend?.title.isSeries ?? false }
+    public var backdrop: String? { meta["background"].text ?? meta["poster"].text ?? card?.wide }
+    public var poster: String? { meta["poster"].text ?? card?.poster }
+    public var facts: String { Labels.facts(meta, texts, known: card?.year ?? "", rated: extras.raw["ratings"]["imdb"].words.isEmpty && meta["imdbRating"].words.isEmpty) }
+    public var pills: [Extras.Pill] { extras.pills(imdb: meta["imdbRating"].words, texts) }
+    public var titleLanguage: String? { Words.titleLanguage(meta["language"]) }
+    public var canStar: Bool { backend.map { $0.canStar && account.stars($0.inCatalogue) } ?? false }
+    public var episodes: [EpisodeInfo] { season.map(series.episodes) ?? [] }
+    private var target: EpisodeInfo? { series[episode] }
+
+    /// "S01E02 · Name" of the episode Play is about.
+    public var episodeLine: String { target.map { [$0.at.code, $0.name].joinedBy(" · ") } ?? "" }
+
+    /// Seconds and length of the position Play goes on from; nothing when it would start at the beginning.
+    public var resume: (position: Double, duration: Double)? {
+        let known = current.map { Sources.position(position, for: $0) } ?? position
+        guard let at = known["position"].double, resumable(at, known["duration"].double ?? 0) else { return nil }
+        return (at, known["duration"].double ?? 0)
+    }
+
+    /// Whether there is anything to take back: a stored position or a mark.
+    public var canForget: Bool { (position["position"].double ?? 0) > 0 || (episode.map { watched[$0] } ?? watched.all) }
+    /// A film that is only marked goes back at once, without the question.
+    public var forgetsSilently: Bool { (position["position"].double ?? 0) <= 0 }
+
+    /// How much of an episode was watched.
+    public func progress(_ at: Episode) -> Double? {
+        guard let backend else { return nil }
+        let key = backend.key(at), known = positions.first { $0["key"].string == key }
+        guard let known, let position = known["position"].double, let length = known["duration"].double, length > 0, position > 0 else { return nil }
+        return min(1, position / length)
+    }
+
+    // Loading
+
+    public func load() async {
+        phase = .loading
+        do {
+            var opened: Opened?
+            do {
+                opened = try await Titles.open(client, way, card: card)
+                guard let opened else { throw ApiError(404, "missing") }
+                meta = try await opened.backend.meta()
+            } catch let error as ApiError where !error.signedOut && error.status != 0 {
+                // The catalogue cannot answer for the title; the version it was opened from still can.
+                guard let own = try await Titles.open(client, way, card: card, own: true) else { throw error }
+                opened = own
+                meta = try await own.backend.meta()
+            }
+            guard let opened else { return }
+            backend = opened.backend
+            try await arrive(opened)
+        } catch is CancellationError {
+        } catch {
+            phase = .failed(texts("tv_load_error"))
+        }
+    }
+
+    private func arrive(_ opened: Opened) async throws {
+        let backend = opened.backend
+        series = backend.title.isSeries ? Series(meta) : Series(.null)
+        async let ordering: Void = readOrder()
+        async let seen = quiet { try await backend.watched() }
+        async let known = quiet { try await backend.positions(opened.wanted?.season ?? opened.season) }
+        (watched, positions) = (try await seen ?? Watched(), try await known ?? [])
+        if backend.title.isSeries {
+            episode = opened.wanted == nil && opened.season != nil ? series.next(in: opened.season!, watched) : series.nextUp(watched, positions: positions, id: backend.title.id, wanted: opened.wanted)
+            season = episode?.season ?? series.seasons.first
+        }
+        position = try await quiet { try await backend.position(episode) } ?? .null
+        phase = .ready
+        Task { await readAround() }
+        await ordering
+        search()
+        if autoplay { autoplay = false; start() }
+    }
+
+    private func readOrder() async {
+        async let known = client.sourceProfiles()
+        profiles = (try? await known) ?? []
+        order = Order.effective(account: preferences.raw["streamSort"].string, accountAway: preferences.raw["streamSortAway"].string, device: client.device[.streamSort],
+                                deviceAway: client.device[.streamSortAway], profiles: profiles.compactMap { $0["id"].text }, away: client.away)
+    }
+
+    private func readAround() async {
+        guard let backend else { return }
+        async let star = backend.starred()
+        async let films = backend.filmSeries()
+        if account.seesExtras, let found = try? await backend.extras() { extras = Extras(found) }
+        extrasLoaded = true
+        if account.seesExtras { filmSeries = (try? await films) ?? .null }
+        if canStar { starred = try? await star }
+        await rate()
+    }
+
+    private func rate() async {
+        guard let backend, let season, account.seesExtras, extras.raw.isObject, ratedSeasons.insert(season).inserted, let answer = try? await backend.seasonRatings(season) else { return }
+        ratings.merge(EpisodeRatings.match(series.episodes(season), answer)) { $1 }
+    }
+
+    /// Reads again what a play may have changed.
+    public func refresh() async {
+        guard let backend, phase == .ready else { return }
+        let before = episode
+        if let seen = try? await backend.watched() { watched = seen }
+        if let known = try? await backend.positions(season) { positions = known }
+        if before == episode, let known = try? await backend.position(episode), before == episode { position = known }
+    }
+
+    // Seasons and episodes
+
+    public func show(season: Int) {
+        guard season != self.season else { return }
+        self.season = season
+        Task {
+            await rate()
+            if let backend, !backend.inCatalogue, let known = try? await backend.positions(season), self.season == season { positions = known }
+        }
+    }
+
+    /// Play is about this episode now. What was chosen for another one no longer counts.
+    public func pick(_ at: Episode) {
+        guard at != episode, let backend else { return }
+        cancelPlay()
+        (episode, chosenId, position, before) = (at, nil, .null, nil)
+        filter = SourceFilter()
+        search()
+        Task {
+            let known = try? await backend.position(at)
+            if episode == at { position = known ?? .null }
+        }
+    }
+
+    // Sources
+
+    /// Every playable source in the order in force, narrowed by the filters.
+    public var sources: [Source] { filter.apply(everySource) }
+    public var everySource: [Source] { Sources.arrange(raws, filter.sort ?? order, titleLanguage: titleLanguage) }
+    public var rule: String? { (filter.sort ?? order).rule }
+    public var menus: [SourceFilter.Menu] { filter.menus(everySource, order: order, profiles: profiles, texts) }
+
+    /// The one the person chose.
+    public var chosen: Source? { chosenId.flatMap { id in everySource.first { $0.id == id } } }
+    /// The one Play starts when nobody chooses.
+    public var preferred: Source? {
+        let shown = sources
+        return Sources.choose(shown.isEmpty ? everySource : shown, rule, position: position, origin: origin, before: before)
+    }
+    /// What Play, From the beginning and the line under the buttons are about.
+    public var current: Source? { chosen ?? preferred }
+    private var before: Source?
+    /// The origin is a version of the film, or of the episode the page was opened with.
+    private var origin: Origin { backend?.origin ?? Origin() }
+
+    private func search() {
+        guard let backend, phase == .ready || phase == .loading else { return }
+        let key = episode?.code ?? ""
+        if let known = searches[key], known.usable(now: now()) { return take(known) }
+        let made = SourceSearch(backend.sources(target, name: name), now: now()) { [weak self] search in
+            guard let self, searches[key] === search, (episode?.code ?? "") == key else { return }
+            take(search)
+        }
+        searches[key] = made
+        take(made)
+    }
+
+    private func take(_ search: SourceSearch) {
+        raws = search.raws
+        asking = !search.done
+        sourcesFailed = search.done && search.raws.isEmpty && search.failure != nil
+        proceed()
+    }
+
+    public func retrySources() {
+        searches[episode?.code ?? ""] = nil
+        search()
+    }
+
+    public func filter(_ part: SourceFilter.Part, _ value: String) { filter.take(part, value) }
+
+    /// OK on a source only chooses it; Play starts it.
+    public func choose(_ source: Source) {
+        chosenId = source.id
+        panelOpen = false
+    }
+
+    // Playing
+
+    /// Plays from where it was left, or from the beginning. Waits for the sources when it has to.
+    public func start(beginning: Bool = false) {
+        self.beginning = beginning
+        play = .waiting
+        if raws.isEmpty, !asking { retrySources() }
+        waiting?.cancel()
+        waiting = Task { [weak self] in
+            while !Task.isCancelled, let self, play == .waiting {
+                proceed()
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        proceed()
+    }
+
+    public func cancelPlay() {
+        waiting?.cancel()
+        (waiting, play) = (nil, .idle)
+    }
+
+    private func proceed() {
+        guard play == .waiting, let backend, let search = searches[episode?.code ?? ""] else { return }
+        let all = everySource
+        guard chosen != nil || search.enough(all, rule, stableKey: position["stableKey"].text ?? origin.stableKey, awaited: !origin.isEmpty && Sources.from(origin, all) == nil, now: now()) else { return }
+        guard let source = current, let keeper = backend.keeper(episode, source) else {
+            if search.done {
+                cancelPlay()
+                if Sources.needsChoice(all, current) { panelOpen = true } else { say(texts(sourcesFailed ? "player_sources_failed" : "sources_none")) }
+            }
+            return
+        }
+        cancelPlay()
+        let stored = Sources.position(position, for: source), at = stored["position"].double ?? 0
+        begin(PlayOrder(source: source, start: !beginning && resumable(at, stored["duration"].double ?? 0) ? at : 0, name: name, line: episodeLine, poster: poster,
+                        key: backend.key(episode), kind: backend.title.kind, videoId: backend.inCatalogue ? target?.videoId ?? episode.map { "\(backend.title.id):\($0.season):\($0.number)" } ?? backend.title.id : nil,
+                        keeper: keeper, episode: episode))
+    }
+
+    /// The episode after the one that is playing.
+    public var next: EpisodeInfo? { episode.flatMap { series.after($0) }.flatMap { series[$0] } }
+
+    /// Goes on to the next episode from a source like the one that has just played.
+    public func goOn(from source: Source) {
+        guard let next else { return }
+        pick(next.at)
+        (before, season) = (source, next.at.season)
+        start(beginning: false)
+    }
+
+    // Marks
+
+    public func say(_ text: String?) { notice = text }
+
+    public func toggleStar() async {
+        guard let backend, let was = starred else { return }
+        starred = !was
+        do { try await backend.star(!was, name: name, poster: poster) } catch {
+            starred = was
+            say(texts("tv_err_generic"))
+        }
+    }
+
+    public func finish() async { await change { try await $0.finish(self.episode, name: self.name, poster: self.poster) } }
+    public func forget() async { await change { try await $0.forget(self.episode, also: self.isSeries ? [] : self.card?.forgetKeys ?? []) } }
+
+    /// Marks one episode, or a whole season.
+    public func mark(_ seen: Bool, _ at: Episode?, season: Int? = nil) async {
+        await change { self.watched = try await $0.mark(seen, at, season: season) }
+    }
+
+    private func change(_ work: (any TitleBackend) async throws -> Void) async {
+        guard let backend else { return }
+        do {
+            try await work(backend)
+            say(nil)
+            await refresh()
+        } catch {
+            say(texts("tv_err_generic"))
+        }
+    }
+}

@@ -1,0 +1,79 @@
+import XCTest
+@testable import OfflineCore
+
+@MainActor final class SignInTests: XCTestCase {
+    private let server = FakeServer()
+    private var entered: [String] = []
+    private func page(_ pause: @escaping @Sendable (Duration) async throws -> Void = { _ in try await Task.sleep(for: .milliseconds(1)) }) -> SignInModel {
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        server.on("GET /api/auth/me", ["username": "probe", "role": "admin"])
+        let server = server
+        return SignInModel(server: "http://tv.test:8090", english, make: { Client($0, transport: server) }, pause: pause) { [weak self] in self?.entered.append($1.name) }
+    }
+
+    func testSignsInWithANameAndAPassword() async {
+        server.on("POST /api/auth/login", ["ok": true], cookies: ["stremio_offline_session=a"])
+        let page = page()
+        await page.signIn()
+        XCTAssertEqual(page.missing, .username)
+        (page.username, page.password) = ("probe", "x")
+        await page.signIn()
+        XCTAssertEqual(entered, ["probe"])
+        XCTAssertEqual(page.check, .found("0.9.2"))
+        XCTAssertEqual(server.bodies("POST /api/auth/login").first?["remember"], true)
+    }
+
+    func testSaysWhatWentWrong() async {
+        server.on("POST /api/auth/login", ["messageKey": "err.badCredentials"], status: 401)
+        let page = page()
+        (page.username, page.password) = ("probe", "x")
+        await page.signIn()
+        XCTAssertEqual(page.error, english("tv_err_bad_credentials"))
+        XCTAssertFalse(page.busy)
+        page.server = "films example"
+        await page.look()
+        XCTAssertEqual(page.check, .failed(english("tv_err_unreachable")))
+    }
+
+    func testAsksForTheSecondFactor() async {
+        server.on("POST /api/auth/login", ["messageKey": "err.secondFactorRequired", "challenge": "c1"], status: 401)
+        server.on("POST /api/auth/login/code", ["ok": true], cookies: ["stremio_offline_session=a"])
+        let page = page()
+        (page.username, page.password) = ("probe", "x")
+        await page.signIn()
+        XCTAssertTrue(page.asksCode)
+        page.code = "123 456"
+        await page.sendCode()
+        XCTAssertEqual(server.bodies("POST /api/auth/login/code").first?["code"], "123456")
+        XCTAssertEqual(entered, ["probe"])
+    }
+
+    func testPairsWithAPhone() async {
+        server.on("POST /api/auth/pair/start", ["code": "ABCD2345", "pollToken": "t", "expiresIn": 300, "interval": 2])
+        server.on("POST /api/auth/pair/poll", ["status": "pending"])
+        let page = page()
+        page.startPairing()
+        await until("code") { if case .waiting(let code, let link, _, _) = page.pairing { return code == "ABCD 2345" && link == "http://tv.test:8090/?pair=ABCD2345" } else { return false } }
+        await until("polled") { self.server.lines.contains("POST /api/auth/pair/poll") }
+        server.on("POST /api/auth/pair/poll", ["status": "approved"], cookies: ["stremio_offline_session=a"])
+        await until("signed in") { self.entered == ["probe"] }
+    }
+
+    func testAnAbandonedPairingIsTakenBack() async {
+        server.on("POST /api/auth/pair/start", ["code": "ABCD2345", "pollToken": "t"])
+        server.on("POST /api/auth/pair/cancel", ["ok": true])
+        let page = page { _ in try await Task.sleep(for: .seconds(60)) }
+        page.startPairing()
+        await until("code") { if case .waiting = page.pairing { return true } else { return false } }
+        page.cancelPairing()
+        await until("cancelled") { self.server.lines.contains("POST /api/auth/pair/cancel") }
+        XCTAssertEqual(page.pairing, .idle)
+        XCTAssertEqual(entered, [])
+    }
+
+    func testAnOlderServerCannotPair() async {
+        let page = page()
+        page.startPairing()
+        await until("failed") { page.pairing == .failed(english("pair_unsupported")) }
+    }
+}
