@@ -26,7 +26,7 @@ Simkl was declined on 2026-12-19.
 | State | Item | What remains |
 | --- | --- | --- |
 | In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2. Titles of Jellyfin, Emby and Plex come next. |
-| In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. Left: a threat model and an outside review, scans of Kotlin and Gradle dependencies, `actionlint`, HSTS, signed desktop packages. |
+| In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. Left: a threat model and an outside review, a scan of the Kotlin code (waits for CodeQL), HSTS, signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
 | Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
 | Proposed | [Backups](#backups) | Restore from the app, then a backup as one encrypted download. |
@@ -115,7 +115,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
-| In progress | Security assurance and release supply chain | Used by every release since v0.8.45: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit. Still open: scans of Kotlin and of Gradle dependencies, `actionlint`, HSTS, signatures on images and desktop packages where credentials exist, a written threat model and an adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
+| In progress | Security assurance and release supply chain | Used by every release since v0.8.45: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit, and the TV app's libraries are scanned like the image. Still open: a scan of the Kotlin code, HSTS, signatures on images and desktop packages where credentials exist, a written threat model and an adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
 | Implemented | Roles and library rights | Roles made of four rights (Viewer, Downloader, Library manager and up to 20 custom ones beside the Administrator), given to an account and changeable for one library, so somebody can look after a library without being an administrator (0.8.73). Changes on media servers build on it. See [Accounts](users.md#roles) and the [specification](roles-permissions-spec.md), part A. |
 | Implemented | Changes on media servers | Deleting a title with its files on Jellyfin, Emby and Plex is done (0.8.74), and so is telling the server which film or series a title is and having it look up what is missing (0.8.75). The favourites, watched marks and ratings of one chosen account can be sent to the server, and every account can rate films and series from 1 to 10 (0.8.76). Everything that writes to a server is off by default for each connection (see [Deleting](users.md#deleting-on-a-media-server) and [Identifying](users.md#identifying-on-a-media-server) on a media server and [Sending marks](users.md#sending-marks-to-a-media-server)). Titles whose files are also in a local library can be moved and renamed, and their favourites, positions and ratings follow them (0.8.79, see [Moving](users.md#moving-and-renaming-on-a-media-server)); two later reviews found cases where they did not, fixed in 0.8.80 and 0.9.1. Tried on throwaway servers on 2026-12-25, the later fixes only by tests. Web and desktop only. [Specification](roles-permissions-spec.md), part B. |
 | In progress | One title detail | The library, the catalogue and media servers should show a title the same way and offer the same actions, on every client. The own library shows the catalogue's episode names, pictures, synopses and ratings since 0.9.2. See [One title detail](#one-title-detail). |
@@ -1544,10 +1544,12 @@ release as security-hardened or production-ready.
    or Gradle cache restored into a release (the FFmpeg caches, keyed by the
    build script, stay); step outputs reaching the shell through the
    environment; and a seven-day Dependabot cooldown, which security updates
-   skip. Still open: `actionlint`, zizmor's `$/` self-repository syntax for the
-   release path's reusable workflows (turned off in `.github/zizmor.yml` until
-   a release can try it), and CodeQL for Kotlin, whose traced Gradle build
-   could not resolve the Kotlin Compose plugin while the ordinary build does.
+   skip. Since 0.9.3 actionlint 1.7.12 runs in the same job, pinned by digest,
+   with shellcheck over every `run` step. It found a check that could never
+   fail: a line starting with `!` does not stop a script, so the AppImage would
+   have passed with its sandbox turned off. Still open: zizmor's `$/`
+   self-repository syntax for the release path's reusable workflows (turned off
+   in `.github/zizmor.yml` until a release can try it).
 
 2. **Publish verifiable release artifacts.**
    Build with BuildKit SBOM and maximum provenance, generate SHA-256 checksums
@@ -1613,8 +1615,25 @@ release as security-hardened or production-ready.
    clean scan for each one; the run summary records the digests, the scanner and
    the age of its database. The weekly scan uses the same version and policy.
    `SECURITY.md` lists what no scan covers. Releases since v0.8.45 have gone
-   through this gate. Still open: Kotlin, Gradle
-   dependencies, and an arm64 build in the weekly scan.
+   through this gate. Since 0.9.3 the libraries inside the Android TV app are
+   scanned with the same policy for every change to the app, every week and
+   before a release, and the weekly image scan builds arm64 too. The first run
+   found CVE-2026-102554 in the Guava that Media3 brings along. The app reads no
+   serialized Java objects, which is what the flaw needs; it carries a fixed
+   version all the same.
+
+   Still open: CodeQL for Kotlin. Looked at again on 2026-12-26 with CodeQL
+   2.27.7, the newest release. It has no mode without a build for Kotlin, so it
+   has to watch Gradle compile the app, and that release supports Kotlin up to
+   2.4.2x while the app uses 2.5.0. Support for 2.5.0 was announced for 2.27.8,
+   then withdrawn because it needed more work
+   ([issue](https://github.com/github/codeql/issues/23167),
+   [pull request](https://github.com/github/codeql/pull/23511)), and is not
+   expected before January 2027. Going back to an older Kotlin only to be
+   scanned is not worth it. In December the build also stopped earlier, when
+   Gradle under CodeQL's tracer could not download the Kotlin Compose plugin;
+   the reason was not found, and it is the first thing to check once 2.5.0 is
+   supported.
 
 4. **Write the threat model and request an adversarial release review.**
    Document assets, actors and trust boundaries for the browser, server,

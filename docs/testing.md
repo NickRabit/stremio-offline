@@ -438,7 +438,8 @@ path does not duplicate the checks.
 Jobs:
 
 1. `check` -- type-check both workspaces, run the server suite and the web unit
-   suite. Roughly one to two minutes.
+   suite. Roughly one to two minutes. Beside it, `workflows` runs zizmor and
+   actionlint over the workflow files.
 2. `windows` -- the server and desktop suites on `windows-latest`. Their
    temporary files go to `runner.temp` on the local `D:` drive rather than the
    default `%TEMP%` on `C:`, the network-attached OS disk whose flushes are ten
@@ -457,8 +458,8 @@ pull request branch, so updating them is not a local-environment chore.
 
 Android CI runs packaging (`assembleDebug assembleRelease`, including R8) beside
 unit tests and lint (`testDebugUnitTest lintDebug`). The final `build` check keeps
-the existing required-check name and fails if either matrix job fails, is cancelled,
-or is skipped. The partial-signing-configuration check remains in the packaging job.
+the existing required-check name and fails if either matrix job or the scan of the
+app's libraries fails, is cancelled, or is skipped. The partial-signing-configuration check remains in the packaging job.
 
 Gradle task output caching is enabled. `gradle/actions/setup-gradle` persists the
 Gradle User Home, including the local build cache, with separate matrix cache keys.
@@ -469,8 +470,9 @@ cache effectiveness. Configuration caching is not enabled.
 Release packages build alongside the Docker image after version validation. Each
 package job verifies its output before uploading a run-local artifact, including
 the corresponding FFmpeg sources. Only the publishing job has release write access;
-it waits for the image workflow and all package jobs. Missing Android signing secrets
-still omit the APK without failing the release. GitHub Release publication waits for
+it waits for the image workflow, the scan of the Android TV libraries and all package
+jobs. Missing Android signing secrets fail the release unless `RELEASE_WITHOUT_APK`
+names its tag. GitHub Release publication waits for
 all package checks; Docker publication retains its existing CI and image checks.
 Existing release assets are never overwritten on a rerun.
 
