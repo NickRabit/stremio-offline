@@ -23,8 +23,8 @@ The pages, texts, colours and icons follow the Android TV app. `python3 sync_tv.
 folder takes the shared texts, colours and icons over from it, and a test fails when they
 drift. Only what the TV app has no words for lives in `strings.json`, in English and Czech.
 
-A film the server has to convert plays and resumes, but cannot be seeked and shows no
-length.
+MP4, MKV, WebM, TS, AVI, MPEG, Windows Media and FLV play as they are. A film the server
+has to convert plays and resumes, but cannot be seeked and shows no length.
 
 ## Build and test
 
