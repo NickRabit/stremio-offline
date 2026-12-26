@@ -71,7 +71,7 @@ struct PlayerPage: View {
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Task { await player.close() } }
         .onPlayPauseCommand { player.toggle(); if !player.playing { show() } }
-        .onExitCommand { back() }
+        .onBack { back() }
         .task(id: touched) {
             guard controls || strip else { return }
             try? await Task.sleep(for: .seconds(controls ? 5 : 2))

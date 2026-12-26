@@ -422,8 +422,11 @@ final class SavingModel: ChoiceModel {
 
     /// The library the server itself would save a source to.
     static func home(_ source: JSON) -> String? { source["downloadTarget"]["libraryId"].text ?? source["downloadLibraryId"].text }
-    static func canSave(_ raw: JSON) -> Bool { raw["playable"].isTrue && (raw["remoteItem"].isObject ? raw["capabilities"]["downloadToLibrary"].isTrue : raw["kind"].string != "library") }
-    private var versions: [JSON] { (copy?.versions ?? []).filter(Self.canSave) }
+    static func canSave(_ raw: JSON, debrid: Bool = false) -> Bool {
+        if raw["remoteItem"].isObject { return raw["playable"].isTrue && raw["capabilities"]["downloadToLibrary"].isTrue }
+        return raw["kind"].string != "library" && (raw["playable"].isTrue || debrid && raw["kind"].string == "torrent")
+    }
+    private var versions: [JSON] { (copy?.versions ?? []).filter { Self.canSave($0) } }
 
     private var versionNames: [String] {
         let plain = versions.map { [$0["name"].text ?? $0["title"].text ?? texts("tv_version"), Labels.size(Words.size($0), texts)].joinedBy(" · ") }

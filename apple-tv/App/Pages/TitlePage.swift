@@ -45,7 +45,7 @@ struct TitlePage: View {
         .over($film, closed: { listen(); Task { await model.refresh(); session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
         .over($opened, closed: { Task { await model.refresh() } }) { PageOf($0).environment(session) }
         .onPlayPauseCommand { model.start() }
-        .onExitCommand(perform: model.play == .waiting ? { model.cancelPlay() } : nil)
+        .onBack(perform: model.play == .waiting ? { model.cancelPlay() } : nil)
     }
 
     /// The player takes the starts over while it is open, to play them in itself.

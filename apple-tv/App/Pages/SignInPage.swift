@@ -27,7 +27,7 @@ struct SignInPage: View {
         .onChange(of: model.asksCode) { _, asks in focus = asks ? .code : .username }
         .onChange(of: model.pairing == .idle) { _, idle in focus = idle ? .phone : .cancel }
         .onChange(of: focus) { before, _ in if before == .address { Task { await model.look() } } }
-        .onExitCommand(perform: model.pairing != .idle ? { model.cancelPairing() } : model.asksCode ? { model.leaveCode() } : nil)
+        .onBack(perform: model.pairing != .idle ? { model.cancelPairing() } : model.asksCode ? { model.leaveCode() } : nil)
     }
 
     @ViewBuilder private var status: some View {

@@ -120,7 +120,7 @@ extension TitleModel {
         if let server = backend as? ServerBackend { return server.title.isSeries || saveable != nil }
         return backend.inCatalogue && (saveable != nil || !meta["videos"].items.isEmpty && isSeries)
     }
-    private var saveable: Source? { current.flatMap { SavingModel.canSave($0.raw) ? $0 : nil } }
+    private var saveable: Source? { current.flatMap { SavingModel.canSave($0.raw, debrid: preferences.raw["realDebridConfigured"].isTrue) ? $0 : nil } }
     public var canList: Bool { inCatalogue && account.savesToLibrary }
     public var canFollow: Bool { follow != nil }
     public var isFollowed: Bool { follow?.isObject == true }

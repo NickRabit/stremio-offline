@@ -212,6 +212,15 @@ struct PanelRow<Inside: View>: View {
 }
 
 extension View {
+    /// Back on the remote, and Escape on a keyboard, which would otherwise close a whole cover past `onExitCommand`.
+    func onBack(perform act: (() -> Void)?) -> some View {
+        onExitCommand(perform: act).onKeyPress(.escape) {
+            guard let act else { return .ignored }
+            act()
+            return .handled
+        }
+    }
+
     /// Shows a page or a panel over this one. The system keeps the focus inside and gives it back.
     func over<Item: Identifiable, Page: View>(_ item: Binding<Item?>, clear: Bool = false, closed: (() -> Void)? = nil, @ViewBuilder page: @escaping (Item) -> Page) -> some View {
         fullScreenCover(item: item, onDismiss: closed) { one in page(one).presentationBackground(clear ? AnyShapeStyle(.clear) : AnyShapeStyle(Tone.bg.color)) }

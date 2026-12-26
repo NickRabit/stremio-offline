@@ -121,7 +121,7 @@ struct SearchPage: View {
             }
         }
         .focusSection()
-        .onExitCommand(perform: expanded ? { expanded = false; Task { await claim($focus, .strip) } } : nil)
+        .onBack(perform: expanded ? { expanded = false; Task { await claim($focus, .strip) } } : nil)
         .onDisappear {
             // The line leaves once every source has answered, and takes the focus with it.
             expanded = false

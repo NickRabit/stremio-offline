@@ -119,6 +119,14 @@ import XCTest
         XCTAssertTrue(said.isEmpty)
     }
 
+    func testWhatCanBeQueued() {
+        let torrent: JSON = ["kind": "torrent", "playable": false]
+        XCTAssertFalse(SavingModel.canSave(torrent))
+        XCTAssertTrue(SavingModel.canSave(torrent, debrid: true))
+        XCTAssertFalse(SavingModel.canSave(stream("own", kind: "library"), debrid: true))
+        XCTAssertFalse(SavingModel.canSave(version("x", 1, allowed: false), debrid: true))
+    }
+
     // A series
 
     private let videos: [JSON] = [["id": "tt2:0:1", "season": 0, "episode": 1], ["id": "tt2:1:1", "season": 1, "episode": 1, "title": "One"], ["id": "tt2:1:2", "season": 1, "episode": 2], ["id": "tt2:2:1", "season": 2, "episode": 1]]

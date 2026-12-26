@@ -77,7 +77,7 @@ struct Shell: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .focusSection()
-            .onExitCommand { rail = .section(section) }
+            .onBack { rail = .section(section) }
         }
         .frame(width: 1920, height: 1080).ignoresSafeArea().appBackground()
         .overlay(alignment: .bottom) {
@@ -86,6 +86,9 @@ struct Shell: View {
                     .background(Tone.panel2.color, in: Capsule()).overlay { Capsule().strokeBorder(Tone.line.color, lineWidth: 2) }.padding(.bottom, 27.dp)
             }
         }
+        #if DEBUG
+        .modifier(OpensAtStart())
+        #endif
         .onChange(of: phase) { _, now in
             if now == .background { left = Date() } else if now == .active, let gone = left {
                 left = nil
@@ -108,7 +111,7 @@ struct Shell: View {
         .padding(.vertical, 27.dp).padding(.horizontal, 11.dp).frame(width: 60.dp).frame(maxHeight: .infinity)
         .background(Tone.panel.color.opacity(0.6))
         .focusSection()
-        .onExitCommand(perform: leaving ? nil : { leave() })
+        .onBack(perform: leaving ? nil : { leave() })
         .onChange(of: rail) { before, now in
             // The rail is entered at the page on screen, whatever was nearest.
             if before == nil, now != nil, now != .section(section) { rail = .section(section) }
@@ -184,3 +187,15 @@ struct Face: View {
             .background(LinearGradient(colors: [Tone.accent.color, Tone.plum.color], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
     }
 }
+
+#if DEBUG
+/// Opens a title at once, "series/tt1234567" in ATV_OPEN, to look at it without walking there.
+private struct OpensAtStart: ViewModifier {
+    @Environment(Session.self) private var session
+    @State private var opened = ProcessInfo.processInfo.environment["ATV_OPEN"].flatMap { said -> Opening? in
+        let parts = said.split(separator: "/", maxSplits: 1).map(String.init)
+        return parts.count == 2 ? Opening(way: .title(TitleRef(parts[0], parts[1]), nil, Origin()), card: nil) : nil
+    }
+    func body(content: Content) -> some View { content.over($opened) { PageOf($0).environment(session) } }
+}
+#endif

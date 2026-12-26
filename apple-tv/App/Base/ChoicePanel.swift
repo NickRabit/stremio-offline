@@ -31,7 +31,7 @@ struct ChoicePanel: View {
             }
         }
         .task { await model.load() }
-        .onExitCommand { if !model.back() { close() } }
+        .onBack { if !model.back() { close() } }
     }
 
     @ViewBuilder private func row(for one: ChoiceRow) -> some View {

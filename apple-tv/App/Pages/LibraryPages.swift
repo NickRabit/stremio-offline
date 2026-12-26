@@ -41,7 +41,7 @@ struct LibraryPage: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .onExitCommand(perform: levels.isEmpty ? nil : { levels.removeLast(); steps += 1 })
+            .onBack(perform: levels.isEmpty ? nil : { levels.removeLast(); steps += 1 })
         }
         .padding(.top, Look.topEdge).padding(.horizontal, Look.sideEdge)
         .task {
