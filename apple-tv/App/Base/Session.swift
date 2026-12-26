@@ -15,6 +15,8 @@ final class Session {
     var changes = 0
     /// A film is on screen; nothing is asked for in the background.
     var isPlaying = false
+    /// The last player storing where its film stopped.
+    @ObservationIgnored var closing: Task<Void, Never>?
 
     /// The language was just changed in the settings, so they open again at the same row.
     let returnsToLanguage: Bool
@@ -59,6 +61,8 @@ final class Entrance {
     private let stored = UserDefaults.standard
     private var texts = Texts(Locale.preferredLanguages.first ?? "en")
     private var confirming = false
+    /// Grows with every step from one place to another, so that a late answer to an older one changes nothing.
+    private var turn = 0
 
     init() {
         #if DEBUG
@@ -75,32 +79,44 @@ final class Entrance {
         Client(address, transport: Web(), store: Keys(), device: DeviceChoices(model: "Apple TV", read: { UserDefaults.standard.string(forKey: $0) }, write: { UserDefaults.standard.set($1, forKey: $0) }))
     }
 
+    private func step() -> Int {
+        turn += 1
+        return turn
+    }
+
     func open() async {
+        let mine = step()
         guard let base = stored.string(forKey: "server"), let address = Address(base) else { return signIn() }
         let client = client(address)
-        guard client.signedIn else { return await nobodyIsHere(client) }
+        guard client.signedIn else { return await nobodyIsHere(client, mine) }
         do {
             let account = Account(try await client.me())
+            guard mine == turn else { return }
             if let unfinished = account.unfinished {
                 client.forgetSession()
                 return signIn(accountError(unfinished))
             }
-            await enter(client, account)
+            await enter(client, account, mine)
         } catch let error as ApiError where error.signedOut {
+            guard mine == turn else { return }
             client.forgetSession()
-            await nobodyIsHere(client, texts("tv_err_session_expired"))
+            await nobodyIsHere(client, mine, texts("tv_err_session_expired"))
         } catch {
-            place = .offline(address.base)
+            if mine == turn { place = .offline(address.base) }
         }
     }
 
     /// The accounts the device still remembers, or a sign-in when there are none.
-    private func nobodyIsHere(_ client: Client, _ error: String? = nil) async {
+    private func nobodyIsHere(_ client: Client, _ mine: Int, _ error: String? = nil) async {
         do {
-            if !(try await client.profiles())["profiles"].items.isEmpty { return place = .chooser(client) }
+            let known = try await client.profiles()["profiles"].items
+            guard mine == turn else { return }
+            if !known.isEmpty { return place = .chooser(client) }
         } catch let error as ApiError where error.key == "unreachable" {
-            return place = .offline(client.address.base)
+            if mine == turn { place = .offline(client.address.base) }
+            return
         } catch {}
+        guard mine == turn else { return }
         signIn(error)
     }
 
@@ -109,35 +125,44 @@ final class Entrance {
     /// Signs another account in; Back returns to where it was asked for.
     func addAccount() {
         let before = place
-        ask { [weak self] in self?.place = before }
+        ask { [weak self] in
+            guard let self else { return }
+            _ = step()
+            place = before
+        }
     }
 
     private func ask(_ error: String? = nil, leave: (() -> Void)? = nil) {
         let server = stored.string(forKey: "server") ?? ""
+        _ = step()
         place = .signIn(SignInModel(server: server, texts, error: error, leave: leave, make: { [self] in client($0) }) { [weak self] staged, account in
             guard let self else { return }
             let client = client(staged.address)
             client.adopt(staged)
             stored.set(client.address.base, forKey: "server")
-            Task { await self.enter(client, account) }
+            let mine = step()
+            Task { await self.enter(client, account, mine) }
         })
     }
 
-    private func enter(_ client: Client, _ account: Account, toLanguage: Bool = false) async {
+    private func enter(_ client: Client, _ account: Account, _ mine: Int, toLanguage: Bool = false) async {
         let session = Session(client, account, texts, returnsToLanguage: toLanguage)
         await session.readPreferences()
+        guard mine == turn else { return }
         texts = session.texts
         session.ended = { [weak self, weak session] ending in
             guard let self, let session else { return }
             Task { @MainActor in await self.accountEnded(session, ending) }
         }
         session.again = { [weak self] toLanguage in
+            guard let self else { return }
+            let mine = step()
             Task {
-                guard let self, let now = (try? await client.me()).map(Account.init) else { return }
-                await self.enter(client, now, toLanguage: toLanguage)
+                guard let now = (try? await client.me()).map(Account.init), mine == self.turn else { return }
+                await self.enter(client, now, mine, toLanguage: toLanguage)
             }
         }
-        client.onSignedOut { [weak self] in Task { @MainActor in await self?.refused(session) } }
+        client.onSignedOut { [weak self, weak session] in Task { @MainActor in if let session { await self?.refused(session) } } }
         if !account.knowsDevice { Task { try? await client.rememberDevice() } }
         place = .inside(session)
     }
@@ -152,10 +177,11 @@ final class Entrance {
 
     private func accountEnded(_ session: Session, _ ending: Session.Ending) async {
         guard case .inside(let now) = place, now === session else { return }
+        let mine = step()
         session.client.forgetSession()
         switch ending {
         case .unfinished(let reason): signIn(accountError(reason))
-        case .expired: await nobodyIsHere(session.client, texts("tv_err_session_expired"))
+        case .expired: await nobodyIsHere(session.client, mine, texts("tv_err_session_expired"))
         }
     }
 
@@ -171,9 +197,10 @@ final class Entrance {
 
     func signOut() async {
         guard case .inside(let session) = place else { return }
-        let client = session.client, others = try? await client.signOut()
+        let mine = step(), client = session.client, others = try? await client.signOut()
         client.forgetSession()
-        if others == 0 { client.forgetDevice(); signIn() } else { await nobodyIsHere(client) }
+        guard mine == turn else { return }
+        if others == 0 { client.forgetDevice(); signIn() } else { await nobodyIsHere(client, mine) }
     }
 
     /// Nobody of those the device remembers stays.

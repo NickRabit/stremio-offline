@@ -7,22 +7,26 @@ struct FeedPage: View {
     @State private var model: FeedModel
     @State private var opened: Opening?
     @State private var seen = false
+    /// Finds out what a card leads to; a star may stand for a folder that has to be read first.
+    @State private var looking: Task<Void, Never>?
     @FocusState private var focus: GridSpot?
     @Environment(\.entered) private var entered
+    @Environment(\.isOnScreen) private var isOnScreen
 
     init(_ session: Session, _ feed: FeedModel.Feed) { _model = State(initialValue: FeedModel(session.client, feed, session.texts)) }
 
     var body: some View {
         let texts = session.texts, isResume = model.feed == .resume
         GridPage(eyebrow: texts(isResume ? "nav_resume" : "nav_favorites"), title: model.title, grid: model.grid, shape: isResume ? .wide : .poster, focus: $focus) { card in
-            Task {
-                if let way = await model.destination(for: card) {
+            looking?.cancel()
+            looking = Task {
+                if let way = await model.destination(for: card), !Task.isCancelled {
                     opened = Opening(way: way, card: card, autoplay: isResume && !card.pending && session.preferences.resumePlays)
                 }
             }
         } buttons: {
             ForEach(FeedModel.Filter.allCases, id: \.self) { one in
-                FocusButton(model.label(one), one == model.filter ? .primary : .normal) { model.choose(one) }.focused($focus, equals: .button(one.rawValue))
+                FocusButton(model.label(one), one == model.filter ? .primary : .normal) { looking?.cancel(); model.choose(one) }.focused($focus, equals: .button(one.rawValue))
             }
         } empty: {
             VStack(alignment: .leading, spacing: 6.dp) {
@@ -32,6 +36,7 @@ struct FeedPage: View {
             }
         }
         .task { model.load() }
+        .onChange(of: isOnScreen) { _, now in if !now { looking?.cancel() } }
         .onChange(of: entered, initial: true) { _, now in
             guard now > 0 else { return }
             if seen { model.grid.refresh() } else { seen = true }

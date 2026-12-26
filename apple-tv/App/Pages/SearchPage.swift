@@ -63,7 +63,7 @@ struct SearchPage: View {
         .onChange(of: isActive, initial: true) { _, now in model.setActive(now) }
         .onDisappear { if opened == nil, choosing == nil { model.leave() } }
         .onChange(of: focus) { before, now in
-            if let now { last = now } else if case .hit? = before { regain() }
+            if let now { last = now } else if case .hit(let id)? = before { regain(id) }
             if case .hit(let id)? = now { model.reached(id, columns: columns) }
         }
         .over($opened) { PageOf($0).environment(session) }
@@ -82,10 +82,11 @@ struct SearchPage: View {
     private var showsRecent: Bool { !model.isSubmitted && typed.trimmingCharacters(in: .whitespaces).isEmpty && !model.recent.isEmpty }
 
     /// The focused card may have been merged into another one.
-    private func regain() {
+    private func regain(_ lost: String) {
         Task {
             try? await Task.sleep(for: .milliseconds(60))
-            guard focus == nil, isActive, choosing == nil else { return }
+            // A card that is still there was left on purpose, for the rail.
+            guard !(model.hits + model.strangers).contains(where: { $0.id == lost }), focus == nil, isActive, choosing == nil else { return }
             if let id = model.focused ?? model.hits.first?.id { await claim($focus, .hit(id)) } else { await claim($focus, .field) }
         }
     }

@@ -168,20 +168,38 @@ public struct FileBackend: TitleBackend {
 
     public func sources(_ at: EpisodeInfo?, name: String) -> [SourceSearch.Question] {
         let client = client, path = path
-        return [{
-            let found = try await client.fileSource(path)
-            return .init(sources: [found.with("sourceId", found["id"].text == nil ? found["sourceId"] : found["id"]).with("kind", "library").with("playable", true).with("localPath", .string(path))])
-        }]
+        return [{ .init(sources: [try await Self.source(client, path)]) }]
+    }
+
+    static func source(_ client: Client, _ path: String) async throws -> JSON {
+        let found = try await client.fileSource(path)
+        return found.with("sourceId", found["id"].text == nil ? found["sourceId"] : found["id"]).with("kind", "library").with("playable", true).with("localPath", .string(path))
     }
 
     public func keeper(_ at: Episode?, _ source: Source) -> PlayKeeper? { PlayKeeper(client, .title("file:" + path, stableKey: nil, mediaSource: nil), server: nil) }
 }
 
-/// A folder of several unbound files, opened as one local title with its files listed.
+/// Where the files of a folder were left.
+final class FilePlaces: @unchecked Sendable {
+    private let lock = NSLock()
+    private var known: [String: JSON]
+
+    init(_ files: [JSON]) {
+        known = Dictionary(files.compactMap { one in one["progress"].isObject ? (one["path"].words, one["progress"]) : nil }, uniquingKeysWith: { one, _ in one })
+    }
+
+    subscript(path: String) -> JSON {
+        get { lock.withLock { known[path] ?? .null } }
+        set { lock.withLock { known[path] = newValue } }
+    }
+}
+
+/// A folder of several unbound files: the episodes of a series, or the versions of one film when none of them has a number.
 struct LocalFolderBackend: TitleBackend {
     struct Entry: Sendable {
-        let at: Episode
-        let path: String
+        let at: Episode?
+        /// The largest first.
+        let copies: [String]
         let name: String
         let poster: String?
     }
@@ -190,24 +208,35 @@ struct LocalFolderBackend: TitleBackend {
     let path: String
     let card: Card?
     let entries: [Entry]
-    public var title: TitleRef { TitleRef("series", "local:" + path) }
-    public var origin: Origin { Origin(path: path) }
-    public var inCatalogue: Bool { false }
-    public var canStar: Bool { false }
+    private let isSeries: Bool
+    private let places: FilePlaces
+    var title: TitleRef { TitleRef(isSeries ? "series" : "movie", "local:" + path) }
+    var origin: Origin { Origin(path: isSeries ? path : file(nil)) }
+    var inCatalogue: Bool { false }
+    var canStar: Bool { false }
 
     init(_ client: Client, _ path: String, files: [JSON], card: Card?) {
         self.client = client
         self.path = path
         self.card = card
+        places = FilePlaces(files)
+        let numbered = files.contains { $0["season"].int != nil || $0["episode"].int != nil }
+        isSeries = numbered
+        // A second copy of an episode is another source of it, not another episode.
+        var order: [String] = [], groups: [String: [JSON]] = [:]
+        for file in files {
+            let key = !numbered ? "" : file["season"].int.flatMap { season in file["episode"].int.map { "\(season):\($0)" } } ?? file["path"].words
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(file)
+        }
         var last: [Int: Int] = [:]
-        entries = files.map { raw in
-            let season = raw["season"].int ?? 1
-            let episode = raw["episode"].int ?? (last[season, default: 0] + 1)
+        entries = order.map { key in
+            let copies = groups[key]!.sorted { ($0["size"].double ?? 0) > ($1["size"].double ?? 0) }, first = copies[0], file = first["path"].words
+            let season = first["season"].int ?? 1, episode = first["episode"].int ?? (last[season, default: 0] + 1)
             last[season] = max(last[season, default: 0], episode)
-            let file = raw["path"].words
-            return Entry(at: Episode(season, episode), path: file,
-                         name: raw["label"].text ?? (raw["name"].words.isEmpty ? FileBackend.name(file) : raw["name"].words),
-                         poster: raw["wide"].text ?? raw["poster"].text)
+            return Entry(at: numbered ? Episode(season, episode) : nil, copies: copies.map { $0["path"].words },
+                         name: first["label"].text ?? (first["name"].words.isEmpty ? FileBackend.name(file) : first["name"].words),
+                         poster: first["wide"].text ?? first["poster"].text)
         }
     }
 
@@ -215,35 +244,65 @@ struct LocalFolderBackend: TitleBackend {
         at.flatMap { wanted in entries.first { $0.at == wanted } } ?? entries.first
     }
 
-    public func meta() async throws -> JSON {
-        let videos: [JSON] = entries.map { entry in
-            ["season": .number(Double(entry.at.season)), "episode": .number(Double(entry.at.number)), "name": .string(entry.name),
-             "thumbnail": .string(entry.poster ?? "")]
+    /// The copy that was started stands for all of them, else the largest.
+    private func file(_ at: Episode?) -> String {
+        guard let entry = entry(at) else { return path }
+        let started = entry.copies.filter { (places[$0]["position"].double ?? 0) > 0 }
+        return started.max { places[$0]["updatedAt"].words < places[$1]["updatedAt"].words } ?? entry.copies[0]
+    }
+    private func place(_ at: Episode?) -> JSON {
+        let file = file(at), known = places[file]
+        return known.isObject ? known.with("key", .string("file:" + file)).with(Sources.ownFile, .string(file)) : .null
+    }
+
+    /// The first episode that is not finished, or the last one.
+    var first: Episode? {
+        entries.first { entry in
+            let place = places[file(entry.at)], length = place["duration"].double ?? 0
+            return length <= 0 || (place["position"].double ?? 0) / length < 0.94
+        }?.at ?? entries.last?.at
+    }
+
+    func meta() async throws -> JSON {
+        let videos: [JSON] = entries.compactMap { entry in
+            entry.at.map { ["season": .number(Double($0.season)), "episode": .number(Double($0.number)), "name": .string(entry.name), "thumbnail": .string(entry.poster ?? "")] }
         }
         return ["name": .string(card?.name ?? FileBackend.name(path)), "poster": .string(card?.poster ?? ""),
                 "background": .string(card?.wide ?? card?.poster ?? ""), "videos": .array(videos)]
     }
-    public func extras() async throws -> JSON { .null }
-    public func watched() async throws -> Watched { Watched(["enabled": false]) }
-    public func positions(_ season: Int?) async throws -> [JSON] { [] }
-    public func position(_ at: Episode?) async throws -> JSON { try await client.position(key(at)) }
-    public func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched { Watched(["enabled": false]) }
-    public func finish(_ at: Episode?, name: String, poster: String?) async throws { try await client.finish(key(at), name: name, poster: poster) }
-    public func forget(_ at: Episode?, also keys: [String]) async throws { try await client.forget(Array(Set([key(at)] + keys)).sorted()) }
-    public func starred() async throws -> Bool { false }
-    public func star(_ wanted: Bool, name: String, poster: String?) async throws {}
+    func extras() async throws -> JSON { .null }
+    func watched() async throws -> Watched { Watched(["enabled": false]) }
+    func positions(_ season: Int?) async throws -> [JSON] { isSeries ? entries.map { place($0.at) }.filter(\.isObject) : [] }
+    func position(_ at: Episode?) async throws -> JSON {
+        for copy in entry(at)?.copies ?? [] { places[copy] = try await client.position("file:" + copy) }
+        return place(at)
+    }
+    func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched { Watched(["enabled": false]) }
+    func finish(_ at: Episode?, name: String, poster: String?) async throws { try await client.finish(key(at), name: name, poster: poster) }
+    func forget(_ at: Episode?, also keys: [String]) async throws { try await client.forget(Array(Set((entry(at)?.copies ?? []).map { "file:" + $0 } + keys)).sorted()) }
+    func starred() async throws -> Bool { false }
+    func star(_ wanted: Bool, name: String, poster: String?) async throws {}
 
-    public func sources(_ at: EpisodeInfo?, name: String) -> [SourceSearch.Question] {
+    func sources(_ at: EpisodeInfo?, name: String) -> [SourceSearch.Question] {
         guard let entry = entry(at?.at) else { return [] }
-        let client = client, path = entry.path
+        let client = client
         return [{
-            let found = try await client.fileSource(path)
-            return .init(sources: [found.with("sourceId", found["id"].text == nil ? found["sourceId"] : found["id"]).with("kind", "library").with("playable", true).with("localPath", .string(path))])
+            var found: [JSON] = []
+            for start in stride(from: 0, to: entry.copies.count, by: 6) {
+                let part = Array(entry.copies[start..<min(start + 6, entry.copies.count)])
+                found += try await withThrowingTaskGroup(of: (Int, JSON).self) { group in
+                    for (index, path) in part.enumerated() { group.addTask { (index, try await FileBackend.source(client, path)) } }
+                    return try await group.reduce(into: []) { $0.append($1) }.sorted { $0.0 < $1.0 }.map(\.1)
+                }
+            }
+            return .init(sources: found)
         }]
     }
 
-    public func key(_ at: Episode?) -> String { "file:" + (entry(at)?.path ?? path) }
-    public func keeper(_ at: Episode?, _ source: Source) -> PlayKeeper? { PlayKeeper(client, .title(key(at), stableKey: nil, mediaSource: nil), server: nil) }
+    func key(_ at: Episode?) -> String { "file:" + file(at) }
+    func keeper(_ at: Episode?, _ source: Source) -> PlayKeeper? {
+        PlayKeeper(client, .title(source.path.map { "file:" + $0 } ?? key(at), stableKey: nil, mediaSource: nil), server: nil)
+    }
 }
 
 /// What a card opens.
@@ -288,17 +347,19 @@ public enum Titles {
                 $0["kind"].string == "folder" && $0["titleType"].string == "series"
             }
             if show, let files = await Folder(path).seriesFiles(client), !files.isEmpty {
-                return Opened(backend: LocalFolderBackend(client, path, files: files, card: card), wanted: nil, season: nil)
+                return folder(LocalFolderBackend(client, path, files: files, card: card))
             }
             if !show, let files = await Folder(path).files(client), !files.isEmpty {
                 if files.count == 1, let file = files.first?["path"].text {
                     return Opened(backend: FileBackend(client, file, card: card), wanted: nil, season: nil)
                 }
-                return Opened(backend: LocalFolderBackend(client, path, files: files, card: card), wanted: nil, season: nil)
+                return folder(LocalFolderBackend(client, path, files: files, card: card))
             }
         }
         return Opened(backend: FileBackend(client, path, card: card), wanted: nil, season: nil)
     }
+
+    private static func folder(_ backend: LocalFolderBackend) -> Opened { Opened(backend: backend, wanted: backend.first, season: nil) }
 
     private static func item(_ client: Client, _ server: ServerItem, own: Bool) async throws -> Opened? {
         let item = try await client.serverItem(server.library, server.item)

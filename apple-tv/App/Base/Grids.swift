@@ -9,6 +9,8 @@ extension EnvironmentValues {
     @Entry var revisited = 0
     /// Whether this level is the one currently shown in its section.
     @Entry var isTopLevel = true
+    /// Whether the section, or the level of it, is the one beside the rail.
+    @Entry var isOnScreen = true
     /// Closes the level that is embedded in its section.
     @Entry var popLevel: (() -> Void)?
 }
@@ -54,6 +56,8 @@ struct GridPage<Buttons: View, Empty: View>: View {
     @ViewBuilder let empty: () -> Empty
     @Environment(Session.self) private var session
     @Environment(\.deeper) private var deeper
+    @Environment(\.isOnScreen) private var isOnScreen
+    @Environment(\.scenePhase) private var scene
 
     private var phase: CardGrid.Phase { before.flatMap { $0 == .ready ? nil : $0 } ?? grid.phase }
 
@@ -77,11 +81,10 @@ struct GridPage<Buttons: View, Empty: View>: View {
         .padding(.top, deeper == nil ? Look.topEdge : 0).padding(.horizontal, deeper == nil ? Look.sideEdge : 0)
         .arrives(phase, $focus) { startsAbove.map { .button($0) } ?? grid.cards.first.map { .card($0.id) } }
         .keepsPlace(grid.cards.map(\.id), $focus)
-        .task(id: grid.moreFailed) {
-            // The next cards are asked for again by themselves.
-            if !grid.loadMoreCard {
-                while grid.moreFailed, (try? await Task.sleep(for: .seconds(10))) != nil { grid.more() }
-            }
+        .task(id: grid.moreFailed && !grid.loadMoreCard && isOnScreen && scene == .active && !session.isPlaying) {
+            // The next cards are asked for again by themselves while somebody looks at them.
+            guard isOnScreen, scene == .active, !session.isPlaying, !grid.loadMoreCard else { return }
+            while grid.moreFailed, (try? await Task.sleep(for: .seconds(10))) != nil { grid.more() }
         }
     }
 

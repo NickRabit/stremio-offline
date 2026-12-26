@@ -15,6 +15,7 @@ struct PlayerPage: View {
     @State private var strip = false
     @State private var panel: Panel?
     @State private var touched = 0
+    @State private var finished = false
     @State private var fills: Bool
     @State private var zoom: Int
     @FocusState private var focus: Control?
@@ -61,7 +62,7 @@ struct PlayerPage: View {
         .ignoresSafeArea()
         .task {
             player.leave = { close() }
-            player.renewed = { [player] order, heard, last in await titleOf(player)?.renewed(order, heard, last: last) }
+            player.renewed = { [weak player] order, heard, last in guard let player else { return nil }; return await titleOf(player)?.renewed(order, heard, last: last) }
             if let run { follow(run) } else {
                 player.next = title.next
                 player.goOn = { [title] in title.goOn() }
@@ -82,7 +83,7 @@ struct PlayerPage: View {
             show()
         }
         .onAppear { session.isPlaying = true }
-        .onDisappear { session.isPlaying = false; UIApplication.shared.isIdleTimerDisabled = false; Task { await player.close() } }
+        .onDisappear { session.isPlaying = false; UIApplication.shared.isIdleTimerDisabled = false; finish() }
         .onPlayPauseCommand {
             player.toggle()
             if !player.wants { show() }
@@ -142,12 +143,20 @@ struct PlayerPage: View {
     }
 
     private func back() {
-        if asking { player.declineNext() } else if controls { hide() } else { close() }
+        if player.trouble != nil { close() } else if asking { player.declineNext() } else if controls { hide() } else { close() }
     }
 
     private func close() {
         title.cancelPlay()
+        finish()
         dismiss()
+    }
+
+    /// Whoever opened the player waits for this before reading where the film stopped.
+    private func finish() {
+        guard !finished else { return }
+        finished = true
+        session.closing = Task { [player] in await player.close() }
     }
 
     private func press(_ press: RemotePress) {

@@ -265,6 +265,10 @@ extension Client {
     }
     public func track(_ playback: String, _ change: JSON) async throws -> JSON { try await json("/api/playback" + at(playback, "track"), change, timeout: 90) }
     /// Whether a conversion is `running`, `complete`, `short` or `failed`.
+    /// Has the subtitles of a file read from `time` on; the number tells an older request from a newer one.
+    func moveSubtitles(_ playback: String, to time: Double, _ number: Int) async throws -> JSON {
+        try await json("/api/playback" + at(playback, "sidecar", "seek"), ["position": .number(time), "seekId": .number(Double(number))])
+    }
     public func conversion(_ playback: String) async throws -> String { try await json("/api/playback" + at(playback, "status"), timeout: 10)["conversion"].string ?? "" }
     public func ping(_ playback: String, paused: Bool) async throws { _ = try await json("/api/playback" + at(playback, "ping"), ["paused": .bool(paused)], timeout: 10) }
     public func stop(_ playback: String) async throws { _ = try await json("/api/playback" + at(playback), method: "DELETE", timeout: 10) }

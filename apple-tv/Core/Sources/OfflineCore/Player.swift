@@ -127,6 +127,16 @@ public final class PlayerModel {
     /// The server forgot a paused film; Play starts it again.
     private var forgotten = false
     private var switches = 0
+    /// Grows with every place the person asks for.
+    private var wishes = 0
+    /// Changes of the server's playback follow one another; each answer describes the whole of it.
+    private var changes: Task<Void, Never>?
+    /// The next film was asked for and has not come yet.
+    private var advancing = false
+    /// From where to where the server has read the subtitles of the file.
+    private var written = (from: -Double.infinity, to: -Double.infinity)
+    private var rereading = false
+    private var rereads = 0
     private var moving: Double?
     /// Where the remote started to move from.
     private var steppedFrom: Double?
@@ -300,12 +310,21 @@ public final class PlayerModel {
         if mine == turn { fail(.gone) }
     }
 
+    /// The same for an answer that took a while: a place asked for since then still holds.
+    private func apply(_ made: JSON, at place: Double, wished: Int) {
+        let newer = wished == wishes ? nil : moving ?? position
+        apply(made, at: place)
+        guard let newer else { return }
+        if moves == nil { seek(newer) } else { (position, moving) = (newer, newer) }
+    }
+
     /// Shows what the server prepared.
     private func apply(_ made: JSON, at place: Double, fresh: Bool = false) {
         starting = false
         guard let url = client.address.url(made["url"].words) else { return fail(.network) }
         descriptor = made
         if made["subtitleIds"].isObject { addonIds = made["subtitleIds"] }
+        written = (place, -.infinity)
         serverOffset = made["offset"].double ?? 0
         streamStart = made["playlist"].isTrue ? made["streamStart"].double ?? serverOffset : 0
         duration = made["duration"].double ?? duration
@@ -363,6 +382,8 @@ public final class PlayerModel {
         turn += 1
         [moves, reading, beat, dozing, question].forEach { $0?.cancel() }
         engine.close()
+        // They hold the page and its models.
+        (goOn, leave, renewed, engine.happened) = ({}, {}, { _, _, _ in nil }, { _ in })
         await ticks.wait()
         await order.keeper.finish(last)
     }
@@ -385,7 +406,9 @@ public final class PlayerModel {
             playing = now
             report()
         case .waiting(let now): loading = now
-        case .ended: Task { await ended() }
+        case .ended:
+            let mine = turn
+            Task { await ended(mine) }
         case .soundMissing(let index): Task { await change(["audio": .number(Double(index))]) }
         case .unreadable: Task { await convert() }
         case .lost: Task { await recover() }
@@ -433,11 +456,11 @@ public final class PlayerModel {
         if converted || !descriptor.isObject { return fail(.unreadable) }
         let copy = direct && !repacked
         if copy { repacked = true } else { converted = true }
-        let place = moving ?? position, mine = turn
+        let place = moving ?? position, mine = turn, wished = wishes
         loading = true
         do {
             let made = try await client.escalate(id, place, copy: copy, tracks: playedTracks)
-            if mine == turn, !closed { apply(made, at: place) }
+            if mine == turn, !closed { apply(made, at: place, wished: wished) }
         } catch let error as ApiError where copy && error.status != 0 && ![404, 410].contains(error.status) {
             if mine == turn { await convert() }
         } catch {
@@ -455,7 +478,7 @@ public final class PlayerModel {
 
     /// The server forgot the playback or could not be reached for a moment: the same source once more, from the same place.
     private func recover() async {
-        guard !closed, trouble == nil else { return }
+        guard !closed, trouble == nil, !starting else { return }
         if restartedAt != nil { return fail(.network) }
         let place = moving ?? position
         (restartedAt, starting, loading) = (place, true, true)
@@ -464,9 +487,12 @@ public final class PlayerModel {
         await begin(at: place, waits: Self.lostWaits)
     }
 
-    private func ended() async {
-        guard !closed, !hasEnded, moves == nil else { return }
-        if isStream, let said = try? await client.conversion(id), ["short", "failed"].contains(said) {
+    private func ended(_ mine: Int) async {
+        guard mine == turn, !closed, !hasEnded, moves == nil else { return }
+        let url = descriptor["url"], said = isStream ? try? await client.conversion(id) : nil
+        // Another film or another place may have come before the answer.
+        guard mine == turn, !closed, !hasEnded, moves == nil, url == descriptor["url"] else { return }
+        if let said, ["short", "failed"].contains(said) {
             // The conversion stopped before the film did.
             if refills == 3 { return fail(.stopped) }
             (refills, refilledAt) = (refills + 1, position)
@@ -505,7 +531,7 @@ public final class PlayerModel {
         (slept, wants) = (false, true)
         if asksStillWatching {
             asksStillWatching = false
-            if hasEnded, next != nil { return goOn() }
+            if hasEnded, next != nil { return advance() }
         }
         if forgotten { Task { await recover() } } else { engine.play() }
     }
@@ -589,12 +615,16 @@ public final class PlayerModel {
         switch wanted {
         case .forced:
             (forced, converted) = (true, true)
-            let place = position, mine = turn
-            loading = true
-            do {
-                let made = try await client.escalate(id, place, tracks: playedTracks)
-                if mine == turn, !closed { apply(made, at: place) }
-            } catch { if mine == turn { await recover() } }
+            let mine = turn
+            await inTurn { [self] in
+                guard mine == turn, !closed else { return }
+                let place = moving ?? position, wished = wishes
+                loading = true
+                do {
+                    let made = try await client.escalate(id, place, tracks: playedTracks)
+                    if mine == turn, !closed { apply(made, at: place, wished: wished) }
+                } catch { if mine == turn { await recover() } }
+            }
         case .original where converted:
             // The server does not go back to copying within one playback.
             (forced, converted, repacked) = (false, false, false)
@@ -643,11 +673,13 @@ public final class PlayerModel {
         let place = min(max(0, place), duration > 0 ? max(0, duration - 1) : place), from = moves == nil ? position : reached
         reached = from
         (position, moving) = (place, place)
+        wishes += 1
         cue = ""
         moves?.cancel()
         if after == 0 { return land(at: place) }
         moves = Task { [weak self] in
             try? await Task.sleep(for: .seconds(after))
+            await self?.changes?.value
             guard let self, !Task.isCancelled else { return }
             steppedFrom = nil
             if !isStream { return land(at: place) }
@@ -666,8 +698,33 @@ public final class PlayerModel {
             Task { await recover() }
         } else {
             engine.seek(place)
+            rereadSubtitles(from: place)
         }
         stranded = nil
+    }
+
+    /// The server reads the subtitles of a file from one place on. A move outside of what it has read makes it start there.
+    private func rereadSubtitles(from place: Double) {
+        guard case .embedded = subtitle, descriptor["sidecarUrl"].text != nil, rereading || place < written.from || place > written.to else { return }
+        reading?.cancel()
+        rereads += 1
+        (rereading, cues, cue) = (true, Cues(), "")
+        let which = rereads, mine = turn, id = id
+        reading = Task { [weak self, client, wait] in
+            while !Task.isCancelled {
+                do {
+                    let answer = try await client.moveSubtitles(id, to: place, which)
+                    guard let self, !Task.isCancelled, mine == turn else { return }
+                    descriptor = descriptor.with("sidecarUrl", answer["sidecarUrl"])
+                    written = (place, -.infinity)
+                    return readSubtitles()
+                } catch let error as ApiError where 400..<500 ~= error.status && ![408, 429].contains(error.status) {
+                    // Refused: what was read before is read again.
+                    if let self, !Task.isCancelled, mine == turn { readSubtitles() }
+                    return
+                } catch { await wait(2) }
+            }
+        }
     }
 
     private func move(to place: Double) async {
@@ -739,6 +796,13 @@ public final class PlayerModel {
     public func takeNext(itself: Bool = false) {
         followed = itself ? followed + 1 : 0
         (offersNext, asksStillWatching) = (false, false)
+        advance()
+    }
+
+    /// Another press while the next film is on its way must not leave one out.
+    private func advance() {
+        guard !advancing else { return }
+        advancing = true
         goOn()
     }
 
@@ -786,6 +850,7 @@ public final class PlayerModel {
         (converted, repacked, restartedAt, renewing, forced, hasEnded, trigger) = (false, false, nil, false, false, false, UpNextTrigger())
         (timing, timings, again, spare, cues, cue) = (.none, [:], nil, (nil, Cues()), Cues(), "")
         if !keeping {
+            (advancing, next) = (false, nil)
             (wants, automatic, carried, skipped, segments, delay) = (true, true, [:], [], Segments(), 0)
             (subtitle, descriptor, duration) = (.off, .null, 0)
         }
@@ -932,21 +997,40 @@ public final class PlayerModel {
     }
 
     @discardableResult private func change(_ body: JSON) async -> Bool {
-        let mine = turn, place = position, url = descriptor["url"]
+        let mine = turn
+        return await inTurn { [self] in mine == turn && !closed ? await send(body, mine) : true }
+    }
+
+    private func inTurn<Value: Sendable>(_ work: @escaping @MainActor () async -> Value) async -> Value {
+        let before = changes, mine = Task { await before?.value; return await work() }
+        changes = Task { _ = await mine.value }
+        return await mine.value
+    }
+
+    private func send(_ body: JSON, _ mine: Int) async -> Bool {
+        // A new stream begins at the place that was asked for, so a move that still waits is not needed.
+        let taken = moves != nil && (body["audio"].int != nil || body.fields?["quality"] != nil)
+        if taken { moves?.cancel(); (moves, steppedFrom) = (nil, nil) }
+        let place = taken ? moving ?? position : position, url = descriptor["url"], wished = wishes
         do {
             let made = try await client.track(id, body.with("time", .number(place)))
             guard mine == turn, !closed else { return true }
             if made["url"] == url {
+                if taken { seek(place) }
                 // Only a subtitle changed; the picture goes on.
                 descriptor = made
                 if made["subtitleIds"].isObject { addonIds = made["subtitleIds"] }
+                written = (place, -.infinity)
                 readSubtitles()
             } else {
-                apply(made, at: place)
+                apply(made, at: place, wished: wished)
             }
             return true
         } catch {
-            if mine == turn { say(texts("player_track_kept")) }
+            if mine == turn {
+                say(texts("player_track_kept"))
+                if taken { seek(place) }
+            }
             return false
         }
     }
@@ -985,7 +1069,7 @@ public final class PlayerModel {
 
     private func readSubtitles() {
         reading?.cancel()
-        (subtitleFailed, timing) = (false, .none)
+        (subtitleFailed, timing, rereading) = (false, .none, false)
         let offset = serverOffset
         switch subtitle {
         case .off, .sound: (cues, cue) = (Cues(), "")
@@ -1013,6 +1097,7 @@ public final class PlayerModel {
                         if Task.isCancelled { return }
                         if let moved = found.moved { url = moved; continue }
                         cues = Cues(found.text, offset: offset)
+                        written.to = found.complete ? .infinity : found.coverage
                         if found.complete { return }
                     }
                     try? await Task.sleep(for: .seconds(2))

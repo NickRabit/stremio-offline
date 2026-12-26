@@ -231,11 +231,35 @@ public final class TitleModel {
     public func refresh() async {
         guard let backend, phase == .ready else { return }
         let before = episode
+        if backend.inCatalogue { played = [] }
+        // Marks and bars of these come from the answers to single questions, so they are asked first.
+        for at in played.subtracting([episode]) { _ = try? await backend.position(at) }
+        played = []
+        if before == episode, let known = try? await backend.position(episode), before == episode { position = known }
         if let seen = try? await backend.watched() { watched = seen }
         if let known = try? await backend.positions(season) { positions = known }
-        if before == episode, let known = try? await backend.position(episode), before == episode { position = known }
         await status?.load()
     }
+
+    /// The player has closed. Play waits until it has stored where the film stopped.
+    public func returned(after closing: Task<Void, Never>?) async {
+        readingPosition = true
+        await closing?.value
+        await refresh()
+        readingPosition = false
+        // A folder of files goes on to what is not finished, or stays at its last episode.
+        if let backend = backend as? LocalFolderBackend, let at = episode, hasSeen(at) {
+            let rest = series.regular.drop { $0.at != at }.dropFirst() + series.episodes(0)
+            if let next = rest.first(where: { !hasSeen($0.at) })?.at ?? backend.entries.last?.at, next != at {
+                pick(next)
+                season = next.season
+            }
+        }
+        proceed()
+    }
+
+    /// Finished, by a mark or by how far it was played where there are no marks.
+    public func hasSeen(_ at: Episode) -> Bool { watched[at] || !watched.enabled && (progress(at) ?? 0) >= 0.94 }
 
     // Seasons and episodes
 
@@ -280,6 +304,8 @@ public final class TitleModel {
     /// What Play, From the beginning and the line under the buttons are about.
     public var current: Source? { chosen ?? preferred }
     private var before: Source?
+    /// The episodes played since they were read last.
+    private var played: Set<Episode?> = []
     /// The origin is a version of the film, or of the episode the page was opened with.
     private var origin: Origin { backend?.origin ?? Origin() }
 
@@ -351,17 +377,23 @@ public final class TitleModel {
             return
         }
         cancelPlay()
+        played.insert(episode)
         picked = chosen ?? (before.map { $0.addonKey == source.addonKey } == true ? source : nil)
         let stored = Sources.position(position, for: source), at = stored["position"].double ?? 0
         begin(PlayOrder(source: source, start: !beginning && resumable(at, stored["duration"].double ?? 0) ? at : 0, name: name, line: episodeLine, poster: poster,
-                        key: backend.key(episode), kind: backend.title.kind, videoId: subtitleId,
+                        key: key(source, backend), kind: backend.title.kind, videoId: subtitleId,
                         keeper: keeper, episode: episode))
+    }
+
+    /// What plays, by its title or by the file of a folder.
+    private func key(_ source: Source, _ backend: any TitleBackend) -> String {
+        backend is LocalFolderBackend ? source.path.map { "file:" + $0 } ?? backend.key(episode) : backend.key(episode)
     }
 
     /// The same film or episode from another source.
     public func order(_ source: Source, from start: Double) -> PlayOrder? {
         guard let backend, let keeper = backend.keeper(episode, source) else { return nil }
-        return PlayOrder(source: source, start: start, name: name, line: episodeLine, poster: poster, key: backend.key(episode), kind: backend.title.kind,
+        return PlayOrder(source: source, start: start, name: name, line: episodeLine, poster: poster, key: key(source, backend), kind: backend.title.kind,
                          videoId: subtitleId, keeper: keeper, episode: episode)
     }
 

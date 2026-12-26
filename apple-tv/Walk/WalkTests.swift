@@ -77,12 +77,10 @@ import XCTest
     func testBackLeavesTheAppFromTheRail() throws {
         try open("home")
         see("Continue watching")
-        // To the rail, the warning, and away.
+        // To the rail and away.
         stands(on: "Open Movie Night")
         press(.menu)
         stands(on: "Home")
-        press(.menu)
-        see("Press Back again")
         XCTAssertEqual(app.state, .runningForeground)
         press(.menu)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 5) || app.state != .runningForeground)

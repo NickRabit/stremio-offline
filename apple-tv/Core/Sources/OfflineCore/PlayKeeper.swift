@@ -22,6 +22,8 @@ public actor PlayKeeper {
     private var savedAt = 0.0, toldAt = 0.0
     private var saved: Int?
     private var position: Double?
+    /// Where the film was opened, for a report before it has reached any place.
+    private var opened = 0.0
     private var duration = 0.0
     private var paused = true
     private var told = false, ended = false
@@ -46,7 +48,7 @@ public actor PlayKeeper {
     public func begin(_ playback: String, at start: Double, now: Double) {
         (self.playback, pinged, savedAt, lost) = (playback, now, now, false)
         if !told, server?.version != nil {
-            (told, toldAt, play) = (true, now, UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
+            (told, toldAt, opened, play) = (true, now, start, UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
             tell("start", start)
         }
     }
@@ -78,7 +80,10 @@ public actor PlayKeeper {
 
     private func ping() async {
         guard let playback, !lost else { return }
-        do { try await client.ping(playback, paused: paused) } catch let error as ApiError where [403, 404].contains(error.status) { lost = true } catch {}
+        do { try await client.ping(playback, paused: paused) } catch let error as ApiError where [403, 404].contains(error.status) {
+            // A newer playback of the same film may have begun meanwhile.
+            if playback == self.playback { lost = true }
+        } catch {}
     }
 
     private func save(final: Bool) {
@@ -139,7 +144,7 @@ public actor PlayKeeper {
     }
 
     private func stop() async {
-        if told { tell("stop", position ?? 0) }
+        if told { tell("stop", position ?? opened) }
         told = false
         await drop()
         await saves.wait()

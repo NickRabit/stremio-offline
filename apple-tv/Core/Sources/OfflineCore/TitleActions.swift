@@ -143,7 +143,7 @@ extension TitleModel {
     func readActions() async {
         guard let backend, backend.inCatalogue else { return }
         let status = status ?? StatusModel(client, backend.title, name: name, texts) { [weak self] said in
-            self?.choices = nil
+            if let self { close(self.status) }
             if let said { self?.say(said) }
         }
         self.status = status
@@ -162,15 +162,26 @@ extension TitleModel {
             let released = meta["releaseInfo"].text.map { String($0.prefix(4)).trimmed }.flatMap { $0.isEmpty ? nil : $0 }
             choices = ListChoice(client, backend.title, name: name, poster: poster, year: meta["year"].string ?? released, texts)
         case .follow:
-            choices = FollowModel(client, backend.title, name: name, poster: poster, addon: meta["addonKey"].text, selected: episode, videos: meta["videos"].items, follow: follow ?? .null, preferences, texts,
-                                  changed: { [weak self] in self?.follow = $0 }, done: { [weak self] in self?.choices = nil; self?.say($0, good: true) })
+            weak var made: FollowModel?
+            let model = FollowModel(client, backend.title, name: name, poster: poster, addon: meta["addonKey"].text, selected: episode, videos: meta["videos"].items, follow: follow ?? .null, preferences, texts,
+                                  changed: { [weak self] in self?.follow = $0 }, done: { [weak self] in self?.close(made); self?.say($0, good: true) })
+            made = model
+            choices = model
         case .saving:
             guard let subject = await subject(backend) else { return }
-            choices = SavingModel(client, subject, preferences, texts, done: { [weak self] said in
-                self?.choices = nil
+            weak var made: SavingModel?
+            let model = SavingModel(client, subject, preferences, texts, done: { [weak self] said in
+                self?.close(made)
                 if let said { self?.say(said.text, good: said.good); self?.queued = said.source ?? self?.queued }
-            }, closed: { [weak self] in self?.choices = nil })
+            }, closed: { [weak self] in self?.close(made) })
+            made = model
+            choices = model
         }
+    }
+
+    /// Closes a panel that has done its work. By then another one may be open.
+    private func close(_ panel: AnyObject?) {
+        if let panel, choices as AnyObject? === panel { choices = nil }
     }
 
     private func subject(_ backend: any TitleBackend) async -> SaveSubject? {

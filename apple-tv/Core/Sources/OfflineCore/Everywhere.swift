@@ -317,9 +317,8 @@ public final class SearchModel {
     // What comes
 
     private func take(_ snapshot: JSON) {
-        let before = state
         state = snapshot["state"].words
-        if state == "complete", before != "complete" { completeSince = now() } else if state != "complete" { completeSince = nil }
+        completeSince = state == "complete" ? completeSince ?? now() : nil
         let aliases = snapshot["aliases"].items.reduce(into: [String: String]()) { if let old = $1["retired"].text, let new = $1["current"].text, $0[old] == nil { $0[old] = new } }
         let made = snapshot["clusters"].items.compactMap { SearchHit($0, focused: focused, texts) }, other = snapshot["unidentified"].items.compactMap { SearchHit($0, focused: focused, texts) }
         let anchor = Self.keeps(focused, hits + strangers, made + other, aliases)

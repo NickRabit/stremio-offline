@@ -11,8 +11,11 @@ struct LibraryPage: View {
     @State private var steps = 0
     @State private var reading: Task<Void, Never>?
     @State private var seen = false
+    /// The half a tile of All opened, and how deep that half was before.
+    @State private var fromAll: (half: LibraryModel.Filter, depth: Int)?
     @FocusState private var focus: GridSpot?
     @Environment(\.entered) private var entered
+    @Environment(\.isOnScreen) private var isOnScreen
 
     init(_ session: Session) { _model = State(initialValue: LibraryModel(session.client, session.account, session.texts)) }
 
@@ -24,7 +27,7 @@ struct LibraryPage: View {
                 Spacer()
                 HStack(spacing: 9.dp) {
                     ForEach(LibraryModel.Filter.allCases, id: \.self) { one in
-                        FocusButton(model.label(one), one == model.filter ? .primary : .normal) { model.choose(one) }.focused($focus, equals: .button(model.label(one)))
+                        FocusButton(model.label(one), one == model.filter ? .primary : .normal) { fromAll = nil; model.choose(one) }.focused($focus, equals: .button(model.label(one)))
                     }
                 }
             }.focusSection()
@@ -53,6 +56,7 @@ struct LibraryPage: View {
             while (try? await Task.sleep(for: .seconds(30))) != nil { if model.away { await model.load() } }
         }
         .onChange(of: session.changes) { Task { await model.load() } }
+        .onChange(of: isOnScreen) { _, now in if !now { reading?.cancel() } }
         .onChange(of: entered, initial: true) { _, now in
             guard now > 0 else { return }
             if seen {
@@ -84,16 +88,20 @@ struct LibraryPage: View {
             .environment(\.entered, top && entered > 0 ? entered + steps : 0)
             .environment(\.revisited, entered)
             .environment(\.isTopLevel, model.filter == half && top)
+            .environment(\.isOnScreen, isOnScreen && model.filter == half && top)
             .shown(model.filter == half && top)
     }
 
     private func deepen(_ level: Opening, in half: LibraryModel.Filter) {
         reading?.cancel()
+        let depth = levels[half]?.count ?? 0
         reading = Task {
+            // Whoever has gone elsewhere meanwhile is not taken back.
+            func stays() -> Bool { !Task.isCancelled && model.filter == half && (levels[half]?.count ?? 0) == depth }
             // A folder with one film in it is that film.
             if case .way(.folder(let folder)) = level.target, let file = await folder.onlyFile(session.client) {
-                if !Task.isCancelled { opened = Opening(way: file, card: level.card) }
-            } else if !Task.isCancelled {
+                if stays() { opened = Opening(way: file, card: level.card) }
+            } else if stays() {
                 levels[half, default: []].append(level)
                 steps += 1
             }
@@ -103,13 +111,21 @@ struct LibraryPage: View {
     private func open(_ card: Card) {
         guard let way = card.way else { return }
         let half = half(way)
-        if model.filter == .all { model.choose(half) }
+        if model.filter == .all {
+            fromAll = (half, levels[half]?.count ?? 0)
+            model.choose(half)
+        }
         deepen(Opening(way: way, card: card), in: half)
     }
 
     private func pop() {
         guard model.filter != .all else { return }
+        reading?.cancel()
         levels[model.filter, default: []].removeLast()
+        if let from = fromAll, from.half == model.filter, currentLevels.count <= from.depth {
+            fromAll = nil
+            model.choose(.all)
+        }
         steps += 1
     }
 
@@ -264,7 +280,14 @@ struct RandomPage: View {
         }
         .page()
         .task { if film == nil, let order = await run.start(), let title = run.title { film = Film(title: title, order: order) } }
-        .over($film, closed: { session.changes += 1; if run.failure == nil { dismiss() } }) { PlayerPage(session, $0.title, $0.order, run: run).environment(session) }
-        .onDisappear { Task { await run.end() } }
+        .over($film, closed: {
+            Task { await session.closing?.value; session.changes += 1 }
+            if run.failure == nil { dismiss() }
+            end()
+        }) { PlayerPage(session, $0.title, $0.order, run: run).environment(session) }
+        // The player over it needs the run.
+        .onDisappear { if film == nil { end() } }
     }
+
+    private func end() { Task { await run.end() } }
 }

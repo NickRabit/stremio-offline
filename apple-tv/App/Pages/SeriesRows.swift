@@ -23,7 +23,7 @@ struct SeriesRows: View {
             ScrollViewReader { scroll in
                 CardRow(edge: 24.dp, gap: 18) {
                     ForEach(model.episodes) { one in
-                        let share = model.progress(one.at), seen = model.watched[one.at], hidden = session.preferences.hidesSpoilers && !seen && (share ?? 0) <= 0
+                        let share = model.progress(one.at), seen = model.hasSeen(one.at), hidden = session.preferences.hidesSpoilers && !seen && (share ?? 0) <= 0
                         WideCard(name: one.at.code,
                                  picture: one.thumbnail, caption: one.name, progress: seen ? nil : share, seen: seen, selected: one.at == model.episode, hidden: hidden, rating: hidden ? nil : model.ratings[one.at].map { "★ " + Extras.score($0, session.texts) }) {
                             model.pick(one.at)

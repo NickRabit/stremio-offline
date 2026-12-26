@@ -127,6 +127,20 @@ import XCTest
         page.leave()
     }
 
+    func testARepeatedSearchThatIsCompleteAtOnceSlowsDownToo() async {
+        starts(snapshot(1, [cluster("a")]))
+        let clock = Clock()
+        let page = SearchModel(client(server), Account([:]), english, pause: { clock.waited($0); try await Task.sleep(for: .milliseconds(2)) }, now: { clock.now })
+        page.submit("x")
+        await until("polls") { clock.waits.count > 2 }
+        page.submit("x")
+        await until("starts anew") { self.asked.count == 2 }
+        await until("polls again") { clock.waits.count > 6 }
+        clock.now = 40
+        await until("rests") { clock.waits.last == .seconds(10) }
+        page.leave()
+    }
+
     func testTheEndOfTheResultsAsksForMoreOnce() async {
         starts(snapshot(1, (0..<12).map { cluster("k\($0)") }, sources: [["id": "a", "label": "A", "state": "ready", "hasMore": true]]))
         server.on("POST /api/search/everywhere/s/page", [:])
@@ -311,4 +325,12 @@ import XCTest
         await page.load()
         XCTAssertEqual(page.failure, english("err_person_lookup_failed"))
     }
+}
+
+private final class Clock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var time = 0.0, log: [Duration] = []
+    var now: Double { get { lock.withLock { time } } set { lock.withLock { time = newValue } } }
+    var waits: [Duration] { lock.withLock { log } }
+    func waited(_ time: Duration) { lock.withLock { log.append(time) } }
 }

@@ -119,14 +119,15 @@ public final class SignInModel {
             do {
                 try await self.enter(challenge.client, try await challenge.client.signIn(challenge: challenge.token, code: self.code), mine)
             } catch let error as ApiError where error.key == "err.challengeExpired" && mine == self.turn {
-                self.leaveCode()
+                self.dropCode()
                 self.error = self.texts("err_challenge_expired")
             }
         }
     }
 
     /// Back to the name and the password.
-    public func leaveCode() { (challenge, asksCode, code, error) = (nil, false, "", nil) }
+    public func leaveCode() { if !busy { dropCode() } }
+    private func dropCode() { (challenge, asksCode, code, error) = (nil, false, "", nil) }
 
     private func attempt(_ mine: Int, _ work: () async throws -> Void) async {
         (busy, error) = (true, nil)

@@ -129,7 +129,7 @@ struct HomePage: View {
         ScrollView(.vertical) {
             LazyVStack(alignment: .leading, spacing: 14.dp) {
                 ForEach(model.rows) { row in
-                    RowView(row: row, model: model, focus: $focus, showAll: showAll) { opened = Opening(way: $0, card: $1, autoplay: row.id == "resume" && session.preferences.resumePlays) }
+                    RowView(row: row, model: model, focus: $focus, showAll: showAll) { opened = Opening(way: $0, card: $1, autoplay: row.id == "resume" && !$1.pending && session.preferences.resumePlays) }
                         .opacity(above(row) ? 0.55 : 1).id(row.id)
                 }
             }

@@ -10,6 +10,7 @@ final class FakeServer: Transport, @unchecked Sendable {
     private let lock = NSLock()
     private var answers: [String: Answer] = [:]
     private var log: [(line: String, body: JSON)] = []
+    private var held: Set<String> = []
 
     func on(_ line: String, _ answer: JSON, status: Int = 200, cookies: [String] = [], headers: [String: String] = [:]) {
         lock.withLock { answers[line] = { _ in Reply(status: status, headers: headers, cookies: cookies, body: answer.isNull ? Data("null".utf8) : answer.data) } }
@@ -18,6 +19,9 @@ final class FakeServer: Transport, @unchecked Sendable {
 
     var lines: [String] { lock.withLock { log.map(\.line) } }
     func bodies(_ line: String) -> [JSON] { lock.withLock { log.filter { $0.line == line }.map(\.body) } }
+    /// The answer to this waits for `release`, though it is made at once.
+    func hold(_ line: String) { lock.withLock { _ = held.insert(line) } }
+    func release(_ line: String) { lock.withLock { _ = held.remove(line) } }
     func forgetLog() { lock.withLock { log = [] } }
 
     func send(_ request: URLRequest) async throws -> Reply {
@@ -29,7 +33,9 @@ final class FakeServer: Transport, @unchecked Sendable {
         }
         await Task.yield()
         guard let answer else { return Reply(status: 404, body: Data(#"{"error":"missing","messageKey":"err.notFound"}"#.utf8)) }
-        return try answer(request)
+        let made = try answer(request)
+        while lock.withLock({ held.contains(full) || held.contains(path) }) { try await Task.sleep(for: .milliseconds(2)) }
+        return made
     }
 }
 

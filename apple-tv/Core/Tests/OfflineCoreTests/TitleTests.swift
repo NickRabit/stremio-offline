@@ -119,6 +119,65 @@ import XCTest
         XCTAssertNil(page.next)
     }
 
+    func testOwnEpisodesGoOnToTheUnfinishedOneAfterAPlay() async {
+        let files: [JSON] = (1...3).map { ["kind": "file", "path": .string("Set/\($0).mkv"), "season": 1, "episode": .number(Double($0)), "label": .string("\($0)")] }
+        server.on("GET /api/library/browse?path=Set&skip=0&limit=60&groupSeries=1", ["total": 3, "items": .array(files)])
+        for name in 1...3 { server.on("GET /api/progress/file:Set/\(name).mkv", .null) }
+        server.on("POST /api/library/source") { Reply(status: 200, body: (["id": .string(try JSON(data: $0.httpBody!)["path"].words), "name": "x"] as JSON).data) }
+        let page = await page(.file("Set"), card: Card(favourite: ["kind": "library", "path": "Set", "label": "Set", "itemKind": "folder"], english))
+        XCTAssertEqual(page.episode, Episode(1, 1))
+        page.start()
+        await until("plays") { self.orders.count == 1 }
+        XCTAssertEqual(orders[0].key, "file:Set/1.mkv")
+        // The answer about the place is there only after the player has stored it.
+        let server = server
+        await page.returned(after: Task { server.on("GET /api/progress/file:Set/1.mkv", ["position": 98, "duration": 100]) })
+        XCTAssertTrue(page.hasSeen(Episode(1, 1)))
+        XCTAssertEqual(page.episode, Episode(1, 2))
+    }
+
+    func testAMediaServersEpisodesAreReadAgainAfterTheyWerePlayed() async {
+        let at = "GET /api/remote-libraries/s/items/"
+        server.on(at + "show", ["item": ["id": "show", "type": "series", "name": "Show"]])
+        server.on(at + "show/state", [:])
+        server.on(at + "show/episodes", ["items": .array((1...3).map { ["id": .string("e\($0)"), "type": "episode", "season": 1, "episode": .number(Double($0)), "name": .string("\($0)")] })])
+        server.on("GET /api/remote-libraries/personal", ["items": []])
+        for name in 1...3 {
+            server.on(at + "e\(name)/state", ["watched": false, "position": 0])
+            server.on(at + "e\(name)/sources", ["streams": [["sourceId": .string("v\(name)"), "kind": "remote", "playable": true, "name": "x", "remoteItem": ["libraryId": "s", "itemId": .string("e\(name)")]]]])
+        }
+        let page = await page(.server(ServerItem("s", "show")))
+        XCTAssertEqual(page.episode, Episode(1, 1))
+        page.start()
+        await until("plays") { self.orders.count == 1 }
+        page.goOn()
+        await until("goes on") { self.orders.count == 2 }
+        server.on(at + "e1/state", ["watched": true])
+        await page.returned(after: nil)
+        XCTAssertTrue(page.watched[Episode(1, 1)], "the first of two played episodes is marked as well")
+    }
+
+    func testAnAnswerToAPanelLeftBehindDoesNotCloseAnother() async {
+        film([good])
+        server.on("GET /api/libraries", [["id": "one", "name": "One", "type": "movie", "writable": true]])
+        server.on("GET /api/addons", [["key": "one"]])
+        server.on("POST /api/downloads", ["status": "queued"])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()), account: ["role": "admin"])
+        await until("sources") { page.sources.count == 1 && page.canSave }
+        await page.open(.saving)
+        guard let saving = page.choices as? SavingModel else { return XCTFail("no panel") }
+        await saving.load()
+        server.hold("POST /api/downloads")
+        saving.rows.first { $0.id == "source" }?.act()
+        await until("asked") { self.server.lines.contains("POST /api/downloads") }
+        page.choices = nil
+        await page.open(.list)
+        XCTAssertTrue(page.choices is ListChoice)
+        server.release("POST /api/downloads")
+        await until("said") { page.notice != nil }
+        XCTAssertTrue(page.choices is ListChoice)
+    }
+
     func testMarksAndTakesBack() async {
         film([good], position: ["position": 600, "duration": 6000])
         server.on("POST /api/progress", ["ok": true])

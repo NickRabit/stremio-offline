@@ -12,6 +12,11 @@ public final class SystemEngine: Engine {
 
     private var turn = 0
     private var ready = false
+    /// The film has been brought to its first place.
+    private var opened = false
+    /// The place asked for last, and how many there were.
+    private var aim: Double?
+    private var seeks = 0
     private var speed = 1.0
     private var wanted = false
     private var sounds: AVMediaSelectionGroup?
@@ -81,6 +86,9 @@ public final class SystemEngine: Engine {
         // A list that still grows would start at its newest end, so the place is always said.
         await player.seek(to: Self.time(at), toleranceBefore: .zero, toleranceAfter: Self.time(0.5))
         guard mine == turn else { return }
+        opened = true
+        // Somebody moved on before the film was there.
+        if let aim { return seek(aim) }
         ready = true
         happened(.time(item.currentTime().seconds))
         if wanted { play() }
@@ -102,7 +110,7 @@ public final class SystemEngine: Engine {
 
     private func fail(_ error: Error?) {
         guard player.currentItem != nil else { return }
-        ready = false
+        (ready, opened) = (false, false)
         happened(Self.isLoss(Self.cause(error)) ? .lost : .unreadable)
     }
 
@@ -134,7 +142,7 @@ public final class SystemEngine: Engine {
     private func clear() {
         turn += 1
         opening?.cancel()
-        (opening, sounds, ready) = (nil, nil, false)
+        (opening, sounds, ready, opened, aim) = (nil, nil, false, false, nil)
         watches.removeLast(watches.count - 1)
         notes.forEach(NotificationCenter.default.removeObserver)
         notes = []
@@ -152,13 +160,16 @@ public final class SystemEngine: Engine {
     }
 
     public func seek(_ at: Double) {
-        guard let item = player.currentItem, ready else { return }
-        let mine = turn
+        guard let item = player.currentItem else { return }
+        aim = at
+        seeks += 1
+        guard opened else { return }
+        let mine = turn, which = seeks
         ready = false
         Task {
             await player.seek(to: Self.time(at), toleranceBefore: Self.time(0.5), toleranceAfter: Self.time(0.5))
             // A newer move took over; it reports instead.
-            guard mine == turn, item === player.currentItem else { return }
+            guard mine == turn, which == seeks, item === player.currentItem else { return }
             ready = true
             happened(.time(item.currentTime().seconds))
             // A film that has ended stands still even after a move back.

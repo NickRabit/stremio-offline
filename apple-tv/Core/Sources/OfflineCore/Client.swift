@@ -137,10 +137,10 @@ public final class Client: @unchecked Sendable {
     }
 
     /// Subtitles the server is still reading out of the file, or the address they have moved to.
-    public func sidecar(_ path: String) async throws -> (text: String, complete: Bool, moved: String?) {
+    public func sidecar(_ path: String) async throws -> (text: String, coverage: Double, complete: Bool, moved: String?) {
         let reply = try await reply(path, allowed: [410])
-        if reply.status == 410 { return ("", false, (try? JSON(data: reply.body))?["sidecarUrl"].text) }
-        return (String(decoding: reply.body, as: UTF8.self), reply.headers["x-sidecar-complete"] == "1", nil)
+        if reply.status == 410 { return ("", 0, false, (try? JSON(data: reply.body))?["sidecarUrl"].text) }
+        return (String(decoding: reply.body, as: UTF8.self), reply.headers["x-sidecar-coverage"].flatMap(Double.init) ?? -.infinity, reply.headers["x-sidecar-complete"] == "1", nil)
     }
 
     private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = [], readingBody: Bool = true) async throws -> Reply {

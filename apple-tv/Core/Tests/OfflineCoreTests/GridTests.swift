@@ -139,19 +139,53 @@ import XCTest
         XCTAssertEqual(showWay, .file("Films/Show"), "a series folder opens its detail")
     }
 
-    func testAnUnboundFolderDetailListsItsFilesAndKeepsTheirPlaybackPaths() async throws {
-        let raw: JSON = ["kind": "library", "path": "Films/Set", "label": "Set", "itemKind": "folder"]
-        let card = Card(favourite: raw, english)
-        server.on("GET /api/library/browse?path=Films/Set&skip=0&limit=60&groupSeries=1", ["total": 2, "items": [
-            ["kind": "file", "path": "Films/Set/One.mkv", "label": "One"],
-            ["kind": "file", "path": "Films/Set/Two.mkv", "label": "Two"],
-        ]])
+    private func folder(_ files: [JSON]) async throws -> Opened {
+        server.on("GET /api/library/browse?path=Films/Set&skip=0&limit=60&groupSeries=1", ["total": .number(Double(files.count)), "items": .array(files)])
+        for file in files { server.on("GET /api/progress/file:" + file["path"].words, file["progress"]) }
+        let card = Card(favourite: ["kind": "library", "path": "Films/Set", "label": "Set", "itemKind": "folder"], english)
         let opened = try await Titles.open(client(server), .file("Films/Set"), card: card)
-        XCTAssertEqual(opened?.backend.title.kind, "series")
-        let meta = try await opened!.backend.meta()
-        XCTAssertEqual(meta["videos"].items.compactMap { $0["name"].text }, ["One", "Two"])
-        XCTAssertEqual(opened?.backend.key(Episode(1, 1)), "file:Films/Set/One.mkv")
-        XCTAssertEqual(opened?.backend.key(Episode(1, 2)), "file:Films/Set/Two.mkv")
+        return try XCTUnwrap(opened)
+    }
+    private func file(_ name: String, _ season: Int? = nil, _ episode: Int? = nil, size: Double = 1, at position: Double = 0) -> JSON {
+        var made: [String: JSON] = ["kind": "file", "path": .string("Films/Set/" + name), "label": .string(name), "size": .number(size)]
+        if let season { made["season"] = .number(Double(season)) }
+        if let episode { made["episode"] = .number(Double(episode)) }
+        if position > 0 { made["progress"] = ["position": .number(position), "duration": 100, "updatedAt": "2026-01-01"] }
+        return .object(made)
+    }
+
+    func testFilesWithoutNumbersAreVersionsOfOneFilm() async throws {
+        var backend = try await folder([file("small.mkv", size: 1), file("large.mkv", size: 5)]).backend
+        XCTAssertEqual(backend.title.kind, "movie")
+        XCTAssertEqual(backend.key(nil), "file:Films/Set/large.mkv", "the largest one unless another was started")
+        for name in ["small", "large"] { server.on("POST /api/library/source", { request in
+            let path = try JSON(data: request.httpBody!)["path"].words
+            return Reply(status: 200, body: (["id": .string("id-" + path), "name": .string(name)] as JSON).data)
+        }) }
+        let sources = try await backend.sources(nil, name: "Set")[0]().sources
+        XCTAssertEqual(sources.map { $0["localPath"].words }, ["Films/Set/large.mkv", "Films/Set/small.mkv"])
+
+        backend = try await folder([file("small.mkv", size: 1, at: 40), file("large.mkv", size: 5)]).backend
+        XCTAssertEqual(backend.key(nil), "file:Films/Set/small.mkv")
+        let position = try await backend.position(nil)
+        XCTAssertEqual(position["position"], 40)
+        let known = sources.compactMap { Source($0) }
+        XCTAssertEqual(Sources.position(position, for: known[1])["position"], 40)
+        XCTAssertNil(Sources.position(position, for: known[0])["position"].double, "the place belongs to the copy it was made in")
+    }
+
+    func testAFolderOfEpisodesOpensAtTheFirstUnfinishedOne() async throws {
+        let files = [file("1a.mkv", 1, 1, size: 1), file("1b.mkv", 1, 1, size: 5, at: 97), file("2.mkv", 1, 2, at: 30), file("3.mkv", 1, 3)]
+        let opened = try await folder(files), backend = opened.backend
+        XCTAssertEqual(backend.title.kind, "series")
+        let meta = try await backend.meta()
+        XCTAssertEqual(meta["videos"].items.compactMap { $0["episode"].int }, [1, 2, 3], "two copies are one episode")
+        XCTAssertEqual(opened.wanted, Episode(1, 2))
+        XCTAssertEqual(backend.key(Episode(1, 1)), "file:Films/Set/1b.mkv")
+        let positions = try await backend.positions(1)
+        XCTAssertEqual(positions.map { $0["key"].words }, ["file:Films/Set/1b.mkv", "file:Films/Set/2.mkv"])
+        let finished = try await folder([file("1.mkv", 1, 1, at: 95), file("2.mkv", 1, 2, at: 99)])
+        XCTAssertEqual(finished.wanted, Episode(1, 2), "the last one when all are finished")
     }
 
     func testAReturnReadsAsMuchAsWasShown() async {

@@ -117,4 +117,22 @@ import XCTest
         XCTAssertFalse(page("http://").knowsServer)
         XCTAssertTrue(page("http://tv.test:8090").knowsServer)
     }
+
+    func testBackDoesNotUndoACodeThatIsOnItsWay() async {
+        server.on("GET /api/status", ["version": "0.9.2"])
+        server.on("POST /api/auth/login", ["messageKey": "err.twoFactor", "challenge": "c"], status: 401)
+        let page = page()
+        (page.username, page.password) = ("probe", "x")
+        await page.signIn()
+        guard page.asksCode else { return XCTFail("no code asked") }
+        page.code = "123456"
+        server.on("POST /api/auth/login/code", ["ok": true])
+        server.hold("POST /api/auth/login/code")
+        async let sent: Void = page.sendCode()
+        await until("busy") { page.busy }
+        page.leaveCode()
+        XCTAssertTrue(page.asksCode)
+        server.release("POST /api/auth/login/code")
+        await sent
+    }
 }

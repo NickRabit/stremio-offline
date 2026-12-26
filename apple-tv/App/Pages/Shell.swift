@@ -66,7 +66,6 @@ struct Shell: View {
     @State private var visited: Set<Account.Section>
     private enum Cover: String, Identifiable { case profiles, avatar; var id: String { rawValue } }
     @State private var cover: Cover?
-    @State private var leaving = false
     @State private var wanted: HomeModel.Whole?
     @FocusState private var rail: Item?
     /// Grows when a page is entered from the rail, which hands it the focus.
@@ -94,7 +93,7 @@ struct Shell: View {
             menu.zIndex(1)
             ZStack {
                 ForEach((session.account.sections + [.account]).filter(visited.contains), id: \.self) { one in
-                    page(one).environment(\.entered, one == section ? entries : 0).shown(one == section)
+                    page(one).environment(\.entered, one == section ? entries : 0).environment(\.isOnScreen, one == section).shown(one == section)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -102,9 +101,6 @@ struct Shell: View {
             .onBack { rail = current }
         }
         .frame(width: 1920, height: 1080).ignoresSafeArea().appBackground()
-        .overlay(alignment: .bottom) {
-            if leaving { Hint(session.texts("tv_back_to_exit")) }
-        }
         .over($cover) { one in
             switch one {
             case .avatar: AvatarPage(session)
@@ -156,7 +152,6 @@ struct Shell: View {
         .padding(.vertical, 27.dp).padding(.horizontal, 11.dp).frame(width: 60.dp).frame(maxHeight: .infinity)
         .background(LinearGradient(colors: [Tone.bg.color, Tone.bg.color, .clear], startPoint: .leading, endPoint: .trailing))
         .focusSection()
-        .onBack(perform: leaving ? nil : { leave() })
         .onChange(of: rail) { before, now in
             // The rail is entered at the page on screen, whatever was nearest.
             if before == nil, now != nil, now != current { rail = current }
@@ -174,14 +169,6 @@ struct Shell: View {
         switch whole {
         case .catalogue: wanted = whole; go(to: .catalog)
         case .section(let one): go(to: one)
-        }
-    }
-
-    private func leave() {
-        leaving = true
-        Task {
-            try? await Task.sleep(for: .seconds(2))
-            leaving = false
         }
     }
 

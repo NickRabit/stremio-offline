@@ -248,6 +248,8 @@ public enum Sources {
         if let before, let same = follow(sources, before, language) { return same }
         let stable = position["stableKey"].text, version = position["mediaSourceId"].text
         let played = version != nil ? sources.first { $0.item?.version == version } : sources.first { stable != nil && $0.stableKey == stable }
+        // A folder of own files knows which of them was started.
+        if let own = position[ownFile].text, let started = sources.first(where: { $0.path == own }), resumable(position["position"].double ?? 0, position["duration"].double ?? 0) { return started }
         if let played, resumable(position["position"].double ?? 0, position["duration"].double ?? 0) { return played }
         if let found = from(origin, sources) { return found }
         let servers = origin.server == nil ? [] : sources.filter { $0.kind == .server }
@@ -263,8 +265,12 @@ public enum Sources {
         return (same.isEmpty ? offered.filter { !before.addon.isEmpty && $0.addon == before.addon } : same).min { far($0).lexicographicallyPrecedes(far($1)) }
     }
 
+    /// Names the file a position belongs to, for a title made of several.
+    static let ownFile = "ownFile"
+
     /// The stored position when it belongs to `source`. One of a media server may name the version it is for.
     public static func position(_ position: JSON, for source: Source) -> JSON {
+        if let own = position[ownFile].text { return source.path == own ? position : .null }
         guard let version = position["mediaSourceId"].text else { return position }
         return source.item?.version == version ? position : .null
     }
