@@ -17,22 +17,22 @@ struct SeriesRows: View {
                         SeasonTab(name: session.texts.season(season), number: season, poster: posters[season], posters: withPosters, current: season == model.season) { model.show(season: season) }
                             .focused($focus, equals: .season(season))
                     }
-                }.padding(.horizontal, withPosters ? 54.dp : 46.dp)
+                }.padding(.horizontal, 10.dp)
             }
-            .scrollIndicators(.hidden).scrollClipDisabled().focusSection()
+            .scrollIndicators(.hidden).scrollClipDisabled().focusSection().cutAtMargins(60.dp)
             ScrollViewReader { scroll in
-                CardRow(edge: 60.dp, gap: 18) {
+                CardRow(edge: 24.dp, gap: 18) {
                     ForEach(model.episodes) { one in
                         let share = model.progress(one.at), seen = model.watched[one.at], hidden = session.preferences.hidesSpoilers && !seen && (share ?? 0) <= 0
-                        WideCard(name: [one.at.code, hidden ? nil : model.ratings[one.at].map { "★ " + Extras.score($0, session.texts) }].compactMap { $0 }.joined(separator: " · "),
-                                 picture: one.thumbnail, caption: one.name, progress: seen ? nil : share, seen: seen, selected: one.at == model.episode, hidden: hidden, dimmed: false) {
+                        WideCard(name: one.at.code,
+                                 picture: one.thumbnail, caption: one.name, progress: seen ? nil : share, seen: seen, selected: one.at == model.episode, hidden: hidden, rating: hidden ? nil : model.ratings[one.at].map { "★ " + Extras.score($0, session.texts) }) {
                             model.pick(one.at)
                             focus = .play
                         }
                         .holding { if model.watched.enabled { menu(one) } }
                         .focused($focus, equals: .episode(one.at)).id(one.at)
                     }
-                }
+                }.cutAtMargins(60.dp)
                 .onAppear { reveal(scroll) }
                 .onChange(of: model.season) { _, _ in reveal(scroll) }
             }

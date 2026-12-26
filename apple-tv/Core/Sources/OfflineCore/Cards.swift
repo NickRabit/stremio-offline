@@ -98,6 +98,8 @@ public struct Card: Identifiable, Hashable, Sendable {
     /// How many files a library holds.
     public var count: Int?
     public var isFolder = false
+    /// The account has this title in its library.
+    public private(set) var inLibrary = false
     /// The picture was found inside the folder.
     public private(set) var borrowed = false
 
@@ -159,6 +161,7 @@ public struct Card: Identifiable, Hashable, Sendable {
                           "year": .string(Labels.year(raw)), "poster": raw["poster"], "wide": raw["background"]]
         guard TitleRef(made) != nil else { return nil }
         self.init(made, texts)
+        inLibrary = raw["inLibrary"].isTrue
     }
 
     /// An entry of the Favourites page.

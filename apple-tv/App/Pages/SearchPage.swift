@@ -161,7 +161,7 @@ struct SearchPage: View {
                     VStack(alignment: .leading, spacing: 5.dp) {
                         Text(texts("search_all_people")).type(14, .bold)
                         CardRow(edge: 24, gap: 16) {
-                            ForEach(model.people) { one in PersonCard(person: one, size: 58, width: 82) { opened = Opening(person: one) }.focused($focus, equals: .hit(one.id)) }
+                            ForEach(model.people) { one in PersonCard(person: one) { opened = Opening(person: one) }.focused($focus, equals: .hit(one.id)) }
                         }
                     }
                 }

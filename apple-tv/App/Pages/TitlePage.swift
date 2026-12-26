@@ -18,6 +18,8 @@ struct TitlePage: View {
     @State private var extraReturn: Place?
     @FocusState private var focus: Place?
 
+    @State private var check = SourceCheck()
+
     enum Place: Hashable { case play, action(String), season(Int), episode(Episode), extra(Spot) }
     struct Film: Identifiable {
         let id = UUID()
@@ -44,6 +46,7 @@ struct TitlePage: View {
             listen()
             if model.phase != .ready { await model.load() }
         }
+        .task(id: model.current?.id) { await check.look(model.current, session.client) }
         .onChange(of: model.extrasLoaded, initial: true) { _, loaded in
             videosOpen = loaded && model.extras.hasOpenableVideo { UIApplication.shared.canOpenURL($0) }
         }
@@ -86,7 +89,14 @@ struct TitlePage: View {
                 VStack(alignment: .leading, spacing: 9.dp) {
                     VStack(alignment: .leading, spacing: 9.dp) { facts; actions; chosen }.padding(.horizontal, 60.dp)
                     if model.isSeries, !model.series.isEmpty { SeriesRows(model: model, focus: $focus) { marking = $0 }.padding(.top, 6.dp) }
-                    extras.padding(.top, 12.dp)
+                    extras.frame(maxWidth: .infinity, alignment: .leading)
+                        .background {
+                            // Names and grey roles stay legible over a bright picture.
+                            VStack(spacing: 0) {
+                                LinearGradient(colors: [.clear, Tone.bg.color.opacity(0.92)], startPoint: .top, endPoint: .bottom).frame(height: 24.dp)
+                                Tone.bg.color.opacity(0.92)
+                            }.padding(.bottom, -120.dp)
+                        }
                 }
                 .padding(.top, 27.dp).padding(.bottom, 60.dp).frame(maxWidth: .infinity, alignment: .leading).id("top")
             }
@@ -116,12 +126,13 @@ struct TitlePage: View {
         if !line.isEmpty { Text(line).type(11.5, .medium, .muted) }
         if !model.pills.isEmpty { HStack(spacing: 6.dp) { ForEach(model.pills, id: \.self) { ScorePill(pill: $0) } } }
         if !announced.isEmpty { Text(announced).type(10.5, .semibold).padding(.horizontal, 10.dp).padding(.vertical, 5.dp).background(Tone.panel2.color, in: Capsule()) }
-        if !model.episodeLine.isEmpty { Text(model.episodeLine).type(11.5, .regular, .muted) }
+        if !model.episodeLine.isEmpty { Text(model.episodeLine).type(11.5, .medium, .muted) }
         if let about = model.meta["description"].text { Text(about).type(12.5, .regular, .text, line: 18).opacity(0.82).lineLimit(3).frame(maxWidth: 700.dp, alignment: .leading) }
+        if let at = model.resume, at.duration <= 0 { Text(Labels.clock(at.position)).type(10, .regular, .muted) }
         if let at = model.resume, at.duration > 0 {
-            HStack(spacing: 9.dp) {
-                ProgressLine(share: at.position / at.duration, height: 3).frame(width: 140.dp)
-                Text(texts("tv_detail_watched", Int((at.position / at.duration * 100).rounded()))).type(10, .regular, .muted)
+            VStack(alignment: .leading, spacing: 5.dp) {
+                ProgressLine(share: at.position / at.duration, height: 5).frame(width: 140.dp)
+                Text(texts("tv_detail_watched", Int(min(1, at.position / at.duration) * 100))).type(10, .regular, .muted)
             }
         }
     }
@@ -136,16 +147,16 @@ struct TitlePage: View {
 
     private var actions: some View {
         Wrap(gap: icons > 7 ? 6.dp : 12.dp, line: 6.dp) {
-            FocusButton(playWords, .primary, busy: model.play == .waiting) { model.play == .waiting ? model.cancelPlay() : model.start() }.focused($focus, equals: .play).frame(height: 44.dp)
-            FocusButton(model.sourcesFailed && model.sources.isEmpty ? texts("sources_heading") : texts("tv_sources_count", model.sources.count), busy: model.asking) { model.cancelPlay(); model.panelOpen = true }
-                .focused($focus, equals: .action("sources")).frame(height: 44.dp)
+            FocusButton(playWords, .primary, busy: model.play == .waiting || model.asking && model.sources.isEmpty, height: 44) { model.play == .waiting ? model.cancelPlay() : model.start() }.focused($focus, equals: .play)
+            FocusButton(model.sourcesFailed && model.sources.isEmpty ? texts("sources_heading") : texts("tv_sources_count", model.sources.count), busy: model.asking, height: 44) { model.cancelPlay(); model.panelOpen = true }
+                .focused($focus, equals: .action("sources"))
             if model.resume != nil { action("over", .replay, texts("detail_action_from_start"), texts("tv_start_over")) { model.start(beginning: true) } }
             if model.canSave {
                 let words = texts(model.isQueued ? "save_queued" : "save_to_library")
                 action("save", model.isQueued ? .check : .download, words, words) { open(.saving) }
             }
             if model.canStar, let starred = model.starred {
-                action("star", .railStar, texts("detail_action_favorite"), texts(starred ? "favorite_remove" : "favorite_add"), on: starred) { Task { await model.toggleStar() } }
+                action("star", nil, texts("detail_action_favorite"), texts(starred ? "favorite_remove" : "favorite_add"), on: starred) { Task { await model.toggleStar() } }
             }
             if model.canList { action("list", .addToList, texts("detail_action_list"), texts("lists_add_to_title", model.name)) { open(.list) } }
             if let status = model.status, status.isOn { action("status", .titleStatus, status.short, status.label) { open(.status) } }
@@ -184,20 +195,23 @@ struct TitlePage: View {
         }
     }
 
-    private func action(_ id: String, _ glyph: Glyph, _ short: String, _ name: String, on: Bool = false, act: @escaping () -> Void) -> some View {
+    private func action(_ id: String, _ glyph: Glyph?, _ short: String, _ name: String, on: Bool = false, act: @escaping () -> Void) -> some View {
         Button(action: act) { Color.clear }
             .drawn { _, focused in
                 VStack(spacing: 5.dp) {
-                    Icon(glyph, 18).foregroundStyle(focused ? .white : on ? Tone.gold.color : Tone.text.color).frame(width: 44.dp, height: 44.dp)
+                    Group {
+                        if let glyph { Icon(glyph, 18) } else { Text(on ? "★" : "☆").font(.system(size: 15.dp, weight: .bold)) }
+                    }
+                        .foregroundStyle(focused ? .white : Tone.text.color).frame(width: 44.dp, height: 44.dp)
                         .background { ButtonBack(focused: focused, primary: false) }.scaleEffect(focused ? 1.06 : 1).glow(focused)
-                    Text(short).type(11, focused ? .semibold : .regular, focused ? .text : .muted, line: 16).lineLimit(1).fixedSize()
+                    Text(short).type(11, focused ? .semibold : .regular, focused ? .text : .muted, line: 16).lineLimit(1).fixedSize().padding(.bottom, 3.dp)
                 }.frame(minWidth: 64.dp)
             }
             .focused($focus, equals: .action(id)).accessibilityLabel(name)
     }
 
     @ViewBuilder private var chosen: some View {
-        if let current = model.current { Text(current.caption(texts)).type(11, .regular, .muted).lineLimit(1) }
+        if let current = model.current { TechFacts(rows: current.tech(texts, tracks: check.tracks, checking: check.checking, preferred: session.preferences.raw["audioLanguage"].text)) }
         if let notice = model.notice { Text(notice).type(11, .regular, model.isGood ? .green : .red) }
     }
 
@@ -222,14 +236,18 @@ struct TitlePage: View {
     }
 
     @ViewBuilder private var extrasContent: some View {
+        VStack(alignment: .leading, spacing: 8.dp) { extraSections }
+    }
+
+    @ViewBuilder private var extraSections: some View {
         let people = model.extras.people(texts)
         if !people.isEmpty {
-            section(texts("detail_people"), hint: texts("person_hint_tv")) {
+            section(texts("detail_people"), hint: texts("person_hint_tv"), gap: 16) {
                 ForEach(people) { one in PersonCard(person: one) { opened = Opening(person: one, from: model.name) }.focused($focus, equals: .extra(Spot(row: "people", card: one.id))) }
             }
         }
         if videosOpen, !model.extras.videos.isEmpty {
-            section(texts("detail_videos")) {
+            section(texts("detail_videos"), gap: 16) {
                 ForEach(model.extras.videos) { video in
                     VideoCard(video: video, texts: texts) {
                         if let link = video.link { UIApplication.shared.open(link) }
@@ -251,19 +269,14 @@ struct TitlePage: View {
     }
 
     @ViewBuilder private func extraRow(_ row: Extras.Row) -> some View {
-        let width: CGFloat = row.wide ? 190.dp : 110.dp
-        let height: CGFloat = row.wide ? 107.dp : 165.dp
+        let width = RelatedCard.width(row.wide), height = RelatedCard.height(row.wide)
         section(row.title) {
             if row.phase == .ready {
                 ForEach(row.cards) { card in
-                    Group {
-                        if row.wide { WideCard(name: card.name, picture: card.wide, caption: card.year, seen: row.watched.contains(card.id)) { go(card) } } else {
-                            PosterCard(name: card.name, picture: card.poster, caption: card.year, seen: row.watched.contains(card.id)) { go(card) }
-                        }
-                    }.focused($focus, equals: .extra(Spot(row: row.id, card: card.id)))
+                    RelatedCard(card: card, wide: row.wide) { go(card) }.focused($focus, equals: .extra(Spot(row: row.id, card: card.id)))
                 }
                 if row.more != nil {
-                    ShowAllCard(wide: row.wide, text: texts("detail_row_show_all")) { extraGrid = model.extraRows.open(row) }
+                    ShowAllCard(related: row.wide, text: texts("detail_row_show_all")) { extraGrid = model.extraRows.open(row) }
                         .focused($focus, equals: .extra(Spot(row: row.id, card: "all")))
                 }
             } else {
@@ -295,14 +308,37 @@ struct TitlePage: View {
 
     private func go(_ card: Card) { if let way = card.way { opened = Opening(way: way, card: card) } }
 
-    private func section<Cards: View>(_ title: String, hint: String = "", @ViewBuilder cards: @escaping () -> Cards) -> some View {
-        VStack(alignment: .leading, spacing: 9.dp) {
-            HStack(alignment: .firstTextBaseline, spacing: 10.dp) {
-                Text(title).type(14, .bold)
-                if !hint.isEmpty { Text(hint).type(9.5, .regular, .muted) }
-            }.padding(.leading, 60.dp)
-            CardRow(edge: 60.dp, inside: cards)
-        }.padding(.top, 6.dp)
+    private func section<Cards: View>(_ title: String, hint: String = "", gap: Double = 20, @ViewBuilder cards: @escaping () -> Cards) -> some View {
+        VStack(alignment: .leading, spacing: 8.dp) {
+            Text(title).type(14, .bold).padding(.leading, 60.dp)
+            if !hint.isEmpty { Text(hint).type(9.5, .regular, .muted).padding(.leading, 60.dp) }
+            CardRow(edge: 24.dp, gap: gap, inside: cards).cutAtMargins(60.dp).padding(.vertical, 8.dp)
+        }
+    }
+}
+
+/// What Play plays, line by line.
+private struct TechFacts: View {
+    let rows: [TechRow]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4.dp) {
+            ForEach(rows) { row in
+                HStack(spacing: 12.dp) {
+                    Text(row.label).type(10, .bold, .muted).lineLimit(1).fixedSize().frame(minWidth: 82.dp, alignment: .leading)
+                    HStack(spacing: 7.dp) {
+                        if !row.value.isEmpty { Text(row.value).type(10.5).opacity(0.88).lineLimit(2) }
+                        ForEach(row.tags, id: \.self) { tag in
+                            let tone: Tone = tag.tone == .verified ? .green : tag.tone == .missing ? .gold : .text
+                            Text(tag.text).type(8.5, .black, tone).lineLimit(1).fixedSize().padding(.horizontal, 5.dp).padding(.vertical, 2.dp)
+                                .background(tag.tone == .neutral ? Tone.panel2.color : tone.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 4.dp))
+                        }
+                        if !row.note.isEmpty { Text(row.note).type(10, .regular, .muted).italic() }
+                    }
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -314,15 +350,15 @@ private struct VideoCard: View {
     var body: some View {
         Button(action: act) { Color.clear }
             .drawn { _, focused in
-                VStack(alignment: .leading, spacing: 5.dp) {
-                    CardFrame(focused: focused, grow: 1.06) {
+                VStack(alignment: .leading, spacing: 0) {
+                    CardFrame(focused: focused, grow: 1.06, from: .top) {
                         Artwork(path: video.thumbnail, side: 480) {
                             Tone.panel2.color.overlay {
                                 Text(video.name).type(10.5, .bold).multilineTextAlignment(.center).lineLimit(2).padding(8.dp)
                             }
                         }.frame(width: 168.dp, height: 94.5.dp)
                     }
-                    Text(video.name).type(10.5, .semibold).lineLimit(1).opacity(focused ? 1 : 0.82)
+                    Text(video.name).type(10.5, .semibold).lineLimit(1).opacity(focused ? 1 : 0.82).padding(.top, 7.dp)
                     Text(video.kindName(texts)).type(9.5, .regular, .muted).lineLimit(1)
                 }.frame(width: 168.dp, alignment: .leading)
             }
@@ -344,9 +380,9 @@ private struct FilmSeriesCard: View {
     }
 
     private func card(_ focused: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 5.dp) {
-            CardFrame(focused: focused) {
-                Artwork(path: part.poster, side: 500) { NoPicture() }
+        VStack(alignment: .leading, spacing: 0) {
+            CardFrame(focused: focused || part.current, grow: focused ? 1.06 : 1, from: .top, glows: focused) {
+                Artwork(path: part.poster, side: 500) { Tone.panel2.color.overlay { Text(part.name).type(11, .bold).multilineTextAlignment(.center).padding(8.dp) } }
                     .overlay(alignment: .bottomLeading) {
                         if part.current {
                             Text(texts("film_series_current")).type(9, .bold, .bg)
@@ -356,11 +392,11 @@ private struct FilmSeriesCard: View {
                     }
                     .frame(width: 110.dp, height: 165.dp)
             }
-            Text(part.name).type(10.5, .semibold).lineLimit(1).opacity(focused ? 1 : 0.82)
+            Text(part.name).type(10.5, .semibold).lineLimit(1).opacity(focused ? 1 : 0.82).padding(.top, 12.dp)
             if let year = part.year { Text(year).type(9.5, .regular, .muted).lineLimit(1) }
             Text(part.states.joined(separator: ", ")).type(9.5, .regular, .muted, line: 12).lineLimit(2)
             if part.noID { Text(texts("film_series_no_id")).type(9.5, .regular, .muted, line: 12).lineLimit(4) }
-            if part.watched { Text(texts("film_series_watched")).type(9.5, .semibold, .green).lineLimit(1) }
+            if part.watched { Text(texts("film_series_watched")).type(9.5, .regular, .green).lineLimit(1) }
         }
         .frame(width: 110.dp, alignment: .leading)
         .accessibilityElement(children: .combine)

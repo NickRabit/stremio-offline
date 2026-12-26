@@ -81,7 +81,8 @@ struct PlayerPage: View {
             Task { await player.wake() }
             show()
         }
-        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Task { await player.close() } }
+        .onAppear { session.isPlaying = true }
+        .onDisappear { session.isPlaying = false; UIApplication.shared.isIdleTimerDisabled = false; Task { await player.close() } }
         .onPlayPauseCommand {
             player.toggle()
             if !player.wants { show() }

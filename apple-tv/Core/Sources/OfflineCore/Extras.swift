@@ -68,7 +68,6 @@ public struct Extras: Equatable, Sendable {
         public let title: String
         public internal(set) var wide: Bool
         public internal(set) var cards: [Card]
-        public internal(set) var watched: Set<String>
         public let more: More?
         public internal(set) var phase: Phase
     }
@@ -170,14 +169,14 @@ public struct Extras: Equatable, Sendable {
     public func rows(_ texts: Texts) -> [Row] {
         func row(_ id: String, _ title: String, _ items: [JSON], kind: String? = nil, more: JSON = .null, wide: Bool = false, keepEmpty: Bool = false) -> Row? {
             let target = More(more)
-            let made = items.compactMap { one in Card(title: one, kind: kind, texts).map { ($0, one["watched"].isTrue) } }
+            let made = items.compactMap { Card(title: $0, kind: kind, texts) }
             var seen = Set<String>()
-            let own = Array(made.filter { seen.insert($0.0.id).inserted }.prefix(target == nil ? .max : 10))
+            let own = Array(made.filter { seen.insert($0.id).inserted }.prefix(target == nil ? .max : 10))
             if own.isEmpty {
                 guard keepEmpty, target != nil else { return nil }
-                return Row(id: id, title: title, wide: wide, cards: [], watched: [], more: target, phase: .waiting)
+                return Row(id: id, title: title, wide: wide, cards: [], more: target, phase: .waiting)
             }
-            return Row(id: id, title: title, wide: wide, cards: own.map(\.0), watched: Set(own.filter(\.1).map(\.0.id)), more: target, phase: .ready)
+            return Row(id: id, title: title, wide: wide, cards: own, more: target, phase: .ready)
         }
         var out: [Row] = []
         if let related = row("related", texts("detail_related"), raw["related"].items, more: raw["relatedMore"], wide: raw["relatedShape"].string == "landscape") {
@@ -258,7 +257,6 @@ public struct Extras: Equatable, Sendable {
             guard generation == self.generation, at < rows.count, rows[at].id == id else { return }
             let cards = extraCards(raw, kind: more.type, source: source, texts)
             rows[at].cards = Array(cards.prefix(10))
-            rows[at].watched = []
             if !rows[at].wide, raw.first?["posterShape"].string == "landscape",
                raw.allSatisfy({ $0["posterShape"].string == "landscape" }) {
                 rows[at].wide = true

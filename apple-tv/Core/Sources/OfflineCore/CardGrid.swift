@@ -195,3 +195,8 @@ public final class CardGrid {
         if let at = cards.firstIndex(where: { $0.id == id }) { cards[at].lend(picture) }
     }
 }
+
+/// Where the focus goes when the card that had it is gone: to the one now in its place.
+public func standIn<ID: Equatable>(for gone: ID, _ before: [ID], _ now: [ID]) -> ID? {
+    now.isEmpty ? nil : now[min(before.firstIndex(of: gone) ?? 0, now.count - 1)]
+}

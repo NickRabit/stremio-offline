@@ -38,14 +38,6 @@ struct FeedPage: View {
         }
         .onChange(of: session.changes) { model.grid.refresh() }
         .onChange(of: model.grid.isEmpty) { _, now in if now, focus == .waiting || focus == nil { Task { focus = .button(model.filter.rawValue) } } }
-        .onChange(of: model.grid.cards.map(\.id)) { _, ids in
-            guard case .card(let id)? = focus, !ids.contains(id) else { return }
-            if let first = ids.first {
-                Task { await claim($focus, .card(first)) }
-            } else {
-                focus = .button(model.filter.rawValue)
-            }
-        }
         .over($opened, closed: { session.changes += 1 }) { PageOf($0).environment(session) }
     }
 }
@@ -108,14 +100,7 @@ struct ListsPage: View {
         }
         .environment(\.entered, levels.isEmpty && entered > 0 ? entered + steps : 0)
         .arrives(model.phase, $focus) { (model.own + model.shared).first.map { .card($0.id) } }
-        .onChange(of: (model.own + model.shared).map(\.id)) { _, ids in
-            guard levels.isEmpty, case .card(let id)? = focus, !ids.contains(id) else { return }
-            if let first = ids.first {
-                Task { await claim($focus, .card(first)) }
-            } else {
-                focus = .waiting
-            }
-        }
+        .keepsPlace((model.own + model.shared).map(\.id), $focus)
         .onBack(perform: levels.isEmpty ? nil : { levels.removeLast(); steps += 1 })
     }
 

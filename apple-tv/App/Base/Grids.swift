@@ -76,14 +76,7 @@ struct GridPage<Buttons: View, Empty: View>: View {
         }
         .padding(.top, deeper == nil ? Look.topEdge : 0).padding(.horizontal, deeper == nil ? Look.sideEdge : 0)
         .arrives(phase, $focus) { startsAbove.map { .button($0) } ?? grid.cards.first.map { .card($0.id) } }
-        .onChange(of: grid.cards.map(\.id)) { _, ids in
-            guard case .card(let id)? = focus, !ids.contains(id) else { return }
-            if let first = ids.first {
-                Task { await claim($focus, .card(first)) }
-            } else {
-                focus = .waiting
-            }
-        }
+        .keepsPlace(grid.cards.map(\.id), $focus)
         .task(id: grid.moreFailed) {
             // The next cards are asked for again by themselves.
             if !grid.loadMoreCard {
@@ -164,6 +157,15 @@ struct GridCard: View {
 extension View {
     /// Holds the focus while a page loads and then hands it to what the page opens on.
     func arrives(_ phase: CardGrid.Phase, _ focus: FocusState<GridSpot?>.Binding, to first: @escaping () -> GridSpot?) -> some View { modifier(Arrival(phase: phase, focus: focus, first: first)) }
+
+    /// Hands the focus on when the card that has it goes away.
+    func keepsPlace(_ ids: [Card.ID], _ focus: FocusState<GridSpot?>.Binding, empty: GridSpot = .waiting) -> some View {
+        onChange(of: ids) { before, now in
+            guard case .card(let id)? = focus.wrappedValue, !now.contains(id) else { return }
+            let spot = standIn(for: id, before, now).map(GridSpot.card) ?? empty
+            Task { await claim(focus, spot) }
+        }
+    }
 
     /// A long press, where there is something for it.
     @ViewBuilder func holding(_ act: (() -> Void)?) -> some View {

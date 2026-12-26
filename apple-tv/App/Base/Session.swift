@@ -13,6 +13,8 @@ final class Session {
     private(set) var texts: Texts
     /// Grows when something was played or marked, so that pages under the one on top read again.
     var changes = 0
+    /// A film is on screen; nothing is asked for in the background.
+    var isPlaying = false
 
     /// The language was just changed in the settings, so they open again at the same row.
     let returnsToLanguage: Bool

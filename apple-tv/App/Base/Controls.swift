@@ -27,10 +27,11 @@ struct FocusButton: View {
     let text: String
     var kind = Kind.normal
     var busy = false
+    var height = 36.0
     let act: () -> Void
     @Environment(\.isEnabled) private var enabled
 
-    init(_ text: String, _ kind: Kind = .normal, busy: Bool = false, act: @escaping () -> Void) { (self.text, self.kind, self.busy, self.act) = (text, kind, busy, act) }
+    init(_ text: String, _ kind: Kind = .normal, busy: Bool = false, height: Double = 36, act: @escaping () -> Void) { (self.text, self.kind, self.busy, self.height, self.act) = (text, kind, busy, height, act) }
 
     var body: some View {
         Button(action: act) {
@@ -42,7 +43,7 @@ struct FocusButton: View {
         .drawn { label, focused in
             label.font(.system(size: 12.5.dp, weight: .bold))
                 .foregroundStyle(focused ? .white : kind == .primary ? Tone.accent2.color : Tone.text.color)
-                .padding(.horizontal, 16.dp).frame(height: 36.dp)
+                .padding(.horizontal, 16.dp).frame(height: height.dp)
                 .background { ButtonBack(focused: focused, primary: kind == .primary) }
                 .scaleEffect(focused ? 1.06 : 1).glow(focused)
         }
@@ -156,8 +157,11 @@ struct Hint: View {
     let text: String
     init(_ text: String) { self.text = text }
     var body: some View {
-        Text(text).type(12, .semibold).padding(.horizontal, 18.dp).padding(.vertical, 9.dp)
-            .background(Tone.panel2.color, in: Capsule()).overlay { Capsule().strokeBorder(Tone.line.color, lineWidth: 2) }.padding(.bottom, 27.dp)
+        HStack(spacing: 7.dp) {
+            Circle().fill(Tone.green.color).frame(width: 5.dp, height: 5.dp)
+            Text(text).type(11, .semibold)
+        }
+        .padding(.horizontal, 15.dp).padding(.vertical, 9.dp).background(Tone.panel2.color, in: Capsule()).overlay { Capsule().strokeBorder(Tone.line.color, lineWidth: 2) }.padding(.bottom, 40.dp)
     }
 }
 

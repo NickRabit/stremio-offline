@@ -62,14 +62,7 @@ struct LibraryPage: View {
             }
         }
         .arrives(model.phase, $focus) { model.cards.first.map { .card($0.id) } ?? .button(model.label(model.filter)) }
-        .onChange(of: model.cards.map(\.id)) { _, ids in
-            guard currentLevels.isEmpty, case .card(let id)? = focus, !ids.contains(id) else { return }
-            if let first = ids.first {
-                Task { await claim($focus, .card(first)) }
-            } else {
-                focus = .button(model.label(model.filter))
-            }
-        }
+        .keepsPlace(model.cards.map(\.id), $focus, empty: .button(model.label(model.filter)))
         // Inside a level this page does not count as entered; coming back to it does.
         .environment(\.entered, currentLevels.isEmpty && entered > 0 ? entered + steps : 0)
         .over($opened, closed: { session.changes += 1 }) { PageOf($0).environment(session).environment(\.deeper, nil) }

@@ -67,4 +67,34 @@ import XCTest
         XCTAssertEqual(Account(["child": true]).sections, [.search, .home, .library])
         XCTAssertEqual(Account(["child": true, "catalogue": true]).sections, [.search, .home, .catalog, .library])
     }
+
+    func testARowRemembersItsCardOrItsPlace() {
+        var memory = RowMemory()
+        XCTAssertEqual(memory.card("resume", of: ["a", "b", "c"]), "a")
+        memory.stands("resume", on: "b", of: ["a", "b", "c"])
+        XCTAssertEqual(memory.card("resume", of: ["x", "a", "b"]), "b")
+        XCTAssertEqual(memory.card("resume", of: ["a", "c"]), "c", "the card that took its place")
+        XCTAssertEqual(memory.card("resume", of: ["a"]), "a")
+        XCTAssertNil(memory.card("resume", of: []))
+        XCTAssertEqual(memory.card("other", of: ["q"]), "q")
+        memory.stands("resume", on: "retry", of: ["a"])
+        XCTAssertEqual(memory.card("resume", of: ["a", "b"]), "b", "a button above the cards is no place in the row")
+        memory.forget("resume")
+        XCTAssertEqual(memory.card("resume", of: ["a", "b"]), "a")
+    }
+
+    func testTheCardThatTookThePlaceGetsTheFocus() {
+        XCTAssertEqual(standIn(for: "b", ["a", "b", "c"], ["a", "c"]), "c")
+        XCTAssertEqual(standIn(for: "c", ["a", "b", "c"], ["a", "b"]), "b")
+        XCTAssertNil(standIn(for: "a", ["a"], []))
+    }
+
+    func testTheRailLearnsOfRunningDownloads() async throws {
+        server.on("GET /api/downloads?active=1", ["jobs": [["status": "paused"], ["status": "waiting"]]])
+        let running = try await client(server).isDownloading()
+        XCTAssertTrue(running)
+        server.on("GET /api/downloads?active=1", ["jobs": [["status": "paused"], ["status": "failed"]]])
+        let resting = try await client(server).isDownloading()
+        XCTAssertFalse(resting)
+    }
 }

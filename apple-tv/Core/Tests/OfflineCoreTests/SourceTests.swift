@@ -116,4 +116,41 @@ final class SourceTests: XCTestCase {
         XCTAssertEqual(Source(big.with("rules", ["r1": ["status": "breaks", "reasons": ["size", "unheard"]]]))?.breaks("r1", english),
                        english("sources_rule_breaks", english("sources_rule_reason_size")))
     }
+
+    private func rows(_ source: Source, _ tracks: FileTracks? = nil, checking: Bool = false, preferred: String? = nil) -> [String] {
+        source.tech(english, tracks: tracks, checking: checking, preferred: preferred).map { row in "\(row.id): \(row.value)\(row.tags.map { " [\($0.text)]" }.joined())\(row.note.isEmpty ? "" : " (\(row.note))")" }
+    }
+
+    func testTheFactsOfAFileInALibrary() {
+        let file = Source(stream("a", kind: "library", ["libraryName": "Films", "behaviorHints": ["filename": "Sintel (2010).mkv", "videoSize": 1.2e9], "audioLanguages": ["en"], "subtitleLanguages": ["de", "cs"],
+                                                         "videoFacts": ["heightPixels": 800, "codec": "h264", "range": "hdr"], "audioFacts": ["codec": "ac3", "channels": 6]]))!
+        XCTAssertEqual(rows(file), ["play: Films · 1.2 GB", "video: 720p [HDR10] [H.264]", "audio: English [DD 5.1]", "subtitles: German, Czech", "file: Sintel (2010).mkv"])
+        XCTAssertFalse(file.canBeInspected)
+    }
+
+    func testAnAddonsWordsGiveWayToWhatIsInTheFile() {
+        let one = Source(stream("a", ["addonName": "Shop", "name": "Film", "behaviorHints": ["filename": "Film.2160p.CZ.EN.DTS-HD.MA.5.1.mkv"]]))!
+        XCTAssertEqual(rows(one, checking: true), ["play: Shop", "video: 2160p", "audio: Czech, English [DTS-HD MA 5.1] (\(english("sources_probing")))", "file: Film.2160p.CZ.EN.DTS-HD.MA.5.1.mkv"])
+        let read = FileTracks(["video": ["width": 1920, "height": 800], "audioTracks": [["language": "en", "codec": "dts", "channels": 6]], "subtitleTracks": []])
+        XCTAssertEqual(read.height, 1080)
+        XCTAssertEqual(rows(one, read, preferred: "cs")[2...3], ["audio: English [DTS-HD MA 5.1] [✓ \(english("detail_tech_from_file"))] [\(english("detail_tech_missing_language", "Czech"))]", "subtitles: \(english("detail_tech_none_in_file"))"])
+        let silent = FileTracks(["audioTracks": [["codec": "aac", "channels": 3]], "subtitleTracks": [["codec": "srt"]]])
+        let bare = Source(stream("b", ["name": "Film", "addonName": "Shop"]))!
+        XCTAssertEqual(rows(bare, silent), ["play: Shop", "audio:  [AAC 3 ch] (\(english("detail_tech_language_unknown")))"])
+    }
+
+    @MainActor func testOnlyAnAddonsReadySourceIsLookedInto() async {
+        let server = FakeServer(), check = SourceCheck(pause: {})
+        server.on("POST /api/inspect", ["audioTracks": [["language": "cs"]], "subtitleTracks": []])
+        await check.look(Source(stream("a", ["name": "[RD download] Film"])), client(server))
+        XCTAssertNil(check.tracks)
+        XCTAssertTrue(server.lines.isEmpty)
+        await check.look(Source(stream("b")), client(server))
+        XCTAssertEqual(check.tracks?.audio, ["cs"])
+        XCTAssertEqual(server.bodies("POST /api/inspect"), [["sourceId": "b"]])
+        server.on("POST /api/inspect", .null, status: 502)
+        await check.look(Source(stream("c")), client(server))
+        XCTAssertNil(check.tracks)
+        XCTAssertFalse(check.checking)
+    }
 }

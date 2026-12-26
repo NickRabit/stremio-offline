@@ -12,33 +12,39 @@ struct CardFrame<Inside: View>: View {
     var corner = 10.0
     var grow = 1.08
     var selected = false
+    /// What stays in place while the picture grows.
+    var from = UnitPoint.center
+    var glows = true
     @ViewBuilder let inside: () -> Inside
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: corner.dp)
         inside().background(Tone.panel2.color).clipShape(shape)
             .overlay { shape.inset(by: -4).strokeBorder(focused ? Tone.accent2.color : selected ? Tone.text.color.opacity(0.75) : .clear, lineWidth: 4) }
-            .shadow(color: focused ? Tone.accent2.color.opacity(0.35) : .clear, radius: 18.dp).scaleEffect(focused ? grow : 1)
+            .shadow(color: focused && glows ? Tone.accent2.color.opacity(0.35) : .clear, radius: 18.dp).scaleEffect(focused ? grow : 1, anchor: from)
     }
 }
 
 struct NoPicture: View {
     var glyph = Glyph.film
+    var size = 34.0
     var body: some View {
-        LinearGradient(colors: [Tone.panel2.color, Tone.panel.color], startPoint: .topLeading, endPoint: .bottomTrailing).overlay { Icon(glyph, 34).foregroundStyle(Tone.muted.color.opacity(0.5)) }
+        LinearGradient(colors: [Tone.panel2.color, Tone.bg.color], startPoint: .top, endPoint: .bottom).overlay { Icon(glyph, size).foregroundStyle(Tone.muted.color) }
     }
 }
 
 struct SeenMark: View {
     var body: some View {
-        Text("✓").font(.system(size: 11.dp, weight: .heavy)).foregroundStyle(Tone.bg.color).frame(width: 18.dp, height: 18.dp).background(Tone.green.color, in: Circle()).padding(6.dp)
+        Text("✓").type(10, .heavy, .green).frame(width: 18.dp, height: 18.dp).background(Tone.bg.color.opacity(0.7), in: Circle()).padding(6.dp)
     }
 }
 
-/// A poster with its name and a caption below.
+/// A poster with its name and a caption below. Only the picture grows in focus.
 struct PosterCard: View {
     let name: String
     let picture: String?
     var caption = ""
+    /// Leaves the line of the caption free, for the sake of the cards beside this one.
+    var roomy = false
     var progress: Double?
     var seen = false
     var glyph = Glyph.film
@@ -49,19 +55,21 @@ struct PosterCard: View {
     var body: some View {
         Button(action: act) { Color.clear }
             .drawn { _, focused in
-                VStack(alignment: .leading, spacing: 5.dp) {
+                VStack(alignment: .leading, spacing: 6.dp) {
                     CardFrame(focused: focused) {
                         Artwork(path: picture, side: 500) { NoPicture(glyph: glyph) }
                             .overlay(alignment: .bottom) { if let progress { ProgressLine(share: progress) } }
                             .overlay(alignment: .topTrailing) { if seen { SeenMark() } }
                             .frame(width: 110.dp, height: 165.dp)
                     }
-                    Text(name).type(11, .semibold).padding(.top, focused ? 7.dp : 0)
-                    if let lines { ForEach(Array(lines.enumerated()), id: \.offset) { at, line in Text(line).type(at == 0 ? 10 : 9, .regular, .muted) } } else {
-                        Text(caption.isEmpty ? " " : caption).type(9.5, .regular, .muted)
-                    }
+                    VStack(alignment: .leading, spacing: 1.dp) {
+                        Text(name).type(11, .semibold)
+                        if let lines { ForEach(Array(lines.enumerated()), id: \.offset) { at, line in Text(line).type(at == 0 ? 10 : 9, .regular, .muted) } } else if roomy || !caption.isEmpty {
+                            Text(caption.isEmpty ? " " : caption).type(9.5, .regular, .muted)
+                        }
+                    }.opacity(focused ? 1 : 0.7)
                 }
-                .lineLimit(1).frame(width: 110.dp, alignment: .leading).opacity(focused ? 1 : 0.7)
+                .lineLimit(1).frame(width: 110.dp, alignment: .leading)
             }
             .accessibilityLabel(([name] + (lines ?? [caption])).filter { !$0.isEmpty }.joined(separator: ", "))
     }
@@ -72,46 +80,94 @@ struct WideCard: View {
     let name: String
     let picture: String?
     var caption = ""
+    var roomy = false
     var progress: Double?
     var seen = false
     var selected = false
     var hidden = false
-    var dimmed = true
+    /// Its own text, so that a long name of the episode gives way to it.
+    var rating: String?
     let act: () -> Void
 
     var body: some View {
         Button(action: act) { Color.clear }
             .drawn { _, focused in
-                VStack(alignment: .leading, spacing: 5.dp) {
+                let bright = focused || selected
+                VStack(alignment: .leading, spacing: 6.dp) {
                     CardFrame(focused: focused, grow: 1.06, selected: selected) {
-                        Artwork(path: picture, side: 640) { NoPicture() }
+                        Artwork(path: picture, side: 640) { NoPicture(size: 28) }
                             .blur(radius: hidden ? 40 : 0).overlay { if hidden { Tone.bg.color.opacity(0.35) } }
                             .overlay(alignment: .bottom) { if let progress { ProgressLine(share: progress, height: 3) } }
                             .overlay(alignment: .topTrailing) { if seen { SeenMark() } }
                             .frame(width: 190.dp, height: 107.dp)
                     }
-                    Text(name).type(13, .semibold).padding(.top, focused ? 4.dp : 0)
-                    Text(caption.isEmpty ? " " : caption).type(12.5, .regular, .muted)
+                    VStack(alignment: .leading, spacing: 1.dp) {
+                        Text(name).type(13, .semibold).opacity(bright ? 1 : 0.75)
+                        if roomy || !caption.isEmpty || rating != nil {
+                            HStack(spacing: 8.dp) {
+                                if roomy || !caption.isEmpty { Text(caption.isEmpty ? " " : caption) }
+                                if let rating { Text(rating).fixedSize() }
+                            }.type(12.5, .regular, .muted).opacity(bright ? 1 : 0.9)
+                        }
+                    }
                 }
-                .lineLimit(1).frame(width: 190.dp, alignment: .leading).opacity(focused || !dimmed ? 1 : 0.7)
+                .lineLimit(1).frame(width: 190.dp, alignment: .leading)
             }
-            .accessibilityLabel([name, caption].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityLabel([name, caption, rating ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+}
+
+/// A title in a row under another title. The picture grows from its upper edge, away from the name.
+struct RelatedCard: View {
+    let card: Card
+    var wide = false
+    let act: () -> Void
+    @Environment(Session.self) private var session
+
+    static func width(_ wide: Bool) -> CGFloat { wide ? 168.dp : 110.dp }
+    static func height(_ wide: Bool) -> CGFloat { wide ? 94.5.dp : 165.dp }
+
+    var body: some View {
+        let owned = card.inLibrary ? session.texts("detail_in_library") : ""
+        Button(action: act) { Color.clear }
+            .drawn { _, focused in
+                VStack(alignment: .leading, spacing: 14.dp) {
+                    CardFrame(focused: focused, grow: 1.06, from: .top) {
+                        Artwork(path: wide ? card.wide : card.poster, side: 500) {
+                            Tone.panel2.color.overlay(alignment: .bottomLeading) { Text(card.name).type(11, .bold).multilineTextAlignment(.leading).padding(8.dp) }
+                        }.frame(width: Self.width(wide), height: Self.height(wide))
+                    }
+                    VStack(alignment: .leading, spacing: 1.dp) {
+                        Text(card.name).type(10.5, .semibold).opacity(focused ? 1 : 0.82)
+                        if !card.year.isEmpty { Text(card.year).type(9.5, .regular, .muted) }
+                        if !owned.isEmpty { Text(owned).type(9.5, .regular, .green) }
+                    }.lineLimit(1)
+                }.frame(width: Self.width(wide), alignment: .leading)
+            }
+            .accessibilityLabel([card.name, card.year, owned].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 
 struct ShowAllCard: View {
-    var wide = false
+    let width: CGFloat
+    let height: CGFloat
+    var gap = 6.0
+    var size = 11.0
     let text: String
     let act: () -> Void
+
+    /// At the end of a row of posters or of wide pictures.
+    init(wide: Bool, text: String, act: @escaping () -> Void) { (width, height, size, self.text, self.act) = (wide ? 190.dp : 110.dp, wide ? 107.dp : 165.dp, wide ? 13 : 11, text, act) }
+    /// At the end of a row under a title.
+    init(related wide: Bool, text: String, act: @escaping () -> Void) { (width, height, gap, size, self.text, self.act) = (RelatedCard.width(wide), RelatedCard.height(wide), 14, 10.5, text, act) }
+
     var body: some View {
         Button(action: act) { Color.clear }
             .drawn { _, focused in
-                CardFrame(focused: focused, grow: wide ? 1.06 : 1.08) {
-                    VStack(spacing: 8.dp) {
-                        Icon(.showAll, 22)
-                        Text(text).type(12, .bold)
-                    }.frame(width: wide ? 190.dp : 110.dp, height: wide ? 107.dp : 165.dp)
-                }.opacity(focused ? 1 : 0.7)
+                VStack(alignment: .leading, spacing: gap.dp) {
+                    CardFrame(focused: focused, grow: 1.06, from: .top) { Icon(.showAll, 40).frame(width: width, height: height) }
+                    Text(text).type(size, .semibold).lineLimit(1).opacity(focused ? 1 : 0.82)
+                }.frame(width: width, alignment: .leading)
             }
             .accessibilityLabel(text)
     }
@@ -129,21 +185,27 @@ struct CardRow<Inside: View>: View {
     }
 }
 
+extension View {
+    /// Cards leave at the margins of the page; the glow of the focused one may reach above and below its row.
+    func cutAtMargins(_ margin: CGFloat) -> some View { mask { Rectangle().padding(.vertical, -30.dp) }.padding(.horizontal, margin) }
+}
+
 struct PersonCard: View {
     let person: Extras.Person
-    var size = 72.0
-    var width = 96.0
     let act: () -> Void
 
     var body: some View {
         Button(action: act) { Color.clear }
             .drawn { _, focused in
-                VStack(spacing: 5.dp) {
-                    Portrait(person: person, size: size)
-                        .overlay { Circle().strokeBorder(focused ? Tone.accent2.color : .clear, lineWidth: 4) }.scaleEffect(focused ? 1.08 : 1)
-                    Text(person.name).type(size < 70 ? 10.5 : 11, .semibold).padding(.top, focused ? 4.dp : 0)
-                    Text(person.under.isEmpty ? " " : person.under).type(9.5, .regular, .muted)
-                }.lineLimit(1).frame(width: width.dp).opacity(focused ? 1 : 0.8)
+                VStack(spacing: 6.dp) {
+                    Portrait(person: person, size: 58)
+                        .overlay { Circle().inset(by: -4).strokeBorder(focused ? Tone.accent2.color : .clear, lineWidth: 4) }
+                        .shadow(color: focused ? Tone.accent2.color.opacity(0.35) : .clear, radius: 18.dp).scaleEffect(focused ? 1.08 : 1, anchor: .top)
+                    VStack(spacing: 1.dp) {
+                        Text(person.name).type(10.5, .semibold, line: 13).lineLimit(2).opacity(focused ? 1 : 0.82)
+                        if !person.under.isEmpty { Text(person.under).type(9.5, .regular, .muted).lineLimit(1) }
+                    }.multilineTextAlignment(.center)
+                }.frame(width: 82.dp)
             }
             .accessibilityLabel([person.name, person.under].filter { !$0.isEmpty }.joined(separator: ", "))
     }
@@ -153,6 +215,6 @@ struct Portrait: View {
     let person: Extras.Person
     let size: Double
     var body: some View {
-        Artwork(path: person.photo, side: 280) { Tone.panel2.color.overlay { Text(person.initials).type(size / 4, .bold, .muted) } }.frame(width: size.dp, height: size.dp).clipShape(Circle())
+        Artwork(path: person.photo, side: 280) { Tone.panel2.color.overlay { Text(person.initials).type(size * 15 / 58, .heavy) } }.frame(width: size.dp, height: size.dp).clipShape(Circle())
     }
 }

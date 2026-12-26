@@ -6,7 +6,7 @@ struct HomePage: View {
     @State private var model: HomeModel
     @State private var current: Card?
     @State private var place: String?
-    @State private var remembered: [String: String] = [:]
+    @State private var memory = RowMemory()
     @State private var opened: Opening?
     @State private var arrived = false
     @FocusState private var focus: Spot?
@@ -25,7 +25,10 @@ struct HomePage: View {
             switch model.phase {
             case .failed(let why): Note(text: why, button: texts("home_retry")) { model.load() }
             case .empty: Note(title: texts("home_empty_title"), text: model.emptyText)
-            case .loading: if model.rows.isEmpty { Spinner().frame(maxWidth: .infinity, maxHeight: .infinity) }
+            case .loading:
+                VStack(alignment: .leading, spacing: 18.dp) {
+                    ForEach(0..<3, id: \.self) { _ in HStack(spacing: 18.dp) { ForEach(0..<6, id: \.self) { _ in Shimmer(corner: 10).frame(width: 110.dp, height: 165.dp) } } }
+                }.padding(.top, 270.dp).padding(.leading, Look.sideEdge)
             case .ready: rows
             }
         }
@@ -37,24 +40,51 @@ struct HomePage: View {
             if !arrived, let row = model.rows.first, let first { (arrived, focus) = (true, Spot(row: row.id, card: first)) }
         }
         .onChange(of: focus) { before, now in moved(from: before, to: now) }
+        .onChange(of: stops) { before, now in changed(from: before, to: now) }
         .onChange(of: entered) { _, now in
-            guard now > 0, let row = model.rows.first(where: { $0.id == place }) ?? model.rows.first, let card = remembered[row.id] ?? row.cards.first?.id else { return }
-            Task { focus = Spot(row: row.id, card: card) }
+            if now == 0 { return }
+            // The rail came back to a page read before.
+            if arrived { model.load() }
+            if let spot = left(in: stops) { Task { await claim($focus, spot) } }
         }
         .over($opened, closed: { session.changes += 1 }) { PageOf($0).environment(session) }
     }
 
+    /// What can hold the focus in one row.
+    private struct Stops: Equatable { let row: String; let cards: [String] }
+    private var stops: [Stops] {
+        model.rows.map { Stops(row: $0.id, cards: $0.cards.isEmpty ? [$0.state == .failed || $0.partial ? "retry" : ""] : $0.cards.map(\.id) + (model.whole($0) == nil ? [] : [Self.all])) }
+    }
+    fileprivate static let all = "all"
+
+    /// Where the focus belongs in the row it was left in, or in the first row once that one is gone.
+    private func left(in stops: [Stops]) -> Spot? {
+        guard let row = stops.first(where: { $0.row == place }) ?? stops.first, let card = memory.card(row.row, of: row.cards) else { return nil }
+        return Spot(row: row.row, card: card)
+    }
+
+    /// Cards came, went or changed places.
+    private func changed(from before: [Stops], to now: [Stops]) {
+        for row in now where row.row != focus?.row {
+            if let old = before.first(where: { $0.row == row.row })?.cards.first, old != row.cards.first { memory.forget(row.row) }
+        }
+        // What held the focus is gone, or was only holding the place of the first card.
+        guard let at = focus, now.first(where: { $0.row == at.row })?.cards.contains(at.card) != true,
+              at.card != "retry" || model.rows.first(where: { $0.id == at.row })?.partial != true, let spot = left(in: now) else { return }
+        Task { await claim($focus, spot) }
+    }
+
     private func moved(from before: Spot?, to now: Spot?) {
         guard let now else { return }
+        let cards = stops.first { $0.row == now.row }?.cards ?? []
         if before?.row != now.row {
             // Up and Down lead to the card left behind in that row.
-            let cards = model.rows.first { $0.id == now.row }?.cards.map(\.id) ?? []
-            let kept = remembered[now.row].flatMap { cards.contains($0) ? $0 : nil } ?? cards.first
+            let kept = memory.card(now.row, of: cards)
             if before != nil, let kept, kept != now.card { focus = Spot(row: now.row, card: kept); return }
             withAnimation(.easeInOut(duration: 0.28)) { place = now.row }
             model.reached(now.row)
         }
-        remembered[now.row] = now.card
+        memory.stands(now.row, on: now.card, of: cards)
         if let card = model.rows.first(where: { $0.id == now.row })?.cards.first(where: { $0.id == now.card }) {
             current = card
             model.describe(card)
@@ -125,7 +155,7 @@ private struct RowView: View {
             switch row.state {
             case .waiting, .loading:
                 if row.cards.isEmpty {
-                    HStack(spacing: 14.dp) { ForEach(0..<5, id: \.self) { _ in Shimmer(corner: 10).frame(width: 110.dp, height: 165.dp) } }.padding(.leading, 24.dp)
+                    HStack(spacing: 18.dp) { ForEach(0..<6, id: \.self) { _ in Shimmer(corner: 10).frame(width: 110.dp, height: 165.dp) } }.padding(.leading, 24.dp)
                         // The focus may wait here; the first card takes it over.
                         .focusable().focused($focus, equals: Spot(row: row.id, card: ""))
                 } else { cards }
@@ -136,22 +166,39 @@ private struct RowView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        // Cards leave at the edges of the row, the glow of the focused one may reach over it.
-        .mask { Rectangle().padding(.vertical, -30.dp) }.padding(.horizontal, Look.sideEdge)
+        .cutAtMargins(Look.sideEdge)
     }
 
     private var cards: some View {
+        let roomy = row.cards.contains { !$0.caption.isEmpty }
+        return ScrollViewReader { reader in
+            line(roomy).onChange(of: row.cards.first?.id) { _, first in
+                // Another first card means a row arranged anew, and its start is what there is to see.
+                guard let first, focus?.row != row.id || fitsFromStart else { return }
+                withAnimation { reader.scrollTo(first, anchor: .leading) }
+            }
+        }
+    }
+
+    /// Whether the card in focus is on screen when the row stands at its start.
+    private var fitsFromStart: Bool {
+        guard let at = row.cards.firstIndex(where: { $0.id == focus?.card }) else { return false }
+        let end = row.cards.prefix(at + 1).reduce(24.0) { $0 + (row.isWide($1) ? 190 : 110) + 14 } - 14
+        return end.dp <= 1920 - 60.dp - 2 * Look.sideEdge
+    }
+
+    private func line(_ roomy: Bool) -> some View {
         CardRow(edge: 24.dp) {
             ForEach(row.cards) { card in
                 Group {
                     if row.isWide(card) {
-                        WideCard(name: card.name, picture: card.wide, caption: card.caption, progress: card.progress) { go(card) }
+                        WideCard(name: card.name, picture: card.wide, caption: card.caption, roomy: roomy, progress: card.progress) { go(card) }
                     } else {
-                        PosterCard(name: card.name, picture: card.poster, caption: card.caption, progress: card.progress) { go(card) }
+                        PosterCard(name: card.name, picture: card.poster, caption: card.caption, roomy: roomy, progress: card.progress) { go(card) }
                     }
                 }.focused($focus, equals: Spot(row: row.id, card: card.id))
             }
-            if let whole = model.whole(row) { ShowAllCard(wide: row.cards.last.map(row.isWide) ?? false, text: session.texts("detail_row_show_all")) { showAll(whole) }.focused($focus, equals: Spot(row: row.id, card: "all")) }
+            if let whole = model.whole(row) { ShowAllCard(wide: row.cards.last.map(row.isWide) ?? false, text: session.texts("detail_row_show_all")) { showAll(whole) }.focused($focus, equals: Spot(row: row.id, card: HomePage.all)) }
         }
     }
 

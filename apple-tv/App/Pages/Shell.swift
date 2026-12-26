@@ -72,6 +72,7 @@ struct Shell: View {
     @State private var entries = 0
     @Environment(\.scenePhase) private var phase
     @State private var left: Date?
+    @State private var downloading = false
 
     enum Item: Hashable { case section(Account.Section), account }
 
@@ -110,6 +111,10 @@ struct Shell: View {
             }
         }
         .onAppear { if section != .home { entries += 1 } }
+        .task(id: phase == .active && !session.isPlaying && !session.account.isChild) {
+            guard phase == .active, !session.isPlaying, !session.account.isChild else { return }
+            repeat { if let now = try? await session.client.isDownloading() { downloading = now } } while (try? await Task.sleep(for: .seconds(15))) != nil
+        }
         #if DEBUG
         .modifier(OpensAtStart())
         #endif
@@ -148,7 +153,7 @@ struct Shell: View {
                 .holding(session.account.opensProfiles ? { cover = .profiles } : nil)
         }
         .padding(.vertical, 27.dp).padding(.horizontal, 11.dp).frame(width: 60.dp).frame(maxHeight: .infinity)
-        .background(Tone.panel.color.opacity(0.6))
+        .background(LinearGradient(colors: [Tone.bg.color, Tone.bg.color, .clear], startPoint: .leading, endPoint: .trailing))
         .focusSection()
         .onBack(perform: leaving ? nil : { leave() })
         .onChange(of: rail) { before, now in
@@ -182,20 +187,22 @@ struct Shell: View {
     private func item(_ which: Item, _ glyph: Glyph?, _ name: String, act: @escaping () -> Void) -> some View {
         Button(action: act) { Color.clear }
             .drawn { _, focused in
-                let shape = RoundedRectangle(cornerRadius: 9.dp), current = which == current
+                let shape = RoundedRectangle(cornerRadius: 8.dp), current = which == current
                 Group {
-                    if let glyph { Icon(glyph, 16).foregroundStyle(focused || current ? Tone.text.color : Tone.muted.color) } else { Face(name: session.account.name, avatar: session.account.avatar, client: session.client) }
+                    if let glyph {
+                        Icon(glyph, 16).foregroundStyle(focused || current ? Tone.text.color : Tone.muted.color).frame(width: 24.dp, height: 24.dp)
+                            .overlay(alignment: .topTrailing) {
+                                if downloading, which == .section(.downloads) {
+                                    Circle().fill(Tone.accent2.color).padding(2.dp).background(Tone.bg.color, in: Circle()).frame(width: 8.dp, height: 8.dp)
+                                }
+                            }
+                    } else { Face(name: session.account.name, avatar: session.account.avatar, client: session.client) }
                 }
                 .frame(width: 38.dp, height: 36.dp).background(focused ? Tone.panel2.color : .clear, in: shape)
                 .overlay { if focused { shape.strokeBorder(Tone.accent2.color, lineWidth: 3) } }
-                .overlay(alignment: .leading) { if current { Capsule().fill(Tone.accent.color).frame(width: 2.dp, height: 18.dp).offset(x: -11.dp) } }
-                .overlay(alignment: .leading) {
-                    if focused {
-                        Text(name).type(11, .semibold).fixedSize().padding(.horizontal, 10.dp).padding(.vertical, 6.dp).background(Tone.panel2.color, in: RoundedRectangle(cornerRadius: 7.dp)).offset(x: 48.dp)
-                    }
-                }
+                .overlay(alignment: .leading) { if current { Capsule().fill(Tone.accent.color).frame(width: 2.dp, height: 18.dp) } }
             }
-            .focused($rail, equals: which).accessibilityLabel(name).zIndex(rail == which ? 1 : 0)
+            .focused($rail, equals: which).accessibilityLabel(name)
     }
 
     private static let glyphs: [Account.Section: Glyph] = [.search: .railSearch, .home: .railHome, .catalog: .railCatalog, .library: .railLibrary, .resume: .railHistory,

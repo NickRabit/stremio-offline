@@ -179,6 +179,10 @@ extension Client {
     public func download(many body: JSON) async throws -> JSON { try await json("/api/downloads/bulk", body, timeout: 60) }
     /// Every episode of a series with what stands in the way of its download.
     public func prepareDownloads(_ body: JSON) async throws -> JSON { try await json("/api/downloads/bulk/prepare", body, timeout: 60) }
+    /// Whether anything is being downloaded right now.
+    public func isDownloading() async throws -> Bool {
+        try await json("/api/downloads" + query(["active": "1"]))["jobs"].items.contains { Download.active.contains($0["status"].words) }
+    }
     public func downloads() async throws -> [JSON] { try await json("/api/downloads")["jobs"].items }
 
     // Libraries

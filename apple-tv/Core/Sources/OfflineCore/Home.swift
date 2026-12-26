@@ -248,3 +248,21 @@ public final class HomeModel {
 
     public func description(_ card: Card) -> String { about["description"].text ?? card.subtitle }
 }
+
+/// Which card was left in each row, so that Up, Down and a refresh lead back to it.
+public struct RowMemory: Sendable {
+    private var kept: [String: (card: String, at: Int)] = [:]
+    public init() {}
+
+    public mutating func stands(_ row: String, on card: String, of cards: [String]) {
+        if let at = cards.firstIndex(of: card) { kept[row] = (card, at) }
+    }
+
+    /// The same card, or the one that took its place; the first one in a row not visited yet.
+    public func card(_ row: String, of cards: [String]) -> String? {
+        guard let left = kept[row], !cards.isEmpty else { return cards.first }
+        return cards.contains(left.card) ? left.card : cards[min(left.at, cards.count - 1)]
+    }
+
+    public mutating func forget(_ row: String) { kept[row] = nil }
+}
