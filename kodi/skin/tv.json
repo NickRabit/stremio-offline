@@ -1464,6 +1464,21 @@
       "Writer",
       "Scénář"
     ],
+    "detail_row_cast": [
+      33493,
+      "With %s",
+      "Hraje: %s"
+    ],
+    "detail_row_collection": [
+      33494,
+      "Collection: %s",
+      "Kolekce: %s"
+    ],
+    "detail_row_empty": [
+      33495,
+      "No titles here.",
+      "Nic tu není."
+    ],
     "detail_row_failed": [
       33012,
       "These titles could not be loaded.",
@@ -1473,6 +1488,11 @@
       33078,
       "Show all",
       "Zobrazit vše"
+    ],
+    "detail_row_studio": [
+      33496,
+      "Studio: %s",
+      "Studio: %s"
     ],
     "detail_video_behind_the_scenes": [
       33128,
@@ -1618,6 +1638,11 @@
       33142,
       "Mark watched up to %s",
       "Označit jako zhlédnuté až po %s"
+    ],
+    "episodes_rating": [
+      33497,
+      "Rating %s out of 10, TMDB",
+      "Hodnocení %s z 10, TMDB"
     ],
     "episodes_season_number": [
       33080,

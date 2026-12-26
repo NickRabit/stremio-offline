@@ -14,6 +14,7 @@ from lib.library import LibrariesPage  # noqa: E402
 from lib.sources import Search, enough  # noqa: E402
 from lib import playing, session  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
+from lib.title_row import TitleRowPage  # noqa: E402
 
 
 def until(true, seconds=3):
@@ -37,7 +38,17 @@ class Session:
     def __init__(self, client):
         self.client, self.closing, self.busy, self.left, self.played = client, False, threading.Lock(), None, []
         self._windows, self.returns, self.writes = [], 0, threading.Lock()
-        self.art = type("Art", (), {"put": lambda *args: None})()
+        self.art_calls, self.shows = [], []
+        self.art = type("Art", (), {"put": lambda own, item, kind, address: self._art(item, kind, address)})()
+
+    def _art(self, item, kind, address):
+        self.art_calls.append((item.label, kind, address))
+        if address:
+            item.setArt({kind: address})
+
+    def show(self, page, xml, **about):
+        self.shows.append((page, xml, about))
+        return None
 
     def leave(self, result):
         self.left, self.closing = result, True
@@ -391,6 +402,146 @@ class TitlePageTest(unittest.TestCase):
         page.onClick(9)
         self.settled(page)
         page = title(FILM, extras=ApiError(401, "x", "Out"))
+        self.assertTrue(until(lambda: page.session.left == "auth"))
+
+    def test_episode_ratings_load_for_each_season_and_stay_on_their_cards(self):
+        videos = [
+            {"season": 1, "episode": 1, "name": "One", "released": "2026-01-01", "thumbnail": "/one"},
+            {"season": 2, "episode": 1, "name": "Later", "released": "2027-02-02", "thumbnail": "/two"},
+        ]
+        asked = []
+
+        def ratings(title_id, season):
+            asked.append((title_id, season))
+            value = 8.1 if season == 1 else 9.2
+            return {
+                "episodes": [{"episode": 1, "airDate": "2026-01-01" if season == 1 else "2027-02-02",
+                              "tmdbEpisodeId": season, "rating": value, "votes": 100}],
+                "seasonAirDates": [{"episode": 1, "airDate": "2026-01-01" if season == 1 else "2027-02-02"}],
+                "episodeNumbers": [1],
+            }
+
+        page = title(SHOW, meta={"name": "Name", "videos": videos}, extras={}, settings={"hideSpoilers": False},
+                     season_ratings=ratings)
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready"), page.properties)
+        self.assertTrue(until(lambda: page.getControl(71).items[0].properties.get("rating") == "★ 8.1"),
+                        page.getControl(71).items[0].properties)
+        page.getControl(70).at = 1
+        page.setFocusId(70)
+        page.onAction(type("Action", (), {"getId": lambda self: 1})())
+        self.assertTrue(until(lambda: page.getControl(71).items[0].properties.get("rating") == "★ 9.2"),
+                        page.getControl(71).items[0].properties)
+        self.assertEqual(asked, [("tt2", 1), ("tt2", 2)])
+
+    def test_season_posters_replace_text_tabs_when_any_season_has_one(self):
+        videos = [{"season": 1, "episode": 1, "name": "One"}, {"season": 2, "episode": 1, "name": "Two"}]
+        page = title(SHOW, meta={"name": "Name", "videos": videos},
+                     extras={"seasons": [{"season": 1, "poster": "/season-one"}, {"season": 2}]})
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready"), page.properties)
+        self.assertTrue(until(lambda: page.getProperty("seasonPosters") == "1" and page.getControl(74).items),
+                        page.properties)
+        self.assertEqual(page.getControl(74).items[0].art, {"card": "/season-one"})
+        self.assertEqual(page.getControl(74).items[1].properties["number"], "2")
+        self.assertEqual(page.getControl(75).items[0].label, "S01E01")
+        self.assertIn(("Season 1", "card", "/season-one"), page.session.art_calls)
+
+    def test_hidden_spoilers_cover_unwatched_episode_art_and_hide_its_rating(self):
+        videos = [
+            {"season": 1, "episode": number, "name": "Part %d" % number, "released": "2026-01-0%d" % number,
+             "thumbnail": "/episode-%d" % number}
+            for number in (1, 2, 3)
+        ]
+        rating = {
+            "episodes": [{"episode": number, "airDate": "2026-01-0%d" % number, "rating": 8.0 + number / 10}
+                         for number in (1, 2, 3)],
+            "seasonAirDates": [{"episode": number, "airDate": "2026-01-0%d" % number} for number in (1, 2, 3)],
+            "episodeNumbers": [1, 2, 3],
+        }
+        page = title(
+            SHOW, meta={"name": "Name", "videos": videos}, extras={}, settings={"hideSpoilers": True},
+            watched={"enabled": True, "episodes": [{"season": 1, "episode": 1, "watched": True}],
+                     "floor": {"season": 1, "episode": 1}},
+            positions=[{"key": "series:tt2:1:2", "position": 300, "duration": 3000}],
+            season_ratings=rating)
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready"), page.properties)
+        self.assertTrue(until(lambda: page.getControl(71).items[0].properties.get("rating") == "★ 8.1"),
+                        [one.properties for one in page.getControl(71).items])
+        items = page.getControl(71).items
+        self.assertEqual([item.art.get("card") for item in items], ["/episode-1", "/episode-2", None])
+        self.assertNotIn("spoiler", items[0].properties)
+        self.assertNotIn("spoiler", items[1].properties)
+        self.assertEqual((items[2].properties.get("spoiler"), items[2].properties.get("blank")), ("1", "1"))
+        self.assertNotIn("rating", items[2].properties)
+        played = [address for label, _, address in page.session.art_calls if label.startswith("S01")]
+        self.assertEqual(set(played), {"/episode-1", "/episode-2"})
+
+    def test_related_and_addon_rows_end_in_the_tvs_show_all_card(self):
+        more = {"addon": "a", "type": "movie", "catalog": "studio-acme", "extra": {"studio": "Acme"}}
+        extras = {
+            "related": [{"type": "movie", "id": "r1", "name": "Related"}],
+            "relatedMore": {"addon": "a", "type": "movie", "catalog": "related", "extra": {"genre": "Drama"}},
+            "rows": [{"kind": "studio", "name": "Acme", "items": [{"type": "movie", "id": "r2", "name": "Made"}],
+                      "more": more}],
+        }
+        page = title(FILM, extras=extras)
+        self.settled(page)
+        self.assertEqual([card["name"] for card in page.shown[0]["cards"]], ["Related", "Show all"])
+        self.assertEqual([card["name"] for card in page.shown[1]["cards"]], ["Made", "Show all"])
+        self.assertEqual(page.getProperty("row1"), "Studio: Acme")
+        for control in (100, 101):
+            grid = page.getControl(control)
+            grid.at = len(grid.items) - 1
+            page.onClick(control)
+        self.assertEqual([entry[0] for entry in page.session.shows], [TitleRowPage, TitleRowPage])
+        self.assertEqual(page.session.shows[1][2]["row"]["more"], more)
+
+    def test_an_empty_addon_row_waits_for_focus_then_loads_and_retries(self):
+        more = {"addon": "a", "type": "movie", "catalog": "studio-acme", "extra": {"studio": "Acme"}}
+        extras = {"rows": [{"kind": "studio", "name": "Acme", "items": [], "more": more}]}
+        calls = []
+
+        def catalogue(*args, **more):
+            calls.append((args, more))
+            if len(calls) == 1:
+                raise ApiError(502, "x", "Down")
+            return [{"type": "movie", "id": "tt1", "name": "Current"},
+                    {"type": "movie", "id": "r1", "name": "One", "poster": "/one"}]
+
+        page = title(FILM, extras=extras, catalogue=catalogue)
+        self.settled(page)
+        self.assertEqual(calls, [])
+        self.assertTrue(page.shown[0]["cards"][0]["blank"])
+        page.onFocus(100)
+        self.assertTrue(until(lambda: page.shown[0]["cards"][0]["name"] == "Try again"), page.shown)
+        self.assertEqual(page.getProperty("row0.note"), "These titles could not be loaded.")
+        page.onClick(100)
+        self.assertTrue(until(lambda: page.shown[0]["cards"][0]["name"] == "One" and not page._row_slots[0]["status"] == "loading"),
+                        page.shown)
+        self.assertEqual(calls[0], (("a", "movie", "studio-acme", 0), {"extra": {"studio": "Acme"}}))
+        self.assertEqual([card["name"] for card in page.shown[0]["cards"]], ["One", "Show all"])
+        self.assertEqual(page.getProperty("row0.note"), "")
+
+    def test_will_play_names_the_source_the_accounts_order_will_start(self):
+        local = {**SOURCE, "sourceId": "local", "stableKey": "local", "kind": "library",
+                 "libraryName": "Local files", "rules": {"best": {"status": "breaks", "rank": [1]}},
+                 "behaviorHints": {"videoSize": 2_000_000_000}}
+        addon = {**SOURCE, "sourceId": "addon", "stableKey": "addon", "kind": "remote", "addonName": "Alpha",
+                 "rules": {"best": {"status": "meets", "rank": [0]}},
+                 "behaviorHints": {"videoSize": 1_500_000_000}}
+        page = title(FILM, source_order="best", sources=[local, addon])
+        self.settled(page)
+        self.assertTrue(until(lambda: page.getProperty("willPlay") == "Alpha · 1.5 GB"), page.properties)
+
+    def test_lost_sign_in_stops_rating_and_lazy_row_reads(self):
+        page = title(SHOW, meta={"name": "Name", "videos": [{"season": 1, "episode": 1}]}, extras={},
+                     season_ratings=ApiError(401, "err.notSignedIn", "Out"))
+        self.assertTrue(until(lambda: page.session.left == "auth"))
+
+        more = {"addon": "a", "type": "movie", "catalog": "studio-acme", "extra": {"studio": "Acme"}}
+        page = title(FILM, extras={"rows": [{"kind": "studio", "name": "Acme", "items": [], "more": more}]},
+                     catalogue=ApiError(401, "err.notSignedIn", "Out"))
+        self.settled(page)
+        page.onFocus(100)
         self.assertTrue(until(lambda: page.session.left == "auth"))
 
 

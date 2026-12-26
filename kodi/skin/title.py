@@ -1,7 +1,7 @@
 """The title window, laid out as the title page of the Android TV app."""
 
 from . import base, side
-from .base import (ACCENT, ACCENT2, ADDON, LINE, MARGIN_X, MUTED, PANEL, STAY, TEXT, big_name, image, label, page_backdrop, states, steps, tint, watched_bar, window, words)
+from .base import (ACCENT, ACCENT2, ADDON, LINE, MARGIN_X, MARGIN_Y, MUTED, PANEL, STAY, TEXT, big_name, image, label, page_backdrop, states, steps, tint, watched_bar, window, words)
 
 # Everything shares the left edge LEFT; a card's frame grows into the MARGIN_X before it.
 LEFT, STILL, ROWS, PILLS = 120, 186, 8, 8
@@ -10,6 +10,8 @@ HEIGHT = 88
 SERIES = "String.IsEqual(Window.Property(kind),series)"
 IS = "String.IsEqual(Window.Property(%s),1)"
 HAS = "!String.IsEmpty(Window.Property(%s))"
+SERIES_TEXT = SERIES + " + !" + IS % "seasonPosters"
+SERIES_POSTERS = SERIES + " + " + IS % "seasonPosters"
 # The square buttons after Play and Sources: number, icon, icon when it is on, the property that says
 # so, what stands under it, when it is offered.
 ICONS = (
@@ -57,8 +59,11 @@ def _header():
 
 
 # What stands under the buttons, from the top: control and when it is there.
-UNDER = ((70, SERIES), (72, HAS % "people"), (73, HAS % "videos"), (100, None))
-OVER = ((73, HAS % "videos"), (72, HAS % "people"), (71, SERIES), (21, None))
+SEASONS = ((74, SERIES_POSTERS), (70, SERIES_TEXT))
+EPISODES = ((75, SERIES_POSTERS), (71, SERIES_TEXT))
+AFTER_SERIES = ((72, HAS % "people"), (73, HAS % "videos"), (100, None))
+UNDER = SEASONS + AFTER_SERIES
+OVER = ((73, HAS % "videos"), (72, HAS % "people")) + EPISODES + ((21, None),)
 DOWN = steps("ondown", UNDER)
 
 
@@ -101,11 +106,31 @@ def _actions():
             '<orientation>horizontal</orientation><itemgap>18</itemgap><onleft>21</onleft><onright>25</onright>%s</control></control>') % (HEIGHT + 56, MARGIN_X, WIDTH - MARGIN_X, HEIGHT + 40, parts)
 
 
-def _season_layout(focused):
+def _will_play():
+    return '<control type="group"><height>38</height><visible>%s</visible>%s%s</control>' % (
+        HAS % "willPlay", label(MARGIN_X, 0, 150, 30, "font10", MUTED, words("detail_will_play")),
+        label(MARGIN_X + 164, 0, 1500, 30, "font10", TEXT, "$INFO[Window.Property(willPlay)]"))
+
+
+def _season_layout(focused, poster=False, own=70):
     caption, middle = "$INFO[ListItem.Label]", "<align>center</align><aligny>center</aligny>"
+    if poster:
+        x, y = MARGIN_X, MARGIN_Y
+        look = image(x, y, 112, 168, "mask-poster.png", attributes=tint(PANEL))
+        look += label(x, y, 112, 168, "font30_title", TEXT, "$INFO[ListItem.Property(number)]",
+                      "<visible>String.IsEmpty(ListItem.Art(card))</visible><align>center</align><aligny>center</aligny>")
+        look += image(x, y, 112, 168, "$INFO[ListItem.Art(card)]",
+                      '<aspectratio scalediffuse="false">scale</aspectratio>', ' background="true" diffuse="mask-poster.png"')
+        look += label(0, 190, 148, 26, "font10", TEXT if focused else MUTED, caption, middle)
+        if focused:
+            here = "Control.HasFocus(%d)" % own
+            look = image(8, 10, 132, 182, "round.png", "<visible>%s</visible>" % here, tint(ACCENT, 16)) + look
+            look += image(12, 12, 124, 180, "card-focus.png", "<visible>%s</visible>" % here, tint(ACCENT2, 28))
+        return '<%s width="148" height="220">%s</%s>' % ("focusedlayout" if focused else "itemlayout", look,
+                                                         "focusedlayout" if focused else "itemlayout")
     if not focused:
         return '<itemlayout width="220" height="52">%s</itemlayout>' % label(12, 0, 196, 48, "font13", MUTED, caption, middle)
-    here = "<visible>%sControl.HasFocus(70)</visible>"
+    here = "<visible>%sControl.HasFocus(" + str(own) + ")</visible>"
     return '<focusedlayout width="220" height="52">%s%s%s</focusedlayout>' % (
         image(4, 0, 208, 48, "round.png", here % "", tint(ACCENT, 16)), image(4, 0, 208, 48, "round.png", here % "!", tint(PANEL, 16)),
         label(12, 0, 196, 48, "font13", TEXT, caption, middle))
@@ -128,10 +153,26 @@ def _series():
     seasons = ('<control type="list" id="70"><left>%d</left><top>0</top><width>%d</width><height>52</height>'
                '<orientation>horizontal</orientation><onup>21</onup><ondown>71</ondown>'
                '%s<scrolltime tween="quadratic">180</scrolltime>%s%s</control>') % (
-        MARGIN_X - 4, WIDTH, STAY, _season_layout(False), _season_layout(True))
+        MARGIN_X - 4, WIDTH, STAY, _season_layout(False, own=70), _season_layout(True, own=70))
     room = STILL + 2 * base.MARGIN_Y + base.CAPTIONS
-    episodes = _strip(71, 56, room, 330 + base.GAP, ((70, None),), UNDER[1:], base.card(330, False, STILL), base.card(330, True, STILL).replace("$LIST", "71"))
-    return '<control type="group"><height>%d</height><visible>%s</visible>%s%s</control>' % (56 + room + 12, SERIES, seasons, episodes)
+    episodes = _strip(
+        71, 56, room, 330 + base.GAP, ((70, None),), AFTER_SERIES,
+        base.card(330, False, STILL, rating=True),
+        base.card(330, True, STILL, rating=True).replace("$LIST", "71"))
+    text = '<control type="group"><height>%d</height><visible>%s</visible>%s%s</control>' % (
+        56 + room + 12, SERIES_TEXT, seasons, episodes)
+
+    poster_seasons = ('<control type="list" id="74"><left>0</left><top>0</top><width>%d</width><height>224</height>'
+                      '<orientation>horizontal</orientation><onup>21</onup><ondown>75</ondown>'
+                      '%s<scrolltime tween="quadratic">180</scrolltime>%s%s</control>') % (
+        WIDTH, STAY, _season_layout(False, True, 74), _season_layout(True, True, 74))
+    poster_episodes = _strip(
+        75, 224, room, 330 + base.GAP, ((74, None),), AFTER_SERIES,
+        base.card(330, False, STILL, rating=True),
+        base.card(330, True, STILL, rating=True).replace("$LIST", "75"))
+    posters = '<control type="group"><height>%d</height><visible>%s</visible>%s%s</control>' % (
+        224 + room + 12, SERIES_POSTERS, poster_seasons, poster_episodes)
+    return text + posters
 
 
 def _person(focused):
@@ -141,14 +182,15 @@ def _person(focused):
 def _people():
     return '<control type="group"><height>286</height><visible>%s</visible>%s%s</control>' % (
         HAS % "people", _heading(words("detail_people"), "$INFO[Window.Property(peopleHint)]"),
-        _strip(72, 80, 200, 196, OVER[2:], UNDER[2:], _person(False), _person(True)))
+        _strip(72, 80, 200, 196, EPISODES + ((21, None),), AFTER_SERIES[1:], _person(False), _person(True)))
 
 
 def _videos():
     room = STILL + 2 * base.MARGIN_Y + base.CAPTIONS
     return '<control type="group"><height>%d</height><visible>%s</visible>%s%s</control>' % (
         44 + room + 12, HAS % "videos", _heading(words("detail_videos")),
-        _strip(73, 40, room, 330 + base.GAP, OVER[1:], UNDER[3:], base.card(330, False, STILL), base.card(330, True, STILL).replace("$LIST", "73")))
+        _strip(73, 40, room, 330 + base.GAP, ((72, HAS % "people"),) + EPISODES + ((21, None),),
+               AFTER_SERIES[2:], base.card(330, False, STILL), base.card(330, True, STILL).replace("$LIST", "73")))
 
 
 def _rows():
@@ -208,5 +250,5 @@ def xml():
     listing = ('<control type="grouplist" id="50"><left>%d</left><top>0</top><width>%d</width><height>1080</height>'
                '<orientation>vertical</orientation><itemgap>10</itemgap><scrolltime tween="quadratic">180</scrolltime>'
                '<usecontrolcoords>true</usecontrolcoords><visible>String.IsEqual(Window.Property(state),ready)</visible>'
-               '%s</control>') % (LEFT - MARGIN_X, WIDTH, _header() + _actions() + _series() + _people() + _videos() + _rows())
+               '%s</control>') % (LEFT - MARGIN_X, WIDTH, _header() + _actions() + _will_play() + _series() + _people() + _videos() + _rows())
     return window(page_backdrop("$INFO[Container(60).ListItem.Art(card)]") + _backdrop_list() + listing + states() + _panel(), 21)

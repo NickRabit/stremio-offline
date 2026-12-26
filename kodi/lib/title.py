@@ -15,11 +15,13 @@ from .shell import BACK, MENU, comma, explain, language, language_name, say, say
 from .side import option
 from .sources import Search, enough
 from .title_actions import TitleActions
+from .title_row import TitleRowPage
 from .title_saving import TitleSaving
 
 YOUTUBE = "plugin.video.youtube"
 FILTERS = (("sort", "Sort", "common_sorting"), ("addon", "Addon", "sources_addon"), ("language", "Language", "auth_language"))
 BADGES = {"local": "FFFF7A5C", "remote": "FFFF7A5C", "http": "FF46D08C"}
+ROW_PREVIEW, ROW_BLANKS = 10, 5
 
 
 class TitlePage(TitleActions, TitleSaving, RowsPage):
@@ -46,7 +48,9 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._shown = False
         self._rows_done = False
         self._season_shown = None
+        self._season_shown_control = None
         self._episode_signature = None
+        self._season_posters = {}
         self._panel_target = None
         self._panel_start = 0
         self._lock = threading.Lock()
@@ -70,6 +74,16 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._source_profiles = []
         self._source_filters = {"sort": "", "addon": "", "language": ""}
         self._source_choices = {}
+        self._source_display_order = ""
+        self._preview_target = None
+        self._preview_raws = []
+        self._rating_cache = {}
+        self._rating_loading = {}
+        self._rating_serial = 0
+        self._rating_lock = threading.RLock()
+        self._row_lock = threading.RLock()
+        self._row_slots = []
+        self._hide_spoilers = False
         self.status = self.follow = None
         self._account = {}
         self._status_known = self._follow_known = False
@@ -80,11 +94,12 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
     def load(self):
         turn = self.fresh()
         self.clear_rows()
-        for control in (70, 71, 72, 73, 80):
+        for control in (70, 71, 72, 73, 74, 75, 80):
             self.getControl(control).reset()
         for name in ("problem", "next", "about", "resume", "star", "mark", "panel", "panelState", "bar", "watched",
                      "count", "eyebrow", "status", "statusOn", "statusText", "follow", "followOn", "followText",
                      "library", "libraryText", "list", "listText", "original", "announced", "people", "videos", "filterSort", "filterCount",
+                     "seasonPosters", "willPlay",
                      *("pill%d" % at for at in range(8))):
             self.clearProperty(name)
         self.meta = None
@@ -97,7 +112,9 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._shown = False
         self._rows_done = False
         self._season_shown = None
+        self._season_shown_control = None
         self._episode_signature = None
+        self._season_posters = {}
         self._panel_target = None
         self._picked = None
         self._picked_position = None
@@ -106,6 +123,12 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._source_profiles = []
         self._source_filters = {"sort": "", "addon": "", "language": ""}
         self._source_choices = {}
+        self._source_display_order = ""
+        self._preview_target = None
+        self._preview_raws = []
+        self._rating_loading = {}
+        self._row_slots = []
+        self._hide_spoilers = False
         self.status = self.follow = None
         self._account = {}
         self._status_known = self._follow_known = False
@@ -187,6 +210,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             pool.submit(self._optional, self.client.saved_titles): "saved",
             pool.submit(self._optional, self.client.me): "account",
             pool.submit(self._optional, self.client.title_status, self.kind, self.title_id): "status",
+            pool.submit(self._optional, self.client.settings): "settings",
+            pool.submit(self._optional, self.client.source_order): "source_order",
         }
         if self.kind == "movie":
             jobs[pool.submit(self._optional, self.client.film_series, self.title_id)] = "film_series"
@@ -222,6 +247,9 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                         self.meta = data
                         self.client.name = str(data.get("name") or self.card_name)
                         self._show_meta(data)
+                        if isinstance(self.extras, dict):
+                            self._show_around()
+                            self._apply_season_posters()
                         core.add(name)
                     elif name == "positions":
                         self.positions = data if ok and isinstance(data, list) else None
@@ -235,6 +263,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                         if ok and self.meta is not None:
                             self._update_texts()
                             self._show_around()
+                            self._apply_season_posters()
+                            self._ensure_ratings(turn)
                     elif name == "saved":
                         if ok:
                             self._show_star(data)
@@ -242,6 +272,13 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                         self._account = data if ok and isinstance(data, dict) else {}
                         self._show_actions()
                         self._show_follow()
+                    elif name == "settings":
+                        self._hide_spoilers = ok and isinstance(data, dict) and data.get("hideSpoilers") is True
+                        core.add(name)
+                    elif name == "source_order":
+                        if ok:
+                            self._source_display_order = data or ""
+                        self._show_will_play()
                     elif name == "status":
                         self._status_known = True
                         self.status = data if ok and isinstance(data, dict) else None
@@ -256,15 +293,13 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
 
                     if not self.current(turn):
                         return
-                    if core == {"meta", "positions", "watched"} and not self._shown:
+                    if core == {"meta", "positions", "watched", "settings"} and not self._shown:
                         self._show_ready(turn)
                     needed = {"extras", "film_series"} if self.kind == "movie" else {"extras"}
                     if not self._rows_done and needed <= row_parts and self.current(turn):
                         self._rows_done = True
-                        for row in title_model.related_rows(self.extras, self.film_series, tv("detail_related")):
-                            if not self.current(turn):
-                                return
-                            self.append_row(row)
+                        self._append_title_rows(
+                            title_model.related_rows(self.extras, self.film_series, tv("detail_related")), turn)
         finally:
             unfinished = any(not future.done() for future in jobs)
             pool.shutdown(wait=not unfinished and self.current(turn), cancel_futures=unfinished)
@@ -332,6 +367,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             self._picked, self.wanted = self.wanted, None
             self._recompute_next()
             self._fill_seasons(turn)
+            self._ensure_ratings(turn)
         self._update_properties()
         target = self._target()
         if target:
@@ -424,6 +460,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         ok, known = self._optional(self.client.progress, key)
         if ok and own == self._reads and self._picked == episode:
             self._picked_position = {**known, "key": key} if isinstance(known, dict) else None
+            if self.current(self.turn) and self._picked == episode:
+                self._show_will_play()
 
     def _take_watched(self, fresh):
         """A chosen episode that has just been watched makes way for the next one."""
@@ -510,33 +548,118 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             self._write_mark(title_model.is_watched(
                 self.watched, target["season"], target["episode"]))
 
-    def _fill_seasons(self, turn):
+    @staticmethod
+    def _is_season_control(control):
+        return control in (70, 74)
+
+    @staticmethod
+    def _is_episode_control(control):
+        return control in (71, 75)
+
+    def _season_control(self):
+        return 74 if self.getProperty("seasonPosters") == "1" else 70
+
+    def _episode_control(self):
+        return 75 if self.getProperty("seasonPosters") == "1" else 71
+
+    def _apply_season_posters(self):
+        posters = title_model.season_posters(self.extras)
+        wanted = bool(posters)
+        self._season_posters = posters
+        if wanted == (self.getProperty("seasonPosters") == "1"):
+            return
+        focused = self.getFocusId()
+        season = self._season_shown
+        selected = self.getControl(self._episode_control()).getSelectedPosition()
+        self.setProperty("seasonPosters", "1" if wanted else "")
+        if self._shown and self.kind == "series":
+            self._fill_seasons(self.turn, chosen=season, selected=selected)
+            if focused in (70, 74):
+                xbmc.sleep(50)
+                if self.current(self.turn):
+                    self.setFocusId(self._season_control())
+
+    def _fill_seasons(self, turn, chosen=None, selected=None):
         seasons = title_model.seasons(self.meta or {}) if self.kind == "series" else []
-        control = self.getControl(70)
         if not self.current(turn):
             return
-        items = [xbmcgui.ListItem(tv("episodes_specials") if season == 0 else tv("episodes_season_number") % season, offscreen=True)
-                 for season in seasons]
-        control.reset()
-        control.addItems(items)
+        labels = [tv("episodes_specials") if season == 0 else tv("episodes_season_number") % season for season in seasons]
+        for own in (70, 74):
+            items = [xbmcgui.ListItem(label, offscreen=True) for label in labels]
+            control = self.getControl(own)
+            control.reset()
+            control.addItems(items)
+            if own == 74:
+                for item, season in zip(items, seasons):
+                    item.setProperty("number", str(season))
+                    poster = self._season_posters.get(season)
+                    if poster:
+                        self.session.art.put(item, "card", poster)
         if not seasons:
             with self._season_lock:
                 self._season_shown = None
+                self._season_shown_control = None
                 self._episode_signature = None
             self.getControl(71).reset()
+            self.getControl(75).reset()
             return
-        chosen = self.next_episode[0] if self.next_episode and self.next_episode[0] in seasons else seasons[0]
+        if chosen not in seasons:
+            chosen = self.next_episode[0] if self.next_episode and self.next_episode[0] in seasons else seasons[0]
         at = seasons.index(chosen)
-        control.selectItem(at)
-        selected = None
-        if self.next_episode and self.next_episode[0] == chosen:
+        for own in (70, 74):
+            self.getControl(own).selectItem(at)
+        if selected is None and self.next_episode and self.next_episode[0] == chosen:
             selected = next((index for index, one in enumerate(title_model.episodes(self.meta or {}, chosen))
                              if one["episode"] == self.next_episode[1]), None)
         self._fill_episodes(chosen, selected=selected, turn=turn)
 
+    def _rating_answer(self, season):
+        with self._rating_lock:
+            return self._rating_cache.get(season)
+
+    def _ensure_ratings(self, turn, season=None):
+        if self.kind != "series" or not isinstance(self.extras, dict):
+            return
+        season = self._season_shown if season is None else season
+        if not isinstance(season, int) or isinstance(season, bool):
+            return
+        with self._rating_lock:
+            if season in self._rating_cache or season in self._rating_loading:
+                return
+            self._rating_serial += 1
+            token = self._rating_serial
+            self._rating_loading[season] = token
+        self.work(self._read_ratings, season, token)
+
+    def _read_ratings(self, turn, season, token):
+        try:
+            answer = self.client.season_ratings(self.title_id, season)
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            return
+        except Exception:
+            return
+        finally:
+            with self._rating_lock:
+                if self._rating_loading.get(season) == token:
+                    self._rating_loading.pop(season, None)
+        if not isinstance(answer, dict) or not self.current(turn):
+            return
+        with self._rating_lock:
+            self._rating_cache[season] = answer
+        if self._season_shown == season:
+            selected = self.getControl(self._episode_control()).getSelectedPosition()
+            self._fill_episodes(season, selected=selected, preserve=True, turn=turn)
+
     def _episode_items(self, season):
-        items, signature = [], []
-        for episode in title_model.episodes(self.meta or {}, season):
+        items, signature, pictures = [], [], []
+        episodes = title_model.episodes(self.meta or {}, season)
+        answer = self._rating_answer(season)
+        ratings = title_model.match_season_ratings(
+            [{"key": one["episode"], "episode": one["episode"], "released": one["released"],
+              "tmdbEpisodeId": one.get("tmdbEpisodeId")} for one in episodes], answer) if answer else {}
+        for episode in episodes:
             number = episode["episode"]
             words = "S%02dE%02d" % (season, number)
             chosen = (season, number) == self.next_episode
@@ -549,6 +672,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                 if percent:
                     bar = "bar%02d.png" % max(1, round(percent / 5))
             watched = self._watching() and title_model.is_watched(self.watched, season, number)
+            hidden = self._hide_spoilers and not watched and not (at > 0 and length > 0)
             item = xbmcgui.ListItem(words, episode.get("name") or "", offscreen=True)
             if chosen:
                 item.setProperty("chosen", "1")
@@ -556,36 +680,50 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                 item.setProperty("bar", bar)
             if watched:
                 item.setProperty("watched", "1")
+            rating = ""
+            if hidden:
+                item.setProperty("spoiler", "1")
+                item.setProperty("blank", "1")
+            elif number in ratings:
+                rating = "★ " + title_extras.score(ratings[number]["rating"], comma())
+                item.setProperty("rating", rating)
             items.append(item)
-            signature.append((words, episode.get("name"), episode.get("thumbnail") or "", bar, watched, chosen))
-        return items, signature
+            picture = "" if hidden else episode.get("thumbnail") or ""
+            pictures.append(picture)
+            signature.append((words, episode.get("name"), picture, bar, watched, chosen, hidden, rating))
+        return items, signature, pictures
 
     def _fill_episodes(self, season, selected=None, preserve=False, turn=None):
         if turn is not None and not self.current(turn):
             return False
         with self._season_lock:
-            items, signature = self._episode_items(season)
-            if preserve and season == self._season_shown and signature == self._episode_signature:
+            items, signature, pictures = self._episode_items(season)
+            own = self._episode_control()
+            if (preserve and season == self._season_shown and own == self._season_shown_control
+                    and signature == self._episode_signature):
                 return False
-            control = self.getControl(71)
+            control = self.getControl(own)
             if preserve and selected is None:
                 selected = control.getSelectedPosition()
-            focused = self.getFocusId() == 71
+            focused = self.getFocusId() in (71, 75)
             if turn is not None and not self.current(turn):
                 return False
             control.reset()
             control.addItems(items)
+            self.getControl(75 if own == 71 else 71).reset()
             if selected is not None and items:
                 control.selectItem(max(0, min(selected, len(items) - 1)))
             self._season_shown = season
+            self._season_shown_control = own
             self._episode_signature = signature
-            for item, episode in zip(items, title_model.episodes(self.meta or {}, season)):
-                self.session.art.put(item, "card", episode.get("thumbnail"))
+            for item, picture in zip(items, pictures):
+                if picture:
+                    self.session.art.put(item, "card", picture)
             if focused:
                 xbmc.sleep(50)
                 if turn is not None and not self.current(turn):
                     return False
-                self.setFocusId(71)
+                self.setFocusId(own)
             return True
 
     def _claim_start(self):
@@ -726,6 +864,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                 search = self._search(target)
                 order = self.client.source_order()
                 self._source_order = order
+                self._source_display_order = order
+                self._show_will_play()
                 self._source_profiles = self.client.source_profiles() or []
                 if not self._source_filters["sort"]:
                     self._source_filters["sort"] = order
@@ -758,6 +898,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
     def _look(self, target):
         """Searches ahead of Play and shows the count, also of a search that ended a while ago."""
         self.setProperty("count", tv("sources_heading"))
+        self.clearProperty("willPlay")
         self.work(self._count, self._search(target), target)
 
     def _count(self, turn, search, target):
@@ -769,12 +910,42 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                 raws = search.wait(max(known, 0))
                 if len(raws) != known or done:
                     known = len(raws)
+                    self._preview_target, self._preview_raws = target, list(raws)
+                    self._show_will_play()
                     self.setProperty("count", tv("tv_sources_count") % len(model.arrange(raws, "addon")) if known or done else tv("sources_heading"))
         except ApiError as error:
             if error.status == 401:
                 raise
             if self.current(turn):
                 self.setProperty("count", tv("sources_heading"))
+        if self.current(turn) and (self._target() or {}).get("key") == target["key"]:
+            self._show_will_play()
+
+    @staticmethod
+    def _will_play_name(source):
+        raw = source.get("raw") or {}
+        name = stream.where(raw, tv)
+        if not name:
+            hints = raw.get("behaviorHints") if isinstance(raw.get("behaviorHints"), dict) else {}
+            if source.get("local") and isinstance(hints.get("filename"), str) and hints["filename"].strip():
+                name = hints["filename"].strip()
+            else:
+                name = str(raw.get("name") or source.get("label") or "").strip()
+        return " · ".join(part for part in (name, model.size(source.get("size"), comma())) if part)
+
+    def _show_will_play(self):
+        target, raws = self._preview_target, self._preview_raws
+        if (not isinstance(target, dict) or not raws
+                or (self._target() or {}).get("key") != target.get("key")):
+            self.clearProperty("willPlay")
+            return
+        sources = model.arrange(raws, self._source_display_order or "addon")
+        chosen = model.choose(sources, self._known_position(target["key"]), self._origin(target))
+        said = self._will_play_name(chosen) if chosen else ""
+        if said:
+            self.setProperty("willPlay", said)
+        else:
+            self.clearProperty("willPlay")
 
     @staticmethod
     def _episode_words(season, episode, name):
@@ -1077,10 +1248,10 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         seasons = title_model.seasons(self.meta)
         if not seasons:
             return
-        at = self.getControl(70).getSelectedPosition()
+        at = self.getControl(self._season_control()).getSelectedPosition()
         season = seasons[at] if 0 <= at < len(seasons) else (
             self._season_shown if self._season_shown in seasons else seasons[0])
-        selected = self.getControl(71).getSelectedPosition()
+        selected = self.getControl(self._episode_control()).getSelectedPosition()
         self._fill_episodes(season, selected=selected, preserve=True, turn=turn)
 
     def acted(self, action):
@@ -1092,40 +1263,43 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             else:
                 self.close()
             return
-        if action.getId() == MENU and self.kind == "series" and self.getFocusId() == 71:
+        if action.getId() == MENU and self.kind == "series" and self._is_episode_control(self.getFocusId()):
             if self._watching():
                 chosen = self._chosen_episode()
                 if chosen:
                     self._watched_menu(*chosen)
             return
-        if self.kind == "series" and self._shown and self.getFocusId() == 70:
+        if self.kind == "series" and self._shown and self._is_season_control(self.getFocusId()):
             self.work(self._season_changed)
 
     def _season_changed(self, turn):
         xbmc.sleep(50)
-        if not self.current(turn) or self.getFocusId() != 70:
+        own = self.getFocusId()
+        if not self.current(turn) or not self._is_season_control(own):
             return
-        after = self.getControl(70).getSelectedPosition()
+        after = self.getControl(own).getSelectedPosition()
         seasons = title_model.seasons(self.meta or {})
         if not 0 <= after < len(seasons):
             return
         season = seasons[after]
         if self.client.by_season and season != self._season_shown:
-            if not self.client.load_season(season) or not self.current(turn) or self.getFocusId() != 70:
+            if not self.client.load_season(season) or not self.current(turn) or not self._is_season_control(self.getFocusId()):
                 return
-            again = self.getControl(70).getSelectedPosition()
+            again = self.getControl(own).getSelectedPosition()
             if not 0 <= again < len(seasons) or seasons[again] != season:
                 return
             self.positions, self.watched = self.client.positions(), self.client.watched(self.kind, self.title_id)
         with self._season_lock:
             if self._season_shown == season:
+                self._ensure_ratings(turn, season)
                 return
             if self.current(turn):
                 self._fill_episodes(season, turn=turn)
+                self._ensure_ratings(turn, season)
 
     def _chosen_episode(self):
         with self._season_lock:
-            at, season = self.getControl(71).getSelectedPosition(), self._season_shown
+            at, season = self.getControl(self._episode_control()).getSelectedPosition(), self._season_shown
         found = title_model.episodes(self.meta or {}, season) if season is not None else []
         return (season, found[at]["episode"]) if 0 <= at < len(found) else None
 
@@ -1150,6 +1324,138 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             return
         self.open_card(card)
 
+    @staticmethod
+    def _row_card(name="", **about):
+        return dict({
+            "name": name, "under": "", "poster": None, "wide": None, "percent": 0,
+            "open": None, "page": None, "target": None, "key": "",
+        }, **about)
+
+    def _show_all_card(self, row):
+        return self._row_card(
+            tv("detail_row_show_all"), face="show-all", key="%s:show-all" % row["id"],
+            show_all={
+                "id": row["id"], "kind": row.get("kind") or row["id"], "name": row.get("name") or row["title"],
+                "shape": row.get("shape") or ("landscape" if row.get("wide") else ""), "more": dict(row["more"]),
+            })
+
+    def _row_cards(self, row, cards):
+        found = list(cards)
+        if row.get("more") and found and not row.get("hidden"):
+            found.append(self._show_all_card(row))
+        return found
+
+    def _append_title_rows(self, rows, turn):
+        for row in rows:
+            if not self.current(turn):
+                return
+            if row.get("kind"):
+                row["title"] = title_model.addon_row_heading(row, tv)
+            if row.get("more") and not row.get("cards"):
+                slot = {"row": row, "status": "waiting", "cards": [], "index": len(self.shown), "request": 0}
+                row["cards"] = [self._row_card(blank=True, key="blank") for _ in range(3 if row["wide"] else ROW_BLANKS)]
+                row["_slot"] = slot
+                with self._row_lock:
+                    self._row_slots.append(slot)
+                self.append_row(row)
+            else:
+                row["cards"] = self._row_cards(row, row["cards"])
+                self.append_row(row)
+
+    def _render_row_slot(self, slot):
+        index, row = slot["index"], slot["row"]
+        cards = self._row_cards(row, slot.get("cards") or []) if slot["status"] == "ready" else row["cards"]
+        if slot["status"] in ("waiting", "loading"):
+            cards = [self._row_card(blank=True, key="blank") for _ in range(3 if row["wide"] else ROW_BLANKS)]
+        elif slot["status"] == "failed":
+            cards = [self._row_card(tv("common_retry"), face="reset", key="%s:retry" % row["id"], retry=True)]
+        row["cards"] = cards
+        row["hidden"] = slot["status"] == "ready" and not cards
+        if row["hidden"]:
+            self.getControl(100 + index).reset()
+            self.clearProperty("row%d" % index)
+            self.clearProperty("row%d.note" % index)
+            self.clearProperty("row%d.wide" % index)
+            return
+        row["note"] = tv("detail_row_failed") if slot["status"] == "failed" else ""
+        focused = self.getFocusId() == 100 + index
+        self.show_row(index, row)
+        if focused:
+            xbmc.sleep(50)
+            if self.current(self.turn):
+                self.setFocusId(100 + index)
+
+    def _load_lazy(self, index):
+        if not 0 <= index < len(self._row_slots):
+            return
+        slot = self._row_slots[index]
+        with self._row_lock:
+            if slot["status"] not in ("waiting", "failed") or not self.current(self.turn):
+                return
+            slot["status"] = "loading"
+            slot["request"] += 1
+            request = slot["request"]
+        self._render_row_slot(slot)
+        self.work(self._read_lazy_row, slot, request)
+
+    def _read_lazy_row(self, turn, slot, request):
+        more, row = slot["row"]["more"], slot["row"]
+        try:
+            answer = self.client.catalogue(
+                more.get("addon"), more.get("type"), more.get("catalog"), 0,
+                extra=more.get("extra") or {})
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            answer = None
+        except Exception:
+            answer = None
+        if not self.current(turn) or slot.get("request") != request:
+            return
+        if not isinstance(answer, list):
+            with self._row_lock:
+                slot["status"] = "failed"
+            self._render_row_slot(slot)
+            return
+        cards, _ = title_model.row_titles(answer, more.get("type"), exclude=(self.kind, self.title_id))
+        cards = cards[:ROW_PREVIEW]
+        if not row.get("shape"):
+            shared = title_model.shared_shape(answer)
+            if shared:
+                row["shape"] = shared
+                row["wide"] = shared == "landscape"
+                if row["wide"]:
+                    for card in cards:
+                        card["wide"] = card.get("wide") or card.get("poster")
+        with self._row_lock:
+            slot["cards"] = cards
+            slot["status"] = "ready"
+        self._render_row_slot(slot)
+
+    def _reveal_rows(self, control):
+        if not self._shown:
+            return
+        with self._row_lock:
+            waiting = [index for index, slot in enumerate(self._row_slots)
+                       if slot["status"] == "waiting" and slot["index"] >= 0]
+        if not waiting:
+            return
+        after = control - 100 if control >= 100 else -1
+        near = next((index for index in waiting if self._row_slots[index]["index"] >= after), None)
+        if near is None and after < 0:
+            near = waiting[0]
+        if near is not None:
+            self._load_lazy(near)
+
+    def onFocus(self, control):
+        if self._shown and (control in (70, 71, 72, 73, 74, 75) or control >= 100):
+            self._reveal_rows(control)
+
+    def _open_row(self, shown):
+        self.session.show(
+            TitleRowPage, TitleRowPage.SKIN, row=shown, exclude=(self.kind, self.title_id),
+            heading=tv("detail_related") if shown.get("kind") == "related" else None)
+
     def clicked(self, control):
         if control == RETRY:
             self.load()
@@ -1171,7 +1477,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             self._choose_status()
         elif control == 29:
             self._toggle_follow()
-        elif control == 71:
+        elif control in (71, 75):
             self._click_episode()
         elif control == 72:
             self._open_person()
@@ -1184,4 +1490,12 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         else:
             card = self.clicked_card(control)
             if card:
-                self._open_related(card)
+                if card.get("blank"):
+                    return
+                if card.get("retry"):
+                    self._load_lazy(next((index for index, slot in enumerate(self._row_slots)
+                                          if slot["row"]["id"] == self.shown[control - 100]["id"]), -1))
+                elif card.get("show_all"):
+                    self._open_row(card["show_all"])
+                else:
+                    self._open_related(card)

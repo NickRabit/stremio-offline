@@ -40,6 +40,103 @@ class TitleModelTest(unittest.TestCase):
         self.assertEqual(title_model.episodes(None, 1), [])
         self.assertEqual(title_model.episodes({"videos": [{"season": 1, "episode": 1}]}, True), [])
 
+    def test_episode_ratings_need_a_unique_date_and_drop_a_bad_season(self):
+        candidates = [
+            {"key": 1, "episode": 1, "released": "2026-01-12"},
+            {"key": 2, "episode": 2, "released": "2026-01-19"},
+            {"key": 3, "episode": 3, "released": "2026-01-26"},
+        ]
+        answer = {
+            "episodes": [
+                {"episode": 1, "airDate": "2026-01-10", "rating": 8.4, "votes": 321},
+                {"episode": 2, "airDate": "2026-01-23", "rating": 8.0, "votes": 200},
+                {"episode": 3, "airDate": "2026-01-26", "rating": 7.5, "votes": 100},
+            ],
+            "seasonAirDates": [
+                {"episode": 1, "airDate": "2026-01-10"},
+                {"episode": 2, "airDate": "2026-01-23"},
+                {"episode": 3, "airDate": "2026-01-26"},
+            ],
+            "episodeNumbers": [1, 2, 3, 4],
+        }
+        self.assertEqual(title_model.match_season_ratings(candidates, answer), {
+            1: {"rating": 8.4, "votes": 321}, 3: {"rating": 7.5, "votes": 100},
+        })
+        for row in answer["episodes"]:
+            row["airDate"] = "2026-01-01"
+        self.assertEqual(title_model.match_season_ratings(candidates, answer), {})
+
+    def test_episode_ratings_confirm_an_identical_season_or_an_explicit_tmdb_id(self):
+        episodes = [{"key": number, "episode": number, "released": "2026-01-01"} for number in (1, 2)]
+        answer = {
+            "episodes": [
+                {"episode": 1, "airDate": "2026-01-01", "tmdbEpisodeId": 11, "rating": 8.1, "votes": 10},
+                {"episode": 2, "airDate": "2026-01-01", "tmdbEpisodeId": 22, "rating": 8.2, "votes": 20},
+            ],
+            "seasonAirDates": [{"episode": 1, "airDate": "2026-01-01"}, {"episode": 2, "airDate": "2026-01-01"}],
+            "episodeNumbers": [1, 2],
+        }
+        self.assertEqual(set(title_model.match_season_ratings(episodes, answer)), {1, 2})
+        answer["episodeNumbers"] = [1, 2, 3]
+        self.assertEqual(title_model.match_season_ratings(episodes, answer), {})
+        for candidate, tmdb_id in zip(episodes, (11, 22)):
+            candidate["tmdbEpisodeId"] = tmdb_id
+        self.assertEqual(set(title_model.match_season_ratings(episodes, answer)), {1, 2})
+
+    def test_episode_ratings_drop_an_ambiguous_date_and_hide_a_mostly_wrong_season(self):
+        episodes = [{"key": number, "episode": number, "released": "2026-01-01"} for number in (1, 2, 3)]
+        answer = {
+            "episodes": [{"episode": number, "airDate": "2026-01-01", "tmdbEpisodeId": number,
+                          "rating": 8.0, "votes": 10} for number in (1, 2, 3)],
+            "seasonAirDates": [{"episode": number, "airDate": "2026-01-01"} for number in (1, 2, 3)],
+            "episodeNumbers": [1, 2, 3, 4],
+        }
+        self.assertEqual(title_model.match_season_ratings(episodes, answer), {})
+        for candidate, wrong in zip(episodes, (11, 12, 13)):
+            candidate["tmdbEpisodeId"] = wrong
+        self.assertEqual(title_model.match_season_ratings(episodes, answer), {})
+        for candidate in episodes:
+            candidate["tmdbEpisodeId"] = candidate["episode"]
+        self.assertEqual(set(title_model.match_season_ratings(episodes, answer)), {1, 2, 3})
+
+    def test_episode_ratings_keep_the_confirmed_part_of_a_shifted_season_and_specials(self):
+        dates = ("2026-01-01", "2026-01-08", "2026-01-15", "2026-01-22")
+        shifted = dates[:3] + ("2026-01-27",)
+        candidates = [{"key": number, "episode": number, "released": date} for number, date in enumerate(dates, 1)]
+        answer = {
+            "episodes": [{"episode": number, "airDate": date, "rating": 8.0, "votes": 10}
+                         for number, date in enumerate(shifted, 1)],
+            "seasonAirDates": [{"episode": number, "airDate": date} for number, date in enumerate(shifted, 1)],
+            "episodeNumbers": [1, 2, 3, 4],
+        }
+        self.assertEqual(set(title_model.match_season_ratings(candidates, answer)), {1, 2, 3})
+        special = title_model.match_season_ratings(
+            [{"key": "special", "episode": 1, "released": "2008-03-10T05:00:00.000Z"}],
+            {"episodes": [{"episode": 1, "airDate": "2008-03-10", "rating": 8.7, "votes": 10}],
+             "seasonAirDates": [{"episode": 1, "airDate": "2008-03-10"}, {"episode": 2, "airDate": "2008-03-20"}],
+             "episodeNumbers": [1, 2]})
+        self.assertEqual(special["special"]["rating"], 8.7)
+
+    def test_season_posters_and_row_pages_drop_blank_and_repeated_titles(self):
+        self.assertEqual(title_model.season_posters({"seasons": [
+            {"season": 1, "poster": "/one"}, {"season": 2, "poster": " "}, {"season": True, "poster": "/bad"},
+        ]}), {1: "/one"})
+        raw = [{"type": "movie", "id": "current", "name": "Current"},
+               {"type": "movie", "id": "one", "name": "One", "poster": "/one", "posterShape": "landscape"},
+               {"type": "movie", "id": "one", "name": "Again"},
+               {"type": "movie", "id": "two", "name": "Two", "poster": "/two", "posterShape": "landscape"}]
+        cards, keys = title_model.row_titles(raw, "movie", exclude=("movie", "current"))
+        self.assertEqual([one["name"] for one in cards], ["One", "Two"])
+        self.assertEqual(keys, ["movie:one", "movie:two"])
+        self.assertEqual(title_model.shared_shape([raw[1], raw[3]]), "landscape")
+        self.assertEqual(title_model.shared_shape(raw[1:3]), "")
+        more = {"addon": "a", "type": "movie", "catalog": "all", "extra": {"genre": "Drama"}}
+        related = title_model.related_rows({
+            "related": [{"type": "movie", "id": "r%d" % number, "name": "R%d" % number} for number in range(12)],
+            "relatedMore": more,
+        }, None, "Related")[0]
+        self.assertEqual((len(related["cards"]), related["more"]), (10, more))
+
     def test_a_floor_in_a_season_says_nothing_about_specials(self):
         self.assertFalse(title_model.is_watched({"floor": {"season": 1, "episode": 5}}, 0, 1))
         self.assertTrue(title_model.is_watched({"floor": {"season": 0, "episode": 2}}, 0, 1))
@@ -190,15 +287,17 @@ class TitleModelTest(unittest.TestCase):
         self.assertEqual([card["name"] for card in rows[2]["cards"]], ["Another"])
         self.assertEqual(title_model.related_rows(None, None, "Related"), [])
 
-    def test_related_rows_are_limited_to_eight_after_empty_rows_are_dropped(self):
+    def test_addon_rows_keep_the_three_the_tv_offers_and_ignore_other_kinds(self):
         extras = {"rows": [
-            {"kind": "movie%d" % index, "name": "Row %d" % index,
+            {"kind": "other", "name": "Ignored", "items": [{"type": "movie", "id": "ignored", "name": "Ignored"}]}
+        ] + [
+            {"kind": ("studio", "cast", "collection", "studio")[index], "name": "Row %d" % index,
              "items": [{"type": "movie", "id": "tt%d" % index, "name": "Film %d" % index}]}
-            for index in range(10)
+            for index in range(4)
         ]}
         rows = title_model.related_rows(extras, None, "Related")
-        self.assertEqual(len(rows), 8)
-        self.assertEqual(rows[-1]["id"], "movie7")
+        self.assertEqual([row["id"] for row in rows], ["studio", "cast", "collection"])
+        self.assertEqual([row["kind"] for row in rows], ["studio", "cast", "collection"])
 
 
 class TitlePackTest(unittest.TestCase):
@@ -207,7 +306,7 @@ class TitlePackTest(unittest.TestCase):
             build.build(Path(folder))
             skins = {
                 "stremio-title.xml": {"9", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "50", "60",
-                                      "70", "71", "72", "73", "80", "81", "82", "83", "85", "89", "90"},
+                                      "70", "71", "72", "73", "74", "75", "80", "81", "82", "83", "85", "89", "90"},
                 "stremio-person.xml": {"9", "20", "21", "31", "32", "60", "89", "90", "100"},
             }
             for name, required in skins.items():
@@ -243,13 +342,31 @@ class TitlePackTest(unittest.TestCase):
         widths = [int(one.findtext("width")) for one in filters if one.tag == "control"]
         self.assertLessEqual(sum(widths) + 8 * (len(widths) - 1), box(filters)[2])
 
+    def test_the_series_and_source_lines_keep_their_own_vertical_room(self):
+        page = ElementTree.fromstring(title.xml())
+        groups = [one for one in page.iter("control") if one.get("type") == "group"]
+        poster = next(one for one in groups if "Window.Property(seasonPosters)" in (one.findtext("visible") or "")
+                      and any(child.get("id") == "74" for child in one))
+        self.assertEqual((poster.findtext("height"), [child.findtext("height") for child in poster if child.get("id") in ("74", "75")]),
+                         ("530", ["220", "294"]))
+        self.assertIn("Window.Property(willPlay)", ElementTree.tostring(page, encoding="unicode"))
+
     def test_a_focused_card_at_the_left_edge_shows_its_whole_frame(self):
         """The list cuts off what lies left of it, so the first card needs room for the zoom and the frame."""
         for width in [across for across, _ in base.SIZES.values()] + [330]:
             self.assertGreaterEqual(base.MARGIN_X, (width / 2 + 4) * 1.06 - width / 2)
         page = ElementTree.fromstring(title.xml())
-        rows = [one for one in page.iter("control") if one.get("id") in ("71", "72", "73", "100")]
-        self.assertEqual([one.findtext("left") for one in rows], ["0"] * 4)
+        rows = [one for one in page.iter("control") if one.get("id") in ("71", "72", "73", "75", "100")]
+        self.assertEqual([one.findtext("left") for one in rows], ["0"] * 5)
+
+    def test_an_episode_rating_does_not_overlap_its_caption(self):
+        card = ElementTree.fromstring("<root>%s</root>" % base.card(330, True, 186, rating=True))
+        labels = [one for one in card.iter("control") if one.findtext("label") in (
+            "$INFO[ListItem.Label2]", "$INFO[ListItem.Property(rating)]")]
+        rating = next(one for one in labels if one.findtext("label") == "$INFO[ListItem.Property(rating)]")
+        caption_right = max(int(one.findtext("left")) + int(one.findtext("width"))
+                            for one in labels if one.findtext("label") == "$INFO[ListItem.Label2]")
+        self.assertEqual(int(rating.findtext("left")), caption_right + 4)
 
 
 if __name__ == "__main__":

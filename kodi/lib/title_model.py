@@ -65,6 +65,99 @@ def clock(seconds):
     return "%d:%02d:%02d" % (hours, minutes, seconds) if hours else "%d:%02d" % (minutes, seconds)
 
 
+def match_season_ratings(candidates, answer):
+    """TMDB ratings confirmed against the episode list, using the TV app's pairing rules."""
+    answer = _dict(answer)
+    rated_rows = [one for one in _list(answer.get("episodes")) if isinstance(one, dict)]
+    rated = {one.get("episode"): one for one in rated_rows}
+    air_dates = {
+        one.get("episode"): _calendar_date(one.get("airDate"))
+        for one in _list(answer.get("seasonAirDates"))
+        if isinstance(one, dict) and _number(one.get("episode"))
+    }
+    listed_numbers = [one for one in _list(answer.get("episodeNumbers")) if _number(one)]
+    candidates = [one for one in candidates or [] if isinstance(one, dict)]
+    dated = [(one, _calendar_date(one.get("released"))) for one in candidates]
+    candidate_numbers = [one.get("episode") for one in candidates]
+    candidate_set, answer_set = set(candidate_numbers), set(listed_numbers)
+    whole_shaped = (
+        len(candidate_set) == len(candidates)
+        and len(answer_set) == len(listed_numbers)
+        and candidate_set == answer_set
+        and all(
+            day is None or one.get("episode") not in air_dates
+            or air_dates[one.get("episode")] is not None and _within_days(day, air_dates[one.get("episode")])
+            for one, day in dated
+        )
+    )
+    matched = [(one, rated[one.get("episode")], day) for one, day in dated if one.get("episode") in rated]
+    confirmed, failed = {}, 0
+    for candidate, row, day in matched:
+        tmdb_id = candidate.get("tmdbEpisodeId")
+        if tmdb_id is not None:
+            if tmdb_id == row.get("tmdbEpisodeId"):
+                confirmed[candidate["key"]] = _rating(row)
+            else:
+                failed += 1
+            continue
+        if whole_shaped:
+            confirmed[candidate["key"]] = _rating(row)
+            continue
+        row_day = _calendar_date(row.get("airDate"))
+        if day is not None and row_day is not None and not _within_days(day, row_day):
+            failed += 1
+            continue
+        if day is None or row_day is None:
+            failed += 1
+            continue
+        another_candidate = any(
+            other is not candidate and other_day is not None and _within_days(other_day, row_day)
+            for other, other_day in dated
+        )
+        another_air_date = any(
+            one.get("episode") != candidate.get("episode") and other_day is not None and _within_days(other_day, day)
+            for one, other_day in ((one, _calendar_date(one.get("airDate"))) for one in _list(answer.get("seasonAirDates")) if isinstance(one, dict))
+        )
+        if another_candidate or another_air_date:
+            failed += 1
+            continue
+        confirmed[candidate["key"]] = _rating(row)
+    return {} if failed * 2 > len(matched) else confirmed
+
+
+def _rating(row):
+    return {"rating": row.get("rating"), "votes": row.get("votes")}
+
+
+def _list(value):
+    return value if isinstance(value, list) else []
+
+
+def _calendar_date(value):
+    text = str(value or "")[:10]
+    if len(text) != 10 or text[4] != "-" or text[7] != "-" or not (text[:4] + text[5:7] + text[8:]).isdigit():
+        return None
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def _within_days(left, right):
+    return abs((left - right).days) <= 2
+
+
+def season_posters(extras):
+    posters = {}
+    for one in _list(_dict(extras).get("seasons")):
+        if not isinstance(one, dict) or not _number(one.get("season")):
+            continue
+        poster = one.get("poster")
+        if isinstance(poster, str) and poster.strip():
+            posters[one["season"]] = poster
+    return posters
+
+
 def is_watched(watched, season, episode):
     watched = _dict(watched)
     if watched.get("enabled") is False or not _number(season) or not _number(episode):
@@ -208,6 +301,57 @@ def _cards(raws, kind=None, with_watched=False):
     return cards
 
 
+def _row_more(value):
+    if not isinstance(value, dict) or value.get("type") not in ("movie", "series"):
+        return None
+    addon, catalog = str(value.get("addon") or ""), str(value.get("catalog") or "")
+    extra = value.get("extra")
+    if not addon or not catalog or not isinstance(extra, dict):
+        return None
+    cleaned = {str(name): one for name, one in extra.items() if isinstance(one, str)}
+    return {"addon": addon, "type": value["type"], "catalog": catalog, "extra": cleaned}
+
+
+def _wide_cards(cards, wide):
+    if wide:
+        for card in cards:
+            card["wide"] = card.get("wide") or card.get("poster")
+    return cards
+
+
+def addon_row_heading(row, tv):
+    kind, name = str(_dict(row).get("kind") or ""), str(_dict(row).get("name") or "")
+    return tv("detail_row_" + kind) % name if kind in ("studio", "cast", "collection") else name
+
+
+def row_titles(raws, fallback_type, exclude=None, seen=None):
+    """Cards from one addon catalogue page, without repeats or the title page that asked."""
+    cards, keys = [], []
+    known = set(seen or ())
+    excluded = tuple(exclude) if exclude else None
+    for raw in raws if isinstance(raws, list) else []:
+        if not isinstance(raw, dict):
+            continue
+        card = model.title_card(raw, fallback_type)
+        if not card or not card.get("open"):
+            continue
+        opened = card["open"]
+        key = "%s:%s" % (opened["type"], opened["id"])
+        if key in known or excluded and (opened["type"], str(opened["id"])) == excluded:
+            continue
+        known.add(key)
+        cards.append(card)
+        keys.append(key)
+    return cards, keys
+
+
+def shared_shape(raws):
+    """The common non-poster shape of an addon page, as on the TV."""
+    shapes = [one.get("posterShape") for one in raws or [] if isinstance(one, dict)]
+    first = shapes[0] if shapes else None
+    return first if first in ("landscape", "square") and all(one == first for one in shapes) else ""
+
+
 def related_rows(extras, film_series, related_title):
     rows = []
     series = _dict(_dict(film_series).get("series"))
@@ -222,18 +366,32 @@ def related_rows(extras, film_series, related_title):
     extras = _dict(extras)
     cards = _cards(extras.get("related"))
     if cards:
+        more = _row_more(extras.get("relatedMore"))
+        wide = extras.get("relatedShape") == "landscape"
         rows.append({"id": "related", "title": str(related_title or ""),
-                     "wide": extras.get("relatedShape") == "landscape", "cards": cards})
+                     "wide": wide, "shape": str(extras.get("relatedShape") or ""),
+                     "more": more, "cards": _wide_cards(cards[:10] if more else cards, wide)})
 
     entries = extras.get("rows")
     if isinstance(entries, list):
+        added = 0
         for index, row in enumerate(entries):
             if not isinstance(row, dict):
                 continue
-            cards = _cards(row.get("items"))
-            if not cards:
+            kind = str(row.get("kind") or "")
+            if kind not in ("studio", "cast", "collection"):
                 continue
-            rows.append({"id": str(row.get("kind") or "row%d" % index),
-                         "title": str(row.get("name") or ""),
-                         "wide": row.get("shape") == "landscape", "cards": cards})
+            more = _row_more(row.get("more"))
+            cards = _cards(row.get("items"))
+            if not cards and not more:
+                continue
+            wide = row.get("shape") == "landscape"
+            own = kind if not any(one.get("id") == kind for one in rows) else "%s-%d" % (kind, index)
+            rows.append({"id": own, "kind": kind, "title": str(row.get("name") or index),
+                         "name": str(row.get("name") or ""), "wide": wide,
+                         "shape": str(row.get("shape") or ""), "more": more,
+                         "cards": _wide_cards(cards[:10] if more else cards, wide)})
+            added += 1
+            if added == 3:
+                break
     return rows[:8]

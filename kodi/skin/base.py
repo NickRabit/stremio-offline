@@ -9,7 +9,7 @@ ADDON = "script.stremio.offline"
 BACKGROUND, PANEL, LINE, TEXT, MUTED, ACCENT, ACCENT2 = (COLORS[name] for name in ("Bg", "Panel2", "Line", "Text", "Muted", "Accent", "Accent2"))
 LEFT, WIDTH, CARD = 96, 1824, 270
 # The TV's cards, in pixels of a 1080p page, and the room around them the focused one grows into.
-SIZES = {"poster": (220, 330), "wide": (380, 214)}
+SIZES = {"poster": (220, 330), "wide": (380, 214), "square": (220, 220)}
 # A library's tile, two in a row.
 TILE = (812, 328)
 MARGIN_X, MARGIN_Y, GAP = 18, 18, 28
@@ -63,11 +63,13 @@ def label(left, top, width, height, font, color, words, more=""):
 
 def _look(width, height, inner):
     """The picture of a card with rounded corners; `inner` is what a card without one shows."""
-    shape = "wide" if width > height else "poster"
+    shape = "wide" if width > height else "square" if width == height else "poster"
     x, y = MARGIN_X, MARGIN_Y
     return "".join((
         image(x, y, width, height, "mask-%s.png" % shape, attributes=tint(PANEL)), inner,
         image(x, y, width, height, "$INFO[ListItem.Art(card)]", '<aspectratio scalediffuse="false">scale</aspectratio>', ' background="true" diffuse="mask-%s.png"' % shape),
+        image(x + (width - 68) // 2, y + (height - 68) // 2, 68, 68, "icon-eye-off.png",
+              "<visible>!String.IsEmpty(ListItem.Property(spoiler))</visible>", tint(MUTED)),
         image(x, y + height - 8, width, 8, "$INFO[ListItem.Property(bar)]", "<visible>!String.IsEmpty(ListItem.Property(bar))</visible>", ' diffuse="mask-%s-bar.png"' % shape),
         image(x + width - 42, y + 10, 32, 32, "watched.png", "<visible>!String.IsEmpty(ListItem.Property(watched))</visible>")))
 
@@ -93,11 +95,12 @@ def tile(width, height, focused):
     return look + (image(x - 4, y - 4, width + 8, height + 8, "card-focus.png", "<visible>%s</visible>" % here, tint(ACCENT2, 28)) if focused else "")
 
 
-def card(width, focused, height=CARD):
+def card(width, focused, height=CARD, rating=False):
     """One card with its name and a second line. The chosen one of the list in use stands out."""
     here = "Control.HasFocus($LIST)"
     middle_x, middle_y = MARGIN_X + width // 2, MARGIN_Y + height // 2
-    missing = "String.IsEmpty(ListItem.Art(card)) + String.IsEmpty(ListItem.Property(blank)) + String.IsEmpty(ListItem.Property(face))"
+    missing = ("String.IsEmpty(ListItem.Art(card)) + String.IsEmpty(ListItem.Property(blank)) + "
+               "String.IsEmpty(ListItem.Property(face)) + String.IsEmpty(ListItem.Property(spoiler))")
     look = _look(width, height, image(middle_x - 34, middle_y - 34, 68, 68, "icon-film.png", "<visible>%s</visible>" % missing, tint(MUTED)) + _face(middle_x, middle_y))
     # What the page stands for is outlined even while the focus is elsewhere.
     look += image(MARGIN_X, MARGIN_Y, width, height, "card-chosen.png", "<visible>!String.IsEmpty(ListItem.Property(chosen))%s</visible>" % (" + !" + here if focused else ""), tint("BF" + TEXT[2:], 24))
@@ -106,9 +109,11 @@ def card(width, focused, height=CARD):
         look = '<control type="group">%s%s%s</control>' % (grow, look, image(
             MARGIN_X - 4, MARGIN_Y - 4, width + 8, height + 8, "card-focus.png", "<visible>%s</visible>" % here, tint(ACCENT2, 28)))
     top, lines = MARGIN_Y + height + 14, ""
+    # On the same line: Kodi shortens a name when another label of the card touches it.
+    score = "$INFO[ListItem.Property(rating), · ]" if rating else ""
     for at, (color, dim, what) in enumerate(((TEXT, "B3" + TEXT[2:], "Label"), (MUTED, "B3" + MUTED[2:], "Label2"))):
         for ink, when in ((color, here), (dim, "!" + here)) if focused else ((dim, ""),):
-            lines += label(MARGIN_X, top + 28 * at, width, 28, "font10", ink, "$INFO[ListItem.%s]" % what, "<visible>%s</visible>" % when if when else "")
+            lines += label(MARGIN_X, top + 28 * at, width, 28, "font10", ink, "$INFO[ListItem.%s]" % what + score * (not at), "<visible>%s</visible>" % when if when else "")
     return look + lines
 
 
@@ -117,7 +122,8 @@ def grid_layouts(own):
     out = ""
     for focused in (False, True):
         tag = "focusedlayout" if focused else "itemlayout"
-        looks = [(name, across + GAP, row_height(name == "wide") - 44, card(across, focused, down)) for name, (across, down) in SIZES.items()]
+        looks = [(name, across + GAP, down + 2 * MARGIN_Y + CAPTIONS if name == "square" else row_height(name == "wide") - 44,
+                  card(across, focused, down)) for name, (across, down) in SIZES.items()]
         for name, across, down, look in looks + [("tile", TILE[0] + GAP, TILE[1] + GAP + 8, tile(*TILE, focused))]:
             out += '<%s width="%d" height="%d" condition="String.IsEqual(Window.Property(shape),%s)">%s</%s>' % (tag, across, down, name, look.replace("$LIST", str(own)), tag)
     return out
@@ -149,7 +155,7 @@ def row(index, rows=model.MAX_ROWS, up=None, left=None, width=WIDTH):
     here = "!String.IsEmpty(Window.Property(row%d))" % index
     room, layouts = SIZES["poster"][1] + 2 * MARGIN_Y + CAPTIONS, ""
     for focused in (False, True):
-        for name, (across, down) in SIZES.items():
+        for name, (across, down) in (("poster", SIZES["poster"]), ("wide", SIZES["wide"])):
             layouts += '<%s width="%d" height="%d" condition="%s">%s</%s>' % (
                 "focusedlayout" if focused else "itemlayout", across + GAP, room, shape if name == "wide" else "!" + shape,
                 card(across, focused, down).replace("$LIST", str(own)), "focusedlayout" if focused else "itemlayout")

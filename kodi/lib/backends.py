@@ -42,6 +42,12 @@ class Backend:
     def source_profiles(self):
         return self.real.source_profiles()
 
+    def settings(self):
+        return self.real.settings()
+
+    def season_ratings(self, title_id, season):
+        return self.real.season_ratings(title_id, season)
+
     def still_watching(self):
         return self.real.still_watching()
 

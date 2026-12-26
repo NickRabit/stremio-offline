@@ -303,6 +303,10 @@ class Client:
     def extras(self, kind, title_id):
         return self.json("/api/meta/%s/%s/extras" % (quote(kind, safe=""), quote(title_id, safe="")), timeout=60)
 
+    def season_ratings(self, title_id, season):
+        return self.json("/api/meta/series/%s/seasons/%d/ratings" % (
+            quote(title_id, safe=""), season), timeout=40)
+
     def person(self, tmdb_id):
         return self.json("/api/person/%s" % quote(str(tmdb_id), safe=""), timeout=40)
 
@@ -330,12 +334,14 @@ class Client:
     def catalogues(self):
         return self.json("/api/catalogs")
 
-    def catalogue(self, addon, kind, catalogue_id, skip=0, genre=None):
+    def catalogue(self, addon, kind, catalogue_id, skip=0, genre=None, extra=None):
         ask = {"addon": addon, "type": kind, "id": catalogue_id}
         if skip:
             ask["skip"] = skip
         if genre:
             ask["genre"] = genre
+        for name, value in (extra or {}).items():
+            ask["extra." + str(name)] = str(value)
         return self.json("/api/catalog?" + urlencode(ask), timeout=40)
 
     def search(self, query, cursor=None, kind="all", scope=None):

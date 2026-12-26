@@ -142,7 +142,7 @@ class GridPage(Railed, Page):
     def focus_list(self):
         """The first cards are in: hand them the focus, unless the person went to the rail or opened a panel meanwhile."""
         xbmc.sleep(50)
-        if self.getFocusId() not in RAIL and not self.side_open():
+        if self.current(self.turn) and self.getFocusId() not in RAIL and not self.side_open():
             self.content()
 
     def _selected(self):
