@@ -175,6 +175,23 @@ old cookie or link is used again.
 What remains, on purpose: a download or playback that is already running does not
 ask for its rights again with every request, so losing a library may let it finish.
 
+### Another page acting for a signed-in person
+
+A page from elsewhere, or another application on the same machine under a different
+port, has the visitor's browser send a request to the server.
+
+- Over HTTPS, and on the computer itself, browsers say what kind of page a request came
+  from. A change asked for by any page but the app's own is then refused before the
+  session is looked at:
+  [`foreign-request.ts`](../server/src/foreign-request.ts),
+  [`foreign-request.test.ts`](../server/src/foreign-request.test.ts) "a change asked for by another site's page is refused, a read and the app's own change are not",
+  and in a real browser [`foreign-page.spec.ts`](../e2e/tests/foreign-page.spec.ts) "a page on another port of the same host cannot change anything for the signed-in person".
+- The session cookie is `SameSite=Lax` and no answer about an account allows another
+  origin to read it: [`auth.ts`](../server/src/auth.ts).
+
+What remains: over plain HTTP browsers leave that information out and the check has
+nothing to go by. It is one more reason to put the server behind HTTPS.
+
 ### Guessing a password
 
 Failed attempts slow down, then lock the account name and ban the address:
