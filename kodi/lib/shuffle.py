@@ -165,7 +165,8 @@ def _play(page, turn, run, starting):
     card["nextName"] = run.get("upcoming") or ""
     card["inRow"] = page.in_row
     page.session.worker = page.work
-    page.session.play(card, chosen, 0, after=lambda ended: played(page, ended) if page.shuffle_run is run else _finish(None, page, run))
+    page.session.play(card, chosen, 0, after=lambda ended: played(page, ended) if page.shuffle_run is run else _finish(None, page, run),
+                      alive=lambda: page.current(turn) and page.shuffle_run is run)
 
 
 def _finish(turn, page, run):

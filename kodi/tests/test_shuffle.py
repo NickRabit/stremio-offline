@@ -22,6 +22,7 @@ class TrackingSession(Session):
     def play(self, wanted, chosen, start=0, after=None, refused=None, alive=None):
         super().play(wanted, chosen, start)
         self.afters.append(after)
+        self.alive = alive
 
 
 def file(path, **over):
@@ -139,6 +140,15 @@ class LocalShuffleTest(unittest.TestCase):
                          (("file", "Films/a.mkv"), "First", "file:Films/a.mkv", True, None))
         self.assertEqual((chosen["id"], chosen["local"], chosen["path"], start), ("src-Films/a.mkv", True, "Films/a.mkv", 0))
         self.assertEqual((page.shuffle_run["id"], page.getProperty("next"), page.in_row), ("run1", "Second", 0))
+
+    def test_a_start_still_being_prepared_ends_with_its_page(self):
+        page = local_page(Client(**local_answers()))
+        self.assertTrue(ready(page))
+        page.onClick(22)
+        self.assertTrue(until(lambda: page.session.played))
+        self.assertTrue(page.session.alive())
+        page.close()
+        self.assertFalse(page.session.alive())
 
     def test_the_button_is_not_put_over_a_taken_second_slot(self):
         page = local_page(Client(**local_answers(library={"path": "", "items": [file("a.mkv")], "total": 1, "pending": False})), path="")
