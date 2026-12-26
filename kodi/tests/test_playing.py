@@ -216,7 +216,7 @@ class WatchCase(unittest.TestCase):
             client, key="movie:tt12345", next_title="Next", react="select")
         self.assertTrue(began)
         self.assertIn(("skip", "Skip credits"), overlay.presentations)
-        self.assertEqual(own.watch_result, {"kind": "next", "automatic": None})
+        self.assertEqual(own.watch_result, {"kind": "next", "automatic": False})
         self.assertTrue(player.stopped)
         self.assertEqual(player.seeks, [])
 
@@ -418,6 +418,20 @@ class WatchCase(unittest.TestCase):
         self.assertEqual(client.saved[-1]["final"], True)
         self.assertGreaterEqual(client.saved[-1]["position"], 75)
         self.assertLess(client.saved[-1]["position"], 76)
+
+    def test_a_pause_shows_somebody_is_watching(self):
+        def pause(now, player):
+            player.touched = player.touched or now > 10
+
+        with mock.patch.object(Player, "touched", False, create=True):
+            client = Client({"upNextAt": "sec30", "stillWatching": "3"})
+            _, own, _, _, overlay = self.run_watch(client, next_title="Next", auto_count=2, wait_hook=pause)
+        self.assertEqual(own.watch_result, {"kind": "next", "automatic": False})
+        self.assertNotIn("still", [one[0] for one in overlay.presentations])
+        film = playing.Film()
+        self.assertFalse(film.touched)
+        film.onPlayBackPaused()
+        self.assertTrue(film.touched)
 
     def test_back_declines_once_and_the_film_plays_to_its_end(self):
         client = Client({"upNextAt": "sec30", "stillWatching": "off"})

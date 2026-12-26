@@ -1201,11 +1201,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
     def played(self, ended=False):
         result = getattr(self.session, "watch_result", None) or {}
         if result.get("kind") in ("next", "decline"):
-            automatic = result.get("automatic")
-            if automatic is True:
-                self.in_row += 1
-            elif automatic is False:
-                self.in_row = 0
+            self.in_row = self.in_row + 1 if result.get("automatic") else 0
             if ended:
                 self._picked = self._picked_position = None
             self._queue_refresh()
@@ -1234,7 +1230,10 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
     def _go_on(self, turn, season, episode, source, ask=True):
         """Offers the next episode and plays it, unless the person says no."""
         episode = title_model.after(self.meta or {}, season, episode)
-        if not episode or not self.current(turn):
+        if not self.current(turn):
+            return
+        if not episode:
+            self._next_file(turn, source, ask)
             return
         details = self._episode_details(*episode) or {}
         words = self._episode_words(*episode, details.get("name"))

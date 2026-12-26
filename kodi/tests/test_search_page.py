@@ -166,6 +166,14 @@ class SearchPageTest(unittest.TestCase):
         self.assertTrue(until(lambda: ("forget_search", "two") in page.client.asked))
         self.assertEqual((page.recent, page.getFocusId()), ([], FIELD))
 
+    def test_a_history_cleared_in_settings_leaves_the_page(self):
+        recent = [{"query": "one"}]
+        page = self.make(search_state=lambda: {"saveHistory": True, "recent": list(recent)})
+        self.assertTrue(until(lambda: len(page.recent) == 1))
+        recent.clear()
+        page.history_cleared()
+        self.assertTrue(until(lambda: page.recent == [] and not page.getProperty("recent")))
+
     def test_source_kind_and_scope_filters_reissue_without_recording_again(self):
         searchable = [
             {"addonKey": "a", "addonName": "Alpha", "globalSearch": True, "type": "movie", "id": "films", "name": "Films"},

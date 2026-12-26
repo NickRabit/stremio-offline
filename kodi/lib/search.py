@@ -350,6 +350,9 @@ class SearchPage(GridPage):
 
     # Recent searches and people
 
+    def history_cleared(self):
+        self._refresh_recent()
+
     def _refresh_recent(self):
         self._recent_epoch += 1
         self.work(self._recent_job, self._recent_epoch)

@@ -806,8 +806,11 @@ class SettingsRowsTest(unittest.TestCase):
         press(made, "Cancel")
         self.assertIn("Clear search history", labels(made))
         press(made, "Clear search history")
+        told = []
+        made.history_cleared = lambda: told.append(True)
         press(made, "Clear search history")
         asked(made, ("clear_search_history",))
+        self.assertTrue(until(lambda: told))
         self.assertTrue(until(lambda: "Search history deleted." in fake_kodi.Dialog.said))
         self.assertTrue(until(lambda: "Clear search history" not in labels(made)))
 

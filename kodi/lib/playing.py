@@ -27,9 +27,14 @@ class Film(xbmc.Player):
     def __init__(self):
         super().__init__()
         self.ended = False
+        # Somebody paused, so they are watching.
+        self.touched = False
 
     def onPlayBackEnded(self):
         self.ended = True
+
+    def onPlayBackPaused(self):
+        self.touched = True
 
 
 class Refused(Exception):
@@ -229,7 +234,7 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
     offset = getattr(report, "offset", 0) or 0
 
     def result(kind, automatic=False):
-        session.watch_result = {"kind": kind, "automatic": automatic}
+        session.watch_result = {"kind": kind, "automatic": automatic and not getattr(player, "touched", False)}
 
     def pause_for_prompt():
         nonlocal paused_for_prompt
@@ -342,7 +347,7 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
                             skip_shown = None
                             suppressed = (active.kind, active.range["start"], active.range["end"])
                             if active.kind == OUTRO and next_title:
-                                result("next", None)
+                                result("next", False)
                                 player.stop()
                                 return True
                             own_target = seek(active.range["end"])
@@ -382,7 +387,7 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
                     skip_shown = None
                 if crossed and not next_card and not jumped:
                     skip_shown = None
-                    if should_ask_still_watching(player_settings["stillWatching"], auto_count):
+                    if should_ask_still_watching(player_settings["stillWatching"], 0 if getattr(player, "touched", False) else auto_count):
                         pause_for_prompt()
                         still_prompt = {"at": now}
                         dialog.present_still(next_title)

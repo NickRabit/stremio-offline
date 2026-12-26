@@ -45,11 +45,7 @@ def played(page, ended=False):
     run = getattr(page, "shuffle_run", None)
     result = getattr(page.session, "watch_result", None) or {}
     if run and result.get("kind") == "next":
-        automatic = result.get("automatic")
-        if automatic is True:
-            page.in_row += 1
-        elif automatic is False:
-            page.in_row = 0
+        page.in_row = page.in_row + 1 if result.get("automatic") else 0
         page.work(_next, page, run, False)
     elif run and result.get("kind") == "decline":
         page.work(_finish, page, run)

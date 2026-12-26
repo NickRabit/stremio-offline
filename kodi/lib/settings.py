@@ -426,6 +426,9 @@ class SettingsMixin:
                    do=lambda: self._clear_search(epoch, section, menu), keep=True),
         ], note=tv("settings_search_history_confirm"))
 
+    def history_cleared(self):
+        """The recent searches are gone; the search page shows it."""
+
     def _clear_search(self, epoch, section, confirm):
         if self._menus and self._menus[-1] is confirm:
             self.back_side()
@@ -463,6 +466,7 @@ class SettingsMixin:
                 self._settings_search = dict(previous, recent=[])
         if self.side_open(section):
             self._render_section(section, epoch)
+        self.history_cleared()
         xbmcgui.Dialog().notification("Stremio Offline", tv("settings_search_history_cleared"), time=3000, sound=False)
 
     @staticmethod

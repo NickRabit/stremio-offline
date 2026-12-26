@@ -62,8 +62,15 @@ class Backend:
         return True
 
     def following(self, source):
-        """The card of the file after `source`, for a title without episodes."""
-        return None
+        """The card of the file after `source` in our own library; nothing else has a next file."""
+        if not source.get("local"):
+            return None
+        found = quiet(self.real.library_next, source["id"])
+        path = found.get("path") if isinstance(found, dict) else None
+        if not isinstance(path, str) or not path:
+            return None
+        name = found.get("title")
+        return {"name": name if isinstance(name, str) and name.strip() else path_name(path), "page": ("file", path)}
 
     def lists(self):
         return self.real.lists()
@@ -204,14 +211,6 @@ class FileBackend(Backend):
     def aim(self, card, target):
         card["target"], card["progressKey"], card["series"] = ("file", self.path), self.key, None
         return True
-
-    def following(self, source):
-        found = quiet(self.real.library_next, source["id"])
-        path = found.get("path") if isinstance(found, dict) else None
-        if not isinstance(path, str) or not path:
-            return None
-        name = found.get("title")
-        return {"name": name if isinstance(name, str) and name.strip() else path_name(path), "page": ("file", path)}
 
 
 def path_name(path):

@@ -382,6 +382,33 @@ class TitlePageTest(unittest.TestCase):
         self.assertTrue(until(lambda: len(page.session.played) == 4))
         self.assertEqual(page.session.played[3][0]["progressKey"], "series:tt2:2:1")
 
+    def test_after_the_last_episode_the_offered_next_file_plays(self):
+        own_file = {**SOURCE, "localPath": "Show/s02e03.mkv"}
+        page = title(SHOW, still_watching=0, sources=[own_file],
+                     positions=[{"key": "series:tt2:2:3", "position": 300, "duration": 3000}],
+                     library_next=lambda own: {"path": "Show/extra.mkv", "title": "Extra"},
+                     library_source=lambda path: {"sourceId": path, "stableKey": path},
+                     library_title={}, save_progress={})
+        self.settled(page)
+        page.onClick(21)
+        self.assertTrue(until(lambda: len(page.session.played) == 1))
+        self.assertEqual(page.session.played[0][0]["nextSource"], "s1")
+        page.session.watch_result = {"kind": "next", "automatic": False}
+        page.played(True)
+        self.assertTrue(until(lambda: len(page.session.played) == 2))
+        self.assertEqual(page.session.played[1][0]["progressKey"], "file:Show/extra.mkv")
+
+    def test_a_next_episode_the_person_chose_starts_the_count_again(self):
+        page = title(SHOW, still_watching=3)
+        self.settled(page)
+        page.in_row = 2
+        page.onClick(21)
+        self.assertTrue(until(lambda: len(page.session.played) == 1))
+        page.session.watch_result = {"kind": "next", "automatic": False}
+        page.played(True)
+        self.assertTrue(until(lambda: len(page.session.played) == 2))
+        self.assertEqual(page.in_row, 0)
+
     def test_a_next_episode_chosen_before_the_end_skips_the_old_prompt(self):
         page = title(SHOW, still_watching=3)
         self.settled(page)
