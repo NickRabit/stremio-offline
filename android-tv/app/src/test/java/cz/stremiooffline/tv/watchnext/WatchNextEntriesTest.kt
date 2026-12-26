@@ -5,6 +5,7 @@ import cz.stremiooffline.tv.data.HomeProgress
 import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -128,11 +129,14 @@ class WatchNextEntriesTest {
   }
 
   @Test
-  fun `art names are stable SHA-1 jpeg names`() {
-    val name = watchNextArtName("/api/image/poster.jpg")
+  fun `art names are stable for one installation and differ between two`() {
+    val secret = ByteArray(32) { 1 }
+    val name = watchNextArtName("/api/image/poster.jpg", secret)
 
     assertTrue(name.matches(Regex("^[0-9a-f]{40}\\.jpg$")))
-    assertEquals(name, watchNextArtName("/api/image/poster.jpg"))
+    assertEquals(name, watchNextArtName("/api/image/poster.jpg", secret))
+    assertNotEquals(name, watchNextArtName("/api/image/other.jpg", secret))
+    assertNotEquals(name, watchNextArtName("/api/image/poster.jpg", ByteArray(32) { 2 }))
   }
 
   private fun entry(key: String, title: String) = WatchNextEntry(

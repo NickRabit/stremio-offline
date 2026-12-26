@@ -99,13 +99,37 @@ test("a published release is not built again", { skip: process.platform === "win
   assert.equal(status("HTTP 502", 1), 1);
 });
 
+test("a release reuses only the CI run of a push to main", { skip: process.platform === "win32" }, () => {
+  const { run } = image.gate.steps.find((item) => item.id === "gate");
+  const reuse = (...runs) => {
+    const root = mkdtempSync(join(tmpdir(), "gate-"));
+    writeFileSync(join(root, "runs.json"), JSON.stringify({ workflow_runs: runs }));
+    // Answers like `gh api`: the step's own --jq over what GitHub would return.
+    writeFileSync(join(root, "gh"), `#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = --jq ] && query="$2"; shift; done\njq -r "$query" "${root}/runs.json"\n`);
+    chmodSync(join(root, "gh"), 0o755);
+    const output = join(root, "output");
+    writeFileSync(output, "");
+    const { status } = spawnSync("bash", ["-c", run], {
+      env: { ...process.env, PATH: `${root}:${process.env.PATH}`, GITHUB_OUTPUT: output, GITHUB_SHA: "abc", GITHUB_REPOSITORY: "o/r" },
+    });
+    return status === 0 ? readFileSync(output, "utf8").trim() : `exit ${status}`;
+  };
+  const main = { status: "completed", conclusion: "success", event: "push", head_branch: "main" };
+  const pull = { ...main, event: "pull_request" };
+  assert.equal(reuse(main), "reuse=true");
+  assert.equal(reuse(pull), "reuse=false");
+  assert.equal(reuse({ ...main, head_branch: "other" }), "reuse=false");
+  assert.equal(reuse({ ...main, conclusion: "failure" }, pull), "exit 1");
+  assert.equal(reuse(), "reuse=false");
+});
+
 /** Runs the manifest job's two publishing steps the way GitHub does: the second only after the first. */
 function publish(scans) {
   const root = mkdtempSync(join(tmpdir(), "publish-"));
   const platforms = { amd64: digest("a"), arm64: digest("b") };
   const manifests = Object.entries(platforms).flatMap(([architecture, value]) => [
     { digest: value, platform: { os: "linux", architecture } },
-    { digest: digest("f"), annotations: { "vnd.docker.reference.type": "attestation-manifest", "vnd.docker.reference.digest": value } },
+    { digest: digest("f"), platform: { os: "unknown", architecture: "unknown" }, annotations: { "vnd.docker.reference.type": "attestation-manifest", "vnd.docker.reference.digest": value } },
   ]);
   writeFileSync(join(root, "registry.json"), JSON.stringify({ manifests }));
   mkdirSync(join(root, "digests"));
