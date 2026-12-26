@@ -26,7 +26,7 @@ Simkl was declined on 2026-12-19.
 | State | Item | What remains |
 | --- | --- | --- |
 | In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2, and titles of Jellyfin, Emby and Plex have a status since 0.9.3. |
-| In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. Left: a threat model and an outside review, a scan of the Kotlin code (waits for CodeQL), HSTS, signed desktop packages. |
+| In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. The threat model is written and the clients and the release path were attacked against it. Left: the same for the server, a scan of the Kotlin code (waits for CodeQL), HSTS, signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
 | Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
 | Proposed | [Backups](#backups) | Restore from the app, then a backup as one encrypted download. |
@@ -115,7 +115,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
-| In progress | Security assurance and release supply chain | Used by every release since v0.8.45: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit, and the TV app's libraries are scanned like the image. Still open: a scan of the Kotlin code, HSTS, signatures on images and desktop packages where credentials exist, a written threat model and an adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
+| In progress | Security assurance and release supply chain | Used by every release since v0.8.45: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit, and the TV app's libraries are scanned like the image. Still open: a scan of the Kotlin code, HSTS, signatures on images and desktop packages where credentials exist, and an adversarial review of the server; the [threat model](threat-model.md) is written, and the clients and the release path have been reviewed. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
 | Implemented | Roles and library rights | Roles made of four rights (Viewer, Downloader, Library manager and up to 20 custom ones beside the Administrator), given to an account and changeable for one library, so somebody can look after a library without being an administrator (0.8.73). Changes on media servers build on it. See [Accounts](users.md#roles) and the [specification](roles-permissions-spec.md), part A. |
 | Implemented | Changes on media servers | Deleting a title with its files on Jellyfin, Emby and Plex is done (0.8.74), and so is telling the server which film or series a title is and having it look up what is missing (0.8.75). The favourites, watched marks and ratings of one chosen account can be sent to the server, and every account can rate films and series from 1 to 10 (0.8.76). Everything that writes to a server is off by default for each connection (see [Deleting](users.md#deleting-on-a-media-server) and [Identifying](users.md#identifying-on-a-media-server) on a media server and [Sending marks](users.md#sending-marks-to-a-media-server)). Titles whose files are also in a local library can be moved and renamed, and their favourites, positions and ratings follow them (0.8.79, see [Moving](users.md#moving-and-renaming-on-a-media-server)); two later reviews found cases where they did not, fixed in 0.8.80 and 0.9.1. Tried on throwaway servers on 2026-12-25, the later fixes only by tests. Web and desktop only. [Specification](roles-permissions-spec.md), part B. |
 | In progress | One title detail | The library, the catalogue and media servers should show a title the same way and offer the same actions, on every client. The own library shows the catalogue's episode names, pictures, synopses and ratings since 0.9.2, and media-server titles have the title status since 0.9.3. See [One title detail](#one-title-detail). |
@@ -1650,6 +1650,19 @@ release as security-hardened or production-ready.
    Done when the model names what is explicitly out of scope, the review either
    finds no blocker or lists reproducible blockers, and those blockers have
    regressions before the next release.
+
+   Started on 2026-12-26: [the threat model](threat-model.md) is written. Every
+   protection it names points to code or a test, and CI checks that the pointers
+   still lead somewhere. On the same day a separate reviewer
+   attacked the code of the clients and the release path, with a running server,
+   a hostile addon and hand-made release inputs. Nobody got code to run, a cookie
+   to leak or a foreign package to install. A malformed addon title that stopped
+   the web and Kodi pages, two flaws of the launcher row on Android TV and four
+   gaps in the release checks were fixed with tests in 0.9.6.
+
+   Still open: the same kind of attack on the server itself (sign-in, roles,
+   address checks, caches), which has not taken place, and a try of the clients
+   on real devices.
 
 5. **Keep application hardening current while doing assurance work.**
    Add `Strict-Transport-Security` only when the request is known to be HTTPS
