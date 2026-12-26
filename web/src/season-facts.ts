@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { matchSeasonRatings, matchSeasonTexts, useSeasonRatings, type EpisodeRating, type EpisodeText, type RatingCandidate } from "./episode-ratings";
-import type { BrowseMeta, Video } from "./types";
+import type { BrowseMeta, TitleExtras, Video } from "./types";
 
 /** What the catalogue knows about a series' episodes, handed by a detail to its episode list. */
 export interface CatalogueEpisodes {
@@ -10,6 +10,14 @@ export interface CatalogueEpisodes {
   facts: boolean;
   /** The chosen episode's season, already read for its card: the list shows the same answer. */
   chosen?: { season: number | null; facts: SeasonFacts };
+  seasonPosters?: ReadonlyMap<number, string>;
+}
+
+/** The posters of a series' seasons, by season number. */
+export function useSeasonPosters(extras: TitleExtras | null): ReadonlyMap<number, string> {
+  const seasons = extras?.seasons;
+  return useMemo(() => new Map((seasons ?? []).flatMap((season) =>
+    season.poster ? [[season.season, season.poster] as const] : [])), [seasons]);
 }
 
 /** Whether a library row is the show with this id: a file may be bound apart from its folder. */

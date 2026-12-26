@@ -55,5 +55,6 @@ export function LocalEpisodePicker({ files, catalogue, selectedPath, season, isW
       ...(position > 0 && duration > 0 ? { progress: Math.min(1, position / duration) } : {}),
     };
   });
-  return <EpisodePicker {...rest} episodes={episodes} cards selectedKey={selectedPath} loading={false} season={season} ratings={ratings}/>;
+  return <EpisodePicker {...rest} episodes={episodes} cards selectedKey={selectedPath} loading={false} season={season} ratings={ratings}
+    {...(catalogue?.seasonPosters ? { seasonPosters: catalogue.seasonPosters } : {})}/>;
 }

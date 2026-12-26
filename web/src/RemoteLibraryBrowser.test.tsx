@@ -8,6 +8,7 @@ import { clearRemoteMosaicCache } from "./remote-mosaic";
 import { rememberedRootCount, rememberRoots, resetRememberedRoots } from "./remote-roots-memory";
 import { setLocale } from "./i18n";
 import { clearTitleEnrichment } from "./title-enrichment";
+import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearTitleExtras } from "./title-extras";
 import { emptyViews } from "./views";
 import type { Addon, LibraryView, RemoteCapabilities, RemoteItem, RemoteItemPage, RemoteLibrary, Stream } from "./types";
@@ -51,6 +52,8 @@ let addonStreams: Handler;
 let addonSubtitles: Handler;
 let addonProgress: Handler;
 let extrasReply: Handler;
+let metaReply: Handler;
+let ratingsReply: Handler;
 let localCopies: Handler;
 let remoteLibraryStreams: Handler;
 let forgetReply: Handler | undefined;
@@ -58,7 +61,7 @@ let playback: Handler;
 let shuffleStart: Handler;
 let shuffleNext: Handler;
 const shuffleCalls = { start: [] as URL[], starts: [] as Array<Record<string, unknown>>, next: [] as string[], deleted: [] as string[] };
-const calls = { libraries: [] as URL[], browse: [] as URL[], personal: [] as URL[], preview: [] as URL[], sources: [] as URL[], item: [] as URL[], state: [] as Array<{ method: string; body: unknown }>, stateUrls: [] as string[], title: [] as string[] };
+const calls = { libraries: [] as URL[], browse: [] as URL[], personal: [] as URL[], preview: [] as URL[], sources: [] as URL[], item: [] as URL[], state: [] as Array<{ method: string; body: unknown }>, stateUrls: [] as string[], title: [] as string[], ratings: [] as string[] };
 const inspectedSources: string[] = [];
 const downloadCalls: Array<Record<string, unknown>> = [];
 const deviceCalls: Array<Record<string, unknown>> = [];
@@ -127,9 +130,10 @@ beforeEach(() => {
   setLocale("en");
   clearTitleEnrichment();
   clearTitleExtras();
+  clearSeasonRatingsCache();
   clearRemoteMosaicCache();
   FakeIntersectionObserver.live = [];
-  calls.libraries = []; calls.browse = []; calls.personal = []; calls.preview = []; calls.sources = []; calls.item = []; calls.state = []; calls.stateUrls = []; calls.title = [];
+  calls.libraries = []; calls.browse = []; calls.personal = []; calls.preview = []; calls.sources = []; calls.item = []; calls.state = []; calls.stateUrls = []; calls.title = []; calls.ratings = [];
   statusCalls.length = 0;
   watchedCalls.length = 0;
   watchedTitle = () => json({ enabled: false });
@@ -152,6 +156,8 @@ beforeEach(() => {
   addonSubtitles = () => json([]);
   addonProgress = (url) => json(url.pathname === "/api/progress" ? [] : null);
   extrasReply = () => json({ people: [], related: [], source: "addon" });
+  metaReply = () => json({ id: "tt5000", type: "movie", name: "One", background: "/catalogue-backdrop.jpg" });
+  ratingsReply = () => json({ episodes: [], seasonAirDates: [], episodeNumbers: [] });
   localCopies = () => json([]);
   remoteLibraryStreams = () => json({ streams: [] });
   forgetReply = undefined;
@@ -260,6 +266,7 @@ beforeEach(() => {
     if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+$/.test(path)) { calls.item.push(url); return Promise.resolve(item(url, init)); }
     if (path.endsWith("/extras")) return Promise.resolve(extrasReply(url, init));
     if (path.endsWith("/film-series")) return Promise.resolve(json({ series: null }));
+    if (path.endsWith("/ratings")) { calls.ratings.push(path); return Promise.resolve(ratingsReply(url, init)); }
     if (path.startsWith("/api/meta/") && url.searchParams.get("gallery") === "1") return Promise.resolve(json({ images: [
       { url: "/catalogue-still-1.jpg", kind: "still", shape: "wide" },
       { url: "/catalogue-still-2.jpg", kind: "still", shape: "wide" },
@@ -268,7 +275,7 @@ beforeEach(() => {
       calls.title.push(path);
       if (path.startsWith("/api/links/")) return Promise.resolve(json({ links: [{ site: "imdb", url: "https://www.imdb.com/title/tt5000" }] }));
       if (path.startsWith("/api/trailer/")) return Promise.resolve(json({ trailer: null }));
-      return Promise.resolve(json({ id: "tt5000", type: "movie", name: "One", background: "/catalogue-backdrop.jpg" }));
+      return Promise.resolve(metaReply(url, init));
     }
     return Promise.resolve(json({}, 404));
   }));
@@ -4032,6 +4039,86 @@ describe("the status of a media-server title", () => {
     await click(host.querySelector(".player-overlay .player-star")!);
     await flush();
     expect(reads()).toBe(2);
+  });
+});
+
+describe("the episode ratings of a media-server show", () => {
+  const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: { imdb: "tt901" } };
+  const episode = (season: number, number: number | undefined, id = `s${season}e${number}`): RemoteItem => ({
+    id, name: `Part ${id}`, type: "episode", season, ...(number === undefined ? {} : { episode: number }), seriesId: "ser1", providerIds: {},
+  });
+  let opened: RemoteItem;
+  let list: RemoteItem[];
+  let seen: number[];
+  beforeEach(() => {
+    opened = show;
+    list = [episode(1, 1), episode(1, 3), episode(1, undefined, "extra"), episode(2, 1)];
+    seen = [];
+    watchedTitle = () => json({
+      enabled: true, type: "series", id: "tt901", episodes: seen.map((number) => ({ season: 1, episode: number, watched: true, plays: 1, source: "row" })),
+    });
+    browse = (url) => json(page(url.searchParams.get("type") === "episode" ? list : [opened]));
+    item = (url) => json({ item: list.find((one) => url.pathname.endsWith(`/${one.id}`)) ?? opened, capabilities });
+    metaReply = () => json({
+      id: "tt901", type: "series", name: "Show",
+      videos: [1, 2, 3].map((number) => ({ id: `tt901:1:${number}`, season: 1, episode: number, title: `Name ${number}`, released: `2026-01-0${number * 3}` })),
+    });
+    extrasReply = () => json({
+      people: [], related: [], source: "tmdb",
+      seasons: [{ season: 1, poster: "/season-1.jpg" }, { season: 2, poster: "/season-2.jpg" }],
+    });
+    ratingsReply = () => json({
+      episodes: [1, 2, 3].map((number) => ({ episode: number, airDate: `2026-01-0${number * 3}`, rating: 7 + number / 10, votes: 50 })),
+      seasonAirDates: [1, 2, 3].map((number) => ({ episode: number, airDate: `2026-01-0${number * 3}` })),
+      episodeNumbers: [1, 2, 3],
+    });
+  });
+  const open = async (over: Parameters<typeof render>[0] = {}, child = false) => {
+    await render(over, child);
+    await click(host.querySelector(".remote-libraries button.library-open")!);
+    await click(tileButtons()[0]!);
+    await untilBrowser(() => host.querySelector(".episode-list button.selected"));
+    for (let step = 0; step < 6; step += 1) await flush();
+  };
+  const rated = () => [...host.querySelectorAll(".episode-list button")]
+    .map((row) => [row.querySelector("strong")?.textContent, row.querySelector(".episode-rating")?.textContent ?? null]);
+  const card = () => host.querySelector(".episode-card-meta")?.textContent;
+
+  it("matches the season whole, though the server holds only a part of it, and asks once", async () => {
+    await open();
+    expect(rated()).toEqual([["Part s1e1", "★ 7.1"], ["Part s1e3", "★ 7.3"], ["Part extra", null]]);
+    expect(card()).toBe("★ 7.1");
+    await click(host.querySelectorAll(".episode-list button")[1]!);
+    await untilBrowser(() => card() === "★ 7.3");
+    expect(calls.ratings).toEqual(["/api/meta/series/tt901/seasons/1/ratings"]);
+  });
+
+  it("keeps the rating of an episode nobody saw to itself while spoilers are hidden", async () => {
+    seen = [1];
+    await open({ hideSpoilers: true });
+    expect(host.querySelector(".episode-list button.selected")!.textContent).toContain("Part s1e3");
+    expect(rated()).toEqual([["Part s1e1", "★ 7.1"], ["Part s1e3", null], ["Part extra", null]]);
+    expect(card()).toBe("");
+  });
+
+  it("asks for nothing about a show nobody can name, nor for a child", async () => {
+    opened = { ...show, providerIds: {} };
+    await open();
+    expect(calls.ratings).toEqual([]);
+    expect(host.querySelector(".season-tiles")).toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    opened = show;
+    await open({}, true);
+    expect(calls.ratings).toEqual([]);
+    expect(host.querySelector(".season-tiles")).toBeNull();
+  });
+
+  it("asks for no ratings where the catalogue lists no episodes", async () => {
+    metaReply = () => json({ id: "tt901", type: "series", name: "Show" });
+    await open();
+    expect(host.querySelectorAll(".season-tile")).toHaveLength(2);
+    expect(calls.ratings).toEqual([]);
   });
 });
 

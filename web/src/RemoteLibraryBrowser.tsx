@@ -17,7 +17,9 @@ import { RemoteIdentifyDialog } from "./RemoteIdentifyDialog";
 import { LibraryTile } from "./library-tile";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
 import { namedTitle, tvRequest } from "./live-tv";
-import { EpisodeCard, EpisodePicker } from "./EpisodePicker";
+import { EpisodeCard, EpisodePicker, episodePickerSeason } from "./EpisodePicker";
+import type { EpisodeRating } from "./episode-ratings";
+import { episodeFacts, useSeasonFacts, useSeasonPosters } from "./season-facts";
 import { NativeLibrarySaveDialog, type NativeSaveLibrary } from "./NativeLibrarySaveDialog";
 import { defaultSource, sourceIdentity } from "./library-detail-sources";
 import { useLibrarySources } from "./library-sources";
@@ -53,7 +55,7 @@ import { TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtr
 import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
 import type { SaveTarget } from "./save-target";
-import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, RemoteBrowseMode, RemoteBulkRequest, RemoteCapabilities, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteMatchResult, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews } from "./types";
+import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, RemoteBrowseMode, RemoteBulkRequest, RemoteCapabilities, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteMatchResult, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews, Video } from "./types";
 
 interface Props {
   onRootPresenceChange?: (visible: boolean) => void;
@@ -214,6 +216,7 @@ type ListingSnapshot = {
 };
 
 const PAGE_SIZE = 60;
+const NO_VIDEOS: Video[] = [];
 const CATALOGUE_EPISODE_PAGE_LIMIT = 20;
 /** The shared history knows an episode by its season and number; any other has only its own mark. */
 const isNumbered = (episode: RemoteItem): boolean => typeof episode.season === "number" && typeof episode.episode === "number";
@@ -1537,6 +1540,16 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     itemStatesRef.current = { ...itemStatesRef.current, ...Object.fromEntries(changed) };
     setItemStates(itemStatesRef.current);
   }, [watchedTitle.answer]);
+  const pickerEpisodes = detail?.type === "episode" && !episodes.items.some((episode) => episode.id === detail.id)
+    ? [detail, ...episodes.items]
+    : episodes.items;
+  const catalogueVideos = enrichment.meta?.videos ?? NO_VIDEOS;
+  const shownSeason = pickerEpisodes.length ? episodePickerSeason(pickerEpisodes.map((episode) => ({
+    key: episode.id, ...(episode.season != null ? { season: episode.season } : {}),
+  })), detail?.type === "episode" ? detail.id : null, episodeSeason) : null;
+  const seasonFacts = useSeasonFacts(catalogue?.type === "series" ? catalogue.id : undefined, catalogueVideos, shownSeason,
+    !child && catalogueVideos.length > 0 && Boolean(titleExtras.extras));
+  const seasonPosters = useSeasonPosters(titleExtras.extras);
   const listTitle: AddToListTitle | null = !child && detail && selected && listIdentity
     && (listIdentity.type === "movie" || listIdentity.type === "series") ? {
     type: listIdentity.type,
@@ -1694,9 +1707,6 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       .filter(Boolean).join(" · ");
   const detailPieces = TitleExtraFacts({ extras: titleExtras.extras, language: uiLanguage, name: heroItem?.name });
   const detailScores = ratingsFrom(titleExtras.extras, enrichment.meta);
-  const pickerEpisodes = detail?.type === "episode" && !episodes.items.some((episode) => episode.id === detail.id)
-    ? [detail, ...episodes.items]
-    : episodes.items;
   const seriesBulkRequest = (scope: "season" | "series", season?: number): RemoteBulkRequest | null => {
     if (!selected || !series) return null;
     return {
@@ -1719,6 +1729,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     return !hideSpoilers || episodeSeen(episode) || (stored?.position ?? 0) > 0;
   };
   const chosenEpisodeSpoilersVisible = detail?.type === "episode" && episodeSpoilersVisible(detail);
+  // The catalogue's rating of an episode, kept back like its picture where that would spoil it.
+  const ratingOf = (episode: RemoteItem): EpisodeRating | undefined =>
+    episodeSpoilersVisible(episode) ? episodeFacts(catalogueVideos, seasonFacts, episode.season, episode.episode).rating : undefined;
+  const chosenEpisodeRating = detail?.type === "episode" ? ratingOf(detail) : undefined;
   const chosenEpisodeStill = chosenEpisodeSpoilersVisible ? detail.wide ?? detail.poster : undefined;
   const chosenEpisodeOverview = chosenEpisodeSpoilersVisible ? detail.overview : undefined;
   const episodePicker = series && detail && (detail.type === "series" || detail.type === "episode") ? <>
@@ -1747,6 +1761,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       loading={episodes.loading}
       season={episodeSeason}
       onSeason={setEpisodeSeason}
+      ratings={new Map(pickerEpisodes.flatMap((episode) => {
+        const rating = ratingOf(episode);
+        return rating ? [[episode.id, rating] as const] : [];
+      }))}
+      seasonPosters={seasonPosters}
       {...(detail.type === "series" ? { headClassName: "remote-episodes-head" } : {})}
       {...(!child && onSeriesBulk ? {
         bulk: {
@@ -2378,6 +2397,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               ...(detail.durationTicks ? { runtimeMinutes: detail.durationTicks / 600_000_000 } : {}),
             }} {...(chosenEpisodeStill ? { still: chosenEpisodeStill } : {})}
               {...(chosenEpisodeOverview ? { overview: chosenEpisodeOverview } : {})}
+              {...(chosenEpisodeRating ? { rating: new Intl.NumberFormat(localeTag(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(chosenEpisodeRating.rating) } : {})}
               {...(detailProgress && detailProgress.duration > 0 && detailProgress.position > 0 ? { remainingMinutes: (detailProgress.duration - detailProgress.position) / 60 } : {})}/> } : {})}
             {...(detail.addedAt && Number.isFinite(Date.parse(detail.addedAt)) ? { added: relativeAge(detail.addedAt, Date.now(), localeTag()) } : {})}
             {...(heroItem?.poster ? { poster: heroItem.poster } : {})}
