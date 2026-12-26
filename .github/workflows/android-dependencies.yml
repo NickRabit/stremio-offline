@@ -1,0 +1,50 @@
+# Known vulnerabilities in the libraries inside the Android TV app, with the policy of the image
+# scan: a fixable HIGH or CRITICAL finding fails. Called for a change to the app, by the weekly
+# scan, because an advisory can appear without a change, and by a release.
+name: Android TV dependencies
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with:
+          # A release calls this too, and it takes nothing a cache could have carried in.
+          cache-disabled: true
+      - name: List what the release APK is built from
+        run: ./gradlew --init-script ../scripts/ci/shipped-dependencies.init.gradle :app:writeShippedDependencies --no-daemon
+        working-directory: android-tv
+      - name: Scan dependencies
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: android-tv/app/build/shipped-dependencies
+          scanners: vuln
+          vuln-type: library
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          list-all-pkgs: true
+          format: json
+          output: trivy-dependencies.json
+          # The next step applies the policy, and also refuses an incomplete report.
+          exit-code: "0"
+          hide-progress: true
+          # Keep equal to the image scans in image.yml and security.yml.
+          version: v0.77.0
+          cache: "false"
+      - name: Enforce vulnerability policy
+        run: node scripts/dependency-scan-gate.mjs android-tv/app/build/shipped-dependencies/gradle.lockfile trivy-dependencies.json
