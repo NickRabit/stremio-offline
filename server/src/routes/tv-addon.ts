@@ -13,7 +13,6 @@ import {
   revealAddonInstallation,
   revokeAddonInstallation,
 } from "../addon-installation.js";
-import { distinctMetas } from "../addon-meta.js";
 import { allowedAddons, declaresExtra, orderedForUser, orderFor, requiredExtras, storeOrderSource, STREAM_TIMEOUT_MS, streams as addonStreams, supports } from "../addons.js";
 import type { AirPlayAccess } from "../airplay-access.js";
 import { addonIdentity } from "../addon-identity.js";
@@ -2028,7 +2027,7 @@ export function registerTvAddonRoutes(app: express.Application, deps: TvAddonDep
         || !readAddonInstallationAccount(store, currentInstall, { addonKey })) {
         return res.json({ metas: [] });
       }
-      return sendJson(req, res, { metas: distinctMetas(items).map((item) => tvMeta(item, base, currentInstall, addonKey, false)) });
+      return sendJson(req, res, { metas: items.map((item) => tvMeta(item, base, currentInstall, addonKey, false)) });
     }
     const catalog = /^lib\.(lib_[0-9a-f]{8})\.(movie|series)$/.exec(targetCatalogId);
     if (!catalog || (type !== "movie" && type !== "series") || catalog[2] !== type) return res.json({ metas: [] });

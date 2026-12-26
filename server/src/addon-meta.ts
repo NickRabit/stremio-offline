@@ -89,18 +89,18 @@ export function addonMeta(value: unknown): MetaItem | undefined {
 }
 
 /** The titles of a catalogue answer. Every client counts them to ask for the next page, so an entry
- *  that cannot be read, or has no id to open it by, keeps its place as a repeat of a readable one;
- *  the lists show a title once. An answer in which no title is readable is a failed one, not the
- *  end of the catalogue. */
+ *  that cannot be read, or has no id to open it by, still counts: as a repeat of the first title at
+ *  the end of the page, where lists that show a title once leave it out. An answer in which no
+ *  title is readable is a failed one, not the end of the catalogue. */
 export function addonMetas(value: unknown, type: string): MetaItem[] {
   if (!Array.isArray(value)) return [];
-  const metas = value.map((entry) => {
+  const metas = value.flatMap((entry) => {
     const meta = addonMeta(entry);
-    return meta?.id ? { ...meta, type: meta.type || type, name: meta.name ?? meta.id } : undefined;
+    return meta?.id ? [{ ...meta, type: meta.type || type, name: meta.name ?? "" }] : [];
   });
-  const readable = metas.find((meta) => meta !== undefined);
-  if (value.length && !readable) throw new OutboundError("invalid-json");
-  return metas.map((meta) => meta ?? readable!);
+  const [first] = metas;
+  if (value.length && !first) throw new OutboundError("invalid-json");
+  return [...metas, ...value.slice(metas.length).map(() => first!)];
 }
 
 /** Each title once, for a list that is not paged by its length. */

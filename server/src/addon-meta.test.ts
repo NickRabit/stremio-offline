@@ -48,16 +48,16 @@ test("one malformed title does not change the others in a catalogue, nor reach a
   ];
   const expected = [
     good,
-    { id: "tt2", type: "movie", name: "tt2" },
-    { id: "tt3", type: "movie", name: "tt3", genres: ["Comedy"] },
+    { id: "tt2", type: "movie", name: "" },
+    { id: "tt3", type: "movie", name: "", genres: ["Comedy"] },
     good, good, good, good, good,
   ];
   assert.deepEqual(await answering({ metas }, () => catalog(addon("a.example"), "movie", "all")), expected);
   const found = await answering({ metas }, () => searchAll([addon("b.example")], "x", undefined));
   assert.deepEqual(found.items.map(({ id, name, poster }) => ({ id, name, poster })), [
     { id: "tt1", name: "Good", poster: good.poster },
-    { id: "tt2", name: "tt2", poster: undefined },
-    { id: "tt3", name: "tt3", poster: undefined },
+    { id: "tt2", name: "", poster: undefined },
+    { id: "tt3", name: "", poster: undefined },
   ]);
 });
 
@@ -99,7 +99,7 @@ test("an unreadable title does not move the pages after it", async () => {
   } finally { setFetchTransport(); }
 });
 
-test("the repeat that keeps the place is not drawn on Home", async () => {
+test("the repeat that keeps the length of a page is not drawn on Home", async () => {
   const record = addon("k.example");
   const target = { addon: record, definition: record.manifest.catalogs![0]! };
   const items = await answering({ metas: [good, null, { ...good, id: "tt2" }] }, () => new HomeCatalogCache().load(target));
