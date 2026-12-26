@@ -51,11 +51,29 @@ test("the repository points at the address it was fetched from", async (t) => {
   assert.ok(manifest.includes(`<datadir zip="true">${base}/kodi/</datadir>`));
 });
 
+test("behind a proxy that changes the host the repository points at PUBLIC_URL", async (t) => {
+  const { base } = await start(t, true);
+  const before = process.env.PUBLIC_URL;
+  process.env.PUBLIC_URL = "https://media.example.net/offline/";
+  t.after(() => { if (before === undefined) delete process.env.PUBLIC_URL; else process.env.PUBLIC_URL = before; });
+  const name = "/kodi/repository.stremio.offline-1.0.0.zip";
+  const read = async (headers: Record<string, string>) => Buffer.from(await (await fetch(base + name, { headers })).arrayBuffer()).toString("latin1");
+  assert.ok((await read({ "x-forwarded-proto": "https" })).includes("https://media.example.net/offline/kodi/addons.xml<"));
+  assert.ok((await read({})).includes(`${base}/kodi/addons.xml<`));
+  const page = await (await fetch(`${base}/kodi/`, { headers: { "x-forwarded-proto": "https" } })).text();
+  assert.ok(page.includes('href="/offline/kodi/repository'));
+});
+
 test("a server built without the add-on answers that there is none", async (t) => {
-  const { get } = await start(t, false);
+  const { folder, get } = await start(t, false);
   for (const address of ["/kodi/", "/kodi/addons.xml", "/kodi/script.stremio.offline/script.stremio.offline-undefined.zip"]) {
     assert.equal((await get(address)).status, 404);
   }
+  await mkdir(path.join(folder, "script.stremio.offline/resources/media"), { recursive: true });
+  await writeFile(path.join(folder, "script.stremio.offline/addon.xml"), '<addon id="script.stremio.offline" version="1.2.3"/>');
+  await writeFile(path.join(folder, "script.stremio.offline/resources/media/icon.png"), "icon");
+  await writeFile(path.join(folder, "script.stremio.offline-1.2.3.zip"), "program");
+  assert.equal((await get("/kodi/addons.xml")).status, 200);
 });
 
 test("an empty zip is still a zip", () => assert.equal(storedZip([]).length, 22));

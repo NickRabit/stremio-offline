@@ -1738,7 +1738,12 @@ const mediaSource = (value: unknown): MediaInfo | undefined => {
 };
 
 /** The catalogue poster travels with the queued job and with library metadata as well. */
-const mediaView = (media: MediaInfo) => ({ ...media, poster: images.proxied(media.poster), background: images.proxied(media.background) });
+const mediaView = (media: MediaInfo) => ({
+  ...media,
+  poster: images.proxied(media.poster),
+  background: images.proxied(media.background),
+  ...(media.gallery ? { gallery: media.gallery.map((picture) => ({ ...picture, url: images.proxied(picture.url) ?? picture.url })) } : {}),
+});
 /** A job's target is stored qualified, like every other key; the client gets the wire form,
  *  which stays relative while one library is configured. */
 const jobView = async <T extends { media?: MediaInfo; target?: string }>(job: T): Promise<T> => {

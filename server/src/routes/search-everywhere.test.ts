@@ -360,4 +360,9 @@ test("X-Artwork: proxied rewrites a search session's pictures while secure mode 
   assert.match(members.members[0]?.poster ?? "", /^\/api\/image\//);
   assert.match(members.canonical?.poster ?? "", /^\/api\/image\//);
   assert.equal(images.source(idOf(members.members[0]!.poster!)), poster);
+
+  // The session was filled before secure mode came on.
+  configureSecureMode(() => true);
+  const secured = await (await api(harness.base, "/api/search/everywhere/ss_abc/members/m1")).text();
+  assert.equal(secured.includes(poster), false);
 });

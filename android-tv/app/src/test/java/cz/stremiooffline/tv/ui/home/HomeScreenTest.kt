@@ -380,9 +380,8 @@ class HomeScreenTest {
   }
 
   @Test
-  fun `New episodes has no section and Ready to play opens Downloads when there is more`() {
+  fun `New episodes and Ready to play have no page with the rest`() {
     val api = FakeTvApi()
-    val actions = mutableListOf<HomeAction>()
     serve(
       api,
       order("episodes", "completed"),
@@ -394,7 +393,7 @@ class HomeScreenTest {
         ),
       ),
     )
-    mount(api, onAction = { actions += it })
+    mount(api)
     compose.waitForIdle()
 
     compose.onNodeWithTag(homeCardTag("episode:f:v")).assertIsFocused()
@@ -408,10 +407,8 @@ class HomeScreenTest {
     compose.onNodeWithTag(homeCardTag("file:b")).assertIsFocused()
     compose.onNodeWithTag(homeCardTag("file:b")).performKeyInput { pressKey(Key.DirectionRight) }
     compose.waitForIdle()
-    compose.onNodeWithTag(homeShowAllTag("completed")).assertIsFocused()
-    compose.onNodeWithTag(homeShowAllTag("completed")).performKeyInput { pressKey(Key.DirectionCenter) }
-
-    assertEquals(listOf(HomeAction.OpenSection(HomeSectionTarget.Downloads)), actions)
+    compose.onNodeWithTag(homeCardTag("file:b")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("completed")).assertDoesNotExist()
   }
 
   @Test

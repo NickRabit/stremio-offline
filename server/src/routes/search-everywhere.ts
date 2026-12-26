@@ -41,7 +41,7 @@ const opaque = (value: unknown): string => {
 
 /** A search session is filled by work that another request started. Picture links are chosen here,
  *  for the request being answered. Already proxied links are left alone. */
-const answeringClientWantsPictures = (): boolean => artworkAsked.getStore() === true && !secureMode();
+const answeringClientWantsPictures = (): boolean => artworkAsked.getStore() === true || secureMode();
 
 const pictureOf = (value: string | undefined): string | undefined =>
   typeof value === "string" ? images.proxied(value) : value;

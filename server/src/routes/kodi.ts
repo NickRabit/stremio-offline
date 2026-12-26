@@ -3,7 +3,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { crc32 } from "node:zlib";
 import type express from "express";
-import { requestBase } from "./tv-addon.js";
+import { addonBaseUrl, requestBase } from "./tv-addon.js";
 
 const ADDON = "script.stremio.offline";
 const REPOSITORY = "repository.stremio.offline";
@@ -43,6 +43,11 @@ export const storedZip = (files: Array<[name: string, body: Buffer]>): Buffer =>
   end.writeUInt32LE(offset, 16);
   return Buffer.concat([...parts, index, end]);
 };
+
+/** The address Kodi reached us at. A proxy may have changed the host on the way; then only
+ *  PUBLIC_URL knows it. */
+const kodiBase = (req: express.Request): string | undefined =>
+  req.get("x-forwarded-proto") || req.get("x-forwarded-host") || req.get("x-forwarded-for") ? addonBaseUrl(req) : requestBase(req);
 
 /** The add-on the image was built with, or undefined in a build that has none. */
 const readAddon = async (folder: string): Promise<KodiAddon | undefined> => {
@@ -85,11 +90,16 @@ const repositoryManifest = (base: string): string => `<?xml version="1.0" encodi
  *  session, and the files hold nothing but the program. */
 export const registerKodiRoutes = (app: express.Express, folder: string, limit: express.RequestHandler): void => {
   let reading: Promise<KodiAddon | undefined> | undefined;
+  const held = async (): Promise<KodiAddon | undefined> => {
+    const addon = await (reading ??= readAddon(folder));
+    if (!addon) reading = undefined;
+    return addon;
+  };
   const serve = (type: string, body: (addon: KodiAddon, base: string) => string | Buffer): express.RequestHandler =>
     async (req, res, next) => {
       try {
-        const addon = await (reading ??= readAddon(folder));
-        const base = requestBase(req);
+        const addon = await held();
+        const base = kodiBase(req);
         if (!addon || !base) return void res.status(404).setHeader("cache-control", "no-store").type("text").send("Not found");
         res.setHeader("cache-control", "no-cache").type(type).send(body(addon, base));
       } catch (error) {
@@ -100,7 +110,7 @@ export const registerKodiRoutes = (app: express.Express, folder: string, limit: 
   const repositoryZip = `${REPOSITORY}-${REPOSITORY_VERSION}.zip`;
   const index = (addon: KodiAddon): string => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<addons>\n${addon.manifest}\n</addons>\n`;
   // Kodi lists the links of this page when the address is added as a source of files.
-  app.get("/kodi", limit, serve("html", () => `<!doctype html><title>Stremio Offline</title><a href="/kodi/${repositoryZip}">${repositoryZip}</a>\n`));
+  app.get("/kodi", limit, serve("html", (_addon, base) => `<!doctype html><title>Stremio Offline</title><a href="${escapeXml(new URL(base).pathname.replace(/\/$/, ""))}/kodi/${repositoryZip}">${repositoryZip}</a>\n`));
   app.get("/kodi/repository.stremio.offline-1.0.0.zip", limit, serve("zip", (addon, base) =>
     storedZip([[`${REPOSITORY}/addon.xml`, Buffer.from(repositoryManifest(base))], [`${REPOSITORY}/icon.png`, addon.icon]])));
   app.get("/kodi/addons.xml", limit, serve("xml", index));
@@ -108,7 +118,7 @@ export const registerKodiRoutes = (app: express.Express, folder: string, limit: 
   app.get("/kodi/script.stremio.offline/resources/media/icon.png", limit, serve("png", (addon) => addon.icon));
   app.get("/kodi/script.stremio.offline/:file", limit, async (req, res, next) => {
     try {
-      const addon = await (reading ??= readAddon(folder));
+      const addon = await held();
       const name = `${ADDON}-${addon?.version}.zip`;
       if (addon && req.params.file === name) return void res.setHeader("cache-control", "no-cache").type("zip").send(addon.zip);
       if (addon && req.params.file === `${name}.sha256`) return void res.setHeader("cache-control", "no-cache").type("text").send(`${addon.sha256}  ${name}\n`);

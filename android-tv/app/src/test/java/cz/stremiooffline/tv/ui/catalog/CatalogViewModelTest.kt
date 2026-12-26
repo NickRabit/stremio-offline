@@ -1,6 +1,7 @@
 package cz.stremiooffline.tv.ui.catalog
 
 import cz.stremiooffline.tv.data.CatalogDto
+import cz.stremiooffline.tv.data.CatalogExtraDto
 import cz.stremiooffline.tv.data.MetaDto
 import cz.stremiooffline.tv.ui.CatalogRequest
 import cz.stremiooffline.tv.ui.FakeTvApi
@@ -70,6 +71,57 @@ class CatalogViewModelTest {
     assertEquals("b", viewModel.state.current?.addonKey)
     assertEquals(listOf(CatalogRequest("b", "series", "popular", 0, null)), api.catalogRequests)
     assertEquals(listOf("tt2"), viewModel.state.items.map { it.id })
+  }
+
+  @Test
+  fun `a catalogue the list does not know yet is found by reading the list again`() = runTest(dispatcher) {
+    val api = api(listOf(meta("tt1")))
+    val viewModel = CatalogViewModel(api)
+    viewModel.start()
+    advanceUntilIdle()
+    api.catalogsValue = api.catalogsValue + CatalogDto(addonKey = "b", addonName = "B", type = "series", id = "new")
+    api.catalogPages["b"] = listOf(listOf(meta("tt2", type = "series")))
+
+    viewModel.open(CatalogRef("b", "series", "new"))
+    advanceUntilIdle()
+
+    assertEquals("b", viewModel.state.current?.addonKey)
+    assertEquals(listOf("tt2"), viewModel.state.items.map { it.id })
+  }
+
+  @Test
+  fun `a catalogue that is not offered says so instead of showing another one`() = runTest(dispatcher) {
+    val api = api(listOf(meta("tt1")))
+    val fresh = CatalogViewModel(api)
+    fresh.start()
+    fresh.open(CatalogRef("gone", "movie", "top"))
+    advanceUntilIdle()
+    assertTrue(fresh.state.error)
+    assertTrue(fresh.state.items.isEmpty())
+
+    fresh.retry()
+    advanceUntilIdle()
+    assertEquals("a", fresh.state.current?.addonKey)
+    fresh.open(CatalogRef("gone", "movie", "top"))
+    advanceUntilIdle()
+    assertTrue(fresh.state.error)
+    assertTrue(fresh.state.items.isEmpty())
+  }
+
+  @Test
+  fun `a catalogue that needs a genre opens from Home on the one its row shows`() = runTest(dispatcher) {
+    val api = api(listOf(meta("tt1")))
+    api.catalogsValue = listOf(api.catalogsValue.single().copy(
+      extra = listOf(CatalogExtraDto(name = "genre", isRequired = true, options = listOf("Drama", "Comedy"))),
+    ))
+    val viewModel = CatalogViewModel(api)
+    viewModel.start()
+    advanceUntilIdle()
+    viewModel.open(CatalogRef("a", "movie", "top"))
+    advanceUntilIdle()
+
+    assertEquals("Drama", viewModel.state.genre)
+    assertEquals(listOf(null, "Drama"), api.catalogRequests.map { it.genre })
   }
 
   @Test

@@ -25,7 +25,7 @@ import cz.stremiooffline.tv.ui.detail.RemoteDetailData
 import java.net.URLDecoder
 import java.nio.charset.StandardCharsets
 
-enum class HomeSectionTarget { Resume, Favorites, Library, Downloads }
+enum class HomeSectionTarget { Resume, Favorites, Library }
 
 sealed interface HomeShowAllTarget {
   data class Section(val section: HomeSectionTarget) : HomeShowAllTarget
@@ -67,7 +67,6 @@ fun showAllTarget(
     "resume" -> HomeSectionTarget.Resume
     "favorites" -> HomeSectionTarget.Favorites
     "recent" -> if (hasMore) HomeSectionTarget.Library else null
-    "completed" -> if (hasMore) HomeSectionTarget.Downloads else null
     else -> null
   } ?: return null
   if (child && section != HomeSectionTarget.Library) return null

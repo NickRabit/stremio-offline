@@ -561,7 +561,6 @@ fun Shell(
           HomeSectionTarget.Resume -> Section.Resume
           HomeSectionTarget.Favorites -> Section.Favorites
           HomeSectionTarget.Library -> Section.Library
-          HomeSectionTarget.Downloads -> Section.Downloads
         },
       )
       is HomeAction.OpenCatalogSection -> {

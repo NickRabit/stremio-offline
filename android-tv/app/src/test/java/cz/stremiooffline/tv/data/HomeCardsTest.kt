@@ -44,11 +44,7 @@ class HomeCardsTest {
     )
     assertNull(showAllTarget("episodes", hasMore = true))
     assertNull(showAllTarget("completed", hasMore = false))
-    assertEquals(
-      HomeShowAllTarget.Section(HomeSectionTarget.Downloads),
-      showAllTarget("completed", hasMore = true),
-    )
-    assertNull(showAllTarget("completed", hasMore = true, child = true))
+    assertNull(showAllTarget("completed", hasMore = true))
     assertEquals(
       HomeShowAllTarget.Catalog(CatalogRef("addon:one", "movie", "top rated")),
       showAllTarget("catalog:addon%3Aone:movie:top%20rated", hasMore = false),
