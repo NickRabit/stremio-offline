@@ -7,6 +7,8 @@ struct SignInPage: View {
     let texts: Texts
     private enum Spot: Hashable { case address, username, password, signIn, phone, code, cancel }
     @FocusState private var focus: Spot?
+    /// Where the focus goes once the server answers; what is under the address stays closed until then.
+    @State private var next = Spot.username
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11.dp) {
@@ -25,7 +27,16 @@ struct SignInPage: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity).appBackground()
         .onChange(of: model.missing) { _, missing in if let missing { focus = missing == .username ? .username : .password } }
         .onChange(of: model.asksCode) { _, asks in focus = asks ? .code : .username }
-        .onChange(of: model.check) { _, now in if !model.busy, case .found = now { focus = model.asksCode ? .code : .username } }
+        .onAppear {
+            // An address known from before is tried without being typed again.
+            if model.knowsServer { next = .signIn; Task { await model.look() } }
+        }
+        .onChange(of: model.check) { _, now in
+            guard !model.busy, case .found = now else { return }
+            let spot = model.asksCode ? .code : next
+            next = .username
+            Task { await claim($focus, spot) }
+        }
         .onChange(of: model.pairing == .idle) { _, idle in focus = idle ? .phone : .cancel }
         .onChange(of: focus) { before, _ in if before == .address { Task { await model.look() } } }
         .onBack(perform: back)

@@ -110,4 +110,11 @@ import XCTest
         XCTAssertEqual(entered, [])
         XCTAssertFalse(server.lines.contains("GET /api/auth/me"))
     }
+
+    func testOnlyAWholeAddressCountsAsKnown() {
+        func page(_ server: String) -> SignInModel { SignInModel(server: server, english, make: { Client($0, transport: self.server) }) { _, _ in } }
+        XCTAssertFalse(page("").knowsServer)
+        XCTAssertFalse(page("http://").knowsServer)
+        XCTAssertTrue(page("http://tv.test:8090").knowsServer)
+    }
 }

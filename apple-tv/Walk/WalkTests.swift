@@ -160,6 +160,15 @@ import XCTest
         see("Remove")
     }
 
+    func testAKnownServerIsTriedByItself() throws {
+        try open("home", cookies: "")
+        for _ in 0..<20 where !focused("Sign in").exists && !focused("Přihlásit se").exists { Thread.sleep(forTimeInterval: 0.3) }
+        press(.up)
+        XCTAssertTrue(focused("Password").exists || focused("Heslo").exists, "\(shown)")
+        press(.up, .up)
+        XCTAssertTrue(focused("Server address").exists || focused("Adresa serveru").exists, "\(shown)")
+    }
+
     func testListsOfATitle() throws {
         try open("movie/tt1727587")
         see("Favourite")

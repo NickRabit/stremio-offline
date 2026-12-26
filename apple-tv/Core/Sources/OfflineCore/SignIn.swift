@@ -59,6 +59,9 @@ public final class SignInModel {
         return found
     }
 
+    /// An address was given beforehand, not only the start of one.
+    public var knowsServer: Bool { Address(server) != nil }
+
     /// Whether our server answers there.
     public func look() async {
         if case .found = check { return }

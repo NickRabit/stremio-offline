@@ -91,11 +91,13 @@ struct TitlePage: View {
                     if model.isSeries, !model.series.isEmpty { SeriesRows(model: model, focus: $focus) { marking = $0 }.padding(.top, 6.dp) }
                     extras.frame(maxWidth: .infinity, alignment: .leading)
                         .background {
-                            // Names and grey roles stay legible over a bright picture.
-                            VStack(spacing: 0) {
-                                LinearGradient(colors: [.clear, Tone.bg.color.opacity(0.92)], startPoint: .top, endPoint: .bottom).frame(height: 24.dp)
-                                Tone.bg.color.opacity(0.92)
-                            }.padding(.bottom, -120.dp)
+                            // Names and grey roles stay legible over a bright picture, down to the end of the screen.
+                            if hasExtras {
+                                VStack(spacing: 0) {
+                                    LinearGradient(colors: [.clear, Tone.bg.color.opacity(0.92)], startPoint: .top, endPoint: .bottom).frame(height: 24.dp)
+                                    Tone.bg.color.opacity(0.92)
+                                }.padding(.bottom, -1080)
+                            }
                         }
                 }
                 .padding(.top, 27.dp).padding(.bottom, 60.dp).frame(maxWidth: .infinity, alignment: .leading).id("top")
@@ -233,6 +235,11 @@ struct TitlePage: View {
         } else {
             extrasContent
         }
+    }
+
+    private var hasExtras: Bool {
+        session.account.seesExtras && !model.extrasLoaded || !model.extras.people(texts).isEmpty || videosOpen && !model.extras.videos.isEmpty
+            || model.extraRows.filmSeries != nil || !model.extraRows.visibleRows.isEmpty
     }
 
     @ViewBuilder private var extrasContent: some View {
