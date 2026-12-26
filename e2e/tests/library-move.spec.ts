@@ -260,10 +260,14 @@ test("a picture crosses into another library with its title, and comes back", as
     path.join(path.resolve("e2e/.tmp/data/artwork"), libraryId, `${createHash("sha1").update(key).digest("hex")}.jpg`);
 
   try {
+    // The match saves the poster first and the wide picture after it. Moved in between, the file
+    // would leave the second one behind, in the way of its own way back.
+    const pictures = [artwork(source.id, clipName), artwork(source.id, `${clipName}#wide`)];
+    for (const picture of pictures) await rm(picture, { force: true });
     // Bind the file itself to the fixture title, so it has a picture of its own under its key.
     // Qualified, because a second library is configured by now and an unqualified path names none.
     expect((await request.post("/api/library/match", { data: { path: `${source.id}/${clipName}`, type: "movie", id: "tt-e2e-movie" } })).status()).toBe(200);
-    await waitForFile([artwork(source.id, clipName)]);
+    for (const picture of pictures) await waitForFile([picture]);
     // Its directory for generated thumbnails exists from the moment the library does, which is
     // what used to be missing when a picture had to cross into it.
     await expect.poll(() => stat(path.join(path.resolve("e2e/.tmp/data/artwork"), destination.id)).then(() => true, () => false)).toBe(true);

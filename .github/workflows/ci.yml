@@ -153,6 +153,8 @@ jobs:
       - run: npx playwright test -c playwright.leadcap.config.ts
         env:
           HOME: /root
+          # Beside the report of the run above, not over it.
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/leadcap
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
