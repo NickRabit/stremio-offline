@@ -164,6 +164,18 @@ describe("EpisodePicker", () => {
     expect(host.querySelector(".season-select")).not.toBeNull();
   });
 
+  it("gives a tile its focus back once, and never in a list opened later", async () => {
+    const seasonPosters = new Map([[1, "/season-1.jpg"], [2, "/season-2.jpg"]]);
+    const picker = (key: string, selected: string) => <Harness key={key} selected={selected} seasonPosters={seasonPosters}/>;
+    await act(async () => { root.render(picker("first", "/show/s01e01.mkv")); });
+    // The list redraws in place, so nothing is left to give back.
+    await click(host.querySelectorAll("[role='tab']")[1]!);
+    await act(async () => { (document.activeElement as HTMLElement | null)?.blur(); });
+    await act(async () => { root.render(picker("later", "/show/s02e01.mkv")); });
+    expect(host.querySelectorAll("[role='tab']")[1]!.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(document.body);
+  });
+
   it("keeps a long-running show or a mostly posterless one to the list alone", async () => {
     const many = Array.from({ length: 13 }, (_, index) => ({ key: `/s${index + 1}`, season: index + 1, episode: 1, title: `S${index + 1}` }));
     const posters = new Map(many.map((episode) => [episode.season, `/p${episode.season}.jpg`] as [number, string]));

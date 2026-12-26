@@ -642,7 +642,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   // Series episodes are one more lazy page of the provider's own listing, not a stored snapshot.
   useEffect(() => {
     const library = selected;
-    if (!library || !series) return;
+    if (!library || !series) {
+      // The next show must not start with the episodes of this one.
+      setEpisodes((current) => current.items.length ? emptyStatus() : current);
+      return;
+    }
     const catalogue = catalogueRef("series", series.providerIds);
     const epoch = ++episodeEpoch.current;
     const controller = new AbortController();
@@ -1470,6 +1474,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         setPlaying(null);
         needsDetailMeta.current = true;
         setDetail(episode);
+        setEpisodeSeason(null);
         return true;
       }
       // The hand-off stays a version of this library's own item, so the owner is the copy's own
@@ -1482,6 +1487,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       setPlaying({ stream: pick, libraryId: library.id, item: episode, title: episodeTitle(episode), favorite: false, owner, scope, ...(poster ? { poster } : {}) });
       needsDetailMeta.current = true;
       setDetail(episode);
+      setEpisodeSeason(null);
       return true;
     } catch (error) {
       if (epoch === handoffEpoch.current && !aborted(error)) onError(error);
@@ -1548,7 +1554,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     key: episode.id, ...(episode.season != null ? { season: episode.season } : {}),
   })), detail?.type === "episode" ? detail.id : null, episodeSeason) : null;
   const seasonFacts = useSeasonFacts(catalogue?.type === "series" ? catalogue.id : undefined, catalogueVideos, shownSeason,
-    !child && catalogueVideos.length > 0 && Boolean(titleExtras.extras));
+    !child && Boolean(titleExtras.extras));
   const seasonPosters = useSeasonPosters(titleExtras.extras);
   const listTitle: AddToListTitle | null = !child && detail && selected && listIdentity
     && (listIdentity.type === "movie" || listIdentity.type === "series") ? {
@@ -1765,7 +1771,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         const rating = ratingOf(episode);
         return rating ? [[episode.id, rating] as const] : [];
       }))}
-      seasonPosters={seasonPosters}
+      // Only the whole show says how many seasons it has; the tiles would come and go page by page.
+      {...(episodes.cursor ? {} : { seasonPosters })}
       {...(detail.type === "series" ? { headClassName: "remote-episodes-head" } : {})}
       {...(!child && onSeriesBulk ? {
         bulk: {
@@ -1952,6 +1959,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       needsSeriesMeta.current = false;
       setDetail(full);
       setSeries(parent);
+      setEpisodeSeason(null);
       setSources(streams);
       setSourceError("");
       setState(remoteState);

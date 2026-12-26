@@ -1420,10 +1420,13 @@ describe("the same series from the catalogue, from the library and from a media 
     await act(async () => { host.querySelector<HTMLButtonElement>("[data-path='Harbour'] .library-open")!.click(); });
     const tiles = () => [...host.querySelectorAll<HTMLButtonElement>(".library-local-detail .season-tile")];
     await settled(() => expect(tiles()).toHaveLength(2));
+    const strip = () => host.querySelector<HTMLElement>(".library-local-detail .season-tiles")!;
+    strip().scrollLeft = 40;
     await act(async () => { tiles()[1]!.focus(); tiles()[1]!.click(); });
     // The detail starts anew on the other episode; the tiles are there from its first frame.
     expect(tiles().map((tile) => tile.getAttribute("aria-selected"))).toEqual(["false", "true"]);
     expect(document.activeElement).toBe(tiles()[1]);
+    expect(strip().scrollLeft).toBe(40);
     await settled(() => expect(said(host.querySelector(".library-local-detail")!).rows["02×01"]?.rating).toBe("★ 8.5"));
   });
 });

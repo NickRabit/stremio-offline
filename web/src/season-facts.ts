@@ -34,7 +34,8 @@ export const videoKey = (video: Video, index: number): string => String(video.id
 /** One season's ratings and translated texts by `videoKey`. They are matched against the whole
  *  catalogue season: a library that holds only part of it would match nothing on its own. */
 export function useSeasonFacts(id: string | undefined, videos: Video[], season: number | null, enabled: boolean): SeasonFacts {
-  const answer = useSeasonRatings(id, season, enabled);
+  const listed = useMemo(() => season !== null && videos.some((video) => video.season === season), [videos, season]);
+  const answer = useSeasonRatings(id, season, enabled && listed);
   return useMemo(() => {
     if (!answer) return { ratings: undefined, texts: undefined };
     const candidates = videos.flatMap((video, index): RatingCandidate[] => video.season !== season || typeof video.episode !== "number" ? [] : [{

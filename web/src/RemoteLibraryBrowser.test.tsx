@@ -4120,6 +4120,82 @@ describe("the episode ratings of a media-server show", () => {
     expect(host.querySelectorAll(".season-tile")).toHaveLength(2);
     expect(calls.ratings).toEqual([]);
   });
+
+  it("asks for no ratings of a season the catalogue does not list", async () => {
+    list = [episode(2019, 1), episode(2020, 1)];
+    await open();
+    expect(rated()).toEqual([["Part s2019e1", null]]);
+    expect(calls.ratings).toEqual([]);
+  });
+
+  it("asks nothing about one show by the seasons of another", async () => {
+    const other: RemoteItem = { ...show, id: "ser2", name: "Other", providerIds: { imdb: "tt902" } };
+    const later = [{ ...episode(5, 1), seriesId: "ser2" }];
+    const seasons = (id: string) => (id === "tt902" ? [5] : [1, 5]).map((season) => ({ id: `${id}:${season}:1`, season, episode: 1, title: "Name" }));
+    list = [episode(1, 1)];
+    browse = (url) => json(page(url.searchParams.get("type") !== "episode" ? [show, other] : url.searchParams.get("parentId") === "ser2" ? later : list));
+    item = (url) => json({ item: [show, other, ...list, ...later].find((one) => url.pathname.endsWith(`/${one.id}`)), capabilities });
+    metaReply = (url) => { const id = url.pathname.split("/").at(-1)!; return json({ id, type: "series", name: "Show", videos: seasons(id) }); };
+    await open();
+    for (const tile of [1, 0]) {
+      await click(host.querySelector(".library-back")!);
+      await click(tileButtons()[tile]!);
+      await untilBrowser(() => host.querySelector(".episode-list button.selected"));
+      for (let step = 0; step < 6; step += 1) await flush();
+    }
+    expect(calls.ratings).toEqual(["/api/meta/series/tt901/seasons/1/ratings", "/api/meta/series/tt902/seasons/5/ratings"]);
+  });
+
+  it("draws the season tiles once the whole show is here, not page by page", async () => {
+    // Six seasons a page: a part of the show would pass for a short one.
+    const whole = Array.from({ length: 13 }, (_, index) => episode(index + 1, 1));
+    extrasReply = () => json({ people: [], related: [], source: "tmdb", seasons: whole.map((one) => ({ season: one.season, poster: `/season-${one.season}.jpg` })) });
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    let total = 13;
+    browse = async (url) => {
+      if (url.searchParams.get("type") !== "episode") return json(page([opened]));
+      if (!url.searchParams.get("cursor")) return json(page(whole.slice(0, 6), { cursor: "more", total }));
+      await held;
+      return json(page(whole.slice(6, total), { total }));
+    };
+    await open();
+    expect(host.querySelectorAll(".season-select option")).toHaveLength(6);
+    expect(host.querySelector(".season-tiles")).toBeNull();
+    total = 12;
+    release();
+    await untilBrowser(() => host.querySelectorAll(".season-tile").length === 12);
+  });
+
+  it("follows the player into the next season after a season was chosen by hand", async () => {
+    list = [episode(1, 1), episode(2, 1)];
+    metaReply = () => json({ id: "tt901", type: "series", name: "Show", videos: [1, 2].map((season) => ({ id: `tt901:${season}:1`, season, episode: 1, title: "Name" })) });
+    ratingsReply = (url) => json({
+      episodes: [{ episode: 1, airDate: null, rating: url.pathname.includes("/seasons/2/") ? 8.2 : 7.1, votes: 50 }],
+      seasonAirDates: [], episodeNumbers: [1],
+    });
+    sources = (url) => {
+      const itemId = url.pathname.split("/").at(-2)!;
+      return json({ streams: [{
+        sourceId: `src-${itemId}`, kind: "remote", playable: true, name: itemId, provider: "jellyfin", libraryId: "rlib_a", libraryName: "Films",
+        remoteItem: { libraryId: "rlib_a", itemId, mediaSourceId: itemId, progressKey: `remote:${itemId}` },
+      }] });
+    };
+    await open();
+    await click(host.querySelectorAll(".season-tile")[1]!);
+    await untilBrowser(() => card() === "★ 8.2");
+    await click(host.querySelectorAll(".season-tile")[0]!);
+    await untilBrowser(() => card() === "★ 7.1");
+    const play = () => host.querySelector<HTMLButtonElement>(".library-detail-play button.primary");
+    await untilBrowser(() => play()?.disabled === false);
+    await click(play()!);
+    await untilBrowser(() => host.querySelector(".next-episode"));
+    await click(host.querySelector(".next-episode")!);
+    await untilBrowser(() => playbackCalls.length === 2);
+    await untilBrowser(() => card() === "★ 8.2");
+    expect(host.querySelector<HTMLSelectElement>(".season-select")!.value).toBe("2");
+    expect(rated()).toEqual([["Part s2e1", "★ 8.2"]]);
+  });
 });
 
 describe("the watched episodes of a media-server show", () => {
