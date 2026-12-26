@@ -5,10 +5,11 @@ import java.net.URI
 import java.net.URLDecoder
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
-import java.security.MessageDigest
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import javax.crypto.Mac
+import javax.crypto.spec.SecretKeySpec
 import kotlin.math.roundToLong
 
 data class WatchNextEntry(
@@ -139,9 +140,12 @@ fun watchNextKey(link: String?): String? {
   }.getOrNull()?.takeIf { it.isNotBlank() }
 }
 
-fun watchNextArtName(artPath: String): String {
-  val digest = MessageDigest.getInstance("SHA-1").digest(artPath.toByteArray(StandardCharsets.UTF_8))
-  return digest.joinToString(separator = "") { byte ->
+/** The launcher reads the pictures through an exported provider, and so can any other app. A name
+ *  made of the address alone would let it ask about one title after another and learn which ones
+ *  are being watched, so the name depends on a secret of this installation too. */
+fun watchNextArtName(artPath: String, secret: ByteArray): String {
+  val mac = Mac.getInstance("HmacSHA1").apply { init(SecretKeySpec(secret, "HmacSHA1")) }
+  return mac.doFinal(artPath.toByteArray(StandardCharsets.UTF_8)).joinToString(separator = "") { byte ->
     "%02x".format(Locale.US, byte.toInt() and 0xff)
   } + ".jpg"
 }
