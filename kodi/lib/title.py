@@ -1211,6 +1211,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                 else:
                     self.work(self._next_file, self._last[2], False)
             return
+        if result.get("kind") == "touched":
+            self.in_row = 0
         if ended:
             self._picked = self._picked_position = None
         self._queue_refresh()

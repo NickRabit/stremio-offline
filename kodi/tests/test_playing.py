@@ -191,15 +191,20 @@ class WatchCase(unittest.TestCase):
             report.finish()
         return began, own, player, report, Overlay.made[-1]
 
-    def test_a_skip_button_seeks_in_the_players_own_time(self):
-        client = Client({"upNextAt": "end", "skipSegmentsAuto": False},
-                        {"intro": {"start": 605, "end": 900}})
-        began, _, player, _, overlay = self.run_watch(
-            client, key="movie:tt12345", settings=None, mode="converting", duration=10000, offset=600,
-            react="select")
+    def test_a_skip_button_seeks_past_the_segment(self):
+        client = Client({"upNextAt": "end", "skipSegmentsAuto": False}, {"intro": {"start": 5, "end": 30}})
+        began, _, player, _, overlay = self.run_watch(client, key="movie:tt12345", react="select")
         self.assertTrue(began)
-        self.assertEqual(player.seeks, [300])
+        self.assertEqual(player.seeks, [30])
         self.assertEqual([one[0] for one in overlay.presentations if one[0] == "skip"], ["skip"])
+
+    def test_a_converted_film_offers_no_skip_it_cannot_do(self):
+        for automatic in (True, False):
+            client = Client({"upNextAt": "end", "skipSegmentsAuto": automatic},
+                            {"intro": {"start": 605, "end": 900}})
+            _, _, player, _, overlay = self.run_watch(
+                client, key="movie:tt12345", mode="converting", duration=10000, offset=600, react="select")
+            self.assertEqual((player.seeks, overlay.presentations), ([], []))
 
     def test_automatic_skip_seeks_once_and_never_shows_the_button(self):
         client = Client({"upNextAt": "end", "skipSegmentsAuto": True},
@@ -437,7 +442,8 @@ class WatchCase(unittest.TestCase):
         client = Client({"upNextAt": "sec30", "stillWatching": "off"})
         began, own, player, _, overlay = self.run_watch(client, next_title="Next", react="back")
         self.assertTrue(began)
-        self.assertEqual(own.watch_result, {"kind": "decline", "automatic": False})
+        self.assertIsNone(own.watch_result)
+        self.assertTrue(player.touched)
         self.assertTrue(player.ended)
         self.assertEqual([one[0] for one in overlay.presentations].count("next"), 1)
 
@@ -459,6 +465,20 @@ class WatchCase(unittest.TestCase):
         self.assertEqual(overlay.presentations[0][0], "still")
         self.assertEqual(self.actions.count("Action(PlayPause)"), 2)
         self.assertTrue(player.stopped)
+
+    def test_back_or_the_play_key_on_still_watching_lets_the_episode_play_on(self):
+        def play_key(now, player):
+            if now > 75:
+                player.paused = False
+
+        for react, hook, presses in (("back", None, 2), (None, play_key, 1)):
+            self.actions = []
+            client = Client({"upNextAt": "sec30", "stillWatching": "3"})
+            _, own, player, _, overlay = self.run_watch(
+                client, next_title="Next", auto_count=2, react=react, wait_hook=hook)
+            self.assertEqual((own.watch_result, player.ended, player.touched), (None, True, True))
+            self.assertEqual(self.actions.count("Action(PlayPause)"), presses)
+            self.assertEqual([one[0] for one in overlay.presentations], ["still"])
 
     def test_stop_on_the_still_watching_prompt_stops_without_playing_next(self):
         client = Client({"upNextAt": "sec30", "stillWatching": "3"})

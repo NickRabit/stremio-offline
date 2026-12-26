@@ -188,9 +188,13 @@ its player. The account can skip intros and recaps by itself. Credits with a nex
 play that episode; without one they lead to the end.
 
 The account chooses when to offer the next episode. Before the end, a card counts down
-from 5 seconds. OK plays the next episode now, Back declines, and the film plays on
-without asking again. *Still watching?* pauses before the next episode after several in a
-row. With the offer set for the end, the existing announcement after the episode remains.
+from 5 seconds. OK plays the next episode now. Back closes the card, and the same card
+comes once more when the episode has ended. *Still watching?* pauses before the next
+episode after several in a row; Back or the play key lets this one play on. With the offer
+set for the end, both come over the title page. A pause or a pressed button starts the
+count again.
+
+Kodi cannot seek in a film the server converts, so such a film offers no skipping.
 
 - Catalogue series: the next episode in the series metadata.
 - Local files: `GET /api/library/next/:sourceId`.

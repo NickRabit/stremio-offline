@@ -8,7 +8,7 @@ import xbmcgui
 
 from . import model
 from .api import ApiError
-from .overlay import Overlay
+from .overlay import NEXT_EPISODE_COUNTDOWN, STILL_WATCHING_WAIT, Overlay
 from .playback import RemotePlay, Report
 from .segments import (OUTRO, active_segment, fit_segments, intro_query, playback_settings,
                        should_ask_still_watching, up_next_point, UpNextTrigger)
@@ -16,8 +16,6 @@ from .shell import FOLDER, audio_settings, facts, monitor, text, tv
 from .subtitles import Subtitles
 
 START_WAIT = 60
-NEXT_EPISODE_COUNTDOWN = 5
-STILL_WATCHING_WAIT = 10 * 60
 SKIP_WORDS = {"intro": "player_skip_intro", "recap": "player_skip_recap", "outro": "player_skip_outro"}
 
 
@@ -191,6 +189,8 @@ def play(session, card, chosen, start=0):
     if not started and not session.closing:
         raise Refused()
     result = getattr(session, "watch_result", None) or {}
+    if not result and player.touched:
+        result = session.watch_result = {"kind": "touched"}
     return started and (player.ended or result.get("kind") in ("next", "decline"))
 
 
@@ -232,6 +232,7 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
     paused_for_prompt = False
     point_known = False
     offset = getattr(report, "offset", 0) or 0
+    direct = opened.get("mode") == "direct"
 
     def result(kind, automatic=False):
         session.watch_result = {"kind": kind, "automatic": automatic and not getattr(player, "touched", False)}
@@ -301,6 +302,9 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
                 next_title = resolved_next or next_title
                 segments = fit_segments(raw_segments, full) or {}
                 active = active_segment(segments, film_position)
+                if active and not direct and not (active.kind == OUTRO and next_title):
+                    # Kodi cannot seek in a film the server converts.
+                    active = None
                 point = up_next_point(player_settings["upNextAt"], full, segments.get(OUTRO)) if next_title else None
                 if point is not None and not point_known:
                     trigger.reset()
@@ -326,12 +330,12 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
                             still_prompt = None
                             resume_after_prompt()
                             trigger.dismiss()
-                            result("decline")
+                            player.touched = True
                         elif next_card:
                             dialog.hide()
                             next_card = None
                             trigger.dismiss()
-                            result("decline")
+                            player.touched = True
                         elif active:
                             dialog.hide()
                             skip_shown = None
@@ -357,6 +361,15 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
                         skip_shown = None
                         suppressed = (active.kind, active.range["start"], active.range["end"])
                     command = commands.take()
+
+                if still_prompt and paused:
+                    still_prompt["paused"] = True
+                elif still_prompt and still_prompt.get("paused"):
+                    # The play key answered the question.
+                    dialog.hide()
+                    still_prompt, paused_for_prompt = None, False
+                    trigger.dismiss()
+                    player.touched = True
 
                 if still_prompt:
                     if now - still_prompt["at"] >= STILL_WATCHING_WAIT:

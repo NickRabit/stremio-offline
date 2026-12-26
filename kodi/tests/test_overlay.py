@@ -1,5 +1,6 @@
 import xml.etree.ElementTree as ElementTree
 import unittest
+from unittest import mock
 
 from . import fake_kodi
 
@@ -41,16 +42,24 @@ class OverlayTest(unittest.TestCase):
         made.present_skip("Skip intro")
         made.onAction(Action(2))
         self.assertFalse(made._shown)
-        self.assertEqual(commands, [("action", "Right")])
-        self.assertEqual(sent, ["Action(Right)"])
+        self.assertEqual(commands, [("action", "StepForward")])
+        self.assertEqual(sent, ["Action(StepForward)"])
+
+    def test_a_player_key_is_not_sent_twice(self):
+        for present in ("present_skip", "present_next"):
+            made, commands, sent = self.make()
+            getattr(made, present)(*(("Skip",) if present == "present_skip" else ("Next", 5)))
+            for code in (12, 13, 79, 229):
+                made.onAction(Action(code))
+            self.assertEqual(sent, [])
 
     def test_the_next_card_keeps_open_for_a_forwarded_seek(self):
         made, commands, sent = self.make()
         made.present_next("Next", 5)
         made.onAction(Action(1))
         self.assertTrue(made._shown)
-        self.assertEqual(commands, [("action", "Left")])
-        self.assertEqual(sent, ["Action(Left)"])
+        self.assertEqual(commands, [("action", "StepBack")])
+        self.assertEqual(sent, ["Action(StepBack)"])
 
     def test_still_watching_chooses_between_continue_and_stop(self):
         made, commands, sent = self.make()
@@ -60,6 +69,29 @@ class OverlayTest(unittest.TestCase):
         made.onAction(Action(overlay.SELECT))
         self.assertEqual(commands, [("still", "continue"), ("still", "stop")])
         self.assertEqual(sent, [])
+
+    def test_the_play_key_answers_still_watching(self):
+        made, commands, sent = self.make()
+        made.present_still("Next")
+        made.onAction(Action(229))
+        self.assertEqual((commands, sent), ([("play", None)], []))
+
+    def test_the_card_after_an_episode_says_how_it_was_answered(self):
+        for still, keys, wanted in ((False, [], "timer"), (False, [overlay.SELECT], "chosen"), (False, [overlay.BACK], None),
+                                    (False, [2, overlay.SELECT], "chosen"), (True, [229], "chosen"), (True, [2, overlay.SELECT], None)):
+            shown = []
+
+            class Pressed(overlay.Overlay):
+                def _present(self, mode):
+                    super()._present(mode)
+                    shown.append(self)
+                    for code in keys:
+                        self.onAction(Action(code))
+
+            with mock.patch.object(overlay, "Overlay", Pressed):
+                self.assertEqual(overlay.ask_next("Next", still, lambda: True), wanted, (still, keys))
+            self.assertFalse(shown[0]._shown)
+        self.assertIsNone(overlay.ask_next("Next", False, lambda: False))
 
     def test_a_button_click_and_the_select_action_send_only_once(self):
         made, commands, _ = self.make()

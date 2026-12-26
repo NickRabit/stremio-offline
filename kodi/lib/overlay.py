@@ -6,13 +6,18 @@ import time
 import xbmc
 import xbmcgui
 
-from .shell import tv
+from .shell import FOLDER, tv
+
+NEXT_EPISODE_COUNTDOWN = 5
+STILL_WATCHING_WAIT = 10 * 60
+PLAY_KEYS = (12, 79, 229)
 
 LEFT, RIGHT, SELECT, BACK, BACK_ALT = 1, 2, 7, 10, 92
+# What these keys do in the picture; over it they arrive as steps between controls. The keys that
+# belong to the player, such as pause, reach it without us.
 ACTIONS = {
-    1: "Left", 2: "Right", 3: "Up", 4: "Down",
-    5: "PageUp", 6: "PageDown", 9: "ParentDir", 11: "Info",
-    12: "PlayPause", 13: "Stop", 14: "Next", 15: "Previous", 117: "ContextMenu",
+    1: "StepBack", 2: "StepForward", 3: "ChapterOrBigStepForward", 4: "ChapterOrBigStepBack",
+    11: "Info", 117: "OSD",
 }
 
 
@@ -66,6 +71,8 @@ class Overlay(xbmcgui.WindowXMLDialog):
                 self._select()
             elif code in (BACK, BACK_ALT):
                 self._send("back")
+            elif code in PLAY_KEYS:
+                self._send("play")
             return
         if code == SELECT:
             self._select()
@@ -114,3 +121,29 @@ class Overlay(xbmcgui.WindowXMLDialog):
             self._mode = ""
             self.setProperty("overlay.mode", "")
             self.close()
+
+
+def ask_next(title, still, alive):
+    """The same card, or question, over a page once an episode has ended. "chosen", "timer" or
+    None for no; `alive` says whether the page still waits. Call from a worker."""
+    answers = []
+    dialog = Overlay("stremio-overlay.xml", FOLDER, "Default", "1080i",
+                     command=lambda kind, value=None: answers.append(value if kind == "still" else kind))
+    seconds = STILL_WATCHING_WAIT if still else NEXT_EPISODE_COUNTDOWN
+    if still:
+        dialog.present_still(title)
+    else:
+        dialog.present_next(title, seconds)
+    try:
+        for step in range(seconds * 10):
+            if not alive():
+                return None
+            answer = next((one for one in answers if one != "action"), None)
+            if answer:
+                return "chosen" if answer in ("select", "continue", "play") else None
+            if not still and step % 10 == 0:
+                dialog.update_countdown(seconds - step // 10)
+            xbmc.sleep(100)
+        return None if still else "timer"
+    finally:
+        dialog.hide()

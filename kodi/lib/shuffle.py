@@ -50,6 +50,8 @@ def played(page, ended=False):
     elif run and result.get("kind") == "decline":
         page.work(_finish, page, run)
     elif run:
+        if result.get("kind") == "touched":
+            page.in_row = 0
         _after(page, run, ended)
 
 
@@ -163,7 +165,7 @@ def _play(page, turn, run, starting):
     card["nextName"] = run.get("upcoming") or ""
     card["inRow"] = page.in_row
     page.session.worker = page.work
-    page.session.play(card, chosen, 0, after=lambda ended: _after(page, run, ended))
+    page.session.play(card, chosen, 0, after=lambda ended: played(page, ended) if page.shuffle_run is run else _finish(None, page, run))
 
 
 def _finish(turn, page, run):

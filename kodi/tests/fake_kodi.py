@@ -123,18 +123,6 @@ class Progress:
         Progress.open -= 1
 
 
-class Countdown(Progress):
-    """The dialog with Cancel; `cancel` presses it."""
-
-    cancel = False
-
-    def update(self, *args):
-        pass
-
-    def iscanceled(self):
-        return Countdown.cancel
-
-
 class Addon:
     def getLocalizedString(self, number):
         return STRINGS[str(number)][0]
@@ -160,7 +148,7 @@ def install():
     )
     xbmc.Monitor = type("Monitor", (), {"abortRequested": lambda self: False, "waitForAbort": lambda self, s: False})
     xbmc.Player = object
-    gui.WindowXML, gui.WindowXMLDialog, gui.ListItem, gui.Dialog, gui.DialogProgressBG, gui.DialogProgress = WindowXML, WindowXML, ListItem, Dialog, Progress, Countdown
+    gui.WindowXML, gui.WindowXMLDialog, gui.ListItem, gui.Dialog, gui.DialogProgressBG = WindowXML, WindowXML, ListItem, Dialog, Progress
     gui.ALPHANUM_HIDE_INPUT = 4
     addon.Addon = Addon
     vfs.translatePath = lambda path: path

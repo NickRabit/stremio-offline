@@ -3,7 +3,7 @@ import unittest
 from unittest import mock
 
 from . import fake_kodi
-from .test_pages import Client, Session, press, until
+from .test_pages import Card, Client, Session, press, until
 
 from lib import playing, shuffle
 from lib.api import ApiError, Client as RealClient
@@ -123,7 +123,7 @@ class LocalShuffleTest(unittest.TestCase):
     def setUp(self):
         fake_kodi.Dialog.said.clear()
         fake_kodi.Dialog.answers[:] = []
-        fake_kodi.Countdown.cancel = False
+        Card.next = Card.still = None
 
     def test_the_button_starts_a_random_file_from_the_folder(self):
         client = Client(**local_answers())
@@ -327,9 +327,23 @@ class LocalShuffleTest(unittest.TestCase):
         self.assertTrue(until(lambda: len(page.session.played) == 2))
         self.assertEqual((page.in_row, page.side_open()), (1, False))
 
+    def test_what_was_chosen_over_the_picture_is_kept_when_the_film_ends(self):
+        for kind, films in (("next", 2), ("decline", 1)):
+            client = Client(**local_answers(shuffle_next={"item": {"path": "Films/b.mkv", "title": "Second"}}))
+            page = local_page(client)
+            self.assertTrue(ready(page))
+            page.onClick(22)
+            self.assertTrue(until(lambda: len(page.session.played) == 1))
+            calls = record_next(page)
+            page.session.watch_result = {"kind": kind, "automatic": False}
+            page.session.afters[0](True)
+            self.assertTrue(until(lambda: len(page.session.played) == films
+                                  and (kind == "next" or ("delete_shuffle", "run1") in client.asked)))
+            self.assertEqual(calls, [])
+
     def test_still_watching_no_or_a_cancelled_countdown_ends_the_row(self):
         for use_prompt in (True, False):
-            fake_kodi.Countdown.cancel = not use_prompt
+            Card.next, Card.still, Card.asked = "back", "stop", []
             try:
                 client = Client(**local_answers(still_watching=1 if use_prompt else 0,
                                                 shuffle_next={"item": {"path": "Films/b.mkv", "title": "Second"}}))
@@ -338,13 +352,11 @@ class LocalShuffleTest(unittest.TestCase):
                 page.onClick(22)
                 self.assertTrue(until(lambda: len(page.session.played) == 1))
                 page.played(True)
-                if use_prompt:
-                    self.assertTrue(until(page.side_open))
-                    press(page, "Stop")
                 self.assertTrue(until(lambda: ("delete_shuffle", "run1") in client.asked))
+                self.assertEqual(Card.asked, [("still" if use_prompt else "next", "Second")])
                 self.assertEqual((len(page.session.played), page.shuffle_run), (1, None))
             finally:
-                fake_kodi.Countdown.cancel = False
+                Card.next = Card.still = None
 
     def test_an_exhausted_run_ends_and_deletes_its_session(self):
         client = Client(**local_answers(shuffle_next={"item": None, "exhausted": True}))

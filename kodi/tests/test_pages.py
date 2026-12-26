@@ -12,9 +12,31 @@ from lib.api import ApiError  # noqa: E402
 from lib.browse import CataloguePage  # noqa: E402
 from lib.library import LibrariesPage  # noqa: E402
 from lib.sources import Search, enough  # noqa: E402
-from lib import playing, session  # noqa: E402
+from lib import overlay, playing, session  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
 from lib.title_row import TitleRowPage  # noqa: E402
+
+
+class Card(overlay.Overlay):
+    """The card after an episode; answers by itself as `next` and `still` say."""
+
+    next = still = None
+    asked = []
+
+    def present_next(self, title, seconds):
+        super().present_next(title, seconds)
+        Card.asked.append(("next", title))
+        if Card.next:
+            self._send(Card.next)
+
+    def present_still(self, title):
+        super().present_still(title)
+        Card.asked.append(("still", title))
+        if Card.still:
+            self._send("still", Card.still)
+
+
+overlay.Overlay = Card
 
 
 def until(true, seconds=3):
@@ -361,7 +383,7 @@ class TitlePageTest(unittest.TestCase):
         self.assertTrue(until(lambda: (page.getProperty("play"), page.getProperty("next")) == ("Play", "S02E03")), page.properties)
 
     def test_an_episode_that_ended_leads_to_the_next_one_until_nobody_answers(self):
-        fake_kodi.Countdown.cancel = False
+        Card.next, Card.still, Card.asked = None, "stop", []
         offers = [{**SOURCE, "kind": "remote", "sourceId": "x", "stableKey": "x", "addonKey": "other"},
                   {**SOURCE, "kind": "remote", "sourceId": "y", "stableKey": "y", "addonKey": "a"}]
         page = title(SHOW, sources=[{**offers[1], "stableKey": "k1"}], still_watching=3)
@@ -374,11 +396,11 @@ class TitlePageTest(unittest.TestCase):
             self.assertTrue(until(lambda: len(page.session.played) == count))
         self.assertEqual([one[0]["progressKey"][-3:] + one[1]["id"] for one in page.session.played], ["1:1y", "1:2y", "1:3y"])
         page.played(True)
-        self.assertTrue(until(page.side_open))
-        press(page, "Stop")
+        self.assertTrue(until(lambda: Card.asked[-1][0] == "still"))
+        time.sleep(0.1)
+        self.assertEqual(len(page.session.played), 3)
+        Card.still = "continue"
         page.played(True)
-        self.assertTrue(until(page.side_open))
-        press(page, "Continue")
         self.assertTrue(until(lambda: len(page.session.played) == 4))
         self.assertEqual(page.session.played[3][0]["progressKey"], "series:tt2:2:1")
 
@@ -437,10 +459,11 @@ class TitlePageTest(unittest.TestCase):
         page.onClick(21)
         self.assertTrue(until(lambda: page.session.played))
         page.played(False)
-        fake_kodi.Countdown.cancel = True
+        Card.next, Card.asked = "back", []
         page.played(True)
+        self.assertTrue(until(lambda: Card.asked))
         time.sleep(0.1)
-        fake_kodi.Countdown.cancel = False
+        Card.next = None
         self.assertEqual(len(page.session.played), 1)
         self.assertEqual((page.getProperty("next"), page.getProperty("play")), ("S01E02", "Play"))
 
