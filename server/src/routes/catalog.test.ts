@@ -11,7 +11,7 @@ import express from "express";
 import { configureClientAddresses, installedClientAddressConfig } from "../client-address.js";
 import { messageKeyOf } from "../errors.js";
 import { ExternalIdStore } from "../external-ids.js";
-import { ImageProxy } from "../images.js";
+import { artworkRequests, ImageProxy, images } from "../images.js";
 import type { LibraryMetaRecord, TitleUnit } from "../library-match.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import type { LibraryRecord } from "../libraries.js";
@@ -146,6 +146,7 @@ const mount = async (records: AddonRecord[] = [], meta: MetaItem | null = null, 
     next();
   });
   app.use(express.json());
+  app.use(artworkRequests);
   registerCatalogRoutes(app, deps);
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
@@ -3328,4 +3329,66 @@ test("GET /api/catalog rejects undeclared, missing pinned and excess named extra
   });
 
   assert.equal(requests, 0);
+});
+
+test("X-Artwork: proxied rewrites catalogue, meta and extras pictures while secure mode is off", async (t) => {
+  clearTitleExtrasCache();
+  const poster = "https://posters.example/film.jpg";
+  const related = "https://posters.example/related.jpg";
+  const record = offlineRelatedAddon("art");
+  const listed = await mount([record]);
+  const described = await mount([record], null, { cachedMeta: async () => ({ id: "tt1", type: "movie", name: "Film", poster }) });
+  const extrasHarness = await mount([record], null, { cachedMeta: cachedMetadataLookup([record]).lookup });
+  configureSecureMode(() => false);
+  t.after(async () => {
+    configureSecureMode(() => true);
+    clearTitleExtrasCache();
+    await listed.close();
+    await described.close();
+    await extrasHarness.close();
+  });
+  const ask = (base: string, path: string, artwork?: string) => api(base, path, { headers: artwork ? { "x-artwork": artwork } : {} });
+  const idOf = (link: string) => link.slice("/api/image/".length);
+
+  await withStubbedAddons((raw) => {
+    const url = new URL(raw);
+    if (url.hostname === "art.example" && url.pathname === "/catalog/movie/top.json") {
+      return json({ metas: [{ id: "tt1", type: "movie", name: "Film", poster }] });
+    }
+    if (url.hostname === "art.example" && url.pathname.startsWith("/meta/movie/")) {
+      return json({ meta: {
+        id: "mpa:test:1", type: "movie", name: "Opaque",
+        stremioOffline: { v: 1, related: [{ type: "movie", id: "mpa:test:2", name: "Second", poster: related }] },
+      } });
+    }
+    throw new Error(`Unexpected request ${raw}`);
+  }, async () => {
+    const plain = await ask(listed.base, "/api/catalog?addon=art&type=movie&id=top");
+    const plainText = await plain.text();
+    assert.equal(plain.status, 200);
+    assert.equal(plainText.includes(poster), true);
+    assert.equal(plainText.includes("/api/image/"), false);
+    assert.equal(await (await ask(listed.base, "/api/catalog?addon=art&type=movie&id=top")).text(), plainText);
+    const proxied = await (await ask(listed.base, "/api/catalog?addon=art&type=movie&id=top", "proxied")).json() as Array<{ poster?: string }>;
+    assert.match(proxied[0]?.poster ?? "", /^\/api\/image\//);
+    assert.equal(images.source(idOf(proxied[0]!.poster!)), poster);
+    assert.equal(await (await ask(listed.base, "/api/catalog?addon=art&type=movie&id=top", "yes")).text(), plainText);
+    assert.equal(await (await ask(listed.base, "/api/catalog?addon=art&type=movie&id=top")).text(), plainText);
+
+    const metaPath = "/api/meta/movie/tt1";
+    const plainMeta = await (await ask(described.base, metaPath)).text();
+    assert.equal(plainMeta.includes(poster), true);
+    const meta = await (await ask(described.base, metaPath, "proxied")).json() as { poster?: string };
+    assert.match(meta.poster ?? "", /^\/api\/image\//);
+    assert.equal(images.source(idOf(meta.poster!)), poster);
+    assert.equal(await (await ask(described.base, metaPath)).text(), plainMeta);
+
+    const extrasPath = "/api/meta/movie/mpa:test:1/extras?language=en";
+    const plainExtras = await (await ask(extrasHarness.base, extrasPath)).text();
+    assert.equal(plainExtras.includes(related), true);
+    const extras = await (await ask(extrasHarness.base, extrasPath, "proxied")).json() as { related: Array<{ poster?: string }> };
+    assert.match(extras.related[0]?.poster ?? "", /^\/api\/image\//);
+    assert.equal(images.source(idOf(extras.related[0]!.poster!)), related);
+    assert.equal(await (await ask(extrasHarness.base, extrasPath)).text(), plainExtras);
+  });
 });

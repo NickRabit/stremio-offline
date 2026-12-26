@@ -198,6 +198,7 @@ private fun openResume(
     is HomeAction.OpenRemote -> onOpenRemote(action.data)
     is HomeAction.OpenDetail -> onOpenDetail(action.detail)
     is HomeAction.OpenLibrary -> Unit
+    is HomeAction.OpenSection, is HomeAction.OpenCatalogSection -> Unit
   }
 }
 

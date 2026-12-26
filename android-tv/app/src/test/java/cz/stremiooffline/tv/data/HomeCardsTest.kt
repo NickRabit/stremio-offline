@@ -2,12 +2,16 @@ package cz.stremiooffline.tv.data
 
 import cz.stremiooffline.tv.R
 import cz.stremiooffline.tv.ui.home.HomeAction
+import cz.stremiooffline.tv.ui.home.HomeSectionTarget
+import cz.stremiooffline.tv.ui.home.HomeShowAllTarget
 import cz.stremiooffline.tv.ui.home.actionFor
 import cz.stremiooffline.tv.ui.home.captionOf
 import cz.stremiooffline.tv.ui.home.cardLabel
 import cz.stremiooffline.tv.ui.home.heroDescription
 import cz.stremiooffline.tv.ui.home.heroMetaLine
 import cz.stremiooffline.tv.ui.home.heroMetaRef
+import cz.stremiooffline.tv.ui.home.showAllTarget
+import cz.stremiooffline.tv.ui.catalog.CatalogRef
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -22,6 +26,38 @@ class HomeCardsTest {
 
   private fun row(body: String): HomeRowDto =
     json.decodeFromString(HomeRowDto.serializer(), body)
+
+  @Test
+  fun `show all follows the web targets the TV has and respects child access`() {
+    assertEquals(
+      HomeShowAllTarget.Section(HomeSectionTarget.Resume),
+      showAllTarget("resume", hasMore = false),
+    )
+    assertEquals(
+      HomeShowAllTarget.Section(HomeSectionTarget.Favorites),
+      showAllTarget("favorites", hasMore = false),
+    )
+    assertNull(showAllTarget("recent", hasMore = false))
+    assertEquals(
+      HomeShowAllTarget.Section(HomeSectionTarget.Library),
+      showAllTarget("recent", hasMore = true, child = true),
+    )
+    assertNull(showAllTarget("episodes", hasMore = true))
+    assertNull(showAllTarget("completed", hasMore = false))
+    assertNull(showAllTarget("completed", hasMore = true))
+    assertEquals(
+      HomeShowAllTarget.Catalog(CatalogRef("addon:one", "movie", "top rated")),
+      showAllTarget("catalog:addon%3Aone:movie:top%20rated", hasMore = false),
+    )
+    assertNull(
+      showAllTarget(
+        "catalog:addon%3Aone:movie:top%20rated",
+        hasMore = true,
+        child = true,
+        catalogue = false,
+      ),
+    )
+  }
 
   @Test
   fun `every kind decodes to its own card`() {

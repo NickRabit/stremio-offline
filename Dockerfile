@@ -16,6 +16,14 @@ RUN npm run build \
     && mkdir -p server/node_modules \
     && npm cache clean --force
 
+FROM python:3.13-slim-trixie AS kodi
+WORKDIR /app
+COPY package.json LICENSE ./
+COPY web/public/icon-512.png web/public/icon-512.png
+COPY web/public/avatars web/public/avatars
+COPY kodi kodi
+RUN python kodi/build.py
+
 FROM ubuntu:24.04 AS runtime
 # Stamped by the build script and by CI so a running server can say which image it is.
 ARG BUILD_TIME=""
@@ -43,6 +51,7 @@ COPY --from=build /app/server/node_modules /app/server/node_modules
 COPY --from=build /app/packages/source-selection/dist /app/packages/source-selection/dist
 COPY --from=build /app/server/dist /app/server/dist
 COPY --from=build /app/web/dist /app/web
+COPY --from=kodi /app/kodi/dist /app/kodi/dist
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN mkdir -p /data /downloads && chown -R node:node /app /data /downloads && chmod +x /usr/local/bin/entrypoint.sh
 EXPOSE 8080

@@ -1,8 +1,8 @@
 # Kodi client: specification
 
-Status: proposed. The add-on is not built. Written on 2026-12-25 against 0.8.77,
-after two trials in Kodi 21.2. The [roadmap](roadmap.md) owns the priority; this
-file owns the scope and the contracts. The screens are drawn in the
+Status: shipped in 0.9.0 as an [add-on](../kodi/README.md) with the pages and actions of the
+Android TV app, and waiting for a real box. [Installing and using it](kodi.md) has its own page. Written on 2026-12-25 against 0.8.77, after trials in Kodi 21.2. The
+[roadmap](roadmap.md) owns the priority; this file owns the scope and the contracts. The screens are drawn in the
 [prototype](kodi-client-prototype/index.html).
 
 ## Outcome
@@ -20,7 +20,7 @@ tried.
 It is not a Stremio addon and not a general Stremio client. Nothing is
 configured in Kodi except the server address and the account.
 
-Not in scope: administration, downloads onto the box, a torrent engine, a
+Not in scope: administration, managing the download queue, downloads onto the box, a torrent engine, a
 server on the box, destructive library actions, and copying titles into Kodi's
 own library.
 
@@ -39,11 +39,9 @@ own library.
 5. **Nothing the account cannot do is shown.** A child account sees what the server
    allows it, and a removed grant disappears on the next load.
 
-Video and subtitles already follow rule 1. Artwork follows it only in secure mode,
-which is on by default; with it off the server hands out the outside address of a
-picture. Step 2 therefore needs a small server change: a client can ask for
-proxied artwork whatever the setting. Until then the add-on shows a placeholder
-instead of an outside address.
+Video and subtitles already follow rule 1. Artwork follows it in secure mode, which is
+on by default. The add-on also sends `X-Artwork: proxied`, and the server then hands it
+its own picture links whatever the setting.
 
 Rule 1 also has a price: the whole film passes through the NAS, so the NAS and the
 network between it and the box carry its full bitrate. A cable is the safe choice
@@ -51,7 +49,7 @@ for large 4K files.
 
 ## Compared with the TV app
 
-| | Android TV app | Kodi client, version 1 |
+| | Android TV app | Kodi client |
 | --- | --- | --- |
 | Home, catalogues, search, detail, related rows | Yes | Yes |
 | Local, Jellyfin, Emby and Plex libraries | Yes | Yes |
@@ -60,9 +58,14 @@ for large 4K files.
 | Next episode | Yes | Yes |
 | Player controls, track menus, subtitle look | Our own | Kodi's own |
 | Decoding, HDR, passthrough | ExoPlayer | Kodi and the box |
-| Skip intro and recap | Yes | Step 6 |
-| Lists, following, downloads to the server | Yes | Later |
-| Account switching on the device | Yes | Later |
+| Skip intro and recap | Yes | Yes |
+| Favourites, lists, status, following with automatic downloads | Yes | Yes |
+| Downloads to the server and copies from media servers | Yes | Yes |
+| Play random, people and their titles | Yes | Yes |
+| Several accounts on one device, profile pictures, PIN | Yes | Yes |
+| Account settings, this device's source order and name, Trakt | Yes | Yes |
+| Sleep timer, zoom, subtitle sync | Our own | Kodi's own |
+| Voice search, idle screen | Yes | Not planned |
 | Play from the phone, watch together | Yes | Not planned |
 
 ## Screens
@@ -82,8 +85,10 @@ A server without an administrator says that setup happens on the web.
 
 ### Navigation
 
-A narrow strip on the left: Search, Home, Catalogue, Library, Settings. Left
-from the first card opens it. The start page follows the account's `startView`.
+A narrow strip on the left, as on the TV: Search, Home, Catalogue, Library, Continue
+watching, Favourites, Lists, Downloads, and the account at its foot, which opens the
+settings. Left from the first card leads to it, and Back goes there first. A child account
+sees only the sections it may open. The start page follows the account's `startView`.
 
 ### Home
 
@@ -105,7 +110,7 @@ What OK does on a card:
 | Library file or folder | Opens the library title or folder |
 | Jellyfin, Emby or Plex title | Opens its detail |
 
-The context button offers *Play* and, in Continue watching, *Remove*.
+A row the server has more of ends with *Show all*, which opens the page behind it.
 
 ### Catalogue
 
@@ -114,9 +119,19 @@ A catalogue picker with type and genre, then a grid that loads the next page wit
 
 ### Search
 
-Kodi's keyboard, then results in groups. The add-on uses the server's search
-sessions (`/api/search/catalog` and `/api/search/everywhere`) when `/api/status`
-reports them and `/api/search` otherwise. Leaving the screen ends the session.
+The field has the focus and recent searches are listed until one is chosen. OK opens
+Kodi's keyboard; there is no voice search or search while typing. Sources, type,
+catalogue scope and a library preset narrow the search in the side panel or the
+toolbar. A child account without catalogue access searches libraries only.
+
+People come first, then a grid of titles. Files and folders without a definite
+identity sit behind their own button. OK asks the server which copies make up a
+title, then opens a shared title, the only copy, or a side panel to choose. A
+library or catalogue query starts the page with its own filter.
+
+The add-on uses `/api/search/everywhere` and its revisioned session when the server
+has it, and falls back to the older add-on-only `/api/search`. It pauses polling
+while another page or the player covers search and deletes the session on leaving.
 
 ### Library
 
@@ -137,26 +152,50 @@ actions.
 - *Play* or *Resume*, focused. For a series it names the episode.
 - *From the beginning*, when there is a position.
 - *Sources*, a panel on the right.
-- *Favourite* and *Watched*.
+- *To library*, *Favourite*, *To list*, *Status*, *Follow* and *Watched*, each with an icon.
+  They open the same choices as on the TV, in a panel on the right.
+
+One page serves every title. A catalogue, an own file and a media server only hand it the
+version the title was opened from, and *Play* starts that one.
 
 A series then has its seasons and an episode row, with the next episode in view.
+OK on an episode chooses it and moves to *Play*, as in the Android TV app. *Play*,
+*Sources* and *Watched* then mean that episode until it is watched. The sources panel
+names the episode it is for.
+
 Below are the rows the server sends in `GET /api/meta/:type/:id/extras`: related
 titles, collection, studio, cast. Film-series parts come from
 `/api/meta/:type/:id/film-series`. The card shape comes from the server.
 
 A card opens another detail on top. Back closes one detail and returns to the
-same card. After ten open details the oldest one is dropped.
+same card. The tenth open detail is the last window; a card in it
+shows the next title in its place.
 
 ### Sources
 
-Quality, language, size and where it comes from. Library copies come first, then
-the order the account's rules give. A source that breaks a rule is marked, and an
-unknown value says it is unknown. *Play* takes the first one that fits.
+Quality, language, size and where it comes from, in the order the account's rules give.
+Sorting, addon and language filters sit above the list. A source that breaks the rule says
+why. *Play* takes the first one that fits; when none does, it opens this panel.
 
-### Next episode
+The search starts with the title page. Libraries and addons are asked one by one and
+at once, and the list fills as they answer. *Play* waits for all of them, unless the
+source played last time is there, or five seconds have passed and a source that meets
+the account's rule is there.
 
-A small panel over the end of the picture with a countdown, *Play now* and
-*Cancel*. It follows the account's autoplay setting and *Still watching?*.
+### Player overlays
+
+*Skip intro*, *Skip recap* and *Skip credits* sit over Kodi's picture without replacing
+its player. The account can skip intros and recaps by itself. Credits with a next episode
+play that episode; without one they lead to the end.
+
+The account chooses when to offer the next episode. Before the end, a card counts down
+from 5 seconds. OK plays the next episode now. Back closes the card, and the same card
+comes once more when the episode has ended. *Still watching?* pauses before the next
+episode after several in a row; Back or the play key lets this one play on. With the offer
+set for the end, both come over the title page. A pause or a pressed button starts the
+count again.
+
+Kodi cannot seek in a film the server converts, so such a film offers no skipping.
 
 - Catalogue series: the next episode in the series metadata.
 - Local files: `GET /api/library/next/:sourceId`.
@@ -164,9 +203,10 @@ A small panel over the end of the picture with a countdown, *Play now* and
 
 ### Settings
 
-Server, account, sign-out, clear the picture cache, diagnostics, and *Limits of
-this box* (AV1 and the largest number of rows). Everything else belongs to the
-account and stays on the web.
+The sections of the TV app: account and profiles, appearance and browsing, audio and
+subtitles, playback, sources, and about with diagnostics. The source order and the device
+name can also be kept for this device only. Settings of the TV's own player are left out,
+because Kodi has its own.
 
 ## Remote control
 
@@ -174,9 +214,9 @@ account and stays on the web.
 | --- | --- | --- |
 | Arrows | Move | Kodi's own |
 | OK | Open | Kodi's own |
-| Back | One step back; on Home asks before leaving | Kodi's own |
+| Back | One step back, first to the strip on the left | Ends and returns to the page |
 | Stop | Nothing | Ends and returns to the detail |
-| Context | Card menu | Kodi's own |
+| Context | Play random on a library, watched marks on an episode, else settings | Kodi's own |
 
 ## Waiting and failures
 
@@ -210,7 +250,10 @@ the app has, from the same source as the web and TV texts.
 
 ### Capabilities
 
-- `containers`: `mp4`, `webm`, `mkv`, `ts`.
+- `containers`: `mp4`, `webm`, `mkv`, `ts`, `avi`, `mpeg`, `asf`, `flv`.
+- `videoDecode`: the older eight-bit picture codecs of those files, `mpeg4` (DivX and
+  Xvid), `mpeg2video`, `vc1`, `wmv3` and others. A server older than 0.9.0 does not
+  know it and converts them; a converted film cannot be seeked.
 - `audioDecode`: everything Kodi decodes itself, including `dts` and `truehd`.
 - `audioPassthrough`: from Kodi's audio settings over JSON-RPC. The settings are
   missing when the output cannot pass anything through; that means off.
@@ -252,16 +295,18 @@ nothing.
 
 ## How it is built
 
-One Python add-on in `kodi/script.stremio.offline/`, with the standard library only.
+One Python add-on in `kodi/`, with the standard library only.
 
 | Part | What it does |
 | --- | --- |
-| `api` | Requests, cookie, time limits, error keys. No Kodi imports, so it is tested with plain Python. |
-| `model` | Reads server answers into cards, titles and sources. Ignores unknown fields. |
-| `artwork` | Downloads pictures with the cookie into a limited folder, visible cards first. |
-| `playback` | One play from start to delete, pings and position. |
-| `windows` | The screens. |
-| `main` | Starts, signs in, opens Home, waits for the end of playback. |
+| `api` | Requests, cookie, time limits, error keys. |
+| `model`, `title_model`, `browse_model` | Read server answers into cards, titles and sources, and decide. |
+| `art`, `subtitles` | Download pictures and subtitles with the cookie. |
+| `playback`, `playing` | One play from start to delete, pings and position. |
+| `page`, `home`, `title`, `browse`, `pairing` | The screens; their XML comes from `kodi/skin/`. |
+| `session`, `app` | Open pages over each other, sign in and out, wait for the end of playback. |
+
+The first two rows import nothing from Kodi, so plain Python tests them.
 
 - A window callback never waits for the network. Workers fetch, the window fills
   its lists with one `addItems()` per row.
@@ -269,7 +314,7 @@ One Python add-on in `kodi/script.stremio.offline/`, with the standard library o
   and returns to the same card.
 - `onInit` runs again after every return, so a window fills itself only once.
 - Answers for a page the person has left are thrown away.
-- The code runs on Python 3.9 and later. Subclasses of Kodi's windows call
+- The code runs on Python 3.8 and later. Subclasses of Kodi's windows call
   `super().__init__()`, which Python 3.14 in Kodi 22 insists on.
 - The cookie file sits in the add-on's profile folder with access for its owner
   only. Kodi has no safe store for secrets, so the box should be treated like any
@@ -305,8 +350,24 @@ the film. Back returned to the same card on each level. A panel over the running
 film took the OK button while the film played on. Kodi reported start, pause,
 seek, stop and end.
 
-**Not tried:** Jellyfin, Emby and Plex in Kodi (read in the code only), converted
-films, series, and anything on a real box.
+A converted film plays from the start or from a saved position. Kodi reports no length
+for it and ignores a seek, so a seek has to ask the server for a new start.
+
+The trial add-on also ran in Kodi 21.2 on an Android TV emulator, installed through
+Kodi's menus, and in Kodi 21.3 on a Mac, where HDR10 decodes in hardware.
+
+**Step 2.** The title page, seasons and episodes, sources, addon subtitles, catalogues
+with genres and further pages, and search ran in Kodi 21.2 against a made-up addon,
+also with secure mode off.
+
+**Steps 3 to 5, in part.** In Kodi 21.2 in a container: leaving a film with Back, also
+at its first picture, starting another, the end of an episode with its countdown, and
+an installation from the server followed by an update to a newer version.
+
+**Step 4.** Jellyfin 12.2 in the same Kodi: both libraries, a film left and resumed, a
+series that went on to its next episode, and the watched mark in Jellyfin.
+
+**Not tried:** Emby and Plex in Kodi, and anything on a real box.
 
 ## Vero 4K+
 
@@ -330,15 +391,15 @@ Each step ends with something that can be tried on the Vero.
 | 0 | Server fix for seeking | In 0.8.77 |
 | 1 | **Trial on the Vero:** sign-in, Home with real rows, one film | Moving in rows feels smooth, a 4K HDR film plays as well as in Kodi alone, passthrough and the remote work. Otherwise stop here. |
 | 2 | Artwork always through the server. Home, catalogue, search, film detail with related rows, sources, playback, position | A film started on the Vero continues on the web, and the other way round |
-| 3 | Series, next episode, watched state | Three episodes in a row with no input |
+| 3 | The next episode by itself (seasons, episodes and the watched state came with step 2) | Three episodes in a row with no input |
 | 4 | Local libraries, then Jellyfin, Emby and Plex | One film and one series from each kind, position in our app and on the media server |
 | 5 | Failure states, all languages, settings, zip and update repository | Installed on a clean Kodi from the zip, then updated |
-| 6 | Skip intro and recap | |
-| Later | Lists, following, downloads to the server, account switching | |
+| 6 | Skip intro and recap | Built, tried in a container |
+| 7 | Lists, following, downloads to the server, account switching | Built, tried in a container |
 
-Steps 2 to 5 together are version 1. The zip and the repository are made by the
-release workflow with the app's version. Kodi's official repository is not
-planned at first.
+Steps 2 to 5 together were meant as version 1. The server's image carries the add-on in the
+server's version and serves it with a repository at `/kodi/`, so the two always fit
+together and Kodi updates by itself. Kodi's official repository is not planned at first.
 
 ## Verification
 

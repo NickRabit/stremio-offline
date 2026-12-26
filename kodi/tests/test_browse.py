@@ -1,0 +1,155 @@
+"""Catalogues and the shared grid, without Kodi."""
+
+import tempfile
+import unittest
+import xml.dom.minidom
+from pathlib import Path
+
+import build
+from lib.browse_model import (
+    genre_menu, merge_page, near_end, offered, opening_genre, title_key,
+)
+
+
+def catalogue(**over):
+    raw = {"addonKey": "cine", "addonName": "Cinemeta", "type": "movie", "id": "top", "name": "Top", "extra": []}
+    raw.update(over)
+    return raw
+
+
+def title(kind, name, **over):
+    raw = {"type": kind, "id": name.lower(), "name": name}
+    raw.update(over)
+    return raw
+
+
+class OfferTest(unittest.TestCase):
+    def test_movies_and_series_are_offered_and_named(self):
+        found = offered([
+            catalogue(),
+            catalogue(type="series", id="series", name="Shows", addonName="Watch"),
+            catalogue(type="channel", id="tv", name="Live"),
+            catalogue(type="movie", extra=[{"name": "search", "isRequired": True}]),
+            "nope",
+            None,
+            {"type": "movie"},
+        ])
+        self.assertEqual([one["label"] for one in found], ["Cinemeta · Top", "Watch · Shows", " · "])
+        self.assertEqual(found[0]["genre"], None)
+        self.assertFalse(found[0]["pages"])
+
+    def test_a_required_genre_opens_on_its_first_option(self):
+        found = offered([catalogue(extra=[{"name": "genre", "isRequired": True, "options": ["Drama", "", 3, "Comedy"]}])])
+        self.assertEqual(found[0]["genres"], ["Drama", "Comedy"])
+        self.assertEqual(found[0]["genre"], "Drama")
+        self.assertTrue(found[0]["genreRequired"])
+        self.assertEqual(genre_menu(found[0]), ["Drama", "Comedy"])
+        self.assertEqual(opening_genre(found[0], False, None), "Drama")
+        self.assertIsNone(opening_genre(found[0], True, None))
+
+    def test_an_optional_genre_starts_on_all_and_skip_marks_pages(self):
+        found = offered([catalogue(extra=[
+            {"name": "genre", "isRequired": False, "options": ["Action"]},
+            {"name": "skip"},
+            {"name": "search", "isRequired": False},
+        ])])
+        self.assertEqual(found[0]["genre"], None)
+        self.assertTrue(found[0]["pages"])
+        self.assertEqual(genre_menu(found[0]), [None, "Action"])
+        self.assertIsNone(opening_genre(found[0], False, None))
+        self.assertEqual(opening_genre(found[0], False, "Action"), "Action")
+        self.assertEqual(opening_genre(found[0], True, "Action"), "Action")
+
+    def test_a_required_skip_or_a_required_genre_with_no_options_is_odd_data(self):
+        found = offered([
+            catalogue(id="paged", extra=[{"name": "skip", "isRequired": True}]),
+            catalogue(id="bare", extra=[{"name": "genre", "isRequired": True, "options": []}]),
+            catalogue(id="broken", extra="genre"),
+            catalogue(id="nameless", extra=[{"isRequired": True}]),
+            catalogue(name="", id="id-only"),
+            catalogue(addonName=None, name=None, id="plain"),
+        ])
+        self.assertEqual([one["id"] for one in found], ["bare", "broken", "id-only", "plain"])
+        self.assertIsNone(found[0]["genre"])
+        self.assertEqual(genre_menu(found[0]), [])
+        self.assertEqual(found[2]["label"], "Cinemeta · id-only")
+        self.assertEqual(found[3]["label"], " · plain")
+
+    def test_missing_lists_offer_nothing(self):
+        self.assertEqual(offered(None), [])
+        self.assertEqual(offered({"catalogs": []}), [])
+
+
+class PageTest(unittest.TestCase):
+    def test_the_last_three_rows_ask_for_the_next_page(self):
+        self.assertFalse(near_end(1, 23))
+        self.assertTrue(near_end(2, 23))
+        self.assertTrue(near_end(0, 8))
+        self.assertTrue(near_end(0, 21))
+        self.assertFalse(near_end(0, 22))
+        self.assertTrue(near_end(1, 13, 4))
+        self.assertFalse(near_end(0, 13, 4))
+        for odd in ((-1, 10), (0, 0), (True, 8), (0, True), ("4", 20), (None, 8), (1, None)):
+            self.assertFalse(near_end(*odd), odd)
+
+    def test_a_page_adds_only_new_titles_and_counts_every_raw_item(self):
+        seen = {"movie:old"}
+        raws = [
+            title("movie", "Old", id="old"),
+            title("movie", "New"),
+            {"id": "bare", "name": "Bare"},
+            {"type": "channel", "id": "live", "name": "Live"},
+            title("movie", "New"),
+            "nope",
+            None,
+        ]
+        cards, keys, count, finished = merge_page(seen, raws, "movie")
+        self.assertEqual(keys, ["movie:new", "movie:bare"])
+        self.assertEqual([one["name"] for one in cards], ["New", "Bare"])
+        self.assertEqual(count, 7)
+        self.assertFalse(finished)
+        self.assertEqual(seen, {"movie:old"})
+
+    def test_an_empty_page_or_one_with_no_new_title_is_the_last(self):
+        self.assertEqual(merge_page(set(), [], "movie"), ([], [], 0, True))
+        self.assertEqual(merge_page(set(), None, "series")[2:], (0, True))
+        self.assertEqual(merge_page(set(), {"items": []}, "movie")[2:], (0, True))
+        cards, keys, count, finished = merge_page({"series:shown"}, [title("series", "Shown", id="shown")], "series")
+        self.assertEqual((cards, keys, count, finished), ([], [], 1, True))
+
+    def test_a_title_needs_a_film_or_a_show(self):
+        self.assertEqual(title_key(title("movie", "A", id="a"), None), "movie:a")
+        self.assertEqual(title_key({"id": "a", "name": "A"}, "series"), "series:a")
+        self.assertIsNone(title_key({"name": "A"}, "movie"))
+        self.assertIsNone(title_key({"type": "channel", "id": "a"}, "movie"))
+        self.assertIsNone(title_key("a", "movie"))
+        self.assertIsNone(title_key(None, "movie"))
+
+
+class SkinTest(unittest.TestCase):
+    def test_the_browse_window_parses_and_points_at_real_controls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build.build(Path(folder))
+            path = Path(folder) / build.ADDON / "resources/skins/Default/1080i/stremio-browse.xml"
+            document = xml.dom.minidom.parse(str(path))
+        ids = []
+        for control in document.getElementsByTagName("control"):
+            if control.hasAttribute("id"):
+                ids.append(control.getAttribute("id"))
+        self.assertTrue({"100", "20", "21", "22", "31", "32", "33", "9", "40", "41", "42", "43", "44", "45", "46", "47", "48"} <= set(ids))
+        self.assertEqual(len(ids), len(set(ids)))
+        named = []
+        for tag in ("onup", "ondown", "onleft", "onright"):
+            for node in document.getElementsByTagName(tag):
+                self.assertIsNotNone(node.firstChild)
+                named.append(node.firstChild.nodeValue.strip())
+        self.assertTrue(named)
+        self.assertTrue(set(named) <= set(ids) | {"noop"})
+        text = document.toxml()
+        self.assertIn("<preloaditems>2</preloaditems>", text)
+        self.assertNotIn("$LIST", text)
+        self.assertIn("Window.Property(heading)", text)
+        self.assertIn("Window.Property(first)", text)
+        self.assertIn("Window.Property(second)", text)
+        self.assertIn("Window.Property(note)", text)
+        self.assertIn("!String.IsEmpty(Window.Property(second))", text)

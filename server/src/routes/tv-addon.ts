@@ -632,7 +632,7 @@ const configuredBase = (value: string | undefined): string | undefined => {
  *  never lowered, and a different host is never taken from either header. Like the session
  *  cookie's Secure flag, the forwarded scheme is taken from any peer: it only changes the
  *  addresses answered to the request that named it. */
-const requestBase = (req: express.Request): string | undefined => {
+export const requestBase = (req: express.Request): string | undefined => {
   const host = req.get("host");
   if (!host || !ADDON_HOST.test(host)) return undefined;
   const forwardedProto = req.get("x-forwarded-proto")?.split(",")[0]?.trim().toLowerCase();

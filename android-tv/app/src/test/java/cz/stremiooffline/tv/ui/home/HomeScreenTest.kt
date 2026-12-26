@@ -57,9 +57,11 @@ import cz.stremiooffline.tv.data.SettingsResponse
 import cz.stremiooffline.tv.data.TitleRefDto
 import cz.stremiooffline.tv.data.episodeCodeText
 import cz.stremiooffline.tv.ui.FakeTvApi
+import cz.stremiooffline.tv.ui.LocalChildAccount
 import cz.stremiooffline.tv.ui.REFRESH_RETRY_MS
 import cz.stremiooffline.tv.ui.LocalSessionImageLoader
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
+import cz.stremiooffline.tv.ui.catalog.CatalogRef
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import java.time.Duration
 import kotlinx.coroutines.CompletableDeferred
@@ -85,10 +87,16 @@ class HomeScreenTest {
 
   private val context: Context get() = ApplicationProvider.getApplicationContext()
 
-  private fun row(vararg cards: HomeCard, partial: Boolean = false, status: String = "ok") = HomeRowDto(
+  private fun row(
+    vararg cards: HomeCard,
+    partial: Boolean = false,
+    status: String = "ok",
+    hasMore: Boolean = false,
+  ) = HomeRowDto(
     status = status,
     items = cards.map { HomeCardsJson.encodeToJsonElement(HomeCard.serializer(), it) as JsonObject },
     partial = partial,
+    hasMore = hasMore,
   )
 
   private fun serve(api: FakeTvApi, order: List<HomeOrderEntry>, rows: Map<String, HomeRowDto>) {
@@ -100,9 +108,19 @@ class HomeScreenTest {
     refreshToken: MutableState<Int> = mutableIntStateOf(0),
     onAction: (HomeAction) -> Unit = {},
     onHint: (String) -> Unit = {},
+    catalogue: Boolean = true,
+    child: Boolean = false,
   ) {
     compose.setContent {
-      HomeScreen(api = api, onAction = onAction, onHint = onHint, refreshToken = refreshToken.value)
+      CompositionLocalProvider(LocalChildAccount provides child) {
+        HomeScreen(
+          api = api,
+          onAction = onAction,
+          onHint = onHint,
+          refreshToken = refreshToken.value,
+          catalogue = catalogue,
+        )
+      }
     }
   }
 
@@ -272,6 +290,266 @@ class HomeScreenTest {
 
     compose.onNodeWithTag(homeCardTag("b")).assertIsFocused()
     compose.onNodeWithTag(TagBackdropTitle).assertTextEquals("Second")
+  }
+
+  @Test
+  fun `a catalogue row shows Show all and opens that encoded catalogue`() {
+    val api = FakeTvApi()
+    val catalog = "catalog:addon%3Aone:movie:top%20rated"
+    val actions = mutableListOf<HomeAction>()
+    serve(api, order(catalog), mapOf(catalog to row(discovery("movie:tt1", "tt1"))))
+    mount(api, onAction = { actions += it })
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("movie:tt1")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeShowAllTag(catalog)).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag(catalog)).performKeyInput { pressKey(Key.DirectionCenter) }
+
+    val action = actions.single() as HomeAction.OpenCatalogSection
+    assertEquals(CatalogRef("addon:one", "movie", "top rated"), action.catalogue)
+  }
+
+  @Test
+  fun `Continue watching and Favourites always offer their sections`() {
+    val api = FakeTvApi()
+    val actions = mutableListOf<HomeAction>()
+    serve(
+      api,
+      order("resume", "favorites"),
+      mapOf(
+        "resume" to row(resumeFile("a", "First")),
+        "favorites" to row(HomeCard.Favorite(key = "file:f", path = "browse/f", itemKind = "file", label = "Fav")),
+      ),
+    )
+    mount(api, onAction = { actions += it })
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("a")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeShowAllTag("resume")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("resume")).performKeyInput { pressKey(Key.DirectionCenter) }
+
+    compose.onNodeWithTag(homeShowAllTag("resume")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("file:f")).assertIsFocused()
+    compose.onNodeWithTag(homeCardTag("file:f")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeShowAllTag("favorites")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("favorites")).performKeyInput { pressKey(Key.DirectionUp) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeShowAllTag("resume")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("resume")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeShowAllTag("favorites")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("favorites")).performKeyInput { pressKey(Key.DirectionCenter) }
+
+    assertEquals(
+      listOf(
+        HomeAction.OpenSection(HomeSectionTarget.Resume),
+        HomeAction.OpenSection(HomeSectionTarget.Favorites),
+      ),
+      actions,
+    )
+  }
+
+  @Test
+  fun `Recently added shows Show all only when there is more`() {
+    val api = FakeTvApi()
+    val token = mutableIntStateOf(0)
+    val actions = mutableListOf<HomeAction>()
+    val recent = HomeCard.Recent(key = "file:d", path = "browse/New.mkv", label = "New")
+    serve(api, order("recent"), mapOf("recent" to row(recent)))
+    mount(api, refreshToken = token, onAction = { actions += it })
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("file:d")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("file:d")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("recent")).assertDoesNotExist()
+
+    serve(api, order("recent"), mapOf("recent" to row(recent, hasMore = true)))
+    token.value = 1
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("file:d")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeShowAllTag("recent")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("recent")).performKeyInput { pressKey(Key.DirectionCenter) }
+
+    assertEquals(listOf(HomeAction.OpenSection(HomeSectionTarget.Library)), actions)
+  }
+
+  @Test
+  fun `New episodes and Ready to play have no page with the rest`() {
+    val api = FakeTvApi()
+    serve(
+      api,
+      order("episodes", "completed"),
+      mapOf(
+        "episodes" to row(HomeCard.Episode(key = "episode:f:v", type = "series", metaId = "tt2", name = "Show")),
+        "completed" to row(
+          HomeCard.Completed(key = "file:b", title = "Done", path = "browse/Done.mkv"),
+          hasMore = true,
+        ),
+      ),
+    )
+    mount(api)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("episode:f:v")).assertIsFocused()
+    compose.onNodeWithTag(homeCardTag("episode:f:v")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("episode:f:v")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("episodes")).assertDoesNotExist()
+
+    compose.onNodeWithTag(homeCardTag("episode:f:v")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("file:b")).assertIsFocused()
+    compose.onNodeWithTag(homeCardTag("file:b")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("file:b")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("completed")).assertDoesNotExist()
+  }
+
+  @Test
+  fun `Tonight and Because never show a Show all card`() {
+    val api = FakeTvApi()
+    serve(
+      api,
+      order("tonight", "because"),
+      mapOf(
+        "tonight" to row(HomeCard.Tonight(key = "file:t", path = "browse/T.mkv", label = "Tonight")),
+        "because" to HomeRowDto(
+          title = "Dune",
+          items = listOf(
+            HomeCardsJson.encodeToJsonElement(HomeCard.serializer(), discovery("movie:tt1", "tt1", "Heat")) as JsonObject,
+          ),
+        ),
+      ),
+    )
+    mount(api)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("file:t")).assertIsFocused()
+    compose.onNodeWithTag(homeCardTag("file:t")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("file:t")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("tonight")).assertDoesNotExist()
+
+    compose.onNodeWithTag(homeCardTag("file:t")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("movie:tt1")).assertIsFocused()
+    compose.onNodeWithTag(homeCardTag("movie:tt1")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("movie:tt1")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("because")).assertDoesNotExist()
+  }
+
+  @Test
+  fun `loading and failed rows never show a Show all card`() {
+    val api = FakeTvApi()
+    val catalog = "catalog:addon:movie:top"
+    val gate = CompletableDeferred<Unit>()
+    serve(
+      api,
+      order(catalog, "completed"),
+      mapOf(
+        catalog to row(discovery("movie:tt1", "tt1")),
+        "completed" to row(status = "error"),
+      ),
+    )
+    api.homeGates[listOf(catalog)] = gate
+    mount(api)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag("$catalog:0").assertIsFocused()
+    compose.onNodeWithTag("$catalog:0").performKeyInput { repeat(4) { pressKey(Key.DirectionRight) } }
+    compose.waitForIdle()
+    compose.onNodeWithTag("$catalog:4").assertIsFocused()
+    compose.onNodeWithTag("$catalog:4").performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag("$catalog:4").assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag(catalog)).assertDoesNotExist()
+
+    compose.onNodeWithTag("$catalog:4").performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeRetryTag("completed")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("completed")).assertDoesNotExist()
+    gate.complete(Unit)
+  }
+
+  @Test
+  fun `Show all keeps the last real card in the hero`() {
+    val api = FakeTvApi()
+    serve(api, order("resume"), mapOf("resume" to row(resumeFile("a", "First"), resumeFile("b", "Second"))))
+    mount(api)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("a")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("b")).assertIsFocused()
+    compose.onNodeWithTag(TagBackdropTitle).assertTextEquals("Second")
+
+    compose.onNodeWithTag(homeCardTag("b")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeShowAllTag("resume")).assertIsFocused()
+    compose.onNodeWithTag(TagBackdropTitle).assertTextEquals("Second")
+  }
+
+  @Test
+  fun `focus stays on Show all after a refresh`() {
+    val api = FakeTvApi()
+    val token = mutableIntStateOf(0)
+    val cards = row(resumeFile("a", "First"), resumeFile("b", "Second"))
+    serve(api, order("resume"), mapOf("resume" to cards))
+    mount(api, refreshToken = token)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("a")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("b")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeShowAllTag("resume")).assertIsFocused()
+
+    serve(api, order("resume"), mapOf("resume" to cards))
+    token.value = 1
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeShowAllTag("resume")).assertIsFocused()
+  }
+
+  @Test
+  fun `a child without the catalogue cannot reach it from a Show all card`() {
+    val api = FakeTvApi()
+    val catalog = "catalog:addon:movie:top"
+    val actions = mutableListOf<HomeAction>()
+    serve(
+      api,
+      order("recent", catalog),
+      mapOf(
+        "recent" to row(
+          HomeCard.Recent(key = "file:d", path = "browse/New.mkv", label = "New"),
+          hasMore = true,
+        ),
+        catalog to row(discovery("movie:tt1", "tt1")),
+      ),
+    )
+    mount(api, onAction = { actions += it }, catalogue = false, child = true)
+    compose.waitForIdle()
+
+    compose.onNodeWithTag(homeCardTag("file:d")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeShowAllTag("recent")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag("recent")).performKeyInput { pressKey(Key.DirectionCenter) }
+    assertEquals(listOf(HomeAction.OpenSection(HomeSectionTarget.Library)), actions)
+
+    compose.onNodeWithTag(homeShowAllTag("recent")).performKeyInput { pressKey(Key.DirectionDown) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("movie:tt1")).assertIsFocused()
+    compose.onNodeWithTag(homeCardTag("movie:tt1")).performKeyInput { pressKey(Key.DirectionRight) }
+    compose.waitForIdle()
+    compose.onNodeWithTag(homeCardTag("movie:tt1")).assertIsFocused()
+    compose.onNodeWithTag(homeShowAllTag(catalog)).assertDoesNotExist()
   }
 
   @Test

@@ -86,6 +86,8 @@ class CatalogScreenTest {
     api: FakeTvApi,
     onOpenDetail: (CatalogDetailArgs) -> Unit = {},
     onOpenSearch: (SearchScope) -> Unit = {},
+    openCatalog: CatalogRef? = null,
+    onOpenCatalogConsumed: () -> Unit = {},
   ) {
     scenario.onActivity { activity ->
       host = activity
@@ -95,6 +97,8 @@ class CatalogScreenTest {
           onOpenDetail = onOpenDetail,
           onOpenSearch = onOpenSearch,
           imageUrl = { null },
+          openCatalog = openCatalog,
+          onOpenCatalogConsumed = onOpenCatalogConsumed,
         )
       }
     }
@@ -154,6 +158,22 @@ class CatalogScreenTest {
 
     compose.onNodeWithTag(posterTag(meta("ttB", name = "Beta"))).assertExists()
     compose.onNodeWithTag(TagCatalogChip).assertIsFocused()
+  }
+
+  @Test
+  fun `a catalogue chosen from Home opens its own grid`() {
+    val api = FakeTvApi()
+    api.catalogsValue = listOf(
+      feature("Open Movies", addonKey = "a"),
+      feature("Films", addonKey = "b", id = "films"),
+    )
+    api.catalogPages["a"] = listOf(listOf(meta("ttA", name = "Alpha")))
+    api.catalogPages["b"] = listOf(listOf(meta("ttB", name = "Beta")))
+    mount(api, openCatalog = CatalogRef("b", "movie", "films"))
+    compose.waitForIdle()
+
+    assertEquals("b", api.catalogRequests.last().addonKey)
+    compose.onNodeWithTag(posterTag(meta("ttB", name = "Beta"))).assertExists()
   }
 
   @Test

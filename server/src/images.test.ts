@@ -3,7 +3,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile }
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { DOWNLOAD_SLOTS, downloadQueue, ImageProxy, imageId, narrowArtwork, RESIZE_SLOTS, resizeQueue, type SaveTimers } from "./images.js";
+import { artworkAsked, DOWNLOAD_SLOTS, downloadQueue, ImageProxy, imageId, narrowArtwork, RESIZE_SLOTS, resizeQueue, type SaveTimers } from "./images.js";
 import { renameWithRetry } from "./fs-retry.js";
 import { configureSecureMode } from "./secure.js";
 import { flushLog, initLogger } from "./logger.js";
@@ -1404,4 +1404,45 @@ test("a failed download is a warning once per picture per window, without the ad
   clock += 7 * 60 * 60_000;
   assert.equal(await proxy.fetch(id), undefined);
   assert.equal((await warnings()).length, 2);
+});
+
+test("a request that asks for proxied artwork is proxied with secure mode off", async () => {
+  const { proxy } = await harness();
+  configureSecureMode(() => false);
+  try {
+    const input = { id: "tt1", type: "movie", name: "Film", poster: REMOTE };
+    assert.equal(proxy.rewriteMeta(input).poster, REMOTE);
+    const asked = artworkAsked.run(true, () => proxy.rewriteMeta(input));
+    assert.match(asked.poster ?? "", /^\/api\/image\//);
+    assert.equal(proxy.source(asked.poster!.slice("/api/image/".length)), REMOTE);
+    const nested = artworkAsked.run(true, () => artworkAsked.run(false, () => proxy.rewriteMeta(input)));
+    assert.equal(nested.poster, REMOTE);
+    const extras = artworkAsked.run(true, () => proxy.rewriteExtras({
+      people: [{ photo: REMOTE }],
+      related: [{ poster: REMOTE }],
+    }));
+    assert.match(extras.people[0]?.photo ?? "", /^\/api\/image\//);
+    assert.match(extras.related[0]?.poster ?? "", /^\/api\/image\//);
+    assert.equal(proxy.rewriteExtras({ people: [], related: [{ poster: REMOTE }] }).related[0]?.poster, REMOTE);
+    assert.equal(proxy.rewriteFilmSeries({ series: { poster: REMOTE, parts: [] } }).series?.poster, REMOTE);
+    const series = artworkAsked.run(true, () => proxy.rewriteFilmSeries({
+      series: { poster: PLAIN, parts: [{ poster: REMOTE }] },
+    }));
+    assert.match(series.series?.poster ?? "", /^\/api\/image\//);
+    assert.match(series.series?.parts[0]?.poster ?? "", /^\/api\/image\//);
+    const people = artworkAsked.run(true, () => proxy.rewritePeople({ people: [{ photo: REMOTE }] }));
+    assert.match(people.people[0]?.photo ?? "", /^\/api\/image\//);
+    assert.equal(proxy.rewritePeople({ people: [{ photo: PLAIN }] }).people[0]?.photo, PLAIN);
+    const person = artworkAsked.run(true, () => proxy.rewritePerson({
+      photo: REMOTE,
+      sections: [{ titles: [{ poster: PLAIN, background: REMOTE }] }],
+    }));
+    assert.match(person.photo ?? "", /^\/api\/image\//);
+    assert.match(person.sections[0]?.titles[0]?.poster ?? "", /^\/api\/image\//);
+    assert.match(person.sections[0]?.titles[0]?.background ?? "", /^\/api\/image\//);
+    assert.match(artworkAsked.run(false, () => proxy.rewriteMeta(input, false, true).poster) ?? "", /^\/api\/image\//);
+    assert.equal(artworkAsked.getStore(), undefined);
+  } finally {
+    configureSecureMode(() => true);
+  }
 });

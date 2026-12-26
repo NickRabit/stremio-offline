@@ -85,6 +85,7 @@ import cz.stremiooffline.tv.data.wideImage
 import cz.stremiooffline.tv.data.yearText
 import cz.stremiooffline.tv.ui.components.CardRowInset
 import cz.stremiooffline.tv.ui.components.PosterCardWidth
+import cz.stremiooffline.tv.ui.components.ShowAllCard
 import cz.stremiooffline.tv.ui.components.WideCardWidth
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.ShimmerCard
@@ -113,6 +114,10 @@ fun homeCardTag(key: String): String = "card:$key"
 fun homeRowTag(rowId: String): String = "row:$rowId"
 
 fun homeRetryTag(rowId: String): String = "home_retry:$rowId"
+
+fun homeShowAllTag(rowId: String): String = "home_show_all:$rowId"
+
+private fun homeShowAllKey(rowId: String): String = "home:show-all:$rowId"
 
 private val BackdropHeight = 300.dp
 private val RowsTop = 270.dp
@@ -173,6 +178,7 @@ fun HomeScreen(
         onRetry = viewModel::retry,
         onHeroMeta = viewModel::heroMeta,
         restoreToken = restoreToken,
+        catalogue = catalogue,
       )
     }
   }
@@ -241,6 +247,7 @@ private fun HomeBody(
   onRetry: (String) -> Unit,
   onHeroMeta: (String, String) -> Unit,
   restoreToken: Int,
+  catalogue: Boolean,
 ) {
   val slots = state.rows.filter(::drawnContent)
   val allEmpty = state.rows.isNotEmpty() &&
@@ -272,11 +279,16 @@ private fun HomeBody(
   val focusedIndex = rowIds.indexOf(focusedRowId).takeIf { it >= 0 } ?: 0
   val focusedSlot = slots.getOrNull(focusedIndex)
   val focusedItems = (focusedSlot?.content as? RowContent.Cards)?.items.orEmpty()
+  val child = LocalChildAccount.current
   // A refresh can move the focused card along its row, and a card that keeps its focus reports
   // nothing, so its key says where it stands now.
-  val standingIndex = focusedItems.indexOfFirst { it.key == focusedCardKey }.takeIf { it >= 0 }
-    ?: focusedCardIndex.coerceIn(0, maxOf(0, focusedItems.lastIndex))
-  val focusedCard = focusedItems.getOrNull(standingIndex)
+  val standingIndex = if (focusedCardKey != null && focusedCardKey == focusedRowId?.let(::homeShowAllKey)) {
+    focusedItems.size
+  } else {
+    focusedItems.indexOfFirst { it.key == focusedCardKey }.takeIf { it >= 0 }
+      ?: focusedCardIndex.coerceIn(0, maxOf(0, focusedItems.lastIndex))
+  }
+  val focusedCard = focusedItems.getOrNull(standingIndex.coerceAtMost(focusedItems.lastIndex))
 
   LaunchedEffect(focusedCard?.key) {
     val card = focusedCard ?: return@LaunchedEffect
@@ -302,12 +314,17 @@ private fun HomeBody(
   // ask is still out there.
   val heroLoading = heroRef != null && (hero?.key != heroKey || hero?.loading == true)
 
-  fun focusCard(index: Int, cardIndex: Int): Boolean {
+  fun focusCard(index: Int, cardIndex: Int, showAll: Boolean = false): Boolean {
     val rowId = rowIds.getOrNull(index) ?: return false
-    val items = (slots.getOrNull(index)?.content as? RowContent.Cards)?.items
+    val content = slots.getOrNull(index)?.content as? RowContent.Cards
+    val items = content?.items
     val count = if (items != null) items.size else 1
     val target = cardIndex.coerceIn(0, maxOf(0, count - 1))
-    val key = items?.getOrNull(target)?.key ?: "index:$target"
+    val wantsShowAll = showAll || (
+      content != null && content.items.isNotEmpty() && cardIndex >= content.items.size &&
+        showAllTarget(rowId, content.hasMore, child, catalogue) != null
+    )
+    val key = if (wantsShowAll) homeShowAllKey(rowId) else items?.getOrNull(target)?.key ?: "index:$target"
     val fallback = items?.firstOrNull()?.key ?: "index:0"
     val requester = requesters[rowId to key] ?: requesters[rowId to fallback] ?: return false
     return runCatching { requester.requestFocus() }.isSuccess
@@ -331,11 +348,19 @@ private fun HomeBody(
   LaunchedEffect(rowIds, state.dataVersion) {
     val index = rowIds.indexOf(restoreRowId).takeIf { it >= 0 } ?: 0
     val rowId = rowIds.getOrNull(index) ?: return@LaunchedEffect
-    val items = (slots.getOrNull(index)?.content as? RowContent.Cards)?.items.orEmpty()
+    val content = slots.getOrNull(index)?.content as? RowContent.Cards
+    val items = content?.items.orEmpty()
     // The card's key wins; a card that is gone leaves the neighbouring slot in the same row.
-    val byKey = restoreCardKey?.let { key -> items.indexOfFirst { it.key == key } }?.takeIf { it >= 0 }
+    val byKey = restoreCardKey?.let { key ->
+      if (key == homeShowAllKey(rowId)) {
+        if (items.isNotEmpty() && showAllTarget(rowId, content?.hasMore == true, child, catalogue) != null) {
+          items.size
+        } else null
+      } else items.indexOfFirst { it.key == key }.takeIf { it >= 0 }
+    }
     if (byKey != null) cardMemory[rowId] = byKey
-    focusCard(index, byKey ?: restoreMemory.coerceIn(0, maxOf(0, items.lastIndex)))
+    val showAll = byKey != null && byKey == items.size && items.isNotEmpty()
+    focusCard(index, byKey ?: restoreMemory.coerceIn(0, maxOf(0, items.lastIndex)), showAll)
     revealNear(index)
   }
 
@@ -405,10 +430,11 @@ private fun HomeBody(
             dim = index < focusedIndex,
             imageUrl = imageUrl,
             requesters = requesters,
-            onCardFocus = { cardIndex ->
+            catalogue = catalogue,
+            onCardFocus = { cardIndex, cardKey ->
               focusedRowId = slot.id
               focusedCardIndex = cardIndex
-              focusedCardKey = (slot.content as? RowContent.Cards)?.items?.getOrNull(cardIndex)?.key
+              focusedCardKey = cardKey ?: (slot.content as? RowContent.Cards)?.items?.getOrNull(cardIndex)?.key
               cardMemory[slot.id] = cardIndex
               revealNear(index)
             },
@@ -417,6 +443,7 @@ private fun HomeBody(
               openedCard = slot.id to card.key
               onAction(actionFor(card, slot.id == "resume" && ResumeOpenSetting.lastKnown))
             },
+            onShowAll = { target -> onAction(target.toAction()) },
             onRetry = { onRetry(slot.id) },
             onSize = { rowHeights[slot.id] = it },
             onStartOver = { cardMemory.remove(slot.id) },
@@ -610,12 +637,19 @@ private fun HomeRowView(
   dim: Boolean,
   imageUrl: (String?) -> String?,
   requesters: MutableMap<Pair<String, String>, FocusRequester>,
-  onCardFocus: (Int) -> Unit,
+  catalogue: Boolean,
+  onCardFocus: (Int, String?) -> Unit,
   onCardClick: (HomeCard) -> Unit,
+  onShowAll: (HomeShowAllTarget) -> Unit,
   onRetry: () -> Unit,
   onSize: (Int) -> Unit,
   onStartOver: () -> Unit,
 ) {
+  val child = LocalChildAccount.current
+  val showAll = (slot.content as? RowContent.Cards)
+    ?.takeIf { it.items.isNotEmpty() }
+    ?.let { showAllTarget(slot.id, it.hasMore, child, catalogue) }
+
   Column(
     modifier = Modifier
       .fillMaxWidth()
@@ -638,13 +672,13 @@ private fun HomeRowView(
         // The retry button is the row's only focusable, so DOWN/UP can land on it.
         val requester = remember(slot.id) { FocusRequester() }
         requesters[slot.id to "index:0"] = requester
-        RowNote(stringResource(R.string.home_row_failed), homeRetryTag(slot.id), requester, onRetry) { onCardFocus(0) }
+        RowNote(stringResource(R.string.home_row_failed), homeRetryTag(slot.id), requester, onRetry) { onCardFocus(0, null) }
       }
       is RowContent.Cards -> {
         if (content.partial) {
           val requester = remember(slot.id) { FocusRequester() }
           requesters[slot.id to "index:0"] = requester
-          RowNote(stringResource(R.string.home_partial), homeRetryTag(slot.id), requester, onRetry) { onCardFocus(0) }
+          RowNote(stringResource(R.string.home_partial), homeRetryTag(slot.id), requester, onRetry) { onCardFocus(0, null) }
           Spacer(Modifier.height(6.dp))
         }
         val listState = remember(slot.id) { LazyListState() }
@@ -684,10 +718,25 @@ private fun HomeRowView(
               imageUrl = imageUrl,
               modifier = Modifier
                 .focusRequester(requester)
-                .onFocusChanged { if (it.isFocused) onCardFocus(index) },
+                .onFocusChanged { if (it.isFocused) onCardFocus(index, card.key) },
               cardTag = homeCardTag(card.key),
               onClick = { onCardClick(card) },
             )
+          }
+          if (showAll != null) {
+            val key = homeShowAllKey(slot.id)
+            item(key = key) {
+              val requester = remember(slot.id) { FocusRequester() }
+              requesters[slot.id to key] = requester
+              ShowAllCard(
+                wide = content.items.first().drawnWide(slot.id),
+                onClick = { onShowAll(showAll) },
+                modifier = Modifier
+                  .focusRequester(requester)
+                  .onFocusChanged { if (it.isFocused) onCardFocus(content.items.size, key) },
+                tag = homeShowAllTag(slot.id),
+              )
+            }
           }
         }
       }
@@ -696,7 +745,11 @@ private fun HomeRowView(
 }
 
 @Composable
-private fun PlaceholderRow(rowId: String, requesters: MutableMap<Pair<String, String>, FocusRequester>, onCardFocus: (Int) -> Unit) {
+private fun PlaceholderRow(
+  rowId: String,
+  requesters: MutableMap<Pair<String, String>, FocusRequester>,
+  onCardFocus: (Int, String?) -> Unit,
+) {
   Row(
     modifier = Modifier.padding(start = CardRowInset),
     horizontalArrangement = Arrangement.spacedBy(RowGap),
@@ -709,7 +762,7 @@ private fun PlaceholderRow(rowId: String, requesters: MutableMap<Pair<String, St
           .testTag("$rowId:$index")
           .focusRequester(requester)
           // Observes the card's own focus target, so it has to sit before `focusable()`.
-          .onFocusChanged { if (it.isFocused) onCardFocus(index) }
+          .onFocusChanged { if (it.isFocused) onCardFocus(index, null) }
           .focusable(),
       )
     }

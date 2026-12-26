@@ -1,8 +1,10 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmod, mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import type { RequestHandler } from "express";
 import { OFFLINE_RELATED_FIELD } from "./addons.js";
 import { renameWithRetry } from "./fs-retry.js";
 import { log } from "./logger.js";
@@ -15,6 +17,18 @@ import { secureMode } from "./secure.js";
 import type { AppDatabase, Statement } from "./storage/app-database.js";
 import { TrackedMap } from "./storage/tracked-map.js";
 import type { MetaItem } from "./types.js";
+
+/** True while the current request sent `X-Artwork: proxied`. Any other value is ignored. */
+export const artworkAsked = new AsyncLocalStorage<boolean>();
+
+export const artworkRequests: RequestHandler = (req, _res, next) => {
+  artworkAsked.run(req.get("x-artwork") === "proxied", () => next());
+};
+
+/** Secure mode, or this request asked for pictures through the server. `always` still forces it. */
+function wantsProxied(always = false): boolean {
+  return always || secureMode() || artworkAsked.getStore() === true;
+}
 
 /**
  * Artwork from addons -- posters, backdrops, logos, episode stills -- used to be
@@ -512,7 +526,7 @@ export class ImageProxy {
    *  than the listing tile registers a separate entry, so a wider picture is its own file. */
   proxied(value?: string, width: number = TILE_WIDTH, always = false): string | undefined {
     if (!value) return value ?? undefined;
-    if ((!always && !secureMode()) || !/^https?:\/\//i.test(value)) return value;
+    if (!wantsProxied(always) || !/^https?:\/\//i.test(value)) return value;
     const target = artworkWidth(width);
     const id = idFor(value, target);
     const known = this.index.get(id);
@@ -563,7 +577,7 @@ export class ImageProxy {
     const duplicated = typeof item.background === "string" && item.background === item.poster;
     const carriesPrivateMeta = OFFLINE_RELATED_FIELD in item || "stremioOffline" in item;
     // Secure mode off still narrows a background: the page then loads it from the CDN itself.
-    if (!always && !secureMode()) {
+    if (!wantsProxied(always)) {
       if (background === item.background && !duplicated && !carriesPrivateMeta) return item;
       const next = { ...item, background: duplicated ? undefined : background };
       delete next[OFFLINE_RELATED_FIELD];
@@ -608,7 +622,7 @@ export class ImageProxy {
     videos?: Array<{ thumbnail?: string }>;
     seasons?: Array<{ poster?: string }>;
   }>(extras: T): T {
-    if (!secureMode()) return extras;
+    if (!wantsProxied()) return extras;
     const people = extras.people.map((person) => {
       const next = { ...person };
       if (typeof person.photo === "string") next.photo = this.proxied(person.photo);
@@ -654,7 +668,7 @@ export class ImageProxy {
       parts: Array<{ poster?: string }>;
     };
   }>(response: T): T {
-    if (!secureMode() || !response.series) return response;
+    if (!wantsProxied() || !response.series) return response;
     return {
       ...response,
       series: {
@@ -670,7 +684,7 @@ export class ImageProxy {
   }
 
   rewritePeople<T extends { people: Array<{ photo?: string }> }>(answer: T): T {
-    if (!secureMode()) return answer;
+    if (!wantsProxied()) return answer;
     return {
       ...answer,
       people: answer.people.map((person) => ({
@@ -684,7 +698,7 @@ export class ImageProxy {
     photo?: string;
     sections: Array<{ titles: Array<{ poster?: string; background?: string }> }>;
   }>(person: T): T {
-    if (!secureMode()) return person;
+    if (!wantsProxied()) return person;
     return {
       ...person,
       photo: typeof person.photo === "string" ? this.proxied(person.photo) : person.photo,

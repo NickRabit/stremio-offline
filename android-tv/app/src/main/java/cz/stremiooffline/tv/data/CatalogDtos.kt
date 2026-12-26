@@ -20,6 +20,8 @@ data class CatalogDto(
   val label: String get() = "$addonName · ${name ?: id}"
   val genreExtra: CatalogExtraDto? get() = extra?.firstOrNull { it.name == "genre" }
   val genreOptions: List<String> get() = genreExtra?.options.orEmpty()
+  /** The genre the server fills a Home row with when the catalogue needs one. */
+  val homeGenre: String get() = if (genreExtra?.isRequired == true) genreOptions.firstOrNull().orEmpty() else ""
 }
 
 @Serializable

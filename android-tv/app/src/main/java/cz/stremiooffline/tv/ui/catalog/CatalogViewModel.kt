@@ -15,6 +15,15 @@ import cz.stremiooffline.tv.ui.components.serverAway
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
+data class CatalogRef(
+  val addonKey: String,
+  val type: String,
+  val id: String,
+)
+
+private fun List<CatalogDto>.placeOf(ref: CatalogRef): Int =
+  indexOfFirst { it.addonKey == ref.addonKey && it.type == ref.type && it.id == ref.id }
+
 data class CatalogState(
   val catalogs: List<CatalogDto> = emptyList(),
   val catalogIndex: Int = 0,
@@ -45,6 +54,7 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
 
   private var started = false
   private var job: Job? = null
+  private var pendingOpen: CatalogRef? = null
 
   fun start() {
     if (started) return
@@ -57,18 +67,42 @@ class CatalogViewModel(private val api: CatalogApi) : ViewModel() {
         state = state.copy(loading = false, error = true, away = error.serverAway)
         return@launch
       }
-      state = state.copy(catalogs = catalogs, catalogIndex = 0, genre = "")
+      val requested = pendingOpen
+      pendingOpen = null
+      val index = requested?.let(catalogs::placeOf) ?: 0
+      if (index < 0) {
+        state = state.copy(catalogs = catalogs, catalogIndex = index, items = emptyList(), loading = false, hasMore = false, error = true, away = false)
+        return@launch
+      }
+      state = state.copy(catalogs = catalogs, catalogIndex = index, genre = if (requested == null) "" else catalogs[index].homeGenre)
       if (catalogs.isNotEmpty()) load(reset = true) else state = state.copy(loading = false, hasMore = false)
     }
   }
 
+  /** Opens one catalogue from Home. While the list is still loading, [start] applies it; a list
+   *  that does not know the catalogue is read again. */
+  fun open(ref: CatalogRef) {
+    val index = state.catalogs.placeOf(ref)
+    if (index >= 0) return select(index, reset = true, genre = state.catalogs[index].homeGenre)
+    pendingOpen = ref
+    if (state.catalogs.isEmpty() && state.loading) return
+    job?.cancel()
+    started = false
+    state = state.copy(items = emptyList(), skip = 0, hasMore = true, loadingMore = false, appendFailed = false)
+    start()
+  }
+
   fun select(index: Int) {
-    if (index !in state.catalogs.indices || index == state.catalogIndex) return
+    select(index, reset = false)
+  }
+
+  private fun select(index: Int, reset: Boolean, genre: String = "") {
+    if (index !in state.catalogs.indices || (!reset && index == state.catalogIndex)) return
     job?.cancel()
     // A genre belongs to one catalogue; a different one starts on the web's "All".
     state = state.copy(
       catalogIndex = index,
-      genre = "",
+      genre = genre,
       items = emptyList(),
       skip = 0,
       hasMore = true,

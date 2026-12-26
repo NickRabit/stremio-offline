@@ -90,6 +90,7 @@ import cz.stremiooffline.tv.ui.components.BrandMark
 import cz.stremiooffline.tv.ui.components.outlineIcon
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailArgs
 import cz.stremiooffline.tv.ui.catalog.CatalogDetailScreen
+import cz.stremiooffline.tv.ui.catalog.CatalogRef
 import cz.stremiooffline.tv.ui.catalog.LocalPlayerCovers
 import cz.stremiooffline.tv.ui.catalog.CatalogueNextBridge
 import cz.stremiooffline.tv.playback.CatalogueNext
@@ -114,6 +115,7 @@ import cz.stremiooffline.tv.ui.downloads.DownloadsScreen
 import cz.stremiooffline.tv.ui.downloads.hasActiveDownloads
 import cz.stremiooffline.tv.ui.favorites.FavoritesRoute
 import cz.stremiooffline.tv.ui.home.HomeAction
+import cz.stremiooffline.tv.ui.home.HomeSectionTarget
 import cz.stremiooffline.tv.ui.home.HomeScreen
 import cz.stremiooffline.tv.ui.idle.IdleHost
 import cz.stremiooffline.tv.ui.library.LibraryRoute
@@ -300,6 +302,7 @@ fun Shell(
   // it, so a late answer never opens a detail over what the viewer moved on to.
   val detailLookup = remember { DetailLookup() }
   var catalogDetail by remember { mutableStateOf<CatalogDetailArgs?>(null) }
+  var catalogTarget by remember { mutableStateOf<CatalogRef?>(null) }
   val catalogStack = remember { CatalogDetailStack() }
   var personScreen by remember { mutableStateOf<PersonArgs?>(null) }
   var rowScreen by remember { mutableStateOf<AddonRowArgs?>(null) }
@@ -553,6 +556,17 @@ fun Shell(
       is HomeAction.OpenDetail -> openLibraryDetail(action.detail)
       is HomeAction.OpenCatalog -> openCatalog(action.args)
       is HomeAction.OpenRemote -> openRemoteDetail(action.data)
+      is HomeAction.OpenSection -> shellState.pick(
+        when (action.target) {
+          HomeSectionTarget.Resume -> Section.Resume
+          HomeSectionTarget.Favorites -> Section.Favorites
+          HomeSectionTarget.Library -> Section.Library
+        },
+      )
+      is HomeAction.OpenCatalogSection -> {
+        catalogTarget = action.catalogue
+        shellState.pick(Section.Catalog)
+      }
     }
   }
   WatchNextEffects(
@@ -771,6 +785,8 @@ fun Shell(
           },
           imageUrl = { path -> path?.let(api::url) },
           restoreToken = returnToken,
+          openCatalog = catalogTarget,
+          onOpenCatalogConsumed = { catalogTarget = null },
         )
         Section.Search -> {
           if (child || searchOrigin == SearchOrigin.Library || searchEverywhereEnabled) {

@@ -1,0 +1,4263 @@
+{
+  "colors": {
+    "Bg": "FF0B0E13",
+    "Panel": "FF141922",
+    "Panel2": "FF1B222D",
+    "Line": "FF29313E",
+    "Text": "FFF1F4F8",
+    "Muted": "FF929EAE",
+    "Accent": "FFFF5B38",
+    "Accent2": "FFFF795C",
+    "Plum": "FFA83C79",
+    "Green": "FF42CE91",
+    "Red": "FFF06A76",
+    "Gold": "FFE9B560"
+  },
+  "icons": {
+    "rail-search": [
+      [
+        "M",
+        4,
+        11
+      ],
+      [
+        "A",
+        7,
+        7,
+        0,
+        1,
+        1,
+        18,
+        11
+      ],
+      [
+        "A",
+        7,
+        7,
+        0,
+        1,
+        1,
+        4,
+        11
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        20,
+        20
+      ],
+      [
+        "L",
+        16.5,
+        16.5
+      ]
+    ],
+    "rail-home": [
+      [
+        "M",
+        3,
+        10.5
+      ],
+      [
+        "L",
+        12,
+        3
+      ],
+      [
+        "L",
+        21,
+        10.5
+      ],
+      [
+        "M",
+        5,
+        9
+      ],
+      [
+        "L",
+        5,
+        21
+      ],
+      [
+        "L",
+        10,
+        21
+      ],
+      [
+        "L",
+        10,
+        15
+      ],
+      [
+        "L",
+        14,
+        15
+      ],
+      [
+        "L",
+        14,
+        21
+      ],
+      [
+        "L",
+        19,
+        21
+      ],
+      [
+        "L",
+        19,
+        9
+      ]
+    ],
+    "rail-catalog": [
+      [
+        "M",
+        5,
+        4
+      ],
+      [
+        "L",
+        5,
+        20
+      ],
+      [
+        "M",
+        10,
+        4
+      ],
+      [
+        "L",
+        10,
+        20
+      ],
+      [
+        "M",
+        15,
+        4.5
+      ],
+      [
+        "L",
+        20,
+        19.5
+      ]
+    ],
+    "rail-library": [
+      [
+        "M",
+        5,
+        12
+      ],
+      [
+        "L",
+        19,
+        12
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        1,
+        21,
+        14
+      ],
+      [
+        "L",
+        21,
+        18
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        1,
+        19,
+        20
+      ],
+      [
+        "L",
+        5,
+        20
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        1,
+        3,
+        18
+      ],
+      [
+        "L",
+        3,
+        14
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        1,
+        5,
+        12
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        5.5,
+        12
+      ],
+      [
+        "L",
+        8,
+        5
+      ],
+      [
+        "L",
+        16,
+        5
+      ],
+      [
+        "L",
+        18.5,
+        12
+      ],
+      [
+        "M",
+        7,
+        16
+      ],
+      [
+        "L",
+        7.01,
+        16
+      ]
+    ],
+    "rail-history": [
+      [
+        "M",
+        12,
+        3
+      ],
+      [
+        "A",
+        9,
+        9,
+        0,
+        1,
+        1,
+        12,
+        21
+      ],
+      [
+        "A",
+        9,
+        9,
+        0,
+        1,
+        1,
+        12,
+        3
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        12,
+        7
+      ],
+      [
+        "L",
+        12,
+        12
+      ],
+      [
+        "L",
+        15.5,
+        14
+      ]
+    ],
+    "rail-star": [
+      [
+        "M",
+        12,
+        3.5
+      ],
+      [
+        "L",
+        14.6,
+        9
+      ],
+      [
+        "L",
+        20.6,
+        9.9
+      ],
+      [
+        "L",
+        16.3,
+        14.1
+      ],
+      [
+        "L",
+        17.3,
+        20
+      ],
+      [
+        "L",
+        12,
+        17.2
+      ],
+      [
+        "L",
+        6.7,
+        20
+      ],
+      [
+        "L",
+        7.7,
+        14.1
+      ],
+      [
+        "L",
+        3.4,
+        9.9
+      ],
+      [
+        "L",
+        9.4,
+        9
+      ],
+      [
+        "Z"
+      ]
+    ],
+    "rail-list": [
+      [
+        "M",
+        5,
+        7
+      ],
+      [
+        "L",
+        19,
+        7
+      ],
+      [
+        "M",
+        5,
+        12
+      ],
+      [
+        "L",
+        19,
+        12
+      ],
+      [
+        "M",
+        5,
+        17
+      ],
+      [
+        "L",
+        19,
+        17
+      ],
+      [
+        "M",
+        3,
+        7
+      ],
+      [
+        "L",
+        3.01,
+        7
+      ],
+      [
+        "M",
+        3,
+        12
+      ],
+      [
+        "L",
+        3.01,
+        12
+      ],
+      [
+        "M",
+        3,
+        17
+      ],
+      [
+        "L",
+        3.01,
+        17
+      ]
+    ],
+    "rail-download": [
+      [
+        "M",
+        12,
+        4
+      ],
+      [
+        "L",
+        12,
+        15
+      ],
+      [
+        "M",
+        7,
+        10
+      ],
+      [
+        "L",
+        12,
+        15
+      ],
+      [
+        "L",
+        17,
+        10
+      ],
+      [
+        "M",
+        5,
+        19
+      ],
+      [
+        "L",
+        19,
+        19
+      ]
+    ],
+    "replay": [
+      [
+        "M",
+        1,
+        4
+      ],
+      [
+        "L",
+        1,
+        10
+      ],
+      [
+        "L",
+        7,
+        10
+      ],
+      [
+        "M",
+        3.51,
+        15
+      ],
+      [
+        "A",
+        9,
+        9,
+        0,
+        1,
+        0,
+        5.64,
+        5.64
+      ],
+      [
+        "L",
+        1,
+        10
+      ]
+    ],
+    "eye": [
+      [
+        "M",
+        2,
+        12
+      ],
+      [
+        "C",
+        4.5,
+        7,
+        8,
+        5,
+        12,
+        5
+      ],
+      [
+        "C",
+        16,
+        5,
+        19.5,
+        7,
+        22,
+        12
+      ],
+      [
+        "C",
+        19.5,
+        17,
+        16,
+        19,
+        12,
+        19
+      ],
+      [
+        "C",
+        8,
+        19,
+        4.5,
+        17,
+        2,
+        12
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        15,
+        12
+      ],
+      [
+        "A",
+        3,
+        3,
+        0,
+        0,
+        1,
+        9,
+        12
+      ],
+      [
+        "A",
+        3,
+        3,
+        0,
+        0,
+        1,
+        15,
+        12
+      ]
+    ],
+    "eye-off": [
+      [
+        "M",
+        2,
+        12
+      ],
+      [
+        "C",
+        4.5,
+        7,
+        8,
+        5,
+        12,
+        5
+      ],
+      [
+        "C",
+        16,
+        5,
+        19.5,
+        7,
+        22,
+        12
+      ],
+      [
+        "C",
+        19.5,
+        17,
+        16,
+        19,
+        12,
+        19
+      ],
+      [
+        "C",
+        8,
+        19,
+        4.5,
+        17,
+        2,
+        12
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        15,
+        12
+      ],
+      [
+        "A",
+        3,
+        3,
+        0,
+        0,
+        1,
+        9,
+        12
+      ],
+      [
+        "A",
+        3,
+        3,
+        0,
+        0,
+        1,
+        15,
+        12
+      ],
+      [
+        "M",
+        3,
+        3
+      ],
+      [
+        "L",
+        21,
+        21
+      ]
+    ],
+    "bell": [
+      [
+        "M",
+        10.268,
+        21
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        0,
+        13.732,
+        21
+      ],
+      [
+        "M",
+        3.262,
+        15.326
+      ],
+      [
+        "A",
+        1,
+        1,
+        0,
+        0,
+        0,
+        4,
+        17
+      ],
+      [
+        "L",
+        20,
+        17
+      ],
+      [
+        "A",
+        1,
+        1,
+        0,
+        0,
+        0,
+        20.74,
+        15.327
+      ],
+      [
+        "C",
+        19.41,
+        13.956,
+        18,
+        12.499,
+        18,
+        8
+      ],
+      [
+        "A",
+        6,
+        6,
+        0,
+        0,
+        0,
+        6,
+        8
+      ],
+      [
+        "C",
+        6,
+        12.499,
+        4.589,
+        13.956,
+        3.262,
+        15.326
+      ],
+      [
+        "Z"
+      ]
+    ],
+    "bell-ring": [
+      [
+        "M",
+        10.268,
+        21
+      ],
+      [
+        "A",
+        2,
+        2,
+        0,
+        0,
+        0,
+        13.732,
+        21
+      ],
+      [
+        "M",
+        22,
+        8
+      ],
+      [
+        "C",
+        22,
+        5.7,
+        21.2,
+        3.7,
+        20,
+        2
+      ],
+      [
+        "M",
+        3.262,
+        15.326
+      ],
+      [
+        "A",
+        1,
+        1,
+        0,
+        0,
+        0,
+        4,
+        17
+      ],
+      [
+        "L",
+        20,
+        17
+      ],
+      [
+        "A",
+        1,
+        1,
+        0,
+        0,
+        0,
+        20.74,
+        15.327
+      ],
+      [
+        "C",
+        19.41,
+        13.956,
+        18,
+        12.499,
+        18,
+        8
+      ],
+      [
+        "A",
+        6,
+        6,
+        0,
+        0,
+        0,
+        6,
+        8
+      ],
+      [
+        "C",
+        6,
+        12.499,
+        4.589,
+        13.956,
+        3.262,
+        15.326
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        4,
+        2
+      ],
+      [
+        "C",
+        2.8,
+        3.7,
+        2,
+        5.7,
+        2,
+        8
+      ]
+    ],
+    "forget": [
+      [
+        "M",
+        3,
+        6
+      ],
+      [
+        "L",
+        21,
+        6
+      ],
+      [
+        "M",
+        5,
+        6
+      ],
+      [
+        "L",
+        6,
+        20
+      ],
+      [
+        "L",
+        18,
+        20
+      ],
+      [
+        "L",
+        19,
+        6
+      ],
+      [
+        "M",
+        9,
+        6
+      ],
+      [
+        "L",
+        9,
+        3.5
+      ],
+      [
+        "L",
+        15,
+        3.5
+      ],
+      [
+        "L",
+        15,
+        6
+      ],
+      [
+        "M",
+        10,
+        10.5
+      ],
+      [
+        "L",
+        10,
+        16
+      ],
+      [
+        "M",
+        14,
+        10.5
+      ],
+      [
+        "L",
+        14,
+        16
+      ]
+    ],
+    "download": [
+      [
+        "M",
+        12,
+        3.5
+      ],
+      [
+        "L",
+        12,
+        15
+      ],
+      [
+        "M",
+        7,
+        10
+      ],
+      [
+        "L",
+        12,
+        15
+      ],
+      [
+        "L",
+        17,
+        10
+      ],
+      [
+        "M",
+        4,
+        20
+      ],
+      [
+        "L",
+        20,
+        20
+      ]
+    ],
+    "check": [
+      [
+        "M",
+        5,
+        12.5
+      ],
+      [
+        "L",
+        10,
+        17.5
+      ],
+      [
+        "L",
+        19,
+        7
+      ]
+    ],
+    "folder": [
+      [
+        "M",
+        3,
+        7
+      ],
+      [
+        "L",
+        10,
+        7
+      ],
+      [
+        "L",
+        12,
+        9.5
+      ],
+      [
+        "L",
+        21,
+        9.5
+      ],
+      [
+        "L",
+        21,
+        19
+      ],
+      [
+        "L",
+        3,
+        19
+      ],
+      [
+        "Z"
+      ]
+    ],
+    "film": [
+      [
+        "M",
+        4,
+        3
+      ],
+      [
+        "L",
+        20,
+        3
+      ],
+      [
+        "L",
+        20,
+        21
+      ],
+      [
+        "L",
+        4,
+        21
+      ],
+      [
+        "Z"
+      ],
+      [
+        "M",
+        8,
+        3
+      ],
+      [
+        "L",
+        8,
+        21
+      ],
+      [
+        "M",
+        16,
+        3
+      ],
+      [
+        "L",
+        16,
+        21
+      ],
+      [
+        "M",
+        4,
+        8
+      ],
+      [
+        "L",
+        8,
+        8
+      ],
+      [
+        "M",
+        4,
+        16
+      ],
+      [
+        "L",
+        8,
+        16
+      ],
+      [
+        "M",
+        16,
+        8
+      ],
+      [
+        "L",
+        20,
+        8
+      ],
+      [
+        "M",
+        16,
+        16
+      ],
+      [
+        "L",
+        20,
+        16
+      ],
+      [
+        "M",
+        4,
+        12
+      ],
+      [
+        "L",
+        20,
+        12
+      ]
+    ],
+    "shuffle": [
+      [
+        "M",
+        16,
+        3
+      ],
+      [
+        "L",
+        21,
+        3
+      ],
+      [
+        "L",
+        21,
+        8
+      ],
+      [
+        "M",
+        4,
+        20
+      ],
+      [
+        "L",
+        21,
+        3
+      ],
+      [
+        "M",
+        21,
+        16
+      ],
+      [
+        "L",
+        21,
+        21
+      ],
+      [
+        "L",
+        16,
+        21
+      ],
+      [
+        "M",
+        15,
+        15
+      ],
+      [
+        "L",
+        21,
+        21
+      ],
+      [
+        "M",
+        4,
+        4
+      ],
+      [
+        "L",
+        9,
+        9
+      ]
+    ],
+    "list-add": [
+      [
+        "M",
+        5,
+        7
+      ],
+      [
+        "L",
+        17,
+        7
+      ],
+      [
+        "M",
+        5,
+        12
+      ],
+      [
+        "L",
+        14,
+        12
+      ],
+      [
+        "M",
+        5,
+        17
+      ],
+      [
+        "L",
+        11,
+        17
+      ],
+      [
+        "M",
+        18,
+        12
+      ],
+      [
+        "L",
+        18,
+        20
+      ],
+      [
+        "M",
+        14,
+        16
+      ],
+      [
+        "L",
+        22,
+        16
+      ]
+    ],
+    "status": [
+      [
+        "M",
+        6,
+        3
+      ],
+      [
+        "L",
+        18,
+        3
+      ],
+      [
+        "L",
+        18,
+        21
+      ],
+      [
+        "L",
+        12,
+        17
+      ],
+      [
+        "L",
+        6,
+        21
+      ],
+      [
+        "Z"
+      ]
+    ],
+    "reset": [
+      [
+        "M",
+        3,
+        12
+      ],
+      [
+        "A",
+        9,
+        9,
+        0,
+        1,
+        0,
+        12,
+        3
+      ],
+      [
+        "A",
+        9.75,
+        9.75,
+        0,
+        0,
+        0,
+        5.26,
+        5.74
+      ],
+      [
+        "L",
+        3,
+        8
+      ],
+      [
+        "M",
+        3,
+        3
+      ],
+      [
+        "L",
+        3,
+        8
+      ],
+      [
+        "L",
+        8,
+        8
+      ]
+    ]
+  },
+  "strings": {
+    "auth_add_account": [
+      33576,
+      "Add account",
+      "Přidat účet"
+    ],
+    "auth_brand_eyebrow": [
+      33577,
+      "HOME MEDIA LIBRARY",
+      "DOMÁCÍ MEDIATÉKA"
+    ],
+    "auth_code_title": [
+      33578,
+      "Two-factor sign-in",
+      "Dvoufázové přihlášení"
+    ],
+    "auth_language": [
+      33114,
+      "Language",
+      "Jazyk"
+    ],
+    "auth_password": [
+      33579,
+      "Password",
+      "Heslo"
+    ],
+    "auth_sign_in": [
+      33580,
+      "Sign in",
+      "Přihlásit se"
+    ],
+    "auth_sign_out": [
+      33377,
+      "Sign out",
+      "Odhlásit se"
+    ],
+    "auth_signed_in_as": [
+      33378,
+      "Signed in as %s",
+      "Přihlášen jako %s"
+    ],
+    "auth_username": [
+      33581,
+      "Username",
+      "Uživatelské jméno"
+    ],
+    "avatar_change": [
+      33498,
+      "Change picture",
+      "Změnit obrázek"
+    ],
+    "avatar_pick": [
+      33499,
+      "Pick a picture",
+      "Vyberte obrázek"
+    ],
+    "avatar_title": [
+      33521,
+      "Profile picture",
+      "Profilový obrázek"
+    ],
+    "avatar_use_initial": [
+      33500,
+      "Use the initial",
+      "Použít písmeno"
+    ],
+    "bulk_add": [
+      33270,
+      "Add to queue",
+      "Přidat do fronty"
+    ],
+    "bulk_title_episode": [
+      33271,
+      "Download episode",
+      "Stažení dílu"
+    ],
+    "bulk_title_movie": [
+      33272,
+      "Download film",
+      "Stažení filmu"
+    ],
+    "catalog_all_addons": [
+      33436,
+      "all addons",
+      "všech doplňcích"
+    ],
+    "catalog_all_catalogs": [
+      33437,
+      "All catalogs",
+      "Všechny katalogy"
+    ],
+    "catalog_all_genres": [
+      33001,
+      "All",
+      "Všechny"
+    ],
+    "catalog_genre": [
+      33002,
+      "Genre",
+      "Žánr"
+    ],
+    "catalog_only_when_picked": [
+      33438,
+      "Only searched when picked",
+      "Prohledá se jen při ručním výběru"
+    ],
+    "catalog_search_scope": [
+      33439,
+      "Where to search",
+      "Kde hledat"
+    ],
+    "catalog_suggest_recent": [
+      33440,
+      "Recent search",
+      "Nedávné hledání"
+    ],
+    "catalog_title": [
+      33003,
+      "What do you want to watch?",
+      "Co chcete sledovat?"
+    ],
+    "catalog_type": [
+      33441,
+      "Type",
+      "Typ"
+    ],
+    "catalog_type_movie": [
+      33004,
+      "movie",
+      "film"
+    ],
+    "catalog_type_series": [
+      33005,
+      "series",
+      "seriál"
+    ],
+    "common_cancel": [
+      33115,
+      "Cancel",
+      "Zrušit"
+    ],
+    "common_loading": [
+      33116,
+      "Loading…",
+      "Načítám…"
+    ],
+    "common_remove": [
+      33442,
+      "Remove",
+      "Odebrat"
+    ],
+    "common_retry": [
+      33379,
+      "Try again",
+      "Zkusit znovu"
+    ],
+    "common_save": [
+      33273,
+      "Save",
+      "Uložit"
+    ],
+    "common_sorting": [
+      33117,
+      "Sorting",
+      "Řazení"
+    ],
+    "detail_action_favorite": [
+      33006,
+      "Favourite",
+      "Oblíbené"
+    ],
+    "detail_action_folder": [
+      33007,
+      "Folder",
+      "Složka"
+    ],
+    "detail_action_from_start": [
+      33008,
+      "From start",
+      "Od začátku"
+    ],
+    "detail_action_list": [
+      33009,
+      "To list",
+      "Do seznamu"
+    ],
+    "detail_action_unwatched": [
+      33010,
+      "Unwatched",
+      "Nezhlédnuto"
+    ],
+    "detail_action_watched": [
+      33011,
+      "Watched",
+      "Zhlédnuto"
+    ],
+    "detail_in_library": [
+      33118,
+      "In a library",
+      "V knihovně"
+    ],
+    "detail_next_episode": [
+      33119,
+      "Next episode %s · %s",
+      "Další díl %s · %s"
+    ],
+    "detail_original_language": [
+      33120,
+      "Original language %s",
+      "Původní jazyk %s"
+    ],
+    "detail_original_title": [
+      33121,
+      "Original title %s",
+      "Původní název %s"
+    ],
+    "detail_people": [
+      33122,
+      "Cast and crew",
+      "Herci a tvůrci"
+    ],
+    "detail_people_hint_tv": [
+      33123,
+      "OK searches for the name",
+      "OK vyhledá jméno v katalozích"
+    ],
+    "detail_related": [
+      33079,
+      "More like this",
+      "Podobné tituly"
+    ],
+    "detail_role_creator": [
+      33124,
+      "Created by",
+      "Tvůrce"
+    ],
+    "detail_role_director": [
+      33125,
+      "Director",
+      "Režie"
+    ],
+    "detail_role_novel": [
+      33126,
+      "Novel",
+      "Předloha"
+    ],
+    "detail_role_writer": [
+      33127,
+      "Writer",
+      "Scénář"
+    ],
+    "detail_row_cast": [
+      33493,
+      "With %s",
+      "Hraje: %s"
+    ],
+    "detail_row_collection": [
+      33494,
+      "Collection: %s",
+      "Kolekce: %s"
+    ],
+    "detail_row_empty": [
+      33495,
+      "No titles here.",
+      "Nic tu není."
+    ],
+    "detail_row_failed": [
+      33012,
+      "These titles could not be loaded.",
+      "Tituly se nepodařilo načíst."
+    ],
+    "detail_row_show_all": [
+      33078,
+      "Show all",
+      "Zobrazit vše"
+    ],
+    "detail_row_studio": [
+      33496,
+      "Studio: %s",
+      "Studio: %s"
+    ],
+    "detail_video_behind_the_scenes": [
+      33128,
+      "Behind the scenes",
+      "Ze zákulisí"
+    ],
+    "detail_video_clip": [
+      33129,
+      "Clip",
+      "Ukázka"
+    ],
+    "detail_video_featurette": [
+      33130,
+      "Featurette",
+      "Bonus"
+    ],
+    "detail_video_teaser": [
+      33131,
+      "Teaser",
+      "Teaser"
+    ],
+    "detail_video_trailer": [
+      33132,
+      "Trailer",
+      "Trailer"
+    ],
+    "detail_videos": [
+      33133,
+      "Trailers and extras",
+      "Trailery a bonusy"
+    ],
+    "detail_will_play": [
+      33134,
+      "Will play",
+      "Přehraje se"
+    ],
+    "downloads_empty_active": [
+      33210,
+      "No downloads running right now.",
+      "Právě neprobíhá žádné stahování."
+    ],
+    "downloads_status_checking": [
+      33211,
+      "Checking sources",
+      "Ověřuji zdroje"
+    ],
+    "downloads_status_downloading": [
+      33212,
+      "Downloading",
+      "Stahuji"
+    ],
+    "downloads_status_failed": [
+      33213,
+      "Error",
+      "Chyba"
+    ],
+    "downloads_status_paused": [
+      33214,
+      "Paused",
+      "Pozastaveno"
+    ],
+    "downloads_status_queued": [
+      33215,
+      "Queued",
+      "Ve frontě"
+    ],
+    "downloads_status_waiting": [
+      33216,
+      "Waiting for Real-Debrid",
+      "Čeká na Real-Debrid"
+    ],
+    "downloads_waiting_debrid": [
+      33217,
+      "Waiting for Real-Debrid.",
+      "Čeká na Real-Debrid."
+    ],
+    "episodes_bulk_added#few": [
+      33350,
+      "%s episodes added to the queue.",
+      "Do fronty přidány %s epizody."
+    ],
+    "episodes_bulk_added#one": [
+      33351,
+      "1 episode added to the queue.",
+      "Do fronty přidána 1 epizoda."
+    ],
+    "episodes_bulk_added#other": [
+      33352,
+      "%s episodes added to the queue.",
+      "Do fronty přidáno %s epizod."
+    ],
+    "episodes_bulk_skipped#few": [
+      33353,
+      "%s skipped, already queued.",
+      "%s přeskočeny, už jsou ve frontě."
+    ],
+    "episodes_bulk_skipped#one": [
+      33354,
+      "1 skipped, already queued.",
+      "1 přeskočena, už je ve frontě."
+    ],
+    "episodes_bulk_skipped#other": [
+      33355,
+      "%s skipped, already queued.",
+      "%s přeskočeno, už jsou ve frontě."
+    ],
+    "episodes_mark_failed": [
+      33135,
+      "The watched mark could not be saved.",
+      "Označení zhlédnutí se nepodařilo uložit."
+    ],
+    "episodes_mark_season_unwatched": [
+      33136,
+      "Mark season %s unwatched",
+      "Označit %s. sérii jako nezhlédnutou"
+    ],
+    "episodes_mark_season_watched": [
+      33137,
+      "Mark season %s watched",
+      "Označit %s. sérii jako zhlédnutou"
+    ],
+    "episodes_mark_show_unwatched": [
+      33138,
+      "Mark the whole series unwatched",
+      "Označit celý seriál jako nezhlédnutý"
+    ],
+    "episodes_mark_show_watched": [
+      33139,
+      "Mark the whole series watched",
+      "Označit celý seriál jako zhlédnutý"
+    ],
+    "episodes_mark_specials_unwatched": [
+      33140,
+      "Mark specials unwatched",
+      "Označit speciály jako nezhlédnuté"
+    ],
+    "episodes_mark_specials_watched": [
+      33141,
+      "Mark specials watched",
+      "Označit speciály jako zhlédnuté"
+    ],
+    "episodes_mark_up_to_watched": [
+      33142,
+      "Mark watched up to %s",
+      "Označit jako zhlédnuté až po %s"
+    ],
+    "episodes_rating": [
+      33497,
+      "Rating %s out of 10, TMDB",
+      "Hodnocení %s z 10, TMDB"
+    ],
+    "episodes_season_number": [
+      33080,
+      "Season %s",
+      "%s. série"
+    ],
+    "episodes_specials": [
+      33081,
+      "Specials",
+      "Speciály"
+    ],
+    "episodes_watched_menu": [
+      33143,
+      "Watched marks",
+      "Označení zhlédnutí"
+    ],
+    "err_bad_code": [
+      33582,
+      "That code is not right.",
+      "Kód nesouhlasí."
+    ],
+    "err_bad_credentials": [
+      33380,
+      "Wrong username or password.",
+      "Nesprávné jméno nebo heslo."
+    ],
+    "err_bad_pin": [
+      33381,
+      "Wrong PIN.",
+      "Nesprávný PIN."
+    ],
+    "err_bulk_remote_not_in_rules": [
+      33274,
+      "Your download rules do not allow copying from this library.",
+      "Vaše pravidla stahování nepovolují kopírování z této knihovny."
+    ],
+    "err_challenge_expired": [
+      33583,
+      "The sign-in took too long. Enter your password again.",
+      "Přihlášení trvalo příliš dlouho. Zadejte znovu heslo."
+    ],
+    "err_chosen_library_gone": [
+      33218,
+      "The library chosen for this download is gone.",
+      "Knihovna zvolená pro toto stahování už neexistuje."
+    ],
+    "err_debrid_timeout": [
+      33219,
+      "Real-Debrid did not finish the torrent in time.",
+      "Real-Debrid torrent nedokončil včas."
+    ],
+    "err_debrid_token_missing": [
+      33220,
+      "The Real-Debrid token is missing.",
+      "Chybí token Real-Debrid."
+    ],
+    "err_debrid_wrong_episode": [
+      33221,
+      "Real-Debrid resolved a different episode.",
+      "Real-Debrid vyřešil jiný díl."
+    ],
+    "err_download_cleanup_failed": [
+      33222,
+      "Could not remove the previous download's temporary files. Check storage access and retry.",
+      "Nepodařilo se odstranit dočasné soubory předchozího stahování. Zkontrolujte přístup k úložišti a zkuste to znovu."
+    ],
+    "err_download_incomplete": [
+      33223,
+      "The downloaded file is not complete.",
+      "Stažený soubor není celý."
+    ],
+    "err_download_library_not_allowed": [
+      33275,
+      "This account may not download to the library.",
+      "Tento účet nesmí stahovat do knihovny."
+    ],
+    "err_library_not_writable": [
+      33224,
+      "The library cannot be written to.",
+      "Do knihovny nejde zapisovat."
+    ],
+    "err_media_server_unavailable": [
+      33225,
+      "The media server is unavailable.",
+      "Mediální server není dostupný."
+    ],
+    "err_no_matching_source": [
+      33226,
+      "No matching source was found.",
+      "Nenašel se žádný vyhovující zdroj."
+    ],
+    "err_no_space": [
+      33227,
+      "No space left on the disk.",
+      "Na disku není místo."
+    ],
+    "err_person_lookup_failed": [
+      33267,
+      "The filmography could not be loaded. Try again later.",
+      "Filmografii se nepodařilo načíst. Zkuste to později."
+    ],
+    "err_person_unavailable": [
+      33268,
+      "Nothing is known about this person.",
+      "O této osobě nejsou žádné údaje."
+    ],
+    "err_profile_unavailable": [
+      33382,
+      "That profile is not available.",
+      "Tento profil není k dispozici."
+    ],
+    "err_quota_spent": [
+      33228,
+      "The disk quota is used up.",
+      "Vyčerpaná disková kvóta."
+    ],
+    "err_restricted": [
+      33599,
+      "This instance is in restricted mode.",
+      "Tato instance běží v omezeném režimu."
+    ],
+    "err_sign_in_banned": [
+      33584,
+      "Sign-in from this address is blocked. Try again in %s s.",
+      "Přihlášení z této adresy je zablokované. Zkuste to za %s s."
+    ],
+    "err_sign_in_banned_permanent": [
+      33585,
+      "Sign-in from this address is blocked.",
+      "Přihlášení z této adresy je zablokované."
+    ],
+    "err_sign_in_unavailable": [
+      33586,
+      "Sign-in is temporarily unavailable. Try again later.",
+      "Přihlášení je dočasně nedostupné. Zkuste to později."
+    ],
+    "err_source_connection_lost": [
+      33229,
+      "The connection to the source keeps failing.",
+      "Spojení se zdrojem se nedaří navázat nebo udržet."
+    ],
+    "err_source_http": [
+      33230,
+      "The source answered with error HTTP %s.",
+      "Zdroj odpověděl chybou HTTP %s."
+    ],
+    "err_source_stalled": [
+      33231,
+      "The source stopped sending data.",
+      "Zdroj přestal posílat data."
+    ],
+    "err_storage_unresponsive": [
+      33232,
+      "The storage is not responding.",
+      "Úložiště neodpovídá."
+    ],
+    "err_too_many_attempts": [
+      33383,
+      "Too many failed attempts. Try again in %s s.",
+      "Příliš mnoho neúspěšných pokusů. Zkuste to za %s s."
+    ],
+    "favorites_empty_all_text": [
+      33090,
+      "Star a film or a series and it appears here.",
+      "Označte film nebo seriál hvězdičkou a objeví se tady."
+    ],
+    "favorites_empty_movies_text": [
+      33091,
+      "Star a film and it appears here.",
+      "Označte film hvězdičkou a objeví se tady."
+    ],
+    "favorites_empty_series_text": [
+      33092,
+      "Star a series and it appears here.",
+      "Označte seriál hvězdičkou a objeví se tady."
+    ],
+    "favorites_title": [
+      33093,
+      "Favourites",
+      "Oblíbené"
+    ],
+    "follow_ahead_count#few": [
+      33356,
+      "%s episodes",
+      "%s díly"
+    ],
+    "follow_ahead_count#one": [
+      33357,
+      "%s episode",
+      "%s díl"
+    ],
+    "follow_ahead_count#other": [
+      33358,
+      "%s episodes",
+      "%s dílů"
+    ],
+    "follow_auto_disable": [
+      33276,
+      "Stop automatic downloads",
+      "Vypnout automatické stahování"
+    ],
+    "follow_auto_edit": [
+      33277,
+      "Change settings…",
+      "Změnit nastavení…"
+    ],
+    "follow_auto_enable": [
+      33278,
+      "Download new episodes automatically…",
+      "Automaticky stahovat nové díly…"
+    ],
+    "follow_auto_on_hint": [
+      33279,
+      "New episodes download automatically",
+      "Nové díly se stahují automaticky"
+    ],
+    "follow_auto_summary": [
+      33280,
+      "%s, into %s",
+      "%s, do knihovny %s"
+    ],
+    "follow_count_completed": [
+      33281,
+      "%s downloaded",
+      "staženo %s"
+    ],
+    "follow_count_queued": [
+      33282,
+      "%s queued",
+      "ve frontě %s"
+    ],
+    "follow_count_waiting": [
+      33283,
+      "%s waiting for a source",
+      "čeká na zdroj %s"
+    ],
+    "follow_create_title": [
+      33144,
+      "Follow series",
+      "Sledovat seriál"
+    ],
+    "follow_dialog_title": [
+      33145,
+      "Following",
+      "Sledování seriálu"
+    ],
+    "follow_follow": [
+      33146,
+      "Follow",
+      "Sledovat"
+    ],
+    "follow_follow_and_download": [
+      33284,
+      "Follow and download",
+      "Sledovat a stahovat"
+    ],
+    "follow_followed": [
+      33285,
+      "You are following this series. New episodes appear on the Following page.",
+      "Seriál sledujete. Nové díly uvidíte na stránce Sledované."
+    ],
+    "follow_following": [
+      33147,
+      "Following",
+      "Sledujete"
+    ],
+    "follow_grace_summary#few": [
+      33359,
+      "waits %s days for %s",
+      "čeká %s dny na %s"
+    ],
+    "follow_grace_summary#one": [
+      33360,
+      "waits %s day for %s",
+      "čeká %s den na %s"
+    ],
+    "follow_grace_summary#other": [
+      33361,
+      "waits %s days for %s",
+      "čeká %s dní na %s"
+    ],
+    "follow_mode_download": [
+      33286,
+      "Download new episodes automatically",
+      "Automaticky stahovat nové díly"
+    ],
+    "follow_mode_download_hint": [
+      33287,
+      "Each new episode is downloaded once, as soon as a matching source appears.",
+      "Každý nový díl se stáhne jednou, jakmile se objeví vhodný zdroj."
+    ],
+    "follow_mode_notify": [
+      33288,
+      "Only tell me about new episodes",
+      "Jen upozorňovat na nové díly"
+    ],
+    "follow_mode_notify_hint": [
+      33289,
+      "New episodes show up on the Following page; nothing is downloaded.",
+      "Nové díly uvidíte na stránce Sledované, nic se nestahuje."
+    ],
+    "follow_next_episode": [
+      33290,
+      "Next episode: %s · %s",
+      "Další díl: %s · %s"
+    ],
+    "follow_no_next_episode": [
+      33291,
+      "No upcoming episode announced",
+      "Další díl zatím není ohlášen"
+    ],
+    "follow_paused": [
+      33148,
+      "Pause following",
+      "Pozastavit sledování"
+    ],
+    "follow_paused_badge": [
+      33149,
+      "Paused",
+      "Pozastaveno"
+    ],
+    "follow_preview_count": [
+      33292,
+      "%s already released episodes will download now.",
+      "Hned se stáhnou už vydané díly: %s."
+    ],
+    "follow_preview_none": [
+      33293,
+      "Nothing downloads right away.",
+      "Hned se nic stahovat nebude."
+    ],
+    "follow_setup_title": [
+      33294,
+      "Download new episodes automatically",
+      "Automatické stahování nových dílů"
+    ],
+    "follow_start_ahead": [
+      33295,
+      "Keep episodes ready from where I am watching",
+      "Mít připravené díly od místa, kde se dívám"
+    ],
+    "follow_start_ahead_summary#few": [
+      33362,
+      "%s episodes ahead of viewing",
+      "%s díly napřed podle sledování"
+    ],
+    "follow_start_ahead_summary#one": [
+      33363,
+      "%s episode ahead of viewing",
+      "%s díl napřed podle sledování"
+    ],
+    "follow_start_ahead_summary#other": [
+      33364,
+      "%s episodes ahead of viewing",
+      "%s dílů napřed podle sledování"
+    ],
+    "follow_start_from": [
+      33296,
+      "From %s",
+      "Od dílu %s"
+    ],
+    "follow_start_heading": [
+      33297,
+      "Where to start",
+      "Odkud začít"
+    ],
+    "follow_start_new": [
+      33298,
+      "Only episodes released from now on",
+      "Jen díly vydané od teď"
+    ],
+    "follow_unfollow": [
+      33150,
+      "Unfollow",
+      "Přestat sledovat"
+    ],
+    "follow_unfollow_confirm": [
+      33151,
+      "Stop following this series? Downloaded files stay in the library.",
+      "Přestat sledovat tento seriál? Stažené soubory v knihovně zůstanou."
+    ],
+    "genre_action": [
+      33013,
+      "Action",
+      "Akční"
+    ],
+    "genre_action_adventure": [
+      33014,
+      "Action & Adventure",
+      "Akční a dobrodružný"
+    ],
+    "genre_adventure": [
+      33015,
+      "Adventure",
+      "Dobrodružný"
+    ],
+    "genre_animation": [
+      33016,
+      "Animation",
+      "Animovaný"
+    ],
+    "genre_biography": [
+      33017,
+      "Biography",
+      "Životopisný"
+    ],
+    "genre_comedy": [
+      33018,
+      "Comedy",
+      "Komedie"
+    ],
+    "genre_crime": [
+      33019,
+      "Crime",
+      "Krimi"
+    ],
+    "genre_documentary": [
+      33020,
+      "Documentary",
+      "Dokumentární"
+    ],
+    "genre_drama": [
+      33021,
+      "Drama",
+      "Drama"
+    ],
+    "genre_family": [
+      33022,
+      "Family",
+      "Rodinný"
+    ],
+    "genre_fantasy": [
+      33023,
+      "Fantasy",
+      "Fantasy"
+    ],
+    "genre_film_noir": [
+      33024,
+      "Film noir",
+      "Film noir"
+    ],
+    "genre_game_show": [
+      33025,
+      "Game show",
+      "Soutěžní"
+    ],
+    "genre_history": [
+      33026,
+      "History",
+      "Historický"
+    ],
+    "genre_horror": [
+      33027,
+      "Horror",
+      "Horor"
+    ],
+    "genre_kids": [
+      33028,
+      "Kids",
+      "Pro děti"
+    ],
+    "genre_music": [
+      33029,
+      "Music",
+      "Hudební"
+    ],
+    "genre_musical": [
+      33030,
+      "Musical",
+      "Muzikál"
+    ],
+    "genre_mystery": [
+      33031,
+      "Mystery",
+      "Mysteriózní"
+    ],
+    "genre_news": [
+      33032,
+      "News",
+      "Zpravodajský"
+    ],
+    "genre_reality": [
+      33033,
+      "Reality",
+      "Reality show"
+    ],
+    "genre_romance": [
+      33034,
+      "Romance",
+      "Romantický"
+    ],
+    "genre_scifi": [
+      33035,
+      "Sci-Fi",
+      "Sci-fi"
+    ],
+    "genre_scifi_fantasy": [
+      33036,
+      "Sci-Fi & Fantasy",
+      "Sci-fi a fantasy"
+    ],
+    "genre_soap": [
+      33037,
+      "Soap",
+      "Telenovela"
+    ],
+    "genre_sport": [
+      33038,
+      "Sport",
+      "Sportovní"
+    ],
+    "genre_talk": [
+      33039,
+      "Talk show",
+      "Talk show"
+    ],
+    "genre_thriller": [
+      33040,
+      "Thriller",
+      "Thriller"
+    ],
+    "genre_tv_movie": [
+      33041,
+      "TV movie",
+      "Televizní film"
+    ],
+    "genre_war": [
+      33042,
+      "War",
+      "Válečný"
+    ],
+    "genre_war_politics": [
+      33043,
+      "War & Politics",
+      "Válka a politika"
+    ],
+    "genre_western": [
+      33044,
+      "Western",
+      "Western"
+    ],
+    "home_because": [
+      33045,
+      "Because you watched %s",
+      "Protože jste viděli %s"
+    ],
+    "home_because_row": [
+      33046,
+      "Because you watched",
+      "Protože jste viděli"
+    ],
+    "home_child_empty_text": [
+      33047,
+      "Whatever you watch shows up here.",
+      "Co si pustíš, najdeš potom tady."
+    ],
+    "home_continue": [
+      33048,
+      "Continue watching",
+      "Pokračovat ve sledování"
+    ],
+    "home_empty_text": [
+      33049,
+      "Download something or start watching, and it will show up here.",
+      "Něco si stáhněte nebo začněte sledovat a objeví se to tady."
+    ],
+    "home_empty_title": [
+      33050,
+      "Nothing here yet",
+      "Zatím tu nic není"
+    ],
+    "home_favorites": [
+      33051,
+      "Favourites",
+      "Oblíbené"
+    ],
+    "home_new_episode": [
+      33052,
+      "New episode",
+      "Nová epizoda"
+    ],
+    "home_new_episodes": [
+      33053,
+      "New episodes",
+      "Nové epizody"
+    ],
+    "home_next_episode": [
+      33054,
+      "Next episode",
+      "Další epizoda"
+    ],
+    "home_open_detail": [
+      33055,
+      "Open detail",
+      "Otevřít detail"
+    ],
+    "home_partial": [
+      33056,
+      "Some titles could not be checked.",
+      "Některé tituly se nepodařilo ověřit."
+    ],
+    "home_ready_to_play": [
+      33057,
+      "Ready to play",
+      "Připraveno k přehrání"
+    ],
+    "home_recent": [
+      33058,
+      "Recently added",
+      "Nedávno přidané"
+    ],
+    "home_retry": [
+      33059,
+      "Try again",
+      "Zkusit znovu"
+    ],
+    "home_row_failed": [
+      33060,
+      "This row could not load.",
+      "Tuto řadu se nepodařilo načíst."
+    ],
+    "home_to_confirm": [
+      33384,
+      "To confirm",
+      "K potvrzení"
+    ],
+    "home_tonight": [
+      33061,
+      "Tonight",
+      "Co dnes večer"
+    ],
+    "library_child_empty_text": [
+      33233,
+      "A grown-up chooses what goes into your library.",
+      "Co bude v knihovně, vybírá rodič."
+    ],
+    "library_play_random": [
+      33256,
+      "Play random",
+      "Přehrát náhodně"
+    ],
+    "library_play_random_empty": [
+      33257,
+      "Nothing to play here.",
+      "Tady není co přehrát."
+    ],
+    "library_unreachable": [
+      33234,
+      "Not reachable right now",
+      "Teď nedostupná"
+    ],
+    "library_unreachable_title": [
+      33258,
+      "The library is not reachable right now",
+      "Knihovna je teď nedostupná"
+    ],
+    "lists_add_to_title": [
+      33152,
+      "Add “%s” to a list",
+      "Přidat „%s“ do seznamu"
+    ],
+    "lists_count#few": [
+      33235,
+      "%s titles",
+      "%s tituly"
+    ],
+    "lists_count#one": [
+      33236,
+      "1 title",
+      "1 titul"
+    ],
+    "lists_count#other": [
+      33237,
+      "%s titles",
+      "%s titulů"
+    ],
+    "lists_empty": [
+      33094,
+      "No lists yet. Open a title and choose Add to list.",
+      "Zatím tu nejsou žádné seznamy. Otevřete titul a zvolte Přidat do seznamu."
+    ],
+    "lists_empty_list": [
+      33095,
+      "This list is empty.",
+      "Seznam je prázdný."
+    ],
+    "lists_linked": [
+      33096,
+      "MDBList",
+      "MDBList"
+    ],
+    "lists_own": [
+      33238,
+      "My lists",
+      "Moje seznamy"
+    ],
+    "lists_pin": [
+      33097,
+      "Pin to Home",
+      "Připnout na Domů"
+    ],
+    "lists_pinned": [
+      33098,
+      "On Home",
+      "Na Domů"
+    ],
+    "lists_shared": [
+      33239,
+      "Shared with me",
+      "Sdílené se mnou"
+    ],
+    "lists_shared_by": [
+      33099,
+      "From %s",
+      "Od %s"
+    ],
+    "lists_unavailable": [
+      33100,
+      "Lists cannot be stored on this server right now.",
+      "Seznamy teď na tomto serveru nelze ukládat."
+    ],
+    "lists_unpin": [
+      33101,
+      "Unpin from Home",
+      "Odepnout z Domů"
+    ],
+    "media_server_download_disabled": [
+      33508,
+      "Downloads are disabled for this server account.",
+      "Stahování je pro tento účet na serveru vypnuté."
+    ],
+    "media_server_empty_items": [
+      33259,
+      "Nothing to show in this library.",
+      "V této knihovně není co zobrazit."
+    ],
+    "media_server_empty_shared": [
+      33260,
+      "No media-server library is shared with this account.",
+      "S tímto účtem není sdílena žádná knihovna mediálního serveru."
+    ],
+    "media_server_error": [
+      33434,
+      "The media library could not be loaded.",
+      "Mediální knihovnu se nepodařilo načíst."
+    ],
+    "media_server_filter_all": [
+      33261,
+      "All",
+      "Vše"
+    ],
+    "media_server_filter_movies": [
+      33262,
+      "Movies",
+      "Filmy"
+    ],
+    "media_server_filter_series": [
+      33263,
+      "Series",
+      "Seriály"
+    ],
+    "media_server_personal_partial": [
+      33102,
+      "Some items could not be loaded.",
+      "Některé položky se nepodařilo načíst."
+    ],
+    "media_server_provider_unknown": [
+      33153,
+      "Media server",
+      "Mediální server"
+    ],
+    "media_server_source_badge": [
+      33082,
+      "Remote",
+      "Vzdálené"
+    ],
+    "media_server_tab_files": [
+      33264,
+      "Files",
+      "Soubory"
+    ],
+    "media_server_tab_servers": [
+      33265,
+      "Media servers",
+      "Mediální servery"
+    ],
+    "media_server_version_number": [
+      33509,
+      "Version %s",
+      "Verze %s"
+    ],
+    "media_server_versions": [
+      33510,
+      "Versions",
+      "Verze"
+    ],
+    "nav_catalog": [
+      33062,
+      "Catalog",
+      "Katalog"
+    ],
+    "nav_downloads": [
+      33063,
+      "Downloads",
+      "Stahování"
+    ],
+    "nav_favorites": [
+      33064,
+      "Favourites",
+      "Oblíbené"
+    ],
+    "nav_home": [
+      33065,
+      "Home",
+      "Domů"
+    ],
+    "nav_library": [
+      33066,
+      "Library",
+      "Knihovna"
+    ],
+    "nav_lists": [
+      33067,
+      "Lists",
+      "Seznamy"
+    ],
+    "nav_resume": [
+      33068,
+      "Continue watching",
+      "Pokračovat ve sledování"
+    ],
+    "nav_settings": [
+      33069,
+      "Settings",
+      "Nastavení"
+    ],
+    "pair_expires": [
+      33587,
+      "This code expires in %s seconds.",
+      "Platnost kódu vyprší za %s s."
+    ],
+    "pair_instructions": [
+      33588,
+      "Scan the QR code with your phone, or open Settings → Account → Pair a device and enter this code.",
+      "Naskenujte QR kód telefonem, nebo na telefonu otevřete Nastavení → Účet → Spárovat zařízení a zadejte tento kód."
+    ],
+    "person_acting": [
+      33154,
+      "Acting",
+      "Herectví"
+    ],
+    "person_back_to": [
+      33155,
+      "Back to %s",
+      "Zpět na %s"
+    ],
+    "person_crew": [
+      33156,
+      "Directing and writing",
+      "Režie a scénář"
+    ],
+    "person_empty": [
+      33157,
+      "TMDB lists no films or series for this person.",
+      "TMDB u této osoby neuvádí žádné filmy ani seriály."
+    ],
+    "person_hint_tv": [
+      33158,
+      "OK shows what the person made",
+      "OK ukáže, na čem se osoba podílela"
+    ],
+    "person_in_library": [
+      33159,
+      "In your library",
+      "Ve vaší knihovně"
+    ],
+    "person_label": [
+      33160,
+      "Filmography of %s",
+      "Filmografie: %s"
+    ],
+    "person_loading": [
+      33161,
+      "Loading the filmography…",
+      "Načítá se filmografie…"
+    ],
+    "person_movie": [
+      33162,
+      "Film",
+      "Film"
+    ],
+    "person_no_imdb": [
+      33163,
+      "TMDB knows no IMDb id for this title. Some sources may be missing.",
+      "TMDB pro tento titul nezná IMDb ID. Některé zdroje mohou chybět."
+    ],
+    "person_opening": [
+      33164,
+      "Opening…",
+      "Otevírá se…"
+    ],
+    "person_retry": [
+      33269,
+      "Try again",
+      "Zkusit znovu"
+    ],
+    "person_search_as_text": [
+      33165,
+      "Search for “%s” as text",
+      "Hledat „%s“ jako text"
+    ],
+    "person_series": [
+      33166,
+      "Series",
+      "Seriál"
+    ],
+    "person_title_count#few": [
+      33240,
+      "%s titles",
+      "%s tituly"
+    ],
+    "person_title_count#one": [
+      33241,
+      "%s title",
+      "%s titul"
+    ],
+    "person_title_count#other": [
+      33242,
+      "%s titles",
+      "%s titulů"
+    ],
+    "player_play": [
+      33083,
+      "Play",
+      "Přehrát"
+    ],
+    "player_play_now": [
+      33511,
+      "Play now",
+      "Přehrát hned"
+    ],
+    "player_skip_intro": [
+      33512,
+      "Skip intro",
+      "Přeskočit úvod"
+    ],
+    "player_skip_outro": [
+      33513,
+      "Skip credits",
+      "Přeskočit titulky"
+    ],
+    "player_skip_recap": [
+      33514,
+      "Skip recap",
+      "Přeskočit rekapitulaci"
+    ],
+    "player_still_watching_body": [
+      33515,
+      "Several episodes played one after another without any input, so playback is paused.",
+      "Několik dílů proběhlo za sebou bez ovládání, proto je přehrávání pozastavené."
+    ],
+    "player_still_watching_continue": [
+      33516,
+      "Continue",
+      "Pokračovat"
+    ],
+    "player_still_watching_stop": [
+      33517,
+      "Stop",
+      "Ukončit"
+    ],
+    "player_still_watching_title": [
+      33518,
+      "Still watching?",
+      "Ještě se díváte?"
+    ],
+    "player_up_next": [
+      33519,
+      "UP NEXT",
+      "NÁSLEDUJE"
+    ],
+    "player_up_next_countdown": [
+      33520,
+      "Starts in %ss",
+      "Spustí se za %s s"
+    ],
+    "profiles_add_account": [
+      33501,
+      "Add account",
+      "Přidat účet"
+    ],
+    "profiles_back": [
+      33502,
+      "Back to profiles",
+      "Zpět na profily"
+    ],
+    "profiles_current": [
+      33385,
+      "Current",
+      "Aktuální"
+    ],
+    "profiles_empty": [
+      33386,
+      "No other account is remembered on this device. Add one to switch to it.",
+      "Na tomto zařízení není zapamatovaný žádný další účet. Přidejte ho a pak se na něj můžete přepnout."
+    ],
+    "profiles_expired": [
+      33387,
+      "Sign-in expired",
+      "Přihlášení vypršelo"
+    ],
+    "profiles_expired_hint": [
+      33388,
+      "Enter the password to continue.",
+      "Pro pokračování zadejte heslo."
+    ],
+    "profiles_needs_password": [
+      33389,
+      "Opens with the password",
+      "Otevírá se heslem"
+    ],
+    "profiles_needs_pin": [
+      33390,
+      "Opens with a PIN",
+      "Otevírá se PINem"
+    ],
+    "profiles_password_for": [
+      33391,
+      "Password for %s",
+      "Heslo pro %s"
+    ],
+    "profiles_pin_for": [
+      33392,
+      "PIN for %s",
+      "PIN pro %s"
+    ],
+    "profiles_pin_locked": [
+      33393,
+      "The PIN is locked after too many wrong attempts. Enter the password.",
+      "PIN je po příliš mnoha chybných pokusech zamčený. Zadejte heslo."
+    ],
+    "profiles_remove": [
+      33503,
+      "Remove",
+      "Odebrat"
+    ],
+    "profiles_remove_confirm": [
+      33504,
+      "Remove %s from this device? They can sign in here again later.",
+      "Odebrat %s z tohoto zařízení? Později se tu může znovu přihlásit."
+    ],
+    "profiles_remove_title": [
+      33505,
+      "Remove %s",
+      "Odebrat %s"
+    ],
+    "profiles_sign_out_device": [
+      33506,
+      "Sign out of all accounts on this device",
+      "Odhlásit všechny účty na tomto zařízení"
+    ],
+    "profiles_switch": [
+      33394,
+      "Switch profile",
+      "Přepnout profil"
+    ],
+    "profiles_who_is_watching": [
+      33507,
+      "Who is watching?",
+      "Kdo se dívá?"
+    ],
+    "resume_empty_all_text": [
+      33103,
+      "Films and episodes you leave half watched appear here.",
+      "Nedokoukané filmy a epizody se objeví tady."
+    ],
+    "resume_empty_all_title": [
+      33104,
+      "Nothing part-watched",
+      "Nic rozkoukaného"
+    ],
+    "resume_empty_movies_text": [
+      33105,
+      "Films you leave half watched appear here.",
+      "Filmy, které nedokoukáte, se objeví tady."
+    ],
+    "resume_empty_movies_title": [
+      33106,
+      "No part-watched films",
+      "Žádné rozkoukané filmy"
+    ],
+    "resume_empty_series_text": [
+      33107,
+      "Episodes you leave half watched appear here.",
+      "Epizody, které nedokoukáte, se objeví tady."
+    ],
+    "resume_empty_series_title": [
+      33108,
+      "No part-watched series",
+      "Žádné rozkoukané seriály"
+    ],
+    "resume_filter_all": [
+      33109,
+      "All",
+      "Vše"
+    ],
+    "resume_filter_movies": [
+      33110,
+      "Films",
+      "Filmy"
+    ],
+    "resume_filter_series": [
+      33111,
+      "Series",
+      "Seriály"
+    ],
+    "resume_title": [
+      33112,
+      "Continue watching",
+      "Pokračovat ve sledování"
+    ],
+    "rules_audio_only": [
+      33299,
+      "My language only",
+      "Jen můj jazyk"
+    ],
+    "rules_audio_prefer": [
+      33300,
+      "Prefer my language",
+      "Upřednostnit můj jazyk"
+    ],
+    "rules_preset_balanced": [
+      33167,
+      "Balanced",
+      "Vyvážené"
+    ],
+    "rules_preset_best": [
+      33168,
+      "Best quality",
+      "Nejlepší kvalita"
+    ],
+    "rules_preset_maximum": [
+      33169,
+      "4K Maximum",
+      "4K Maximum"
+    ],
+    "rules_preset_my_language": [
+      33170,
+      "My language only",
+      "Jen můj jazyk"
+    ],
+    "rules_preset_smaller": [
+      33171,
+      "Smaller files",
+      "Menší soubory"
+    ],
+    "rules_preset_uhd": [
+      33172,
+      "4K",
+      "4K"
+    ],
+    "rules_resolution_at_least": [
+      33301,
+      "%sp+",
+      "%sp+"
+    ],
+    "rules_resolution_at_most": [
+      33302,
+      "≤%sp",
+      "≤%sp"
+    ],
+    "rules_resolution_range": [
+      33303,
+      "%sp–%sp",
+      "%sp–%sp"
+    ],
+    "rules_resolution_value": [
+      33173,
+      "%sp",
+      "%sp"
+    ],
+    "rules_selected_source": [
+      33304,
+      "Selected source",
+      "Vybraný zdroj"
+    ],
+    "rules_summary_any_language": [
+      33305,
+      "any language",
+      "libovolný jazyk"
+    ],
+    "rules_summary_from_episode": [
+      33306,
+      "from ~%s GB per episode",
+      "od ~%s GB na díl"
+    ],
+    "rules_summary_join": [
+      33307,
+      "%s · %s",
+      "%s · %s"
+    ],
+    "rules_summary_only_language": [
+      33308,
+      "%s only",
+      "jen %s"
+    ],
+    "rules_summary_prefer_language": [
+      33309,
+      "prefer %s",
+      "přednost: %s"
+    ],
+    "rules_summary_range_episode": [
+      33310,
+      "~%s–%s GB per episode",
+      "~%s–%s GB na díl"
+    ],
+    "rules_summary_subtitles_language": [
+      33311,
+      "subtitles: %s",
+      "titulky: %s"
+    ],
+    "rules_summary_up_to_episode": [
+      33312,
+      "up to ~%s GB per episode",
+      "do ~%s GB na díl"
+    ],
+    "rules_title": [
+      33313,
+      "Download rules",
+      "Pravidla výběru zdroje"
+    ],
+    "rules_unavailable": [
+      33314,
+      "Download rules are unavailable. Ask an administrator.",
+      "Pravidla výběru zdroje nejsou k dispozici. Požádejte správce."
+    ],
+    "rules_wait_days#few": [
+      33365,
+      "%s days",
+      "%s dny"
+    ],
+    "rules_wait_days#one": [
+      33366,
+      "%s day",
+      "%s den"
+    ],
+    "rules_wait_days#other": [
+      33367,
+      "%s days",
+      "%s dní"
+    ],
+    "rules_wait_for_audio": [
+      33315,
+      "Wait for audio in my language",
+      "Čekat na zvukovou stopu v mém jazyce"
+    ],
+    "rules_wait_for_audio_language": [
+      33316,
+      "Wait for audio in %s",
+      "Čekat na zvukovou stopu: %s"
+    ],
+    "rules_wait_none": [
+      33317,
+      "Don't wait",
+      "Nečekat"
+    ],
+    "save_adding": [
+      33318,
+      "Adding…",
+      "Přidávám…"
+    ],
+    "save_queued": [
+      33319,
+      "Queued",
+      "Ve frontě"
+    ],
+    "save_target_default_library": [
+      33320,
+      "Default library",
+      "Výchozí knihovna"
+    ],
+    "save_target_no_library": [
+      33321,
+      "No library you can write to takes this kind of title.",
+      "Pro tento druh titulu nemáte knihovnu, do které lze zapisovat."
+    ],
+    "save_to_library": [
+      33070,
+      "To library",
+      "Do knihovny"
+    ],
+    "search_all_people": [
+      33443,
+      "People",
+      "Osoby"
+    ],
+    "search_all_status_failed#few": [
+      33444,
+      "%s sources did not answer",
+      "%s zdroje neodpověděly"
+    ],
+    "search_all_status_failed#one": [
+      33445,
+      "%s source did not answer",
+      "%s zdroj neodpověděl"
+    ],
+    "search_all_status_failed#other": [
+      33446,
+      "%s sources did not answer",
+      "%s zdrojů neodpovědělo"
+    ],
+    "series_bulk_add#few": [
+      33368,
+      "Add %s episodes to queue",
+      "Zařadit %s díly"
+    ],
+    "series_bulk_add#one": [
+      33369,
+      "Add %s episode to queue",
+      "Zařadit %s díl"
+    ],
+    "series_bulk_add#other": [
+      33370,
+      "Add %s episodes to queue",
+      "Zařadit %s dílů"
+    ],
+    "series_bulk_adding": [
+      33322,
+      "Adding %s of %s…",
+      "Zařazuji %s z %s…"
+    ],
+    "series_bulk_in_target": [
+      33323,
+      "%s already in the library",
+      "%s už v knihovně"
+    ],
+    "series_bulk_incomplete": [
+      33324,
+      "The episode list could not be read completely.",
+      "Seznam dílů se nepodařilo načíst celý."
+    ],
+    "series_bulk_nothing": [
+      33325,
+      "Nothing to download.",
+      "Není co stáhnout."
+    ],
+    "series_bulk_partly_added#few": [
+      33371,
+      "%s episodes were already added.",
+      "%s díly už byly zařazeny."
+    ],
+    "series_bulk_partly_added#one": [
+      33372,
+      "%s episode was already added.",
+      "%s díl už byl zařazen."
+    ],
+    "series_bulk_partly_added#other": [
+      33373,
+      "%s episodes were already added.",
+      "%s dílů už bylo zařazeno."
+    ],
+    "series_bulk_preparing": [
+      33326,
+      "Preparing the episode list…",
+      "Připravuji seznam dílů…"
+    ],
+    "series_bulk_queued": [
+      33327,
+      "%s already in the queue",
+      "%s už ve frontě"
+    ],
+    "series_bulk_ready#few": [
+      33374,
+      "%s episodes ready",
+      "%s díly připraveny"
+    ],
+    "series_bulk_ready#one": [
+      33375,
+      "%s episode ready",
+      "%s díl připraven"
+    ],
+    "series_bulk_ready#other": [
+      33376,
+      "%s episodes ready",
+      "%s dílů připraveno"
+    ],
+    "series_bulk_reason_in_target": [
+      33328,
+      "already in the library",
+      "už v knihovně"
+    ],
+    "series_bulk_reason_queued": [
+      33329,
+      "already in the queue",
+      "už ve frontě"
+    ],
+    "series_bulk_reason_unnumbered": [
+      33330,
+      "no season or episode number",
+      "bez čísla série nebo dílu"
+    ],
+    "series_bulk_reason_unreleased": [
+      33331,
+      "not released yet",
+      "zatím nevydáno"
+    ],
+    "series_bulk_sources_later": [
+      33332,
+      "Sources are chosen when each episode downloads.",
+      "Zdroje se vyberou při stahování každého dílu."
+    ],
+    "series_bulk_this_source": [
+      33333,
+      "This episode · chosen source",
+      "Tento díl · vybraný zdroj"
+    ],
+    "series_bulk_unnumbered": [
+      33334,
+      "%s without numbering",
+      "%s bez čísla dílu"
+    ],
+    "series_bulk_unreleased": [
+      33335,
+      "%s not released yet",
+      "%s zatím nevydáno"
+    ],
+    "settings_audio_fallback": [
+      33395,
+      "Second audio language",
+      "Druhý jazyk zvuku"
+    ],
+    "settings_audio_fallback_none": [
+      33396,
+      "None",
+      "Žádný"
+    ],
+    "settings_audio_language": [
+      33397,
+      "Audio language",
+      "Jazyk zvuku"
+    ],
+    "settings_clear_search_history": [
+      33522,
+      "Clear search history",
+      "Smazat historii hledání"
+    ],
+    "settings_clear_search_history_hint": [
+      33523,
+      "Your watch history stays.",
+      "Historie sledování zůstane."
+    ],
+    "settings_default_rules_hint": [
+      33524,
+      "“Recommended” sorts sources by these rules, and Play picks the first one that meets them.",
+      "Podle nich se řadí „Doporučené“ a Přehrát vybere první zdroj, který je splňuje."
+    ],
+    "settings_device_name": [
+      33525,
+      "Device name",
+      "Název zařízení"
+    ],
+    "settings_device_name_hint": [
+      33526,
+      "Shown in the list of signed-in devices and in the sign-in history. Kept on this device.",
+      "Zobrazí se v seznamu přihlášených zařízení a v historii přihlášení. Uloží se v tomto zařízení."
+    ],
+    "settings_device_name_placeholder": [
+      33527,
+      "e.g. Living room TV",
+      "např. Televize v obýváku"
+    ],
+    "settings_network_away": [
+      33528,
+      "This device is now away from home.",
+      "Toto zařízení je teď mimo domácí síť."
+    ],
+    "settings_network_home": [
+      33529,
+      "This device is now at home.",
+      "Toto zařízení je teď doma."
+    ],
+    "settings_resume_open": [
+      33398,
+      "Selecting a Continue watching card",
+      "Výběr karty Pokračovat ve sledování"
+    ],
+    "settings_resume_open_detail": [
+      33399,
+      "Open the title detail",
+      "Otevřít detail titulu"
+    ],
+    "settings_resume_open_play": [
+      33400,
+      "Play from where you stopped",
+      "Přehrát od místa, kde jste skončili"
+    ],
+    "settings_search_history": [
+      33530,
+      "Search history",
+      "Historie hledání"
+    ],
+    "settings_search_history_cleared": [
+      33531,
+      "Search history deleted.",
+      "Historie hledání smazána."
+    ],
+    "settings_search_history_confirm": [
+      33532,
+      "Delete your search history?",
+      "Smazat historii hledání?"
+    ],
+    "settings_section_appearance": [
+      33401,
+      "Appearance and browsing",
+      "Vzhled a procházení"
+    ],
+    "settings_section_home": [
+      33402,
+      "Home screen",
+      "Domovská obrazovka"
+    ],
+    "settings_start_view": [
+      33403,
+      "Start page",
+      "Úvodní stránka"
+    ],
+    "settings_still_watching": [
+      33404,
+      "Still watching?",
+      "Ještě se díváte?"
+    ],
+    "settings_still_watching_after": [
+      33405,
+      "After %s episodes",
+      "Po %s dílech"
+    ],
+    "settings_still_watching_off": [
+      33406,
+      "Never",
+      "Nikdy"
+    ],
+    "settings_stream_sort": [
+      33407,
+      "Default source order",
+      "Výchozí řazení zdrojů"
+    ],
+    "settings_stream_sort_away": [
+      33408,
+      "Away from home",
+      "Mimo domácí síť"
+    ],
+    "settings_stream_sort_away_device": [
+      33533,
+      "Away from home on this device",
+      "Mimo domácí síť na tomto zařízení"
+    ],
+    "settings_stream_sort_away_device_hint": [
+      33534,
+      "Only for playback on this device outside the home network.",
+      "Platí jen pro přehrávání na tomto zařízení mimo domácí síť."
+    ],
+    "settings_stream_sort_away_hint": [
+      33535,
+      "Playback outside the home network uses this order, for example smaller files. Downloads keep the account's rules.",
+      "Přehrávání mimo domácí síť použije toto pořadí, třeba menší soubory. Stahování se řídí pravidly účtu."
+    ],
+    "settings_stream_sort_away_same": [
+      33409,
+      "Same as at home",
+      "Stejně jako doma"
+    ],
+    "settings_stream_sort_device": [
+      33536,
+      "On this device",
+      "Na tomto zařízení"
+    ],
+    "settings_stream_sort_device_account": [
+      33537,
+      "Same as account",
+      "Podle účtu"
+    ],
+    "settings_stream_sort_device_hint": [
+      33538,
+      "Only for playback on this device. Downloads keep the account's rules.",
+      "Platí jen pro přehrávání na tomto zařízení. Stahování se řídí nastavením účtu."
+    ],
+    "settings_subtitle_fallback": [
+      33410,
+      "Second subtitle language",
+      "Druhý jazyk titulků"
+    ],
+    "settings_subtitle_fallback_none": [
+      33411,
+      "None",
+      "Žádný"
+    ],
+    "settings_subtitle_language": [
+      33412,
+      "Subtitle language",
+      "Jazyk titulků"
+    ],
+    "settings_ui_language": [
+      33413,
+      "Interface language",
+      "Jazyk rozhraní"
+    ],
+    "settings_up_next_at": [
+      33539,
+      "Offer the next episode",
+      "Nabídnout další díl"
+    ],
+    "settings_up_next_end": [
+      33540,
+      "When the episode ends",
+      "Až díl skončí"
+    ],
+    "settings_up_next_minutes": [
+      33541,
+      "%s min before the end",
+      "%s min před koncem"
+    ],
+    "settings_up_next_percent": [
+      33542,
+      "At %s %%",
+      "Při %s %%"
+    ],
+    "settings_up_next_seconds": [
+      33543,
+      "%s s before the end",
+      "%s s před koncem"
+    ],
+    "sources_addon": [
+      33174,
+      "Addon",
+      "Doplněk"
+    ],
+    "sources_all_addons": [
+      33175,
+      "All",
+      "Všechny"
+    ],
+    "sources_any_language": [
+      33176,
+      "Any",
+      "Libovolný"
+    ],
+    "sources_codec_av1": [
+      33177,
+      "AV1",
+      "AV1"
+    ],
+    "sources_codec_h264": [
+      33178,
+      "H.264",
+      "H.264"
+    ],
+    "sources_codec_hevc": [
+      33179,
+      "HEVC",
+      "HEVC"
+    ],
+    "sources_heading": [
+      33084,
+      "Sources",
+      "Zdroje"
+    ],
+    "sources_local_badge": [
+      33085,
+      "Local",
+      "Lokální"
+    ],
+    "sources_local_filter": [
+      33180,
+      "Local files",
+      "Lokální soubory"
+    ],
+    "sources_none": [
+      33181,
+      "No active source addon has a stream for this title.",
+      "Žádný aktivní zdrojový doplněk pro tenhle titul stream nemá."
+    ],
+    "sources_of_total": [
+      33182,
+      "%s of %s",
+      "%s z %s"
+    ],
+    "sources_range_dolby_vision": [
+      33183,
+      "Dolby Vision",
+      "Dolby Vision"
+    ],
+    "sources_range_hdr": [
+      33184,
+      "HDR",
+      "HDR"
+    ],
+    "sources_rule_breaks": [
+      33185,
+      "Does not meet the rules: %s",
+      "Nesplňuje pravidla: %s"
+    ],
+    "sources_rule_reason_cinema": [
+      33186,
+      "cinema copy (CAM/TS)",
+      "kopie z kina (CAM/TS)"
+    ],
+    "sources_rule_reason_codec": [
+      33187,
+      "unwanted codec",
+      "nevhodný kodek"
+    ],
+    "sources_rule_reason_hdr": [
+      33188,
+      "HDR / Dolby Vision",
+      "HDR / Dolby Vision"
+    ],
+    "sources_rule_reason_language": [
+      33189,
+      "other language",
+      "jiný jazyk"
+    ],
+    "sources_rule_reason_provider": [
+      33190,
+      "source not in the rules",
+      "zdroj není v pravidlech"
+    ],
+    "sources_rule_reason_resolution_high": [
+      33191,
+      "higher resolution",
+      "vyšší rozlišení"
+    ],
+    "sources_rule_reason_resolution_low": [
+      33192,
+      "lower resolution",
+      "nižší rozlišení"
+    ],
+    "sources_rule_reason_sample": [
+      33193,
+      "sample",
+      "ukázka"
+    ],
+    "sources_rule_reason_size": [
+      33194,
+      "size out of range",
+      "velikost mimo rozsah"
+    ],
+    "sources_rule_reason_subtitles": [
+      33195,
+      "no subtitles",
+      "bez titulků"
+    ],
+    "sources_rule_reason_torrent": [
+      33196,
+      "torrents not allowed",
+      "torrenty nejsou povolené"
+    ],
+    "sources_sort_addon": [
+      33197,
+      "By addon priority",
+      "Podle priority doplňku"
+    ],
+    "sources_sort_largest": [
+      33198,
+      "Largest first",
+      "Od největšího"
+    ],
+    "sources_sort_recommended": [
+      33199,
+      "Recommended",
+      "Doporučené"
+    ],
+    "sources_sort_smallest": [
+      33200,
+      "Smallest first",
+      "Od nejmenšího"
+    ],
+    "title_status_action": [
+      33071,
+      "Status",
+      "Stav"
+    ],
+    "title_status_dropped": [
+      33201,
+      "Dropped",
+      "Zahozeno"
+    ],
+    "title_status_dropped_hint": [
+      33202,
+      "A dropped title leaves Continue watching until it is played again.",
+      "Zahozený titul zmizí z Pokračovat ve sledování, dokud ho znovu nespustíte."
+    ],
+    "title_status_failed": [
+      33203,
+      "The status could not be saved.",
+      "Stav se nepodařilo uložit."
+    ],
+    "title_status_finished": [
+      33204,
+      "Finished",
+      "Dokončeno"
+    ],
+    "title_status_from_watching": [
+      33205,
+      "From watching",
+      "Podle sledování"
+    ],
+    "title_status_menu": [
+      33206,
+      "Status of this title",
+      "Stav titulu"
+    ],
+    "title_status_none": [
+      33207,
+      "No status",
+      "Bez stavu"
+    ],
+    "title_status_planned": [
+      33208,
+      "Planned",
+      "Plánuji"
+    ],
+    "title_status_watching": [
+      33209,
+      "Watching",
+      "Rozkoukáno"
+    ],
+    "trakt_attribution": [
+      33544,
+      "Uses Trakt but is not endorsed or certified by Trakt.",
+      "Používá Trakt, ale Trakt jej neschválil ani necertifikoval."
+    ],
+    "trakt_code_lead": [
+      33545,
+      "Open the link on your phone or computer and enter this code:",
+      "Otevřete odkaz v telefonu nebo počítači a zadejte tento kód:"
+    ],
+    "trakt_connect": [
+      33546,
+      "Connect Trakt",
+      "Připojit Trakt"
+    ],
+    "trakt_could_not_send#few": [
+      33547,
+      "%s could not be sent",
+      "Nepodařilo se odeslat: %s"
+    ],
+    "trakt_could_not_send#one": [
+      33548,
+      "%s could not be sent",
+      "Nepodařilo se odeslat: %s"
+    ],
+    "trakt_could_not_send#other": [
+      33549,
+      "%s could not be sent",
+      "Nepodařilo se odeslat: %s"
+    ],
+    "trakt_denied": [
+      33550,
+      "The connection was declined on Trakt.",
+      "Připojení bylo na Traktu odmítnuto."
+    ],
+    "trakt_disconnect": [
+      33551,
+      "Disconnect",
+      "Odpojit"
+    ],
+    "trakt_disconnect_confirm": [
+      33552,
+      "Disconnect Trakt? What was already sent stays on Trakt.",
+      "Odpojit Trakt? Co už bylo odesláno, na Traktu zůstane."
+    ],
+    "trakt_expired": [
+      33553,
+      "The code expired. Start again.",
+      "Platnost kódu vypršela. Začněte znovu."
+    ],
+    "trakt_failed": [
+      33554,
+      "Trakt could not be connected. Try again later.",
+      "Trakt se nepodařilo připojit. Zkuste to později."
+    ],
+    "trakt_last_sync": [
+      33555,
+      "Last synced %s.",
+      "Naposledy synchronizováno %s."
+    ],
+    "trakt_limit": [
+      33556,
+      "Your Trakt account has reached its limit. Sending resumes when Trakt allows it.",
+      "Váš účet na Traktu dosáhl limitu. Odesílání pokračuje, jakmile to Trakt dovolí."
+    ],
+    "trakt_linked_as": [
+      33557,
+      "Connected as %s.",
+      "Připojeno jako %s."
+    ],
+    "trakt_needs_sign_in": [
+      33558,
+      "Trakt no longer accepts this connection. Connect again; nothing waiting is lost.",
+      "Trakt už toto připojení nepřijímá. Připojte ho znovu, nic čekajícího se neztratí."
+    ],
+    "trakt_no_client_id": [
+      33559,
+      "No Trakt app is set up on this server yet.",
+      "Na tomto serveru zatím není nastavená aplikace Trakt."
+    ],
+    "trakt_no_key": [
+      33560,
+      "The server's secret key is not available, so Trakt cannot be connected.",
+      "Tajný klíč serveru není dostupný, Trakt proto nejde připojit."
+    ],
+    "trakt_not_linked": [
+      33561,
+      "Not connected.",
+      "Nepřipojeno."
+    ],
+    "trakt_not_synced": [
+      33562,
+      "Your Trakt history has not been read yet.",
+      "Historie z Traktu se zatím nenačetla."
+    ],
+    "trakt_pending#few": [
+      33563,
+      "%s waiting to be sent",
+      "Čeká na odeslání: %s"
+    ],
+    "trakt_pending#one": [
+      33564,
+      "%s waiting to be sent",
+      "Čeká na odeslání: %s"
+    ],
+    "trakt_pending#other": [
+      33565,
+      "%s waiting to be sent",
+      "Čeká na odeslání: %s"
+    ],
+    "trakt_skipped": [
+      33566,
+      "Not taken over (no IMDb or TMDB id): %s",
+      "Nepřevzato (bez ID IMDb ani TMDB): %s"
+    ],
+    "trakt_sync_now": [
+      33567,
+      "Sync now",
+      "Synchronizovat teď"
+    ],
+    "trakt_syncing": [
+      33568,
+      "Reading your Trakt history…",
+      "Načítá se historie z Traktu…"
+    ],
+    "trakt_title": [
+      33569,
+      "Trakt",
+      "Trakt"
+    ],
+    "trakt_unavailable": [
+      33570,
+      "Trakt needs the database storage of this server.",
+      "Trakt potřebuje databázové úložiště tohoto serveru."
+    ],
+    "trakt_waiting": [
+      33571,
+      "Waiting for approval…",
+      "Čeká se na potvrzení…"
+    ],
+    "tv_account": [
+      33414,
+      "Account",
+      "Účet"
+    ],
+    "tv_back": [
+      33336,
+      "Back",
+      "Zpět"
+    ],
+    "tv_back_to_exit": [
+      33072,
+      "Press Back again to leave",
+      "Dalším stiskem Zpět aplikaci opustíte"
+    ],
+    "tv_code_or_recovery_hint": [
+      33589,
+      "Enter the six-digit code from your authenticator app, or a recovery code.",
+      "Zadejte šestimístný kód z ověřovací aplikace, nebo záchranný kód."
+    ],
+    "tv_connect_title": [
+      33590,
+      "Connect to your server",
+      "Připojte se ke svému serveru"
+    ],
+    "tv_default": [
+      33086,
+      "Default",
+      "Výchozí"
+    ],
+    "tv_detail_watched": [
+      33073,
+      "%s %% watched",
+      "Zhlédnuto %s %%"
+    ],
+    "tv_download_all_episodes": [
+      33337,
+      "All episodes",
+      "Všechny díly"
+    ],
+    "tv_download_from_episode": [
+      33338,
+      "From this episode on",
+      "Od tohoto dílu dál"
+    ],
+    "tv_download_settings": [
+      33339,
+      "Download settings",
+      "Nastavení stahování"
+    ],
+    "tv_download_this_episode": [
+      33340,
+      "This episode",
+      "Tento díl"
+    ],
+    "tv_download_this_season": [
+      33341,
+      "This season (%s)",
+      "Tato série (%s)"
+    ],
+    "tv_download_which_episodes": [
+      33342,
+      "Which episodes",
+      "Které díly"
+    ],
+    "tv_downloads_failed_other": [
+      33243,
+      "The download failed. The web interface has the details.",
+      "Stahování selhalo. Podrobnosti najdete na webu."
+    ],
+    "tv_downloads_in_queue#few": [
+      33244,
+      "%s waiting in the queue",
+      "Ve frontě čekají %s položky"
+    ],
+    "tv_downloads_in_queue#one": [
+      33245,
+      "%s waiting in the queue",
+      "Ve frontě čeká %s položka"
+    ],
+    "tv_downloads_in_queue#other": [
+      33246,
+      "%s waiting in the queue",
+      "Ve frontě čeká %s položek"
+    ],
+    "tv_downloads_left": [
+      33247,
+      "%s left",
+      "zbývá %s"
+    ],
+    "tv_downloads_load_error": [
+      33248,
+      "The downloads could not be loaded.",
+      "Stahování se nepodařilo načíst."
+    ],
+    "tv_downloads_manage_on_web": [
+      33249,
+      "Manage the queue on the web",
+      "Správa fronty je na webu"
+    ],
+    "tv_downloads_progress": [
+      33250,
+      "%s of %s",
+      "%s z %s"
+    ],
+    "tv_downloads_running#few": [
+      33251,
+      "%s running",
+      "%s právě běží"
+    ],
+    "tv_downloads_running#one": [
+      33252,
+      "%s running",
+      "%s právě běží"
+    ],
+    "tv_downloads_running#other": [
+      33253,
+      "%s running",
+      "%s právě běží"
+    ],
+    "tv_err_bad_credentials": [
+      33591,
+      "Wrong username or password.",
+      "Nesprávné uživatelské jméno nebo heslo."
+    ],
+    "tv_err_generic": [
+      33343,
+      "Something went wrong. Try again.",
+      "Něco se nepovedlo. Zkuste to znovu."
+    ],
+    "tv_err_incompatible": [
+      33592,
+      "This address answers, but it is not a Stremio Offline server.",
+      "Na této adrese něco odpovídá, ale není to server Stremio Offline."
+    ],
+    "tv_err_must_change_password": [
+      33593,
+      "Change your password in the web interface first, then sign in here.",
+      "Nejdřív si změňte heslo ve webovém rozhraní, pak se přihlaste tady."
+    ],
+    "tv_err_needs_setup": [
+      33594,
+      "This server has no account yet. Create the first one in the web interface.",
+      "Server zatím nemá žádný účet. Založte první ve webovém rozhraní."
+    ],
+    "tv_err_second_factor": [
+      33595,
+      "This account uses two-factor sign-in. Sign in with your phone.",
+      "Tento účet používá dvoufázové přihlášení. Přihlaste se telefonem."
+    ],
+    "tv_err_session_expired": [
+      33596,
+      "This device was signed out or its sign-in ran out. Sign in again.",
+      "Toto zařízení bylo odhlášeno nebo mu vypršelo přihlášení. Přihlaste se znovu."
+    ],
+    "tv_err_too_many": [
+      33597,
+      "Too many failed attempts. Try again in %s s.",
+      "Příliš mnoho neúspěšných pokusů. Zkuste to znovu za %s s."
+    ],
+    "tv_err_two_factor_setup": [
+      33598,
+      "Finish setting up two-factor sign-in in the web interface, then sign in again.",
+      "Dokončete nastavení dvoufázového přihlášení ve webovém rozhraní a pak se přihlaste znovu."
+    ],
+    "tv_err_unreachable": [
+      33415,
+      "The server is not answering. Check the address and that the server is running.",
+      "Server neodpovídá. Zkontrolujte adresu a jestli server běží."
+    ],
+    "tv_global_search_all_addons": [
+      33447,
+      "all addons",
+      "Všechny doplňky"
+    ],
+    "tv_global_search_chooser_title": [
+      33448,
+      "Where to open %s",
+      "Kde otevřít %s"
+    ],
+    "tv_global_search_conflict": [
+      33449,
+      "Conflicting ids",
+      "Rozporuplná ID"
+    ],
+    "tv_global_search_empty": [
+      33450,
+      "Nothing found.",
+      "Nic se nenašlo."
+    ],
+    "tv_global_search_episode_label": [
+      33451,
+      "S%sE%s",
+      "S%sE%s"
+    ],
+    "tv_global_search_episode_range": [
+      33452,
+      "S%sE%s–E%s",
+      "S%sE%s–E%s"
+    ],
+    "tv_global_search_episodes#few": [
+      33453,
+      "%s episodes",
+      "%s díly"
+    ],
+    "tv_global_search_episodes#one": [
+      33454,
+      "%s episode",
+      "%s díl"
+    ],
+    "tv_global_search_episodes#other": [
+      33455,
+      "%s episodes",
+      "%s dílů"
+    ],
+    "tv_global_search_folder_items#few": [
+      33456,
+      "%s items",
+      "%s položky"
+    ],
+    "tv_global_search_folder_items#one": [
+      33457,
+      "%s item",
+      "%s položka"
+    ],
+    "tv_global_search_folder_items#other": [
+      33458,
+      "%s items",
+      "%s položek"
+    ],
+    "tv_global_search_hint": [
+      33459,
+      "Search catalogs and libraries. Press OK to search.",
+      "Prohledejte katalogy a knihovny. Stisknutím OK spustíte hledání."
+    ],
+    "tv_global_search_kind_all": [
+      33460,
+      "All",
+      "Vše"
+    ],
+    "tv_global_search_kind_movies": [
+      33461,
+      "Movies",
+      "Filmy"
+    ],
+    "tv_global_search_kind_series": [
+      33462,
+      "Series",
+      "Seriály"
+    ],
+    "tv_global_search_library_hint": [
+      33463,
+      "Search this library. Press OK to search.",
+      "Prohledejte tuto knihovnu. Stisknutím OK spustíte hledání."
+    ],
+    "tv_global_search_limit_reached": [
+      33464,
+      "Too many results. Narrow the search.",
+      "Příliš mnoho výsledků. Zpřesněte hledání."
+    ],
+    "tv_global_search_load_more": [
+      33465,
+      "Load more",
+      "Načíst další"
+    ],
+    "tv_global_search_member_label": [
+      33466,
+      "%s: %s",
+      "%s: %s"
+    ],
+    "tv_global_search_open_failed": [
+      33467,
+      "This copy could not be opened.",
+      "Tuto kopii nelze otevřít."
+    ],
+    "tv_global_search_open_title_page": [
+      33468,
+      "Open title page",
+      "Otevřít stránku titulu"
+    ],
+    "tv_global_search_previous_query": [
+      33469,
+      "Results for the previous search",
+      "Výsledky předchozího hledání"
+    ],
+    "tv_global_search_reset": [
+      33470,
+      "Clear the search",
+      "Vymazat hledání"
+    ],
+    "tv_global_search_restart_failed": [
+      33471,
+      "The search expired. Search again.",
+      "Hledání vypršelo. Hledejte znovu."
+    ],
+    "tv_global_search_retry": [
+      33472,
+      "Retry",
+      "Zkusit znovu"
+    ],
+    "tv_global_search_source_all": [
+      33473,
+      "All",
+      "Vše"
+    ],
+    "tv_global_search_source_catalog": [
+      33474,
+      "Catalog",
+      "Katalog"
+    ],
+    "tv_global_search_source_libraries": [
+      33475,
+      "Libraries",
+      "Knihovny"
+    ],
+    "tv_global_search_state_exhausted": [
+      33476,
+      "Done",
+      "Hotovo"
+    ],
+    "tv_global_search_state_failed": [
+      33477,
+      "Failed",
+      "Selhalo"
+    ],
+    "tv_global_search_state_indexing": [
+      33478,
+      "Indexing…",
+      "Indexuje se…"
+    ],
+    "tv_global_search_state_loading": [
+      33479,
+      "Searching…",
+      "Hledá se…"
+    ],
+    "tv_global_search_state_queued": [
+      33480,
+      "Waiting",
+      "Čeká"
+    ],
+    "tv_global_search_state_ready": [
+      33481,
+      "Done",
+      "Hotovo"
+    ],
+    "tv_global_search_state_stalled": [
+      33482,
+      "No new results",
+      "Žádné nové výsledky"
+    ],
+    "tv_global_search_state_timed_out": [
+      33483,
+      "Timed out",
+      "Vypršel časový limit"
+    ],
+    "tv_global_search_state_unavailable": [
+      33484,
+      "Unavailable",
+      "Není dostupné"
+    ],
+    "tv_global_search_status_done": [
+      33485,
+      "All sources answered",
+      "Všechny zdroje odpověděly"
+    ],
+    "tv_global_search_status_loading#few": [
+      33486,
+      "Searching %s sources…",
+      "Hledá se ve %s zdrojích…"
+    ],
+    "tv_global_search_status_loading#one": [
+      33487,
+      "Searching %s source…",
+      "Hledá se v %s zdroji…"
+    ],
+    "tv_global_search_status_loading#other": [
+      33488,
+      "Searching %s sources…",
+      "Hledá se v %s zdrojích…"
+    ],
+    "tv_global_search_title": [
+      33489,
+      "Search everywhere",
+      "Hledat všude"
+    ],
+    "tv_global_search_unidentified": [
+      33490,
+      "More files and folders (%s)",
+      "Další soubory a složky (%s)"
+    ],
+    "tv_hide_spoilers": [
+      33416,
+      "Blur unwatched episode images",
+      "Rozmazat náhledy nezhlédnutých dílů"
+    ],
+    "tv_home_hide": [
+      33417,
+      "Hide",
+      "Skrýt"
+    ],
+    "tv_home_layout_hidden": [
+      33418,
+      "Hidden",
+      "Skryto"
+    ],
+    "tv_home_layout_note": [
+      33419,
+      "Add catalogues to Home on the web.",
+      "Katalogy na domovskou obrazovku přidáte ve webovém rozhraní."
+    ],
+    "tv_home_layout_reset": [
+      33420,
+      "Reset to default",
+      "Obnovit výchozí"
+    ],
+    "tv_home_layout_shown": [
+      33421,
+      "Shown",
+      "Zobrazeno"
+    ],
+    "tv_home_layout_unavailable": [
+      33422,
+      "The Home arrangement is not available on this server.",
+      "Uspořádání domovské obrazovky na tomto serveru není dostupné."
+    ],
+    "tv_home_load_error": [
+      33074,
+      "Home could not be loaded.",
+      "Domovskou stránku se nepodařilo načíst."
+    ],
+    "tv_home_move_down": [
+      33423,
+      "Move down",
+      "Posunout dolů"
+    ],
+    "tv_home_move_top": [
+      33424,
+      "Move to the top",
+      "Posunout na začátek"
+    ],
+    "tv_home_move_up": [
+      33425,
+      "Move up",
+      "Posunout nahoru"
+    ],
+    "tv_home_show": [
+      33426,
+      "Show",
+      "Zobrazit"
+    ],
+    "tv_home_unavailable": [
+      33075,
+      "Home is not available for this account on this server.",
+      "Domovská obrazovka není pro tento účet na serveru dostupná."
+    ],
+    "tv_library_empty": [
+      33254,
+      "Nothing here yet. Files you download appear in this library.",
+      "Zatím tu nic není. Stažené soubory se objeví v této knihovně."
+    ],
+    "tv_library_files": [
+      33255,
+      "%s files",
+      "Souborů: %s"
+    ],
+    "tv_library_title": [
+      33113,
+      "Your library",
+      "Vaše knihovna"
+    ],
+    "tv_library_type_panel": [
+      33266,
+      "Type",
+      "Typ"
+    ],
+    "tv_load_error": [
+      33435,
+      "The library could not be loaded.",
+      "Knihovnu se nepodařilo načíst."
+    ],
+    "tv_nav_search": [
+      33076,
+      "Search",
+      "Hledat"
+    ],
+    "tv_no_library_to_save": [
+      33344,
+      "There is no library this account can save to.",
+      "Tento účet nemá knihovnu, do které by mohl ukládat."
+    ],
+    "tv_off": [
+      33345,
+      "Off",
+      "Vypnuto"
+    ],
+    "tv_on": [
+      33346,
+      "On",
+      "Zapnuto"
+    ],
+    "tv_play_when_ready": [
+      33087,
+      "Starting when sources are ready…",
+      "Spustím, až budou zdroje načtené…"
+    ],
+    "tv_resume": [
+      33088,
+      "Resume",
+      "Pokračovat"
+    ],
+    "tv_search_library_chip": [
+      33491,
+      "%s  ✕",
+      "%s  ✕"
+    ],
+    "tv_search_library_clear": [
+      33492,
+      "Search all libraries",
+      "Hledat ve všech knihovnách"
+    ],
+    "tv_series_bulk_season_picker": [
+      33347,
+      "Season…",
+      "Série…"
+    ],
+    "tv_series_bulk_seasons_title": [
+      33348,
+      "Seasons",
+      "Série"
+    ],
+    "tv_series_bulk_skipped_row": [
+      33349,
+      "Skipped (%s)",
+      "Přeskočené (%s)"
+    ],
+    "tv_server_address": [
+      33427,
+      "Server address",
+      "Adresa serveru"
+    ],
+    "tv_settings_device_name_clear": [
+      33572,
+      "Clear name",
+      "Smazat název"
+    ],
+    "tv_settings_section_languages": [
+      33428,
+      "Audio and subtitles",
+      "Zvuk a titulky"
+    ],
+    "tv_settings_section_playback": [
+      33429,
+      "Playback",
+      "Přehrávání"
+    ],
+    "tv_settings_section_sources": [
+      33430,
+      "Source selection",
+      "Výběr zdroje"
+    ],
+    "tv_sign_out_confirm": [
+      33431,
+      "Sign out on this television? You will need the password to sign in again.",
+      "Odhlásit se na této televizi? Pro přihlášení budete znovu potřebovat heslo."
+    ],
+    "tv_skip_segments_auto": [
+      33573,
+      "Skip intro and recap automatically",
+      "Přeskakovat úvod a rekapitulaci automaticky"
+    ],
+    "tv_sources_count": [
+      33089,
+      "Sources · %s",
+      "Zdroje · %s"
+    ],
+    "tv_switch_second_factor": [
+      33432,
+      "This profile uses two-factor sign-in. Sign out and sign in to it with its code.",
+      "Tento profil používá dvoufázové přihlášení. Odhlaste se a přihlaste se do něj s jeho kódem."
+    ],
+    "tv_try_again": [
+      33077,
+      "Try again",
+      "Zkusit znovu"
+    ],
+    "tv_version": [
+      33433,
+      "Version",
+      "Verze"
+    ],
+    "tv_version_mismatch": [
+      33574,
+      "The server runs %s, this app is %s. Update the one that is older.",
+      "Server běží ve verzi %s, aplikace je %s. Aktualizujte tu starší."
+    ],
+    "tv_version_row": [
+      33575,
+      "App %s · server %s",
+      "Aplikace %s · server %s"
+    ]
+  }
+}

@@ -120,6 +120,12 @@ kind of thing worth trying both ways without recreating the container. It is on
 for a new install and stays on across upgrades; turning it off makes the browser
 load artwork straight from the provider again.
 
+A client that can load pictures only from this server sends `X-Artwork: proxied`
+on its requests. The server then hands that client picture links through
+`/api/image/…` even when secure mode is off. Any other value is ignored, and a
+request without the header is answered exactly as before. The header never turns
+secure mode's proxying off.
+
 What secure mode covers, and what it deliberately leaves out:
 
 - Proxied: posters, backdrops, logos, episode stills and posters, gallery
