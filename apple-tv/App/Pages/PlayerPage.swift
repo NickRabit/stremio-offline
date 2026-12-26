@@ -71,7 +71,12 @@ struct PlayerPage: View {
             await player.start()
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Task { await player.close() } }
-        .onPlayPauseCommand { player.toggle(); if !player.playing { show() } }
+        .onPlayPauseCommand {
+            // The engine says that it has paused only a moment later.
+            let pauses = player.playing
+            player.toggle()
+            if pauses { show() }
+        }
         .onBack { back() }
         .task(id: touched) {
             guard controls || strip else { return }

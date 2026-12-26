@@ -23,9 +23,10 @@ import XCTest
 
     private func see(_ text: String, line: UInt = #line) { XCTAssertTrue(says(text).waitForExistence(timeout: 10), "\(text) is missing among \(shown)", line: line) }
 
+    private func focused(_ text: String) -> XCUIElement { app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true AND label CONTAINS %@", text)).firstMatch }
+
     private func stands(on text: String, line: UInt = #line) {
-        let there = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true AND label CONTAINS %@", text)).firstMatch
-        XCTAssertTrue(there.waitForExistence(timeout: 5), "not on \(text) among \(shown)", line: line)
+        XCTAssertTrue(focused(text).waitForExistence(timeout: 5), "not on \(text) among \(shown)", line: line)
     }
 
     private var shown: [String] {
@@ -71,7 +72,10 @@ import XCTest
         try open("home")
         see("Continue watching")
         // To the rail, the warning, and away.
-        press(.menu, .menu)
+        stands(on: "Open Movie Night")
+        press(.menu)
+        stands(on: "Home")
+        press(.menu)
         see("Press Back again")
         XCTAssertEqual(app.state, .runningForeground)
         press(.menu)
@@ -103,5 +107,60 @@ import XCTest
         see("Remove Filip")
         press(.menu)
         see("Switch profile")
+    }
+
+    func testBackInThePlayer() throws {
+        try open("series/tt7777100")
+        see("To library")
+        press(.select)
+        // Nothing meets the rules of this episode, so the first source is chosen by hand.
+        if says("Does not meet the rules").waitForExistence(timeout: 3) {
+            press(.select)
+            stands(on: "Play")
+            press(.select)
+        }
+        Thread.sleep(forTimeInterval: 4)
+        press(.down)
+        stands(on: "Pause")
+        press(.up)
+        press(.down, .right, .right)
+        stands(on: "Audio")
+        press(.select)
+        see("Subtitles")
+        press(.menu)
+        stands(on: "Audio")
+        press(.menu)
+        gone("Pause")
+        press(.playPause)
+        stands(on: "Play")
+        press(.menu)
+        gone("Audio")
+        press(.menu)
+        see("To library")
+    }
+
+    func testSearchKeepsItsPlaceUnderATitle() throws {
+        try open("search")
+        see("Search everywhere")
+        press(.down)
+        for _ in 0..<4 where !focused("Type").exists { press(.left) }
+        stands(on: "Type")
+        press(.select)
+        see("Series")
+        press(.menu)
+        stands(on: "Type")
+        press(.down)
+        see("Remove")
+    }
+
+    func testListsOfATitle() throws {
+        try open("movie/tt1727587")
+        see("Favourite")
+        press(.right, .right, .right)
+        for _ in 0..<3 where !focused("to a list").exists { press(.right) }
+        press(.select)
+        see("Na víkend")
+        press(.menu)
+        stands(on: "to a list")
     }
 }
