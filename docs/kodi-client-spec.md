@@ -1,7 +1,7 @@
 # Kodi client: specification
 
-Status: built as an [add-on](../kodi/README.md) with the pages and actions of the Android
-TV app, and waiting for a real box. Written on 2026-12-25 against 0.8.77, after trials in Kodi 21.2. The
+Status: shipped in 0.9.0 as an [add-on](../kodi/README.md) with the pages and actions of the
+Android TV app, and waiting for a real box. [Installing and using it](kodi.md) has its own page. Written on 2026-12-25 against 0.8.77, after trials in Kodi 21.2. The
 [roadmap](roadmap.md) owns the priority; this file owns the scope and the contracts. The screens are drawn in the
 [prototype](kodi-client-prototype/index.html).
 
@@ -251,7 +251,7 @@ the app has, from the same source as the web and TV texts.
 
 - `containers`: `mp4`, `webm`, `mkv`, `ts`, `avi`, `mpeg`, `asf`, `flv`.
 - `videoDecode`: the older eight-bit picture codecs of those files, `mpeg4` (DivX and
-  Xvid), `mpeg2video`, `vc1`, `wmv3` and others. A server older than 0.8.81 does not
+  Xvid), `mpeg2video`, `vc1`, `wmv3` and others. A server older than 0.9.0 does not
   know it and converts them; a converted film cannot be seeked.
 - `audioDecode`: everything Kodi decodes itself, including `dts` and `truehd`.
 - `audioPassthrough`: from Kodi's audio settings over JSON-RPC. The settings are

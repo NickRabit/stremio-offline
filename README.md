@@ -33,8 +33,8 @@ You can run it
 The desktop apps can run the server themselves or open one that runs elsewhere,
 such as the NAS.
 
-For the TV there is **an Android TV app**. On a phone or tablet, open it in the
-browser and add it to the Home Screen.
+For the TV there is **an Android TV app** and, new in 0.9.0, **an add-on for Kodi**. On a
+phone or tablet, open it in the browser and add it to the Home Screen.
 
 > Unofficial. Not affiliated with Stremio or Smart Code Ltd.
 > There is no content in the app. Everything you see in it comes from the addons
@@ -106,7 +106,9 @@ public domain ones. No films or addons come with the app.
 - Two-factor sign-in, a list of signed-in devices, and a ban for anybody guessing
   passwords.
 - The [Android TV app](docs/android-tv.md) does all the usual things with the remote.
-- No Android TV? A private link puts your library and addons
+- A box with Kodi gets the same Home, libraries, sources and lists through the
+  [Kodi add-on](docs/kodi.md), which your server installs and keeps up to date.
+- Neither of them? A private link puts your library and addons
   [into Stremio or Nuvio](docs/tv-addon.md), on a Samsung TV for example. The TV
   doesn't see the addresses or sign-ins behind it.
 - The app speaks [ten languages](docs/languages.md): English, Czech, Slovak, German,
@@ -241,6 +243,24 @@ installs over an older version and then keeps itself at the version of your serv
 updates, the Obtainium alternative, the Downloader app and `adb install -r`;
 **[Android TV app](docs/android-tv.md)** describes how to use it.
 
+### In Kodi
+
+The Docker image carries a Kodi add-on and a repository that installs and updates it
+(Kodi 19 or newer):
+
+1. On the web, copy the address under **Settings → Account → Kodi**. It is your server's
+   address with `/kodi/` at the end.
+2. In Kodi, turn on **Settings → System → Add-ons → Unknown sources**.
+3. In **Settings → File manager → Add source**, enter the address.
+4. In **Settings → Add-ons → Install from zip file**, open that source and pick
+   `repository.stremio.offline`.
+5. In **Install from repository → Stremio Offline Repository**, install **Stremio Offline**.
+6. Start it, type the server's address without `/kodi/` and sign in with the code on your phone
+   or with your name and password.
+
+**[Kodi add-on](docs/kodi.md)** has the steps in detail, updates, using it and what to do when
+something goes wrong.
+
 ### On phones and tablets
 
 Open the address of your NAS or Docker host in your mobile browser. On iPhone
@@ -284,6 +304,7 @@ access. The TV plays the original file with its own supported codecs.
 | [Your library in Stremio and Nuvio](docs/tv-addon.md) | The private addon for Samsung TVs and other clients: how it works, setup, who sees what, limits |
 | [Home, search and the title detail](docs/browsing.md) | Arranging Home, the Spotlight, search and filmographies, the title detail, lists, random play |
 | [Android TV app](docs/android-tv.md) | Using it with the remote, playing from the phone, the idle screen, its settings |
+| [Kodi add-on](docs/kodi.md) | Adding the server's repository to Kodi, installing, updates, using it, limits, problems |
 | [Trakt](docs/trakt.md) | Setting up the Trakt app, connecting an account, what is sent and taken over |
 | [Notifications](docs/notifications.md) | Browser notifications and ntfy, what is sent, quiet hours |
 | [Phones and tablets](docs/mobile.md) | iPhone, iPad and Android, Home Screen setup, server access |

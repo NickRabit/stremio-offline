@@ -8,9 +8,9 @@
   </extension>
   <extension point="xbmc.addon.metadata">
     <summary lang="en_GB">Watch what your Stremio Offline server has</summary>
-    <summary lang="cs_CZ">Filmy a seriály z tvého serveru Stremio Offline</summary>
-    <description lang="en_GB">A client for your own Stremio Offline server. This is a trial version.</description>
-    <description lang="cs_CZ">Klient pro tvůj vlastní server Stremio Offline. Tohle je zkušební verze.</description>
+    <summary lang="cs_CZ">Filmy a seriály z vašeho serveru Stremio Offline</summary>
+    <description lang="en_GB">A client for your own Stremio Offline server. Browse your libraries, media servers and addons and play them in Kodi.</description>
+    <description lang="cs_CZ">Klient pro váš vlastní server Stremio Offline. Procházejte své knihovny, mediální servery a doplňky a přehrávejte je v Kodi.</description>
     <platform>all</platform>
     <assets><icon>resources/media/icon.png</icon></assets>
   </extension>

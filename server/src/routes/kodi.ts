@@ -72,9 +72,9 @@ const repositoryManifest = (base: string): string => `<?xml version="1.0" encodi
   </extension>
   <extension point="xbmc.addon.metadata">
     <summary lang="en_GB">Updates from your own Stremio Offline server</summary>
-    <summary lang="cs_CZ">Aktualizace z tvého vlastního serveru Stremio Offline</summary>
+    <summary lang="cs_CZ">Aktualizace z vašeho vlastního serveru Stremio Offline</summary>
     <description lang="en_GB">Installs the Stremio Offline add-on and keeps it as new as your server.</description>
-    <description lang="cs_CZ">Nainstaluje doplněk Stremio Offline a udržuje ho stejně nový jako tvůj server.</description>
+    <description lang="cs_CZ">Nainstaluje doplněk Stremio Offline a udržuje ho stejně nový jako váš server.</description>
     <platform>all</platform>
     <assets><icon>icon.png</icon></assets>
   </extension>
