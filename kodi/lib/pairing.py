@@ -142,7 +142,9 @@ class Pairing(xbmcgui.WindowXMLDialog):
         password = None
 
     def _ask_code(self, challenge):
-        code = xbmcgui.Dialog().input(tv("auth_code_title"))
+        # Kodi's keyboard covers the page, so what the page says has to be in its heading.
+        wrong = self.getProperty("error")
+        code = xbmcgui.Dialog().input("%s \u00b7 %s" % (tv("auth_code_title"), wrong) if wrong else tv("tv_code_or_recovery_hint"))
         if not code or not code.strip():
             with self._lock:
                 if self._closed or self._winner:

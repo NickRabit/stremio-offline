@@ -289,9 +289,9 @@ class PairingSignInTest(unittest.TestCase):
             self.assertEqual(seen, ["Action(Select)", "Action(Select)"])
             fields(page, dialog, "123456")
             self.assertTrue(until(lambda: page.done))
-        code_calls = [call for call in dialog.calls if call[0] == tv("auth_code_title")]
-        self.assertEqual(len(code_calls), 2)
-        self.assertEqual(code_calls[0], (tv("auth_code_title"), (), {}))
+        code_calls = dialog.calls[2:]
+        self.assertEqual(code_calls, [(tv("tv_code_or_recovery_hint"), (), {}),
+                                      (tv("auth_code_title") + " \u00b7 " + tv("err_bad_code"), (), {})])
         self.assertIn(("login_code", "ch-1", "000000"), client.calls)
         self.assertIn(("login_code", "ch-1", "123456"), client.calls)
         self.assertEqual(page.client.cookies[SESSION_COOKIE], "code-login-session")
@@ -340,7 +340,7 @@ class PairingSignInTest(unittest.TestCase):
         fields(page, Dialog(), "alice", "secret")
         self.assertTrue(until(lambda: page.done))
         self.assertIn(("login", "alice", 6), client.calls)
-        self.assertEqual(dialog.calls[0][0], tv("auth_code_title"))
+        self.assertEqual(dialog.calls[0][0], tv("tv_code_or_recovery_hint"))
 
     def test_a_late_password_answer_after_back_does_not_sign_in(self):
         gate = threading.Event()
