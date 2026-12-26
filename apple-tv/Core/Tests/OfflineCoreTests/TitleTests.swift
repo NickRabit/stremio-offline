@@ -134,4 +134,82 @@ import XCTest
         let page = await page(.title(TitleRef("movie", "tt9"), nil, Origin()))
         XCTAssertEqual(page.phase, .failed(english("tv_load_error")))
     }
+
+    // The square buttons
+
+    func testTheStatusIsChosenAtOnceAndTakenBackWhenItFails() async {
+        film([good])
+        server.on("GET /api/title-status/movie/tt1", ["enabled": true, "status": "watching", "explicit": false])
+        server.on("PUT /api/title-status/movie/tt1", ["enabled": true, "status": "planned", "explicit": true])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("status") { page.status?.isOn == true }
+        XCTAssertEqual(page.status?.short, "Watching")
+        XCTAssertEqual(page.status?.label, "Watching · From watching")
+        await page.open(.status)
+        XCTAssertEqual(page.choices?.rows.filter(\.on).map(\.id), ["none"], "only a choice of one's own is ticked")
+        page.choices?.rows[1].act()
+        XCTAssertNil(page.choices)
+        XCTAssertEqual(page.status?.short, "Planned")
+        await until("sent") { self.server.bodies("PUT /api/title-status/movie/tt1") == [["status": "planned", "name": "Film"]] }
+        server.on("PUT /api/title-status/movie/tt1", ["error": "x"], status: 500)
+        await page.open(.status)
+        page.choices?.rows[3].act()
+        XCTAssertEqual(page.status?.short, "Dropped")
+        await until("taken back") { page.status?.short == "Planned" && page.notice == english("title_status_failed") }
+    }
+
+    func testListsAreTickedWithoutClosing() async {
+        film([good])
+        server.on("GET /api/lists", ["lists": [["id": "l1", "name": "Mine", "own": true, "editable": true], ["id": "l2", "name": "Theirs", "own": false], ["id": "l3", "name": "Tracked", "own": true, "editable": false]]])
+        server.on("GET /api/lists/containing", ["lists": ["l1"]])
+        server.on("DELETE /api/lists/l1/items/movie/tt1", ["ok": true])
+        server.on("POST /api/lists/l1/items", ["error": "full"], status: 409)
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await page.open(.list)
+        await page.choices?.load()
+        XCTAssertEqual(page.choices?.rows.map(\.text), ["Mine"])
+        page.choices?.rows[0].act()
+        XCTAssertEqual(page.choices?.rows[0].on, false)
+        await until("removed") { self.server.lines.contains("DELETE /api/lists/l1/items/movie/tt1") }
+        try? await Task.sleep(for: .milliseconds(30))
+        page.choices?.rows[0].act()
+        XCTAssertEqual(page.choices?.rows[0].on, true)
+        await until("taken back") { page.choices?.rows.last?.kind == .wrong }
+        XCTAssertEqual(page.choices?.rows[0].on, false)
+        XCTAssertEqual(self.server.bodies("POST /api/lists/l1/items")[0], ["type": "movie", "id": "tt1", "name": "Film", "origin": ["kind": "catalog"]])
+    }
+
+    func testAChildHasNoneOfTheSavingButtons() async {
+        film([good, stream("own", kind: "library", ["localPath": "Films/Film/film.mkv"])])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()), account: ["child": true, "catalogue": true])
+        await until("sources") { !page.asking }
+        XCTAssertFalse(page.canSave)
+        XCTAssertFalse(page.canList)
+        XCTAssertFalse(page.canFollow)
+    }
+
+    func testOurOwnFileShowsItsFolderAndIsNotSavedAgain() async {
+        film([stream("own", kind: "library", ["localPath": "Films/Film/film.mkv"])])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking && page.current != nil }
+        XCTAssertEqual(page.folder?.path, "Films/Film")
+        XCTAssertFalse(page.canSave)
+    }
+
+    func testAQueuedSourceIsSaidWhileItIsTheChosenOne() async {
+        film([good, other])
+        server.on("GET /api/libraries", [["id": "one", "name": "One", "type": "movie", "writable": true]])
+        server.on("GET /api/source-profiles", ["profiles": []])
+        server.on("POST /api/downloads", ["status": "queued"])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking && page.canSave }
+        await page.open(.saving)
+        await page.choices?.load()
+        page.choices?.rows[0].act()
+        await until("queued") { page.isQueued }
+        XCTAssertTrue(page.isGood)
+        XCTAssertEqual(page.notice, english("save_queued"))
+        page.choose(page.sources[1])
+        XCTAssertFalse(page.isQueued)
+    }
 }

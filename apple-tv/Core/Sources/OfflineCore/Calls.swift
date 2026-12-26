@@ -74,7 +74,20 @@ extension Client {
     }
 
     public func titleStatus(_ title: TitleRef) async throws -> JSON { try await json("/api/title-status" + at(title.kind, title.id)) }
+    public func save(titleStatus wanted: String?, of title: TitleRef, name: String) async throws -> JSON {
+        try await json("/api/title-status" + at(title.kind, title.id), ["status": wanted.map(JSON.string) ?? .null, "name": .string(name)], method: "PUT")
+    }
+
+    // Following
+
     public func follow(of title: TitleRef) async throws -> JSON { try await json("/api/follows/by-meta" + at(title.kind, title.id))["follow"] }
+    public func follow(_ body: JSON) async throws -> JSON { try await json("/api/follows", body) }
+    public func update(follow id: String, _ body: JSON) async throws -> JSON { try await json("/api/follows" + at(id), body, method: "PATCH") }
+    public func unfollow(_ id: String) async throws { _ = try await json("/api/follows" + at(id), method: "DELETE") }
+    /// How many episodes would be downloaded at once.
+    func followPreview(_ id: String, _ start: JSON) async throws -> Int {
+        try await json("/api/follows" + at(id, "preview") + query(["startMode": start["startMode"].text, "startSeason": start["startSeason"].words, "startEpisode": start["startEpisode"].words, "aheadCount": start["aheadCount"].words]))["count"].int ?? 0
+    }
 
     // Catalogues and the account's own pages
 
@@ -96,6 +109,12 @@ extension Client {
     }
     public func lists() async throws -> JSON { try await json("/api/lists") }
     public func list(_ id: String, skip: Int) async throws -> JSON { try await json("/api/lists" + at(id) + query(["offset": String(skip), "limit": String(Self.page)])) }
+    /// The lists that hold a title.
+    public func lists(with title: TitleRef) async throws -> [String] { try await json("/api/lists/containing" + query(["type": title.kind, "id": title.id]))["lists"].items.compactMap(\.text) }
+    public func add(_ title: TitleRef, name: String, to list: String) async throws {
+        _ = try await json("/api/lists" + at(list, "items"), ["type": .string(title.kind), "id": .string(title.id), "name": .string(name), "origin": ["kind": "catalog"]])
+    }
+    public func remove(_ title: TitleRef, from list: String) async throws { _ = try await json("/api/lists" + at(list, "items", title.kind, title.id), method: "DELETE") }
     public func pin(list id: String, _ wanted: Bool) async throws { _ = try await json("/api/lists" + at(id, "pin"), ["pinned": .bool(wanted)], method: "PUT") }
 
     // Search
@@ -119,6 +138,11 @@ extension Client {
 
     // Downloads
 
+    public func addons() async throws -> [JSON] { try await json("/api/addons").items }
+    public func download(_ body: JSON) async throws -> JSON { try await json("/api/downloads", body, timeout: 30) }
+    public func download(many body: JSON) async throws -> JSON { try await json("/api/downloads/bulk", body, timeout: 60) }
+    /// Every episode of a series with what stands in the way of its download.
+    public func prepareDownloads(_ body: JSON) async throws -> JSON { try await json("/api/downloads/bulk/prepare", body, timeout: 60) }
     public func downloads() async throws -> [JSON] { try await json("/api/downloads")["jobs"].items }
 
     // Libraries

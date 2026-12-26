@@ -40,6 +40,7 @@ struct TitlePage: View {
         .onChange(of: model.phase) { _, now in if now == .ready { focus = .play } }
         .panel($model.panelOpen) { SourcesPanel(model: model).environment(session) }
         .panel($asksForget) { forgetPanel }
+        .panel(Binding { model.choices != nil } set: { if !$0 { model.choices = nil } }) { if let choices = model.choices { ChoicePanel(model: choices) { model.choices = nil } } }
         .over($marking, clear: true) { MarksPanel(model: model, episode: $0).environment(session) }
         .over($film, closed: { listen(); Task { await model.refresh(); session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
         .over($opened, closed: { Task { await model.refresh() } }) { PageOf($0).environment(session) }
@@ -112,21 +113,38 @@ struct TitlePage: View {
     }
 
     private var actions: some View {
-        HStack(alignment: .top, spacing: 10.dp) {
+        Wrap(gap: icons > 7 ? 6.dp : 12.dp, line: 6.dp) {
             FocusButton(playWords, .primary, busy: model.play == .waiting) { model.play == .waiting ? model.cancelPlay() : model.start() }.focused($focus, equals: .play).frame(height: 44.dp)
-            if model.resume != nil { action("over", .replay, texts("detail_action_from_start"), texts("tv_start_over")) { model.start(beginning: true) } }
             FocusButton(model.everySource.isEmpty ? texts("sources_heading") : texts("tv_sources_count", model.everySource.count), busy: model.asking) { model.panelOpen = true }
                 .focused($focus, equals: .action("sources")).frame(height: 44.dp)
+            if model.resume != nil { action("over", .replay, texts("detail_action_from_start"), texts("tv_start_over")) { model.start(beginning: true) } }
+            if model.canSave {
+                let words = texts(model.isQueued ? "save_queued" : "save_to_library")
+                action("save", model.isQueued ? .check : .download, words, words) { open(.saving) }
+            }
             if model.canStar, let starred = model.starred {
                 action("star", .railStar, texts("detail_action_favorite"), texts(starred ? "favorite_remove" : "favorite_add"), on: starred) { Task { await model.toggleStar() } }
+            }
+            if model.canList { action("list", .addToList, texts("detail_action_list"), texts("lists_add_to_title", model.name)) { open(.list) } }
+            if let status = model.status, status.isOn { action("status", .titleStatus, status.short, status.label) { open(.status) } }
+            if model.canFollow {
+                let words = texts(model.isFollowed ? "follow_following" : "follow_follow")
+                action("follow", model.isFollowed ? .bellRing : .bell, words, words) { open(.follow) }
             }
             if model.canForget {
                 action("unwatched", .eyeOff, texts("detail_action_unwatched"), texts("media_server_unwatch")) { if model.forgetsSilently { Task { await model.forget() } } else { asksForget = true } }
             }
             if model.canFinish { action("watched", .eye, texts("detail_action_watched"), texts("media_server_mark_watched")) { Task { await model.finish(); session.changes += 1 } } }
+            if let folder = model.folder { action("folder", .folder, texts("detail_action_folder"), texts("library_show_in_library")) { opened = Opening(way: .folder(folder), card: nil) } }
         }
         .padding(.top, 3.dp).focusSection()
     }
+
+    private var icons: Int {
+        [model.resume != nil, model.canSave, model.canStar && model.starred != nil, model.canList, model.status?.isOn == true, model.canFollow, model.canForget, model.canFinish, model.folder != nil].count { $0 }
+    }
+
+    private func open(_ panel: TitleModel.Panel) { Task { await model.open(panel) } }
 
     private func action(_ id: String, _ glyph: Glyph, _ short: String, _ name: String, on: Bool = false, act: @escaping () -> Void) -> some View {
         Button(action: act) { Color.clear }
@@ -134,15 +152,15 @@ struct TitlePage: View {
                 VStack(spacing: 5.dp) {
                     Icon(glyph, 18).foregroundStyle(focused ? .white : on ? Tone.gold.color : Tone.text.color).frame(width: 44.dp, height: 44.dp)
                         .background { ButtonBack(focused: focused, primary: false) }.scaleEffect(focused ? 1.06 : 1).glow(focused)
-                    Text(short).type(11, .medium, focused ? .text : .muted).lineLimit(1).fixedSize()
-                }.frame(minWidth: 44.dp)
+                    Text(short).type(11, focused ? .semibold : .regular, focused ? .text : .muted, line: 16).lineLimit(1).fixedSize()
+                }.frame(minWidth: 64.dp)
             }
             .focused($focus, equals: .action(id)).accessibilityLabel(name)
     }
 
     @ViewBuilder private var chosen: some View {
         if let current = model.current { Text(current.caption(texts)).type(11, .regular, .muted).lineLimit(1) }
-        if let notice = model.notice { Text(notice).type(11, .regular, .red) }
+        if let notice = model.notice { Text(notice).type(11, .regular, model.isGood ? .green : .red) }
     }
 
     private var forgetPanel: some View {

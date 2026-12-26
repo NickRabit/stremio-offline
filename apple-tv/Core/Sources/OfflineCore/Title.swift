@@ -42,6 +42,16 @@ public final class TitleModel {
     /// Nothing while nobody knows.
     public private(set) var starred: Bool?
     public private(set) var notice: String?
+    /// The notice is good news.
+    public private(set) var isGood = false
+    // The square buttons
+    public internal(set) var status: StatusModel?
+    /// The follow of the series: nothing while nobody knows, `null` when it is not followed.
+    var follow: JSON?
+    /// The source that has just gone to the queue.
+    var queued: String?
+    /// The side panel that is open.
+    public var choices: (any ChoiceModel)?
     public private(set) var play = Playing.idle
 
     // Sources
@@ -61,10 +71,10 @@ public final class TitleModel {
     public let texts: Texts
     public let account: Account
     public let preferences: Preferences
-    private let client: Client
+    let client: Client
     private let way: Way
     private let card: Card?
-    private var backend: (any TitleBackend)?
+    private(set) var backend: (any TitleBackend)?
     private var searches: [String: SourceSearch] = [:]
     private var ratedSeasons = Set<Int>()
     private var beginning = false
@@ -173,10 +183,12 @@ public final class TitleModel {
         guard let backend else { return }
         async let star = backend.starred()
         async let films = backend.filmSeries()
+        async let actions: Void = readActions()
         if account.seesExtras, let found = try? await backend.extras() { extras = Extras(found) }
         extrasLoaded = true
         if account.seesExtras { filmSeries = (try? await films) ?? .null }
         if canStar { starred = try? await star }
+        await actions
         await rate()
     }
 
@@ -192,6 +204,7 @@ public final class TitleModel {
         if let seen = try? await backend.watched() { watched = seen }
         if let known = try? await backend.positions(season) { positions = known }
         if before == episode, let known = try? await backend.position(episode), before == episode { position = known }
+        await status?.load()
     }
 
     // Seasons and episodes
@@ -209,7 +222,7 @@ public final class TitleModel {
     public func pick(_ at: Episode) {
         guard at != episode, let backend else { return }
         cancelPlay()
-        (episode, chosenId, position, before) = (at, nil, .null, nil)
+        (episode, chosenId, position, before, queued) = (at, nil, .null, nil, nil)
         filter = SourceFilter()
         search()
         Task {
@@ -337,12 +350,16 @@ public final class TitleModel {
 
     // Marks
 
-    public func say(_ text: String?) { notice = text }
+    public func say(_ text: String?, good: Bool = false) { (notice, isGood) = (text, good) }
 
     public func toggleStar() async {
         guard let backend, let was = starred else { return }
         starred = !was
-        do { try await backend.star(!was, name: name, poster: poster) } catch {
+        do {
+            try await backend.star(!was, name: name, poster: poster)
+            // A starred title counts as planned.
+            await status?.load()
+        } catch {
             starred = was
             say(texts("tv_err_generic"))
         }

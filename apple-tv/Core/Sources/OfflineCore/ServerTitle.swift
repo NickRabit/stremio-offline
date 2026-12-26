@@ -106,6 +106,9 @@ actor ServerTitle {
         }.sorted { $0["updatedAt"].words > $1["updatedAt"].words }
     }
 
+    /// One episode as its server describes it.
+    func item(_ at: Episode?) -> JSON? { at.flatMap { at in episodes.first { Episode($0) == at } } }
+
     func id(_ at: Episode?) -> String? { isSeries ? at.flatMap { ids[$0] } : subjectId }
 
     /// The position as the server knows it now. A watched title starts over.

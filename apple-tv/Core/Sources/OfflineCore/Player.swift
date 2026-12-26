@@ -586,8 +586,7 @@ public final class PlayerModel {
     }
 
     private func language(_ code: String?) -> String {
-        guard let code = code?.trimmed, !code.isEmpty, code != "und" else { return "" }
-        return texts.locale.localizedString(forLanguageCode: code) ?? code.uppercased()
+        texts.name(ofLanguage: code)
     }
 
     public func choose(_ track: Track.Kind) async {
