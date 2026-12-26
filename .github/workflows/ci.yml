@@ -16,8 +16,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # The workflows themselves: template injection, credentials left in a checkout, token
-  # scopes wider than a job needs, and the known dangerous triggers. A finding fails CI.
+  # The workflows themselves. zizmor: template injection, credentials left in a checkout,
+  # token scopes wider than a job needs, and the known dangerous triggers. actionlint: syntax,
+  # expressions, job dependencies, and shellcheck over every run step. A finding fails CI.
   workflows:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -30,6 +31,8 @@ jobs:
           version: "1.33.1"
           advanced-security: false
           persona: regular
+      # Dependabot does not update an image named here: look the new tag's digest up on Docker Hub.
+      - uses: docker://rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
 
   check:
     runs-on: ubuntu-24.04
@@ -60,7 +63,7 @@ jobs:
       - run: node scripts/check-pinned-actions.mjs
       - run: node --test scripts/check-pinned-actions.test.mjs
       # What stands between a build and a published release; see SECURITY.md.
-      - run: node --test scripts/image-scan-gate.test.mjs scripts/apk-policy.test.mjs scripts/release-verification.test.mjs scripts/attach-release-assets.test.mjs scripts/release-workflows.test.mjs scripts/mac-package-needed.test.mjs
+      - run: node --test scripts/image-scan-gate.test.mjs scripts/dependency-scan-gate.test.mjs scripts/apk-policy.test.mjs scripts/release-verification.test.mjs scripts/attach-release-assets.test.mjs scripts/release-workflows.test.mjs scripts/mac-package-needed.test.mjs
       # The server suite drives a real FFmpeg where one is installed (the lead cap, the Dolby
       # Vision filter); without it those tests skip silently and never run anywhere.
       # The runner's Ubuntu mirror sometimes serves the 63 MB of packages at 60 kB/s, which once
