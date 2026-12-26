@@ -2888,6 +2888,15 @@ test("Home catalogue artwork is signed for its source and dies with the installa
   assert.equal((await fetch(poster)).status, 404);
 });
 
+test("an addon catalogue keeps the length of its page, which the player counts to ask for the next one", async (t) => {
+  const film = { id: "tt1", type: "movie", name: "Film" };
+  const harness = await mount({ addonCatalog: async () => [film, { ...film, id: "tt2" }, film] });
+  t.after(harness.close);
+  harness.addons.push(catalogueAddon("sosac", "Sosáč", [ADULT]));
+  const listing = await catalogOf(harness, await issue(harness, ADULT), "movie", addonCatalogueId("sosac", "popular"), "skip=20");
+  assert.equal(listing.metas.length, 3);
+});
+
 test("an addon catalogue row passes its extras and returns only TV-safe metadata", async (t) => {
   const harness = await mount({
     addonCatalog: async () => [{

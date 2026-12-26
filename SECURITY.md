@@ -134,6 +134,9 @@ desktop apps are unsigned, so macOS and Windows still warn about them.
 
 ## What this project is careful about
 
+[The threat model](docs/threat-model.md) goes further: who might attack, what
+stands in the way, with the code and tests behind it, and what is out of scope.
+
 - Addon code never runs here. The server only reads JSON APIs.
 - Manifests and streams that point at private networks are blocked unless you
   set `ALLOW_PRIVATE_ADDONS=1` or list hosts in `ALLOW_ADDON_HOSTS`.

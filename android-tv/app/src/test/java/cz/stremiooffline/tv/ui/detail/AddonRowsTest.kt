@@ -137,10 +137,10 @@ class AddonRowsTest {
   }
 
   @Test
-  fun `a lazy row keeps a short preview so Show all stays near`() {
+  fun `a lazy row keeps a short preview of different titles so Show all stays near`() {
     val api = FakeTvApi()
     api.catalogExtraPages[catalogPageKey("addon", "movie", "studio", mapOf("studio" to "studio"))] =
-      listOf((0 until 15).map { MetaDto(id = "loaded$it", type = "movie", name = "Loaded $it") })
+      listOf((listOf(0, 1, 0) + (2 until 15)).map { MetaDto(id = "loaded$it", type = "movie", name = "Loaded $it") })
     val state = loaded(api, rows = listOf(row(more = more())))
     mount(state)
 

@@ -31,6 +31,14 @@ test("a short SHA and an image tag are not pins", () => {
     ["actions/checkout@3d3c42e", "docker://alpine:3"]);
 });
 
+test("a local action outside .github and an image tag in an action manifest are reported", () => {
+  assert.deepEqual(mutableReferences("steps:\n  - uses: ./tools/setup\n  - uses: ./.github/../tools/setup\n  - uses: ./.github/actions/setup"),
+    ["./tools/setup", "./.github/../tools/setup"]);
+  assert.deepEqual(mutableReferences("runs:\n  using: docker\n  image: docker://alpine:3"), ["docker://alpine:3"]);
+  assert.deepEqual(mutableReferences(`runs:\n  using: docker\n  image: docker://alpine@sha256:${"a".repeat(64)}`), []);
+  assert.deepEqual(mutableReferences("runs:\n  using: docker\n  image: Dockerfile"), []);
+});
+
 test("every YAML spelling of a step is read: flow mappings, quoted keys, a value on the next line", () => {
   const source = [
     "steps: [{ uses: actions/checkout@v7 }]",

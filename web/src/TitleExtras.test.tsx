@@ -449,6 +449,7 @@ describe("TitleExtrasRows", () => {
       { type: "movie", id: "tt-source", name: "Source Film", posterShape: "landscape" },
       { type: "movie", id: "tt-row-1", name: "First From Studio", poster: "/first.jpg", releaseInfo: "2024", posterShape: "landscape" },
       { type: "series", id: "tt-row-2", name: "Second From Studio", releaseInfo: "2025", posterShape: "landscape" },
+      { type: "movie", id: "tt-row-1", name: "First From Studio", posterShape: "landscape" },
     ]);
     const row = {
       kind: "studio" as const,
