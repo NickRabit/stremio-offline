@@ -350,6 +350,7 @@ function AddonRow({ row, currentTitle, remoteFirst }: {
         for (const meta of answer) {
           const title = relatedTitleFromMeta(meta);
           if (!title || `${title.type}:${title.id}` === currentKey) continue;
+          if (loaded.some((other) => other.type === title.type && other.id === title.id)) continue;
           loaded.push(title);
           if (loaded.length === 20) break;
         }

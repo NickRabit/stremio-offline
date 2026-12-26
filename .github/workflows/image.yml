@@ -49,7 +49,8 @@ jobs:
   # Decides whether this run has to start CI itself. A rerun of this workflow
   # must not add a second CI run for the same commit: a successful one is
   # reused, a running one is waited on, and a failed one fails this workflow
-  # without tagging an image.
+  # without tagging an image. Only a run of a push to main counts: a pull
+  # request's run can belong to a fork that changed what CI checks.
   gate:
     runs-on: ubuntu-24.04
     permissions:
@@ -67,7 +68,7 @@ jobs:
           while true; do
             runs="$(gh api --paginate \
               "repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${GITHUB_SHA}&per_page=20" \
-              --jq '.workflow_runs[] | "\(.status) \(.conclusion)"')"
+              --jq '.workflow_runs[] | select(.event == "push" and .head_branch == "main") | "\(.status) \(.conclusion)"')"
             if printf '%s\n' "$runs" | grep -q '^completed success$'; then
               echo "reuse=true" >> "$GITHUB_OUTPUT"
               exit 0
