@@ -260,6 +260,10 @@ export function checkNewPassword(password: string, role: Role, changing = false)
 export const enabledAdmins = (users: UserRecord[]): UserRecord[] =>
   users.filter((user) => user.role === "admin" && !user.disabled);
 
+/** The administrator the app works as when nobody asks: one whose rights hold right now. */
+export const workingAdmin = (users: UserRecord[]): UserRecord | undefined =>
+  enabledAdmins(users).find((user) => !user.mustChangePassword);
+
 export type AdminChange =
   | { kind: "demote"; id: string }
   | { kind: "disable"; id: string }

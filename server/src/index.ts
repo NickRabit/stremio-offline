@@ -47,7 +47,7 @@ import { configureSecureMode, contentSecurityPolicy, secureMode, securityHeaders
 import { Store, type State, type UserPrefs, type WatchlistEntry, type StoredProgress, type WatchedMarker } from "./store.js";
 import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-database.js";
 import { chooseStorageMode } from "./storage/storage-mode.js";
-import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, type UserData, type UserRecord } from "./users.js";
+import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, workingAdmin, type UserData, type UserRecord } from "./users.js";
 import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
 import { furthestWatched, watchedUpTo, type ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
@@ -1286,6 +1286,7 @@ const mediaServerMoves = new MediaServerMoves({
   mediaServers,
   connections: () => store.mediaConnections(),
   remoteLibraries: () => store.remoteLibraries(),
+  libraries: () => store.libraries(),
   rights: { may: (...asked) => libraryRights.may(...asked), require: (...asked) => libraryRights.require(...asked) },
   localFiles: () => libraryFiles(),
   localUnits: () => libraryUnits(),
@@ -1304,7 +1305,7 @@ const mediaServerMoves = new MediaServerMoves({
   carry: (titles) => mediaServerPersonal.carryMoved(titles),
   settled: () => { remoteSearchesChanged(); mediaServerMarks.kick(); },
   administrator: () => {
-    const admin = store.users().find((user) => user.role === "admin" && !user.disabled);
+    const admin = workingAdmin(store.users());
     return admin && playbackAuthority(admin.id);
   },
 });
@@ -1318,6 +1319,7 @@ const remoteTitleChanges = {
 const mediaServerDeletions = new MediaServerDeletions(remoteTitleChanges);
 const mediaServerMatching = new MediaServerMatching({
   ...remoteTitleChanges,
+  moving: (titles) => mediaServerMoves.holds(titles),
   retitle: (change) => mediaServerPersonal.retitle(change),
   poster: (url) => images.proxied(url),
 });

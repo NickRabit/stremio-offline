@@ -543,6 +543,8 @@ Plex 1.43.6), and built on it:
   twice, because Plex may show a new title first and join it with the old one a moment later.
 - Whatever moves the files on in the local library meanwhile, a job, a rename or a move noticed on the
   disk, takes the awaited place along, and the week starts again.
+- A library nested in the linked one is a part of what the server sees, so a title moved there is
+  followed too. Of several episodes in one file, each is recognised only by its own number.
 - Until then the title cannot be deleted, identified or moved again, and its marks are not sent.
   Nothing may come to the place it left, because some servers number titles by their place.
 - Jellyfin 10.11.11 can lose the episodes of a moved series from its list a few seconds after it
