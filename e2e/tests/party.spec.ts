@@ -4,10 +4,13 @@ import { rm } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
 import { reopen } from "./nav";
+import { clearLeftovers } from "./leftovers";
 
 const file = "Společný film.webm";
 const target = path.join(path.resolve("e2e/.tmp/downloads"), file);
 const guest = { username: "party-guest", password: "party-guest-password" };
+
+clearLeftovers({ accounts: (name) => name === guest.username });
 
 // The fixture clip is two seconds long: looped, there is a film to watch together.
 test.beforeAll(async () => {
@@ -32,12 +35,10 @@ const apart = async (one: Page, other: Page) => {
 
 test("two accounts watch in step although one has a wrong clock and a slow line", async ({ page: host, request, browser }) => {
   let context: BrowserContext | undefined;
-  let accountId: string | undefined;
-  const opened: Array<{ id: string; visibleTo: string[] }> = [];
   try {
     const created = await request.post("/api/users", { data: { ...guest, role: "user" } });
     expect(created.status()).toBe(201);
-    accountId = (await created.json() as { id: string }).id;
+    const accountId = (await created.json() as { id: string }).id;
 
     context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
     expect((await context.request.post("/api/auth/login", { data: { ...guest, remember: true } })).ok()).toBe(true);
@@ -73,7 +74,6 @@ test("two accounts watch in step although one has a wrong clock and a slow line"
 
     const libraries = await (await request.get("/api/libraries")).json() as Array<{ id: string; visibleTo: string[] }>;
     for (const library of libraries) {
-      opened.push(library);
       expect((await request.patch(`/api/libraries/${library.id}`, { data: { visibleTo: [...library.visibleTo, accountId] } })).ok()).toBe(true);
     }
     await reopen(viewer, `/?party=${code}`);
@@ -97,7 +97,5 @@ test("two accounts watch in step although one has a wrong clock and a slow line"
     await expect.poll(() => apart(host, viewer)).toBeLessThan(0.3);
   } finally {
     await context?.close();
-    for (const { id, visibleTo } of opened) await request.patch(`/api/libraries/${id}`, { data: { visibleTo } });
-    if (accountId) await request.delete(`/api/users/${accountId}`);
   }
 });

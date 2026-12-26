@@ -3,11 +3,14 @@ import { libraryTool } from "./library-tools";
 import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { openSettingsSection, reopen } from "./nav";
+import { clearLeftovers } from "./leftovers";
 
 // Its own root, outside the download directory: the walk of the download library must not
 // see it, and the layout baselines are taken against the tree the journeys leave behind.
 const grantedRoot = path.resolve("e2e/.tmp/granted-root");
 const outsideRoot = path.resolve("e2e/.tmp/not-granted-root");
+
+clearLeftovers({ roots: [grantedRoot, outsideRoot] });
 
 test.beforeAll(async () => {
   await mkdir(path.join(grantedRoot, "Zkušební film"), { recursive: true });
@@ -204,8 +207,6 @@ test("a folder added again is the same library, not a new one", async ({ request
   await request.delete(`/api/libraries/${first.id}?forget=1`);
   const third = await (await request.post("/api/libraries", { data: { name: "Remembers once more", type: "mixed", root } })).json();
   expect(third.id).not.toBe(first.id);
-  await request.delete(`/api/libraries/${third.id}?forget=1`);
-  await request.delete(`/api/libraries/grants?path=${encodeURIComponent(grantedRoot)}`);
   await rm(root, { recursive: true, force: true });
 });
 
@@ -256,7 +257,5 @@ test("each kind's default library is claimed and released from the library row",
   expect((await (await request.get("/api/libraries")).json())
     .every((entry: { defaultSeries: boolean }) => !entry.defaultSeries), "released, and nobody else took it").toBe(true);
 
-  await request.delete(`/api/libraries/${extra.id}?forget=1`);
-  await request.delete(`/api/libraries/grants?path=${encodeURIComponent(grantedRoot)}`);
   await rm(root, { recursive: true, force: true });
 });
