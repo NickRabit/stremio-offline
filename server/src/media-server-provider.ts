@@ -8,12 +8,13 @@ import {
   type MediaServerKind,
   type RemoteLibraryType,
 } from "./media-server-types.js";
-import type { MediaServerTransport } from "./media-server-security.js";
+import { LOOK_PATHS_MAX, type MediaServerTransport } from "./media-server-security.js";
 import { createPlexProvider } from "./plex-provider.js";
 import {
   deletionNotAllowed, deletionShared, deletionUnclear, insidePlace, placesMeet, remoteFolder, samePlace,
   type ProviderDeletion,
 } from "./remote-deletion.js";
+import { placeKey, REMOTE_PATH_MAX, spreadSample, type PlacedFile, type PlaceHint, type PlaceToLook } from "./remote-places.js";
 import { imdbNumber, internetPicture, MATCH_ID_NAME, MATCH_IDS_MAX, type ChangeRights, type MatchQuery, type ProviderMatch } from "./remote-matching.js";
 import type { VideoCodec, VideoRange } from "./source-policy.js";
 
@@ -260,6 +261,16 @@ export interface MediaServerProvider {
   applyMatch?(token: string, itemId: string, match: ProviderMatch, signal?: AbortSignal): Promise<void>;
   /** Asks the server to look up what the item lacks. It answers before it has done so. */
   refreshItem?(token: string, itemId: string, signal?: AbortSignal): Promise<void>;
+  /** The item and the files behind it, read past every cache. Every episode for a series; for an
+   *  episode also the others in the same file. */
+  placement?(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderPlacement>;
+  /** Some files of a library, to tell whether a local folder holds the same ones. */
+  placeSample?(token: string, accountId: string, library: ProviderLibraryScope, signal?: AbortSignal): Promise<PlacedFile[]>;
+  /** What the library keeps at `paths` now. */
+  findPlaced?(token: string, accountId: string, library: ProviderLibraryScope, paths: readonly string[], hint: PlaceHint, signal?: AbortSignal): Promise<PlacedFile[]>;
+  /** Asks the server to look at places where something appeared or went away. `whole` asks for the
+   *  entire library where a server ignores a single folder. It answers before it has looked. */
+  lookAgain?(token: string, places: readonly PlaceToLook[], how: { gone: boolean; whole?: boolean }, signal?: AbortSignal): Promise<void>;
   /** Sets or takes off one mark of the connected account. Plex has no favourites. */
   setMark?(token: string, accountId: string, itemId: string, mark: "favorite" | "watched", on: boolean, signal?: AbortSignal): Promise<void>;
   /** Rates the item for the connected account, 1 to 10, or takes its rating off. */
@@ -267,6 +278,8 @@ export interface MediaServerProvider {
   /** Drops what the provider itself keeps about the server's titles. */
   forgetTitles?(): void;
 }
+
+export interface ProviderPlacement { item: ProviderItem; files: PlacedFile[] }
 
 const LIBRARIES_MAX = MEDIA_SERVER_LIMITS.libraries;
 const ANCESTORS_MAX = 128;
@@ -286,8 +299,12 @@ const SEASON_MAX = 10_000;
 const MATCH_LIMIT = 200;
 const PERSON_SEARCH_LIMIT = 20;
 const PERSON_IDS_MAX = 10;
-const REMOTE_PATH_MAX = 4096;
 const PLACES_PAGE = 200;
+/** A row with its file versions and their streams may take tens of kilobytes. */
+const FILES_PAGE = 40;
+/** A sample of a library: pages from all over it, because rows come sorted by name. */
+const SAMPLE_PAGES = 10;
+const FIND_TITLES_MAX = 50_000;
 const DELETE_EPISODES_MAX = 5_000;
 const LIBRARY_LOCATIONS_MAX = 16;
 const LIBRARY_TITLES_MAX = 10_000;
@@ -1459,6 +1476,113 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
     await transport.requestJson("deleteItem", { itemId }, token, signal);
   }
 
+  const filesOf = (raw: Record<string, unknown>): PlacedFile[] => {
+    const type = raw.Type === "Episode" ? "episode" : raw.Type === "Movie" || raw.Type === "MusicVideo" ? "movie" : undefined;
+    const itemId = optionalString(raw.Id, MEDIA_SERVER_LIMITS.upstreamId);
+    if (type === undefined || itemId === undefined || raw.LocationType === "Virtual") return [];
+    const seasonId = optionalString(raw.SeasonId, MEDIA_SERVER_LIMITS.upstreamId);
+    const seriesId = optionalString(raw.SeriesId, MEDIA_SERVER_LIMITS.upstreamId);
+    const shared = {
+      itemId, type,
+      ...(type === "episode" ? { number: `${optionalSafeInt(raw.ParentIndexNumber) ?? ""}x${optionalSafeInt(raw.IndexNumber) ?? ""}` } : {}),
+      ...(seasonId === undefined ? {} : { seasonId }),
+      ...(seriesId === undefined ? {} : { seriesId }),
+    } satisfies Partial<PlacedFile>;
+    const files = (Array.isArray(raw.MediaSources) ? raw.MediaSources : []).flatMap((source): PlacedFile[] => {
+      const { Path, Size, Id } = (typeof source === "object" && source !== null ? source : {}) as Record<string, unknown>;
+      const path = optionalString(Path, REMOTE_PATH_MAX);
+      const size = optionalSafeInt(Size);
+      const sourceId = optionalString(Id, MEDIA_SERVER_LIMITS.upstreamId);
+      return path === undefined ? [] : [{ ...shared, path, ...(size === undefined ? {} : { size }), ...(sourceId === undefined ? {} : { sourceId }) }];
+    });
+    const own = optionalString(raw.Path, REMOTE_PATH_MAX);
+    if (own === undefined) return files;
+    // The item's own file comes first; the others are its versions.
+    const first = files.find((file) => placeKey(file.path) === placeKey(own)) ?? { ...shared, path: own };
+    return [first, ...files.filter((file) => file !== first)];
+  };
+
+  async function placedFiles(token: string, accountId: string, parentId: string, max: number, signal?: AbortSignal): Promise<PlacedFile[]> {
+    const found: PlacedFile[] = [];
+    for (let startIndex = 0; startIndex < max;) {
+      const { files, rows, total } = await filesPage(token, accountId, parentId, startIndex, signal);
+      found.push(...files);
+      startIndex += rows;
+      if (!rows || startIndex >= total) break;
+    }
+    return found;
+  }
+
+  async function filesPage(token: string, accountId: string, parentId: string, startIndex: number, signal?: AbortSignal): Promise<{ files: PlacedFile[]; rows: number; total: number }> {
+    const page = asObject(await transport.requestJson("places", { userId: accountId, parentId, rows: "files", startIndex, limit: FILES_PAGE }, token, signal), "The media-server file page");
+    if (!Array.isArray(page.Items) || page.Items.length > FILES_PAGE) throw invalidResponse("The media-server file page has no usable item array.");
+    return {
+      files: page.Items.flatMap((raw) => filesOf(asObject(raw, "The media-server file row"))),
+      rows: page.Items.length, total: optionalSafeInt(page.TotalRecordCount) ?? 0,
+    };
+  }
+
+  async function placement(token: string, accountId: string, itemId: string, signal?: AbortSignal): Promise<ProviderPlacement> {
+    const raw = await rawDetail(token, accountId, itemId, signal);
+    const item = providerItem(raw);
+    if (item.type === "series") return { item, files: await placedFiles(token, accountId, itemId, DELETE_EPISODES_MAX, signal) };
+    const files = filesOf(raw);
+    if (item.type !== "episode" || item.seriesId === undefined) return { item, files };
+    const own = new Set(files.map((file) => placeKey(file.path)));
+    const beside = await placedFiles(token, accountId, item.seasonId ?? item.seriesId, DELETE_EPISODES_MAX, signal);
+    return { item, files: [...files, ...beside.filter((file) => file.itemId !== itemId && own.has(placeKey(file.path)))] };
+  }
+
+  const placeSample = (token: string, accountId: string, library: ProviderLibraryScope, signal?: AbortSignal): Promise<PlacedFile[]> =>
+    spreadSample(SAMPLE_PAGES, FILES_PAGE, async (start) => {
+      const { files, total } = await filesPage(token, accountId, library.remoteId, start, signal);
+      return { rows: files, total };
+    });
+
+  /** The files of a show that has just appeared. Jellyfin can list an identified show without its
+   *  episodes until it reads the show once more, so it is asked to; the next look finds them. */
+  async function showFiles(token: string, accountId: string, id: string, reread: boolean, signal?: AbortSignal): Promise<PlacedFile[]> {
+    const files = await placedFiles(token, accountId, id, DELETE_EPISODES_MAX, signal);
+    if (reread && !files.length) await refreshItem(token, id, signal).catch((error: unknown) => { if (!(error instanceof MediaServerError)) throw error; });
+    return files;
+  }
+
+  async function findPlaced(token: string, accountId: string, library: ProviderLibraryScope, paths: readonly string[], hint: PlaceHint, signal?: AbortSignal): Promise<PlacedFile[]> {
+    const wanted = new Set(paths.map(placeKey));
+    const found = new Map<string, PlacedFile>();
+    const take = (files: PlacedFile[]) => {
+      for (const file of files) if (wanted.has(placeKey(file.path))) found.set(`${file.itemId}\u0000${placeKey(file.path)}`, file);
+      return new Set([...found.values()].map((file) => placeKey(file.path))).size === wanted.size;
+    };
+    if (hint.seriesId !== undefined) {
+      const files = await placedFiles(token, accountId, hint.seriesId, DELETE_EPISODES_MAX, signal)
+        .catch((error: unknown) => { if (error instanceof MediaServerError && error.code === "not-found") return []; throw error; });
+      if (take(files)) return [...found.values()];
+    }
+    for (let startIndex = 0; startIndex < FIND_TITLES_MAX;) {
+      const page = asObject(await transport.requestJson("places", { userId: accountId, parentId: library.remoteId, rows: "titles", startIndex, limit: PLACES_PAGE }, token, signal), "The media-server row page");
+      if (!Array.isArray(page.Items) || page.Items.length > PLACES_PAGE) throw invalidResponse("The media-server row page has no usable item array.");
+      for (const raw of page.Items) {
+        const row = asObject(raw, "The media-server row");
+        const path = optionalString(row.Path, REMOTE_PATH_MAX);
+        const id = optionalString(row.Id, MEDIA_SERVER_LIMITS.upstreamId);
+        if (path === undefined || id === undefined) continue;
+        const key = placeKey(path);
+        const files = row.Type === "Series" ? [...wanted].some((place) => place.startsWith(`${key}/`)) && await showFiles(token, accountId, id, hint.reread === true, signal)
+          : wanted.has(key) && filesOf(await rawDetail(token, accountId, id, signal));
+        if (files && take(files)) return [...found.values()];
+      }
+      startIndex += page.Items.length;
+      if (!page.Items.length || startIndex >= (optionalSafeInt(page.TotalRecordCount) ?? 0)) break;
+    }
+    return [...found.values()];
+  }
+
+  async function lookAgain(token: string, places: readonly PlaceToLook[], { gone }: { gone: boolean }, signal?: AbortSignal): Promise<void> {
+    const paths = places.map((place) => place.path);
+    for (let at = 0; at < paths.length; at += LOOK_PATHS_MAX) await transport.requestJson("lookAgain", { paths: paths.slice(at, at + LOOK_PATHS_MAX), gone }, token, signal);
+  }
+
   async function searchMatches(token: string, item: { id: string; type: "movie" | "series" }, query: MatchQuery, signal?: AbortSignal): Promise<ProviderMatch[]> {
     const imdb = imdbNumber(query.title);
     const answer = await transport.requestJson("searchMatches", {
@@ -1511,6 +1635,7 @@ function createJellyfinCompatibleProvider(kind: MediaServerKind, transport: Medi
   return {
     verifyIdentity, authenticate, logout, currentAccount, listLibraries, pageItems, pageDirectory, detail, findByProviderIds, titlesWithPerson, inLibrary, versions, playbackInfo, reportPlayback,
     changeRights, deletion, libraryHolds, deleteItem, searchMatches, applyMatch, refreshItem, setMark, setRating,
+    placement, placeSample, findPlaced, lookAgain,
   };
 }
 

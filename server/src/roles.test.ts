@@ -200,6 +200,9 @@ const ALLOWED: Array<[string, string]> = [
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/matches"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/match"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/refresh"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/placement"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/move"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/rename"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/delete"],
   ["GET", "/home"],
   ["GET", "/home/layout"],
@@ -306,6 +309,7 @@ const REFUSED: Array<[string, string]> = [
   ["DELETE", "/media-servers/mconn_00000000000000000000000000000001"],
   ["PATCH", "/remote-libraries/rlib_00000000000000000000000000000001"],
   ["DELETE", "/remote-libraries/rlib_00000000000000000000000000000001"],
+  ["PUT", "/remote-libraries/rlib_00000000000000000000000000000001/folder-link"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/browse"],
   ["PATCH", "/remote-libraries/rlib_00000000000000000000000000000001/browse"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/preview"],
@@ -491,6 +495,9 @@ const CHILD_REFUSED: Array<[string, string]> = [
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/matches"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/match"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/refresh"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/placement"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/move"],
+  ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/rename"],
   ["POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/delete"],
   ["POST", "/parties"],
   ["PATCH", "/parties/abc"],
@@ -918,6 +925,7 @@ const ADMIN_ONLY = new Set([
   "POST /media-servers/:id/reauthenticate", "GET /media-servers/export", "POST /media-servers/import",
   "GET /media-servers/libraries", "POST /media-servers/plex/pins",
   "GET /media-servers/plex/pins/:handle", "PATCH /remote-libraries/:id", "DELETE /remote-libraries/:id",
+  "PUT /remote-libraries/:id/folder-link",
 ]);
 
 /** A concrete value for a route parameter whose rule accepts only some values. */

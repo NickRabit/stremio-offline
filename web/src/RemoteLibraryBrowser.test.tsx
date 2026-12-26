@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { RemoteLibraryBrowser } from "./RemoteLibraryBrowser";
+import { TitleFollows } from "./title-follow";
 import { ChildModeProvider } from "./child-mode";
 import { clearRemoteMosaicCache } from "./remote-mosaic";
 import { rememberedRootCount, rememberRoots, resetRememberedRoots } from "./remote-roots-memory";
@@ -42,6 +43,7 @@ let sources: Handler;
 let item: Handler;
 let state: Handler;
 let deletion: Handler;
+let placement: (url: URL) => Response = () => json({}, 404);
 let deleteReply: Handler;
 let downloadReply: Handler | undefined;
 let addonProviders: Handler;
@@ -235,6 +237,8 @@ beforeEach(() => {
     }
     if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+\/deletion$/.test(path)) return Promise.resolve(deletion(url, init));
     if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+\/delete$/.test(path)) return Promise.resolve(deleteReply(url, init));
+    if (path.endsWith("/placement")) return Promise.resolve(placement(url));
+    if (/\/items\/[^/]+\/(move|rename)$/.test(path)) return Promise.resolve(json({ id: "job-1" }, 202));
     if (path.endsWith("/matches")) return Promise.resolve(json({ token: "t", name: "Wrong", type: "movie", server: "Living room", library: "Films", items: [{ id: "0", name: "Right" }] }));
     if (path.endsWith("/match")) return Promise.resolve(match());
     if (/^\/api\/remote-libraries\/[^/]+\/items\/[^/]+$/.test(path)) { calls.item.push(url); return Promise.resolve(item(url, init)); }
@@ -675,6 +679,32 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(host.querySelector(".library-title-detail .hero")!.textContent).not.toMatch(/S\d+ E\d+/);
     expect(host.querySelector(".episode-card")!.textContent).toContain("Episode Four");
     expect(calls.browse.some((url) => url.searchParams.get("parentId") === "show" && url.searchParams.get("type") === "episode")).toBe(true);
+  });
+
+  it("offers to follow an identified series, and nothing for one no catalogue knows", async () => {
+    const start = vi.fn();
+    const open = async (show: RemoteItem) => {
+      const episode: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };
+      browse = (url) => json(page(url.searchParams.get("type") === "episode" ? [episode] : [show]));
+      item = (url) => json({ item: url.pathname.endsWith("/show") ? show : episode, capabilities });
+      const { props } = await render({});
+      await act(async () => { root.render(<TitleFollows.Provider value={{ known: {}, learn: () => undefined, start, manage: () => undefined }}>
+        <ChildModeProvider child={false} catalogue={false}><RemoteLibraryBrowser {...props}/></ChildModeProvider>
+      </TitleFollows.Provider>); });
+      await flush();
+      await click(host.querySelector(".remote-libraries button.library-open")!);
+      await click(tileButtons()[0]!);
+      await untilBrowser(() => host.querySelector(".episode-card"));
+    };
+    await open({ id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } });
+    // The open episode stands for its show: that is what is followed.
+    await click(host.querySelector(".follow-chip")!);
+    expect(start).toHaveBeenCalledWith(expect.objectContaining({ type: "series", id: "tt7000", name: "Show" }));
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open({ id: "show", name: "Home video", type: "series", providerIds: {} });
+    expect(host.querySelector(".follow-chip")).toBeNull();
   });
 
   it("keeps the server resume card order for a series without a catalogue identity", async () => {
@@ -3587,6 +3617,70 @@ describe("RemoteLibraryBrowser addon sources", () => {
     expect(rows.querySelector(".related strong")!.textContent).toBe("Other Show");
     expect(calls.title).toContain("/api/meta/series/tt7000");
     expect(calls.title.some((path) => path.endsWith("/extras"))).toBe(false);
+  });
+});
+
+describe("RemoteLibraryBrowser moving on the server", () => {
+  const may: RemoteCapabilities = { ...capabilities, rename: true, move: true };
+  const named = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].filter((node) => (node.getAttribute("aria-label") ?? node.textContent)?.trim() === name);
+  const placements: string[] = [];
+  const queue = () => { placements.length = 0; placement = (url) => {
+    placements.push(url.pathname);
+    return json({ name: "One", type: "movie", server: "Living room", library: "Films", paths: ["One"], folder: true, others: 0, rename: true, sees: [""] });
+  }; };
+
+  it("offers it in the menu of a title that can move, and hands the job over", async () => {
+    queue();
+    libraries = [library({ capabilities: may })];
+    browse = () => json(page([movie("m1", "One"), movie("m2", "Two")]));
+    item = (url) => json({ item: movie("m1", "One"), capabilities: url.pathname.endsWith("/m1") ? may : capabilities });
+    const onNotify = vi.fn();
+    const onLibraryJob = vi.fn();
+    await render({ onNotify, onLibraryJob });
+    await click(host.querySelector(".remote-libraries button.library-open")!);
+    const menus = () => host.querySelectorAll<HTMLButtonElement>(".browse-menu");
+    await click(menus()[1]!);
+    await flush();
+    expect(named("Move")).toHaveLength(0);
+    await click(menus()[1]!);
+    await click(menus()[0]!);
+    await flush();
+    expect(named("Move")).toHaveLength(1);
+    await click(named("Rename")[0]!);
+    await flush();
+    const input = document.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "One (1990)");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await click(document.querySelector('[role="dialog"] button.primary')!);
+    await flush();
+    expect(onLibraryJob).toHaveBeenCalledWith("job-1");
+    expect(onNotify).toHaveBeenCalledWith("It is in the queue. The title may then be missing on the server for a minute or two.");
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+  });
+
+  it("takes the whole show from an open episode", async () => {
+    queue();
+    libraries = [library({ capabilities: may })];
+    const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
+    const episode: RemoteItem = { id: "e1", name: "Part 1", type: "episode", season: 1, episode: 1, seriesId: "ser1", seasonId: "sea1", providerIds: {} };
+    browse = (url) => json(page(url.searchParams.get("type") === "episode" ? [episode] : [show]));
+    item = (url) => json({ item: url.pathname.endsWith("/e1") ? episode : show, capabilities: may });
+    await openRootLibrary();
+    await click(tileButtons()[0]!);
+    for (let step = 0; step < 40 && named("Move")[0]?.disabled !== false; step += 1) await flush();
+    await click(named("Move")[0]!);
+    await flush();
+    expect(placements).toEqual(["/api/remote-libraries/rlib_a/items/ser1/placement"]);
+  });
+
+  it("offers nothing in a library that is not linked", async () => {
+    browse = () => json(page([movie("m1", "One")]));
+    await openRootLibrary();
+    await click(tileButtons()[0]!);
+    await flush();
+    expect([...named("Move"), ...named("Rename")]).toHaveLength(0);
   });
 });
 

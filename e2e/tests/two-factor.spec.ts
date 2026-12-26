@@ -1,6 +1,6 @@
 import { createHmac } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { openSettingsSection } from "./nav";
+import { leave, openSettingsSection } from "./nav";
 
 // One account of its own turns two-factor sign-in on through Settings, signs in with a recovery
 // code and with a code from the "app", and turns it off again. The shared administrator is never
@@ -45,6 +45,7 @@ const apiLogin = async (page: Page, account: { username: string; password: strin
 };
 
 const passwordStep = async (page: Page) => {
+  await leave(page);
   await page.context().clearCookies();
   await page.goto("/");
   const form = page.locator("form.login-card");

@@ -27,7 +27,7 @@ export type RenameEntry = (
   relative: string,
   typedName: string,
   actor: RightActor | undefined,
-  options?: { queued?: boolean },
+  options?: { queued?: boolean; stillMay?: () => void },
 ) => Promise<string>;
 
 export function createRenameEntry(deps: RenameEntryDeps): RenameEntry {
@@ -55,7 +55,8 @@ export function createRenameEntry(deps: RenameEntryDeps): RenameEntry {
       && await deps.fileExists(target.absolute)) throw new AppError("A file with that name already exists.", "err.nameTaken");
 
     // The new name as well: it may be where another library belongs while its disk is away.
-    const stillMay = await deps.rights.require(actor, [item, { right: "manageFiles", path: target.key, missing: nameTaken }]);
+    const mayRename = await deps.rights.require(actor, [item, { right: "manageFiles", path: target.key, missing: nameTaken }]);
+    const stillMay = () => { mayRename(); options.stillMay?.(); };
     if (!options.queued && await deps.libraryPathBusy([target.key])) throw busy();
     const release = deps.pathReservations.reserve(await Promise.all([placed(resolved), placed(target)]));
     if (!release) throw busy();

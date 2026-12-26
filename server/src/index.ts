@@ -49,7 +49,7 @@ import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-d
 import { chooseStorageMode } from "./storage/storage-mode.js";
 import { emptyUserData, findUserById, forEachUserData, twoFactorSetupRequired, type UserData, type UserRecord } from "./users.js";
 import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
-import { watchedUpTo, type ProgressSeries } from "./progress-series.js";
+import { furthestWatched, watchedUpTo, type ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
 import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
@@ -194,6 +194,7 @@ import { reconcilePendingSignIns } from "./sign-in-issuance.js";
 import { consumeLegacySeed, migrateRememberedAccounts } from "./remembered-accounts-migration.js";
 import { MediaServerMatching } from "./media-server-match-title.js";
 import { MediaServerDeletions, type ServerTitles } from "./media-server-delete.js";
+import { MediaServerMoves } from "./media-server-moves.js";
 import { MediaServerMarks } from "./media-server-marks.js";
 import { MediaServerPersonal } from "./media-server-personal.js";
 import { MediaServerPlaybackReporter, closePlaybackReporting } from "./media-server-playing.js";
@@ -1276,14 +1277,42 @@ const remoteTitlesInUse = ({ provider, serverId, itemIds }: ServerTitles): boole
       return named(connection && { provider: connection.provider, serverId: connection.serverId, itemId });
     });
 };
+const remoteSearchesChanged = () => {
+  searchSessions?.invalidateContent();
+  catalogSearchSessions?.invalidateContent();
+};
+const mediaServerMoves = new MediaServerMoves({
+  file: path.join(DATA_DIR, "remote-moves.json"),
+  mediaServers,
+  connections: () => store.mediaConnections(),
+  remoteLibraries: () => store.remoteLibraries(),
+  rights: { may: (...asked) => libraryRights.may(...asked), require: (...asked) => libraryRights.require(...asked) },
+  localFiles: () => libraryFiles(),
+  localUnits: () => libraryUnits(),
+  libraryKey: (value) => libraryKey(value),
+  wirePath: (key) => wirePath(key),
+  busy: (items) => libraryPathBusy(items),
+  enqueue: (operation) => libraryOps.enqueue(operation),
+  exists: async (key) => {
+    const place = await resolveLibraryPath(store.libraries(), key);
+    return place !== undefined && fileExists(place.absolute);
+  },
+  queued: (moveId) => libraryOps.holdsRemoteMove(moveId),
+  retried: (moveId) => libraryOps.retriesRemoteMove(moveId),
+  renamePending: (places) => renameRecovery.conflicts(places),
+  inUse: remoteTitlesInUse,
+  carry: (titles) => mediaServerPersonal.carryMoved(titles),
+  settled: () => { remoteSearchesChanged(); mediaServerMarks.kick(); },
+  administrator: () => {
+    const admin = store.users().find((user) => user.role === "admin" && !user.disabled);
+    return admin && playbackAuthority(admin.id);
+  },
+});
 const remoteTitleChanges = {
   mediaServers,
-  inUse: remoteTitlesInUse,
+  inUse: (titles: ServerTitles) => remoteTitlesInUse(titles) || mediaServerMoves.holds(titles),
   markGone: (titles: ServerTitles) => mediaServerPersonal.forgetGoneTitles(titles),
-  forgetSearches: () => {
-    searchSessions?.invalidateContent();
-    catalogSearchSessions?.invalidateContent();
-  },
+  forgetSearches: remoteSearchesChanged,
   running: new Set<string>(),
 };
 const mediaServerDeletions = new MediaServerDeletions(remoteTitleChanges);
@@ -1306,7 +1335,9 @@ mediaServerGuard.start();
 const mediaServerMarks = new MediaServerMarks({
   connections: () => store.mediaConnections(),
   mediaServers,
-  unsent: (userId, connection) => mediaServerPersonal.unsent(userId, connection),
+  // The old id of a moved title would read as gone; the mark waits for the new one.
+  unsent: (userId, connection) => mediaServerPersonal.unsent(userId, connection)
+    .filter(({ itemId }) => !mediaServerMoves.holds({ provider: connection.provider, serverId: connection.serverId, itemIds: new Set([itemId]) })),
   settle: (userId, mark, rows) => mediaServerPersonal.settle(userId, mark, rows),
   authorityOf: playbackAuthority,
 });
@@ -3440,6 +3471,16 @@ const titleIdentity = (type: "movie" | "series", id: string): { canonical: strin
   }
   return { canonical: id, aliases: [] };
 };
+/** Asks TMDB for the IMDb id behind a TMDB one, once; `titleIdentity` answers from it afterwards. */
+const learnTitleIdentity = async (type: "movie" | "series", id: string): Promise<void> => {
+  const tmdb = Number(/^tmdb:([1-9]\d*)$/.exec(id)?.[1]);
+  const config = tmdb && tmdbIds.imdbOf(type, tmdb) === undefined ? tmdbConfigOf(prefsOf().uiLanguage) : undefined;
+  if (config) await tmdbExternalIdResult(type, tmdb, config);
+};
+const seriesIds = (metaId: string): string[] => {
+  const identity = titleIdentity("series", metaId);
+  return [identity.canonical, ...identity.aliases];
+};
 const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); }, partyRecorder });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
@@ -3466,12 +3507,11 @@ const followService = new FollowService({
     const config = tmdbConfigOf(store.prefs(owner.id).uiLanguage);
     return config ? tmdbMovieReleases(metaId, config) : null;
   },
-  // The marker key is the series meta id, the same one `newEpisodes` reads.
-  watched: (ownerUserId, metaId) => watchedUpTo(store.userData(ownerUserId), metaId),
+  // The marker is kept under a series id the title goes by, the same ones `newEpisodes` reads.
+  watched: (ownerUserId, metaId) => furthestWatched(seriesIds(metaId), (id) => watchedUpTo(store.userData(ownerUserId), id)),
   explicitlyUnwatched: (ownerUserId, metaId, season, episode) => {
-    const identity = titleIdentity("series", metaId);
     const rows = watchedItemsOf(store.userData(ownerUserId));
-    return [identity.canonical, ...identity.aliases]
+    return seriesIds(metaId)
       .some((id) => rows[watchedItemKey("episode", id, season, episode)]?.played === 0);
   },
   queue: createFollowQueueAdapter(queue),
@@ -3511,7 +3551,7 @@ const followService = new FollowService({
 queue.setRemovalGuard((job, reason) => followService.jobRemoving(job, reason));
 queue.setClearCompletedGuard((jobs) => followService.jobsClearing(jobs));
 
-registerFollowRoutes(app, { ...routeContext, follows: followService, followStore, nestedHidden, prefsOf, dataOf, updateData, posterOf, cachedMeta, defaultDownloadLibrary: downloadDefaultLibrary });
+registerFollowRoutes(app, { ...routeContext, follows: followService, followStore, nestedHidden, prefsOf, dataOf, updateData, posterOf, cachedMeta, defaultDownloadLibrary: downloadDefaultLibrary, titleIdentity, learnTitleIdentity });
 
 // The file operations on library items live in `library-actions.ts`; these bindings keep the
 // call sites and the route dependency objects unchanged.
@@ -3567,6 +3607,7 @@ const libraryActions = createLibraryActions({
   seen,
   nfo: nfoWriter,
   setLibraryOpsWriting: (writing) => { libraryOpsWriting = writing; },
+  relocated: (from, to) => mediaServerMoves.relocated(from, to),
 });
 const { clearGeneratedArt, deleteLibraryItem, carryHandMove, transferLibraryItem, rerootItem } = libraryActions;
 
@@ -3589,6 +3630,8 @@ const renameRecovery = new LibraryRenameRecovery({
 });
 // Recovery runs before scans and watchers can interpret the interrupted tree as an ordinary
 // external move. An unresolved record deliberately remains on disk and keeps mutations away.
+// It tells the moves of media-server titles what it finished, so they are read first.
+await mediaServerMoves.load();
 await renameRecovery.load();
 
 // Manual binding of a title to a folder, for a file that did not arrive through the queue.
@@ -4087,6 +4130,15 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
 const playbackUnder = (root: string) =>
   playingUnder(store.libraries(), playback.active().map((session) => session.stream.url), root);
 
+// The root follows the content, and only once all of it is across: a run that failed or
+// was cancelled left items behind, and those items are still under the old root. This
+// hangs off the job reaching its terminal state, so a job restored from disk after a
+// restart switches the root the same way.
+const switchRoot = switchRerootedRoot({
+  libraries: () => store.libraries(),
+  update: (mutate) => store.update(mutate),
+  switched: async () => { invalidateLibrary(); await refreshLibraryHealth(); markNfoLibraries(); },
+});
 const libraryOps = new LibraryOps({
   file: path.join(DATA_DIR, "library-ops.json"),
   pause: async (operation, item) => {
@@ -4135,6 +4187,7 @@ const libraryOps = new LibraryOps({
       if (libraryHealth.get(library.id)?.unreachable) return "library";
     }
     if (resolved && await playbackUnder(resolved.absolute)) return "playback";
+    if ("remoteMove" in operation && operation.remoteMove && mediaServerMoves.waits(operation.remoteMove)) return "playback";
     if (operation.op === "move" || operation.op === "copy") {
       const target = await resolveLibraryPath(store.libraries(), operation.target);
       if (target && await downloadingUnder(store.libraries(), queue.list(), target.absolute)) return "download";
@@ -4155,8 +4208,13 @@ const libraryOps = new LibraryOps({
     // that a restart interrupted is finished without it, so the files and the state agree. The
     // server's own jobs name nobody.
     const asks = operation.ownerUserId ? libraryOpAsks(operation, item) : undefined;
-    const change: LibraryChange = asks ? {
-      stillMay: await libraryRights.prepare({ id: operation.ownerUserId! }, asks),
+    const remoteMove = "remoteMove" in operation ? operation.remoteMove : undefined;
+    const mayHere = asks && await libraryRights.prepare({ id: operation.ownerUserId! }, asks);
+    const change: LibraryChange = mayHere ? {
+      stillMay: () => {
+        mayHere();
+        if (remoteMove) mediaServerMoves.assertMayRun(remoteMove);
+      },
       by: changedBy(findUserById(store.users(), operation.ownerUserId!)),
     } : {};
     if (!journal.recorded) change.stillMay?.();
@@ -4178,7 +4236,7 @@ const libraryOps = new LibraryOps({
           return { to: destination.key };
         }
         await journal.record({ from: item, to: destination.key });
-        await renameEntry(resolved.key, name, operation.ownerUserId ? { id: operation.ownerUserId } : undefined, { queued: true });
+        await renameEntry(resolved.key, name, operation.ownerUserId ? { id: operation.ownerUserId } : undefined, { queued: true, stillMay: change.stillMay });
         return { to: destination.key };
       }
       if (operation.op === "delete") await deleteLibraryItem(item, change);
@@ -4213,17 +4271,14 @@ const libraryOps = new LibraryOps({
       return {};
     } finally { libraryOpsWriting = false; }
   },
-  // The root follows the content, and only once all of it is across: a run that failed or
-  // was cancelled left items behind, and those items are still under the old root. This
-  // hangs off the job reaching its terminal state, so a job restored from disk after a
-  // restart switches the root the same way.
-  finished: switchRerootedRoot({
-    libraries: () => store.libraries(),
-    update: (mutate) => store.update(mutate),
-    switched: async () => { invalidateLibrary(); await refreshLibraryHealth(); markNfoLibraries(); },
-  }),
+  finished: async (job, operation) => {
+    await mediaServerMoves.finished(job, operation);
+    return switchRoot(job, operation);
+  },
 });
 await libraryOps.load();
+// Like the marks: a copy of an instance must not turn to the servers of the real one.
+if (!testInstance()) await mediaServerMoves.start();
 markNfoLibraries();
 artworks.protectFromEviction(file => {
   const id = path.basename(path.dirname(file));
@@ -4331,7 +4386,7 @@ registerShuffleRoutes(app, {
 const homeCatalogs = new HomeCatalogCache();
 const becauseCache = new BecauseCache();
 const warmHomeCatalogs = () => { if (!homeCatalogs.idle) homeCatalogs.warm(homeCatalogTargets(store.addons())); };
-const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRights, homeCatalogs, lists: listStore, listSync, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, watched, include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
+const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRights, homeCatalogs, lists: listStore, listSync, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, (metaId) => furthestWatched(seriesIds(metaId), watched), include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
   because: { cache: becauseCache, config: tmdbConfigOf },
   imdbOfTmdb: (type, tmdbId) => tmdbIds.imdbOf(type, tmdbId),
   learnImdbOfTmdb: (type, tmdbId) => {
@@ -4356,6 +4411,7 @@ registerMediaServerRoutes(app, {
   mediaSources: mediaServerSources,
   remotePersonal: mediaServerPersonal,
   deletions: mediaServerDeletions,
+  moves: mediaServerMoves,
   matching: mediaServerMatching,
   playbackReports,
   partyRecorder,
@@ -4620,7 +4676,7 @@ const flushDatabaseStores = async () => { await Promise.allSettled(databaseFlush
 const trackerShutdown = async () => {
   trackerScrobbler.stop();
   trackerConnect.stop();
-  await Promise.all([trackerWorker.stop(), trackerSync.stop(), mediaServerMarks.stop()]);
+  await Promise.all([trackerWorker.stop(), trackerSync.stop(), mediaServerMarks.stop(), mediaServerMoves.stop()]);
 };
 const shutdown = createShutdown({
   inFlight,

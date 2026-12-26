@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupSeriesProgress, markersToAsk, seriesOf, watchedUpTo } from "./progress-series.js";
+import { groupSeriesProgress, markersToAsk, seriesOf, watchedUpTo, furthestWatched } from "./progress-series.js";
 
 test("seriesOf reads the series out of a Stremio episode key", () => {
   assert.deepEqual(seriesOf("series:tt0944947:1:5", { title: "Game of Thrones · S01E05" }), {
@@ -95,4 +95,16 @@ test("shows that ran out are asked again in turn, and never crowd out the runnin
   }
   assert.equal(seen.size, 10);
   assert.equal(markersToAsk(ended, 20, 0).length, 10);
+});
+
+test("furthestWatched takes the furthest of a title's ids", () => {
+  const marks: Record<string, { season: number; episode: number }> = { tt1: { season: 1, episode: 9 }, "tmdb:1": { season: 2, episode: 1 } };
+  assert.deepEqual(furthestWatched(["tt1", "tmdb:1", "none"], (id) => marks[id]), { season: 2, episode: 1 });
+  assert.equal(furthestWatched(["none"], (id) => marks[id]), undefined);
+
+  // Watched again under the other id: the time watched episodes are deleted after starts anew.
+  const old = "2026-01-01T00:00:00.000Z"; const again = "2026-02-01T00:00:00.000Z";
+  const times = (season: number) => furthestWatched(["tt1", "tmdb:1"], (id) => id === "tt1" ? { season: 5, episode: 1, updatedAt: old } : { season, episode: 1, updatedAt: again });
+  assert.deepEqual(times(5), { season: 5, episode: 1, updatedAt: again });
+  assert.deepEqual(times(1), { season: 5, episode: 1, updatedAt: again });
 });

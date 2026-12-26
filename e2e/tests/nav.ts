@@ -34,9 +34,9 @@ export async function openSettings(page: Page, section: string, settings = "Nast
   await openSettingsSection(page, section);
 }
 
-/** Reloads once the page has stopped stepping through its history. Closing a menu or a dialog
- *  steps back a moment later, and a reload caught by that step is cancelled by the browser. */
-export async function reload(page: Page): Promise<void> {
+/** Waits until the page has stopped stepping through its history. Closing a menu or a dialog steps
+ *  back a moment later, and the browser cancels a page load caught by that step. */
+async function settle(page: Page): Promise<void> {
   const entry = () => page.evaluate(() => JSON.stringify(history.state));
   let last = await entry();
   for (let steady = 0; steady < 5;) {
@@ -45,5 +45,21 @@ export async function reload(page: Page): Promise<void> {
     steady = now === last ? steady + 1 : 0;
     last = now;
   }
+}
+
+export async function reload(page: Page): Promise<void> {
+  await settle(page);
   await page.reload();
+}
+
+/** Loads the application again over a page that already shows it; a plain `goto` is for a new page. */
+export async function reopen(page: Page, url = "/"): Promise<void> {
+  await settle(page);
+  await page.goto(url);
+}
+
+/** Leaves the application before a test signs its session out or over to another account: a page
+ *  still open would notice on its own, and step through its history while the next one loads. */
+export async function leave(page: Page): Promise<void> {
+  await reopen(page, "about:blank");
 }

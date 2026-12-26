@@ -67,8 +67,9 @@ The same contract as Jellyfin and Emby, unchanged:
   and the metadata export carries the chosen address, exactly as for a
   Jellyfin `baseUrl` today. The administrator's own browser opens
   `app.plex.tv` once, to approve the sign-in; nothing else does.
-- **Read only, with exceptions.** Nothing is renamed, moved or
-  re-scanned on the Plex server, and it is rated and scrobbled only with the ratings and
+- **Read only, with exceptions.** Nothing is renamed or moved by the Plex server. It is told to look at
+  a folder only after this app moved a title in a local library with the same files (see
+  [Moves in a shared folder](roles-permissions-spec.md#moves-in-a-shared-folder)), and it is rated and scrobbled only with the ratings and
   watched marks of the one account an administrator chose for the connection. A title can be deleted, identified and refreshed where the administrator
   allowed changes for the connection, see
   [roles-permissions-spec.md](roles-permissions-spec.md#part-b-changes-on-media-servers).

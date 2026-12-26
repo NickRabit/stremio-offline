@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext } from "@playwright/test";
 import { copyFile, mkdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { openSettingsSection } from "./nav";
+import { openSettingsSection, reload } from "./nav";
 
 // An ordinary account that looks after one library of two: what the administrator picks in the
 // account dialog, what the library page then offers, and what the server answers.
@@ -88,7 +88,7 @@ test("an account looks after the library it was given and only watches the other
 
     // With one library left to see of the server's several, its list is still a list of libraries.
     expect((await request.patch(`/api/libraries/${libraries[1]}`, { data: { visibleTo: [] } })).ok()).toBe(true);
-    await theirs.reload();
+    await reload(theirs);
     await theirs.getByRole("button", { name: "Knihovna", exact: true }).first().click();
     await expect(item("Svěřená")).toBeVisible();
     await expect(theirs.getByRole("button", { name: "Vybrat položky" })).toHaveCount(0);
@@ -98,7 +98,7 @@ test("an account looks after the library it was given and only watches the other
 
     // Taken back, the actions go away and the server refuses them.
     expect((await request.put(`/api/libraries/${libraries[0]}/roles/${accountId}`, { data: { roleId: null } })).ok()).toBe(true);
-    await theirs.reload();
+    await reload(theirs);
     await theirs.getByRole("button", { name: "Knihovna", exact: true }).first().click();
     await item("Svěřená").getByRole("button", { name: /Otevřít složku/ }).click();
     await expect(item("Archiv")).toBeVisible();

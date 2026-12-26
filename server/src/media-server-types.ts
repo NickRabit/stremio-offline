@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import type { ProviderItem, ProviderSort } from "./media-server-provider.js";
+import type { FolderLink } from "./remote-places.js";
 import type { AddonDownloadSettings } from "./types.js";
 
 export type MediaServerKind = "jellyfin" | "emby" | "plex";
@@ -143,6 +144,8 @@ export interface RemoteLibraryRecord {
    *  structured layout. A stored rule that names a destination gone from this machine stays
    *  stored and is refused at the door rather than redirected elsewhere. */
   downloadSettings?: AddonDownloadSettings;
+  /** The local library with the same files. Its folders on the server stay on this side. */
+  folderLink?: FolderLink;
 }
 
 /** The progress identity of one item reached through one attachment. */
@@ -188,8 +191,9 @@ export const effectiveShowInSearch = (record: Pick<RemoteLibraryRecord, "showInS
   record.showInSearch !== false;
 
 export interface RemoteCapabilities {
-  rename: false;
-  move: false;
+  /** Both only where the files are in a linked local library, which does the work. */
+  rename: boolean;
+  move: boolean;
   /** On an opened item: the account, the connection and the server all agree. On a library: the
    *  account and the connection do, so an item is worth asking about. */
   delete: boolean;
@@ -316,8 +320,9 @@ export const publicRemoteLibrary = (record: RemoteLibraryRecord, provider?: Medi
 export const adminRemoteLibrary = (
   record: RemoteLibraryRecord,
   provider?: MediaServerKind,
-): PublicRemoteLibrary & { allowedUsers: string[]; remoteUuid?: string } => ({
+): PublicRemoteLibrary & { allowedUsers: string[]; remoteUuid?: string; linkedLibraryId?: string } => ({
   ...publicRemoteLibrary(record, provider),
+  ...(record.folderLink === undefined ? {} : { linkedLibraryId: record.folderLink.libraryId }),
   ...(record.remoteUuid === undefined ? {} : { remoteUuid: record.remoteUuid }),
   allowedUsers: [...record.allowedUsers],
 });

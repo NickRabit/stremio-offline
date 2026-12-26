@@ -1,6 +1,6 @@
 import { createHmac, randomBytes } from "node:crypto";
 import { AppError } from "./errors.js";
-import { LIBRARY_ID } from "./libraries.js";
+import { LIBRARY_ID, libraryVisible } from "./libraries.js";
 import { log } from "./logger.js";
 import { remoteLibraryVisibleTo } from "./media-server-access.js";
 import { ResourceError } from "./media-resources.js";
@@ -103,6 +103,7 @@ import { ForbiddenError, assertStillAdmin } from "./roles.js";
 import { PlexSignInStore, notOwner, type PlexLinkedSignIn, type PlexResource } from "./plex-sign-in.js";
 import type { PlexTvOperationArgs } from "./plex-vocabulary.js";
 import type { ChangeRights } from "./remote-matching.js";
+import type { FolderLink, PlacedFile } from "./remote-places.js";
 import type { SearchKindFilter } from "./search-contracts.js";
 import type { State, Store } from "./store.js";
 import type { AddonDownloadSettings, DownloadTargetSettings } from "./types.js";
@@ -191,6 +192,14 @@ export interface RemoteChange {
   read<T>(work: () => Promise<T>): Promise<T>;
   send<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>;
   look<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T>;
+}
+
+/** A server opened by the app itself, to finish what a change of a title started. */
+export interface OpenServer {
+  connection: MediaConnectionRecord;
+  provider: MediaServerProvider;
+  token: string;
+  read<T>(work: () => Promise<T>): Promise<T>;
 }
 
 export interface MediaServerManagerSeams {
@@ -422,7 +431,7 @@ const providerTarget = (
   ? { kind: "library", id: libraryRemoteId }
   : { kind: "item", id: requestedId };
 
-const providerLibraryScope = (library: Pick<RemoteLibraryRecord, "remoteId" | "remoteUuid">): ProviderLibraryScope => ({
+export const providerLibraryScope = (library: Pick<RemoteLibraryRecord, "remoteId" | "remoteUuid">): ProviderLibraryScope => ({
   remoteId: library.remoteId,
   ...(library.remoteUuid === undefined ? {} : { uuid: library.remoteUuid }),
 });
@@ -1826,7 +1835,10 @@ export class MediaServerManager {
         editMetadata: mayInLibrary(user, "editMetadata", access, this.store.roles()),
         manageFiles: mayInLibrary(user, "manageFiles", access, this.store.roles()),
       };
-      if (connection && this.mayChange(user, "manageFiles", library, connection)) result.capabilities = { ...result.capabilities, delete: true };
+      if (connection && this.mayChange(user, "manageFiles", library, connection)) {
+        const moves = this.mayMove(user, library, connection);
+        result.capabilities = { ...result.capabilities, delete: true, move: moves, rename: moves };
+      }
       if (connection && this.mayChange(user, "editMetadata", library, connection)) result.capabilities = { ...result.capabilities, identify: true, refresh: true };
       const runtime = connection && this.runtimes.get(connection.id);
       const facts = runtime?.session;
@@ -2258,6 +2270,23 @@ export class MediaServerManager {
     return connection.allowChanges === true && mayInLibrary(user, right, libraryAccess(library, user.id, true), this.store.roles());
   }
 
+  /** Whether the account may move files of that library: they lie in a linked local library too,
+   *  and the work is done there. */
+  private mayMove(user: UserRecord, library: RemoteLibraryRecord, connection: MediaConnectionRecord): boolean {
+    const local = this.store.libraries().find((candidate) => candidate.id === library.folderLink?.libraryId);
+    return this.mayChange(user, "manageFiles", library, connection) && local !== undefined && local.enabled && !local.readOnly
+      && mayInLibrary(user, "manageFiles", libraryAccess(local, user.id, libraryVisible(local, user)), this.store.roles());
+  }
+
+  /** The same for an account that is not asking right now. */
+  mayMoveNow(userId: string, libraryId: string): boolean {
+    const user = findUserById(this.store.users(), userId);
+    const library = this.store.remoteLibraries().find((candidate) => candidate.id === libraryId);
+    const connections = this.store.mediaConnections();
+    const connection = connections.find((candidate) => candidate.id === library?.connectionId);
+    return Boolean(user && !user.disabled && library && connection && this.libraryVisibleTo(connections, library, user) && this.mayMove(user, library, connection));
+  }
+
   /** What the acting account may do with one title on its server. */
   private async itemChanges(user: UserRecord, library: RemoteLibraryRecord, connection: MediaConnectionRecord, session: LiveSession, item: ProviderItem, signal: AbortSignal): Promise<RemoteCapabilities> {
     if (item.type === "folder") return READ_ONLY_MEDIA_CAPABILITIES;
@@ -2267,8 +2296,9 @@ export class MediaServerManager {
     const deletes = files && (item.canDelete ?? rights?.delete === "all");
     const identifies = edits && rights?.identify === true && (item.type === "movie" || item.type === "series") && !item.musicVideo;
     const refreshes = edits && rights?.refresh === true;
-    if (!deletes && !identifies && !refreshes) return READ_ONLY_MEDIA_CAPABILITIES;
-    return { ...READ_ONLY_MEDIA_CAPABILITIES, delete: deletes, identify: identifies, ...(refreshes ? { refresh: true } : {}) };
+    const moves = files && (item.type === "movie" || item.type === "series" || item.type === "episode") && this.mayMove(user, library, connection);
+    if (!deletes && !identifies && !refreshes && !moves) return READ_ONLY_MEDIA_CAPABILITIES;
+    return { ...READ_ONLY_MEDIA_CAPABILITIES, move: moves, rename: moves, delete: deletes, identify: identifies, ...(refreshes ? { refresh: true } : {}) };
   }
 
   /** What the server lets the connected account do. No answer is a no: a title still opens, only
@@ -2301,6 +2331,49 @@ export class MediaServerManager {
       : { delete: "none", identify: false, refresh: false };
     this.requireAdmin(authority, request);
     return rights;
+  }
+
+  /** A server as an administrator reaches it, for work nobody waits for. */
+  async openServer(authority: MediaServerAuthority, id: string): Promise<OpenServer> {
+    const request = this.requestSignal(undefined);
+    this.requireAdmin(authority, request);
+    const connection = this.requireConnection(id);
+    const { provider, token } = await this.liveSession(authority, connection, {}, request);
+    return { connection, provider, token, read: (work) => this.upstream(connection, request, () => { this.requireAdmin(authority, request); return work(); }) };
+  }
+
+  /** The remote library an administrator is linking, with some of its files. */
+  async placeSample(authority: MediaServerAuthority, id: unknown, signal?: AbortSignal): Promise<PlacedFile[]> {
+    const request = this.requestSignal(signal);
+    this.requireAdmin(authority, request);
+    const libraryId = this.requireLibraryId(id);
+    const library = this.store.remoteLibraries().find((candidate) => candidate.id === libraryId);
+    if (!library) throw notFound("That remote library does not exist.");
+    const connection = this.requireConnection(library.connectionId);
+    const { provider, token } = await this.liveSession(authority, connection, { libraryRemoteId: library.remoteId, libraryRemoteUuid: library.remoteUuid }, request);
+    const read = provider.placeSample;
+    return read ? this.upstream(connection, request, () => read.call(provider, token, connection.accountId, providerLibraryScope(library), request)) : [];
+  }
+
+  /** Says which local library holds the files of a remote one, or that none does. */
+  async setFolderLink(authority: MediaServerAuthority, id: unknown, link: FolderLink | undefined): Promise<AdminLibraryView> {
+    const request = this.requestSignal(undefined);
+    const actor = this.requireAdmin(authority, request);
+    const libraryId = this.requireLibraryId(id);
+    return this.adminMutation(async () => {
+      let updated!: RemoteLibraryRecord;
+      await this.store.update((state) => {
+        this.assertWriteAuthority(state, authority, request);
+        const library = (state.remoteLibraries ?? []).find((candidate) => candidate.id === libraryId);
+        if (!library) throw notFound("That remote library does not exist.");
+        if (link && !(state.libraries ?? []).some((candidate) => candidate.id === link.libraryId)) throw invalid("That library does not exist.");
+        const { folderLink: _before, ...rest } = library;
+        updated = link ? { ...rest, folderLink: link } : rest;
+        state.remoteLibraries = (state.remoteLibraries ?? []).map((candidate) => candidate.id === libraryId ? updated : candidate);
+      });
+      log("INFO", "Remote library linked with a local one", { actor: actor.username, libraryId, localLibraryId: link?.libraryId ?? null, folders: link?.folders.length ?? 0 });
+      return adminRemoteLibrary(updated);
+    });
   }
 
   /** What a change of one title works with: a session proved just now, and every check that has

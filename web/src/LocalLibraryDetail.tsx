@@ -14,6 +14,7 @@ import { orderSources, sourceIdentity } from "./library-detail-sources";
 import { useLibrarySources } from "./library-sources";
 import { sourceProgressOwner, versionSavedRow } from "./source-progress";
 import { TitleChips } from "./TitleChips";
+import { FollowChip } from "./title-follow";
 import { catalogueGalleryImages, localGalleryImage, mergeGallery, posterAndWide, type GalleryImage } from "./gallery-images";
 import { canQueue, isLocalStream, type StreamOrder } from "./streams";
 import { useCatalogueStills, useTitleEnrichment, type CatalogueRef } from "./title-enrichment";
@@ -418,7 +419,11 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     };
   };
   // Opened as a show with its episode picker, the title is the series, as in the catalogue.
-  const chips = <TitleChips kind={t(episodes ? "catalog.oneSeries" : episode ? "episodes.one" : "catalog.oneMovie")} onTrailer={onTrailer} secureMode={secureMode}/>;
+  const chips = <TitleChips kind={t(episodes ? "catalog.oneSeries" : episode ? "episodes.one" : "catalog.oneMovie")} onTrailer={onTrailer} secureMode={secureMode}
+    trailing={bound && <FollowChip title={{ type: bound.type, id: bound.id, name: identity?.bound?.name || title,
+      // The file's own picture may be a frame of one episode, so a follow keeps the show's.
+      ...(enrichment.meta?.poster ? { poster: enrichment.meta.poster } : {}),
+      ...(enrichment.meta?.videos ? { videos: enrichment.meta.videos } : {}) }}/>}/>;
   // One facts line on every detail: year, genres, runtime. The size is the version's, in the source box.
   const facts = [enrichment.meta?.releaseInfo?.trim() || item.year, ...(enrichment.meta?.genres ?? []).slice(0, 3).map(genreLabel),
     runtimeLabel(enrichment.meta?.runtime, localeTag())].filter(Boolean).join(" · ");

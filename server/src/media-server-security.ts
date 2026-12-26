@@ -5,6 +5,7 @@ import { Agent, fetch as undiciFetch } from "undici";
 // with undici 7: streams and ranges through addons and media servers are proven on it, and
 // HTTP/2 is a change of its own, not part of a version update.
 import { MATCH_ID_NAME, MATCH_IDS_MAX } from "./remote-matching.js";
+import { isServerPath } from "./remote-places.js";
 import { addressRefusal, type AddressPolicy } from "./address-policy.js";
 import {
   MediaServerError,
@@ -52,12 +53,14 @@ export interface MediaServerOperationArgs {
   /** Emby only: the places on its disk a delete of the item would take. */
   deleteInfo: { itemId: string };
   /** The rows of a delete check: where each title or episode is on the disk of the server. */
-  places: { userId: string; parentId: string; rows: "titles" | "episodes" | "all"; startIndex: number; limit: number };
+  places: { userId: string; parentId: string; rows: "titles" | "episodes" | "all" | "files"; startIndex: number; limit: number };
   deleteItem: { itemId: string };
   /** The server's own search for the title an item should be. */
   searchMatches: { itemId: string; type: "movie" | "series"; name?: string; year?: number; imdb?: string };
   applyMatch: { itemId: string; name: string; year?: number; ids: Record<string, string>; image?: string; source?: string };
   refreshItem: { itemId: string };
+  /** Asks the server to look at places on its disk where something appeared or went away. */
+  lookAgain: { paths: string[]; gone: boolean };
   /** One mark of the signed-in account itself, set or taken off. */
   mark: { userId: string; itemId: string; mark: "favorite" | "watched"; on: boolean };
   /** The account's own rating of an item, 1 to 10; without one it is taken off. Jellyfin only. */
@@ -850,6 +853,7 @@ const ARGUMENT_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   searchMatches: ["itemId", "type", "name", "year", "imdb"],
   applyMatch: ["itemId", "name", "year", "ids", "image", "source"],
   refreshItem: ["itemId"],
+  lookAgain: ["paths", "gone"],
   mark: ["userId", "itemId", "mark", "on"],
   rate: ["userId", "itemId", "rating"],
 };
@@ -878,6 +882,7 @@ const REQUIRED_KEYS: Record<MediaServerOperationName, readonly string[]> = {
   searchMatches: ["itemId", "type"],
   applyMatch: ["itemId", "name", "ids"],
   refreshItem: ["itemId"],
+  lookAgain: ["paths", "gone"],
   mark: ["userId", "itemId", "mark", "on"],
   rate: ["userId", "itemId"],
 };
@@ -893,7 +898,9 @@ export interface BuiltRequest {
   deadlineMs?: number;
 }
 
-const PLACE_ROWS = { titles: "Movie,Series,MusicVideo", episodes: "Episode", all: "Movie,Series,Episode,MusicVideo,Video" } as const;
+/** So many places a server is asked to look at in one request. */
+export const LOOK_PATHS_MAX = 200;
+const PLACE_ROWS = { titles: "Movie,Series,MusicVideo", episodes: "Episode", all: "Movie,Series,Episode,MusicVideo,Video", files: "Movie,Episode,MusicVideo" } as const;
 
 const PLAY_SESSION_ID = /^[0-9a-f]{32}$/;
 const POSITION_TICKS_MAX = 100_000_000_000_000;
@@ -1188,11 +1195,11 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
       return { method: "GET", url: `${baseUrl}/Items/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}/DeleteInfo` };
     case "places": {
       const rows = args.rows;
-      if (rows !== "titles" && rows !== "episodes" && rows !== "all") throw invalid("The media-server rows are not allowed.");
+      if (rows !== "titles" && rows !== "episodes" && rows !== "all" && rows !== "files") throw invalid("The media-server rows are not allowed.");
       const query = new URLSearchParams();
       query.set("Recursive", "true");
       query.set("IncludeItemTypes", PLACE_ROWS[rows]);
-      query.set("Fields", "Path,ParentId,ProviderIds,MediaSourceCount");
+      query.set("Fields", rows === "files" ? "Path,MediaSources" : "Path,ParentId,ProviderIds,MediaSourceCount");
       query.set("EnableImages", "false");
       query.set("EnableUserData", "false");
       query.set("CollapseBoxSetItems", "false");
@@ -1237,6 +1244,11 @@ function buildRequest(baseUrl: string, operation: MediaServerOperationName, args
         Recursive: "true", MetadataRefreshMode: "FullRefresh", ImageRefreshMode: "FullRefresh", ReplaceAllMetadata: "false", ReplaceAllImages: "false",
       });
       return { method: "POST", url: `${baseUrl}/Items/${encodeURIComponent(pathSegment(args.itemId, "itemId"))}/Refresh?${query.toString()}` };
+    }
+    case "lookAgain": {
+      const { paths, gone } = args;
+      if (!Array.isArray(paths) || !paths.length || paths.length > LOOK_PATHS_MAX || !paths.every(isServerPath) || typeof gone !== "boolean") throw invalid("The places to look at are malformed.");
+      return { method: "POST", url: `${baseUrl}/Library/Media/Updated`, body: JSON.stringify({ Updates: paths.map((Path) => ({ Path, UpdateType: gone ? "Deleted" : "Created" })) }) };
     }
     case "rate": {
       const itemId = encodeURIComponent(pathSegment(args.itemId, "itemId"));
@@ -1603,7 +1615,7 @@ export function createMediaServerTransport<Ops = MediaServerOperationArgs>(
         throw statusFailure(response.status, new Headers(response.headers));
       }
       if (operation === "playing" || operation === "playingProgress" || operation === "playingStopped" || operation === "logout" || operation === "deleteItem"
-        || operation === "applyMatch" || operation === "refreshItem" || operation === "mark" || operation === "watched" || operation === "rate") {
+        || operation === "applyMatch" || operation === "refreshItem" || operation === "lookAgain" || operation === "mark" || operation === "watched" || operation === "rate") {
         void response.body?.cancel().catch(() => undefined);
         return { body: null, headers: new Headers(response.headers) };
       }
