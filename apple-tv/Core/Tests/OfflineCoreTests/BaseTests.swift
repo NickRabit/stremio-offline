@@ -65,6 +65,8 @@ final class BaseTests: XCTestCase {
         XCTAssertEqual(Labels.code(1, 2), "S01E02")
         XCTAssertEqual(Labels.size(4_300_000_000, Texts("cs")), "4,3 GB")
         XCTAssertEqual(Labels.clock(3725), "1:02:05")
+        XCTAssertEqual(Labels.clock(65), "01:05")
+        XCTAssertEqual(Labels.clock(65, long: true), "0:01:05")
         XCTAssertEqual(Labels.facts(["releaseInfo": "2008-", "genres": ["Animation", "Oddity"], "runtime": "10 min", "imdbRating": "6.4"], english), "2008 · Animation · Oddity · 10 min · ★ 6.4")
     }
 

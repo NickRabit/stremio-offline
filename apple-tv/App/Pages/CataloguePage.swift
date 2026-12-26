@@ -49,8 +49,8 @@ struct CataloguePage: View {
             let scope = model.current.map { SearchScope(addon: $0.addon, kind: $0.kind, catalogue: $0.own) } ?? SearchScope()
             opened = Opening(search: SearchPreset(scope: scope, area: .catalogue))
         }.focused($focus, equals: .button("search"))
+        FocusButton(model.current?.fullTitle(texts) ?? texts("nav_catalog")) { picking = true }.focused($focus, equals: .button("catalogue"))
         if let current = model.current {
-            FocusButton(current.fullTitle(texts)) { picking = true }.focused($focus, equals: .button("catalogue"))
             if !current.genres.isEmpty { FocusButton(label(model.genre)) { narrowing = true }.focused($focus, equals: .button("genre")) }
         }
     }

@@ -7,6 +7,8 @@ struct HomePage: View {
     @State private var current: Card?
     @State private var place: String?
     @State private var memory = RowMemory()
+    /// The row that had the focus last. Between two rows the focus may be nowhere for a moment.
+    @State private var held: String?
     @State private var opened: Opening?
     @State private var arrived = false
     @FocusState private var focus: Spot?
@@ -39,7 +41,7 @@ struct HomePage: View {
             // The app opens on the first card, not on the rail.
             if !arrived, let row = model.rows.first, let first { (arrived, focus) = (true, Spot(row: row.id, card: first)) }
         }
-        .onChange(of: focus) { before, now in moved(from: before, to: now) }
+        .onChange(of: focus) { _, now in moved(to: now) }
         .onChange(of: stops) { before, now in changed(from: before, to: now) }
         .onChange(of: entered) { _, now in
             if now == 0 { return }
@@ -74,15 +76,19 @@ struct HomePage: View {
         Task { await claim($focus, spot) }
     }
 
-    private func moved(from before: Spot?, to now: Spot?) {
+    private func moved(to now: Spot?) {
         guard let now else { return }
         let cards = stops.first { $0.row == now.row }?.cards ?? []
-        if before?.row != now.row {
-            // Up and Down lead to the card left behind in that row.
-            let kept = memory.card(now.row, of: cards)
-            if before != nil, let kept, kept != now.card { focus = Spot(row: now.row, card: kept); return }
+        if held != now.row {
+            let coming = held != nil
+            held = now.row
             withAnimation(.easeInOut(duration: 0.28)) { place = now.row }
             model.reached(now.row)
+            // Up and Down lead to the card left behind in that row, also where the system chose another one.
+            if coming, let kept = memory.card(now.row, of: cards), kept != now.card {
+                Task { await claim($focus, Spot(row: now.row, card: kept)) }
+                return
+            }
         }
         memory.stands(now.row, on: now.card, of: cards)
         if let card = model.rows.first(where: { $0.id == now.row })?.cards.first(where: { $0.id == now.card }) {

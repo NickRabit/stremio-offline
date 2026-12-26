@@ -59,9 +59,10 @@ public enum Labels {
         return texts.decimalComma ? said.replacingOccurrences(of: ".", with: ",") : said
     }
 
-    public static func clock(_ seconds: Double) -> String {
-        let whole = Int(max(0, seconds))
-        return whole >= 3600 ? String(format: "%d:%02d:%02d", whole / 3600, whole % 3600 / 60, whole % 60) : String(format: "%d:%02d", whole / 60, whole % 60)
+    /// `long` keeps the hours of a film that has them, so that the time does not change its width.
+    public static func clock(_ seconds: Double, long: Bool = false) -> String {
+        let whole = seconds.isFinite ? Int(max(0, seconds)) : 0
+        return whole >= 3600 || long ? String(format: "%d:%02d:%02d", whole / 3600, whole % 3600 / 60, whole % 60) : String(format: "%02d:%02d", whole / 60, whole % 60)
     }
 }
 

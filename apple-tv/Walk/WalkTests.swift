@@ -11,7 +11,7 @@ import XCTest
     private func open(_ place: String, cookies other: String? = nil) throws {
         let given = ProcessInfo.processInfo.environment
         guard let server = given["ATV_SERVER"], let cookies = given["ATV_COOKIES"] else { throw XCTSkip("no server given") }
-        app.launchEnvironment = ["ATV_SERVER": server, "ATV_COOKIES": other ?? cookies, "ATV_OPEN": place]
+        app.launchEnvironment.merge(["ATV_SERVER": server, "ATV_COOKIES": other ?? cookies, "ATV_OPEN": place]) { $1 }
         app.launch()
     }
 
@@ -33,8 +33,14 @@ import XCTest
         app.descendants(matching: .any).matching(NSPredicate(format: "label != ''")).allElementsBoundByIndex.map { ($0.hasFocus ? "> " : "") + $0.label }
     }
 
+    /// Not there, or on a page that waits beside the screen.
     private func gone(_ text: String, line: UInt = #line) {
-        XCTAssertTrue(says(text).waitForNonExistence(timeout: 5), text, line: line)
+        let end = Date().addingTimeInterval(5)
+        while Date() < end {
+            let all = app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", text)).allElementsBoundByIndex
+            if !all.contains(where: { $0.frame.minX < 1920 }) { return }
+        }
+        XCTFail("\(text) stays among \(shown)", line: line)
     }
 
     func testHoldingAnEpisodeOffersItsMarks() throws {
@@ -135,7 +141,7 @@ import XCTest
         press(.playPause)
         stands(on: "Play")
         press(.menu)
-        gone("Audio")
+        gone("Ends at")
         press(.menu)
         see("To library")
     }
@@ -163,5 +169,87 @@ import XCTest
         see("Na víkend")
         press(.menu)
         stands(on: "to a list")
+    }
+
+    func testHomeKeepsTheCardThroughTheRailAndARefresh() throws {
+        try open("home")
+        stands(on: "Open Movie Night")
+        press(.right)
+        stands(on: "t-h264-ac3-subs")
+        press(.down, .up)
+        stands(on: "t-h264-ac3-subs")
+        press(.menu)
+        stands(on: "Home")
+        // Entering it anew reads the rows once more.
+        press(.select)
+        stands(on: "t-h264-ac3-subs")
+        Thread.sleep(forTimeInterval: 3)
+        stands(on: "t-h264-ac3-subs")
+        press(.menu, .down, .select)
+        see("What do you want to watch?")
+        press(.menu, .up, .select)
+        stands(on: "t-h264-ac3-subs")
+        // Show all is a place in the row like any other.
+        press(.right, .right)
+        stands(on: "Show all")
+        press(.down, .up)
+        stands(on: "Show all")
+    }
+
+    func testAListOpensBesideTheRail() throws {
+        try open("lists")
+        see("Na víkend")
+        press(.right)
+        let card = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch.label
+        press(.select)
+        see("Unpin", or: "Pin")
+        XCTAssertTrue(says("Home").exists, "the rail stays")
+        press(.menu)
+        stands(on: card)
+    }
+
+    func testEachHalfOfTheLibraryKeepsItsFolder() throws {
+        try open("library")
+        see("20 files")
+        press(.select)
+        see("Formats")
+        stands(on: "Formats")
+        press(.up, .up)
+        for _ in 0..<3 where !focused("Media servers").exists { press(.right) }
+        stands(on: "Media servers")
+        press(.select)
+        gone("Formats")
+        press(.left)
+        stands(on: "Files")
+        press(.select)
+        see("Formats")
+        press(.down)
+        press(.menu)
+        see("20 files")
+    }
+
+    /// Presses the keys TEST_RUNNER_ATV_TOUR lists after the place to open and keeps a picture for every "=name":
+    /// TEST_RUNNER_ATV_TOUR="home r r ok 3 =title back". Numbers are seconds to wait.
+    func testTour() throws {
+        let given = ProcessInfo.processInfo.environment
+        guard let tour = given["ATV_TOUR"], let shots = given["ATV_SHOTS"] else { throw XCTSkip("no tour given") }
+        let steps = tour.split(separator: " ").map(String.init)
+        if let typed = given["ATV_TYPED"] { app.launchEnvironment["ATV_TYPED"] = typed }
+        try open(steps[0])
+        Thread.sleep(forTimeInterval: 4)
+        let keys: [String: XCUIRemote.Button] = ["u": .up, "d": .down, "l": .left, "r": .right, "ok": .select, "back": .menu, "play": .playPause]
+        for step in steps.dropFirst() {
+            if let key = keys[step] { press(key) }
+            else if step == "hold" { remote.press(.select, forDuration: 1.2); Thread.sleep(forTimeInterval: 0.6) }
+            else if step == "leave" { remote.press(.home); Thread.sleep(forTimeInterval: 2) }
+            else if step == "return" { app.activate(); Thread.sleep(forTimeInterval: 2) }
+            else if step.hasPrefix("=") { try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shots)/\(step.dropFirst()).png")) }
+            else if let wait = Double(step) { Thread.sleep(forTimeInterval: wait) }
+            else { XCTFail("unknown step \(step)") }
+        }
+    }
+
+    private func see(_ one: String, or other: String, line: UInt = #line) {
+        XCTAssertTrue(says(one).waitForExistence(timeout: 6) || says(other).exists, "\(one) and \(other) are missing among \(shown)", line: line)
     }
 }

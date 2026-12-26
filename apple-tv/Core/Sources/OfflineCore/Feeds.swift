@@ -67,8 +67,8 @@ public final class CatalogueModel {
             } else if let first = catalogues.first(where: { $0.id == current?.id }) ?? catalogues.first {
                 ask(first, first.needsGenre ? first.genres.first : nil)
             } else {
-                current = nil
-                genre = nil
+                (current, genre) = (nil, nil)
+                grid.open { _ in CardGrid.Page([]) }
             }
         } catch { phase = .failed }
     }

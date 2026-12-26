@@ -506,4 +506,13 @@ import XCTest
         XCTAssertNil(two)
         XCTAssertNil(root)
     }
+
+    func testAServerWithoutCataloguesShowsAnEmptyPage() async {
+        server.on("GET /api/catalogs", [])
+        let page = CatalogueModel(client(server), english)
+        await page.load()
+        await until("the grid") { page.grid.phase == .ready }
+        XCTAssertTrue(page.grid.isEmpty)
+        XCTAssertNil(page.current)
+    }
 }

@@ -98,9 +98,10 @@ struct ListsPage: View {
                 seen = true
             }
         }
-        .environment(\.entered, levels.isEmpty && entered > 0 ? entered + steps : 0)
         .arrives(model.phase, $focus) { (model.own + model.shared).first.map { .card($0.id) } }
         .keepsPlace((model.own + model.shared).map(\.id), $focus)
+        // Inside a list this page does not count as entered; coming back to it does.
+        .environment(\.entered, levels.isEmpty && entered > 0 ? entered + steps : 0)
         .onBack(perform: levels.isEmpty ? nil : { levels.removeLast(); steps += 1 })
     }
 

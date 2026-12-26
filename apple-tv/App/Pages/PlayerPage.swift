@@ -51,7 +51,7 @@ struct PlayerPage: View {
             if controls { osd } else if strip { seekStrip }
             if !asking, panel == nil, let skip = player.skip {
                 Text(skip.label).type(15, .bold).padding(.horizontal, 20.dp).padding(.vertical, 11.dp).background(Tone.bg.color.opacity(0.78), in: Capsule())
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(.trailing, Look.sideEdge).padding(.bottom, controls ? 128.dp : Look.topEdge)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(.trailing, Look.sideEdge).padding(.bottom, controls ? 128.dp : strip ? 62.dp : Look.topEdge)
             }
             if player.offersNext, let next = player.next { NextCard(next: next, texts: texts, rating: title.ratings[next.at]) { player.takeNext(itself: $0) }.padding(40.dp).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
             if player.asksStillWatching { StillWatching(next: player.next, texts: texts) { player.takeNext() } stop: { close() } }
@@ -192,7 +192,7 @@ struct PlayerPage: View {
             VStack(alignment: .leading, spacing: 12.dp) {
                 if let chapter = player.chapter { Text(chapter).type(11, .regular, .muted) }
                 HStack(spacing: 12.dp) {
-                    Text(Labels.clock(player.position)).type(11).monospacedDigit()
+                    Text(Labels.clock(player.position, long: player.duration >= 3600)).type(11).monospacedDigit()
                     Timeline(player: player, focused: focus == .timeline)
                         .overlay { RemoteCatcher(vertical: false) { if case .left(let step) = $0 { seek(-step) } else if case .right(let step) = $0 { seek(step) } else if $0 == .click { player.toggle() } }.focused($focus, equals: .timeline) }
                     Text(Labels.clock(player.duration)).type(11).monospacedDigit()
@@ -234,7 +234,7 @@ struct PlayerPage: View {
 
     private var seekStrip: some View {
         HStack(spacing: 12.dp) {
-            Text(Labels.clock(player.position)).type(13, .bold).monospacedDigit()
+            Text(Labels.clock(player.position, long: player.duration >= 3600)).type(13, .bold).monospacedDigit()
             ProgressLine(share: player.duration > 0 ? player.position / player.duration : 0, height: 4)
             Text(Labels.clock(player.duration)).type(13).monospacedDigit()
         }

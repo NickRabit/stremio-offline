@@ -47,7 +47,8 @@ extension View {
     func page() -> some View { frame(width: 1920, height: 1080).ignoresSafeArea().appBackground() }
     @ViewBuilder func covering(_ whole: Bool) -> some View { if whole { page() } else { self } }
     /// Keeps a page alive behind the one on screen.
-    func shown(_ now: Bool) -> some View { opacity(now ? 1 : 0).disabled(!now) }
+    /// Moved aside, not made transparent: a page that was transparent once never takes the focus by itself again.
+    func shown(_ now: Bool) -> some View { offset(x: now ? 0 : 5000).disabled(!now).accessibilityHidden(!now) }
 }
 
 extension EnvironmentValues {

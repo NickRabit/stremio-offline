@@ -43,7 +43,7 @@ struct SeriesRows: View {
     /// One earlier card stays in view, so the row still reads as a sequence.
     private func reveal(_ scroll: ScrollViewProxy) {
         let shown = model.episodes, at = shown.firstIndex { $0.at == model.episode } ?? 0
-        if let card = shown.dropFirst(max(0, at - 1)).first { scroll.scrollTo(card.at, anchor: UnitPoint(x: 0.035, y: 0.5)) }
+        if let card = shown.dropFirst(max(0, at - 1)).first { scroll.scrollTo(card.at, anchor: .leading) }
     }
 
     /// The seasons are entered at the one on screen, the episodes at the one Play is about.

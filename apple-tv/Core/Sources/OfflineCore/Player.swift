@@ -564,7 +564,7 @@ public final class PlayerModel {
         switch sleep {
         case .off: nil
         case .atEnd: texts("player_sleeps_at_end")
-        case .after(_, let end): texts("player_sleeps_at", end.formatted(.dateTime.hour().minute().locale(texts.locale)))
+        case .after(_, let end): texts("player_sleeps_at", end.formatted(date: .omitted, time: .shortened))
         }
     }
 
