@@ -154,9 +154,13 @@ jobs:
         working-directory: desktop/release
         run: |
           chmod +x ./*.AppImage
-          ./*.AppImage --appimage-extract '*.desktop' >/dev/null
+          appimages=(*.AppImage)
+          "./${appimages[0]}" --appimage-extract '*.desktop' >/dev/null
           cat squashfs-root/*.desktop
-          ! grep -q -- --no-sandbox squashfs-root/*.desktop
+          if grep -q -- --no-sandbox squashfs-root/*.desktop; then
+            echo "::error::the AppImage's menu entry starts the app without its sandbox"
+            exit 1
+          fi
           rm -rf squashfs-root
       # Both checks start the packaged app, which needs a display; the runner has no screen.
       - run: xvfb-run -a npm run verify:fuses -w desktop

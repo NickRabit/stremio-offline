@@ -41,11 +41,23 @@ test("a GitHub release waits for the image and the attestations", () => {
   assert.ok(release.release.needs.includes("attest"));
 });
 
+test("a GitHub release waits for the scan of the TV app's dependencies", () => {
+  assert.equal(release["android-dependencies"].uses, "./.github/workflows/android-dependencies.yml");
+  assert.equal(release["android-dependencies"].if, undefined);
+  for (const job of ["attest", "release"]) assert.ok(release[job].needs.includes("android-dependencies"));
+});
+
 test("the release scan keeps the policy and the scanner of the weekly scan", () => {
-  const weekly = scanStep(workflow("security.yml").jobs["runtime-image"]).with;
+  const { "runtime-image": weeklyJob, "android-dependencies": weeklyDependencies } = workflow("security.yml").jobs;
+  const weekly = scanStep(weeklyJob).with;
   const gate = scanStep(image.scan).with;
   for (const key of ["scanners", "vuln-type", "severity", "ignore-unfixed", "version"]) assert.equal(gate[key], weekly[key], key);
   assert.equal(gate["image-ref"], "${{ env.IMAGE }}@${{ steps.pushed.outputs.digest }}");
+  assert.deepEqual(weeklyJob.strategy.matrix.include.map(({ platform }) => platform), image.scan.strategy.matrix.platform);
+
+  const dependencies = scanStep(workflow("android-dependencies.yml").jobs.scan).with;
+  for (const key of ["scanners", "severity", "ignore-unfixed", "version"]) assert.equal(dependencies[key], gate[key], key);
+  assert.equal(weeklyDependencies.uses, "./.github/workflows/android-dependencies.yml");
 });
 
 test("the scanner cannot write packages, and only the attesting jobs can sign", () => {
