@@ -86,6 +86,21 @@ def record_next(page, answer=True):
 
 
 class ShuffleApiTest(unittest.TestCase):
+    def test_a_second_press_while_the_first_is_asked_starts_nothing(self):
+        gate, asked = threading.Event(), []
+
+        def begin(path):
+            asked.append(path)
+            gate.wait(3)
+            return local_answers()["start_shuffle"]
+        page = local_page(Client(**local_answers(start_shuffle=begin)))
+        self.assertTrue(ready(page))
+        page.onClick(22)
+        page.onClick(22)
+        gate.set()
+        self.assertTrue(until(lambda: page.session.played and not page.shuffling))
+        self.assertEqual(asked, ["Films"])
+
     def test_the_calls_use_the_servers_shuffle_routes(self):
         client = RealClient("http://nas:8090")
         calls = []

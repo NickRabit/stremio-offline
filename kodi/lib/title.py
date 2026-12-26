@@ -25,6 +25,7 @@ ROW_PREVIEW, ROW_BLANKS = 10, 5
 
 
 class TitlePage(TitleActions, TitleSaving, RowsPage):
+    PEOPLE = 72
     def __init__(self, *args, **about):
         card = about.pop("card", {})
         # Whether the film starts by itself once its sources are known.

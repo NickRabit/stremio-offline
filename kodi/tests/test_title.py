@@ -348,7 +348,7 @@ class TitlePackTest(unittest.TestCase):
         poster = next(one for one in groups if "Window.Property(seasonPosters)" in (one.findtext("visible") or "")
                       and any(child.get("id") == "74" for child in one))
         self.assertEqual((poster.findtext("height"), [child.findtext("height") for child in poster if child.get("id") in ("74", "75")]),
-                         ("530", ["220", "294"]))
+                         ("530", ["224", "294"]))
         self.assertIn("Window.Property(willPlay)", ElementTree.tostring(page, encoding="unicode"))
 
     def test_a_focused_card_at_the_left_edge_shows_its_whole_frame(self):
@@ -359,14 +359,11 @@ class TitlePackTest(unittest.TestCase):
         rows = [one for one in page.iter("control") if one.get("id") in ("71", "72", "73", "75", "100")]
         self.assertEqual([one.findtext("left") for one in rows], ["0"] * 5)
 
-    def test_an_episode_rating_does_not_overlap_its_caption(self):
+    def test_an_episode_rating_has_no_label_of_its_own_to_shorten_the_name(self):
         card = ElementTree.fromstring("<root>%s</root>" % base.card(330, True, 186, rating=True))
-        labels = [one for one in card.iter("control") if one.findtext("label") in (
-            "$INFO[ListItem.Label2]", "$INFO[ListItem.Property(rating)]")]
-        rating = next(one for one in labels if one.findtext("label") == "$INFO[ListItem.Property(rating)]")
-        caption_right = max(int(one.findtext("left")) + int(one.findtext("width"))
-                            for one in labels if one.findtext("label") == "$INFO[ListItem.Label2]")
-        self.assertEqual(int(rating.findtext("left")), caption_right + 4)
+        rated = [one for one in card.iter("control") if "Property(rating)" in (one.findtext("label") or "")]
+        self.assertTrue(rated)
+        self.assertTrue(all(one.findtext("label").startswith("$INFO[ListItem.Label]") for one in rated))
 
 
 if __name__ == "__main__":

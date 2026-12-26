@@ -25,6 +25,7 @@ COLUMNS = 6
 class SearchPage(GridPage):
     HERE = SEARCH
     SKIN = "stremio-search.xml"
+    PEOPLE = PEOPLE
     COLUMNS = COLUMNS
     SHAPE = "poster"
 
@@ -391,6 +392,7 @@ class SearchPage(GridPage):
         at = control.getSelectedPosition()
         if not 0 <= at < len(self.recent):
             return
+        self.setFocusId(FIELD)  # The list goes away with the search.
         self._start_search(self.recent[at]["query"], fresh_layout=True, record=True)
 
     def _forget_selected_recent(self):
@@ -1100,10 +1102,10 @@ class SearchPage(GridPage):
             count = len([key for key in self.order if any(
                 one.get("key") == key for one in snapshot.get("clusters") or [] if isinstance(one, dict))])
             selected = self._selected()
-            if not count or selected >= count or self.revision == self._last_more_revision:
+            if self.revision == self._last_more_revision:
                 return
             has_more = any(one.get("hasMore") is True for one in snapshot.get("sources") or [] if isinstance(one, dict))
-            if not has_more or not near_end(selected, count, COLUMNS):
+            if not has_more or not (selected >= count or near_end(selected, count, COLUMNS)):
                 return
             self._last_more_revision = self.revision
         self._load_more()
@@ -1125,6 +1127,8 @@ class SearchPage(GridPage):
         except ApiError as error:
             if error.status == 401:
                 raise
+            if epoch == self._searchable_epoch:
+                self.searchable_loaded = False
             return
         if not self.current(turn) or epoch != self._searchable_epoch:
             return
@@ -1252,17 +1256,11 @@ class SearchPage(GridPage):
         self._draw_people()
         self._draw_results()
         self.setFocusId(FIELD)
+        self._load_searchable()
         self._delete(search_id)
 
-    def menu(self):
-        from .diagnostics import diagnostics
-        choices = [
-            option(text(32021), self._retry_error),
-            option(text(32022), lambda: say(diagnostics(self.session.art.count))),
-            option(text(32023), lambda: self.session.leave("signout")),
-            option(text(32020), lambda: self.session.leave("close")),
-        ]
-        self.open_side("Stremio Offline", choices)
+    def top_button(self):
+        return FIELD
 
     def _wait(self, seconds):
         if seconds <= 0 or self.gone or monitor.abortRequested():

@@ -622,13 +622,46 @@ class SearchPageTest(unittest.TestCase):
         time.sleep(0.04)
         self.assertEqual(len(calls), 1)
 
-    def test_the_page_menu_is_the_shared_panel_not_a_kodi_dialog(self):
-        page = self.make()
-        fake_kodi.Dialog.answers[:] = []
+    def test_the_menu_opens_the_account_settings_as_on_other_pages(self):
+        page, opened = self.make(), []
+        page.open_settings = lambda: opened.append(True)
         page.onAction(MENU)
-        self.assertTrue(page.side_open())
-        self.assertEqual(page.getProperty("side.title"), "Stremio Offline")
-        self.assertIn("Refresh", [one.label for one in page.getControl(90).items])
+        page.onClick(43)
+        self.assertEqual(opened, [True, True])
+
+    def test_a_person_opens_from_a_window_without_the_title_page_cast(self):
+        from lib.person import open_person
+        page, shown = self.make(), []
+        real = page.getControl
+        page.getControl = lambda own: real(own) if own != 72 else self.fail("no such control")
+        page.session.show = lambda window, xml, **about: shown.append(window.__name__)
+        page.people = [{"id": 7, "name": "Ada"}]
+        open_person(page, {"id": 7, "name": "Ada"})
+        self.assertEqual((shown, page.getFocusId()), (["PersonPage"], PEOPLE))
+
+    def test_a_search_of_files_only_asks_for_more_and_an_emptied_list_returns_to_the_field(self):
+        ready = [source("ok", "ready", label="Fine", hasMore=True)]
+        page = self.make(global_search_page={}, global_search_start={
+            "id": "gs", "snapshot": snapshot(1, [], sources=ready, unidentified=[cluster("file", "m2", kind="file")])})
+        page._start_search("matrix", fresh_layout=True, record=True)
+        self.assertTrue(until(lambda: page.getProperty("unidentified")))
+        page.onClick(UNIDENTIFIED)
+        page.setFocusId(LIST)
+        page.onAction(MOVE)
+        self.assertTrue(until(lambda: ("global_search_page", "gs") in page.client.asked))
+        page._toggle_unidentified()
+        self.assertEqual(page.getFocusId(), FIELD)
+
+    def test_a_recent_search_hands_the_focus_to_the_field_and_the_catalogues_are_asked_again(self):
+        page = self.make(searchable=ApiError(502, "x", "Down"), search_state={"saveHistory": True, "recent": [{"query": "first"}]},
+                         global_search_start={"id": "gs", "snapshot": snapshot(1, [])})
+        self.assertTrue(until(lambda: page.getControl(RECENT).items and not page.searchable_loaded))
+        page.client.answers["searchable"] = []
+        page.setFocusId(RECENT)
+        page.onClick(RECENT)
+        self.assertEqual(page.getFocusId(), FIELD)
+        page.onClick(RESET)
+        self.assertTrue(page.searchable_loaded)
 
     def test_inside_back_closes_a_page_opened_over_another_page(self):
         page = self.make(inside=True)

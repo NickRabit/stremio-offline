@@ -55,12 +55,21 @@ def _after(page, run, ended):
 
 
 def _start(page, target):
+    if getattr(page, "shuffling", False) or page.session.opening():
+        return
+    page.shuffling = True
     page.in_row = 0
     page.work(_begin, page, target)
 
 
 def _begin(turn, page, target):
-    page.in_row = 0
+    try:
+        _ask(turn, page, target)
+    finally:
+        page.shuffling = False
+
+
+def _ask(turn, page, target):
     old = getattr(page, "shuffle_run", None)
     if old:
         _forget(page, old, delete=True)

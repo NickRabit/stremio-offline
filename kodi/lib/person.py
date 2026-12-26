@@ -340,10 +340,10 @@ def _restore_title(page, person, at):
     if same is None:
         same = next((index for index, one in enumerate(people)
                      if isinstance(one, dict) and one.get("id") == person.get("id") and one.get("name") == person.get("name")), None)
-    control = page.getControl(72)
+    control = page.getControl(page.PEOPLE)
     if same is not None or valid:
         control.selectItem(same if same is not None else at)
-    page.setFocusId(72)
+    page.setFocusId(page.PEOPLE)
 
 
 def _open_search(page, query, notice=""):
@@ -359,7 +359,7 @@ def open_person(page, person):
         return
     person = dict(person) if isinstance(person, dict) else {}
     name, own = _name(person, "name"), _positive(person.get("id"))
-    at = page.getControl(72).getSelectedPosition()
+    at = page.getControl(page.PEOPLE).getSelectedPosition()
     if not own:
         if name:
             _open_search(page, name)
