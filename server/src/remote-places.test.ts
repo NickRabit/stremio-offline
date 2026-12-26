@@ -226,6 +226,14 @@ test("Plex: a moved film is asked for by its catalogue address, then in the whol
   assert.equal(asked.at(-1)![1].guid, undefined, "an address of no catalogue is not asked for");
 });
 
+test("Plex: every episode of a moved file is found, though a page of the library shows only one", async () => {
+  const row = (index: number) => ({ ratingKey: String(index), type: "episode", title: `E${index}`, guid: `local://${index}`, parentIndex: 1, index, grandparentRatingKey: "50", Media: [{ Part: [{ id: index, file: "/m/Show/1-2.mkv", size: 5 }] }] });
+  const { provider: plex } = provider("plex", (operation, args) => operation === "allLeaves" ? container([row(1), row(2)])
+    : operation === "sectionAll" ? { MediaContainer: { size: 1, totalSize: 2, Metadata: [row(args.start === 0 ? 2 : 1)] } } : {});
+  const found = await plex.findPlaced!("token", "1", { remoteId: "2" }, ["/m/Show/1-2.mkv"], { type: "episode" });
+  assert.deepEqual(found.map(({ number }) => number).sort(), ["1x1", "1x2"]);
+});
+
 test("Plex: only the libraries that hold a place are asked to look, at its folder or as a whole", async () => {
   const { provider: plex, asked } = provider("plex", () => ({ MediaContainer: { size: 3, Directory: [
     { key: "1", type: "movie", title: "Films", uuid: "a", Location: [{ id: 1, path: "/m/films" }] },

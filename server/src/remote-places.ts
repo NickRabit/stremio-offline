@@ -12,6 +12,8 @@ export interface PlacedFile {
   sourceId?: string;
   /** Tells apart the episodes one file holds. */
   number?: string;
+  /** Set when other episodes are in the same file: only the number then says which one it is. */
+  shared?: true;
   seasonId?: string;
   seriesId?: string;
   guid?: string;
@@ -184,6 +186,13 @@ export function proveFolders(remote: ReadonlyArray<Pick<PlacedFile, "path" | "si
   return proved.length ? proved : undefined;
 }
 
+/** Marks the files that several episodes share. */
+export function withShared<T extends { file: PlacedFile }>(files: readonly T[]): T[] {
+  const owners = new Map<string, Set<string>>();
+  for (const { file } of files) owners.set(placeKey(file.path), (owners.get(placeKey(file.path)) ?? new Set()).add(file.itemId));
+  return files.map((entry) => owners.get(placeKey(entry.file.path))!.size > 1 ? { ...entry, file: { ...entry.file, shared: true } } : entry);
+}
+
 /** Which new file each old one became, by where it was moved to. A file with several episodes gives
  *  each its own; one of another size is what lay there before. */
 export function pairFiles(files: readonly PlacedFile[], found: readonly PlacedFile[], placeAfter: (path: string) => string | undefined): Array<{ from: PlacedFile; to: PlacedFile }> {
@@ -192,7 +201,7 @@ export function pairFiles(files: readonly PlacedFile[], found: readonly PlacedFi
   return files.flatMap((from) => {
     const after = placeAfter(from.path);
     const rows = after === undefined ? [] : byPath.get(placeKey(after)) ?? [];
-    const to = rows.find((row) => row.number === from.number) ?? (rows.length === 1 ? rows[0] : undefined);
+    const to = rows.find((row) => row.number === from.number) ?? (rows.length === 1 && !from.shared ? rows[0] : undefined);
     return to && to.type === from.type && (to.size === undefined || from.size === undefined || to.size === from.size) ? [{ from, to }] : [];
   });
 }
