@@ -1,0 +1,22 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.result.UnresolvedDependencyResult
+
+// Writes the modules the release APK is built from in the lockfile format a scanner reads.
+// The build itself stays without dependency locking.
+allprojects {
+  tasks.register("writeShippedDependencies") {
+    doLast {
+      def modules = new TreeSet<String>()
+      ["releaseRuntimeClasspath", "coreLibraryDesugaring"].each { name ->
+        def result = project.configurations.getByName(name).incoming.resolutionResult
+        result.allDependencies.findAll { it instanceof UnresolvedDependencyResult }.each { throw it.failure }
+        result.allComponents.each {
+          if (it.id instanceof ModuleComponentIdentifier) modules.add("${it.id.group}:${it.id.module}:${it.id.version}=${name}".toString())
+        }
+      }
+      def lockfile = project.layout.buildDirectory.file("shipped-dependencies/gradle.lockfile").get().asFile
+      lockfile.parentFile.mkdirs()
+      lockfile.text = modules.join("\n") + "\n"
+    }
+  }
+}

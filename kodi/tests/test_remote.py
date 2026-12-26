@@ -365,6 +365,8 @@ class TitleTest(unittest.TestCase):
         page.getControl(80).at = 1
         wanted = page.sources[1]["id"]
         page.onClick(80)
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
         self.assertEqual((page.session.played[0][0]["target"], page.session.played[0][1]["id"]), (("remote", "lib", "e12"), wanted))
         page.getControl(70).at = 1
         page.setFocusId(70)
@@ -469,6 +471,7 @@ class LibraryTitleTest(unittest.TestCase):
         self.assertTrue(until(lambda: len(page.sources) == 2 and page.getFocusId() == 80))
         page.getControl(80).at = [one["id"] for one in page.sources].index("own")
         page.onClick(80)
+        page.onClick(21)
         self.assertEqual(self.played(page), (("title", "movie", "tt9"), "own", 700))
         page.client.answers["remote_state"] = ApiError(502, "x", "Down")
         fake_kodi.Dialog.said.clear()
@@ -476,6 +479,7 @@ class LibraryTitleTest(unittest.TestCase):
         self.assertTrue(until(lambda: page.getProperty("panel") and len(page.sources) == 2 and page.getFocusId() == 80 and page._panel_target))
         page.getControl(80).at = [one["id"] for one in page.sources].index("own")
         page.onClick(80)
+        page.onClick(21)
         self.assertTrue(until(lambda: fake_kodi.Dialog.said))
         self.assertEqual(len(page.session.played), 1)
 

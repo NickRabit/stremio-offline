@@ -72,10 +72,15 @@ jobs:
     with:
       tags: "${{ needs.version.outputs.version }} ${{ needs.version.outputs.minor }}"
 
+  # The libraries in the TV app, with the same policy as the image.
+  android-dependencies:
+    needs: version
+    uses: ./.github/workflows/android-dependencies.yml
+
   # Checksums and signed attestations for the exact files and image that are published. The
   # only job that can sign: it runs nothing but the checked-out script and the action.
   attest:
-    needs: [version, image, android, desktop, desktop-windows, desktop-linux]
+    needs: [version, image, android, android-dependencies, desktop, desktop-windows, desktop-linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -114,7 +119,7 @@ jobs:
   # Only publish packages after the image gate and every package check succeeds, and
   # everything has been attested.
   release:
-    needs: [attest, image, android, desktop, desktop-windows, desktop-linux]
+    needs: [attest, image, android, android-dependencies, desktop, desktop-windows, desktop-linux]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
