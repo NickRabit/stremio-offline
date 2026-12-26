@@ -1,4 +1,5 @@
 import xml.etree.ElementTree as ElementTree
+import re
 import unittest
 from unittest import mock
 
@@ -147,6 +148,29 @@ class ListEndTest(unittest.TestCase):
                     where = (page.__name__, one.get("id"), way)
                     self.assertTrue([step for step in steps if not step.get("condition")], where)
                     self.assertNotIn(one.get("id"), [step.text for step in steps], where)
+
+
+class SearchStepsTest(unittest.TestCase):
+    def test_the_arrows_visit_every_part_of_the_results_in_the_order_it_is_drawn(self):
+        from itertools import combinations
+        from skin import search
+        order = [(str(own), shown) for own, shown in ((30, None), (search.STRIP, "strip"), (search.PEOPLE, "people"),
+                                                      (search.UNIDENTIFIED, "unidentified"), (search.LIST, None))]
+        page = {one.get("id"): one for one in ElementTree.fromstring(search.xml()).iter("control") if one.get("id")}
+        extra = [shown for _, shown in order if shown]
+        for many in range(len(extra) + 1):
+            for shown in combinations(extra, many):
+                here = [own for own, needs in order if not needs or needs in shown]
+                for way, path in (("ondown", here), ("onup", here[::-1])):
+                    for at, following in zip(path, path[1:]):
+                        self.assertEqual(self.next(page[at], way, shown), following, (way, at, shown))
+
+    def next(self, control, way, shown):
+        for step in control.findall(way):
+            asked = step.get("condition") or ""
+            names = re.findall(r"Property\((\w+)\)", asked)
+            if not asked or names and all(name in shown for name in names):
+                return step.text
 
 
 class DrawableTest(unittest.TestCase):

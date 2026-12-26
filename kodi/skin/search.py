@@ -33,14 +33,15 @@ def _filters():
                                               (LIBRARY_SOURCE, "libraries", None)))
     values += "".join(chip(own, "$INFO[Window.Property(%s)]" % name, shown)
                       for own, name, shown in ((KIND, "kind", None), (SCOPE, "scope", _shown("scope")), (LIBRARY, "library", _shown("library"))))
-    down = steps("ondown", ((9, FAILED), (STRIP, _shown("strip")), (PEOPLE, _shown("people")), (RECENT, _shown("recent")), (LIST, None)))
+    down = steps("ondown", ((9, FAILED), (STRIP, _shown("strip")), (PEOPLE, _shown("people")), (RECENT, _shown("recent")),
+                             (UNIDENTIFIED, _shown("unidentified")), (LIST, None)))
     return ('<control type="grouplist" id="30"><left>%d</left><top>172</top><width>%d</width><height>62</height>'
             '<orientation>horizontal</orientation><itemgap>14</itemgap><onup>20</onup>%s%s%s%s</control>') % (
         LEFT, WIDTH, to_rail(), STAY, down, values)
 
 
 def _strip():
-    down = steps("ondown", ((PEOPLE, _shown("people")), (LIST, None)))
+    down = steps("ondown", ((PEOPLE, _shown("people")), (UNIDENTIFIED, _shown("unidentified")), (LIST, None)))
     return button(STRIP, LEFT, TOP - 6, WIDTH, 52, "$INFO[Window.Property(strip)]",
                   "<visible>%s</visible><onup>30</onup>%s" % (_shown("strip"), down))
 
@@ -52,9 +53,10 @@ def _people_layout(focused):
 
 def _people():
     listing = ('<control type="list" id="%d"><left>%d</left><top>42</top><width>%d</width><height>200</height>'
-               '<orientation>horizontal</orientation><onup>30</onup><ondown>%d</ondown>%s%s'
+               '<orientation>horizontal</orientation>%s%s%s%s'
                '<scrolltime tween="quadratic">180</scrolltime><preloaditems>3</preloaditems>%s%s</control>') % (
-        PEOPLE, LEFT - MARGIN_X, WIDTH + MARGIN_X, LIST, to_rail(), STAY, _people_layout(False), _people_layout(True))
+        PEOPLE, LEFT - MARGIN_X, WIDTH + MARGIN_X, steps("onup", ((STRIP, _shown("strip")), (30, None))),
+        steps("ondown", ((UNIDENTIFIED, _shown("unidentified")), (LIST, None))), to_rail(), STAY, _people_layout(False), _people_layout(True))
     return ('<control type="group"><left>0</left><top>%d</top><width>1920</width><height>244</height><visible>%s</visible>'
             '<animation effect="slide" start="0,0" end="0,68" time="120" condition="%s">Conditional</animation>'
             '%s%s</control>') % (
@@ -80,7 +82,8 @@ def _results():
                '<preloaditems>2</preloaditems>%s%s</control>') % (
         LIST, LEFT - MARGIN_X, ACROSS, up, to_rail(), STAY_BELOW, closer, grid_layouts(LIST))
     loose = button(UNIDENTIFIED, LEFT, 0, 560, 52, "$INFO[Window.Property(unidentified)]",
-                   "<visible>%s</visible><onup>30</onup><ondown>%d</ondown>" % (_shown("unidentified"), LIST))
+                   "<visible>%s</visible>%s<ondown>%d</ondown>" % (
+                       _shown("unidentified"), steps("onup", ((PEOPLE, people), (STRIP, strip), (30, None))), LIST))
     limit = label(LEFT + 580, 8, WIDTH - 580, 38, "font12", MUTED, "$INFO[Window.Property(limit)]",
                   "<align>right</align><visible>%s</visible>" % _shown("limit"))
     return ('<control type="group"><left>0</left><top>%d</top><width>1920</width><height>780</height>%s%s%s%s</control>') % (

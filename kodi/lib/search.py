@@ -767,7 +767,8 @@ class SearchPage(GridPage):
             unidentified = [loose[key] for key in self.unidentified_order if key in loose]
             if self.unidentified_open and not unidentified:
                 self.unidentified_open = False
-            shown = primary + (unidentified if self.unidentified_open else [])
+            # Their button stands above the grid here, so they open right under it.
+            shown = (unidentified if self.unidentified_open else []) + primary
             cards = []
             for cluster in shown:
                 anchor = search_model.cluster_anchor(cluster, self.focus_anchor)
@@ -1113,6 +1114,7 @@ class SearchPage(GridPage):
 
     def _toggle_unidentified(self):
         self.unidentified_open = not self.unidentified_open
+        self.focus_anchor = None
         self._draw_results()
 
     def _load_searchable(self):

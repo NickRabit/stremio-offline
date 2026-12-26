@@ -295,7 +295,7 @@ class SearchPageTest(unittest.TestCase):
         self.assertEqual(page.getProperty("unidentified"), "More files and folders (1)")
         self.assertEqual(page.getProperty("strip"), "")
         page.onClick(UNIDENTIFIED)
-        self.assertEqual([one["name"] for one in page.cards], ["Folder", "File"])
+        self.assertEqual([one["name"] for one in page.cards], ["File", "Folder"])
         page.onClick(UNIDENTIFIED)
         self.assertEqual([one["name"] for one in page.cards], ["Folder"])
 

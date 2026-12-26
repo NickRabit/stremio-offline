@@ -39,7 +39,7 @@ def _grid():
     return ('<control type="panel" id="%d"><left>%d</left><top>%d</top><width>%d</width><height>%d</height>'
             '<orientation>vertical</orientation><onup>20</onup>%s<scrolltime tween="quadratic">180</scrolltime>'
             '<preloaditems>2</preloaditems>%s</control>') % (
-        LIST, LEFT - 18, TOP, across, 1080 - TOP - 28, STAY_BELOW, grid_layouts(LIST))
+        LIST, LEFT - 18, TOP, across, 1080 - TOP, STAY_BELOW, grid_layouts(LIST))
 
 
 def xml():
