@@ -424,6 +424,17 @@ class WatchCase(unittest.TestCase):
         self.assertGreaterEqual(client.saved[-1]["position"], 75)
         self.assertLess(client.saved[-1]["position"], 76)
 
+    def test_kodi_saying_it_cannot_play_the_film_is_a_failure_and_not_a_stop(self):
+        client, player = Client(), Player(100.0)
+        player.stopped, player.halted = True, True
+        report = Report(client, "p", {"key": None})
+        with mock.patch.object(playing, "Overlay", Overlay), mock.patch.object(playing.time, "time", lambda: 1.0), \
+                mock.patch.object(playing.xbmc, "getCondVisibility", lambda what: "okdialog" in what), \
+                mock.patch.object(playing.xbmc, "executebuiltin", self.actions.append):
+            began = playing.watch(Session(client), player, "film", report, 0.0, {"mode": "direct"}, {})
+        self.assertEqual((began, player.failed, report.left), (False, True, False))
+        self.assertEqual(self.actions, ["Dialog.Close(okdialog,true)"])
+
     def test_a_pause_holds_the_countdown(self):
         paused_at = []
 

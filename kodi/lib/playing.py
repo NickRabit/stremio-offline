@@ -497,6 +497,11 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
                     result("next", True)
                 monitor.waitForAbort(0.3)
                 return True
+            elif xbmc.getCondVisibility("Window.IsActive(okdialog)"):
+                # Kodi reports a source it cannot open as a plain stop, and says so only in this dialog.
+                xbmc.executebuiltin("Dialog.Close(okdialog,true)")
+                player.failed = True
+                return False
             elif now - asked > START_WAIT or (now - asked > 5 and not player.isPlaying() and not xbmc.getCondVisibility("Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)")):
                 # Stopped before the first picture means nobody wants it, not that it is broken.
                 report.left = getattr(player, "halted", False)
