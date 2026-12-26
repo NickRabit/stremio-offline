@@ -440,7 +440,8 @@ class LibraryTitleTest(unittest.TestCase):
         return page
 
     def played(self, page, count=1):
-        self.assertTrue(until(lambda: len(page.session.played) == count))
+        # The page takes the next press only after the start itself has ended.
+        self.assertTrue(until(lambda: len(page.session.played) == count and page._starting is None))
         card, chosen, start = page.session.played[-1]
         return card["target"], chosen["id"], start
 
