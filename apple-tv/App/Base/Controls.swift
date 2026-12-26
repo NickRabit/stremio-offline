@@ -151,6 +151,16 @@ struct Field: View {
     func textFieldShouldReturn(_ field: UITextField) -> Bool { field.resignFirstResponder(); return true }
 }
 
+/// A short line over the bottom of the page.
+struct Hint: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+    var body: some View {
+        Text(text).type(12, .semibold).padding(.horizontal, 18.dp).padding(.vertical, 9.dp)
+            .background(Tone.panel2.color, in: Capsule()).overlay { Capsule().strokeBorder(Tone.line.color, lineWidth: 2) }.padding(.bottom, 27.dp)
+    }
+}
+
 /// A panel over the right side of the page. Back closes it and the focus returns where it was.
 struct SidePanel<Inside: View>: View {
     let title: String
@@ -175,6 +185,8 @@ struct PanelOption<Leading: View>: View {
     let text: String
     var under = ""
     var selected = false
+    var tone: Tone?
+    var mark: (text: String, tone: Tone)?
     let act: () -> Void
     @ViewBuilder var leading: () -> Leading
 
@@ -183,10 +195,11 @@ struct PanelOption<Leading: View>: View {
             HStack(spacing: 10.dp) {
                 leading()
                 VStack(alignment: .leading, spacing: 2.dp) {
-                    Text(text).type(13, .semibold)
+                    Text(text).type(13, .semibold, tone ?? .text)
                     if !under.isEmpty { Text(under).type(11, .regular, .muted) }
                 }
                 Spacer(minLength: 0)
+                if let mark { Text(mark.text).type(10, .semibold, mark.tone) }
                 if selected { Text("✓").type(13, .bold, .accent2) }
             }.multilineTextAlignment(.leading)
         }
@@ -196,7 +209,9 @@ struct PanelOption<Leading: View>: View {
 }
 
 extension PanelOption where Leading == EmptyView {
-    init(_ text: String, under: String = "", selected: Bool = false, act: @escaping () -> Void) { self.init(text: text, under: under, selected: selected, act: act) { EmptyView() } }
+    init(_ text: String, under: String = "", selected: Bool = false, tone: Tone? = nil, mark: (text: String, tone: Tone)? = nil, act: @escaping () -> Void) {
+        self.init(text: text, under: under, selected: selected, tone: tone, mark: mark, act: act) { EmptyView() }
+    }
 }
 
 struct PanelRow<Inside: View>: View {

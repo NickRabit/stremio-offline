@@ -359,7 +359,7 @@ private struct Timeline: View {
     }
 }
 
-private struct SubtitleLines: View {
+struct SubtitleLines: View {
     let text: String
     let lifted: Bool
     let look: SubtitleLook

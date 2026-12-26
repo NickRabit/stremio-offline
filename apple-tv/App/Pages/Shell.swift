@@ -55,8 +55,11 @@ extension EnvironmentValues {
 /// The rail with the pages of the app beside it.
 struct Shell: View {
     @Environment(Session.self) private var session
-    @State private var section = Account.Section.home
-    @State private var visited: Set<Account.Section> = [.home]
+    @Environment(Entrance.self) private var entrance
+    @State private var section: Account.Section
+    @State private var visited: Set<Account.Section>
+    private enum Cover: String, Identifiable { case profiles, avatar; var id: String { rawValue } }
+    @State private var cover: Cover?
     @State private var leaving = false
     @State private var wanted: HomeModel.Whole?
     @FocusState private var rail: Item?
@@ -67,35 +70,60 @@ struct Shell: View {
 
     enum Item: Hashable { case section(Account.Section), account }
 
+    init(_ session: Session) {
+        let first = session.returnsToLanguage ? .account : session.account.sections.contains(session.preferences.start) ? session.preferences.start : Account.Section.home
+        _section = State(initialValue: first)
+        _visited = State(initialValue: [first])
+    }
+    private var current: Item { section == .account ? .account : .section(section) }
+
     var body: some View {
         HStack(spacing: 0) {
             menu.zIndex(1)
             ZStack {
-                ForEach(session.account.sections.filter(visited.contains), id: \.self) { one in
+                ForEach((session.account.sections + [.account]).filter(visited.contains), id: \.self) { one in
                     page(one).environment(\.entered, one == section ? entries : 0).shown(one == section)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .focusSection()
-            .onBack { rail = .section(section) }
+            .onBack { rail = current }
         }
         .frame(width: 1920, height: 1080).ignoresSafeArea().appBackground()
         .overlay(alignment: .bottom) {
-            if leaving {
-                Text(session.texts("tv_back_to_exit")).type(12, .semibold).padding(.horizontal, 18.dp).padding(.vertical, 9.dp)
-                    .background(Tone.panel2.color, in: Capsule()).overlay { Capsule().strokeBorder(Tone.line.color, lineWidth: 2) }.padding(.bottom, 27.dp)
+            if leaving { Hint(session.texts("tv_back_to_exit")) }
+        }
+        .over($cover) { one in
+            switch one {
+            case .avatar: AvatarPage(session)
+            case .profiles: ProfilesPage(session.client, session.texts, child: session.account.isChild, actions: actions, add: { leave { entrance.addAccount() } }, close: { cover = nil }) { leave { entrance.switched() } }
             }
         }
+        .onAppear { if session.returnsToLanguage { entries += 1 } }
         #if DEBUG
         .modifier(OpensAtStart())
         #endif
         .onChange(of: phase) { _, now in
             if now == .background { left = Date() } else if now == .active, let gone = left {
                 left = nil
+                Task { await session.readAccount() }
                 if Date().timeIntervalSince(gone) > 60 { session.changes += 1 }
             }
         }
     }
+
+    /// What stands under the accounts: a child has no settings, only its picture.
+    private var actions: [ProfilesPage.Action] {
+        let first = session.account.isChild ? ProfilesPage.Action(id: "avatar_change") { swap(to: .avatar) } : ProfilesPage.Action(id: "nav_settings") { cover = nil; go(to: .account) }
+        return [first, ProfilesPage.Action(id: "auth_sign_out") { leave { Task { await entrance.signOut() } } }]
+    }
+
+    /// A cover has to be gone before the page under it changes.
+    private func leave(_ then: @escaping () -> Void) {
+        cover = nil
+        Task { try? await Task.sleep(for: .milliseconds(100)); then() }
+    }
+    private func swap(to next: Cover) { leave { cover = next } }
 
     private var menu: some View {
         VStack(spacing: 11.dp) {
@@ -106,7 +134,8 @@ struct Shell: View {
                 }
             }
             Spacer(minLength: 0)
-            item(.account, nil, session.texts("tv_account")) {}
+            item(.account, nil, session.texts("tv_account")) { if session.account.opensProfiles { cover = .profiles } else { go(to: .account) } }
+                .holding(session.account.opensProfiles ? { cover = .profiles } : nil)
         }
         .padding(.vertical, 27.dp).padding(.horizontal, 11.dp).frame(width: 60.dp).frame(maxHeight: .infinity)
         .background(Tone.panel.color.opacity(0.6))
@@ -114,7 +143,7 @@ struct Shell: View {
         .onBack(perform: leaving ? nil : { leave() })
         .onChange(of: rail) { before, now in
             // The rail is entered at the page on screen, whatever was nearest.
-            if before == nil, now != nil, now != .section(section) { rail = .section(section) }
+            if before == nil, now != nil, now != current { rail = current }
         }
     }
 
@@ -143,9 +172,9 @@ struct Shell: View {
     private func item(_ which: Item, _ glyph: Glyph?, _ name: String, act: @escaping () -> Void) -> some View {
         Button(action: act) { Color.clear }
             .drawn { _, focused in
-                let shape = RoundedRectangle(cornerRadius: 9.dp), current = which == .section(section)
+                let shape = RoundedRectangle(cornerRadius: 9.dp), current = which == current
                 Group {
-                    if let glyph { Icon(glyph, 16).foregroundStyle(focused || current ? Tone.text.color : Tone.muted.color) } else { Face(name: session.account.name) }
+                    if let glyph { Icon(glyph, 16).foregroundStyle(focused || current ? Tone.text.color : Tone.muted.color) } else { Face(name: session.account.name, avatar: session.account.avatar, client: session.client) }
                 }
                 .frame(width: 38.dp, height: 36.dp).background(focused ? Tone.panel2.color : .clear, in: shape)
                 .overlay { if focused { shape.strokeBorder(Tone.accent2.color, lineWidth: 3) } }
@@ -174,17 +203,15 @@ struct Shell: View {
         case .favorites: FeedPage(session, .favorites)
         case .lists: ListsPage(session)
         case .downloads: DownloadsPage(session)
+        case .account:
+            SettingsPage(session) { door in
+                switch door {
+                case .avatar: cover = .avatar
+                case .profiles: cover = .profiles
+                case .signOut: Task { await entrance.signOut() }
+                }
+            }
         }
-    }
-}
-
-/// The first letter of an account.
-struct Face: View {
-    let name: String
-    var size = 22.0
-    var body: some View {
-        Text(name.prefix(1).uppercased()).font(.system(size: (size / 2).dp, weight: .bold)).foregroundStyle(.white).frame(width: size.dp, height: size.dp)
-            .background(LinearGradient(colors: [Tone.accent.color, Tone.plum.color], startPoint: .topLeading, endPoint: .bottomTrailing), in: Circle())
     }
 }
 

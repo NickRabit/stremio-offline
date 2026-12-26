@@ -12,7 +12,7 @@ struct SignInPage: View {
         VStack(alignment: .leading, spacing: 11.dp) {
             BrandMark(size: 38, corner: 10)
             Text(texts("auth_brand_eyebrow")).type(8, .bold, .accent, tracking: 1.5)
-            Text(texts("tv_connect_title")).type(23, .heavy, tracking: -0.6)
+            Text(texts(model.leave == nil ? "tv_connect_title" : "auth_add_account")).type(23, .heavy, tracking: -0.6)
             VStack(alignment: .leading, spacing: 4.dp) {
                 Field(label: texts("tv_server_address"), text: $model.server, address: true) { Task { await model.look() } }.focused($focus, equals: .address)
                 status
@@ -27,7 +27,7 @@ struct SignInPage: View {
         .onChange(of: model.asksCode) { _, asks in focus = asks ? .code : .username }
         .onChange(of: model.pairing == .idle) { _, idle in focus = idle ? .phone : .cancel }
         .onChange(of: focus) { before, _ in if before == .address { Task { await model.look() } } }
-        .onBack(perform: model.pairing != .idle ? { model.cancelPairing() } : model.asksCode ? { model.leaveCode() } : nil)
+        .onBack(perform: model.pairing != .idle ? { model.cancelPairing() } : model.asksCode ? { model.leaveCode() } : model.busy ? {} : model.leave)
     }
 
     @ViewBuilder private var status: some View {

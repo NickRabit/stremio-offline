@@ -12,28 +12,44 @@ final class Session {
     /// Grows when something was played or marked, so that pages under the one on top read again.
     var changes = 0
 
-    init(_ client: Client, _ account: Account, _ texts: Texts) { (self.client, self.account, self.texts) = (client, account, texts) }
+    /// The language was just changed in the settings, so they open again at the same row.
+    let returnsToLanguage: Bool
+    /// Starts over with the same account.
+    @ObservationIgnored var again: (_ toLanguage: Bool) -> Void = { _ in }
+
+    init(_ client: Client, _ account: Account, _ texts: Texts, returnsToLanguage: Bool = false) { (self.client, self.account, self.texts, self.returnsToLanguage) = (client, account, texts, returnsToLanguage) }
 
     func readPreferences() async {
         guard let raw = try? await client.settings() else { return }
-        preferences = Preferences(raw["settings"].isObject ? raw["settings"] : raw)
+        preferences = Preferences(answer: raw)
         if let language = preferences.language { texts = Texts(language) }
+    }
+
+    /// The settings the server keeps now, after a change of `field`.
+    func take(_ fresh: Preferences, changed field: String) {
+        preferences = fresh
+        if field == "uiLanguage", fresh.language != texts.language { again(true) } else if field == "homeLayout" { changes += 1 }
+    }
+
+    func take(avatar: JSON) { account = account.with(avatar: avatar) }
+
+    /// What the account may do can change while the app is open. Another kind of account starts over.
+    func readAccount() async {
+        guard let now = (try? await client.me()).map(Account.init), now.unfinished == nil, !now.name.isEmpty else { return }
+        if now.isChild != account.isChild || now.seesCatalogue != account.seesCatalogue { again(false) } else if now != account { account = now }
     }
 }
 
 /// From the start of the app to a signed-in account.
 @MainActor @Observable
 final class Entrance {
-    enum Place { case opening, offline(String), signIn(SignInModel), inside(Session) }
+    enum Place { case opening, offline(String), signIn(SignInModel), chooser(Client), inside(Session) }
     private(set) var place = Place.opening
     private let stored = UserDefaults.standard
     private var texts = Texts(Locale.preferredLanguages.first ?? "en")
+    private var confirming = false
 
-    private func client(_ address: Address) -> Client {
-        Client(address, transport: Web(), store: Keys(), device: DeviceChoices(model: "Apple TV", read: { UserDefaults.standard.string(forKey: $0) }, write: { UserDefaults.standard.set($1, forKey: $0) }))
-    }
-
-    func open() async {
+    init() {
         #if DEBUG
         // A test run hands over a server and a session, so that nobody types on the television.
         let given = ProcessInfo.processInfo.environment
@@ -42,23 +58,49 @@ final class Entrance {
             Keys().save(address.base, Dictionary(cookies.components(separatedBy: "; ").compactMap { one in one.firstIndex(of: "=").map { (String(one[..<$0]), String(one[one.index(after: $0)...])) } }, uniquingKeysWith: { $1 }))
         }
         #endif
+    }
+
+    private func client(_ address: Address) -> Client {
+        Client(address, transport: Web(), store: Keys(), device: DeviceChoices(model: "Apple TV", read: { UserDefaults.standard.string(forKey: $0) }, write: { UserDefaults.standard.set($1, forKey: $0) }))
+    }
+
+    func open() async {
         guard let base = stored.string(forKey: "server"), let address = Address(base) else { return signIn() }
         let client = client(address)
-        guard client.signedIn else { return signIn() }
+        guard client.signedIn else { return await nobodyIsHere(client) }
         do {
             let account = Account(try await client.me())
             if account.unfinished != nil { return signIn() }
             await enter(client, account)
         } catch let error as ApiError where error.signedOut {
-            signIn(texts("tv_err_session_expired"))
+            client.forgetSession()
+            await nobodyIsHere(client, texts("tv_err_session_expired"))
         } catch {
             place = .offline(address.base)
         }
     }
 
-    func signIn(_ error: String? = nil) {
+    /// The accounts the device still remembers, or a sign-in when there are none.
+    private func nobodyIsHere(_ client: Client, _ error: String? = nil) async {
+        do {
+            if !(try await client.profiles())["profiles"].items.isEmpty { return place = .chooser(client) }
+        } catch let error as ApiError where error.key == "unreachable" {
+            return place = .offline(client.address.base)
+        } catch {}
+        signIn(error)
+    }
+
+    func signIn(_ error: String? = nil) { ask(error) }
+
+    /// Signs another account in; Back returns to where it was asked for.
+    func addAccount() {
+        let before = place
+        ask { [weak self] in self?.place = before }
+    }
+
+    private func ask(_ error: String? = nil, leave: (() -> Void)? = nil) {
         let server = stored.string(forKey: "server") ?? ""
-        place = .signIn(SignInModel(server: server, texts, error: error, make: { [self] in client($0) }) { [weak self] staged, account in
+        place = .signIn(SignInModel(server: server, texts, error: error, leave: leave, make: { [self] in client($0) }) { [weak self] staged, account in
             guard let self else { return }
             let client = client(staged.address)
             client.adopt(staged)
@@ -67,24 +109,50 @@ final class Entrance {
         })
     }
 
-    private func enter(_ client: Client, _ account: Account) async {
-        let session = Session(client, account, texts)
+    private func enter(_ client: Client, _ account: Account, toLanguage: Bool = false) async {
+        let session = Session(client, account, texts, returnsToLanguage: toLanguage)
         await session.readPreferences()
         texts = session.texts
-        client.onSignedOut { [weak self] in
-            Task { @MainActor in
-                guard let self, case .inside(let now) = self.place, now === session else { return }
-                client.forgetSession()
-                self.signIn(self.texts("tv_err_session_expired"))
+        session.again = { [weak self] toLanguage in
+            Task {
+                guard let self, let now = (try? await client.me()).map(Account.init) else { return }
+                await self.enter(client, now, toLanguage: toLanguage)
             }
         }
+        client.onSignedOut { [weak self] in Task { @MainActor in await self?.refused(session) } }
+        if !account.knowsDevice { Task { try? await client.rememberDevice() } }
         place = .inside(session)
+    }
+
+    /// Something was refused; only the server can say whether the sign-in is over.
+    private func refused(_ session: Session) async {
+        guard !confirming, case .inside(let now) = place, now === session else { return }
+        confirming = true
+        defer { confirming = false }
+        do { _ = try await session.client.me() } catch let error as ApiError where error.signedOut {
+            session.client.forgetSession()
+            await nobodyIsHere(session.client, texts("tv_err_session_expired"))
+        } catch {}
+    }
+
+    /// The device has another account's session now.
+    func switched() {
+        place = .opening
+        Task { await open() }
     }
 
     func signOut() async {
         guard case .inside(let session) = place else { return }
-        try? await session.client.signOut()
-        session.client.forgetSession()
+        let client = session.client, others = try? await client.signOut()
+        client.forgetSession()
+        if others == 0 { client.forgetDevice(); signIn() } else { await nobodyIsHere(client) }
+    }
+
+    /// Nobody of those the device remembers stays.
+    func signOutDevice() async {
+        guard case .chooser(let client) = place else { return }
+        _ = try? await client.signOut(device: true)
+        client.forgetDevice()
         signIn()
     }
 

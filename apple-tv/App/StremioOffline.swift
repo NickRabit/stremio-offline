@@ -15,7 +15,10 @@ struct StremioOffline: App {
                 case .opening: Spinner().frame(maxWidth: .infinity, maxHeight: .infinity).appBackground()
                 case .offline(let server): Offline(server: server)
                 case .signIn(let model): SignInPage(model: model, texts: entrance.words)
-                case .inside(let session): Shell().environment(session).id(ObjectIdentifier(session))
+                case .chooser(let client):
+                    ProfilesPage(client, entrance.words, chooser: true, actions: [.init(id: "profiles_sign_out_device") { Task { await entrance.signOutDevice() } }],
+                                 empty: { entrance.signIn() }, add: { entrance.addAccount() }) { entrance.switched() }
+                case .inside(let session): Shell(session).environment(session).id(ObjectIdentifier(session))
                 }
             }
             .environment(entrance)

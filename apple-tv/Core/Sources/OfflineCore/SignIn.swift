@@ -24,6 +24,8 @@ public final class SignInModel {
     /// The field a sign-in was sent without.
     public private(set) var missing: Field?
 
+    /// Goes back to who was here before; there only when another account is being added.
+    public let leave: (() -> Void)?
     private let make: (Address) -> Client
     private let done: (Client, Account) -> Void
     private let texts: Texts
@@ -33,9 +35,9 @@ public final class SignInModel {
     private var turn = 0
     private var polling: Task<Void, Never>?
 
-    public init(server: String, _ texts: Texts, error: String? = nil, make: @escaping (Address) -> Client, now: @escaping @Sendable () -> Date = { Date() },
+    public init(server: String, _ texts: Texts, error: String? = nil, leave: (() -> Void)? = nil, make: @escaping (Address) -> Client, now: @escaping @Sendable () -> Date = { Date() },
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }, done: @escaping (Client, Account) -> Void) {
-        (self.server, self.texts, self.error, self.make, self.now, self.pause, self.done) = (server.isEmpty ? "http://" : server, texts, error, make, now, pause, done)
+        (self.server, self.texts, self.error, self.leave, self.make, self.now, self.pause, self.done) = (server.isEmpty ? "http://" : server, texts, error, leave, make, now, pause, done)
     }
 
     /// The code in groups a person can read out.
