@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { activeDeparted, automaticMetadataEnabled, carveOuts, defaultLibrary, DEPARTED_MAX, departedIdFor, libraryFor, libraryPath, libraryVisible, oncePerLibrary, parseLibraryPath, downloadingUnder, playingUnder, relativeWithin, resolveLibraryPath, sameFile, showsInContinueWatching, showsInFavorites, showsOnHome, toFs, toPosix, visibleLibraries, withProbedAccess, type DepartedLibrary, type LibraryRecord, queuedArtworkKey } from "./libraries.js";
+import { activeDeparted, automaticMetadataEnabled, carveOuts, defaultLibrary, DEPARTED_MAX, departedIdFor, libraryFor, libraryPath, libraryVisible, oncePerLibrary, outerKeys, parseLibraryPath, downloadingUnder, playingUnder, relativeWithin, resolveLibraryPath, sameFile, showsInContinueWatching, showsInFavorites, showsOnHome, toFs, toPosix, visibleLibraries, withProbedAccess, type DepartedLibrary, type LibraryRecord, queuedArtworkKey } from "./libraries.js";
 
 const library = (over: Partial<LibraryRecord> = {}): LibraryRecord => ({
   id: "lib_ab12cd34", name: "Filmy", type: "movie", root: "/media/filmy", enabled: true,
@@ -129,6 +129,14 @@ test("the default library follows the stored id, the kind and the order", () => 
   assert.equal(defaultLibrary([library({ id: "lib_66666666", type: "movie" })], { defaultSeriesLibrary: "lib_66666666" }, "episode"), undefined);
   assert.equal(libraryFor(all, "lib_22222222"), series);
   assert.equal(libraryFor(all, "lib_99999999"), undefined);
+});
+
+test("a place in a nested library has a name in every library around it", () => {
+  const all = [library({ id: "lib_aaaaaaaa", root: "/downloads" }), library({ id: "lib_bbbbbbbb", root: "/downloads/Series" }), library({ id: "lib_cccccccc", root: "/downloads/Series/Anime" })];
+  assert.deepEqual(outerKeys(all, "lib_cccccccc/Akira"), ["lib_aaaaaaaa/Series/Anime/Akira", "lib_bbbbbbbb/Anime/Akira"]);
+  assert.deepEqual(outerKeys(all, "lib_bbbbbbbb"), ["lib_aaaaaaaa/Series"]);
+  assert.deepEqual(outerKeys(all, "lib_aaaaaaaa/Series/Heat"), []);
+  assert.deepEqual(outerKeys(all, "lib_dddddddd/Heat"), []);
 });
 
 test("a library nested in another is carved out of the parent", () => {

@@ -3,7 +3,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { AppError } from "./errors.js";
 import { renameWithRetry } from "./fs-retry.js";
-import { libraryPath, parseLibraryPath, posixBase, posixDir, posixJoin } from "./libraries.js";
+import { libraryPath, outerKeys, parseLibraryPath, posixBase, posixDir, posixJoin, type LibraryRecord } from "./libraries.js";
 import { isPathWithin, isVideo, remapPath, type FoundFile } from "./library.js";
 import { isExtraName, unitFor, type TitleUnit } from "./library-match.js";
 import type { LibraryOp, OpsState } from "./library-ops.js";
@@ -16,7 +16,7 @@ import type { MovedItem } from "./media-server-retention.js";
 import { isMediaServerError, MediaServerError, type MediaConnectionRecord, type MediaServerKind, type RemoteLibraryRecord } from "./media-server-types.js";
 import { assertUsableName } from "./naming.js";
 import { destinationOf } from "./path-reservations.js";
-import { localPlace, moveNotAllowed, pairFiles, placeKey, placesMeet, proveFolders, seesPlace, serverPlace, type FolderLink, type PlacedFile, type PlaceToLook } from "./remote-places.js";
+import { localPlace, moveNotAllowed, pairFiles, placeKey, placesMeet, proveFolders, seesPlace, serverPlace, withShared, type FolderLink, type PlacedFile, type PlaceToLook } from "./remote-places.js";
 import { ForbiddenError } from "./roles.js";
 import { preserveDamaged, readStateFile } from "./state-file.js";
 
@@ -84,6 +84,7 @@ export interface MediaServerMovesDeps {
   mediaServers: Pick<MediaServerManager, "openChange" | "openServer" | "placeSample" | "setFolderLink" | "mayMoveNow" | "forgetTitles">;
   connections(): MediaConnectionRecord[];
   remoteLibraries(): RemoteLibraryRecord[];
+  libraries(): ReadonlyArray<Pick<LibraryRecord, "id" | "root">>;
   rights: Pick<LibraryRights, "may" | "require">;
   localFiles(): Promise<FoundFile[]>;
   localUnits(): Promise<TitleUnit[]>;
@@ -117,7 +118,7 @@ const nfc = (value: string) => value.normalize("NFC");
 const differs = () => new AppError("The linked library does not hold the files of this title. Link the libraries again.", "err.remoteMoveFiles", 409);
 const unclear = () => new AppError("In the linked library these files do not make one title. Move them there.", "err.remoteMoveUnclear", 409);
 const changed = () => new AppError("The title or its files changed. Open the title again.", "err.remoteMoveChanged", 409);
-const waiting = () => new AppError("The server does not show this title at its new place yet.", "err.remoteMoveWaiting", 409);
+export const waiting = () => new AppError("The server does not show this title at its new place yet.", "err.remoteMoveWaiting", 409);
 const placeHeld = () => new AppError("Another title has just left that place and the server does not know yet.", "err.remoteMovePlaceHeld", 409);
 const inUseError = () => new AppError("The title is being played or copied. Try again when it ends.", "err.remoteDeleteInUse", 409);
 const plain = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
@@ -204,9 +205,13 @@ export class MediaServerMoves {
   async preview(authority: MediaServerAuthority, libraryId: unknown, itemId: unknown, signal?: AbortSignal): Promise<MovePreview> {
     const change = await this.open(authority, libraryId, itemId, signal);
     const plan = await this.plan(change);
-    const sees = this.deps.remoteLibraries().flatMap(({ connectionId, folderLink }) =>
-      connectionId === change.connection.id && folderLink && this.deps.rights.may(change.user.id, "manageFiles", folderLink.libraryId)
-        ? folderLink.folders.map((folder) => this.deps.wirePath(libraryPath(folderLink.libraryId, folder.seen ?? folder.local))) : []);
+    const local = this.deps.libraries();
+    const sees = this.deps.remoteLibraries().flatMap(({ connectionId, folderLink }) => {
+      if (connectionId !== change.connection.id || !folderLink) return [];
+      const folders = folderLink.folders.map((folder) => libraryPath(folderLink.libraryId, folder.seen ?? folder.local));
+      const nested = local.map(({ id }) => libraryPath(id, "")).filter((root) => outerKeys(local, root).some((key) => folders.some((folder) => isPathWithin(key, folder))));
+      return [...folders, ...nested].filter((key) => this.deps.rights.may(change.user.id, "manageFiles", parseLibraryPath(key)!.libraryId)).map((key) => this.deps.wirePath(key));
+    });
     return {
       name: plan.item.name, type: plan.type, server: change.connection.name, library: change.library.name,
       paths: plan.items.map((key) => this.deps.wirePath(key)), folder: plan.folder, others: plan.others, rename: plan.items.length === 1, sees: unique(sees),
@@ -379,13 +384,12 @@ export class MediaServerMoves {
   /** What the server calls a place of a local library, with the libraries that may show it: first
    *  the one that is known to look there. */
   private serverPlaces(move: PendingMove, key: string): Array<{ library: RemoteLibraryRecord; path: string }> {
-    const place = parseLibraryPath(key);
-    if (!place) return [];
+    const places = [key, ...outerKeys(this.deps.libraries(), key)].flatMap((name) => parseLibraryPath(name) ?? []);
     return this.deps.remoteLibraries().flatMap((library) => {
-      const linked = linkOf(move, library);
-      const link = linked?.libraryId === place.libraryId ? linked : undefined;
-      const there = link && serverPlace(link, place.relative);
-      return there === undefined ? [] : [{ library, path: there, rank: (seesPlace(link!, posixDir(place.relative)) ? 2 : 0) + (library.id === move.libraryId ? 1 : 0) }];
+      const link = linkOf(move, library);
+      const place = link && places.find(({ libraryId }) => libraryId === link.libraryId);
+      const there = place && serverPlace(link!, place.relative);
+      return there === undefined ? [] : [{ library, path: there, rank: (seesPlace(link!, posixDir(place!.relative)) ? 2 : 0) + (library.id === move.libraryId ? 1 : 0) }];
     }).sort((left, right) => right.rank - left.rank);
   }
 
@@ -458,7 +462,7 @@ export class MediaServerMoves {
     if (await this.deps.busy(operation.items)) throw new AppError("The item is busy with another library operation.", "err.pathBusy", 409);
     const move: PendingMove = {
       id: randomUUID(), userId: user.id, libraryId: library.id, connectionId: connection.id, provider: connection.provider, serverId: connection.serverId,
-      name: plan.item.name, type: plan.type, files: plan.files,
+      name: plan.item.name, type: plan.type, files: withShared(plan.files),
       links: Object.fromEntries(this.deps.remoteLibraries().flatMap(({ id, connectionId, folderLink }) => connectionId === connection.id && folderLink ? [[id, folderLink]] : [])),
     };
     const titles = titlesOf(move);
@@ -583,6 +587,7 @@ export class MediaServerMoves {
         const items = new Map<string, MovedItem>();
         let unsure = false;
         let open = moved.waiting;
+        const carried = new Map<Waiting, { at: string; file: PlacedFile }>();
         const wanted = new Map<string, { library: RemoteLibraryRecord; waiting: Waiting[] }>();
         for (const entry of moved.waiting) {
           for (const library of this.librariesOf(move, entry.to)) {
@@ -613,14 +618,23 @@ export class MediaServerMoves {
             if (!moved.shows?.some((show) => show.id === id)) (moved.shows ??= []).push({ id, libraryId: library.id });
           }
           unsure ||= move.provider === "plex" && taken.length < pairs.length && look.count < WHOLE_TITLE_LOOKS;
-          const done = new Set(taken.map(({ from }) => from));
-          open = open.filter((entry) => !done.has(entry.file));
+          const became = new Map(taken.map(({ from, to }) => [from, to]));
+          for (const entry of open) {
+            const now = became.get(entry.file);
+            if (now) carried.set(entry, { at: entry.to, file: carriedFile(entry.file, now, strange) });
+          }
+          open = open.filter((entry) => !carried.has(entry));
         }
         if (moved.came !== came) return;
         if (items.size) {
           await this.deps.carry({ provider: move.provider, serverId: move.serverId, items });
           this.deps.mediaServers.forgetTitles(move.connectionId, new Set(items.keys()));
-          moved.waiting = moved.waiting.filter((entry) => open.includes(entry));
+          // Files that moved on while the records were written are awaited further, under the ids just given.
+          moved.waiting = moved.waiting.filter((entry) => {
+            const now = carried.get(entry);
+            if (now && now.at !== entry.to) entry.file = now.file;
+            return !now || now.at !== entry.to;
+          });
           await this.save();
         }
         look.count += 1;
@@ -719,6 +733,12 @@ function folderWithExtras(own: readonly string[], all: readonly string[]): { key
   if (!nested.length || nested.some(([folder]) => !EXTRA_FOLDERS.has(folder!.toLowerCase()))) return undefined;
   return others.every((parts) => parts.length > 1 || isExtraName(parts[0]!)) ? { key, others: others.length } : undefined;
 }
+
+/** A file whose records are under its new ids now. A series they did not go to keeps its old ones. */
+const carriedFile = (from: PlacedFile, to: PlacedFile, strange: ReadonlySet<string>): PlacedFile => {
+  const { seasonId, seriesId, seasonGuid, seriesGuid } = to.seriesId !== undefined && strange.has(to.seriesId) ? from : to;
+  return { ...from, ...to, path: from.path, seasonId, seriesId, seasonGuid, seriesGuid };
+};
 
 const idsOf = (move: PendingMove): string[] => filesOf(move).flatMap((file) =>
   [file.itemId, ...(move.type === "series" ? [file.seasonId, file.seriesId].filter((id) => id !== undefined) : [])]);

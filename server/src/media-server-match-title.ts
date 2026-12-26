@@ -3,6 +3,7 @@ import { AppError } from "./errors.js";
 import { log } from "./logger.js";
 import { gatewayGaveUp, type ServerTitles } from "./media-server-delete.js";
 import type { MediaServerAuthority, MediaServerManager, RemoteChange } from "./media-server-manager.js";
+import { waiting } from "./media-server-moves.js";
 import type { ProviderItem } from "./media-server-provider.js";
 import { isMediaServerError, MediaServerError, type MediaServerKind } from "./media-server-types.js";
 import { changeNotAllowed, MATCHES_MAX, type MatchQuery, type ProviderMatch } from "./remote-matching.js";
@@ -30,6 +31,8 @@ export interface MatchResult { outcome: "changed" | "joined" | "not-changed" | "
 export interface MediaServerMatchingDeps {
   mediaServers: Pick<MediaServerManager, "openChange" | "forgetTitles" | "forgetTitleData">;
   inUse(titles: ServerTitles): boolean;
+  /** Whether a title is being moved, so its id here may be about to end. */
+  moving(titles: ServerTitles): boolean;
   markGone(titles: ServerTitles): Promise<void>;
   /** Puts the new title into the records every account has of the item. */
   retitle(item: { provider: MediaServerKind; serverId: string; item: ProviderItem }): Promise<void>;
@@ -203,6 +206,7 @@ export class MediaServerMatching {
     let failure: unknown;
     try {
       await change.send((signal) => {
+        if (this.deps.moving(titles)) throw waiting();
         // A joined item loses its id, and whatever plays it with it.
         if (twin && this.deps.inUse(titles)) throw inUseError();
         sent = true;
