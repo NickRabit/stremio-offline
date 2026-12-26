@@ -40,7 +40,7 @@ the sources are `build.py`, `skin/`, `strings.json` and the TV app's texts.
 cd kodi && python3 -m unittest discover -s tests -t .
 ```
 
-The code has to run on Python 3.9. `tests/fake_kodi.py` stands in for Kodi, so the pages
+The code has to run on Python 3.8 and later. `tests/fake_kodi.py` stands in for Kodi, so the pages
 are tested without it.
 
 ## Install

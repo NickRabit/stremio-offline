@@ -314,7 +314,7 @@ The first two rows import nothing from Kodi, so plain Python tests them.
   and returns to the same card.
 - `onInit` runs again after every return, so a window fills itself only once.
 - Answers for a page the person has left are thrown away.
-- The code runs on Python 3.9 and later. Subclasses of Kodi's windows call
+- The code runs on Python 3.8 and later. Subclasses of Kodi's windows call
   `super().__init__()`, which Python 3.14 in Kodi 22 insists on.
 - The cookie file sits in the add-on's profile folder with access for its owner
   only. Kodi has no safe store for secrets, so the box should be treated like any
