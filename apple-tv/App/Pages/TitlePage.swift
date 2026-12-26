@@ -1,5 +1,6 @@
 import OfflineCore
 import SwiftUI
+import UIKit
 
 /// The one page of a title, wherever it came from.
 struct TitlePage: View {
@@ -11,6 +12,10 @@ struct TitlePage: View {
     @State private var opened: Opening?
     @State private var asksForget = false
     @State private var marking: EpisodeInfo?
+    @State private var videosOpen = false
+    @State private var extraGrid: ExtraGridModel?
+    @State private var extraLoading: String?
+    @State private var extraReturn: Place?
     @FocusState private var focus: Place?
 
     enum Place: Hashable { case play, action(String), season(Int), episode(Episode), extra(Spot) }
@@ -39,13 +44,25 @@ struct TitlePage: View {
             listen()
             if model.phase != .ready { await model.load() }
         }
+        .onChange(of: model.extrasLoaded, initial: true) { _, loaded in
+            videosOpen = loaded && model.extras.hasOpenableVideo { UIApplication.shared.canOpenURL($0) }
+        }
         .onChange(of: model.phase) { _, now in if now == .ready { focus = .play } }
+        .onChange(of: focus) { before, now in
+            guard case .extra(let spot) = now, spot.card == "load",
+                  model.extraRows.rows.contains(where: { $0.id == spot.row && $0.phase == .waiting }) else { return }
+            extraReturn = before
+            extraLoading = spot.row
+            Task { await model.extraRows.load(spot.row) }
+        }
+        .onChange(of: model.extraRows.visibleRows) { _, rows in handOn(rows) }
         .panel(Binding { model.panelOpen && !filming } set: { model.panelOpen = $0 }) { SourcesPanel(model: model).environment(session) }
         .panel($asksForget) { forgetPanel }
         .panel(Binding { model.choices != nil } set: { if !$0 { model.choices = nil } }) { if let choices = model.choices { ChoicePanel(model: choices) { model.choices = nil } } }
         .over($marking, clear: true) { MarksPanel(model: model, episode: $0).environment(session) }
         .over($film, closed: { filming = false; listen(); Task { await model.refresh(); session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
         .over($opened, closed: { Task { await model.refresh() } }) { PageOf($0).environment(session) }
+        .over($extraGrid) { ExtraGridPage(model: $0).environment(session) }
         .onPlayPauseCommand { model.start() }
         .onBack(perform: model.play == .waiting ? { model.cancelPlay() } : nil)
     }
@@ -151,6 +168,22 @@ struct TitlePage: View {
 
     private func open(_ panel: TitleModel.Panel) { Task { await model.open(panel) } }
 
+    @MainActor private func handOn(_ rows: [Extras.Row]) {
+        guard let id = extraLoading else { return }
+        let placeholder = Place.extra(Spot(row: id, card: "load"))
+        guard focus == placeholder || focus == nil else {
+            extraLoading = nil
+            return
+        }
+        if let row = rows.first(where: { $0.id == id }), row.phase == .ready, let first = row.cards.first {
+            extraLoading = nil
+            Task { await claim($focus, .extra(Spot(row: id, card: first.id))) }
+        } else if !rows.contains(where: { $0.id == id }) {
+            extraLoading = nil
+            focus = extraReturn ?? .play
+        }
+    }
+
     private func action(_ id: String, _ glyph: Glyph, _ short: String, _ name: String, on: Bool = false, act: @escaping () -> Void) -> some View {
         Button(action: act) { Color.clear }
             .drawn { _, focused in
@@ -181,14 +214,47 @@ struct TitlePage: View {
     // People and other titles
 
     @ViewBuilder private var extras: some View {
+        if session.account.seesExtras, !model.extrasLoaded {
+            extrasSkeleton
+        } else {
+            extrasContent
+        }
+    }
+
+    @ViewBuilder private var extrasContent: some View {
         let people = model.extras.people(texts)
         if !people.isEmpty {
             section(texts("detail_people"), hint: texts("person_hint_tv")) {
                 ForEach(people) { one in PersonCard(person: one) { opened = Opening(person: one, from: model.name) }.focused($focus, equals: .extra(Spot(row: "people", card: one.id))) }
             }
         }
-        ForEach(model.extras.rows(filmSeries: model.filmSeries, texts)) { row in
-            section(row.title) {
+        if videosOpen, !model.extras.videos.isEmpty {
+            section(texts("detail_videos")) {
+                ForEach(model.extras.videos) { video in
+                    VideoCard(video: video, texts: texts) {
+                        if let link = video.link { UIApplication.shared.open(link) }
+                    }.focused($focus, equals: .extra(Spot(row: "videos", card: video.id)))
+                }
+            }
+        }
+        if let series = model.extraRows.filmSeries {
+            section(texts("film_series_title")) {
+                ForEach(series.parts) { part in
+                    FilmSeriesCard(part: part, texts: texts) {
+                        guard let id = part.catalogueId else { return }
+                        opened = Opening(way: .title(TitleRef("movie", id), nil, Origin()))
+                    }.focused($focus, equals: .extra(Spot(row: "film-series", card: part.id)))
+                }
+            }
+        }
+        ForEach(model.extraRows.visibleRows) { row in extraRow(row) }
+    }
+
+    @ViewBuilder private func extraRow(_ row: Extras.Row) -> some View {
+        let width: CGFloat = row.wide ? 190.dp : 110.dp
+        let height: CGFloat = row.wide ? 107.dp : 165.dp
+        section(row.title) {
+            if row.phase == .ready {
                 ForEach(row.cards) { card in
                     Group {
                         if row.wide { WideCard(name: card.name, picture: card.wide, caption: card.year, seen: row.watched.contains(card.id)) { go(card) } } else {
@@ -196,8 +262,35 @@ struct TitlePage: View {
                         }
                     }.focused($focus, equals: .extra(Spot(row: row.id, card: card.id)))
                 }
+                if row.more != nil {
+                    ShowAllCard(wide: row.wide, text: texts("detail_row_show_all")) { extraGrid = model.extraRows.open(row) }
+                        .focused($focus, equals: .extra(Spot(row: row.id, card: "all")))
+                }
+            } else {
+                Button(action: {}) { Color.clear }
+                    .frame(width: width, height: height)
+                    .drawn { _, _ in
+                        Group {
+                            if row.phase == .loading { Spinner(size: 22) } else { Color.clear }
+                        }.frame(width: width, height: height)
+                    }
+                    .focused($focus, equals: .extra(Spot(row: row.id, card: "load")))
             }
         }
+    }
+
+    private var extrasSkeleton: some View {
+        VStack(alignment: .leading, spacing: 10.dp) {
+            Shimmer().frame(width: 132.dp, height: 14.dp)
+            HStack(spacing: 16.dp) {
+                ForEach(0..<5, id: \.self) { _ in Shimmer(corner: 29).frame(width: 58.dp, height: 58.dp).clipShape(Circle()) }
+            }
+            Shimmer().frame(width: 116.dp, height: 14.dp)
+            HStack(alignment: .top, spacing: 20.dp) {
+                ForEach(0..<3, id: \.self) { _ in Shimmer(corner: 10).frame(width: 110.dp, height: 165.dp) }
+            }
+        }
+        .padding(.leading, 60.dp).padding(.top, 6.dp)
     }
 
     private func go(_ card: Card) { if let way = card.way { opened = Opening(way: way, card: card) } }
@@ -210,6 +303,89 @@ struct TitlePage: View {
             }.padding(.leading, 60.dp)
             CardRow(edge: 60.dp, inside: cards)
         }.padding(.top, 6.dp)
+    }
+}
+
+private struct VideoCard: View {
+    let video: Extras.Video
+    let texts: Texts
+    let act: () -> Void
+
+    var body: some View {
+        Button(action: act) { Color.clear }
+            .drawn { _, focused in
+                VStack(alignment: .leading, spacing: 5.dp) {
+                    CardFrame(focused: focused, grow: 1.06) {
+                        Artwork(path: video.thumbnail, side: 480) {
+                            Tone.panel2.color.overlay {
+                                Text(video.name).type(10.5, .bold).multilineTextAlignment(.center).lineLimit(2).padding(8.dp)
+                            }
+                        }.frame(width: 168.dp, height: 94.5.dp)
+                    }
+                    Text(video.name).type(10.5, .semibold).lineLimit(1).opacity(focused ? 1 : 0.82)
+                    Text(video.kindName(texts)).type(9.5, .regular, .muted).lineLimit(1)
+                }.frame(width: 168.dp, alignment: .leading)
+            }
+            .accessibilityLabel([video.name, video.kindName(texts)].filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+}
+
+private struct FilmSeriesCard: View {
+    let part: Extras.FilmSeries.Part
+    let texts: Texts
+    let act: () -> Void
+
+    @ViewBuilder var body: some View {
+        if part.opens {
+            Button(action: act) { Color.clear }.drawn { _, focused in card(focused) }
+        } else {
+            card(false)
+        }
+    }
+
+    private func card(_ focused: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5.dp) {
+            CardFrame(focused: focused) {
+                Artwork(path: part.poster, side: 500) { NoPicture() }
+                    .overlay(alignment: .bottomLeading) {
+                        if part.current {
+                            Text(texts("film_series_current")).type(9, .bold, .bg)
+                                .padding(.horizontal, 7.dp).padding(.vertical, 3.dp)
+                                .background(Tone.accent2.color, in: Capsule()).padding(8.dp)
+                        }
+                    }
+                    .frame(width: 110.dp, height: 165.dp)
+            }
+            Text(part.name).type(10.5, .semibold).lineLimit(1).opacity(focused ? 1 : 0.82)
+            if let year = part.year { Text(year).type(9.5, .regular, .muted).lineLimit(1) }
+            Text(part.states.joined(separator: ", ")).type(9.5, .regular, .muted, line: 12).lineLimit(2)
+            if part.noID { Text(texts("film_series_no_id")).type(9.5, .regular, .muted, line: 12).lineLimit(4) }
+            if part.watched { Text(texts("film_series_watched")).type(9.5, .semibold, .green).lineLimit(1) }
+        }
+        .frame(width: 110.dp, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+}
+
+private struct ExtraGridPage: View {
+    let model: ExtraGridModel
+    @Environment(Session.self) private var session
+    @Environment(\.dismiss) private var dismiss
+    @State private var opened: Opening?
+    @FocusState private var focus: GridSpot?
+
+    var body: some View {
+        GridPage(title: model.title, grid: model.grid, shape: model.wide ? .wide : .poster, focus: $focus) { card in
+            if let way = card.way { opened = Opening(way: way, card: card) }
+        } buttons: {
+            FocusButton(session.texts("tv_back")) { dismiss() }.focused($focus, equals: .button("back"))
+        } empty: {
+            Text(session.texts("detail_row_empty")).type(12, .regular, .muted).padding(24.dp)
+        }
+        .onAppear { Task { focus = .waiting } }
+        .task { await model.load().value }
+        .onBack { dismiss() }
+        .over($opened) { PageOf($0).environment(session) }
     }
 }
 

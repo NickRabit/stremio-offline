@@ -123,6 +123,12 @@ extension Client {
         let answer = try await json("/api/catalog" + query(["addon": one.addon, "type": one.kind, "id": one.own, "skip": skip > 0 ? String(skip) : nil, "genre": genre]), timeout: 40)
         return answer.list ?? answer["metas"].items
     }
+    public func catalogue(_ more: Extras.More, skip: Int) async throws -> [JSON] {
+        let base = query(["addon": more.addon, "type": more.type, "id": more.catalogue, "skip": skip > 0 ? String(skip) : nil])
+        let named = more.extra.keys.sorted().map { "extra.\(quoted($0))=\(quoted(more.extra[$0] ?? ""))" }
+        let answer = try await json("/api/catalog" + base + (named.isEmpty ? "" : "&" + named.joined(separator: "&")), timeout: 40)
+        return answer.list ?? answer["metas"].items
+    }
     /// How many cards one page of the server holds.
     static let page = 60
     /// Where the page after `skip` starts, by how many there are in all.

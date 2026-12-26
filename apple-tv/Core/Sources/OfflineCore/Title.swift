@@ -37,6 +37,7 @@ public final class TitleModel {
     public private(set) var extras = Extras()
     public private(set) var filmSeries: JSON = .null
     public private(set) var extrasLoaded = false
+    public let extraRows: ExtraRowsModel
     /// The season on screen.
     public private(set) var season: Int?
     /// The episode Play is about.
@@ -102,6 +103,7 @@ public final class TitleModel {
 
     public init(_ client: Client, _ way: Way, card: Card? = nil, account: Account, preferences: Preferences, _ texts: Texts, autoplay: Bool = false, own: Bool = false, now: @escaping @Sendable () -> Date = { Date() }) {
         (self.client, self.way, self.card, self.account, self.preferences, self.texts, self.autoplay, self.own, self.now) = (client, way, card, account, preferences, texts, autoplay, own, now)
+        extraRows = ExtraRowsModel(client, texts)
     }
 
     // What the page says
@@ -203,11 +205,18 @@ public final class TitleModel {
     private func readAround() async {
         guard let backend else { return }
         async let star = backend.starred()
-        async let films = backend.filmSeries()
         async let actions: Void = readActions()
-        if account.seesExtras, let found = try? await backend.extras() { extras = Extras(found) }
-        extrasLoaded = true
-        if account.seesExtras { filmSeries = (try? await films) ?? .null }
+        if account.seesExtras {
+            async let films = backend.filmSeries()
+            if let found = try? await backend.extras() { extras = Extras(found) }
+            extraRows.show(extras, source: backend.title)
+            extrasLoaded = true
+            filmSeries = (try? await films) ?? .null
+            extraRows.show(filmSeries: filmSeries)
+        } else {
+            extrasLoaded = true
+            extraRows.show(extras, source: backend.title)
+        }
         if canStar { starred = try? await star }
         await actions
         await rate()
