@@ -670,6 +670,12 @@ class BrowsePagesTest(unittest.TestCase):
         page.onAction(MOVE)
         self.assertTrue(until(lambda: page.done and not page._busy))
 
+    def test_a_row_named_by_a_picture_alone_is_still_shown(self):
+        page = home.Home.__new__(home.Home)
+        page.properties, page.fill_row = {}, lambda index, row: None
+        page.show_row(0, {"id": "a", "title": "\U0001F3AC", "wide": False, "cards": []})
+        self.assertEqual(page.getProperty("row0"), " ")
+
     def test_only_shown_texts_lose_their_pictures(self):
         page = home.Home.__new__(home.Home)
         page.properties = {}

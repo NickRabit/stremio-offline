@@ -189,7 +189,7 @@ class RowsPage(Page):
     def show_row(self, index, row):
         self.setProperty("row%d.wide" % index, "1" if row["wide"] else "")
         self.setProperty("row%d.note" % index, row.get("note") or "")
-        self.setProperty("row%d" % index, row["title"] or " ")
+        self.setProperty("row%d" % index, drawable(row["title"]) or " ")
         self.fill_row(index, row)
 
     def fill_row(self, index, row):
