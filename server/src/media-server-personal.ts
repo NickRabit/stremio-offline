@@ -553,9 +553,11 @@ export class MediaServerPersonal {
 
   /** `titleOfPath`, when given, reads which title a starred library path stands for, so clearing a
    *  remote title's star clears the library copies' stars of that title too. It is read before a
-   *  write, because the reading waits on the library's units. */
+   *  write, because the reading waits on the library's units. `titleIds` names a title by every id
+   *  known for it now, which may be more than were known when something was kept under one. */
   constructor(private readonly store: Store, private readonly manager: MediaServerManager,
-    private readonly titleOfPath?: () => Promise<(path: string) => string | undefined>) {}
+    private readonly titleOfPath?: () => Promise<(path: string) => string | undefined>,
+    private readonly titleIds: (type: "movie" | "series", id: string) => string[] = (_type, id) => [id]) {}
 
   /** Called when a mark waits for its server. */
   onUnsent?: () => void;
@@ -782,7 +784,7 @@ export class MediaServerPersonal {
       // A film marked here is a film marked: the status chosen before it gives way, as it does for a
       // mark made in the catalogue. A show's status follows its episodes' history, which is not here.
       const titleStatus = patch.watched === true && !stored?.watched && built.title?.type === "movie"
-        ? withoutStatusesBefore((data.titleStatus ?? {}) as Record<string, StoredTitleStatus>, "movie", [built.title.id], new Date())
+        ? withoutStatusesBefore((data.titleStatus ?? {}) as Record<string, StoredTitleStatus>, "movie", this.titleIds("movie", built.title.id), new Date())
         : undefined;
       next.userData = { ...(next.userData ?? {}), [resolved.userId]: { ...data, remoteMedia: map, watchlist, favorites, ...(ratings ? { ratings } : {}), ...(titleStatus ? { titleStatus } : {}) } };
       state = stateOf(validRecord(map[resolved.key]) ?? built, watchlist, ratings);

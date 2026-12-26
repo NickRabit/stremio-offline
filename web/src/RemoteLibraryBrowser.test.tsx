@@ -3950,4 +3950,74 @@ describe("the status of a media-server title", () => {
     await flush();
     expect(reads()).toBe(before + 1);
   });
+
+  it("reads it only once the watched mark has dropped the saved position too", async () => {
+    showFilm();
+    const dropped = deferred<Response>();
+    forgetReply = () => dropped.promise;
+    await openFirst();
+    await click(host.querySelector('.library-detail-actions button[aria-label="Mark watched"]')!);
+    await flush();
+    expect(addonCalls.progress.at(-1)).toEqual({ method: "DELETE", path: "/api/progress/movie%3Att5000" });
+    expect(reads()).toBe(1);
+    await act(async () => { dropped.resolve(json({})); });
+    await flush();
+    expect(reads()).toBe(2);
+  });
+
+  it("reads a show's status again when a position was dropped behind the viewer who moved to another episode", async () => {
+    showSeries();
+    sources = (url) => {
+      const itemId = url.pathname.includes("/e2/") ? "e2" : "e1";
+      return json({ streams: [{
+        sourceId: `remote:${itemId}`, kind: "remote", name: "1080p", playable: true, provider: "jellyfin", libraryId: "rlib_a", libraryName: "Music videos",
+        remoteItem: { libraryId: "rlib_a", itemId, mediaSourceId: "ms1", progressKey: `jellyfin:${itemId}` },
+      }] });
+    };
+    titleStatus = () => json({ enabled: true, status: "watching", explicit: false });
+    const landed = deferred<Response>();
+    forgetReply = () => landed.promise;
+    addonProgress = (url) => url.pathname === "/api/progress" ? json([])
+      : json(url.pathname.endsWith("%3A1%3A1") ? { key: "series:tt900:1:1", position: 600, duration: 3600, title: "Pilot", updatedAt: "2026-01-01T00:00:00.000Z" } : null);
+    state = (_url, init) => init?.method === "PATCH" ? landed.promise.then((answer) => answer.clone())
+      : json({ key: "k", position: 0, duration: 0, favorite: false, watched: false });
+    await openFirst();
+    await untilBrowser(() => host.querySelector(".library-detail-progress button"));
+    await click(host.querySelector(".library-detail-progress button")!);
+    await click(byText(".episode-list button", "Second")!);
+    await flush();
+    expect(reads()).toBe(1);
+    await act(async () => { landed.resolve(json({ key: "k", position: 0, duration: 0, favorite: false, watched: false })); });
+    await flush();
+    await flush();
+    expect(reads()).toBe(2);
+  });
+
+  const playFilm = async () => {
+    showFilm();
+    sources = () => json({ streams: [{
+      sourceId: "remote:ms1", kind: "remote", name: "1080p", playable: true, provider: "jellyfin", libraryId: "rlib_a", libraryName: "Music videos",
+      remoteItem: { libraryId: "rlib_a", itemId: "m1", mediaSourceId: "ms1", progressKey: "jellyfin:ms1" },
+    }] });
+    await openFirst();
+    await click(host.querySelector(".library-detail-play button.primary")!);
+    await untilBrowser(() => host.querySelector(".player-overlay video"));
+    expect(reads()).toBe(1);
+  };
+
+  it("reads it again after the title was played", async () => {
+    await playFilm();
+    const video = host.querySelector<HTMLVideoElement>(".player-overlay video")!;
+    await act(async () => { video.currentTime = 120; video.dispatchEvent(new Event("timeupdate", { bubbles: true })); });
+    await click(host.querySelector(".player-head button.icon-button")!);
+    await flush();
+    await untilBrowser(() => reads() > 1);
+  });
+
+  it("reads it again after a star given in the player, even when nothing was played", async () => {
+    await playFilm();
+    await click(host.querySelector(".player-overlay .player-star")!);
+    await flush();
+    expect(reads()).toBe(2);
+  });
 });

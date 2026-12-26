@@ -1355,6 +1355,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     if (!current) return;
     try {
       const saved = await api.saveRemoteState(current.libraryId, current.item.id, { favorite: !current.favorite });
+      reloadTitleStatus();
       setPlaying((value) => value && value.libraryId === current.libraryId && value.item.id === current.item.id ? { ...value, favorite: saved.favorite } : value);
       if (selectedRef.current?.id === current.libraryId) {
         rememberState(current.libraryId, current.item.id, saved);
@@ -2354,11 +2355,15 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             // stands for.
             onClearProgress={async (stream) => {
               const owner = sourceProgressOwner(stream, addonIdentity);
-              const done = await (owner?.kind === "remote" && owner.item.libraryId === selected!.id && owner.item.itemId === detail?.id
-                ? toggleState({ position: 0, duration: 0, final: true })
-                : clearAlternativeProgress(stream));
-              if (done) reloadTitleStatus();
-              return done;
+              try {
+                return await (owner?.kind === "remote" && owner.item.libraryId === selected!.id && owner.item.itemId === detail?.id
+                  ? toggleState({ position: 0, duration: 0, final: true })
+                  : clearAlternativeProgress(stream));
+              } finally {
+                // A show keeps its status while the viewer moves on to another episode, so a
+                // position dropped behind their back changes it just the same.
+                reloadTitleStatus();
+              }
             }}
             onPlay={playDetailStream}
             tvRequest={(stream) => tvRequest(stream, stream.remoteItem?.libraryId === selected!.id ? null : namedTitle(addonIdentity))}

@@ -489,7 +489,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   } : null;
 
   const actions = titleActions({
-    child, name: title,
+    // A file of an opened show may have no number and still stands for the show here.
+    child, name: (titleStatus && isFile && item.series?.name) || title,
     favorite: { on: favorite, toggle: onToggleFavorite },
     openLists: listTitle ? () => setAddToListOpen(true) : "unknown-title",
     rated: ratedSeries ? { type: "series", id: `local:${ratedSeries}` }

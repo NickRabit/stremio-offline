@@ -583,6 +583,17 @@ describe("LocalLibraryDetail actions", () => {
     expect(host.querySelector('button[aria-label="Status of this title"]')?.textContent).toContain("Status");
   });
 
+  it("keeps a show's status under the show's name, also from a file of it with no number", async () => {
+    const set = vi.fn(async () => true);
+    const status = { answer: { enabled: true, status: null, explicit: false }, set, reload: vi.fn() };
+    const loose = file({ path: "Show/Bonus.mkv", label: "Bonus.mkv", series: { name: "The Show" } });
+    await render(loose, { ratedSeries: "Show", titleStatus: status, watchState: { watched: false, onToggle: async () => undefined } });
+    await click(host.querySelector('button[aria-label="Status of this title"]'));
+    await click([...document.querySelectorAll('.title-status-menu [role="menuitemradio"]')].find((node) => node.textContent === "Dropped") ?? null);
+    expect(set).toHaveBeenCalledWith("dropped", "The Show");
+    expect(calls.titleStatus).toHaveLength(0);
+  });
+
   it("offers no bulk download menu for a local series", async () => {
     identityHandler = () => json(identity({ kind: "series", bound: { type: "series", id: "tt9", name: "Show" } }));
     copies = () => json([copy("Show/S01E02.mkv", "S01E02.mkv", 1_000_000_000, "Shows")]);

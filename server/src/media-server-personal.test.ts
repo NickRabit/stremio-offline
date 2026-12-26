@@ -600,6 +600,23 @@ test("marking a film watched here takes over from the status chosen before it", 
     assert.deepEqual(held(), film, "a mark that changes nothing keeps a status chosen since");
     await mark({ watched: false });
     assert.deepEqual(held(), film, "and so does taking the mark off");
+
+    const show = chosen("series:tt0903747", ["tt0903747"]);
+    await give(show);
+    assert.equal((await harness.personal.patch(harness.admin, harness.libraryId, "te1", { watched: true })).watched, true);
+    assert.deepEqual(held(), show, "one episode does not decide about its show");
+  });
+});
+
+test("a film's mark finds a status chosen under an id the film was only later known by", async () => {
+  await withHarness(async (harness) => {
+    await harness.store.update((state) => {
+      state.userData = { ...(state.userData ?? {}), [ADA]: { ...harness.store.userData(ADA),
+        titleStatus: { "movie:tmdb:348": { status: "planned", updatedAt: "2026-01-01T00:00:00.000Z", ids: ["tmdb:348"] } } } };
+    });
+    const paired = new MediaServerPersonal(harness.store, harness.manager, undefined, (_type, id) => id === "tt0078748" ? [id, "tmdb:348"] : [id]);
+    await paired.patch(harness.admin, harness.libraryId, "tm", { watched: true });
+    assert.deepEqual(harness.store.userData(ADA).titleStatus, {});
   });
 });
 
