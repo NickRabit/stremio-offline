@@ -228,21 +228,67 @@ struct PanelRow<Inside: View>: View {
 
 extension View {
     /// Back on the remote, and Escape on a keyboard, which would otherwise close a whole cover past `onExitCommand`.
-    func onBack(perform act: (() -> Void)?) -> some View {
-        onExitCommand(perform: act).onKeyPress(.escape) {
-            guard let act else { return .ignored }
-            act()
-            return .handled
-        }
-    }
+    func onBack(perform act: (() -> Void)?) -> some View { modifier(HearsBack(act: act)) }
 
-    /// Shows a page or a panel over this one. The system keeps the focus inside and gives it back.
     func over<Item: Identifiable, Page: View>(_ item: Binding<Item?>, clear: Bool = false, closed: (() -> Void)? = nil, @ViewBuilder page: @escaping (Item) -> Page) -> some View {
-        fullScreenCover(item: item, onDismiss: closed) { one in page(one).presentationBackground(clear ? AnyShapeStyle(.clear) : AnyShapeStyle(Tone.bg.color)) }
+        fullScreenCover(item: item, onDismiss: closed) { one in page(one).modifier(Covers()).presentationBackground(clear ? AnyShapeStyle(.clear) : AnyShapeStyle(Tone.bg.color)) }
             .transaction(value: item.wrappedValue?.id) { $0.disablesAnimations = true }
     }
 
     func panel<Inside: View>(_ open: Binding<Bool>, closed: (() -> Void)? = nil, @ViewBuilder inside: @escaping () -> Inside) -> some View {
-        fullScreenCover(isPresented: open, onDismiss: closed) { inside().presentationBackground(.clear) }.transaction(value: open.wrappedValue) { $0.disablesAnimations = true }
+        fullScreenCover(isPresented: open, onDismiss: closed) { inside().modifier(Covers()).presentationBackground(.clear) }.transaction(value: open.wrappedValue) { $0.disablesAnimations = true }
     }
+}
+
+/// Who hears Back. The system asks the outermost view first, which then has to leave it to a page inside it.
+@MainActor @Observable private final class Layers {
+    static let shared = Layers()
+    /// What lies over the pages now.
+    var open: [UUID: Int] = [:]
+    var top: Int { open.values.max() ?? 0 }
+    /// Those who would hear it, by their place: everything around them and themselves at the end.
+    @ObservationIgnored var listening: [UUID: (place: [UUID], act: () -> Void)] = [:]
+    /// When Escape was last heard. The system may report the same press as the remote's Back too.
+    @ObservationIgnored private var escaped = Date.distantPast
+
+    func hear(inside id: UUID, escape: Bool) -> Bool {
+        guard escape || Date().timeIntervalSince(escaped) > 0.4 else { return true }
+        guard let one = listening.values.filter({ $0.place.contains(id) }).max(by: { $0.place.count < $1.place.count }) else { return false }
+        if escape { escaped = Date() }
+        one.act()
+        return true
+    }
+}
+
+private extension EnvironmentValues {
+    @Entry var layer = 0
+    @Entry var around: [UUID] = []
+}
+
+private struct Covers: ViewModifier {
+    @Environment(\.layer) private var layer
+    @State private var id = UUID()
+    func body(content: Content) -> some View {
+        content.environment(\.layer, layer + 1).onAppear { Layers.shared.open[id] = layer + 1 }.onDisappear { Layers.shared.open[id] = nil }
+    }
+}
+
+private struct HearsBack: ViewModifier {
+    let act: (() -> Void)?
+    @Environment(\.layer) private var layer
+    @Environment(\.around) private var around
+    @Environment(\.isEnabled) private var enabled
+    @State private var id = UUID()
+
+    func body(content: Content) -> some View {
+        // Only what lies on top: a page under a cover would take it from the cover.
+        let act = Layers.shared.top == layer && enabled ? act : nil
+        let _ = listen(act)
+        content.environment(\.around, around + [id])
+            .onExitCommand(perform: act.map { _ in { _ = Layers.shared.hear(inside: id, escape: false) } })
+            .onKeyPress(.escape) { Layers.shared.hear(inside: id, escape: true) ? .handled : .ignored }
+            .onAppear { listen(act) }.onDisappear { listen(nil) }
+    }
+
+    private func listen(_ act: (() -> Void)?) { Layers.shared.listening[id] = act.map { (around + [id], $0) } }
 }

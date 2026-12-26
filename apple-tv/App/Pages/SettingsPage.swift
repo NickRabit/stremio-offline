@@ -47,7 +47,7 @@ struct SettingsPage: View {
                 returning = nil
             }
         }
-        .onBack(perform: isInRows ? { focus = .section(section) } : nil)
+        .onBack(perform: isInList ? nil : { focus = .section(section) })
         .overlay(alignment: .bottom) { if let notice = model.notice { Hint(notice).task(id: notice) { try? await Task.sleep(for: .seconds(3)); model.notice = nil } } }
         .panel(Binding { model.panel != nil } set: { if !$0 { model.close() } }) {
             if let panel = model.panel {
@@ -57,7 +57,8 @@ struct SettingsPage: View {
         }
     }
 
-    private var isInRows: Bool { if case .row = focus { true } else { false } }
+    /// Asked this way round because a row that gets the focus back from a panel is not told of.
+    private var isInList: Bool { if case .section = focus { true } else { false } }
 
     private func moved(_ before: Spot?, _ now: Spot?) {
         switch (before, now) {

@@ -207,7 +207,7 @@ public final class Journal: @unchecked Sendable {
 
     public func note(_ level: String, _ message: String, _ context: [String: String] = [:]) {
         let line: JSON = ["t": .string(Date().ISO8601Format()), "level": .string(level), "message": .string(message), "context": .object(context.filter { !$0.value.isEmpty }.mapValues(JSON.string))]
-        lock.withLock { kept = kept.suffix(399) + [line] }
+        lock.withLock { kept = kept.suffix(999) + [line] }
     }
 
     public var lines: [JSON] { lock.withLock { kept } }

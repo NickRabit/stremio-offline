@@ -296,6 +296,11 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(model.panel?.rows[0].under, english.percent(75))
         model.panel?.rows[0].step?(-1)
         XCTAssertEqual(model.panel?.rows[0].under, english.percent(200), "it goes round")
+        let shown = model.panel!.rows[0]
+        shown.step?(1)
+        shown.step?(1)
+        XCTAssertEqual(model.panel?.rows[0].under, english.percent(100), "quick presses on a row drawn before them count too")
+        model.panel?.rows[0].step?(-2)
         pick(model, "background")
         XCTAssertTrue(model.panel!.rows.contains { $0.id == "backgroundOpacity" })
         pick(model, "color")

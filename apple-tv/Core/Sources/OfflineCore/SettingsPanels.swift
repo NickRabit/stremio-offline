@@ -210,7 +210,8 @@ public final class SubtitleStyleModel: ChoiceModel {
         // How strong no background is changes nothing.
         rows += Self.parts.filter { $0.field != "backgroundOpacity" || style["background"].string != "none" }.map { part in
             .steps(part.field, texts(part.key), Self.value(part, style, texts)) { [self] by in
-                let at = part.values.firstIndex(of: style[part.field]) ?? 0, count = part.values.count
+                // The style of this moment: a row on screen may be one press behind.
+                let style = self.style, at = part.values.firstIndex(of: style[part.field]) ?? 0, count = part.values.count
                 settings.set(field, style.with(part.field, part.values[(at + by + count) % count]))
             }
         }
