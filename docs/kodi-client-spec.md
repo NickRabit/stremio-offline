@@ -1,7 +1,7 @@
 # Kodi client: specification
 
-Status: steps 1 to 4 and the updates from step 5 are built as a
-[trial add-on](../kodi/README.md) and wait for a real box. Written on 2026-12-25 against 0.8.77, after trials in Kodi 21.2. The
+Status: built as an [add-on](../kodi/README.md) with the pages and actions of the Android
+TV app, and waiting for a real box. Written on 2026-12-25 against 0.8.77, after trials in Kodi 21.2. The
 [roadmap](roadmap.md) owns the priority; this file owns the scope and the contracts. The screens are drawn in the
 [prototype](kodi-client-prototype/index.html).
 
@@ -20,7 +20,7 @@ tried.
 It is not a Stremio addon and not a general Stremio client. Nothing is
 configured in Kodi except the server address and the account.
 
-Not in scope: administration, downloads onto the box, a torrent engine, a
+Not in scope: administration, managing the download queue, downloads onto the box, a torrent engine, a
 server on the box, destructive library actions, and copying titles into Kodi's
 own library.
 
@@ -49,7 +49,7 @@ for large 4K files.
 
 ## Compared with the TV app
 
-| | Android TV app | Kodi client, version 1 |
+| | Android TV app | Kodi client |
 | --- | --- | --- |
 | Home, catalogues, search, detail, related rows | Yes | Yes |
 | Local, Jellyfin, Emby and Plex libraries | Yes | Yes |
@@ -59,8 +59,13 @@ for large 4K files.
 | Player controls, track menus, subtitle look | Our own | Kodi's own |
 | Decoding, HDR, passthrough | ExoPlayer | Kodi and the box |
 | Skip intro and recap | Yes | Yes |
-| Lists, following, downloads to the server | Yes | Later |
-| Account switching on the device | Yes | Later |
+| Favourites, lists, status, following with automatic downloads | Yes | Yes |
+| Downloads to the server and copies from media servers | Yes | Yes |
+| Play random, people and their titles | Yes | Yes |
+| Several accounts on one device, profile pictures, PIN | Yes | Yes |
+| Account settings, this device's source order and name, Trakt | Yes | Yes |
+| Sleep timer, zoom, subtitle sync | Our own | Kodi's own |
+| Voice search, idle screen | Yes | Not planned |
 | Play from the phone, watch together | Yes | Not planned |
 
 ## Screens
@@ -80,8 +85,10 @@ A server without an administrator says that setup happens on the web.
 
 ### Navigation
 
-A narrow strip on the left: Search, Home, Catalogue, Library, Settings. Left
-from the first card opens it. The start page follows the account's `startView`.
+A narrow strip on the left, as on the TV: Search, Home, Catalogue, Library, Continue
+watching, Favourites, Lists, Downloads, and the account at its foot, which opens the
+settings. Left from the first card leads to it, and Back goes there first. A child account
+sees only the sections it may open. The start page follows the account's `startView`.
 
 ### Home
 
@@ -103,7 +110,7 @@ What OK does on a card:
 | Library file or folder | Opens the library title or folder |
 | Jellyfin, Emby or Plex title | Opens its detail |
 
-The context button offers *Play* and, in Continue watching, *Remove*.
+A row the server has more of ends with *Show all*, which opens the page behind it.
 
 ### Catalogue
 
@@ -145,7 +152,11 @@ actions.
 - *Play* or *Resume*, focused. For a series it names the episode.
 - *From the beginning*, when there is a position.
 - *Sources*, a panel on the right.
-- *Favourite* and *Watched*.
+- *To library*, *Favourite*, *To list*, *Status*, *Follow* and *Watched*, each with an icon.
+  They open the same choices as on the TV, in a panel on the right.
+
+One page serves every title. A catalogue, an own file and a media server only hand it the
+version the title was opened from, and *Play* starts that one.
 
 A series then has its seasons and an episode row, with the next episode in view.
 OK on an episode chooses it and moves to *Play*, as in the Android TV app. *Play*,
@@ -161,9 +172,9 @@ same card. After ten open details the oldest one is dropped.
 
 ### Sources
 
-Quality, language, size and where it comes from. Library copies come first, then
-the order the account's rules give. A source that breaks a rule is marked, and an
-unknown value says it is unknown. *Play* takes the first one that fits.
+Quality, language, size and where it comes from, in the order the account's rules give.
+Sorting, addon and language filters sit above the list. A source that breaks the rule says
+why. *Play* takes the first one that fits; when none does, it opens this panel.
 
 The search starts with the title page. Libraries and addons are asked one by one and
 at once, and the list fills as they answer. *Play* waits for all of them, unless the
@@ -187,9 +198,10 @@ row. With the offer set for the end, the existing announcement after the episode
 
 ### Settings
 
-Server, account, sign-out, clear the picture cache, diagnostics, and *Limits of
-this box* (AV1 and the largest number of rows). Everything else belongs to the
-account and stays on the web.
+The sections of the TV app: account and profiles, appearance and browsing, audio and
+subtitles, playback, sources, and about with diagnostics. The source order and the device
+name can also be kept for this device only. Settings of the TV's own player are left out,
+because Kodi has its own.
 
 ## Remote control
 
@@ -197,9 +209,9 @@ account and stays on the web.
 | --- | --- | --- |
 | Arrows | Move | Kodi's own |
 | OK | Open | Kodi's own |
-| Back | One step back; on Home opens a menu | Ends and returns to the page |
+| Back | One step back, first to the strip on the left | Ends and returns to the page |
 | Stop | Nothing | Ends and returns to the detail |
-| Context | Card menu | Kodi's own |
+| Context | Play random on a library, watched marks on an episode, else settings | Kodi's own |
 
 ## Waiting and failures
 
@@ -374,10 +386,10 @@ Each step ends with something that can be tried on the Vero.
 | 3 | The next episode by itself (seasons, episodes and the watched state came with step 2) | Three episodes in a row with no input |
 | 4 | Local libraries, then Jellyfin, Emby and Plex | One film and one series from each kind, position in our app and on the media server |
 | 5 | Failure states, all languages, settings, zip and update repository | Installed on a clean Kodi from the zip, then updated |
-| 6 | Skip intro and recap | |
-| Later | Lists, following, downloads to the server, account switching | |
+| 6 | Skip intro and recap | Built, tried in a container |
+| 7 | Lists, following, downloads to the server, account switching | Built, tried in a container |
 
-Steps 2 to 5 together are version 1. The server's image carries the add-on in the
+Steps 2 to 5 together were meant as version 1. The server's image carries the add-on in the
 server's version and serves it with a repository at `/kodi/`, so the two always fit
 together and Kodi updates by itself. Kodi's official repository is not planned at first.
 

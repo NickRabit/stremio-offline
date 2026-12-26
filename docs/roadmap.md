@@ -86,7 +86,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Home spotlight | A slow slideshow of large pictures at the top of Home from up to three rows the account picks in Settings → Home, a click opening the title, like Stremio's Board Spotlight; web and desktop, never for a child (0.7.229). See [Spotlight](home-spec.md#spotlight). |
 | Implemented | Media keys and lock-screen controls | Play, pause, seek and next/previous episode from the keyboard's media keys, the macOS and Windows media overlays, headphones and the phone's lock screen, with the title and poster shown, through the browser's Media Session API in the web and desktop player (0.7.210). See [Media keys and system controls](playback.md#media-keys-and-system-controls). |
 | Implemented | Private addon for Samsung TV | A private per-account addon for Stremio and Nuvio: the account's Home rows, its libraries, its addon catalogues and its Jellyfin and Emby libraries as rows, with detail, sources, artwork and subtitles all served through the NAS (PR #977). The owner confirmed it works on a real Samsung TV on 2026-12-10. Since 0.8.55 what is watched there reaches the app's Continue watching; not tried on a real TV yet. See [Samsung TV addon](#samsung-tv-addon). |
-| In progress | Kodi client | A Kodi add-on for boxes such as the OSMC Vero 4K+: Home, addon catalogues, local and external libraries, title details with related rows, Kodi's own player and one shared position. The [add-on](../kodi/README.md) is on a branch and works in Kodi 21, installed and updated from the server itself. Choosing a source for an episode is still wrong, and the Vero is untried. [Specification](kodi-client-spec.md), [summary](#kodi-client). |
+| In progress | Kodi client | A Kodi add-on for boxes such as the OSMC Vero 4K+: Home, addon catalogues, local and external libraries, title details with related rows, Kodi's own player and one shared position. The [add-on](../kodi/README.md) is on a branch and works in Kodi 21, installed and updated from the server itself. Its pages and actions follow the Android TV app; the Vero is untried. [Specification](kodi-client-spec.md), [summary](#kodi-client). |
 | Implemented | Addon order per resource | Separate addon orders for sources, catalogs and search, with administrator defaults and ordinary-account overrides, edited in **Settings → Add-ons** (0.7.218). See [Rechecked on 2026-11-29](#rechecked-on-2026-11-29). |
 | Implemented | Plex as a third media server | Plex Media Server libraries beside Jellyfin and Emby, as one more kind of remote library: a plex.tv code instead of a password, servers the account owns, read-only, every byte through the NAS, the same grants, Home rows, detail, playback, progress and copies on the web, desktop and Android TV (0.7.212). Still open: a test with a plex.tv friend and a managed account. [Specification](plex-provider-spec.md); see also [Rechecked on 2026-12-03](#rechecked-on-2026-12-03). |
 | Implemented | What a Continue watching card opens | Per account: open the title detail (default) or play at once, in **Settings → Appearance** on the web and desktop and in Settings on Android TV; the card menu offers the other one (0.7.203). See [Home page](home-spec.md#card-behaviour). |
@@ -874,10 +874,9 @@ Version 1 has Home, catalogues, search, details with related rows, sources,
 local libraries, Jellyfin, Emby and Plex, the next episode and one shared
 position. Everything goes through our server, video and pictures included.
 
-Built on a branch: everything of version 1 except the choice of a source for an
-episode, more languages and the add-on's own settings. The server's image carries the
-add-on and its update repository. Tried in Kodi 21 with a Jellyfin library; Emby, Plex
-and the Vero are untried. The Vero decides about smoothness, HDR and passthrough.
+Built on a branch: version 1 and, after the Android TV app, lists, following, downloads
+to the server, several accounts, the account's settings, and skipping intros. The server's
+image carries the add-on and its update repository. Tried in Kodi 21; the Vero is untried. The Vero decides about smoothness, HDR and passthrough.
 
 ### Desktop
 

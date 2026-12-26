@@ -1,4 +1,4 @@
-# Kodi client (trial)
+# Kodi client
 
 A client of the [Kodi client specification](../docs/kodi-client-spec.md): sign-in by
 code or by name and password, the rows of Home, catalogues, search, libraries, title
@@ -19,7 +19,9 @@ playing in Kodi's own player.
 - OK on an episode chooses it. Play, Sources and Watched then belong to that episode.
 - Home reads Continue watching and Favourites again on every return.
 
-Not there yet: the add-on's own settings, and languages other than English and Czech.
+The pages, texts, colours and icons follow the Android TV app. `python3 sync_tv.py` in this
+folder takes the shared texts, colours and icons over from it, and a test fails when they
+drift. Only what the TV app has no words for lives in `strings.json`, in English and Czech.
 
 A film the server has to convert plays and resumes, but cannot be seeked and shows no
 length.
@@ -32,7 +34,7 @@ python3 kodi/build.py
 
 The zip lands in `kodi/dist/`. The add-on carries the version of the server, from the
 root `package.json`. The skin, its pictures and the texts are generated;
-the sources are `build.py` and `strings.json`.
+the sources are `build.py`, `skin/`, `strings.json` and the TV app's texts.
 
 ```bash
 cd kodi && python3 -m unittest discover -s tests -t .
@@ -64,4 +66,4 @@ installed earlier from a zip file stays signed in when the repository replaces i
 
 The server should be 0.8.77 or newer; before that a seek can stop for about
 20 seconds. With secure mode off on a server older than this add-on, pictures are missing.
-Back on Home opens a menu with Diagnostics.
+Diagnostics are under the account, About.
