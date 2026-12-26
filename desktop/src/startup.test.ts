@@ -140,4 +140,8 @@ test("only the newest ticket is current", () => {
   assert.equal(requests.isCurrent(first), false);
   assert.equal(requests.isCurrent(second), true);
   assert.equal(requests.isCurrent(9), false);
+  const unchanged = requests.unchanged();
+  assert.equal(unchanged(), true);
+  requests.next();
+  assert.equal(unchanged(), false);
 });

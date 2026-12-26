@@ -6,7 +6,7 @@ import { ApiError } from "./api";
 import { ServerBackupSettings, SettingsBackupSection } from "./BackupSettings";
 import { en } from "./i18n/en";
 import { settingNames } from "./SettingsImportDialog";
-import type { InstanceBackupStatus, SettingsImportPreview } from "./types";
+import type { InstanceBackupStatus, Session, SettingsImportPreview } from "./types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 let host: HTMLDivElement;
@@ -14,6 +14,7 @@ let root: Root;
 beforeEach(() => { host = document.createElement("div"); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); vi.restoreAllMocks(); });
 
+const session = { username: "ada", role: "admin" } as Session;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 const status = (over: Partial<InstanceBackupStatus> = {}): InstanceBackupStatus => ({ schedule: "weekly", kept: 4, folder: "/data/backups", running: false, backups: [], ...over });
 const previewOf = (over: Partial<SettingsImportPreview> = {}): SettingsImportPreview => ({ settings: [], addons: { added: [], removed: [], changed: [], reordered: false }, missing: [], newRules: 0, ...over });
@@ -35,7 +36,7 @@ describe("the server backup card", () => {
     const answers = [status(), status({ running: true }), done];
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, _init?: RequestInit) => json(answers.shift() ?? done));
     vi.stubGlobal("fetch", fetchMock);
-    await act(async () => { root.render(<ServerBackupSettings onError={vi.fn()}/>); });
+    await act(async () => { root.render(<ServerBackupSettings session={session} onError={vi.fn()}/>); });
     expect(host.textContent).toContain(en["serverBackup.none"]);
     expect(host.textContent).toContain("/data/backups");
     await act(async () => { button(en["serverBackup.now"]).click(); });
@@ -55,7 +56,7 @@ describe("the server backup card", () => {
       if (call === 2) throw new TypeError("offline");
       return json(status({ running: call === 1 }));
     }));
-    await act(async () => { root.render(<ServerBackupSettings onError={vi.fn()}/>); });
+    await act(async () => { root.render(<ServerBackupSettings session={session} onError={vi.fn()}/>); });
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(host.textContent).toContain(en["serverBackup.running"]);
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
@@ -66,7 +67,7 @@ describe("the server backup card", () => {
     let call = 0;
     vi.stubGlobal("fetch", vi.fn(async () => { call += 1; if (call === 1) throw new TypeError("offline"); return json(status()); }));
     const onError = vi.fn();
-    await act(async () => { root.render(<ServerBackupSettings onError={onError}/>); });
+    await act(async () => { root.render(<ServerBackupSettings session={session} onError={onError}/>); });
     expect(onError).toHaveBeenCalledTimes(1);
     expect(host.textContent).toContain(en["settings.loadFailed"]);
     await act(async () => { button(en["common.retry"]).click(); });
@@ -77,7 +78,7 @@ describe("the server backup card", () => {
     const fetchMock = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) =>
       json(status({ failedAt: "2026-12-23T12:00:00Z", schedule: init?.method === "PATCH" ? "daily" : "weekly" })));
     vi.stubGlobal("fetch", fetchMock);
-    await act(async () => { root.render(<ServerBackupSettings onError={vi.fn()}/>); });
+    await act(async () => { root.render(<ServerBackupSettings session={session} onError={vi.fn()}/>); });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain("2026");
     const select = host.querySelector("select")!;
     await type(select, "daily");
