@@ -41,8 +41,10 @@ test("Kodi finds the add-on, its version and its checksum", async (t) => {
 
 test("the repository points at the address it was fetched from", async (t) => {
   const { base, folder, get } = await start(t, true);
-  const name = /href="\/kodi\/([^"]+)"/.exec(await (await get("/kodi/")).text())?.[1];
+  const [, name, shown] = /<a href="([^"]*)">(.*?)<\/a>\s/.exec(await (await get("/kodi/")).text()) ?? [];
   assert.equal(name, "repository.stremio.offline-1.0.0.zip");
+  assert.equal(shown, name, "Kodi leaves out a link whose address differs from its name");
+  assert.equal((await get("/kodi")).url, `${base}/kodi/`, "without the slash the link would lead elsewhere");
   const file = path.join(folder, name);
   await writeFile(file, Buffer.from(await (await get(`/kodi/${name}`)).arrayBuffer()));
   if (process.platform !== "win32") execFileSync("unzip", ["-tq", file]);
@@ -60,8 +62,8 @@ test("behind a proxy that changes the host the repository points at PUBLIC_URL",
   const read = async (headers: Record<string, string>) => Buffer.from(await (await fetch(base + name, { headers })).arrayBuffer()).toString("latin1");
   assert.ok((await read({ "x-forwarded-proto": "https" })).includes("https://media.example.net/offline/kodi/addons.xml<"));
   assert.ok((await read({})).includes(`${base}/kodi/addons.xml<`));
-  const page = await (await fetch(`${base}/kodi/`, { headers: { "x-forwarded-proto": "https" } })).text();
-  assert.ok(page.includes('href="/offline/kodi/repository'));
+  // Relative, so that a path the proxy adds in front stays.
+  assert.equal((await fetch(`${base}/kodi`, { redirect: "manual" })).headers.get("location"), "kodi/");
 });
 
 test("a server built without the add-on answers that there is none", async (t) => {

@@ -109,8 +109,10 @@ export const registerKodiRoutes = (app: express.Express, folder: string, limit: 
     };
   const repositoryZip = `${REPOSITORY}-${REPOSITORY_VERSION}.zip`;
   const index = (addon: KodiAddon): string => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<addons>\n${addon.manifest}\n</addons>\n`;
-  // Kodi lists the links of this page when the address is added as a source of files.
-  app.get("/kodi", limit, serve("html", (_addon, base) => `<!doctype html><title>Stremio Offline</title><a href="${escapeXml(new URL(base).pathname.replace(/\/$/, ""))}/kodi/${repositoryZip}">${repositoryZip}</a>\n`));
+  // Kodi lists the links of this page when the address is added as a source of files, but only those
+  // whose address is the very name they show. Such a link needs the slash at the end of the page's own.
+  const listing = serve("html", () => `<!doctype html><title>Stremio Offline</title><a href="${repositoryZip}">${repositoryZip}</a>\n`);
+  app.get("/kodi", limit, (req, res, next) => req.path.endsWith("/") ? listing(req, res, next) : res.redirect("kodi/"));
   app.get("/kodi/repository.stremio.offline-1.0.0.zip", limit, serve("zip", (addon, base) =>
     storedZip([[`${REPOSITORY}/addon.xml`, Buffer.from(repositoryManifest(base))], [`${REPOSITORY}/icon.png`, addon.icon]])));
   app.get("/kodi/addons.xml", limit, serve("xml", index));
