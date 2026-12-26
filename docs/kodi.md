@@ -107,7 +107,7 @@ reach the server and lets you change the address; then you sign in again.
 
 | What you see | What to do |
 | --- | --- |
-| The source is empty or Kodi cannot open it | Open the address in a browser on the same network. It shows one link to a zip file. If it says *Not found*, the server is older than 0.9.0 or runs from a desktop app |
+| The source is empty or Kodi cannot open it | Open the address in a browser on the same network. It shows a link to a zip file and two more. If it says *Not found*, the server is older than 0.9.0 or runs from a desktop app |
 | Kodi refuses the zip file | Turn on **Unknown sources** (step 2) |
 | There is no **Kodi** in the web's settings | The same as *Not found* above, or you are signed in as a child |
 | The repository is empty | Choose **Check for updates** on it. If your server is behind a reverse proxy, the proxy has to pass on the original host and send `X-Forwarded-Proto` |

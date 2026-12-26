@@ -86,6 +86,17 @@ const repositoryManifest = (base: string): string => `<?xml version="1.0" encodi
 </addon>
 `;
 
+/** Kodi reads a zip on a server piece by piece, starting with the index at its end, and cannot
+ *  install one that only comes whole. */
+const sendZip = (req: express.Request, res: express.Response, zip: Buffer): void => {
+  res.setHeader("cache-control", "no-cache").setHeader("accept-ranges", "bytes").type("zip");
+  const ranges = req.range(zip.length);
+  if (ranges === -1) return void res.status(416).setHeader("content-range", `bytes */${zip.length}`).end();
+  const range = Array.isArray(ranges) && ranges.type === "bytes" && ranges.length === 1 ? ranges[0] : undefined;
+  if (!range) return void res.send(zip);
+  res.status(206).setHeader("content-range", `bytes ${range.start}-${range.end}/${zip.length}`).send(zip.subarray(range.start, range.end + 1));
+};
+
 /** The Kodi add-on and a repository for it, open to anyone who reaches the server: Kodi has no
  *  session, and the files hold nothing but the program. */
 export const registerKodiRoutes = (app: express.Express, folder: string, limit: express.RequestHandler): void => {
@@ -101,7 +112,9 @@ export const registerKodiRoutes = (app: express.Express, folder: string, limit: 
         const addon = await held();
         const base = kodiBase(req);
         if (!addon || !base) return void res.status(404).setHeader("cache-control", "no-store").type("text").send("Not found");
-        res.setHeader("cache-control", "no-cache").type(type).send(body(addon, base));
+        const answer = body(addon, base);
+        if (Buffer.isBuffer(answer) && type === "zip") return void sendZip(req, res, answer);
+        res.setHeader("cache-control", "no-cache").type(type).send(answer);
       } catch (error) {
         reading = undefined;
         next(error);
@@ -111,7 +124,10 @@ export const registerKodiRoutes = (app: express.Express, folder: string, limit: 
   const index = (addon: KodiAddon): string => `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<addons>\n${addon.manifest}\n</addons>\n`;
   // Kodi lists the links of this page when the address is added as a source of files, but only those
   // whose address is the very name they show. Such a link needs the slash at the end of the page's own.
-  const listing = serve("html", () => `<!doctype html><title>Stremio Offline</title><a href="${repositoryZip}">${repositoryZip}</a>\n`);
+  // It remembers the list and never asks for a file of this folder that is missing there, so the
+  // repository's own files are on it too.
+  const listing = serve("html", () => `<!doctype html><title>Stremio Offline</title>
+${[repositoryZip, "addons.xml", "addons.xml.md5"].map((name) => `<a href="${name}">${name}</a><br>\n`).join("")}`);
   app.get("/kodi", limit, (req, res, next) => req.path.endsWith("/") ? listing(req, res, next) : res.redirect("kodi/"));
   app.get("/kodi/repository.stremio.offline-1.0.0.zip", limit, serve("zip", (addon, base) =>
     storedZip([[`${REPOSITORY}/addon.xml`, Buffer.from(repositoryManifest(base))], [`${REPOSITORY}/icon.png`, addon.icon]])));
@@ -122,7 +138,7 @@ export const registerKodiRoutes = (app: express.Express, folder: string, limit: 
     try {
       const addon = await held();
       const name = `${ADDON}-${addon?.version}.zip`;
-      if (addon && req.params.file === name) return void res.setHeader("cache-control", "no-cache").type("zip").send(addon.zip);
+      if (addon && req.params.file === name) return void sendZip(req, res, addon.zip);
       if (addon && req.params.file === `${name}.sha256`) return void res.setHeader("cache-control", "no-cache").type("text").send(`${addon.sha256}  ${name}\n`);
       res.status(404).setHeader("cache-control", "no-store").type("text").send("Not found");
     } catch (error) {

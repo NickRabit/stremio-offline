@@ -41,9 +41,11 @@ test("Kodi finds the add-on, its version and its checksum", async (t) => {
 
 test("the repository points at the address it was fetched from", async (t) => {
   const { base, folder, get } = await start(t, true);
-  const [, name, shown] = /<a href="([^"]*)">(.*?)<\/a>\s/.exec(await (await get("/kodi/")).text()) ?? [];
-  assert.equal(name, "repository.stremio.offline-1.0.0.zip");
-  assert.equal(shown, name, "Kodi leaves out a link whose address differs from its name");
+  const links = [...(await (await get("/kodi/")).text()).matchAll(/<a href="([^"]*)">(.*?)<\/a>./g)];
+  for (const [, address, shown] of links) assert.equal(shown, address, "Kodi leaves out a link whose address differs from its name");
+  const name = "repository.stremio.offline-1.0.0.zip";
+  // Kodi takes a file of this folder that is not listed for missing, once it has seen the list.
+  assert.deepEqual(links.map(([, address]) => address), [name, "addons.xml", "addons.xml.md5"]);
   assert.equal((await get("/kodi")).url, `${base}/kodi/`, "without the slash the link would lead elsewhere");
   const file = path.join(folder, name);
   await writeFile(file, Buffer.from(await (await get(`/kodi/${name}`)).arrayBuffer()));
@@ -51,6 +53,25 @@ test("the repository points at the address it was fetched from", async (t) => {
   const manifest = await readFile(file, "latin1");
   assert.ok(manifest.includes(`<info compressed="false">${base}/kodi/addons.xml</info>`));
   assert.ok(manifest.includes(`<datadir zip="true">${base}/kodi/</datadir>`));
+});
+
+test("a zip can be read piece by piece, as Kodi does when it installs one", async (t) => {
+  const { base } = await start(t, true);
+  for (const address of ["/kodi/repository.stremio.offline-1.0.0.zip", "/kodi/script.stremio.offline/script.stremio.offline-1.2.3.zip"]) {
+    const whole = Buffer.from(await (await fetch(base + address)).arrayBuffer());
+    const read = async (range: string) => {
+      const answer = await fetch(base + address, { headers: { range } });
+      return { status: answer.status, range: answer.headers.get("content-range"), body: Buffer.from(await answer.arrayBuffer()) };
+    };
+    const size = whole.length;
+    assert.deepEqual(await read("bytes=2-4"), { status: 206, range: `bytes 2-4/${size}`, body: whole.subarray(2, 5) });
+    assert.deepEqual(await read(`bytes=${size - 3}-`), { status: 206, range: `bytes ${size - 3}-${size - 1}/${size}`, body: whole.subarray(-3) });
+    assert.deepEqual(await read("bytes=-3"), { status: 206, range: `bytes ${size - 3}-${size - 1}/${size}`, body: whole.subarray(-3) });
+    assert.deepEqual(await read(`bytes=${size}-`), { status: 416, range: `bytes */${size}`, body: Buffer.alloc(0) });
+    const head = await fetch(base + address, { method: "HEAD" });
+    assert.equal(head.headers.get("accept-ranges"), "bytes");
+    assert.equal(head.headers.get("content-length"), String(size));
+  }
 });
 
 test("behind a proxy that changes the host the repository points at PUBLIC_URL", async (t) => {
