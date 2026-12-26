@@ -8,6 +8,7 @@ import xbmcgui
 
 from .api import ApiError, Client, normalize_address
 from .art import Artwork
+from .device import DevicePreferences
 from .home import Home
 from .pairing import Pairing
 from .sections import CATALOGUE, HOME, LIBRARIES, page_of
@@ -30,7 +31,9 @@ def connect():
             if not address:
                 say(text(32005))
                 continue
-        client = Client(address, os.path.join(PROFILE, "session.json"), "Kodi (%s)" % (xbmc.getInfoLabel("System.FriendlyName") or "TV"))
+        client = Client(address, os.path.join(PROFILE, "session.json"),
+                        "Kodi (%s)" % (xbmc.getInfoLabel("System.FriendlyName") or "TV"),
+                        preferences=DevicePreferences(os.path.join(PROFILE, "device.json")))
         try:
             client.status()
             ADDON.setSetting("server", address)
@@ -121,6 +124,11 @@ def main():
         access = sign_in(client)
         if not access:
             return
+        if access is True:
+            try:
+                client.network()
+            except ApiError:
+                pass
         session = Session(client, Artwork(client))
         if access == CHOOSER:
             from .profiles import ProfileChooser

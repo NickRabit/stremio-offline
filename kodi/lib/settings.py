@@ -1,5 +1,6 @@
 """The account settings and profile switch, kept in the side panel."""
 
+import datetime
 import os
 import re
 import threading
@@ -8,8 +9,9 @@ from urllib.parse import unquote
 import xbmcgui
 
 from .api import ApiError
+from .device import DevicePreferences
 from .diagnostics import diagnostics
-from .shell import ADDON, FOLDER, explain, language, language_name, say, text, tv
+from .shell import ADDON, FOLDER, PROFILE, explain, language, language_name, say, text, tv, tv_count
 from .side import option
 
 UI_LANGUAGES = (
@@ -19,6 +21,9 @@ UI_LANGUAGES = (
 )
 STILL_WATCHING = ("off", "2", "3", "4", "5")
 START_VIEWS = ("home", "catalog", "library")
+UP_NEXT = ("end", "pct97", "pct98", "pct99", "sec30", "sec60", "sec120", "sec180")
+TRAKT_STATUSES = ("none", "pending", "linked", "denied", "expired", "failed")
+TRAKT_POLL = 3.0
 PROFILE_NAMES = {
     "rules.preset.balanced": "balanced", "rules.preset.best": "best", "rules.preset.smaller": "smaller",
     "rules.preset.myLanguage": "my_language", "rules.preset.uhd": "uhd", "rules.preset.maximum": "maximum",
@@ -48,6 +53,7 @@ class SettingsMixin:
 
     def __init__(self, *args, **about):
         super().__init__(*args, **about)
+        self.profile_folder = about.get("profile") or PROFILE
         self._settings_epoch = 0
         self._settings_changed = False
         self._settings = {}
@@ -55,6 +61,11 @@ class SettingsMixin:
         self._settings_profiles = []
         self._settings_account = {}
         self._settings_layout = None
+        self._settings_away = False
+        self._settings_search = None
+        self._settings_server = None
+        self._settings_trakt = None
+        self._trakt_token = 0
         self._settings_panels = {}
         self._settings_slots = {}
         self._settings_lock = threading.RLock()
@@ -116,6 +127,9 @@ class SettingsMixin:
         profiles, ok = self._optional(self.client.source_profiles, [], alive)
         if not ok:
             return
+        account, ok = self._optional(self.client.me, {}, alive)
+        if not ok:
+            return
         try:
             layout = self.client.home_layout()
         except ApiError as error:
@@ -126,8 +140,17 @@ class SettingsMixin:
             layout = {"unavailable": True} if error.status == 404 else {"error": explain(error)}
         if not alive():
             return
-        account, ok = self._optional(self.client.me, {}, alive)
+        away, ok = self._optional(self.client.network, self._client_away(), alive)
         if not ok:
+            return
+        search, ok = self._optional(self.client.search_state, None, alive)
+        if not ok:
+            return
+        version, ok = self._optional(self.client.server_version, None, alive)
+        if not ok:
+            return
+        trakt = self._read_trakt(account if isinstance(account, dict) else {})
+        if not alive():
             return
         with self._settings_lock:
             self._settings = dict(settings) if isinstance(settings, dict) else {}
@@ -135,7 +158,32 @@ class SettingsMixin:
             self._settings_profiles = profiles if isinstance(profiles, list) else []
             self._settings_account = account if isinstance(account, dict) else {}
             self._settings_layout = layout if isinstance(layout, dict) else {}
+            self._settings_away = away if isinstance(away, bool) else self._settings_away
+            self._settings_search = search if isinstance(search, dict) else None
+            self._settings_server = str(version).strip() if isinstance(version, str) and str(version).strip() else None
+            self._settings_trakt = trakt
         self.fill_side(root, self._root_options(epoch, root))
+
+    def _read_trakt(self, account):
+        live = getattr(self.session, "account", None) or {}
+        if account.get("child") or self._settings_account.get("child") or (
+                isinstance(live, dict) and live.get("child")):
+            return None
+        try:
+            overview = self.client.trackers()
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if error.status in (403, 404):
+                return None
+            return {"error": explain(error)}
+        if not isinstance(overview, dict):
+            return None
+        return {"overview": overview, "connect": {}}
+
+    def _client_away(self):
+        value = getattr(self.client, "away", self._settings_away)
+        return value if isinstance(value, bool) else self._settings_away
 
     def _settle_writes(self):
         with self._settings_lock:
@@ -203,7 +251,8 @@ class SettingsMixin:
             options = self._source_options(epoch, menu)
         else:
             options = self._about_options(epoch, menu)
-        self.fill_side(menu, options)
+        note = self._version_warning() if key == "about" else None
+        self.fill_side(menu, options, note=note)
 
     def _choice(self, label, value, epoch, menu, field, choices):
         return option(label, do=lambda: self._open_choice(epoch, menu, field, choices),
@@ -214,8 +263,11 @@ class SettingsMixin:
         options = [
             option(tv("tv_server_address"), self._sign_out, under=self.client.base),
             option(tv("tv_account"), self._sign_out, under=tv("auth_signed_in_as") % name if name else ""),
-            option(tv("avatar_change"), do=lambda: self._open_avatar_picker(epoch, menu), keep=True),
+            option(tv("avatar_title"), do=lambda: self._open_avatar_picker(epoch, menu), keep=True),
         ]
+        if self._settings_trakt is not None:
+            options.append(option(tv("trakt_title"), do=lambda: self._open_trakt(epoch),
+                                  under=self._trakt_value(), keep=True))
         if self._settings_account.get("canSwitch"):
             options.append(option(tv("profiles_switch"),
                                   do=lambda: self._open_profiles(epoch), keep=True))
@@ -241,7 +293,16 @@ class SettingsMixin:
                    under=tv("tv_on" if self._settings.get("hideSpoilers") else "tv_off"),
                    on=bool(self._settings.get("hideSpoilers")), keep=True),
         ]
+        if self._can_clear_search():
+            options.append(option(tv("settings_clear_search_history"),
+                                  do=lambda: self._open_clear_search(epoch, menu), keep=True,
+                                  under=tv("settings_clear_search_history_hint")))
         return options
+
+    def _can_clear_search(self):
+        search = self._settings_search
+        return (isinstance(search, dict) and search.get("saveHistory") is not False
+                and isinstance(search.get("recent"), list) and bool(search["recent"]))
 
     def _language_options(self, epoch, menu):
         languages = [(str(one.get("code") or ""), self._language_name(one.get("code")))
@@ -263,22 +324,44 @@ class SettingsMixin:
 
     def _playback_options(self, epoch, menu):
         values = [(value, self._still_watching_value(value)) for value in STILL_WATCHING]
-        return [self._choice(tv("settings_still_watching"), self._still_watching_label(),
-                             epoch, menu, "stillWatching", values)]
+        skip = bool(self._settings.get("skipSegmentsAuto"))
+        return [
+            self._choice(tv("settings_up_next_at"), self._up_next_label(self._up_next_value()),
+                         epoch, menu, "upNextAt", [(value, self._up_next_label(value)) for value in UP_NEXT]),
+            self._choice(tv("settings_still_watching"), self._still_watching_label(),
+                         epoch, menu, "stillWatching", values),
+            option(tv("tv_skip_segments_auto"),
+                   do=lambda: self._write_setting(epoch, menu, "skipSegmentsAuto", not bool(self._settings.get("skipSegmentsAuto"))),
+                   under=tv("tv_on" if skip else "tv_off"), on=skip, keep=True),
+        ]
 
     def _source_options(self, epoch, menu):
         away = self._value("streamSortAway", "") or ""
+        device = self._valid_device_sort("deviceStreamSort")
+        device_away = self._valid_device_sort("deviceStreamSortAway")
         choices = [("", tv("settings_stream_sort_away_same"))] + self._stream_sort_choices()
         return [
             self._choice(tv("settings_stream_sort"), self._source_order_value(self._value("streamSort", "recommended")),
                          epoch, menu, "streamSort", self._stream_sort_choices()),
+            self._choice(tv("settings_stream_sort_device"),
+                         self._source_order_value(device) if device else tv("settings_stream_sort_device_account"),
+                         epoch, menu, "deviceStreamSort", None),
             self._choice(tv("settings_stream_sort_away"), self._source_order_value(away) or tv("settings_stream_sort_away_same"),
                          epoch, menu, "streamSortAway", choices),
+            self._choice(tv("settings_stream_sort_away_device"),
+                         self._source_order_value(device_away) if device_away else tv("settings_stream_sort_device_account"),
+                         epoch, menu, "deviceStreamSortAway", None),
+            option(tv("settings_network_away" if self._settings_away else "settings_network_home"), off=True),
         ]
 
     def _about_options(self, epoch, menu):
+        version = self._app_version()
+        if self._settings_server:
+            version = tv("tv_version_row") % (version, self._settings_server)
         return [
-            option(tv("tv_version"), under=ADDON.getAddonInfo("version"), off=True),
+            option(tv("settings_device_name"), do=lambda: self._open_device_name(epoch, menu), keep=True,
+                   under=self._device_name() or tv("settings_device_name_placeholder")),
+            option(tv("tv_version"), under=version, off=True),
             option(tv("tv_server_address"), under=self.client.base, off=True),
             option(text(32022), do=lambda: self._show_diagnostics(), keep=True),
         ]
@@ -289,6 +372,421 @@ class SettingsMixin:
     def _sign_out(self):
         self.ask(tv("auth_sign_out"), tv("tv_sign_out_confirm"), tv("auth_sign_out"),
                  lambda: self.session.leave("signout"))
+
+    def _open_device_name(self, epoch, section):
+        menu = self.open_side(tv("settings_device_name"), None, note=tv("settings_device_name_hint"))
+        menu.device_section = section
+        menu.device_epoch = epoch
+        self._render_device_name(menu)
+
+    def _render_device_name(self, menu):
+        current = self._device_name()
+        self.fill_side(menu, [
+            option(tv("settings_device_name"), do=lambda: self._edit_device_name(menu), keep=True,
+                   under=current or tv("settings_device_name_placeholder")),
+            option(tv("tv_settings_device_name_clear"), do=lambda: self._save_device_name(menu, None),
+                   off=not current, keep=True),
+        ], note=tv("settings_device_name_hint"))
+
+    def _edit_device_name(self, menu):
+        if getattr(menu, "_device_busy", False):
+            return
+        typed = xbmcgui.Dialog().input(tv("settings_device_name"), self._device_name() or "")
+        if not typed:
+            return
+        self._save_device_name(menu, typed.strip() or None)
+
+    def _save_device_name(self, menu, value):
+        if getattr(menu, "_device_busy", False):
+            return
+        menu._device_busy = True
+        self._device_prefs().set("deviceName", value)
+        section = getattr(menu, "device_section", None)
+        epoch = getattr(menu, "device_epoch", self._settings_epoch)
+        if section and self.side_open(section):
+            self._render_section(section, epoch)
+        if self._menus and self._menus[-1] is menu:
+            self.back_side()
+        self.work(self._announce_device_name)
+
+    def _announce_device_name(self, turn):
+        try:
+            self.client.me()
+        except ApiError as error:
+            if error.status == 401:
+                raise
+        if not self.current(turn):
+            return
+
+    def _open_clear_search(self, epoch, section):
+        menu = self.open_side(tv("settings_search_history"), None, note=tv("settings_search_history_confirm"))
+        self.fill_side(menu, [
+            option(tv("common_cancel"), self.back_side, keep=True),
+            option(tv("settings_clear_search_history"),
+                   do=lambda: self._clear_search(epoch, section, menu), keep=True),
+        ], note=tv("settings_search_history_confirm"))
+
+    def _clear_search(self, epoch, section, confirm):
+        if self._menus and self._menus[-1] is confirm:
+            self.back_side()
+        root = self._root_menu()
+        if root is None:
+            return
+        previous = self._settings_search
+        if isinstance(previous, dict):
+            with self._settings_lock:
+                self._settings_search = dict(previous, recent=[])
+            if self.side_open(section):
+                self._render_section(section, epoch)
+        self.work(self._clear_search_history, epoch, root, section, previous)
+
+    def _clear_search_history(self, turn, epoch, root, section, previous):
+        try:
+            answer = self.client.clear_search_history()
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if not self._settings_alive(turn, epoch, root):
+                return
+            with self._settings_lock:
+                self._settings_search = previous
+            if self.side_open(section):
+                self._render_section(section, epoch)
+            self._settings_error(explain(error))
+            return
+        if not self._settings_alive(turn, epoch, root):
+            return
+        with self._settings_lock:
+            if isinstance(answer, dict):
+                self._settings_search = answer
+            elif isinstance(previous, dict):
+                self._settings_search = dict(previous, recent=[])
+        if self.side_open(section):
+            self._render_section(section, epoch)
+        xbmcgui.Dialog().notification("Stremio Offline", tv("settings_search_history_cleared"), time=3000, sound=False)
+
+    @staticmethod
+    def _trakt_link(overview):
+        links = overview.get("links") if isinstance(overview, dict) else None
+        for one in links if isinstance(links, list) else []:
+            if isinstance(one, dict) and one.get("provider") == "trakt":
+                return one
+        return None
+
+    @staticmethod
+    def _trakt_capability(overview):
+        if not overview.get("enabled"):
+            return tv("trakt_unavailable")
+        if not overview.get("clientIdConfigured"):
+            return tv("trakt_no_client_id")
+        if not overview.get("keyAvailable"):
+            return tv("trakt_no_key")
+        return ""
+
+    def _trakt_value(self):
+        trakt = self._settings_trakt
+        if not isinstance(trakt, dict):
+            return ""
+        if trakt.get("error"):
+            return str(trakt["error"])
+        overview = trakt.get("overview") if isinstance(trakt.get("overview"), dict) else {}
+        unavailable = self._trakt_capability(overview)
+        if unavailable:
+            return unavailable
+        link = self._trakt_link(overview)
+        if link is not None:
+            return tv("trakt_linked_as") % str(link.get("serviceUserName") or "")
+        return tv("trakt_not_linked")
+
+    @staticmethod
+    def _trakt_attribution():
+        return option(tv("trakt_attribution"), off=True)
+
+    @staticmethod
+    def _trakt_status(value):
+        data = value if isinstance(value, dict) else {}
+        if data.get("status") not in TRAKT_STATUSES:
+            return {"status": "none"}
+        return data
+
+    def _trakt_snapshot(self):
+        with self._settings_lock:
+            return self._settings_trakt
+
+    def _render_account(self, epoch, root):
+        if not root or epoch != self._settings_epoch or not self.side_open(root):
+            return
+        menu = self._settings_panels.get("account")
+        if menu and self.side_open(menu):
+            self._render_section(menu, epoch)
+
+    def _trakt_store(self, epoch, root, state):
+        with self._settings_lock:
+            self._settings_trakt = state
+        self._render_account(epoch, root)
+
+    def _trakt_alive(self, turn, epoch, root, panel, token):
+        return (self._settings_alive(turn, epoch, root) and token == self._trakt_token
+                and self.side_open(panel))
+
+    def _trakt_hide(self, epoch, root, panel):
+        with self._settings_lock:
+            self._settings_trakt = None
+        self._trakt_token += 1
+        self._render_account(epoch, root)
+        with self._side_lock:
+            top = self._menus[-1] if self._menus else None
+        if top is not None and getattr(top, "trakt_confirm", False):
+            self.back_side()
+        with self._side_lock:
+            top = self._menus[-1] if self._menus else None
+        if top is panel:
+            self.back_side()
+
+    def _trakt_fail(self, turn, epoch, root, panel, token, words):
+        if not self._trakt_alive(turn, epoch, root, panel, token):
+            return
+        self._trakt_store(epoch, root, {"error": words})
+        if self._trakt_alive(turn, epoch, root, panel, token):
+            self.fill_side(panel, [self._trakt_attribution()], note=words)
+
+    def _trakt_read(self, turn, epoch, root, panel, token, read, hide=False):
+        """Reads one Trakt answer, or shows why it failed; (ok, answer)."""
+        try:
+            answer = read()
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if not self._trakt_alive(turn, epoch, root, panel, token):
+                return False, None
+            if hide and error.status in (403, 404):
+                self._trakt_hide(epoch, root, panel)
+            else:
+                self._trakt_fail(turn, epoch, root, panel, token, explain(error))
+            return False, None
+        if not self._trakt_alive(turn, epoch, root, panel, token):
+            return False, None
+        return True, answer
+
+    def _open_trakt(self, epoch):
+        root = self._root_menu()
+        if root is None:
+            return
+        self._trakt_token += 1
+        token = self._trakt_token
+        panel = self.open_side(tv("trakt_title"), None, note=tv("common_loading"))
+        panel.trakt_panel = True
+        self.work(self._read_trakt_panel, epoch, root, panel, token)
+
+    def _read_trakt_panel(self, turn, epoch, root, panel, token):
+        ok, overview = self._trakt_read(turn, epoch, root, panel, token, self.client.trackers, hide=True)
+        if not ok:
+            return
+        ok, connect = self._trakt_read(turn, epoch, root, panel, token, self.client.trakt_connect_status)
+        if not ok:
+            return
+        if not self._trakt_alive(turn, epoch, root, panel, token):
+            return
+        overview = overview if isinstance(overview, dict) else {}
+        connect = self._trakt_status(connect)
+        if connect.get("status") == "linked":
+            self._trakt_fetch_linked(turn, epoch, root, panel, token)
+            return
+        self._trakt_store(epoch, root, {"overview": overview, "connect": connect})
+        self._trakt_show_and_poll(turn, epoch, root, panel, token)
+
+    def _trakt_fetch_linked(self, turn, epoch, root, panel, token):
+        ok, overview = self._trakt_read(turn, epoch, root, panel, token, self.client.trackers)
+        if not ok:
+            return
+        self._trakt_store(epoch, root, {"overview": overview if isinstance(overview, dict) else {}, "connect": {}})
+        self._trakt_show_and_poll(turn, epoch, root, panel, token)
+
+    def _start_trakt(self, epoch, root, panel, action):
+        if epoch != self._settings_epoch or not self.side_open(panel):
+            return
+        self._trakt_token += 1
+        token = self._trakt_token
+        self.fill_side(panel, None, note=tv("common_loading"))
+        self.work(self._run_trakt, epoch, root, panel, token, action)
+
+    def _run_trakt(self, turn, epoch, root, panel, token, action):
+        calls = {
+            "connect": lambda: self.client.start_trakt_connect(),
+            "cancel": lambda: self.client.cancel_trakt_connect() or {"status": "none"},
+            "sync": self.client.sync_trakt,
+            "disconnect": self.client.disconnect_trakt,
+        }
+        ok, result = self._trakt_read(turn, epoch, root, panel, token, calls[action])
+        if not ok:
+            return
+        ready = self._trakt_snapshot()
+        overview = ready.get("overview") if isinstance(ready, dict) and isinstance(ready.get("overview"), dict) else {}
+        if action == "cancel":
+            self._trakt_store(epoch, root, {"overview": overview, "connect": {"status": "none"}})
+            self._trakt_show_and_poll(turn, epoch, root, panel, token)
+            return
+        if action == "connect":
+            status = self._trakt_status(result)
+            if status.get("status") != "linked":
+                self._trakt_store(epoch, root, {"overview": overview, "connect": status})
+                self._trakt_show_and_poll(turn, epoch, root, panel, token)
+                return
+        ok, overview = self._trakt_read(turn, epoch, root, panel, token, self.client.trackers)
+        if not ok:
+            return
+        self._trakt_store(epoch, root, {"overview": overview if isinstance(overview, dict) else {}, "connect": {}})
+        self._trakt_show_and_poll(turn, epoch, root, panel, token)
+
+    def _trakt_show_and_poll(self, turn, epoch, root, panel, token):
+        kind = self._show_trakt(turn, epoch, root, panel, token)
+        while kind and self._trakt_alive(turn, epoch, root, panel, token):
+            threading.Event().wait(TRAKT_POLL)
+            if not self._trakt_alive(turn, epoch, root, panel, token):
+                return
+            try:
+                if kind == "connect":
+                    answer = self.client.trakt_connect_status()
+                else:
+                    answer = self.client.trackers()
+            except ApiError as error:
+                if error.status == 401:
+                    raise
+                if not self._trakt_alive(turn, epoch, root, panel, token):
+                    return
+                if kind == "sync":
+                    continue
+                self._trakt_fail(turn, epoch, root, panel, token, explain(error))
+                return
+            if not self._trakt_alive(turn, epoch, root, panel, token):
+                return
+            ready = self._trakt_snapshot()
+            overview = ready.get("overview") if isinstance(ready, dict) and isinstance(ready.get("overview"), dict) else {}
+            if kind == "connect":
+                status = self._trakt_status(answer)
+                if status.get("status") == "linked":
+                    self._trakt_fetch_linked(turn, epoch, root, panel, token)
+                    return
+                self._trakt_store(epoch, root, {"overview": overview, "connect": status})
+            else:
+                self._trakt_store(epoch, root, {"overview": answer if isinstance(answer, dict) else {}, "connect": {}})
+            kind = self._show_trakt(turn, epoch, root, panel, token)
+
+    def _show_trakt(self, turn, epoch, root, panel, token):
+        if not self._trakt_alive(turn, epoch, root, panel, token):
+            return None
+        options, note, poll = self._trakt_view(epoch, root, panel, self._trakt_snapshot())
+        if not self._trakt_alive(turn, epoch, root, panel, token):
+            return None
+        self.fill_side(panel, options, note=note)
+        return poll
+
+    @staticmethod
+    def _trakt_number(value):
+        try:
+            return max(0, int(value or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def _trakt_view(self, epoch, root, panel, trakt):
+        attribution = self._trakt_attribution()
+        if not isinstance(trakt, dict):
+            return [attribution], tv("common_loading"), None
+        if trakt.get("error"):
+            return [attribution], str(trakt["error"]), None
+        overview = trakt.get("overview") if isinstance(trakt.get("overview"), dict) else {}
+        connect = trakt.get("connect") if isinstance(trakt.get("connect"), dict) else {}
+        unavailable = self._trakt_capability(overview)
+        if unavailable:
+            return [attribution], unavailable, None
+        status = str(connect.get("status") or "none")
+        if status == "pending":
+            code = str(connect.get("userCode") or "")
+            url = str(connect.get("verificationUrl") or "")
+            note = "\n".join(part for part in (tv("trakt_code_lead"), code, url, tv("trakt_waiting")) if part)
+            return [
+                option(tv("common_cancel"), do=lambda: self._start_trakt(epoch, root, panel, "cancel"), keep=True),
+                attribution,
+            ], note, "connect"
+        terminal = {"denied": "trakt_denied", "expired": "trakt_expired", "failed": "trakt_failed"}.get(status)
+        if terminal:
+            return [
+                option(tv("trakt_connect"), do=lambda: self._start_trakt(epoch, root, panel, "connect"), keep=True),
+                attribution,
+            ], tv(terminal), None
+        link = self._trakt_link(overview)
+        linked_name = str((link or {}).get("serviceUserName") or "").strip()
+        if not linked_name and status == "linked":
+            linked_name = str(connect.get("serviceUserName") or "").strip()
+        if not linked_name:
+            return [
+                option(tv("trakt_connect"), do=lambda: self._start_trakt(epoch, root, panel, "connect"), keep=True),
+                attribution,
+            ], tv("trakt_not_linked"), None
+        options = [option(tv("trakt_linked_as") % linked_name, off=True)]
+        link_state = link.get("state") if isinstance(link, dict) else None
+        if link_state == "needs-sign-in":
+            options.append(option(tv("trakt_needs_sign_in"), off=True))
+        elif link_state == "limit":
+            options.append(option(tv("trakt_limit"), off=True))
+        pending = self._trakt_number(link.get("pending")) if isinstance(link, dict) else 0
+        if pending > 0:
+            options.append(option(tv_count("trakt_pending", pending), off=True))
+        failed = self._trakt_number(link.get("couldNotSend")) if isinstance(link, dict) else 0
+        if failed > 0:
+            options.append(option(tv_count("trakt_could_not_send", failed), off=True))
+        options.append(option(self._trakt_sync_line(link), off=True))
+        skipped = self._trakt_number(link.get("skipped")) if isinstance(link, dict) else 0
+        if skipped > 0:
+            options.append(option(tv("trakt_skipped") % skipped, off=True))
+        if link is not None and link_state != "needs-sign-in":
+            options.append(option(tv("trakt_sync_now"),
+                                  do=lambda: self._start_trakt(epoch, root, panel, "sync"),
+                                  off=link.get("syncing") is True, keep=True))
+        if link is not None and link_state == "needs-sign-in":
+            options.append(option(tv("trakt_connect"),
+                                  do=lambda: self._start_trakt(epoch, root, panel, "connect"), keep=True))
+        options.append(option(tv("trakt_disconnect"),
+                              do=lambda: self._trakt_ask_disconnect(epoch, root, panel), keep=True))
+        options.append(attribution)
+        poll = "sync" if isinstance(link, dict) and link.get("syncing") is True else None
+        return options, "", poll
+
+    @staticmethod
+    def _trakt_sync_line(link):
+        if not isinstance(link, dict):
+            return tv("trakt_not_synced")
+        if link.get("syncing") is True:
+            return tv("trakt_syncing")
+        formatted = SettingsMixin._trakt_last_sync(link.get("lastSyncAt"))
+        return tv("trakt_last_sync") % formatted if formatted else tv("trakt_not_synced")
+
+    @staticmethod
+    def _trakt_last_sync(value):
+        text = str(value or "")[:19]
+        if len(text) < 19:
+            return ""
+        try:
+            when = datetime.datetime.strptime(text, "%Y-%m-%dT%H:%M:%S")
+        except ValueError:
+            return ""
+        return when.replace(tzinfo=datetime.timezone.utc).astimezone().strftime("%x %X")
+
+    def _trakt_ask_disconnect(self, epoch, root, panel):
+        if epoch != self._settings_epoch or not self.side_open(panel):
+            return
+        confirm = self.open_side(tv("trakt_title"), None, note=tv("trakt_disconnect_confirm"))
+        confirm.trakt_confirm = True
+        self.fill_side(confirm, [
+            option(tv("common_cancel"), self.back_side, keep=True),
+            option(tv("trakt_disconnect"),
+                   do=lambda: self._trakt_confirm_disconnect(epoch, root, panel, confirm), keep=True),
+        ], note=tv("trakt_disconnect_confirm"))
+
+    def _trakt_confirm_disconnect(self, epoch, root, panel, confirm):
+        if self._menus and self._menus[-1] is confirm:
+            self.back_side()
+        self._start_trakt(epoch, root, panel, "disconnect")
 
     def _open_choice(self, epoch, section, field, choices):
         if field == "homeLayout":
@@ -304,13 +802,29 @@ class SettingsMixin:
             "stillWatching": tv("settings_still_watching"),
             "streamSort": tv("settings_stream_sort"),
             "streamSortAway": tv("settings_stream_sort_away"),
+            "upNextAt": tv("settings_up_next_at"),
+            "deviceStreamSort": tv("settings_stream_sort_device"),
+            "deviceStreamSortAway": tv("settings_stream_sort_away_device"),
         }[field]
-        current = self._choice_current(field)
+        if field in ("deviceStreamSort", "deviceStreamSortAway"):
+            choices = [("", tv("settings_stream_sort_device_account"))] + self._stream_sort_choices()
+            current = self._valid_device_sort(field)
+        else:
+            current = self._choice_current(field)
         menu = self.open_side(title, None)
         options = [option(label, do=lambda value=value: self._pick(epoch, section, field, value),
                           on=value == current, keep=True)
                    for value, label in choices]
-        self.fill_side(menu, options)
+        self.fill_side(menu, options, note=self._choice_note(field))
+
+    @staticmethod
+    def _choice_note(field):
+        return {
+            "streamSort": tv("settings_default_rules_hint"),
+            "deviceStreamSort": tv("settings_stream_sort_device_hint"),
+            "streamSortAway": tv("settings_stream_sort_away_hint"),
+            "deviceStreamSortAway": tv("settings_stream_sort_away_device_hint"),
+        }.get(field, "")
 
     def _choice_current(self, field):
         value = self._value(field, "")
@@ -325,12 +839,20 @@ class SettingsMixin:
         if field == "startView":
             value = str(value or "home")
             return value if value in START_VIEWS else "home"
+        if field == "upNextAt":
+            value = str(value or "end")
+            return value if value in UP_NEXT else "end"
         return value
 
     def _pick(self, epoch, section, field, value):
-        if self.side_open(section) and epoch == self._settings_epoch:
-            self.back_side()
-            self._write_setting(epoch, section, field, value)
+        if not (self.side_open(section) and epoch == self._settings_epoch):
+            return
+        self.back_side()
+        if field in ("deviceStreamSort", "deviceStreamSortAway"):
+            self._device_prefs().set(field, value or None)
+            self._render_section(section, epoch)
+            return
+        self._write_setting(epoch, section, field, value)
 
     def _write_setting(self, epoch, menu, field, value):
         root = self._root_menu()
@@ -394,7 +916,10 @@ class SettingsMixin:
         if field == "startView":
             value = said.get(field, "home")
             return value if value in START_VIEWS else "home"
-        if field in ("hideSpoilers",):
+        if field == "upNextAt":
+            value = said.get(field, "end")
+            return value if value in UP_NEXT else "end"
+        if field in ("hideSpoilers", "skipSegmentsAuto"):
             return bool(said.get(field, False))
         return said.get(field, self._settings.get(field))
 
@@ -491,6 +1016,59 @@ class SettingsMixin:
         if value not in STILL_WATCHING:
             value = "3"
         return self._still_watching_value(value)
+
+    def _up_next_value(self):
+        value = str(self._value("upNextAt", "end") or "end")
+        return value if value in UP_NEXT else "end"
+
+    @staticmethod
+    def _up_next_label(value):
+        if value == "end":
+            return tv("settings_up_next_end")
+        if value.startswith("pct") and value[3:] in ("97", "98", "99"):
+            return tv("settings_up_next_percent") % int(value[3:])
+        if value == "sec30":
+            return tv("settings_up_next_seconds") % 30
+        return tv("settings_up_next_minutes") % {"sec60": 1, "sec120": 2, "sec180": 3}.get(value, 3)
+
+    def _device_prefs(self):
+        return DevicePreferences(os.path.join(self.profile_folder, "device.json"))
+
+    def _device_name(self):
+        return self._device_prefs().get("deviceName")
+
+    def _profile_ids(self):
+        return [str(one.get("id")) for one in self._settings_profiles if isinstance(one, dict) and one.get("id")]
+
+    def _valid_device_sort(self, field):
+        value = self._device_prefs().get(field) or ""
+        if value in ("size-desc", "size-asc", "addon"):
+            return value
+        if value.startswith("rule:") and len(value) > 5:
+            profiles = self._profile_ids()
+            if not profiles or value[5:] in profiles:
+                return value
+        return ""
+
+    @staticmethod
+    def _app_version():
+        return str(ADDON.getAddonInfo("version") or "")
+
+    @staticmethod
+    def _differs_in_minor(app, server):
+        own, theirs = str(app or "").strip().split("."), str(server or "").strip().split(".")
+        if len(own) < 2 or len(theirs) < 2:
+            return False
+        try:
+            return (int(own[0]), int(own[1])) != (int(theirs[0]), int(theirs[1]))
+        except ValueError:
+            return False
+
+    def _version_warning(self):
+        app, server = self._app_version(), self._settings_server
+        if server and self._differs_in_minor(app, server):
+            return tv("tv_version_mismatch") % (server, app)
+        return ""
 
     def _profile_name(self, profile):
         known = PROFILE_NAMES.get(str(profile.get("nameKey") or ""))

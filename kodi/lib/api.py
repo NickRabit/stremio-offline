@@ -8,6 +8,8 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
+from .device import DevicePreferences, FIXED, effective_order
+
 SESSION_COOKIE = "stremio_offline_session"
 DEVICE_COOKIE = "stremio_offline_device"
 
@@ -62,11 +64,14 @@ def normalize_address(text):
 
 
 class Client:
-    def __init__(self, base, cookie_file=None, device="Kodi", timeout=20):
+    def __init__(self, base, cookie_file=None, device="Kodi", timeout=20, preferences=None):
         self.base = base
         self.cookie_file = cookie_file
         self.device = device
         self.timeout = timeout
+        self.preferences = preferences or DevicePreferences(
+            os.path.join(os.path.dirname(cookie_file), "device.json") if cookie_file else None)
+        self.away = False
         self._lock = threading.Lock()
         self._cookies = {}
         self._cookie_epoch = 0
@@ -104,7 +109,7 @@ class Client:
             device = self._cookies.get(DEVICE_COOKIE)
         if not device:
             return None
-        other = Client(self.base, None, self.device, self.timeout)
+        other = Client(self.base, None, self.device, self.timeout, self.preferences)
         other._cookies = {DEVICE_COOKIE: device}
         return other
 
@@ -138,6 +143,11 @@ class Client:
         full = self.base + path if path.startswith("/") and not path.startswith("//") else urljoin(self.base + "/", path)
         return full if origin(full) == origin(self.base) else None
 
+    @property
+    def device_name(self):
+        """This device's name in the server's device list, or the add-on's default label."""
+        return self.preferences.get("deviceName") or self.device
+
     def _keep(self, headers, epoch=None, rotate=False):
         fresh = headers.get_all("Set-Cookie") or []
         if not fresh:
@@ -163,7 +173,7 @@ class Client:
         full = self.url(path)
         if not full:
             raise ApiError(0, "foreign", "The address is not on this server.")
-        headers = {"Accept": "*/*", "X-Device-Name": quote(self.device), "X-Artwork": "proxied"}
+        headers = {"Accept": "*/*", "X-Device-Name": quote(self.device_name), "X-Artwork": "proxied"}
         data = None
         if body is not None:
             data = json.dumps(body).encode("utf-8")
@@ -176,6 +186,9 @@ class Client:
         try:
             with self._opener.open(request, timeout=timeout or self.timeout) as answer:
                 self._keep(answer.headers, cookie_epoch, rotate)
+                where = answer.headers.get("x-network")
+                if where in ("home", "away"):
+                    self.away = where == "away"
                 return answer.read()
         except urllib.error.HTTPError as error:
             with error:
@@ -220,11 +233,25 @@ class Client:
             raise ApiError(0, "not-the-app", "The answer is not from Stremio Offline.")
         return said
 
+    def server_version(self):
+        """The version the server reports, or an empty string when it names none."""
+        said = self.status()
+        version = said.get("version") if isinstance(said, dict) else None
+        return version.strip() if isinstance(version, str) else ""
+
+    def network(self):
+        """Whether the server sees this device outside the home network."""
+        said = self.json("/api/network")
+        if not isinstance(said, dict) or not isinstance(said.get("away"), bool):
+            raise ApiError(0, "not-the-app", "The answer is not from Stremio Offline.")
+        self.away = said["away"]
+        return self.away
+
     def me(self):
         return self.json("/api/auth/me")
 
     def pair_start(self):
-        return self.json("/api/auth/pair/start", {"deviceLabel": self.device[:80]})
+        return self.json("/api/auth/pair/start", {"deviceLabel": self.device_name[:80]})
 
     def pair_poll(self, token):
         return self.json("/api/auth/pair/poll", {"pollToken": token})
@@ -481,6 +508,9 @@ class Client:
     def search_state(self):
         return self.json("/api/search/state")
 
+    def clear_search_history(self):
+        return self.json("/api/search/history", method="DELETE")
+
     def record_search(self, query):
         return self.json("/api/search/history", {"query": query})
 
@@ -491,13 +521,20 @@ class Client:
         return self.json("/api/person/search?" + urlencode({"query": query}))
 
     def source_order(self):
-        """The account's source order: a rule's id, "size-desc", "size-asc" or "addon"."""
-        order = str(self.json("/api/settings").get("streamSort") or "")
-        self._source_profile_list = self.json("/api/source-profiles").get("profiles") or []
-        profiles = [one.get("id") for one in self._source_profile_list]
-        if order.startswith("rule:") and order[5:] in profiles:
-            return order[5:]
-        return order if order in ("size-desc", "size-asc", "addon") else (profiles[0] if profiles else "size-desc")
+        """The source order for playback: this device's own when set, else the account's."""
+        settings = self.json("/api/settings")
+        settings = settings if isinstance(settings, dict) else {}
+        answer = self.json("/api/source-profiles")
+        self._source_profile_list = (answer.get("profiles") or []) if isinstance(answer, dict) else []
+        profiles = [str(one.get("id")) for one in self._source_profile_list if isinstance(one, dict) and one.get("id")]
+        wire = effective_order(
+            settings.get("streamSort"), settings.get("streamSortAway"),
+            self.preferences.get("deviceStreamSort"), self.preferences.get("deviceStreamSortAway"),
+            profiles, self.away)
+        if wire.startswith("rule:"):
+            name = wire[5:]
+            return name if not profiles or name in profiles else profiles[0]
+        return wire if wire in FIXED else (profiles[0] if profiles else "size-desc")
 
     def source_profiles(self):
         if self._source_profile_list is None:
@@ -508,6 +545,27 @@ class Client:
     def settings(self):
         answer = self.json("/api/settings")
         return answer if isinstance(answer, dict) else {}
+
+    def trackers(self):
+        answer = self.json("/api/trackers")
+        if not isinstance(answer, dict):
+            raise ApiError(0, "not-the-app", "The answer is not from Stremio Offline.")
+        return answer
+
+    def start_trakt_connect(self):
+        return self.json("/api/trackers/trakt/connect", {}, method="POST")
+
+    def trakt_connect_status(self):
+        return self.json("/api/trackers/trakt/connect")
+
+    def cancel_trakt_connect(self):
+        return self.json("/api/trackers/trakt/connect", method="DELETE")
+
+    def disconnect_trakt(self):
+        return self.json("/api/trackers/trakt", method="DELETE")
+
+    def sync_trakt(self):
+        return self.json("/api/trackers/trakt/sync", {}, method="POST")
 
     def stream_sources(self, kind, title_id):
         return self.json("/api/stream-sources/%s/%s" % (quote(kind, safe=""), quote(title_id, safe=""))) or []

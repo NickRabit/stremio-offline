@@ -534,6 +534,9 @@ class RemoteBackend(Backend):
             item_id = self.view.by_pair.get(pair) if pair else None
         return [lambda: self.real.remote_sources(self.view.library_id, item_id)] if item_id else []
 
+    def source_order(self):
+        return self.real.source_order()
+
     def aim(self, card, target):
         item = self.view.title_id if self.view.kind == "movie" else self.view.by_pair.get((target["season"], target["episode"]))
         if not item:

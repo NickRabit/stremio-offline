@@ -1,11 +1,15 @@
 """Account settings, Home layout, profile switching and the rail picture."""
 
+import atexit
+import json
+import shutil
 import tempfile
 import threading
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
+from urllib.parse import quote
 
 from . import fake_kodi
 
@@ -14,7 +18,9 @@ fake_kodi.install()
 import xbmcgui  # noqa: E402
 
 from lib.api import ApiError, Client as ApiClient  # noqa: E402
-from lib import app  # noqa: E402
+from lib import app, settings as made_settings  # noqa: E402
+from lib.backends import RemoteBackend  # noqa: E402
+from lib.device import DevicePreferences, effective_order  # noqa: E402
 from lib.page import RowsPage  # noqa: E402
 from lib.profiles import ProfileChooser  # noqa: E402
 from lib.sections import HOME, Railed  # noqa: E402
@@ -90,6 +96,10 @@ def echo_settings(values):
     return lambda patch: {**values, **patch}
 
 
+_PROFILE_ROOT = tempfile.mkdtemp(prefix="kodi-settings-")
+atexit.register(shutil.rmtree, _PROFILE_ROOT, True)
+
+
 def page(**answers):
     values = dict(settings=SETTINGS, languages=LANGUAGES, source_profiles=PROFILES, home_layout=LAYOUT,
                   me=ACCOUNT, profiles=PROFILE_ANSWER, update_settings=echo_settings(SETTINGS))
@@ -97,7 +107,9 @@ def page(**answers):
     client = Client(**values)
     client.base = "http://box:8090"
     session = PageSession(client, {"username": "Ada"})
-    made = PanelPage(session=session)
+    folder = tempfile.mkdtemp(dir=_PROFILE_ROOT)
+    made = PanelPage(session=session, profile=folder)
+    made.profile_folder = folder
     made.onInit()
     return made
 
@@ -195,12 +207,18 @@ class SettingsListTest(unittest.TestCase):
 
         made.back_side()
         press(made, "Playback")
-        self.assertEqual((labels(made), unders(made)), (["Still watching?"], ["After 4 episodes"]))
+        self.assertEqual((labels(made), unders(made)), (
+            ["Offer the next episode", "Still watching?", "Skip intro and recap automatically"],
+            ["When the episode ends", "After 4 episodes", "Off"],
+        ))
 
         made.back_side()
         press(made, "Source selection")
-        self.assertEqual(labels(made), ["Default source order", "Away from home"])
-        self.assertEqual(unders(made), ["Balanced", "Smallest first"])
+        self.assertEqual(labels(made), [
+            "Default source order", "On this device", "Away from home", "Away from home on this device",
+            "This device is now at home.",
+        ])
+        self.assertEqual(unders(made), ["Balanced", "Same as account", "Smallest first", "Same as account", ""])
 
     def test_each_choice_sends_only_that_setting_and_changes_the_row_at_once(self):
         made = page()
@@ -226,7 +244,7 @@ class SettingsListTest(unittest.TestCase):
         press(made, "Playback")
         press(made, "Still watching?")
         press(made, "After 5 episodes")
-        self.assertEqual(unders(made), ["After 5 episodes"])
+        self.assertEqual(unders(made), ["When the episode ends", "After 5 episodes", "Off"])
         asked(made, ("update_settings", {"stillWatching": "5"}))
 
         made.back_side()
@@ -241,7 +259,7 @@ class SettingsListTest(unittest.TestCase):
         press(made, "Source selection")
         press(made, "Away from home")
         press(made, "Same as at home")
-        self.assertEqual(unders(made)[1], "Same as at home")
+        self.assertEqual(unders(made)[2], "Same as at home")
         asked(made, ("update_settings", {"streamSortAway": ""}))
 
     def test_toggles_write_booleans_and_a_failure_restores_the_old_value(self):
@@ -332,7 +350,7 @@ class SettingsListTest(unittest.TestCase):
 
         open_settings(made)
         press(made, "About")
-        self.assertEqual(labels(made), ["Version", "Server address", "Diagnostics"])
+        self.assertEqual(labels(made), ["Device name", "Version", "Server address", "Diagnostics"])
         press(made, "Diagnostics")
         self.assertEqual((made.getProperty("side.title"), labels(made)), ("Diagnostics", []))
         self.assertIn("add-on:", made.getProperty("side.note"))
@@ -425,7 +443,7 @@ class ProfileTest(unittest.TestCase):
         made = page(**answers)
         open_settings(made)
         press(made, "Account")
-        self.assertEqual(labels(made), ["Server address", "Account", "Change picture", "Switch profile"])
+        self.assertEqual(labels(made), ["Server address", "Account", "Profile picture", "Switch profile"])
         press(made, "Switch profile")
         self.assertTrue(until(lambda: "Bob" in labels(made)))
         return made
@@ -490,7 +508,7 @@ class ProfileTest(unittest.TestCase):
         made.back_side()
         gate.set()
         time.sleep(0.05)
-        self.assertEqual(labels(made), ["Server address", "Account", "Change picture", "Switch profile"])
+        self.assertEqual(labels(made), ["Server address", "Account", "Profile picture", "Switch profile"])
 
         made = page(profiles=lambda: ApiError(502, "x", "No"))
         open_settings(made)
@@ -510,10 +528,10 @@ class ProfileTest(unittest.TestCase):
         fake_kodi.Dialog.answers[:] = ["1111"]
         press(made, "Bob")
         made.back_side()
-        self.assertEqual(labels(made), ["Server address", "Account", "Change picture", "Switch profile"])
+        self.assertEqual(labels(made), ["Server address", "Account", "Profile picture", "Switch profile"])
         gate.set()
         time.sleep(0.05)
-        self.assertEqual(labels(made), ["Server address", "Account", "Change picture", "Switch profile"])
+        self.assertEqual(labels(made), ["Server address", "Account", "Profile picture", "Switch profile"])
         self.assertEqual(made.getProperty("side.note"), "")
 
     def test_a_real_session_expiry_is_still_raised_for_the_page_to_sign_out(self):
@@ -657,7 +675,7 @@ class AccountActionsTest(unittest.TestCase):
             with mock.patch("lib.settings.FOLDER", folder), mock.patch("lib.sections.FOLDER", folder):
                 open_settings(made)
                 press(made, "Account")
-                press(made, "Change picture")
+                press(made, "Profile picture")
                 self.assertTrue(until(lambda: labels(made) == ["Use the initial", "cat-face", "dog-face"]))
                 self.assertEqual(made.getControl(90).items[1].art["icon"], str(media / "cat-face.png"))
                 made.getControl(90).selectItem(1)
@@ -673,13 +691,573 @@ class AccountActionsTest(unittest.TestCase):
         made.session.account = {"username": "Ada", "avatar": {"kind": "preset", "id": "dog-face"}}
         open_settings(made)
         press(made, "Account")
-        press(made, "Change picture")
+        press(made, "Profile picture")
         self.assertTrue(until(lambda: "cat-face" in labels(made)))
         made.getControl(90).selectItem(1)
         made.onClick(90)
         self.assertTrue(until(lambda: made.getProperty("side.note") ==
                               "The server is not answering. Check the address and that the server is running."))
         self.assertEqual(made.session.account["avatar"]["id"], "dog-face")
+
+
+class SettingsRowsTest(unittest.TestCase):
+    def setUp(self):
+        fake_kodi.Dialog.said.clear()
+        fake_kodi.Dialog.answers.clear()
+        fake_kodi.Dialog.asked.clear()
+
+    def test_up_next_choices_and_skip_segments_use_tv_labels_and_patch_the_account(self):
+        made = page(settings={**SETTINGS, "upNextAt": "pct98", "skipSegmentsAuto": True})
+        open_settings(made)
+        press(made, "Playback")
+        self.assertEqual(labels(made), [
+            "Offer the next episode", "Still watching?", "Skip intro and recap automatically",
+        ])
+        self.assertEqual(unders(made), ["At 98 %", "After 4 episodes", "On"])
+
+        press(made, "Offer the next episode")
+        self.assertEqual(labels(made), [
+            "When the episode ends", "At 97 %", "At 98 %", "At 99 %",
+            "30 s before the end", "1 min before the end", "2 min before the end", "3 min before the end",
+        ])
+        self.assertEqual(made.getControl(90).items[2].properties.get("on"), "1")
+        press(made, "2 min before the end")
+        self.assertEqual(unders(made)[0], "2 min before the end")
+        asked(made, ("update_settings", {"upNextAt": "sec120"}))
+
+        press(made, "Skip intro and recap automatically")
+        asked(made, ("update_settings", {"skipSegmentsAuto": False}))
+        self.assertTrue(until(lambda: unders(made)[2] == "Off"))
+
+    def test_a_refused_up_next_choice_goes_back_and_a_late_toggle_does_not_win(self):
+        gate = threading.Event()
+
+        def update(patch):
+            if "upNextAt" in patch:
+                gate.wait(3)
+                raise ApiError(500, "x", "No")
+            return {**SETTINGS, **patch}
+
+        made = page(settings={**SETTINGS, "upNextAt": "pct98"}, update_settings=update)
+        open_settings(made)
+        press(made, "Playback")
+        press(made, "Offer the next episode")
+        press(made, "30 s before the end")
+        self.assertEqual(unders(made)[0], "30 s before the end")
+        gate.set()
+        self.assertTrue(until(lambda: unders(made)[0] == "At 98 %"))
+        self.assertTrue(until(lambda: "Something went wrong" in made.getProperty("side.note")))
+
+        gate, calls = threading.Event(), []
+
+        def toggle(patch):
+            calls.append(patch)
+            if len(calls) == 1:
+                gate.wait(3)
+                return {**SETTINGS, "skipSegmentsAuto": True}
+            return {**SETTINGS, "skipSegmentsAuto": False}
+
+        made = page(update_settings=toggle)
+        open_settings(made)
+        press(made, "Playback")
+        press(made, "Skip intro and recap automatically")
+        press(made, "Skip intro and recap automatically")
+        self.assertEqual(unders(made)[2], "Off")
+        gate.set()
+        self.assertTrue(until(lambda: len(calls) == 2))
+        time.sleep(0.05)
+        self.assertEqual(unders(made)[2], "Off")
+
+    def test_resume_open_uses_the_tv_words_and_values(self):
+        made = page(settings={**SETTINGS, "resumeOpen": "play"})
+        open_settings(made)
+        press(made, "Appearance and browsing")
+        row = labels(made).index("Selecting a Continue watching card")
+        self.assertEqual(unders(made)[row], "Play from where you stopped")
+        press(made, "Selecting a Continue watching card")
+        asked(made, ("update_settings", {"resumeOpen": "detail"}))
+        self.assertEqual(unders(made)[row], "Open the title detail")
+
+    def test_clear_search_history_shows_only_with_history_and_clears_with_the_tv_question(self):
+        for search, shown in (
+            (None, False),
+            ({"saveHistory": False, "recent": [{"query": "Heat"}]}, False),
+            ({"saveHistory": True, "recent": []}, False),
+            ({"recent": [{"query": "Heat"}]}, True),
+        ):
+            made = page(search_state=search)
+            open_settings(made)
+            press(made, "Appearance and browsing")
+            self.assertEqual("Clear search history" in labels(made), shown, search)
+
+        made = page(search_state={"saveHistory": True, "recent": [{"query": "Heat"}]},
+                    clear_search_history={"saveHistory": True, "recent": []})
+        open_settings(made)
+        press(made, "Appearance and browsing")
+        self.assertEqual(labels(made)[-1], "Clear search history")
+        self.assertEqual(unders(made)[-1], "Your watch history stays.")
+        press(made, "Clear search history")
+        self.assertEqual((made.getProperty("side.title"), made.getProperty("side.note")),
+                         ("Search history", "Delete your search history?"))
+        self.assertEqual(labels(made), ["Cancel", "Clear search history"])
+        press(made, "Cancel")
+        self.assertIn("Clear search history", labels(made))
+        press(made, "Clear search history")
+        press(made, "Clear search history")
+        asked(made, ("clear_search_history",))
+        self.assertTrue(until(lambda: "Search history deleted." in fake_kodi.Dialog.said))
+        self.assertTrue(until(lambda: "Clear search history" not in labels(made)))
+
+    def test_a_refused_or_late_clear_search_answer_keeps_the_panel_honest(self):
+        gate = threading.Event()
+
+        def clear():
+            gate.wait(3)
+            raise ApiError(500, "x", "No")
+
+        made = page(search_state={"saveHistory": True, "recent": [{"query": "Heat"}]},
+                    clear_search_history=clear)
+        open_settings(made)
+        press(made, "Appearance and browsing")
+        press(made, "Clear search history")
+        press(made, "Clear search history")
+        self.assertNotIn("Clear search history", labels(made))
+        gate.set()
+        self.assertTrue(until(lambda: "Clear search history" in labels(made)))
+        self.assertTrue(until(lambda: "Something went wrong" in made.getProperty("side.note")))
+
+        gate, answered = threading.Event(), []
+
+        def late():
+            gate.wait(3)
+            answered.append(True)
+            return {"saveHistory": True, "recent": []}
+
+        fake_kodi.Dialog.said.clear()
+        made = page(search_state={"saveHistory": True, "recent": [{"query": "Heat"}]},
+                    clear_search_history=late)
+        open_settings(made)
+        press(made, "Appearance and browsing")
+        press(made, "Clear search history")
+        press(made, "Clear search history")
+        asked(made, ("clear_search_history",))
+        made.close_side()
+        gate.set()
+        self.assertTrue(until(lambda: answered))
+        time.sleep(0.05)
+        self.assertFalse(made.side_open())
+        self.assertNotIn("Search history deleted.", fake_kodi.Dialog.said)
+
+    def test_device_source_order_rows_are_kept_in_the_profile_and_never_patched(self):
+        made = page(network=True)
+        open_settings(made)
+        press(made, "Source selection")
+        self.assertEqual(labels(made), [
+            "Default source order", "On this device", "Away from home", "Away from home on this device",
+            "This device is now away from home.",
+        ])
+        self.assertEqual(unders(made), ["Balanced", "Same as account", "Smallest first", "Same as account", ""])
+
+        press(made, "On this device")
+        self.assertEqual((made.getProperty("side.title"), made.getProperty("side.note")),
+                         ("On this device", "Only for playback on this device. Downloads keep the account's rules."))
+        self.assertEqual(labels(made)[:2], ["Same as account", "Balanced"])
+        self.assertEqual(made.getControl(90).items[0].properties.get("on"), "1")
+        press(made, "Travel")
+        self.assertEqual(unders(made)[1], "Travel")
+        self.assertEqual(json.loads((Path(made.profile_folder) / "device.json").read_text("utf-8")),
+                         {"deviceStreamSort": "rule:travel"})
+        press(made, "Away from home on this device")
+        self.assertEqual(made.getProperty("side.note"),
+                         "Only for playback on this device outside the home network.")
+        press(made, "Largest first")
+        self.assertEqual(unders(made)[3], "Largest first")
+        self.assertEqual(json.loads((Path(made.profile_folder) / "device.json").read_text("utf-8")),
+                         {"deviceStreamSort": "rule:travel", "deviceStreamSortAway": "size-desc"})
+        self.assertNotIn("update_settings", [call[0] for call in made.client.asked])
+
+        made = page(network=True)
+        Path(made.profile_folder, "device.json").write_text(
+            json.dumps({"deviceStreamSort": "rule:gone", "deviceStreamSortAway": "recommended"}), "utf-8")
+        open_settings(made)
+        press(made, "Source selection")
+        self.assertEqual(unders(made)[1], "Same as account")
+        self.assertEqual(unders(made)[3], "Same as account")
+        press(made, "On this device")
+        self.assertEqual(made.getControl(90).items[0].properties.get("on"), "1")
+
+        made = page(network=False)
+        open_settings(made)
+        press(made, "Source selection")
+        self.assertEqual(labels(made)[-1], "This device is now at home.")
+
+    def test_device_name_is_kept_on_the_device_and_announced_with_a_me_call(self):
+        made = page()
+        open_settings(made)
+        press(made, "About")
+        self.assertEqual(labels(made)[:2], ["Device name", "Version"])
+        self.assertEqual(unders(made)[0], "e.g. Living room TV")
+        press(made, "Device name")
+        self.assertEqual((made.getProperty("side.title"), made.getProperty("side.note")),
+                         ("Device name", "Shown in the list of signed-in devices and in the sign-in history. Kept on this device."))
+        self.assertEqual(labels(made), ["Device name", "Clear name"])
+        self.assertEqual(made.getControl(90).items[1].properties.get("off"), "1")
+        self.assertEqual(unders(made)[0], "e.g. Living room TV")
+
+        fake_kodi.Dialog.answers[:] = ["  Living room  "]
+        press(made, "Device name")
+        self.assertTrue(until(lambda: made.getProperty("side.title") == "About"))
+        self.assertEqual(unders(made)[0], "Living room")
+        self.assertEqual(json.loads((Path(made.profile_folder) / "device.json").read_text("utf-8")),
+                         {"deviceName": "Living room"})
+        self.assertTrue(until(lambda: len([call for call in made.client.asked if call[0] == "me"]) >= 2))
+
+        press(made, "Device name")
+        self.assertEqual(made.getControl(90).items[1].properties.get("off"), None)
+        press(made, "Clear name")
+        self.assertEqual(unders(made)[0], "e.g. Living room TV")
+        self.assertEqual(json.loads((Path(made.profile_folder) / "device.json").read_text("utf-8")), {})
+        asked(made, ("me",))
+
+    def test_a_failed_or_late_device_name_announcement_leaves_the_local_name(self):
+        gate, me_calls = threading.Event(), []
+
+        def me():
+            me_calls.append(True)
+            if len(me_calls) > 1:
+                gate.wait(3)
+                raise ApiError(500, "x", "No")
+            return ACCOUNT
+
+        made = page(me=me)
+        open_settings(made)
+        press(made, "About")
+        press(made, "Device name")
+        fake_kodi.Dialog.answers[:] = ["Studio"]
+        press(made, "Device name")
+        self.assertTrue(until(lambda: len(me_calls) == 2))
+        self.assertEqual(unders(made)[0], "Studio")
+        made.close_side()
+        gate.set()
+        time.sleep(0.05)
+        self.assertFalse(made.side_open())
+        self.assertIsNone(made.session.left)
+        self.assertEqual(json.loads((Path(made.profile_folder) / "device.json").read_text("utf-8")),
+                         {"deviceName": "Studio"})
+
+    def test_version_row_shows_the_addon_and_the_server_and_warns_on_a_minor_mismatch(self):
+        def getinfo(name):
+            return "0.8.80" if name == "version" else tempfile.gettempdir()
+
+        with mock.patch.object(made_settings.ADDON, "getAddonInfo", side_effect=getinfo):
+            made = page(server_version="0.8.83")
+            open_settings(made)
+            press(made, "About")
+            self.assertEqual(unders(made)[1], "App 0.8.80 · server 0.8.83")
+            self.assertEqual(made.getProperty("side.note"), "")
+
+            made = page(server_version="0.9.1")
+            open_settings(made)
+            press(made, "About")
+            self.assertEqual(unders(made)[1], "App 0.8.80 · server 0.9.1")
+            self.assertEqual(made.getProperty("side.note"),
+                             "The server runs 0.9.1, this app is 0.8.80. Update the one that is older.")
+
+            made = page(server_version=None)
+            open_settings(made)
+            press(made, "About")
+            self.assertEqual(unders(made)[1], "0.8.80")
+            self.assertEqual(made.getProperty("side.note"), "")
+
+
+class TraktSettingsTest(unittest.TestCase):
+    def setUp(self):
+        fake_kodi.Dialog.said.clear()
+        fake_kodi.Dialog.answers.clear()
+        fake_kodi.Dialog.asked.clear()
+
+    @staticmethod
+    def overview(links=None, enabled=True):
+        return {"enabled": enabled, "clientIdConfigured": True, "keyAvailable": True, "links": links or []}
+
+    def test_trakt_row_is_hidden_for_a_child_and_for_a_server_without_trackers(self):
+        made = page(me={**ACCOUNT, "child": True}, trackers=self.overview())
+        open_settings(made)
+        press(made, "Account")
+        self.assertNotIn("Trakt", labels(made))
+        self.assertNotIn("trackers", [call[0] for call in made.client.asked])
+
+        for answer in (ApiError(404, "err.trackersUnavailable"), ApiError(403, "x")):
+            made = page(trackers=answer)
+            open_settings(made)
+            press(made, "Account")
+            self.assertNotIn("Trakt", labels(made))
+
+        made = page(trackers=ApiError(500, "x", "No"))
+        open_settings(made)
+        press(made, "Account")
+        self.assertIn("Trakt", labels(made))
+        self.assertEqual(unders(made)[labels(made).index("Trakt")], "Something went wrong (500)")
+
+    def test_trakt_row_shows_capability_linked_and_unlinked_states(self):
+        cases = (
+            ({"enabled": False}, "Trakt needs the database storage of this server."),
+            ({"enabled": True, "clientIdConfigured": False}, "No Trakt app is set up on this server yet."),
+            ({"enabled": True, "clientIdConfigured": True, "keyAvailable": False},
+             "The server's secret key is not available, so Trakt cannot be connected."),
+            (self.overview(), "Not connected."),
+            (self.overview([{"provider": "trakt", "serviceUserName": "Ada"}]), "Connected as Ada."),
+        )
+        for answer, value in cases:
+            made = page(trackers=answer)
+            open_settings(made)
+            press(made, "Account")
+            self.assertEqual(unders(made)[labels(made).index("Trakt")], value)
+
+    def test_trakt_connect_shows_the_code_and_address_and_polls_until_linked(self):
+        overview = self.overview()
+        linked = self.overview([{"provider": "trakt", "serviceUserName": "Ada", "state": "ok", "pending": 2,
+                                 "couldNotSend": 1, "lastSyncAt": "2026-12-26T01:02:03.000Z", "skipped": 3}])
+        linked_now = {"value": False}
+        statuses = [
+            {"status": "none"},
+            {"status": "pending", "userCode": "ABCD-1234", "verificationUrl": "https://trakt.tv/activate"},
+            {"status": "linked", "serviceUserName": "Ada"},
+        ]
+
+        def trackers():
+            return linked if linked_now["value"] else overview
+
+        def status():
+            answer = statuses.pop(0)
+            if answer.get("status") == "linked":
+                linked_now["value"] = True
+            return answer
+
+        made = page(trackers=trackers, trakt_connect_status=status,
+                    start_trakt_connect={"status": "pending", "userCode": "ABCD-1234",
+                                         "verificationUrl": "https://trakt.tv/activate"})
+        open_settings(made)
+        press(made, "Account")
+        press(made, "Trakt")
+        self.assertTrue(until(lambda: made.getProperty("side.title") == "Trakt"
+                              and "Connect Trakt" in labels(made)))
+        self.assertEqual(made.getProperty("side.note"), "Not connected.")
+        with mock.patch("lib.settings.TRAKT_POLL", 0.01):
+            press(made, "Connect Trakt")
+            self.assertTrue(until(lambda: "ABCD-1234" in made.getProperty("side.note")))
+            note = made.getProperty("side.note")
+            self.assertIn("Open the link on your phone or computer and enter this code:", note)
+            self.assertIn("https://trakt.tv/activate", note)
+            self.assertIn("Waiting for approval…", note)
+            self.assertIn("Cancel", labels(made))
+            self.assertTrue(until(lambda: "Connected as Ada." in labels(made), seconds=5))
+        self.assertIn("Sync now", labels(made))
+        self.assertIn("Disconnect", labels(made))
+        self.assertIn("2 waiting to be sent", labels(made))
+        self.assertIn("1 could not be sent", labels(made))
+        self.assertIn("Not taken over (no IMDb or TMDB id): 3", labels(made))
+
+    def test_trakt_connect_failure_and_a_late_answer_stay_out_of_a_closed_panel(self):
+        made = page(trackers=self.overview(), trakt_connect_status={"status": "none"},
+                    start_trakt_connect=ApiError(502, "x", "No"))
+        open_settings(made)
+        press(made, "Account")
+        press(made, "Trakt")
+        self.assertTrue(until(lambda: labels(made)[0] == "Connect Trakt"))
+        press(made, "Connect Trakt")
+        self.assertTrue(until(lambda: "Something went wrong (502)" in made.getProperty("side.note")))
+
+        gate = threading.Event()
+
+        def start():
+            gate.wait(3)
+            return {"status": "pending", "userCode": "LATE", "verificationUrl": "https://trakt.tv/activate"}
+
+        made = page(trackers=self.overview(), trakt_connect_status={"status": "none"}, start_trakt_connect=start)
+        open_settings(made)
+        press(made, "Account")
+        press(made, "Trakt")
+        self.assertTrue(until(lambda: labels(made)[0] == "Connect Trakt"))
+        press(made, "Connect Trakt")
+        asked(made, ("start_trakt_connect",))
+        made.back_side()
+        gate.set()
+        time.sleep(0.05)
+        self.assertEqual(made.getProperty("side.title"), "Account")
+        self.assertEqual(unders(made)[labels(made).index("Trakt")], "Not connected.")
+
+    def test_trakt_disconnect_asks_and_then_refreshes_the_panel_and_row(self):
+        linked = {"provider": "trakt", "serviceUserName": "Ada", "state": "ok", "pending": 0, "couldNotSend": 0}
+        still_linked = {"value": True}
+
+        def trackers():
+            return self.overview([linked]) if still_linked["value"] else self.overview()
+
+        def disconnect():
+            still_linked["value"] = False
+
+        made = page(trackers=trackers, trakt_connect_status={"status": "none"},
+                    disconnect_trakt=disconnect)
+        open_settings(made)
+        press(made, "Account")
+        press(made, "Trakt")
+        self.assertTrue(until(lambda: "Connected as Ada." in labels(made)))
+        press(made, "Disconnect")
+        self.assertEqual(made.getProperty("side.note"),
+                         "Disconnect Trakt? What was already sent stays on Trakt.")
+        self.assertEqual(labels(made), ["Cancel", "Disconnect"])
+        press(made, "Cancel")
+        self.assertIn("Connected as Ada.", labels(made))
+        press(made, "Disconnect")
+        press(made, "Disconnect")
+        asked(made, ("disconnect_trakt",))
+        self.assertTrue(until(lambda: made.getProperty("side.note") == "Not connected."))
+        self.assertIn("Connect Trakt", labels(made))
+        made.back_side()
+        self.assertEqual(unders(made)[labels(made).index("Trakt")], "Not connected.")
+
+    def test_trakt_sync_now_reads_the_history_and_polls_until_synced(self):
+        linked = {"provider": "trakt", "serviceUserName": "Ada", "state": "ok", "pending": 0,
+                  "couldNotSend": 0, "lastSyncAt": "2026-12-26T01:02:03.000Z"}
+        left = {"value": 0}
+
+        def trackers():
+            if left["value"] > 0:
+                left["value"] -= 1
+                return self.overview([dict(linked, syncing=True)])
+            return self.overview([dict(linked, syncing=False)])
+
+        def sync():
+            left["value"] = 2
+
+        made = page(trackers=trackers, trakt_connect_status={"status": "none"}, sync_trakt=sync)
+        open_settings(made)
+        press(made, "Account")
+        press(made, "Trakt")
+        self.assertTrue(until(lambda: "Sync now" in labels(made)))
+        with mock.patch("lib.settings.TRAKT_POLL", 0.01):
+            press(made, "Sync now")
+            self.assertTrue(until(lambda: "Reading your Trakt history…" in labels(made)))
+            self.assertEqual(made.getControl(90).items[labels(made).index("Sync now")].properties.get("off"), "1")
+            self.assertTrue(until(lambda: "Reading your Trakt history…" not in labels(made)))
+        asked(made, ("sync_trakt",))
+        self.assertTrue(any(one.startswith("Last synced") for one in labels(made)))
+
+    def test_trakt_cancel_and_terminal_states_use_the_tv_words(self):
+        made = page(trackers=self.overview(), trakt_connect_status={"status": "pending", "userCode": "ABCD",
+                                                                    "verificationUrl": "https://trakt.tv/activate"},
+                    cancel_trakt_connect=None)
+        with mock.patch("lib.settings.TRAKT_POLL", 0.01):
+            open_settings(made)
+            press(made, "Account")
+            press(made, "Trakt")
+            self.assertTrue(until(lambda: "ABCD" in made.getProperty("side.note")))
+            press(made, "Cancel")
+            self.assertTrue(until(lambda: made.getProperty("side.note") == "Not connected."))
+            asked(made, ("cancel_trakt_connect",))
+
+        for status, words in (("denied", "The connection was declined on Trakt."),
+                              ("expired", "The code expired. Start again."),
+                              ("failed", "Trakt could not be connected. Try again later.")):
+            made = page(trackers=self.overview(), trakt_connect_status={"status": status})
+            open_settings(made)
+            press(made, "Account")
+            press(made, "Trakt")
+            self.assertTrue(until(lambda: made.getProperty("side.note") == words), made.getProperty("side.note"))
+            self.assertEqual(labels(made)[0], "Connect Trakt")
+
+
+class DeviceOrderTest(unittest.TestCase):
+    class Stub(ApiClient):
+        def __init__(self, settings, profiles, preferences=None, folder=None):
+            super().__init__("http://box:8090", str(Path(folder) / "session.json") if folder else None,
+                             preferences=preferences)
+            self.answers = {
+                "/api/settings": settings,
+                "/api/source-profiles": {"profiles": profiles},
+                "/api/network": {"away": True},
+            }
+            self.asked = []
+
+        def json(self, path, body=None, method=None, timeout=None, rotate=False):
+            self.asked.append((path, body, method))
+            return self.answers[path]
+
+    def test_the_effective_order_prefers_the_device_and_away_values_like_the_tv(self):
+        with tempfile.TemporaryDirectory() as folder:
+            prefs = DevicePreferences(str(Path(folder) / "device.json"))
+            client = self.Stub({"streamSort": "rule:balanced", "streamSortAway": "size-asc"},
+                               [{"id": "balanced"}, {"id": "travel"}], prefs)
+            self.assertEqual(client.source_order(), "balanced")
+            prefs.set("deviceStreamSort", "rule:travel")
+            self.assertEqual(client.source_order(), "travel")
+            self.assertTrue(client.network())
+            self.assertEqual(client.source_order(), "size-asc")
+            prefs.set("deviceStreamSortAway", "addon")
+            self.assertEqual(client.source_order(), "addon")
+            prefs.set("deviceStreamSortAway", "rule:gone")
+            self.assertEqual(client.source_order(), "size-asc")
+            prefs.set("deviceStreamSort", "rule:gone")
+            client.away = False
+            self.assertEqual(client.source_order(), "balanced")
+
+    def test_the_device_name_is_sent_as_the_tv_header_and_pairing_label(self):
+        with tempfile.TemporaryDirectory() as folder:
+            prefs = DevicePreferences(str(Path(folder) / "device.json"))
+            prefs.set("deviceName", "Ložnice")
+            client = self.Stub({}, [], prefs, folder)
+
+            class Answer:
+                headers = type("Headers", (), {
+                    "get": lambda self, name: "away" if name == "x-network" else None,
+                    "get_all": lambda self, name: [],
+                })()
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *args):
+                    return False
+
+                def read(self):
+                    return b'{"status":"ok"}'
+
+            class Opener:
+                def open(self, request, timeout=None):
+                    self.request = request
+                    return Answer()
+
+            opener = Opener()
+            client._opener = opener
+            client.raw("/api/settings")
+            self.assertEqual(opener.request.get_header("X-device-name"), quote("Ložnice"))
+            self.assertTrue(client.away)
+            client.answers["/api/auth/pair/start"] = {}
+            client.pair_start()
+            self.assertEqual(client.asked[-1], ("/api/auth/pair/start", {"deviceLabel": "Ložnice"}, None))
+            prefs.set("deviceName", None)
+            self.assertEqual(client.device_name, "Kodi")
+
+    def test_a_remote_title_page_uses_the_same_source_order_and_an_invalid_network_answer_fails(self):
+        class Real:
+            def source_order(self):
+                return "travel"
+
+        self.assertEqual(RemoteBackend(Real(), None).source_order(), "travel")
+        client = self.Stub({}, [])
+        client.answers["/api/network"] = {"away": "maybe"}
+        with self.assertRaises(ApiError):
+            client.network()
+
+    def test_the_tv_order_rules_match_device_away_and_account_fallbacks(self):
+        profiles = ["balanced", "travel"]
+        self.assertEqual(effective_order("rule:balanced", "size-asc", None, None, profiles, False), "rule:balanced")
+        self.assertEqual(effective_order("rule:balanced", "size-asc", "rule:travel", None, profiles, False), "rule:travel")
+        self.assertEqual(effective_order("rule:balanced", "size-asc", "rule:travel", None, profiles, True), "size-asc")
+        self.assertEqual(effective_order("rule:balanced", "size-asc", "rule:travel", "addon", profiles, True), "addon")
+        self.assertEqual(effective_order("rule:balanced", "size-asc", "rule:gone", "rule:gone", profiles, True), "size-asc")
+        self.assertEqual(effective_order("recommended", "", None, None, profiles, False), "rule:balanced")
 
 
 class StartupChooserTest(unittest.TestCase):

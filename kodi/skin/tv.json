@@ -1289,6 +1289,11 @@
       "Pick a picture",
       "Vyberte obrázek"
     ],
+    "avatar_title": [
+      33521,
+      "Profile picture",
+      "Profilový obrázek"
+    ],
     "avatar_use_initial": [
       33500,
       "Use the initial",
@@ -3059,6 +3064,46 @@
       "Audio language",
       "Jazyk zvuku"
     ],
+    "settings_clear_search_history": [
+      33522,
+      "Clear search history",
+      "Smazat historii hledání"
+    ],
+    "settings_clear_search_history_hint": [
+      33523,
+      "Your watch history stays.",
+      "Historie sledování zůstane."
+    ],
+    "settings_default_rules_hint": [
+      33524,
+      "“Recommended” sorts sources by these rules, and Play picks the first one that meets them.",
+      "Podle nich se řadí „Doporučené“ a Přehrát vybere první zdroj, který je splňuje."
+    ],
+    "settings_device_name": [
+      33525,
+      "Device name",
+      "Název zařízení"
+    ],
+    "settings_device_name_hint": [
+      33526,
+      "Shown in the list of signed-in devices and in the sign-in history. Kept on this device.",
+      "Zobrazí se v seznamu přihlášených zařízení a v historii přihlášení. Uloží se v tomto zařízení."
+    ],
+    "settings_device_name_placeholder": [
+      33527,
+      "e.g. Living room TV",
+      "např. Televize v obýváku"
+    ],
+    "settings_network_away": [
+      33528,
+      "This device is now away from home.",
+      "Toto zařízení je teď mimo domácí síť."
+    ],
+    "settings_network_home": [
+      33529,
+      "This device is now at home.",
+      "Toto zařízení je teď doma."
+    ],
     "settings_resume_open": [
       33398,
       "Selecting a Continue watching card",
@@ -3073,6 +3118,21 @@
       33400,
       "Play from where you stopped",
       "Přehrát od místa, kde jste skončili"
+    ],
+    "settings_search_history": [
+      33530,
+      "Search history",
+      "Historie hledání"
+    ],
+    "settings_search_history_cleared": [
+      33531,
+      "Search history deleted.",
+      "Historie hledání smazána."
+    ],
+    "settings_search_history_confirm": [
+      33532,
+      "Delete your search history?",
+      "Smazat historii hledání?"
     ],
     "settings_section_appearance": [
       33401,
@@ -3114,10 +3174,40 @@
       "Away from home",
       "Mimo domácí síť"
     ],
+    "settings_stream_sort_away_device": [
+      33533,
+      "Away from home on this device",
+      "Mimo domácí síť na tomto zařízení"
+    ],
+    "settings_stream_sort_away_device_hint": [
+      33534,
+      "Only for playback on this device outside the home network.",
+      "Platí jen pro přehrávání na tomto zařízení mimo domácí síť."
+    ],
+    "settings_stream_sort_away_hint": [
+      33535,
+      "Playback outside the home network uses this order, for example smaller files. Downloads keep the account's rules.",
+      "Přehrávání mimo domácí síť použije toto pořadí, třeba menší soubory. Stahování se řídí pravidly účtu."
+    ],
     "settings_stream_sort_away_same": [
       33409,
       "Same as at home",
       "Stejně jako doma"
+    ],
+    "settings_stream_sort_device": [
+      33536,
+      "On this device",
+      "Na tomto zařízení"
+    ],
+    "settings_stream_sort_device_account": [
+      33537,
+      "Same as account",
+      "Podle účtu"
+    ],
+    "settings_stream_sort_device_hint": [
+      33538,
+      "Only for playback on this device. Downloads keep the account's rules.",
+      "Platí jen pro přehrávání na tomto zařízení. Stahování se řídí nastavením účtu."
     ],
     "settings_subtitle_fallback": [
       33410,
@@ -3138,6 +3228,31 @@
       33413,
       "Interface language",
       "Jazyk rozhraní"
+    ],
+    "settings_up_next_at": [
+      33539,
+      "Offer the next episode",
+      "Nabídnout další díl"
+    ],
+    "settings_up_next_end": [
+      33540,
+      "When the episode ends",
+      "Až díl skončí"
+    ],
+    "settings_up_next_minutes": [
+      33541,
+      "%s min before the end",
+      "%s min před koncem"
+    ],
+    "settings_up_next_percent": [
+      33542,
+      "At %s %%",
+      "Při %s %%"
+    ],
+    "settings_up_next_seconds": [
+      33543,
+      "%s s before the end",
+      "%s s před koncem"
     ],
     "sources_addon": [
       33174,
@@ -3333,6 +3448,146 @@
       33209,
       "Watching",
       "Rozkoukáno"
+    ],
+    "trakt_attribution": [
+      33544,
+      "Uses Trakt but is not endorsed or certified by Trakt.",
+      "Používá Trakt, ale Trakt jej neschválil ani necertifikoval."
+    ],
+    "trakt_code_lead": [
+      33545,
+      "Open the link on your phone or computer and enter this code:",
+      "Otevřete odkaz v telefonu nebo počítači a zadejte tento kód:"
+    ],
+    "trakt_connect": [
+      33546,
+      "Connect Trakt",
+      "Připojit Trakt"
+    ],
+    "trakt_could_not_send#few": [
+      33547,
+      "%s could not be sent",
+      "Nepodařilo se odeslat: %s"
+    ],
+    "trakt_could_not_send#one": [
+      33548,
+      "%s could not be sent",
+      "Nepodařilo se odeslat: %s"
+    ],
+    "trakt_could_not_send#other": [
+      33549,
+      "%s could not be sent",
+      "Nepodařilo se odeslat: %s"
+    ],
+    "trakt_denied": [
+      33550,
+      "The connection was declined on Trakt.",
+      "Připojení bylo na Traktu odmítnuto."
+    ],
+    "trakt_disconnect": [
+      33551,
+      "Disconnect",
+      "Odpojit"
+    ],
+    "trakt_disconnect_confirm": [
+      33552,
+      "Disconnect Trakt? What was already sent stays on Trakt.",
+      "Odpojit Trakt? Co už bylo odesláno, na Traktu zůstane."
+    ],
+    "trakt_expired": [
+      33553,
+      "The code expired. Start again.",
+      "Platnost kódu vypršela. Začněte znovu."
+    ],
+    "trakt_failed": [
+      33554,
+      "Trakt could not be connected. Try again later.",
+      "Trakt se nepodařilo připojit. Zkuste to později."
+    ],
+    "trakt_last_sync": [
+      33555,
+      "Last synced %s.",
+      "Naposledy synchronizováno %s."
+    ],
+    "trakt_limit": [
+      33556,
+      "Your Trakt account has reached its limit. Sending resumes when Trakt allows it.",
+      "Váš účet na Traktu dosáhl limitu. Odesílání pokračuje, jakmile to Trakt dovolí."
+    ],
+    "trakt_linked_as": [
+      33557,
+      "Connected as %s.",
+      "Připojeno jako %s."
+    ],
+    "trakt_needs_sign_in": [
+      33558,
+      "Trakt no longer accepts this connection. Connect again; nothing waiting is lost.",
+      "Trakt už toto připojení nepřijímá. Připojte ho znovu, nic čekajícího se neztratí."
+    ],
+    "trakt_no_client_id": [
+      33559,
+      "No Trakt app is set up on this server yet.",
+      "Na tomto serveru zatím není nastavená aplikace Trakt."
+    ],
+    "trakt_no_key": [
+      33560,
+      "The server's secret key is not available, so Trakt cannot be connected.",
+      "Tajný klíč serveru není dostupný, Trakt proto nejde připojit."
+    ],
+    "trakt_not_linked": [
+      33561,
+      "Not connected.",
+      "Nepřipojeno."
+    ],
+    "trakt_not_synced": [
+      33562,
+      "Your Trakt history has not been read yet.",
+      "Historie z Traktu se zatím nenačetla."
+    ],
+    "trakt_pending#few": [
+      33563,
+      "%s waiting to be sent",
+      "Čeká na odeslání: %s"
+    ],
+    "trakt_pending#one": [
+      33564,
+      "%s waiting to be sent",
+      "Čeká na odeslání: %s"
+    ],
+    "trakt_pending#other": [
+      33565,
+      "%s waiting to be sent",
+      "Čeká na odeslání: %s"
+    ],
+    "trakt_skipped": [
+      33566,
+      "Not taken over (no IMDb or TMDB id): %s",
+      "Nepřevzato (bez ID IMDb ani TMDB): %s"
+    ],
+    "trakt_sync_now": [
+      33567,
+      "Sync now",
+      "Synchronizovat teď"
+    ],
+    "trakt_syncing": [
+      33568,
+      "Reading your Trakt history…",
+      "Načítá se historie z Traktu…"
+    ],
+    "trakt_title": [
+      33569,
+      "Trakt",
+      "Trakt"
+    ],
+    "trakt_unavailable": [
+      33570,
+      "Trakt needs the database storage of this server.",
+      "Trakt potřebuje databázové úložiště tohoto serveru."
+    ],
+    "trakt_waiting": [
+      33571,
+      "Waiting for approval…",
+      "Čeká se na potvrzení…"
     ],
     "tv_account": [
       33414,
@@ -3824,6 +4079,11 @@
       "Server address",
       "Adresa serveru"
     ],
+    "tv_settings_device_name_clear": [
+      33572,
+      "Clear name",
+      "Smazat název"
+    ],
     "tv_settings_section_languages": [
       33428,
       "Audio and subtitles",
@@ -3844,6 +4104,11 @@
       "Sign out on this television? You will need the password to sign in again.",
       "Odhlásit se na této televizi? Pro přihlášení budete znovu potřebovat heslo."
     ],
+    "tv_skip_segments_auto": [
+      33573,
+      "Skip intro and recap automatically",
+      "Přeskakovat úvod a rekapitulaci automaticky"
+    ],
     "tv_sources_count": [
       33089,
       "Sources · %s",
@@ -3863,6 +4128,16 @@
       33433,
       "Version",
       "Verze"
+    ],
+    "tv_version_mismatch": [
+      33574,
+      "The server runs %s, this app is %s. Update the one that is older.",
+      "Server běží ve verzi %s, aplikace je %s. Aktualizujte tu starší."
+    ],
+    "tv_version_row": [
+      33575,
+      "App %s · server %s",
+      "Aplikace %s · server %s"
     ]
   }
 }
