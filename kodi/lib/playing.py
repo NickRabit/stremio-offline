@@ -212,7 +212,7 @@ def play(session, card, chosen, start=0, alive=None):
                 progress["remote"] = {name: remote[name] for name in ("libraryId", "itemId", "mediaSourceId")}
     report = Report(client, opened["id"], progress, start, _begins(opened), log)
     info = PlaybackInfo(card.get("nextName") or "", card.get("nextSource"))
-    report.playback_info = info
+    report.playback_info, report.alive = info, alive
     report.next_title = card.get("nextName") or ""
     report.auto_count = card.get("inRow") or 0
     started = converted = False
@@ -232,6 +232,7 @@ def play(session, card, chosen, start=0, alive=None):
             if converted or session.closing or not (player.failed is True or not started and not report.left):
                 break
             # Kodi could not play it; the server may.
+            stay(session, alive)
             start = start if report.position is None else report.position
             again = _converted(session, opened, start, offered)
             if not again:
@@ -289,7 +290,7 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
     paused_for_prompt = False
     point_known = False
     offset = getattr(report, "offset", 0) or 0
-    before = None
+    before, alive = None, getattr(report, "alive", None)
     direct = opened.get("mode") == "direct"
 
     def result(kind, automatic=False):
@@ -317,6 +318,10 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
             if session.closing:
                 player.stop()
                 return began is not None
+            if began is None and alive and not alive():
+                report.left = True
+                player.stop()
+                return False
             try:
                 ours = player.isPlayingVideo() and player.getPlayingFile() == address
                 position, duration = (player.getTime(), player.getTotalTime()) if ours else (0, 0)

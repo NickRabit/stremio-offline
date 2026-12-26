@@ -435,6 +435,16 @@ class WatchCase(unittest.TestCase):
         self.assertEqual((began, player.failed, report.left), (False, True, False))
         self.assertEqual(self.actions, ["Dialog.Close(okdialog,true)"])
 
+    def test_a_page_that_left_before_the_picture_stops_the_player(self):
+        client, player, here = Client(), Player(0.0), [True]
+        report = Report(client, "p", {"key": None})
+        report.alive = lambda: here[0]
+        with mock.patch.object(playing, "Overlay", Overlay), mock.patch.object(playing.time, "time", lambda: 1.0), \
+                mock.patch.object(playing.monitor, "waitForAbort", lambda seconds: here.__setitem__(0, False)), \
+                mock.patch.object(playing.xbmc, "getCondVisibility", lambda what: False):
+            began = playing.watch(Session(client), player, "film", report, 0.0, {"mode": "direct"}, {})
+        self.assertEqual((began, report.left, player.stopped), (False, True, True))
+
     def test_a_pause_holds_the_countdown(self):
         paused_at = []
 

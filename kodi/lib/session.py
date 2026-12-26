@@ -122,7 +122,9 @@ class Session:
             if self.film:
                 xbmc.Player().stop()
             # A start nobody wants any more still waits for the server's answer.
-            free = self.busy.acquire(timeout=90)
+            free = False
+            while not free and not self.closing:
+                free = self.busy.acquire(timeout=1)
         finally:
             self.waiting.release()
         if not free:

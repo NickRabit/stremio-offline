@@ -117,6 +117,8 @@ class Report:
         self.out = self.lost = False
         # The person stopped it before the first picture.
         self.left = False
+        # Whether the page still wants it, asked until that picture.
+        self.alive = None
 
     def moved(self, start, offset):
         """The server sends the film anew, from another place."""
