@@ -1,0 +1,53 @@
+import { expect, test } from "@playwright/test";
+import { openSettingsSection } from "./nav";
+
+/** The fixture server is shared, so it is never really restarted here: the backup, its check and
+ *  the refused password are real, the restore itself is answered by the test. The real restart
+ *  is walked in server/src/instance-restore-process.test.ts. */
+test.describe("server backups", () => {
+  test("a backup is made, checked and restored over a restart", async ({ page }) => {
+    await page.goto("/");
+    await page.getByRole("button", { name: "Nastavení", exact: true }).click();
+    await openSettingsSection(page, "Záloha");
+    const card = page.locator(".server-backup-section");
+    await card.getByRole("button", { name: "Zálohovat teď" }).click();
+    const rows = card.locator(".server-backup-list li");
+    await expect(rows.first()).toBeVisible();
+    const { backups } = await (await page.request.get("/api/backups")).json() as { backups: Array<{ name: string; createdAt: string; version: string }> };
+
+    await rows.first().getByRole("button").click();
+    const dialog = page.getByRole("dialog", { name: "Obnovení zálohy" });
+    await expect(dialog).toContainText("Účty, hesla a přihlášená zařízení zůstanou tak, jak jsou dnes.");
+    const go = dialog.getByRole("button", { name: "Obnovit a restartovat" });
+    await expect(go).toBeDisabled();
+    await dialog.getByLabel("Stávající heslo").fill("not-the-password");
+    await go.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+
+    const base = { schedule: "weekly", kept: 4, folder: "/data/backups", running: false, backups };
+    let asked = 0;
+    await page.route("**/api/backups/*/restore", (route) => route.fulfill({ status: 202, json: { ...base, restore: { name: backups[0]!.name, step: "saving" } } }));
+    await page.route("**/api/backups", (route) => {
+      asked += 1;
+      if (asked === 1) return route.fulfill({ json: { ...base, restore: { name: backups[0]!.name, step: "restarting" } } });
+      if (asked === 2) return route.abort("connectionrefused");
+      return route.fulfill({ json: { ...base, lastRestore: { backup: backups[0], safetyCopy: "2026-12-26_120000", at: new Date().toISOString(), outcome: "restored" } } });
+    });
+    await go.click();
+    await expect(dialog).toContainText("Ukládají se dnešní data…");
+    await expect(dialog).toContainText("Server se restartuje…");
+    await expect(dialog).toContainText("Server je zpátky");
+    await dialog.getByRole("button", { name: "Pokračovat" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator(".sidebar")).toBeVisible();
+  });
+
+  test("only an administrator reaches the backups", async ({ browser }) => {
+    const stranger = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+    try {
+      for (const place of ["/api/backups/2026-12-01_030000/check", "/api/backups/2026-12-01_030000/restore"]) {
+        expect((await stranger.request.post(place, { data: {} })).status()).toBe(401);
+      }
+    } finally { await stranger.close(); }
+  });
+});

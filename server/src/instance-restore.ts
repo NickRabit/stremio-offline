@@ -29,7 +29,7 @@ export interface RestorePreview extends InstanceBackup {
 
 export interface RestoreStatus {
   restore?: { name: string; step: RestoreStep };
-  restoreFailed?: { name: string; error: string; messageKey?: string };
+  restoreFailed?: { name: string; error: string; messageKey?: string; vars?: AppError["vars"] };
   lastRestore?: RestoreResult;
 }
 
@@ -184,7 +184,7 @@ export class InstanceRestores {
       const reason = error instanceof Error ? error.message : String(error);
       const messageKey = messageKeyOf(error);
       log("ERROR", "The backup could not be restored, nothing was changed", { name, reason });
-      this.failed = { name, error: reason, ...(messageKey ? { messageKey } : {}) };
+      this.failed = { name, error: reason, ...(messageKey ? { messageKey } : {}), ...(error instanceof AppError && error.vars ? { vars: error.vars } : {}) };
       this.running = undefined;
     });
   }

@@ -776,8 +776,17 @@ export type SettingsBackupMediaServers = MediaServerConfigurationExport;
 export type BackupSchedule = "off" | "daily" | "weekly";
 export interface InstanceBackupStatus {
   schedule: BackupSchedule; kept: number; folder: string; running: boolean; failedAt?: string;
-  backups: Array<{ name: string; createdAt: string; bytes: number; version: string }>;
+  backups: InstanceBackup[];
+  /** Under way now. */
+  restore?: { name: string; step: RestoreStep };
+  /** The last one that ended before anything was changed. */
+  restoreFailed?: { name: string; error: string; messageKey?: string; vars?: Record<string, string | number> };
+  lastRestore?: LastRestore;
 }
+export interface InstanceBackup { name: string; createdAt: string; bytes: number; version: string; beforeRestore?: true }
+export type RestoreStep = "checking" | "saving" | "preparing" | "restarting";
+export interface LastRestore { backup: { name: string; createdAt: string; version: string }; safetyCopy: string; at: string; outcome: "restored" | "rolledBack" | "notStarted" }
+export interface RestorePreview extends InstanceBackup { sameServer: boolean; returning: string[]; newer: string[]; administrators: string[]; signInsLost: boolean }
 export interface SettingsBackup {
   format: "stremio-offline-settings"; version: number; exportedAt: string; settings: Settings;
   libraries?: Array<{ id: string; name: string; type: LibraryType; root: string }>;
