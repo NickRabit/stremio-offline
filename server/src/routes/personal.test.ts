@@ -2094,6 +2094,19 @@ test("DELETE /api/progress/:key?unwatched=1 marks a film unwatched through every
   assert.deepEqual(harness.data(ALICE).watchedTitles, {});
 });
 
+test("a mark taken off with the position is taken off at the media servers too", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const film = { type: "movie", ids: ["tt0133093", "tmdb:603"], episodes: [], watched: false, userId: ALICE };
+  const part = { type: "series", ids: ["tt1"], episodes: ["2:3"], watched: false, userId: ALICE };
+  await api(harness.base, "/api/progress/movie:tmdb:603?unwatched=1", { method: "DELETE", user: ALICE });
+  assert.deepEqual(harness.notedMarks, [film]);
+  await api(harness.base, "/api/progress/forget", { method: "POST", user: ALICE, body: { keys: ["movie:tmdb:603", "series:tt1:2:3"], unwatched: true } });
+  assert.deepEqual(harness.notedMarks.slice(1), [film, part]);
+  await api(harness.base, "/api/progress/series:tt1:2:3", { method: "DELETE", user: ALICE });
+  assert.equal(harness.notedMarks.length, 3, "a forgotten position is no mark");
+});
+
 test("DELETE /api/progress/:key?unwatched=1 marks the series episode named by the key unwatched", async (t) => {
   const harness = await mount();
   t.after(harness.close);

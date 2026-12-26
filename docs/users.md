@@ -166,8 +166,9 @@ server is told nothing about them. In **Settings → Media servers** an administ
   watched mark, a rating, and taking any of them back. Playing a title to its end is not a mark. A star
   or a rating given at an episode goes to the whole series.
 - A title rated, unstarred or marked watched in the catalogue is sent too, once the account has
-  marked or played it in the library of the server. The same goes for a whole season or series
-  marked at once: only the episodes the account already marked or played there are sent.
+  marked it in the library of the server. The same goes for a whole season or series marked at
+  once: only the episodes the account already marked there are sent.
+- **Watched** in the title detail on a TV counts as playing the title to its end, so it is not sent.
 - A server that is off or refuses gets the mark later: after a minute, then after longer and longer
   waits, for a week. The mark here stays as it is either way.
 - Nothing is read back. What somebody marks on the server does not show here.

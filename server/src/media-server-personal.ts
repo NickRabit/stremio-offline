@@ -649,10 +649,26 @@ export class MediaServerPersonal {
     const { type, providerIds } = resolved.item;
     const title = type === "movie" || type === "series" ? remoteTitleOf(type, providerIds) : show?.title;
     const series = seriesOf(resolved.item);
-    const watched = this.seen(data, { type, watched: record?.watched ?? false, ...(title ?? record?.title ? { title: title ?? record!.title! } : {}), ...(series ? { series } : {}) });
+    // A mark made before the item's title was known counts for the title from now on.
+    const unnamed = record?.watched === true && !record.title && title !== undefined;
+    const known = unnamed ? { ...data, remoteMedia: { ...data.remoteMedia, [record.key]: { ...record, title } } } : data;
+    const watched = this.seen(known, { type, watched: record?.watched ?? false, ...(title ?? record?.title ? { title: title ?? record!.title! } : {}), ...(series ? { series } : {}) });
+    if (unnamed) this.nameRecord(resolved.userId, record.key, title);
     return record
       ? { ...stateOf(record, watchlistOf(data), data.ratings), watched, ...ratingAnswer(data.ratings, ratedAs({ ...record, ...(title ? { title } : {}) })) }
       : { key: resolved.key, position: 0, duration: 0, favorite: false, watched, ...ratingAnswer(data.ratings, ratedAs({ key: resolved.key, type, ...(title ? { title } : {}) })) };
+  }
+
+  /** Stores the title of a record kept without one. The read that found it does not wait. */
+  private nameRecord(userId: string, key: string, title: RemoteTitle): void {
+    void this.store.updateLater((next) => {
+      const data = next.userData?.[userId];
+      const stored = validRecord(data?.remoteMedia?.[key]);
+      if (!data || !stored || stored.title) return;
+      next.userData = { ...next.userData, [userId]: { ...data, remoteMedia: { ...data.remoteMedia, [key]: { ...stored, title } } } };
+    }).catch((error: unknown) => {
+      log("WARN", "Media-server titles could not be read", { reason: error instanceof Error ? error.message : String(error) });
+    });
   }
 
   /** The catalogue title one write stands for, resolved from the provider's own ids. An episode
@@ -792,7 +808,7 @@ export class MediaServerPersonal {
         state = { ...stateOf(stored, watchlistOf(held), held.ratings), watched: seen };
         return false;
       }
-      const map: Record<string, unknown> = { ...this.mapOf(resolved.userId, next), [resolved.key]: built };
+      let map: Record<string, unknown> = { ...this.mapOf(resolved.userId, next), [resolved.key]: built };
       this.enforceBound(map, resolved.key);
       const data = { ...held };
       // One star per title: starring a remote item stars its title, and clearing the star clears
@@ -826,7 +842,12 @@ export class MediaServerPersonal {
       if (known) {
         const trackers = this.trackProgressOf(next, resolved.userId) ? this.history!.trackers(resolved.userId) : [];
         queued = markByHand(data, known.ids, known.item, patch.watched!, new Date(), trackers);
-        if (!patch.watched && known.item.kind === "episode") stepBackBefore(data, known.ids, known.item.season, known.item.episode);
+        const episode = known.item.kind === "episode" ? known.item : undefined;
+        if (!patch.watched && episode) stepBackBefore(data, known.ids, episode.season, episode.episode);
+        // Another server may hold the same title.
+        data.remoteMedia = map;
+        this.noteWatched(data, episode ? "series" : "movie", known.ids, episode ? [episode] : [], patch.watched!, resolved.userId);
+        map = data.remoteMedia ?? map;
       }
       const titleStatus = !known && patch.watched === true && !stored?.watched && built.title?.type === "movie"
         ? withoutStatusesBefore((data.titleStatus ?? {}) as Record<string, StoredTitleStatus>, "movie", this.titleIds("movie", built.title.id), new Date())
@@ -1052,8 +1073,11 @@ export class MediaServerPersonal {
     const map = { ...before };
     let touched = false;
     for (const [key, value] of Object.entries(before)) {
+      // Read as it is stored first: forgetting a folder asks this once for each of its files.
+      const held = value as Partial<RemoteMediaRecord> | null | undefined;
+      if ((held?.watched === true) === watched || held?.title?.type !== type || !ids.includes(held.title.id)) continue;
       const record = projectableRecord(key, value);
-      if (!record || record.watched === watched || record.title?.type !== type || !ids.includes(record.title.id)) continue;
+      if (!record?.title) continue;
       if (type === "movie" ? record.type !== "movie" : record.type !== "episode" || !wanted.has(`${record.series?.season}:${record.series?.episode}`)) continue;
       map[key] = { ...(value as RemoteMediaRecord), watched };
       touched = true;

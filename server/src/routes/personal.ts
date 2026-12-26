@@ -213,7 +213,7 @@ export interface PersonalApi {
   progressRows(req: express.Request, options?: ProgressRowOptions): Promise<ProgressPage>;
   /** What marking library files as unwatched does to one account's rows, and the titles whose
    *  position a media server may hold as well. */
-  unwatchFiles(files: string[]): Promise<{ apply(data: UserData): void; titles: Set<string> }>;
+  unwatchFiles(files: string[]): Promise<{ apply(data: UserData, userId?: string): void; titles: Set<string> }>;
   libraryResumeItems(req: express.Request, options?: ResumeRowOptions): Promise<ResumePage>;
   titleArtwork(req: express.Request, identity: ResumeIdentity, options?: TitleArtworkOptions): Promise<TitleArtwork>;
   favoritesPage(req: express.Request, options?: FavoritesOptions): Promise<FavoritesPage>;
@@ -1414,6 +1414,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     removedTitle: ReturnType<typeof progressOf>[string] | undefined,
     units: Awaited<ReturnType<typeof libraryUnits>>,
     now: Date,
+    userId: string | undefined,
     owned = false,
   ) => {
       const movieId = resolved.title?.type === "movie"
@@ -1422,6 +1423,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       if (movieId) {
         const ids = catalogueTitleIds("movie", movieId);
         markItem(data, "movie", ids, 0, 0, false, now, owned);
+        remotePersonal.noteWatched(data, "movie", ids, [], false, userId);
         const titles = { ...watchedOf(data) };
         for (const id of ids) delete titles[`movie:${id}`];
         data.watchedTitles = titles;
@@ -1436,7 +1438,10 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           series: removedTitle?.series,
         });
         if (derivedSeries && typeof derivedSeries.season === "number" && typeof derivedSeries.episode === "number") {
-          markItem(data, "episode", catalogueTitleIds("series", derivedSeries.id), derivedSeries.season, derivedSeries.episode, false, now, owned);
+          const ids = catalogueTitleIds("series", derivedSeries.id);
+          const { season, episode } = derivedSeries;
+          markItem(data, "episode", ids, season, episode, false, now, owned);
+          remotePersonal.noteWatched(data, "series", ids, [{ season, episode }], false, userId);
         } else if (unboundEpisode(resolved)) {
           markItem(data, "episode", [localSeriesId(resolved.file!, units)], resolved.listed.season, resolved.listed.episode, false, now, owned);
         }
@@ -1473,11 +1478,11 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const now = new Date();
     return {
       titles: forgottenTitles(resolved.map((entry) => entry.key)),
-      apply: (data) => {
+      apply: (data, userId) => {
         const before = progressOf(data);
         if (watchHistoryEnabled()) {
           data.watched = { ...watchedItemsOf(data) };
-          for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now, true);
+          for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now, userId, true);
         }
         // `standingKeys` for all of them at once: the legacy rows are resolved once, not once a file.
         const own = new Set(resolved.map((entry) => entry.key));
@@ -1521,7 +1526,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           else delete markers[id];
         }
       }
-      if (markUnwatched) markResolvedUnwatched(data, resolved, removedTitle, units, now);
+      if (markUnwatched) markResolvedUnwatched(data, resolved, removedTitle, units, now, currentUser(req)?.id);
       data.progress = all;
       data.watchedSeries = markers;
     });
@@ -1548,7 +1553,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const now = new Date();
     await updateData(req, (data) => {
       const before = progressOf(data);
-      if (markUnwatched) for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now);
+      if (markUnwatched) for (const entry of resolved) markResolvedUnwatched(data, entry, before[entry.key], units, now, currentUser(req)?.id);
       forgetResolved(data, resolved, keys, units);
     });
     const titles = forgottenTitles(keys);

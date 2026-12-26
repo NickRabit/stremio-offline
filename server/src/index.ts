@@ -4268,7 +4268,7 @@ const libraryOps = new LibraryOps({
           .filter((file): file is string => Boolean(file && isPathWithin(file, resolved.key)));
         const unwatch = await personal.unwatchFiles([...new Set(files)]);
         await updateOneData(operation.ownerUserId, (data) => {
-          unwatch.apply(data);
+          unwatch.apply(data, operation.ownerUserId);
           data.progress = Object.fromEntries(Object.entries(progressOf(data)).filter(([key, record]) => {
             const stored = key.startsWith("file:") ? key.slice(5) : record.path;
             return !stored || !isPathWithin(stored, resolved.key);
