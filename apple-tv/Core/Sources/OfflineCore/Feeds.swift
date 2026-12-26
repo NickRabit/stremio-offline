@@ -149,6 +149,12 @@ public final class FeedModel {
         self.filter = filter
         load()
     }
+
+    /// A starred folder is checked when it is opened; Home cards keep their own destinations.
+    public func destination(for card: Card) async -> Way? {
+        guard feed == .favorites, case .folder(let folder)? = card.way else { return card.way }
+        return await folder.favouriteWay(client)
+    }
 }
 
 /// The account's lists and those others share with it.
@@ -162,16 +168,20 @@ public final class ListsModel {
 
     private let client: Client
     private let texts: Texts
+    private var turn = 0
     public init(_ client: Client, _ texts: Texts) { (self.client, self.texts) = (client, texts) }
 
     public func load() async {
         if phase != .ready { phase = .loading }
+        turn += 1
+        let mine = turn
         do {
             let answer = try await client.lists()
+            guard mine == turn else { return }
             let found = answer["lists"].items.compactMap { raw in Card(list: raw, texts).map { (raw["own"].isTrue, $0) } }
             stored = answer["available"].bool != false
             (own, shared, phase) = (found.filter(\.0).map(\.1), found.filter { !$0.0 }.map(\.1), .ready)
-        } catch { if phase != .ready { phase = .failed } }
+        } catch { if mine == turn { phase = .failed } }
     }
 }
 

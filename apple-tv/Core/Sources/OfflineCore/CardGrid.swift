@@ -27,10 +27,14 @@ public final class CardGrid {
     public private(set) var unreachable = false
     /// The next cards did not come; what is shown stays.
     public private(set) var moreFailed = false
+    /// The server rejected the cursor. The rows stay; retrying starts the list again.
+    public private(set) var staleCursor = false
     /// What the page showed is gone or no longer allowed.
     public private(set) var gone = false
     public private(set) var asking = false
+    public private(set) var loadingMore = false
     public let columns: Int
+    public let loadMoreCard: Bool
 
     /// The next page is asked for when the focus comes to one of the last rows.
     static let near = 3
@@ -45,25 +49,29 @@ public final class CardGrid {
     private var turn = 0
 
     /// `repeats` is for an addon that knows no pages and may send the first one again.
-    public init(columns: Int = 6, repeats: Bool = false, pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
-        (self.columns, self.repeats, self.pause) = (columns, repeats, pause)
+    public init(columns: Int = 6, repeats: Bool = false, loadMoreCard: Bool = false,
+                pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+        (self.columns, self.repeats, self.loadMoreCard, self.pause) = (columns, repeats, loadMoreCard, pause)
     }
 
     public var isEmpty: Bool { phase == .ready && cards.isEmpty }
+    public var hasMore: Bool { next != nil }
 
     /// Shows the answers to another question from their beginning.
     @discardableResult
     public func open(_ question: @escaping Question) -> Task<Void, Never> {
         (self.question, cards, next, read, place) = (question, [], nil, 0, 0)
-        (phase, partial, unreachable, moreFailed, gone) = (.loading, false, false, false, false)
+        (phase, partial, unreachable, moreFailed, staleCursor, loadingMore, gone) = (.loading, false, false, false, false, false, false)
         return start { await $0.first($1) }
     }
 
     public func retry() { if let question { open(question) } }
+    public func retryMore() { if staleCursor { retry() } else { more() } }
 
     private func start(_ work: @escaping @MainActor (CardGrid, Int) async -> Void) -> Task<Void, Never> {
         turn += 1
         asking = true
+        loadingMore = false
         let mine = turn
         return Task { [weak self] in
             guard let self else { return }
@@ -90,6 +98,7 @@ public final class CardGrid {
         read += 1
         (partial, unreachable) = (partial || page.partial, unreachable || page.unreachable)
         next = repeats && new.isEmpty ? nil : page.next
+        staleCursor = false
     }
 
     private func fresh(_ found: [Card], in known: [Card]) -> [Card] {
@@ -101,16 +110,29 @@ public final class CardGrid {
 
     private func fill(_ mine: Int) async {
         while mine == turn, wanting, let question {
+            loadingMore = true
             do {
                 let page = try await question(next)
                 guard mine == turn else { return }
                 take(page)
                 moreFailed = false
+                loadingMore = false
+            } catch let error as ApiError where error.status == 409 {
+                guard mine == turn else { return }
+                next = nil
+                staleCursor = true
+                moreFailed = false
+                loadingMore = false
+                return
             } catch {
-                if mine == turn { moreFailed = true }
+                if mine == turn {
+                    moreFailed = true
+                    loadingMore = false
+                }
                 return
             }
         }
+        if mine == turn { loadingMore = false }
     }
 
     /// The focus came to a card; near the end the next ones are asked for.
@@ -121,6 +143,7 @@ public final class CardGrid {
     }
 
     public func more() {
+        guard phase == .ready, !asking, next != nil else { return }
         moreFailed = false
         _ = start { await $0.fill($1) }
     }
@@ -152,7 +175,7 @@ public final class CardGrid {
                 if let picture = borrowed[found[index].id] { found[index].lend(picture) }
             }
             if found != cards { cards = found }
-            (next, read, partial, unreachable) = (at, max(1, pages), said.partial, said.unreachable)
+            (next, read, partial, unreachable, moreFailed, staleCursor) = (at, max(1, pages), said.partial, said.unreachable, false, false)
         } catch let error as ApiError {
             if mine == turn, [403, 404].contains(error.status) { gone = true }
         } catch {}
@@ -166,5 +189,9 @@ public final class CardGrid {
     /// Puts a picture found later on a card that has none.
     public func lend(_ picture: String, to id: Card.ID) {
         if let at = cards.firstIndex(where: { $0.id == id && $0.poster == nil }) { cards[at].lend(picture) }
+    }
+
+    func lend(_ picture: Pictures.Preview, to id: Card.ID) {
+        if let at = cards.firstIndex(where: { $0.id == id }) { cards[at].lend(picture) }
     }
 }

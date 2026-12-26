@@ -192,8 +192,8 @@ extension Client {
         try await json("/api/remote-libraries" + at(library, "browse") + query(["limit": String(Self.page), "parentId": parent, "mode": mode, "cursor": cursor, "type": kind]), timeout: 40)
     }
     /// Posters from inside a library or a folder that has no picture of its own.
-    public func shelfPosters(_ library: String, parent: String?) async throws -> JSON {
-        try await json("/api/remote-libraries" + at(library, "preview") + query(["parentId": parent]), timeout: 30)
+    public func shelfPosters(_ library: String, parent: String?, children: Bool = false) async throws -> JSON {
+        try await json("/api/remote-libraries" + at(library, "preview") + query(["parentId": parent, "artwork": children ? "children" : nil]), timeout: 30)
     }
 
     public func startShuffle(_ place: Shuffle.Place) async throws -> JSON {

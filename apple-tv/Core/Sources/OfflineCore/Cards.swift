@@ -78,6 +78,10 @@ public struct Card: Identifiable, Hashable, Sendable {
     public var subtitle: String
     public var poster: String?
     public var wide: String?
+    /// The covers of the children of a library or folder.
+    public private(set) var posters: [String] = []
+    /// The server's own composition of those covers, when it sends one.
+    public private(set) var mosaic: String?
     public var isWide: Bool
     /// How much was watched, 0 to 1; nothing without a stored position.
     public var progress: Double?
@@ -106,6 +110,15 @@ public struct Card: Identifiable, Hashable, Sendable {
     var plain: Card { var card = self; card.caption = ""; return card }
 
     mutating func lend(_ picture: String?) { (poster, wide, borrowed) = (picture, picture, true) }
+    mutating func lend(_ preview: Pictures.Preview) {
+        posters = preview.posters
+        mosaic = preview.mosaic
+        if poster == nil {
+            poster = preview.mosaic ?? preview.posters.first
+            wide = poster
+        }
+        borrowed = true
+    }
 
     private static let known: Set = ["resume-file", "resume-catalogue", "completed", "favorite", "favorite-catalogue", "recent",
                                      "episode", "discovery", "list-title", "tonight", "remote"]
@@ -151,9 +164,19 @@ public struct Card: Identifiable, Hashable, Sendable {
     /// An entry of the Favourites page.
     public init?(favourite raw: JSON, _ texts: Texts) {
         switch raw["kind"].string {
-        case "library": self.init(raw.with("kind", "favorite").with("key", .string("library:" + raw["path"].words)), texts)
+        case "library":
+            let folder = raw["itemKind"].string == "folder", name = raw["label"].words
+            self.init(raw.with("kind", "favorite").with("key", .string("library:" + raw["path"].words)), texts)
+            if TitleRef(raw["title"]) == nil, let path = raw["path"].text {
+                way = folder ? .folder(Folder(path, trail: [name])) : .file(path)
+            }
+            isFolder = folder
         case "catalog": self.init(raw.with("kind", "favorite-catalogue").with("key", .string("catalog:\(raw["type"].words):\(raw["id"].words)")), texts)
-        case "remote" where ServerItem(raw) != nil: self.init(raw.with("key", .string("remote:\(raw["libraryId"].words):\(raw["itemId"].words)")), texts)
+        case "remote":
+            guard let item = ServerItem(raw) else { return nil }
+            self.init(raw.with("kind", "favorite").with("name", raw["title"]).with("key", .string("remote:\(item.library):\(item.item)")), texts)
+            way = .server(item)
+            caption = ""
         default: return nil
         }
     }

@@ -40,7 +40,7 @@ public struct Shelf: Hashable, Sendable {
     init(_ raw: JSON) {
         (library, trail, parent, borrows) = (raw["id"].words, [raw["name"].words], nil, raw["mosaic"].isTrue)
         let chosen = raw["browseMode"].string ?? ""
-        mode = raw["provider"].string == "plex" ? "titles" : ["folders", "titles"].contains(chosen) ? chosen : raw["type"].string == "mixed" ? "folders" : "titles"
+        mode = ["folders", "titles"].contains(chosen) ? chosen : raw["provider"].string == "plex" ? "titles" : raw["type"].string == "mixed" ? "folders" : "titles"
     }
 
     private init(_ above: Shelf, _ parent: String, _ name: String) { (library, trail, self.parent, mode, borrows) = (above.library, above.trail + [name], parent, "folders", above.borrows) }
@@ -50,6 +50,11 @@ public struct Shelf: Hashable, Sendable {
 }
 
 enum Pictures {
+    struct Preview: Sendable {
+        let mosaic: String?
+        let posters: [String]
+    }
+
     /// The composed picture of a folder in the shape of a poster.
     static func mosaic(_ address: String?) -> String? {
         guard let address else { return nil }
@@ -58,6 +63,11 @@ enum Pictures {
     }
 
     static func poster(_ raw: JSON) -> String? { mosaic(raw["mosaic"].text) ?? raw["poster"].text ?? raw["wide"].text ?? raw["posters"].items.first?.text }
+
+    static func preview(_ raw: JSON) -> Preview? {
+        let preview = Preview(mosaic: mosaic(raw["mosaic"].text), posters: raw["posters"].items.compactMap(\.text))
+        return preview.mosaic == nil && preview.posters.isEmpty ? nil : preview
+    }
 }
 
 extension Folder {
@@ -66,6 +76,52 @@ extension Folder {
         guard !path.isEmpty, group == nil, let answer = try? await client.folder(path), let one = answer["items"].items.first,
               answer["items"].items.count == 1, one["kind"].string == "file", let file = one["path"].text else { return nil }
         return .file(file)
+    }
+
+    /// What a starred folder opens: its own detail for a one-title or series folder, otherwise its Library level.
+    public func favouriteWay(_ client: Client) async -> Way {
+        guard !path.isEmpty, group == nil, let answer = try? await client.folder(path) else { return .folder(self) }
+        let items = answer["items"].items
+        let show = items.first?["kind"].string == "folder" && items.allSatisfy {
+            $0["kind"].string == "folder" && $0["titleType"].string == "series"
+        }
+        if show, let files = await seriesFiles(client), !files.isEmpty { return .file(path) }
+        let files = items.filter { $0["kind"].string == "file" }
+        return !files.isEmpty && files.count == items.count ? .file(path) : .folder(self)
+    }
+
+    /// Every video below a show folder, by the same depth and page limits as the TV.
+    func seriesFiles(_ client: Client, depth: Int = 0) async -> [JSON]? {
+        var found: [JSON] = [], skip = 0
+        while true {
+            guard let page = try? await client.folder(path, skip: skip) else { return nil }
+            let items = page["items"].items
+            for item in items {
+                if item["kind"].string == "file" { found.append(item) }
+                else if item["kind"].string == "folder", depth < 3 {
+                    guard let nested = await Folder(item["path"].words).seriesFiles(client, depth: depth + 1) else { return nil }
+                    found += nested
+                }
+            }
+            skip += items.count
+            let total = page["total"].int ?? skip
+            if items.isEmpty || skip >= total || found.count >= 4000 { break }
+        }
+        return found
+    }
+
+    func files(_ client: Client) async -> [JSON]? {
+        var found: [JSON] = [], skip = 0
+        while true {
+            guard let page = try? await client.folder(path, skip: skip) else { return nil }
+            let items = page["items"].items
+            guard items.allSatisfy({ $0["kind"].string == "file" }) else { return nil }
+            found += items
+            skip += items.count
+            let total = page["total"].int ?? skip
+            if items.isEmpty || skip >= total { break }
+        }
+        return found
     }
 }
 
@@ -82,7 +138,7 @@ extension Way {
 /// Every library the account sees, as wide tiles.
 @MainActor @Observable
 public final class LibraryModel {
-    public enum Filter: CaseIterable, Sendable { case all, files, servers }
+    public enum Filter: CaseIterable, Hashable, Sendable { case all, files, servers }
     public private(set) var phase = CardGrid.Phase.loading
     public private(set) var filter = Filter.all
     public private(set) var files: [Card] = []
@@ -94,6 +150,8 @@ public final class LibraryModel {
     private let client: Client
     private let texts: Texts
     private let isChild: Bool
+    private var turn = 0
+    private var localAnswered = false
 
     public init(_ client: Client, _ account: Account, _ texts: Texts) { (self.client, isChild, self.texts) = (client, account.isChild, texts) }
 
@@ -104,47 +162,83 @@ public final class LibraryModel {
 
     /// Reads both halves; one that fails leaves the other alone.
     public func load() async {
-        if phase != .ready { phase = .loading }
-        async let own = readFiles()
-        async let theirs = client.servers()
-        var failed = 0
-        do { files = try await own } catch { failed += 1 }
-        do {
-            let known = Dictionary(servers.filter(\.borrowed).map { ($0.id, $0.poster) }, uniquingKeysWith: { $1 })
-            servers = try await theirs.filter { $0["enabled"].bool != false }.sorted { ($0["order"].double ?? 0) < ($1["order"].double ?? 0) }.map { raw in
-                var card = Card(id: "server:" + raw["id"].words, kind: "library", name: raw["name"].words, caption: Self.providers[raw["provider"].words] ?? "", poster: raw["poster"].text, way: .shelf(Shelf(raw)))
-                card.isFolder = true
-                if card.poster == nil, let picture = known[card.id] { card.lend(picture) }
-                return card
+        let initial = phase != .ready
+        if initial {
+            phase = .loading
+            localAnswered = false
+        }
+        turn += 1
+        let mine = turn
+        let own = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let found = try await self.readFiles()
+                guard mine == self.turn else { return }
+                self.localAnswered = true
+                self.files = found.cards
+                self.away = found.away
+                self.phase = .ready
+            } catch {
+                guard mine == self.turn else { return }
+                self.localAnswered = true
+                if initial { self.phase = self.servers.isEmpty ? .failed : .ready }
             }
-        } catch { failed += 1 }
-        if failed == 2, cards.isEmpty { phase = .failed; return }
-        phase = .ready
-        for card in servers where card.poster == nil {
-            guard case .shelf(let shelf)? = card.way, shelf.borrows, let picture = await Self.borrow(client, shelf.library, nil) else { continue }
-            if let at = servers.firstIndex(where: { $0.id == card.id }) { servers[at].lend(picture) }
+        }
+        let theirs = Task { @MainActor [weak self] in
+            guard let self else { return }
+            do {
+                let found = try await self.readServers()
+                guard mine == self.turn else { return }
+                self.servers = found
+                if !initial || self.localAnswered { self.phase = .ready }
+                await self.borrow(mine)
+            } catch {
+                guard mine == self.turn, initial, self.localAnswered, self.files.isEmpty, self.servers.isEmpty else { return }
+                self.phase = .failed
+            }
+        }
+        await own.value
+        await theirs.value
+    }
+
+    static func borrow(_ client: Client, _ library: String, _ parent: String?, children: Bool = false) async -> Pictures.Preview? {
+        guard let found = try? await client.shelfPosters(library, parent: parent, children: children) else { return nil }
+        return Pictures.preview(found)
+    }
+
+    private func readServers() async throws -> [Card] {
+        let known = Dictionary(servers.filter(\.borrowed).map { ($0.id, $0.poster) }, uniquingKeysWith: { $1 })
+        return try await client.servers().filter { $0["enabled"].bool != false }.sorted { ($0["order"].double ?? 0) < ($1["order"].double ?? 0) }.map { raw in
+            var card = Card(id: "server:" + raw["id"].words, kind: "library", name: raw["name"].words,
+                            caption: Self.providers[raw["provider"].words] ?? "", poster: raw["poster"].text, way: .shelf(Shelf(raw)))
+            card.isFolder = true
+            if card.poster == nil, let picture = known[card.id] { card.lend(picture) }
+            return card
         }
     }
 
-    static func borrow(_ client: Client, _ library: String, _ parent: String?) async -> String? {
-        guard let found = try? await client.shelfPosters(library, parent: parent) else { return nil }
-        return Pictures.mosaic(found["mosaic"].text) ?? found["posters"].items.first?.text
+    private func borrow(_ mine: Int) async {
+        for card in servers {
+            guard case .shelf(let shelf)? = card.way, shelf.borrows, let preview = await Self.borrow(client, shelf.library, nil, children: true) else { continue }
+            guard mine == turn, let at = servers.firstIndex(where: { $0.id == card.id }) else { return }
+            servers[at].lend(preview)
+        }
     }
 
-    private func readFiles() async throws -> [Card] {
+    private func readFiles() async throws -> (cards: [Card], away: Bool) {
         async let named = quiet { try await client.libraries() }
         let answer = try await client.folder(""), items = answer["items"].items, listed = items.filter { $0["kind"].string == "library" }
         let known = (try await named ?? []).filter { $0["enabled"].bool != false }
         if !listed.isEmpty {
-            away = listed.contains { $0["unreachable"].isTrue }
-            return listed.filter { $0["enabled"].bool != false }.map { tile($0["name"].text ?? $0["label"].words, $0["fileCount"].int ?? 0, $0["unreachable"].isTrue, Pictures.poster($0), $0["path"].words, $0["libraryId"].text) }
+            let away = listed.contains { $0["unreachable"].isTrue }
+            return (listed.filter { $0["enabled"].bool != false }.map { tile($0["name"].text ?? $0["label"].words, $0["fileCount"].int ?? 0, $0["unreachable"].isTrue, Pictures.poster($0), $0["path"].words, $0["libraryId"].text) }, away)
         }
         // One library alone answers with what is in it; it gets a tile all the same.
         let only = known.count == 1 ? known[0] : .null
-        away = answer["unreachable"].isTrue || only["unreachable"].isTrue
-        if items.isEmpty, only.isNull { return [] }
+        let away = answer["unreachable"].isTrue || only["unreachable"].isTrue
+        if items.isEmpty, only.isNull { return ([], away) }
         let count = items.reduce(0) { $0 + ($1["kind"].string == "folder" ? $1["fileCount"].int ?? 0 : 1) }
-        return [tile(only["name"].text ?? texts("tv_library_title"), only["files"].int ?? count, away, items.lazy.compactMap(Pictures.poster).first, "", only["id"].text)]
+        return ([tile(only["name"].text ?? texts("tv_library_title"), only["files"].int ?? count, away, items.lazy.compactMap(Pictures.poster).first, "", only["id"].text)], away)
     }
 
     private func tile(_ name: String, _ files: Int, _ away: Bool, _ poster: String?, _ path: String, _ library: String?) -> Card {
@@ -252,9 +346,10 @@ extension Card {
     init?(shelved raw: JSON, on shelf: Shelf) {
         guard let kind = raw["type"].string, ["movie", "series", "season", "episode", "folder"].contains(kind), case let id = raw["id"].words, !id.isEmpty else { return nil }
         let name = raw["name"].words
+        let container = kind == "folder" || kind == "season"
         self.init(id: id, kind: kind, name: name, caption: kind == "episode" ? Episode(raw)?.code ?? raw["year"].words : raw["year"].words, poster: raw["poster"].text ?? raw["wide"].text,
-                  way: kind == "folder" ? .shelf(shelf.inside(id, name)) : .server(ServerItem(shelf.library, id)))
-        isFolder = kind == "folder"
+                  way: container ? .shelf(shelf.inside(id, name)) : .server(ServerItem(shelf.library, id)))
+        isFolder = container
     }
 }
 
@@ -265,7 +360,7 @@ public final class ShelfModel {
     public static let kinds: [String?] = [nil, "movie", "series"]
     public let shelf: Shelf
     public private(set) var kind: String?
-    public let grid = CardGrid()
+    public let grid = CardGrid(loadMoreCard: true)
     private let client: Client
     private let texts: Texts
 
@@ -282,11 +377,7 @@ public final class ShelfModel {
     public func load() -> Task<Void, Never> {
         let client = client, shelf = shelf, kind = kind
         return grid.open { [weak self] from in
-            let answer: JSON
-            do { answer = try await client.shelf(shelf.library, mode: shelf.mode, parent: shelf.parent, cursor: from, kind: kind) } catch let error as ApiError where error.status == 409 && from != nil {
-                // The server's connection changed; what is already shown is left out.
-                answer = try await client.shelf(shelf.library, mode: shelf.mode, parent: shelf.parent, cursor: nil, kind: kind)
-            }
+            let answer = try await client.shelf(shelf.library, mode: shelf.mode, parent: shelf.parent, cursor: from, kind: kind)
             let cards = Self.offered(answer["items"].items, shelf.mode, kind).compactMap { Card(shelved: $0, on: shelf) }, next = answer["cursor"].text
             if shelf.borrows { Task { await self?.borrow(cards) } }
             return CardGrid.Page(cards, next: next == from ? nil : next)
@@ -302,7 +393,7 @@ public final class ShelfModel {
     }
 
     private func borrow(_ cards: [Card]) async {
-        for card in cards where card.poster == nil && ["folder", "series"].contains(card.kind) {
+        for card in cards where card.poster == nil && (card.kind == "folder" || card.kind == "series") {
             if let picture = await LibraryModel.borrow(client, shelf.library, card.id) { grid.lend(picture, to: card.id) }
         }
     }

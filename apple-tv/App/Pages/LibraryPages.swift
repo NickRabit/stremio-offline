@@ -6,10 +6,11 @@ struct LibraryPage: View {
     @State private var model: LibraryModel
     @State private var opened: Opening?
     @State private var random: Card?
-    /// The libraries and folders gone into, under the same heading.
-    @State private var levels: [Opening] = []
+    /// The libraries and folders gone into in each half, under the same heading.
+    @State private var levels: [LibraryModel.Filter: [Opening]] = [:]
     @State private var steps = 0
     @State private var reading: Task<Void, Never>?
+    @State private var seen = false
     @FocusState private var focus: GridSpot?
     @Environment(\.entered) private var entered
 
@@ -23,7 +24,7 @@ struct LibraryPage: View {
                 Spacer()
                 HStack(spacing: 9.dp) {
                     ForEach(LibraryModel.Filter.allCases, id: \.self) { one in
-                        FocusButton(model.label(one), one == model.filter ? .primary : .normal) { levels = []; model.choose(one) }.focused($focus, equals: .button(model.label(one)))
+                        FocusButton(model.label(one), one == model.filter ? .primary : .normal) { model.choose(one) }.focused($focus, equals: .button(model.label(one)))
                     }
                 }
             }.focusSection()
@@ -34,14 +35,16 @@ struct LibraryPage: View {
                     case .failed: LoadFailed(text: texts("tv_load_error"), focus: $focus) { Task { await model.load() } }
                     case .ready: if model.cards.isEmpty { Text(model.emptyText).type(12, .regular, .muted).padding(.top, 12.dp) } else { tiles }
                     }
-                }.shown(levels.isEmpty)
-                ForEach(levels) { level in
-                    let top = level.id == levels.last?.id
-                    PageOf(level).environment(\.deeper) { deepen($0) }.environment(\.entered, top && entered > 0 ? entered + steps : 0).shown(top)
+                }.shown(currentLevels.isEmpty)
+                ForEach(levels[.files] ?? []) { level in
+                    levelPage(level, .files)
+                }
+                ForEach(levels[.servers] ?? []) { level in
+                    levelPage(level, .servers)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .onBack(perform: levels.isEmpty ? nil : { levels.removeLast(); steps += 1 })
+            .onBack(perform: currentLevels.isEmpty ? nil : pop)
         }
         .padding(.top, Look.topEdge).padding(.horizontal, Look.sideEdge)
         .task {
@@ -50,31 +53,78 @@ struct LibraryPage: View {
             while (try? await Task.sleep(for: .seconds(30))) != nil { if model.away { await model.load() } }
         }
         .onChange(of: session.changes) { Task { await model.load() } }
+        .onChange(of: entered, initial: true) { _, now in
+            guard now > 0 else { return }
+            if seen {
+                if currentLevels.isEmpty { Task { await model.load() } }
+            } else {
+                seen = true
+            }
+        }
         .arrives(model.phase, $focus) { model.cards.first.map { .card($0.id) } ?? .button(model.label(model.filter)) }
+        .onChange(of: model.cards.map(\.id)) { _, ids in
+            guard currentLevels.isEmpty, case .card(let id)? = focus, !ids.contains(id) else { return }
+            if let first = ids.first {
+                Task { await claim($focus, .card(first)) }
+            } else {
+                focus = .button(model.label(model.filter))
+            }
+        }
         // Inside a level this page does not count as entered; coming back to it does.
-        .environment(\.entered, levels.isEmpty && entered > 0 ? entered + steps : 0)
+        .environment(\.entered, currentLevels.isEmpty && entered > 0 ? entered + steps : 0)
         .over($opened, closed: { session.changes += 1 }) { PageOf($0).environment(session).environment(\.deeper, nil) }
         .over($random, clear: true) { RandomPanel(card: $0) { opened = $0 }.environment(session) }
     }
 
-    private func deepen(_ level: Opening) {
+    private var currentLevels: [Opening] {
+        model.filter == .all ? [] : levels[model.filter] ?? []
+    }
+
+    private func half(_ way: Way) -> LibraryModel.Filter {
+        if case .shelf = way { .servers } else { .files }
+    }
+
+    private func levelPage(_ level: Opening, _ half: LibraryModel.Filter) -> some View {
+        let top = level.id == levels[half]?.last?.id
+        return PageOf(level)
+            .environment(\.deeper) { deepen($0, in: half) }
+            .environment(\.entered, top && entered > 0 ? entered + steps : 0)
+            .environment(\.revisited, entered)
+            .environment(\.isTopLevel, model.filter == half && top)
+            .shown(model.filter == half && top)
+    }
+
+    private func deepen(_ level: Opening, in half: LibraryModel.Filter) {
         reading?.cancel()
         reading = Task {
             // A folder with one film in it is that film.
             if case .way(.folder(let folder)) = level.target, let file = await folder.onlyFile(session.client) {
                 if !Task.isCancelled { opened = Opening(way: file, card: level.card) }
             } else if !Task.isCancelled {
-                levels.append(level)
+                levels[half, default: []].append(level)
                 steps += 1
             }
         }
+    }
+
+    private func open(_ card: Card) {
+        guard let way = card.way else { return }
+        let half = half(way)
+        if model.filter == .all { model.choose(half) }
+        deepen(Opening(way: way, card: card), in: half)
+    }
+
+    private func pop() {
+        guard model.filter != .all else { return }
+        levels[model.filter, default: []].removeLast()
+        steps += 1
     }
 
     private var tiles: some View {
         ScrollView(.vertical) {
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18.dp), count: 2), spacing: 18.dp) {
                 ForEach(model.cards) { card in
-                    LibraryTile(card: card) { if let way = card.way { deepen(Opening(way: way, card: card)) } }.holding { random = card }.focused($focus, equals: .card(card.id))
+                    LibraryTile(card: card) { open(card) }.holding { random = card }.focused($focus, equals: .card(card.id))
                 }
             }.padding(.horizontal, 24.dp).padding(.top, 10.dp).padding(.bottom, 40.dp)
         }.scrollIndicators(.hidden).scrollClipDisabled().focusSection()
@@ -106,6 +156,9 @@ struct FolderPage: View {
     @State private var random: Card?
     @FocusState private var focus: GridSpot?
     @Environment(\.deeper) private var deeper
+    @Environment(\.revisited) private var revisited
+    @Environment(\.isTopLevel) private var isTopLevel
+    @State private var seen = false
 
     init(_ session: Session, _ folder: Folder) { _model = State(initialValue: FolderModel(session.client, folder, session.account, session.texts)) }
 
@@ -126,6 +179,10 @@ struct FolderPage: View {
             model.load()
             while (try? await Task.sleep(for: .seconds(30))) != nil { if model.grid.unreachable { model.grid.refresh() } }
         }
+        .onChange(of: revisited, initial: true) { _, now in
+            guard now > 0, isTopLevel else { return }
+            if seen { model.grid.refresh() } else { seen = true }
+        }
         .onAppear { if deeper == nil { Task { focus = .waiting } } }
         .onChange(of: model.grid.isEmpty) { _, now in if now { Task { focus = .button("search") } } }
         .over($opened, closed: { model.grid.refresh() }) { PageOf($0).environment(session).environment(\.deeper, nil) }
@@ -144,12 +201,15 @@ struct ShelfPage: View {
     @State private var narrowing = false
     @FocusState private var focus: GridSpot?
     @Environment(\.deeper) private var deeper
+    @Environment(\.revisited) private var revisited
+    @Environment(\.isTopLevel) private var isTopLevel
+    @State private var seen = false
 
     init(_ session: Session, _ shelf: Shelf) { _model = State(initialValue: ShelfModel(session.client, shelf, session.texts)) }
 
     var body: some View {
         let texts = session.texts, shelf = model.shelf, trail = shelf.trail.joined(separator: "  ›  ")
-        GridPage(title: shelf.name, under: trail, grid: model.grid, failure: "media_server_error", focus: $focus, hold: { if $0.isFolder { random = $0 } }) { card in
+        GridPage(title: shelf.name, under: trail, grid: model.grid, failure: "media_server_error", focus: $focus, hold: { if $0.kind == "folder" { random = $0 } }) { card in
             guard let way = card.way else { return }
             let next = Opening(way: way, card: card)
             if let deeper, way.isLevel { deeper(next) } else { opened = next }
@@ -160,6 +220,10 @@ struct ShelfPage: View {
         } empty: { Text(texts("media_server_empty_items")).type(12, .regular, .muted) }
         .covering(deeper == nil)
         .task { model.load() }
+        .onChange(of: revisited, initial: true) { _, now in
+            guard now > 0, isTopLevel else { return }
+            if seen { model.grid.refresh() } else { seen = true }
+        }
         .onAppear { if deeper == nil { Task { focus = .waiting } } }
         .onChange(of: model.grid.isEmpty) { _, now in if now, focus == nil || focus == .waiting { Task { focus = .button("kind") } } }
         .over($opened, closed: { model.grid.refresh() }) { PageOf($0).environment(session).environment(\.deeper, nil) }

@@ -2,7 +2,16 @@ import OfflineCore
 import SwiftUI
 
 /// Where the focus stands on a page of cards.
-enum GridSpot: Hashable { case button(String), waiting, card(String), retry }
+enum GridSpot: Hashable { case button(String), waiting, card(String), retry, more, moreRetry }
+
+extension EnvironmentValues {
+    /// Changes when the rail enters the section again, without the Library's own level changes.
+    @Entry var revisited = 0
+    /// Whether this level is the one currently shown in its section.
+    @Entry var isTopLevel = true
+    /// Closes the level that is embedded in its section.
+    @Entry var popLevel: (() -> Void)?
+}
 
 /// The heading and the buttons above the cards.
 struct PageHead<Buttons: View>: View {
@@ -36,6 +45,8 @@ struct GridPage<Buttons: View, Empty: View>: View {
     var retry: (() -> Void)?
     /// Whether the page opens on its first button instead of the first card.
     var startsAbove: String?
+    /// Keeps the page's own heading while it sits under the section's outer padding.
+    var keepsTitle = false
     @FocusState.Binding var focus: GridSpot?
     var hold: ((Card) -> Void)?
     let open: (Card) -> Void
@@ -48,42 +59,87 @@ struct GridPage<Buttons: View, Empty: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9.dp) {
-            PageHead(eyebrow: eyebrow, title: deeper == nil ? title : "", under: under, buttons: buttons)
+            PageHead(eyebrow: eyebrow, title: deeper == nil || keepsTitle ? title : "", under: under, buttons: buttons)
             ZStack(alignment: .topLeading) {
                 switch phase {
                 case .loading: ShimmerCards()
                 case .failed: LoadFailed(text: session.texts(failure), focus: $focus) { retry.map { $0() } ?? grid.retry() }
-                case .ready: if grid.cards.isEmpty { empty().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading) } else { cards }
+                case .ready:
+                    if grid.cards.isEmpty, !(grid.loadMoreCard && grid.hasMore) {
+                        empty().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    } else {
+                        cards
+                    }
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .padding(.top, deeper == nil ? Look.topEdge : 0).padding(.horizontal, deeper == nil ? Look.sideEdge : 0)
         .arrives(phase, $focus) { startsAbove.map { .button($0) } ?? grid.cards.first.map { .card($0.id) } }
+        .onChange(of: grid.cards.map(\.id)) { _, ids in
+            guard case .card(let id)? = focus, !ids.contains(id) else { return }
+            if let first = ids.first {
+                Task { await claim($focus, .card(first)) }
+            } else {
+                focus = .waiting
+            }
+        }
         .task(id: grid.moreFailed) {
             // The next cards are asked for again by themselves.
-            while grid.moreFailed, (try? await Task.sleep(for: .seconds(10))) != nil { grid.more() }
+            if !grid.loadMoreCard {
+                while grid.moreFailed, (try? await Task.sleep(for: .seconds(10))) != nil { grid.more() }
+            }
         }
     }
 
     private var cards: some View {
         let texts = session.texts
-        return ScrollView(.vertical) {
-            VStack(alignment: .leading, spacing: 9.dp) {
-                if grid.partial { Text(texts("media_server_personal_partial")).type(11, .regular, .red) }
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18.dp, alignment: .topLeading), count: grid.columns), alignment: .leading, spacing: 18.dp) {
-                    ForEach(grid.cards) { card in
-                        GridCard(card: card, wide: shape == .wide, hold: hold) { open(card) }.focused($focus, equals: .card(card.id))
+        return VStack(alignment: .leading, spacing: 0) {
+            if grid.loadMoreCard, grid.staleCursor || grid.moreFailed {
+                HStack(spacing: 11.dp) {
+                    Text(texts("media_server_error")).type(11, .regular, .red).lineLimit(1)
+                    Spacer()
+                    FocusButton(texts("tv_try_again")) {
+                        if grid.staleCursor {
+                            focus = .waiting
+                            grid.retry()
+                        } else {
+                            focus = .more
+                            grid.retryMore()
+                        }
+                    }.focused($focus, equals: .moreRetry)
+                }
+                .padding(.horizontal, 24.dp).padding(.top, 10.dp).focusSection()
+            }
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 9.dp) {
+                    if grid.partial { Text(texts("media_server_personal_partial")).type(11, .regular, .red) }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18.dp, alignment: .topLeading), count: grid.columns), alignment: .leading, spacing: 18.dp) {
+                        ForEach(grid.cards) { card in
+                            GridCard(card: card, wide: shape == .wide, hold: hold) { open(card) }.focused($focus, equals: .card(card.id))
+                        }
+                    }
+                    if grid.loadMoreCard, grid.hasMore {
+                        FocusButton(texts("media_server_load_more"), busy: grid.loadingMore) { grid.more() }
+                            .focused($focus, equals: .more)
                     }
                 }
+                .padding(.horizontal, 24.dp).padding(.top, 10.dp).padding(.bottom, 40.dp)
             }
-            .padding(.horizontal, 24.dp).padding(.top, 10.dp).padding(.bottom, 40.dp)
+            .scrollIndicators(.hidden).scrollClipDisabled().mask { Rectangle().padding(.horizontal, -24.dp) }.focusSection()
+            .onChange(of: focus) { _, now in if case .card(let id)? = now { grid.reached(id) } }
         }
-        .scrollIndicators(.hidden).scrollClipDisabled().mask { Rectangle().padding(.horizontal, -24.dp) }.focusSection()
-        .onChange(of: focus) { _, now in if case .card(let id)? = now { grid.reached(id) } }
         .overlay(alignment: .bottom) {
-            if grid.moreFailed {
+            if !grid.loadMoreCard, grid.moreFailed {
                 Text(texts("detail_row_failed")).type(12).padding(.horizontal, 14.dp).padding(.vertical, 8.dp).background(Tone.bg.color.opacity(0.92), in: RoundedRectangle(cornerRadius: 9.dp)).padding(.bottom, 14.dp)
+            }
+        }
+        .onChange(of: grid.hasMore) { was, now in
+            guard was, !now, focus == .more else { return }
+            if let last = grid.cards.last {
+                Task { await claim($focus, .card(last.id)) }
+            } else {
+                focus = .waiting
             }
         }
     }
@@ -202,10 +258,7 @@ struct LibraryTile: View {
             .drawn { _, focused in
                 let shape = RoundedRectangle(cornerRadius: 11.dp)
                 HStack(spacing: 0) {
-                    Artwork(path: card.poster, side: 500) {
-                        LinearGradient(colors: [Tone.panel2.color, Tone.bg.color], startPoint: .top, endPoint: .bottom).overlay { Icon(.folder, 46).foregroundStyle(Tone.muted.color) }
-                    }
-                    .frame(width: 132.dp)
+                    LibraryTileArt(card: card).frame(width: 132.dp)
                     .overlay(alignment: .topTrailing) {
                         if let count = card.count {
                             Text(String(count)).type(10, .heavy).padding(.horizontal, 9.dp).padding(.vertical, 4.dp).background(Tone.bg.color.opacity(0.86), in: Capsule()).padding(9.dp)
@@ -222,5 +275,63 @@ struct LibraryTile: View {
                 .shadow(color: focused ? Tone.accent2.color.opacity(0.3) : .clear, radius: 16.dp).scaleEffect(focused ? 1.03 : 1)
             }
             .accessibilityLabel([card.name, card.caption].filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+}
+
+private struct LibraryTileArt: View {
+    let card: Card
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Tone.panel2.color, Tone.bg.color], startPoint: .top, endPoint: .bottom)
+                .overlay { Icon(.folder, 46).foregroundStyle(Tone.muted.color) }
+            if let picture = card.poster {
+                Artwork(path: picture, side: 500)
+            }
+            if card.posters.count >= 2 {
+                PosterMosaic(posters: card.posters)
+            } else if let picture = card.posters.first {
+                Artwork(path: picture, side: 500)
+            }
+            if let mosaic = card.mosaic {
+                Artwork(path: mosaic, side: 500)
+            }
+        }
+    }
+}
+
+private struct MosaicSlot {
+    let x: Double, y: Double, width: Double, height: Double, tilt: Double
+}
+
+private struct PosterMosaic: View {
+    let posters: [String]
+    private static let slots = [
+        MosaicSlot(x: 0, y: 0, width: 0.70, height: 1, tilt: 0),
+        MosaicSlot(x: 0.26, y: 0.02, width: 0.55, height: 0.54, tilt: -3),
+        MosaicSlot(x: 0.61, y: 0.08, width: 0.42, height: 0.43, tilt: 4),
+        MosaicSlot(x: 0.28, y: 0.54, width: 0.43, height: 0.42, tilt: 2),
+        MosaicSlot(x: 0.49, y: 0.47, width: 0.55, height: 0.51, tilt: -3),
+    ]
+
+    var body: some View {
+        GeometryReader { room in
+            ZStack(alignment: .topLeading) {
+                ForEach(Array(posters.prefix(Self.slots.count).enumerated()), id: \.offset) { index, picture in
+                    let slot = Self.slots[index], shape = RoundedRectangle(cornerRadius: 4.dp)
+                    Artwork(path: picture, side: 500)
+                        .frame(width: room.size.width * CGFloat(slot.width), height: room.size.height * CGFloat(slot.height))
+                        .clipShape(RoundedRectangle(cornerRadius: index == 0 ? 0 : 4.dp))
+                        .overlay {
+                            if index > 0 { shape.strokeBorder(Tone.line.color, lineWidth: 1.5) }
+                        }
+                        .rotationEffect(.degrees(slot.tilt))
+                        .offset(x: room.size.width * CGFloat(slot.x), y: room.size.height * CGFloat(slot.y))
+                        .shadow(color: index > 0 ? .black.opacity(0.25) : .clear, radius: 6.dp)
+                }
+            }
+        }
+        .clipped()
+        .accessibilityHidden(true)
     }
 }
