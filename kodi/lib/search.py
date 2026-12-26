@@ -930,7 +930,9 @@ class SearchPage(GridPage):
         decision, target = search_model.cluster_choice(page, str(call["cluster"].get("kind") or ""))
         if decision in ("canonical", "member") and not start:
             call["opens"] = (decision, target)
-        elif not self.fill_side(call["menu"], self._member_options(call, page)):
+            return
+        choices = self._member_options(call, page)
+        if not self.fill_side(call["menu"], choices, "" if choices else tv("tv_global_search_open_failed")):
             self._member_call = None
 
     def _member_options(self, call, page):

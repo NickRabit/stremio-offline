@@ -331,6 +331,19 @@ class SearchPageTest(unittest.TestCase):
         self.assertIs(page.session.shows[-1][0], LocalPage)
         self.assertEqual(page.session.shows[-1][2]["card"]["page"], ("local", "Films"))
 
+    def test_the_searching_note_goes_once_the_copies_are_listed(self):
+        copies = [{"memberKey": one, "kind": "file", "name": "Long.File.Name.Without.One.Single.Space.2023.mkv", "libraryName": one} for one in ("A", "B")]
+        found = cluster("one", "m1", "m2")
+        found["title"] = "Long.File.Name.Without.One.Single.Space.2023.mkv"
+        page = self.make(global_search_start={"id": "gs", "snapshot": snapshot(1, [found])},
+                         global_search_members={"clusterKey": "one", "members": copies})
+        page._start_search("matrix", fresh_layout=True, record=True)
+        self.assertTrue(until(lambda: page.cards))
+        page.onClick(LIST)
+        self.assertTrue(until(lambda: len(page.getControl(90).items) == 2))
+        self.assertTrue(until(lambda: page.getProperty("side.note") == ""))
+        self.assertTrue(page.getProperty("side.title").endswith("Long.File.Name.Without.One.Single.S…"))
+
     def test_a_member_failure_is_explained_in_the_panel_and_a_late_answer_is_ignored(self):
         page = self.make(global_search_start={
             "id": "gs", "snapshot": snapshot(1, [cluster("one", "m1")])},

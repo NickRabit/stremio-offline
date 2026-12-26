@@ -5,7 +5,7 @@ import threading
 import xbmc
 import xbmcgui
 
-from .side_rows import LINE_LETTERS, NOTE_LINE, ROOM, ROWS, TITLE_LETTERS, note_lines
+from .side_rows import LINE_LETTERS, NOTE_LINE, ROOM, ROWS, TITLE_LETTERS, note_lines, title_words
 from .shell import list_item, tv
 
 LIST, HOLD = 90, 89
@@ -95,7 +95,7 @@ class Side:
             if not self._menus or self._menus[-1] is not menu:
                 return
             options = menu.options or []
-            self.setProperty("side.title", menu.title)
+            self.setProperty("side.title", title_words(menu.title))
             self.setProperty("side.long", "1" if len(menu.title) > TITLE_LETTERS else "")
             self.setProperty("side.note", menu.note or "")
             lines = note_lines(menu.note)
