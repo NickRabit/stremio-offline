@@ -1585,17 +1585,24 @@ class SettingsMixin:
             self.fill_side(menu, menu.options, note=menu.note)
             return
         from .pairing import Pairing
-        window = Pairing("stremio-pair.xml", FOLDER, "Default", "1080i", client=staged)
+        window = Pairing("stremio-pair.xml", FOLDER, "Default", "1080i", client=staged, add=True)
+        self.session.handing = True
         window.doModal()
-        if not window.done:
-            if window.error and self._settings_alive(self.turn, epoch, root):
-                self.fill_side(menu, menu.options, note=self._profile_error(window.error))
-            return
-        if self.current(self.turn):
+        if window.done and self.current(self.turn):
             self.fill_side(menu, None)
             self.work(self._adopt_added_account, epoch, root, menu, staged)
+            return
+        self.session.handing = False
+        if window.error and self._settings_alive(self.turn, epoch, root):
+            self.fill_side(menu, menu.options, note=self._profile_error(window.error))
 
     def _adopt_added_account(self, turn, epoch, root, menu, staged):
+        try:
+            self._adopt_account(turn, menu, staged)
+        finally:
+            self.session.handing = False
+
+    def _adopt_account(self, turn, menu, staged):
         try:
             account = staged.me()
         except ApiError as error:

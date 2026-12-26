@@ -1264,10 +1264,35 @@
     ]
   },
   "strings": {
+    "auth_add_account": [
+      33576,
+      "Add account",
+      "Přidat účet"
+    ],
+    "auth_brand_eyebrow": [
+      33577,
+      "HOME MEDIA LIBRARY",
+      "DOMÁCÍ MEDIATÉKA"
+    ],
+    "auth_code_title": [
+      33578,
+      "Two-factor sign-in",
+      "Dvoufázové přihlášení"
+    ],
     "auth_language": [
       33114,
       "Language",
       "Jazyk"
+    ],
+    "auth_password": [
+      33579,
+      "Password",
+      "Heslo"
+    ],
+    "auth_sign_in": [
+      33580,
+      "Sign in",
+      "Přihlásit se"
     ],
     "auth_sign_out": [
       33377,
@@ -1278,6 +1303,11 @@
       33378,
       "Signed in as %s",
       "Přihlášen jako %s"
+    ],
+    "auth_username": [
+      33581,
+      "Username",
+      "Uživatelské jméno"
     ],
     "avatar_change": [
       33498,
@@ -1679,6 +1709,11 @@
       "Watched marks",
       "Označení zhlédnutí"
     ],
+    "err_bad_code": [
+      33582,
+      "That code is not right.",
+      "Kód nesouhlasí."
+    ],
     "err_bad_credentials": [
       33380,
       "Wrong username or password.",
@@ -1693,6 +1728,11 @@
       33274,
       "Your download rules do not allow copying from this library.",
       "Vaše pravidla stahování nepovolují kopírování z této knihovny."
+    ],
+    "err_challenge_expired": [
+      33583,
+      "The sign-in took too long. Enter your password again.",
+      "Přihlášení trvalo příliš dlouho. Zadejte znovu heslo."
     ],
     "err_chosen_library_gone": [
       33218,
@@ -1768,6 +1808,21 @@
       33228,
       "The disk quota is used up.",
       "Vyčerpaná disková kvóta."
+    ],
+    "err_sign_in_banned": [
+      33584,
+      "Sign-in from this address is blocked. Try again in %s s.",
+      "Přihlášení z této adresy je zablokované. Zkuste to za %s s."
+    ],
+    "err_sign_in_banned_permanent": [
+      33585,
+      "Sign-in from this address is blocked.",
+      "Přihlášení z této adresy je zablokované."
+    ],
+    "err_sign_in_unavailable": [
+      33586,
+      "Sign-in is temporarily unavailable. Try again later.",
+      "Přihlášení je dočasně nedostupné. Zkuste to později."
     ],
     "err_source_connection_lost": [
       33229,
@@ -2468,6 +2523,16 @@
       33069,
       "Settings",
       "Nastavení"
+    ],
+    "pair_expires": [
+      33587,
+      "This code expires in %s seconds.",
+      "Platnost kódu vyprší za %s s."
+    ],
+    "pair_instructions": [
+      33588,
+      "Scan the QR code with your phone, or open Settings → Account → Pair a device and enter this code.",
+      "Naskenujte QR kód telefonem, nebo na telefonu otevřete Nastavení → Účet → Spárovat zařízení a zadejte tento kód."
     ],
     "person_acting": [
       33154,
@@ -3604,6 +3669,16 @@
       "Press Back again to leave",
       "Dalším stiskem Zpět aplikaci opustíte"
     ],
+    "tv_code_or_recovery_hint": [
+      33589,
+      "Enter the six-digit code from your authenticator app, or a recovery code.",
+      "Zadejte šestimístný kód z ověřovací aplikace, nebo záchranný kód."
+    ],
+    "tv_connect_title": [
+      33590,
+      "Connect to your server",
+      "Připojte se ke svému serveru"
+    ],
     "tv_default": [
       33086,
       "Default",
@@ -3699,10 +3774,50 @@
       "%s running",
       "%s právě běží"
     ],
+    "tv_err_bad_credentials": [
+      33591,
+      "Wrong username or password.",
+      "Nesprávné uživatelské jméno nebo heslo."
+    ],
     "tv_err_generic": [
       33343,
       "Something went wrong. Try again.",
       "Něco se nepovedlo. Zkuste to znovu."
+    ],
+    "tv_err_incompatible": [
+      33592,
+      "This address answers, but it is not a Stremio Offline server.",
+      "Na této adrese něco odpovídá, ale není to server Stremio Offline."
+    ],
+    "tv_err_must_change_password": [
+      33593,
+      "Change your password in the web interface first, then sign in here.",
+      "Nejdřív si změňte heslo ve webovém rozhraní, pak se přihlaste tady."
+    ],
+    "tv_err_needs_setup": [
+      33594,
+      "This server has no account yet. Create the first one in the web interface.",
+      "Server zatím nemá žádný účet. Založte první ve webovém rozhraní."
+    ],
+    "tv_err_second_factor": [
+      33595,
+      "This account uses two-factor sign-in. Sign in with your phone.",
+      "Tento účet používá dvoufázové přihlášení. Přihlaste se telefonem."
+    ],
+    "tv_err_session_expired": [
+      33596,
+      "This device was signed out or its sign-in ran out. Sign in again.",
+      "Toto zařízení bylo odhlášeno nebo mu vypršelo přihlášení. Přihlaste se znovu."
+    ],
+    "tv_err_too_many": [
+      33597,
+      "Too many failed attempts. Try again in %s s.",
+      "Příliš mnoho neúspěšných pokusů. Zkuste to znovu za %s s."
+    ],
+    "tv_err_two_factor_setup": [
+      33598,
+      "Finish setting up two-factor sign-in in the web interface, then sign in again.",
+      "Dokončete nastavení dvoufázového přihlášení ve webovém rozhraní a pak se přihlaste znovu."
     ],
     "tv_err_unreachable": [
       33415,

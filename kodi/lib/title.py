@@ -588,10 +588,10 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self.setProperty("seasonPosters", "1" if wanted else "")
         if self._shown and self.kind == "series":
             self._fill_seasons(self.turn, chosen=season, selected=selected)
-            if focused in (70, 74):
+            if focused in (70, 71, 74, 75):
                 xbmc.sleep(50)
                 if self.current(self.turn):
-                    self.setFocusId(self._season_control())
+                    self.setFocusId(self._season_control() if focused in (70, 74) else self._episode_control())
 
     def _fill_seasons(self, turn, chosen=None, selected=None):
         seasons = title_model.seasons(self.meta or {}) if self.kind == "series" else []
@@ -662,9 +662,10 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             return
         with self._rating_lock:
             self._rating_cache[season] = answer
-        if self._season_shown == season:
-            selected = self.getControl(self._episode_control()).getSelectedPosition()
-            self._fill_episodes(season, selected=selected, preserve=True, turn=turn)
+        with self._season_lock:
+            if self._season_shown == season:
+                selected = self.getControl(self._episode_control()).getSelectedPosition()
+                self._fill_episodes(season, selected=selected, preserve=True, turn=turn)
 
     def _episode_items(self, season):
         items, signature, pictures = [], [], []

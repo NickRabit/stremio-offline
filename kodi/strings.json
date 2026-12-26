@@ -6,9 +6,6 @@
   "32004": ["Change address", "Změnit adresu"],
   "32005": ["There is no Stremio Offline server at this address", "Na této adrese není server Stremio Offline"],
   "32006": ["Finish the server's setup in a web browser first", "Nejdřív dokonči nastavení serveru ve webovém prohlížeči"],
-  "32007": ["Confirm on your phone", "Potvrď na telefonu"],
-  "32008": ["Scan the code, or open Settings, Account, Pair a device on the web and type it.", "Načti kód, nebo na webu otevři Nastavení, Účet, Spárovat zařízení a opiš ho."],
-  "32009": ["The code has expired", "Platnost kódu vypršela"],
   "32010": ["Loading…", "Načítám…"],
   "32011": ["Home is empty", "Domovská stránka je prázdná"],
   "32012": ["Home did not load", "Domovská stránka se nenačetla"],
@@ -115,5 +112,6 @@
   "32170": ["%s of %s", "%s z %s"],
   "32171": ["%s left", "zbývá %s"],
   "32180": ["About", "O aplikaci"],
-  "32181": ["%d shown", "Zobrazeno: %d"]
+  "32181": ["%d shown", "Zobrazeno: %d"],
+  "32182": ["This device already remembers the maximum number of accounts.", "Toto zařízení si již pamatuje maximální počet účtů."]
 }

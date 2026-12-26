@@ -17,12 +17,14 @@ DEVICE_COOKIE = "stremio_offline_device"
 class ApiError(Exception):
     """`status` is 0 when the server did not answer at all."""
 
-    def __init__(self, status, key="", message="", data=None, retry_after=None):
+    def __init__(self, status, key="", message="", data=None, retry_after=None, challenge=None):
         super().__init__(message or key or str(status))
         self.status = status
         self.key = key
         self.data = data if isinstance(data, dict) else {}
         self.retry_after = retry_after
+        self.challenge = challenge if isinstance(challenge, str) else (
+            self.data.get("challenge") if isinstance(self.data.get("challenge"), str) else None)
 
 
 class _SameOriginOnly(urllib.request.HTTPRedirectHandler):
@@ -106,11 +108,17 @@ class Client:
     def staged_for_add(self):
         """A separate client for adding an account with this device, but without replacing its session."""
         with self._lock:
+            if not self._cookies.get(DEVICE_COOKIE):
+                return None
+        return self.staged_sign_in()
+
+    def staged_sign_in(self):
+        """A separate client with this device's cookie, for one sign-in attempt."""
+        with self._lock:
             device = self._cookies.get(DEVICE_COOKIE)
-        if not device:
-            return None
         other = Client(self.base, None, self.device, self.timeout, self.preferences)
-        other._cookies = {DEVICE_COOKIE: device}
+        if device:
+            other._cookies[DEVICE_COOKIE] = device
         return other
 
     def adopt(self, other):
@@ -203,7 +211,7 @@ class Client:
             except ValueError:
                 retry_after = None
             raise ApiError(error.code, str(said.get("messageKey") or ""), str(said.get("error") or ""),
-                           said.get("vars"), retry_after) from None
+                           said.get("vars"), retry_after, said.get("challenge")) from None
         except (OSError, ValueError, http.client.HTTPException) as error:
             raise ApiError(0, "unreachable", type(error).__name__) from None
 
@@ -258,6 +266,22 @@ class Client:
 
     def pair_cancel(self, token):
         return self.json("/api/auth/pair/cancel", {"pollToken": token})
+
+    def login(self, username, password):
+        """Sign in with a name and a password, remembering this device."""
+        body = {"username": username, "password": password, "remember": True}
+        if self.device_name:
+            body["deviceName"] = self.device_name[:80]
+        return self.json("/api/auth/login", body)
+
+    def login_code(self, challenge, code):
+        """Finish a two-factor sign-in with an app code or a recovery code."""
+        compact = (code or "").strip().replace(" ", "")
+        field = "code" if len(compact) == 6 and compact.isdigit() else "recoveryCode"
+        body = {"challenge": challenge, field: compact}
+        if self.device_name:
+            body["deviceName"] = self.device_name[:80]
+        return self.json("/api/auth/login/code", body)
 
     def sign_out(self, device=False):
         return self.json("/api/auth/logout", {"device": True} if device else {})

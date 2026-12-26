@@ -467,6 +467,14 @@ class TitlePageTest(unittest.TestCase):
         self.assertEqual(page.getControl(75).items[0].label, "S01E01")
         self.assertIn(("Season 1", "card", "/season-one"), page.session.art_calls)
 
+    def test_season_posters_that_come_late_keep_the_remote_on_the_episodes(self):
+        page = title(SHOW, meta={"name": "Name", "videos": [{"season": 1, "episode": 1, "name": "One"}]}, extras={})
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getControl(71).items), page.properties)
+        page.setFocusId(71)
+        page.extras = {"seasons": [{"season": 1, "poster": "/season-one"}]}
+        page._apply_season_posters()
+        self.assertEqual(page.getFocusId(), 75)
+
     def test_hidden_spoilers_cover_unwatched_episode_art_and_hide_its_rating(self):
         videos = [
             {"season": 1, "episode": number, "name": "Part %d" % number, "released": "2026-01-0%d" % number,
@@ -687,6 +695,14 @@ class PlayingTest(unittest.TestCase):
 
 
 class SessionTest(unittest.TestCase):
+    def test_a_lost_sign_in_waits_while_another_account_signs_in(self):
+        own = session.Session(None, None)
+        own.handing = True
+        own.leave("auth")
+        self.assertFalse(own.closing)
+        own.leave("profile")
+        self.assertEqual((own.closing, own.result), (True, "profile"))
+
     def test_a_new_film_takes_over_and_one_that_opens_is_left_alone(self):
         real, gate, begun, over = session.play, threading.Event(), [], []
 

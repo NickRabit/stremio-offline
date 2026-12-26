@@ -588,6 +588,7 @@ class AccountActionsTest(unittest.TestCase):
 
             def __init__(self, *args, **kwargs):
                 self.client = kwargs["client"]
+                self.add = kwargs.get("add", False)
                 self.done, self.error = False, None
                 Cancelled.calls.append(self)
 
@@ -604,8 +605,10 @@ class AccountActionsTest(unittest.TestCase):
             made = self.profiles(staged_for_add=lambda: stage, adopt=ApiError(500, "x", "No"))
             press(made, "Add account")
         self.assertIs(Cancelled.calls[-1].client, stage)
+        self.assertTrue(Cancelled.calls[-1].add)
         self.assertEqual(made.session.left, None)
         self.assertNotIn("adopt", [call[0] for call in made.client.asked])
+        self.assertFalse(made.session.handing)
 
         with mock.patch("lib.pairing.Pairing", Approved):
             made = self.profiles(staged_for_add=lambda: stage, adopt=None)

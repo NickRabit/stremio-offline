@@ -25,6 +25,8 @@ class Session:
         # Held while a change goes to the server, so a page that reads next sees it.
         self.writes = threading.Lock()
         self.closing = False
+        # While another account signs in on this device the server drops the session on the screen.
+        self.handing = False
         self.result = "close"
         self._windows = []
         self.account = None
@@ -44,6 +46,8 @@ class Session:
 
     def leave(self, result):
         """Closes everything; `result` says why: close, signout, auth or profile."""
+        if result == "auth" and self.handing:
+            return
         self.result = result
         self.closing = True
         for window in reversed(list(self._windows)):

@@ -1,8 +1,9 @@
 # Kodi client (trial)
 
 A client of the [Kodi client specification](../docs/kodi-client-spec.md): sign-in by
-code, the rows of Home, catalogues, search, libraries, title pages with sources and
-related titles, seasons and episodes, addon subtitles, and playing in Kodi's own player.
+code or by name and password, the rows of Home, catalogues, search, libraries, title
+pages with sources and related titles, seasons and episodes, addon subtitles, and
+playing in Kodi's own player.
 
 - Leaving a film with Back stops it.
 - Accounts remembered on this device are offered when a session expires. Account settings can add
@@ -18,8 +19,7 @@ related titles, seasons and episodes, addon subtitles, and playing in Kodi's own
 - OK on an episode chooses it. Play, Sources and Watched then belong to that episode.
 - Home reads Continue watching and Favourites again on every return.
 
-Not there yet: a password sign-in, the add-on's own settings, and languages other than
-English and Czech.
+Not there yet: the add-on's own settings, and languages other than English and Czech.
 
 A film the server has to convert plays and resumes, but cannot be seeked and shows no
 length.
@@ -53,7 +53,8 @@ with `/kodi/` at the end. The desktop builds do not carry the add-on yet.
    `repository.stremio.offline`.
 4. Install from repository, Stremio Offline Repository: install Stremio Offline.
 5. Start Stremio Offline under Add-ons, Program or Video add-ons.
-6. Type the server's address and confirm the code on your phone.
+6. Type the server's address, then confirm the code on your phone or sign in with your
+   name and password.
 
 Kodi looks for a newer version about once a day. The repository keeps the address it
 was installed from, so install it again when the server's address changes. An add-on
