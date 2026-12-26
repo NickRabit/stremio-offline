@@ -110,6 +110,11 @@ test("what cannot be taken in leaves nothing behind", async (t) => {
     ["a date no folder can be named after", await claiming({ createdAt: "+010000-01-01T00:00:00Z" }), "err.backupDamaged"],
     ["a file in the place of a folder", await crafted([{ name: "a", bytes: 1 }, { name: "a/b", bytes: 1 }], "xx"), "err.backupDamaged"],
     ["a name too long for the disk", await crafted([{ name: long, bytes: 1 }], "x"), "err.backupDamaged"],
+    ["a folder name too long for the disk", await crafted([{ name: `${long}/a`, bytes: 1 }], "x"), "err.backupDamaged"],
+    ...(process.platform === "win32" ? [
+      ["a name Windows does not take", await crafted([{ name: "a?b", bytes: 1 }], "x"), "err.backupDamaged"],
+      ["a folder name Windows does not take", await crafted([{ name: "a?b/c", bytes: 1 }], "x"), "err.backupDamaged"],
+    ] satisfies typeof attempts : []),
     ["a name with an end in it", await crafted([{ name: "a\0b", bytes: 1 }], "x"), "err.backupDamaged"],
     ["a name that leads out by a detour", await crafted([{ name: "a/../../escape", bytes: 1 }], "x"), "err.backupDamaged"],
     ["an absolute name", await crafted([{ name: "/escape", bytes: 1 }], "x"), "err.backupDamaged"],

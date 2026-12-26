@@ -23,8 +23,9 @@ const WINDOWS = process.platform === "win32";
  *  there: elsewhere such a file may be in the backup, and it has to come back. */
 const isInside = (name: unknown): name is string => typeof name === "string"
   && name.split("/").every((part) => part !== "" && part !== "." && part !== ".." && !part.includes("\0") && !(WINDOWS && /[\\:]/.test(part)));
-/** Names the disk refuses although nothing is wrong with it. */
-const BAD_NAME = new Set(["EEXIST", "EISDIR", "ENOTDIR", "ENAMETOOLONG", "EINVAL"]);
+/** Names the disk refuses although nothing is wrong with it. Windows says ENOENT for one that is too
+ *  long or has a character it does not take; the folder itself was made a moment before. */
+const BAD_NAME = new Set(["EEXIST", "EISDIR", "ENOTDIR", "ENAMETOOLONG", "EINVAL", ...(WINDOWS ? ["ENOENT"] : [])]);
 const damagedName = (error: unknown): never => { throw BAD_NAME.has(String((error as NodeJS.ErrnoException).code)) ? damaged() : error; };
 
 function indexOf(text: string): Entry[] {
