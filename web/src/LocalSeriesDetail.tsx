@@ -55,8 +55,10 @@ export function chosenEpisode(
   return byNumber ?? nextEpisode(episodes, resume);
 }
 
-/** The episode's own title read out of a file name such as `Show - S01E02 - Title`. */
+/** The episode's title: the one the library stored for it, else the one read out of a file name
+ *  such as `Show - S01E02 - Title`. */
 export function episodeName(file: BrowseFile): string {
+  if (file.catalogName) return file.catalogName;
   const match = /^.*?\b(?:S\d{1,3}\s*E\d{1,4}|\d{1,2}x\d{1,3})\b[\s._\-–—]*/i.exec(file.label);
   const rest = match ? file.label.slice(match[0].length).replace(/\s*\(\d+\)$/, "").trim() : "";
   return rest || file.label;

@@ -4,11 +4,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { LocalLibraryDetail, type LocalDetailItem } from "./LocalLibraryDetail";
 import { ChildModeProvider } from "./child-mode";
 import { EpisodePicker } from "./EpisodePicker";
+import { LocalEpisodePicker } from "./LocalEpisodePicker";
+import { clearSeasonRatingsCache } from "./episode-ratings";
 import { setLocale, t } from "./i18n";
 import { clearTitleEnrichment } from "./title-enrichment";
 import { clearTitleExtras } from "./title-extras";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
-import type { IdentityPreview, MarkWatchedRequest, Stream } from "./types";
+import type { BrowseFile, IdentityPreview, MarkWatchedRequest, Stream } from "./types";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -35,6 +37,7 @@ let gallery: Handler;
 let catalogueGallery: Handler;
 let meta: Handler;
 let extras: Handler;
+let ratings: Handler;
 let progressOf: Handler;
 let providers: Handler;
 let addonStreams: Handler;
@@ -64,6 +67,7 @@ beforeEach(() => {
   setLocale("en");
   clearTitleEnrichment();
   clearTitleExtras();
+  clearSeasonRatingsCache();
   calls.source = []; calls.identity = []; calls.localStreams = []; calls.meta = []; calls.extras = []; calls.links = []; calls.trailer = []; calls.gallery = []; calls.catalogueGallery = []; calls.progress = [];
   calls.inspect = [];
   calls.providers = []; calls.addon = []; calls.libraries = []; calls.remote = []; calls.remoteState = []; calls.remoteWrites = [];
@@ -78,6 +82,7 @@ beforeEach(() => {
   catalogueGallery = () => json({ images: [] });
   meta = () => json({ id: "x", type: "movie", name: "X", background: "/catalogue-backdrop.jpg" });
   extras = () => json({ people: [], related: [], source: "addon" });
+  ratings = () => json({ episodes: [], seasonAirDates: [], episodeNumbers: [] });
   progressOf = () => json(null);
   providers = () => json([]);
   addonStreams = () => json([]);
@@ -103,6 +108,7 @@ beforeEach(() => {
     if (path === "/api/library/trailer") { calls.trailer.push(url); return Promise.resolve(trailer(url, init)); }
     if (path === "/api/library/gallery") { calls.gallery.push(url); return Promise.resolve(gallery(url, init)); }
     if (path.endsWith("/extras")) { calls.extras.push(url); return Promise.resolve(extras(url, init)); }
+    if (path.endsWith("/ratings")) return Promise.resolve(ratings(url, init));
     if (path.endsWith("/film-series")) return Promise.resolve(json({ series: null }));
     if (path.startsWith("/api/meta/") && url.searchParams.get("gallery") === "1") { calls.catalogueGallery.push(url); return Promise.resolve(catalogueGallery(url, init)); }
     if (path.startsWith("/api/meta/")) { calls.meta.push(url); return Promise.resolve(meta(url, init)); }
@@ -328,6 +334,111 @@ describe("LocalLibraryDetail discovery", () => {
   });
 });
 
+describe("LocalLibraryDetail file facts", () => {
+  const facts: Partial<Stream> = {
+    videoFacts: { heightPixels: 2160, codec: "hevc", range: "hdr" },
+    audioFacts: { codec: "eac3", channels: 6 },
+    audioLanguages: ["cs", "en"],
+    subtitleLanguages: ["cs"],
+    rules: { balanced: { profileId: "balanced", status: "meets", reasons: [], rank: [0] } },
+  };
+
+  it("keeps everything the server read out of the clicked file, for a film as for an episode", async () => {
+    for (const [item, bound] of [
+      [file(), { type: "movie", id: "tt1", name: "Heat" }],
+      [file({ path: "Show/S01E02.mkv", label: "S01E02.mkv", season: 1, episode: 2 }), { type: "series", id: "tt9", name: "The Show" }],
+    ] as const) {
+      identityHandler = () => json(identity({ path: item.path, bound } as Partial<IdentityPreview>));
+      copies = () => json([{ ...copy(item.path, "Listed.mkv", 2_000_000_000), sourceId: "listed", ...facts }]);
+      const { onPlay } = await render(item);
+      expect([...host.querySelectorAll(".detail-tech dd")].map((cell) => cell.textContent), item.path).not.toContain("—");
+      await click(host.querySelector(".library-detail-play button.primary"));
+      // The file itself still plays through the handle it was opened by.
+      expect(onPlay.mock.calls[0]![0]).toMatchObject({ sourceId: "exact", behaviorHints: { filename: "Heat.mkv" }, libraryName: "Films", ...facts });
+    }
+  });
+});
+
+describe("LocalLibraryDetail version under a rule", () => {
+  it("ranks the opened file by the rule like any other copy", async () => {
+    identityHandler = () => json(identity({ bound: { type: "movie", id: "tt1", name: "Heat" } } as Partial<IdentityPreview>));
+    const ranked = (path: string, rank: number) => ({ ...copy(path, path, 1_000), rules: { balanced: { profileId: "balanced", status: "meets" as const, reasons: [], rank: [rank] } } });
+    for (const [opened, other, wanted] of [[0, 1, "Films/Heat.mkv"], [1, 0, "Films/Other.mkv"]] as const) {
+      copies = () => json([ranked("Films/Heat.mkv", opened), ranked("Films/Other.mkv", other)]);
+      act(() => root.unmount());
+      root = createRoot(host);
+      const { onPlay } = await render(file(), { defaultSort: "rule:balanced" });
+      await click(host.querySelector(".library-detail-play button.primary"));
+      expect(onPlay.mock.calls[0]![0].localPath).toBe(wanted);
+    }
+  });
+});
+
+describe("LocalLibraryDetail poster", () => {
+  const poster = () => host.querySelector(".detail-poster img")?.getAttribute("src");
+  const show = file({ path: "Show/S01E02.mkv", label: "S01E02.mkv", season: 1, episode: 2, poster: "/frame.jpg" });
+  const episodes = <div/>;
+
+  it("shows the show's poster, not a frame of the chosen episode", async () => {
+    identityHandler = () => json(identity({ bound: { type: "series", id: "tt9", name: "The Show" } } as Partial<IdentityPreview>));
+    meta = () => json({ id: "tt9", type: "series", name: "The Show", poster: "/show.jpg" });
+    await render(show, { episodes, onGallery: vi.fn(), seriesPoster: "/folder.jpg" });
+    expect(poster()).toBe("/show.jpg");
+  });
+
+  it("falls back to the folder's poster, then to the file's own picture", async () => {
+    await render(show, { episodes, onGallery: vi.fn(), seriesPoster: "/folder.jpg" });
+    expect(poster()).toBe("/folder.jpg");
+    await render(show, { episodes, onGallery: vi.fn() });
+    expect(poster()).toBe("/frame.jpg");
+  });
+
+  it("tries the folder's poster when the catalogue's does not load, and stops there", async () => {
+    identityHandler = () => json(identity({ bound: { type: "series", id: "tt9", name: "The Show" } } as Partial<IdentityPreview>));
+    meta = () => json({ id: "tt9", type: "series", name: "The Show", poster: "/show.jpg" });
+    await render(show, { episodes, onGallery: vi.fn(), seriesPoster: "/folder.jpg" });
+    const fail = () => act(async () => { host.querySelector(".detail-poster img")!.dispatchEvent(new Event("error")); });
+    await fail();
+    expect(poster()).toBe("/folder.jpg");
+    await fail();
+    expect(poster()).toBe("/folder.jpg");
+  });
+
+  it("draws no frame of an unseen episode anywhere under spoilers", async () => {
+    const unseen = { ...show, wide: "/wide.jpg" } as LocalDetailItem;
+    await render(unseen, { episodes, onGallery: vi.fn(), hideSpoilers: true });
+    expect(host.innerHTML).not.toContain("/frame.jpg");
+    expect(host.innerHTML).not.toContain("/wide.jpg");
+    await render(unseen, { episodes, onGallery: vi.fn(), hideSpoilers: true, seriesPoster: "/folder.jpg" });
+    expect(poster()).toBe("/folder.jpg");
+    await render(unseen, { episodes, onGallery: vi.fn(), hideSpoilers: true, watchState: { watched: true, onToggle: vi.fn() } });
+    expect(poster()).toBe("/frame.jpg");
+  });
+
+  it("leads with no still of an unseen episode when the show has no picture of its own", async () => {
+    identityHandler = () => json(identity({ bound: { type: "series", id: "tt9", name: "The Show" } } as Partial<IdentityPreview>));
+    meta = () => json({ id: "tt9", type: "series", name: "The Show", videos: [{ id: "tt9:1:1", season: 1, episode: 1, title: "First", thumbnail: "/still-1.jpg" }] });
+    await render(show, { episodes, onGallery: vi.fn(), hideSpoilers: true });
+    expect(host.innerHTML).not.toContain("/still-1.jpg");
+    await render(show, { episodes, onGallery: vi.fn() });
+    expect(poster()).toBe("/frame.jpg");
+  });
+
+  it("keeps a film's wide picture in its gallery under spoilers", async () => {
+    const onGallery = vi.fn();
+    await render(file({ poster: "/own.jpg", wide: "/own-wide.jpg" }), { onGallery, hideSpoilers: true });
+    await click(host.querySelector(".detail-poster"));
+    expect((onGallery.mock.calls[0]![0] as Array<{ url: string }>).map((image) => image.url)).toContain("/own-wide.jpg");
+  });
+
+  it("keeps a film's own poster", async () => {
+    identityHandler = () => json(identity({ bound: { type: "movie", id: "tt1", name: "Heat" } } as Partial<IdentityPreview>));
+    meta = () => json({ id: "tt1", type: "movie", name: "Heat", poster: "/catalogue.jpg" });
+    await render(file({ poster: "/own.jpg" }), { onGallery: vi.fn() });
+    expect(poster()).toBe("/own.jpg");
+  });
+});
+
 describe("LocalLibraryDetail episode cards", () => {
   const chosenEpisode = (over: Partial<Extract<LocalDetailItem, { kind: "file" }>> = {}) => file({
     path: "Show/S01E02.mkv",
@@ -372,6 +483,82 @@ describe("LocalLibraryDetail episode cards", () => {
     card = host.querySelector(".episode-card")!;
     expect(card.querySelector("img")!.getAttribute("src")).toBe("/episode-wide.jpg");
     expect(card.querySelector(".episode-card-overview")!.textContent).toBe("A secret episode synopsis.");
+  });
+});
+
+describe("LocalLibraryDetail chosen episode of a known show", () => {
+  const chosen = file({ path: "Show/S01E02.mkv", label: "Show - S01E02 - 1080p", season: 1, episode: 2 });
+  const card = () => ({
+    title: host.querySelector(".episode-card h3")!.textContent,
+    still: host.querySelector(".episode-card img")?.getAttribute("src"),
+    overview: host.querySelector(".episode-card-overview")!.textContent,
+    facts: host.querySelector(".episode-card-meta")!.textContent,
+  });
+  beforeEach(() => {
+    identityHandler = () => json(identity({ bound: { type: "series", id: "tt9", name: "The Show" } } as Partial<IdentityPreview>));
+    meta = () => json({ id: "tt9", type: "series", name: "The Show", description: "About the show.", videos: [
+      { id: "tt9:1:2", season: 1, episode: 2, title: "Second", overview: "What happens.", thumbnail: "/still.jpg" },
+    ] });
+    ratings = () => json({ episodes: [{ episode: 2, airDate: null, tmdbEpisodeId: 2, rating: 8.44, votes: 9 }], seasonAirDates: [], episodeNumbers: [2] });
+  });
+
+  it("tells it the way the catalogue does and hands the list the same show", async () => {
+    const episodes = vi.fn(() => <div/>);
+    await render(chosen, { episodes });
+    await flush();
+    expect(card()).toEqual({ title: "01×02 Second", still: "/still.jpg", overview: "What happens.", facts: "★ 8.4" });
+    expect(episodes).toHaveBeenLastCalledWith(expect.objectContaining({ id: "tt9", facts: true }));
+  });
+
+  it("keeps the name but hides the rest under spoilers", async () => {
+    await render(chosen, { episodes: <div/>, hideSpoilers: true });
+    await flush();
+    expect(card()).toEqual({ title: "01×02 Second", still: undefined, overview: "", facts: "" });
+  });
+
+  it("drops the show remembered for the folder once the file belongs to another one", async () => {
+    await render({ ...chosen, titleId: "tt9" } as LocalDetailItem, { episodes: <div/>, seriesKey: "Show" });
+    await flush();
+    expect(card().title).toBe("01×02 Second");
+    act(() => root.unmount());
+    root = createRoot(host);
+    identityHandler = () => json({ error: "boom" }, 500);
+    await render({ ...chosen, titleId: "tt10" } as LocalDetailItem, { episodes: <div/>, seriesKey: "Show" });
+    await flush();
+    expect(card().title).toBe("01×02 1080p");
+    // The same show stays in hand while its lookup fails.
+    act(() => root.unmount());
+    root = createRoot(host);
+    await render({ ...chosen, titleId: "tt9" } as LocalDetailItem, { episodes: <div/>, seriesKey: "Show" });
+    await flush();
+    expect(card().title).toBe("01×02 Second");
+  });
+
+  it("rates the card and the list from one answer, even when the first request fails", async () => {
+    let asked = 0;
+    ratings = () => { asked += 1; return asked === 1 ? json({ error: "busy" }, 503)
+      : json({ episodes: [{ episode: 2, airDate: null, tmdbEpisodeId: 2, rating: 8.44, votes: 9 }], seasonAirDates: [], episodeNumbers: [2] }); };
+    const answer = meta;
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    meta = ((url: URL, init?: RequestInit) => held.then(() => answer(url, init))) as unknown as typeof meta;
+    await render(chosen, { episodes: (catalogue) => <LocalEpisodePicker files={[{ ...chosen, match: "matched" } as BrowseFile]} catalogue={catalogue} selectedPath={chosen.path}
+      season={null} onSeason={vi.fn()} onPick={vi.fn()} isWatched={() => false} hideSpoilers={false}/> });
+    await flush();
+    await act(async () => { release(); await held; });
+    await vi.waitFor(() => expect(card().title).toBe("01×02 Second"));
+    await flush();
+    expect(Boolean(host.querySelector(".episode-list .episode-rating"))).toBe(card().facts !== "");
+  });
+
+  it("uses what the file carries when the catalogue cannot be read, and for a child", async () => {
+    meta = () => json({ error: "offline" }, 503);
+    const stored = { ...chosen, catalogName: "Stored name", description: "Stored synopsis.", wide: "/frame.jpg" } as LocalDetailItem;
+    const own = { title: "01×02 Stored name", still: "/frame.jpg", overview: "Stored synopsis.", facts: "" };
+    await render(stored, { episodes: <div/> });
+    expect(card()).toEqual(own);
+    await render(stored, { episodes: <div/> }, true);
+    expect(card()).toEqual(own);
   });
 });
 

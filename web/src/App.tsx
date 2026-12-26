@@ -23,7 +23,8 @@ import { RenamePatternDialog } from "./RenamePatternDialog";
 import { LibraryManagerDialog, libraryTypeLabel } from "./LibraryManager";
 import { LocalLibraryDetail, boundRef, type AlternativePlay } from "./LocalLibraryDetail";
 import { EpisodePicker } from "./EpisodePicker";
-import { chosenEpisode as chosenLocalEpisode, episodeName, useLocalSeries } from "./LocalSeriesDetail";
+import { LocalEpisodePicker } from "./LocalEpisodePicker";
+import { chosenEpisode as chosenLocalEpisode, useLocalSeries } from "./LocalSeriesDetail";
 import { DetailDescription, DetailHero } from "./DetailHero";
 import { TileMenu } from "./tile-menu";
 import { folderTitle, LibraryItem, LibraryItemMenu, rowDescription } from "./library-item";
@@ -70,6 +71,7 @@ import { CandidatePool, suggest, type Suggestion } from "./search-suggestions";
 import { detailArt, galleryPayload, gridArt, listedArt, localizedDownloadTitle, mergeMetaDetail } from "./meta";
 import { resumeVideo, type ResumeTarget } from "./resume-target";
 import { emptyViews, mergeEarlyCatalog, prefsFor, pushRecentCatalog, scopeOf, withCatalog, withDownloads, withExtra, withLibrary } from "./views";
+import type { CatalogueEpisodes } from "./season-facts";
 import { StartReads } from "./start-reads";
 import { ArtworkProximity } from "./artwork-proximity";
 import { Empty, Nav, Onboarding } from "./app-chrome";
@@ -4825,14 +4827,14 @@ export function App() {
 
   const localLibraryDetailProps = (
     item: TreeItem,
-    options: { live?: TreeItem | null; episodes?: ReactNode; episodeTitle?: string; seriesKey?: string; favorite?: boolean; favoritePath?: string; onOpenFolder?: () => void; watchState?: { watched: boolean; onToggle: () => Promise<void> } } = {},
+    options: { live?: TreeItem | null; episodes?: (catalogue: CatalogueEpisodes | null) => ReactNode; seriesPoster?: string; seriesKey?: string; favorite?: boolean; favoritePath?: string; onOpenFolder?: () => void; watchState?: { watched: boolean; onToggle: () => Promise<void> } } = {},
   ) => {
     const progress = options.live?.kind === "file" ? options.live.progress : item.kind === "file" ? item.progress : undefined;
     const favoritePath = options.favoritePath ?? item.path;
     return {
       item,
       ...(options.episodes !== undefined ? { episodes: options.episodes } : {}),
-      ...(options.episodeTitle ? { episodeTitle: options.episodeTitle } : {}),
+      ...(options.seriesPoster ? { seriesPoster: options.seriesPoster } : {}),
       ...(options.seriesKey ? { seriesKey: options.seriesKey } : {}),
       ...(options.watchState ? { watchState: options.watchState } : {}),
       progressRevision: localProgressRevision,
@@ -5496,29 +5498,13 @@ export function App() {
             {localWatched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}
             <LocalLibraryDetail key={seriesEpisode.path}
             {...localLibraryDetailProps({ kind: "file", ...seriesEpisode, series: { name: openLocalSeries.catalogName || openLocalSeries.name } }, {
-              episodes: <EpisodePicker
-                episodes={localSeriesState.episodes.map((file) => {
-                  const title = episodeName(file);
-                  const watched = episodeWatched(localWatched.answer, file.season ?? undefined, file.episode ?? undefined);
-                  const spoilersVisible = settings.hideSpoilers !== true || watched || (file.progress?.position ?? 0) > 0;
-                  const progress = file.progress && file.progress.position > 0 && file.progress.duration > 0
-                    ? Math.min(1, Math.max(0, file.progress.position / file.progress.duration))
-                    : undefined;
-                  return {
-                    key: file.path,
-                    ...(file.season != null ? { season: file.season } : {}),
-                    ...(file.episode != null ? { episode: file.episode } : {}),
-                    title,
-                    watched,
-                    ...(spoilersVisible && file.wide ? { still: file.wide } : {}),
-                    ...(spoilersVisible && file.description && file.description.trim() !== title.trim() ? { overview: file.description } : {}),
-                    ...(progress !== undefined ? { progress } : {}),
-                  };
-                })}
-                cards
-                selectedKey={seriesEpisode.path}
+              episodes: (catalogue) => <LocalEpisodePicker
+                files={localSeriesState.episodes}
+                catalogue={catalogue}
+                selectedPath={seriesEpisode.path}
+                isWatched={(file) => episodeWatched(localWatched.answer, file.season ?? undefined, file.episode ?? undefined)}
+                hideSpoilers={settings.hideSpoilers === true}
                 onPick={(path) => setLocalSeriesEpisode({ path })}
-                loading={false}
                 season={localSeriesSeason}
                 onSeason={setLocalSeriesSeason}
                 {...(localWatched.answer?.enabled && localWatched.answer.type === "series" ? {
@@ -5538,7 +5524,7 @@ export function App() {
                     onShow: (watched: boolean) => void markLocalSeriesWatch({ scope: "title", watched }),
                   },
                 } : {})}/>,
-              episodeTitle: episodeName(seriesEpisode),
+              seriesPoster: liveLocalSeries?.poster ?? openLocalSeries.poster,
               seriesKey: openLocalSeries.path,
               favorite: liveLocalSeries?.favorite ?? openLocalSeries.favorite ?? false,
               favoritePath: openLocalSeries.path,

@@ -36,6 +36,7 @@ beforeEach(() => {
       match: bound ? "matched" : "unmatched", ...(bound ? { bound } : {}),
     }));
     if (pathname.startsWith("/api/local-streams/")) return Promise.resolve(json([]));
+    if (pathname.endsWith("/ratings")) return Promise.resolve(json({ episodes: [], seasonAirDates: [], episodeNumbers: [] }));
     if (pathname.startsWith("/api/meta/")) return Promise.resolve(json({ id: "tt7", type: "series", name: "Show", poster: "/show.jpg", videos: [{ id: "tt7:1:1", season: 1, episode: 1 }] }));
     return Promise.resolve(json({}, 404));
   }));
@@ -68,7 +69,7 @@ const chip = () => host.querySelector<HTMLButtonElement>(".follow-chip");
 const show: FollowTitle = { type: "series", id: "tt7", name: "Show" };
 const libraryEpisode = <LocalLibraryDetail
   item={{ kind: "file", path: "Show/S01E02.mkv", label: "S01E02.mkv", season: 1, episode: 2, size: 1, modified: "2026-01-01", match: "matched", poster: "/frame.jpg" }}
-  episodes={<div/>} episodeTitle="Second" seriesKey="Show" favorite={false} onPlay={vi.fn()} onToggleFavorite={vi.fn()} onResetProgress={vi.fn()} uiLanguage="en" secureMode onTrailer={vi.fn()}/>;
+  episodes={<div/>} seriesKey="Show" favorite={false} onPlay={vi.fn()} onToggleFavorite={vi.fn()} onResetProgress={vi.fn()} uiLanguage="en" secureMode onTrailer={vi.fn()}/>;
 
 describe("FollowChip", () => {
   it("offers a series and hands it over to be followed", async () => {
