@@ -85,6 +85,8 @@ reach the server and lets you change the address; then you sign in again.
   settings, and on a library or a folder it offers random play.
 - A title's page finds sources in all your libraries, media servers and addons at
   once. **Play** starts the one that fits your rules best, **Sources** shows them all.
+  Choosing one there does not start it yet: it goes back to **Play**, and both **Play**
+  and **To library** then use the source you chose.
 - With a series, **OK** on an episode chooses it. Play, Sources and Watched then belong
   to that episode.
 - During playback the add-on offers to skip the intro, recap and credits, and offers the

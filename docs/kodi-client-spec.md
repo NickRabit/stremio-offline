@@ -156,7 +156,7 @@ actions.
   They open the same choices as on the TV, in a panel on the right.
 
 One page serves every title. A catalogue, an own file and a media server only hand it the
-version the title was opened from, and *Play* starts that one.
+version the title was opened from, and *Play* starts that one until another is chosen.
 
 A series then has its seasons and an episode row, with the next episode in view.
 OK on an episode chooses it and moves to *Play*, as in the Android TV app. *Play*,
@@ -176,6 +176,11 @@ shows the next title in its place.
 Quality, language, size and where it comes from, in the order the account's rules give.
 Sorting, addon and language filters sit above the list. A source that breaks the rule says
 why. *Play* takes the first one that fits; when none does, it opens this panel.
+
+OK on a source only switches to it and goes back to *Play*, as on the web and the TV.
+*Play*, *From the beginning* and *To library* then mean that source, the line under the
+buttons names it and the panel ticks it. Another episode starts from the default again. When
+a chosen source is gone, *Play* opens the panel instead of taking another one.
 
 The search starts with the title page. Libraries and addons are asked one by one and
 at once, and the list fills as they answer. *Play* waits for all of them, unless the
@@ -400,6 +405,22 @@ Each step ends with something that can be tried on the Vero.
 Steps 2 to 5 together were meant as version 1. The server's image carries the add-on in the
 server's version and serves it with a repository at `/kodi/`, so the two always fit
 together and Kodi updates by itself. Kodi's official repository is not planned at first.
+
+## Possible later
+
+The add-on is complete without these. They are ideas, not a plan, and the TV app is the
+model for each of them.
+
+- Switching the source during a film. Until then: stop, choose another source on the title
+  page and play; it goes on from the same place.
+- Lower quality, or forcing a conversion, from the player.
+- Automatic timing of subtitles.
+- Night audio and louder dialogue.
+- Voice search, playing on Kodi from the phone, watching together.
+- The add-on in the desktop apps, which do not carry it.
+- A workflow that runs the add-on's tests.
+
+The sleep timer, zoom and the look of subtitles stay with Kodi's own.
 
 ## Verification
 

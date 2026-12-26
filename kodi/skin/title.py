@@ -4,7 +4,7 @@ from . import base, side
 from .base import (ACCENT, ACCENT2, ADDON, LINE, MARGIN_X, MARGIN_Y, MUTED, PANEL, STAY, TEXT, big_name, image, label, page_backdrop, states, steps, tint, watched_bar, window, words)
 
 # Everything shares the left edge LEFT; a card's frame grows into the MARGIN_X before it.
-LEFT, STILL, ROWS, PILLS = 120, 186, 8, 8
+LEFT, STILL, ROWS = 120, 186, 8
 WIDTH = 1920 - LEFT + MARGIN_X
 HEIGHT = 88
 SERIES = "String.IsEqual(Window.Property(kind),series)"
@@ -33,15 +33,40 @@ def _backdrop_list():
             '<focusedlayout width="1" height="1">%s</focusedlayout></control>') % (layout, layout)
 
 
+# The badge of each site as the TV app draws it: name, its words, their colour, its own colour, width.
+TMDB = (72, 28)
+BADGES = (
+    ("imdb", "IMDb", "FF111111", "FFE9B560", 64), ("tmdb", "TMDB", "FF0D253F", None, TMDB[0]),
+    ("fresh", "RT", "FFFFFFFF", "FFFA320A", 42), ("rotten", "RT", "FF08240F", "FF0AC855", 42),
+    ("mc-good", "MC", "FF111111", "FF00CE7A", 46), ("mc-mixed", "MC", "FF111111", "FFFFBD3F", 46), ("mc-bad", "MC", "FF111111", "FFFF6874", 46),
+    ("letterboxd", None, None, None, 44),
+)
+
+
+def _pill(at, name, words_, color, face, width):
+    """The badge in the left half of a frame, then the score in the right one, as wide as its words."""
+    shown = "<visible>%s</visible>" % (HAS % ("score." + name))
+    if words_:
+        badge = image(8, 8, width, TMDB[1], "chip.png" if face else "chip-tmdb.png", attributes=tint(face, 12) if face else "") + label(
+            8, 8, width, TMDB[1], "font20_title", color, words_, "<align>center</align><aligny>center</aligny>")
+    else:
+        badge = "".join(image(8 + 16 * dot, 16, 12, 12, "circle.png", attributes=tint(one)) for dot, one in enumerate(("FFFF8000", "FF00E054", "FF40BCF4")))
+    return ('<control type="group"><width>%d</width><height>44</height>%s%s%s</control>%s<control type="group"><width>12</width><height>44</height>%s</control>') % (
+        width + 8, shown, image(0, 0, width + 8, 44, "pill-left.png", attributes=' border="12"'), badge,
+        _score(201 + at, name, ' border="12"', "pill-right.png", 12), shown)
+
+
+def _score(own, name, frame, texture, room):
+    return ('<control type="button" id="%d"><width min="30" max="320">auto</width><height>44</height><enable>false</enable><textoffsetx>%d</textoffsetx><align>center</align><aligny>center</aligny>'
+            '<font>font20_title</font><textcolor>%s</textcolor><disabledcolor>%s</disabledcolor><texturefocus></texturefocus><texturenofocus%s>%s</texturenofocus>'
+            '<label>$INFO[Window.Property(score.%s)]</label><visible>%s</visible></control>') % (own, room, TEXT, TEXT, frame, texture, name, HAS % ("score." + name))
+
+
 def _pills():
-    """The age rating and the scores, each as wide as its words."""
-    out = ""
-    for at in range(PILLS):
-        out += ('<control type="button" id="%d"><width min="60" max="320">auto</width><height>40</height><enable>false</enable><textoffsetx>14</textoffsetx><align>center</align><aligny>center</aligny>'
-                '<font>font20_title</font><textcolor>%s</textcolor><disabledcolor>%s</disabledcolor><texturefocus></texturefocus><texturenofocus%s>round-line.png</texturenofocus>'
-                '<label>$INFO[Window.Property(pill%d)]</label><visible>%s</visible></control>') % (200 + at, TEXT, TEXT, tint(LINE, 16), at, HAS % ("pill%d" % at))
-    return ('<control type="grouplist"><left>%d</left><width>1520</width><height>44</height><orientation>horizontal</orientation><itemgap>12</itemgap>'
-            '<visible>%s</visible>%s</control>') % (MARGIN_X, HAS % "pill0", out)
+    """The age rating and the scores."""
+    age = _score(200, "age", tint(LINE, 16), "round-line.png", 14) + '<control type="group"><width>12</width><height>44</height><visible>%s</visible></control>' % (HAS % "score.age")
+    return ('<control type="grouplist"><left>%d</left><width>1520</width><height>44</height><orientation>horizontal</orientation><itemgap>0</itemgap>'
+            '<visible>%s</visible>%s</control>') % (MARGIN_X, HAS % "scores", age + "".join(_pill(at, *one) for at, one in enumerate(BADGES)))
 
 
 def _header():
@@ -203,14 +228,15 @@ ROW_HEIGHT, INNER = 150, side.INNER + 24
 
 
 def _source_row(focused):
-    """The badge, then who offers it, its name, its facts and why it breaks the rule."""
+    """The badge, then who offers it, its name, its facts and why it breaks the rule. A tick is on the chosen one."""
     middle, prop = ROW_HEIGHT - 10, "$INFO[ListItem.Property(%s)]"
-    frame = image(0, 0, INNER, middle, "round.png", "<visible>!String.IsEmpty(ListItem.Property(mark))</visible>", tint(PANEL, 16))
+    frame = image(0, 0, INNER, middle, "round.png", "<visible>!String.IsEmpty(ListItem.Property(mark)) | !String.IsEmpty(ListItem.Property(chosen))</visible>", tint(PANEL, 16))
     if focused:
         frame = image(0, 0, INNER, middle, "round.png", attributes=tint(PANEL, 16)) + image(0, 0, INNER, middle, "round-focus.png", attributes=tint(ACCENT2, 20))
     return "".join((
         frame, label(20, 0, 124, middle, "font20_title", TEXT, prop % "badge", "<aligny>center</aligny>"),
-        label(150, 10, 320, 28, "font10", MUTED, prop % "where"), label(470, 10, 160, 28, "font20_title", ACCENT2, prop % "mark", "<align>right</align>"),
+        label(150, 10, 320, 28, "font10", MUTED, prop % "where"), label(470, 10, 126, 28, "font20_title", ACCENT2, prop % "mark", "<align>right</align>"),
+        image(602, 10, 28, 28, "icon-check.png", "<visible>!String.IsEmpty(ListItem.Property(chosen))</visible>", tint(ACCENT2)),
         label(150, 38, 480, 34, "font25_title", TEXT, "$INFO[ListItem.Label]"), label(150, 72, 480, 28, "font10", MUTED, "$INFO[ListItem.Label2]"),
         label(150, 100, 480, 30, "font10", MUTED, prop % "note")))
 
