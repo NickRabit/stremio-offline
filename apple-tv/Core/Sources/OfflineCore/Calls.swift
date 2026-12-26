@@ -29,9 +29,36 @@ extension Client {
         return try await json("/api/auth/login/code", .object(["challenge": .string(challenge), field: .string(compact), "deviceName": .string(String(device.name.prefix(80)))]))
     }
 
-    public func signOut(device all: Bool = false) async throws { _ = try await json("/api/auth/logout", all ? ["device": true] : [:]) }
+    /// How many accounts the device still remembers.
+    @discardableResult public func signOut(device all: Bool = false) async throws -> Int { try await json("/api/auth/logout", all ? ["device": true] : [:])["remaining"].int ?? 0 }
     public func settings() async throws -> JSON { try await json("/api/settings") }
     public func change(_ settings: JSON) async throws -> JSON { try await json("/api/settings", settings, method: "PATCH") }
+
+    public func languages() async throws -> [String] { try await json("/api/languages").items.compactMap { $0["code"].text } }
+    public func clearSearches() async throws -> JSON { try await json("/api/search/history", method: "DELETE") }
+    public func homeLayout() async throws -> JSON { try await json("/api/home/layout") }
+    public func trackers() async throws -> JSON { try await json("/api/trackers") }
+    /// Asks how the connection to Trakt goes, or with another method starts and ends it.
+    public func connectTrakt(_ method: String = "GET") async throws -> JSON { try await json("/api/trackers/trakt/connect", method == "POST" ? [:] : nil, method: method) }
+    public func syncTrakt() async throws { _ = try await json("/api/trackers/trakt/sync", [:]) }
+    public func leaveTrakt() async throws { _ = try await json("/api/trackers/trakt", method: "DELETE") }
+    /// Sends what the app noted and gives the number the server keeps it under.
+    public func sendJournal(app: String, device: String) async throws -> String {
+        try await json("/api/client-log/bundle", ["client": "tv", "app": .string(app), "device": .string(device), "lines": .array(journal.lines)], timeout: 30)["id"].words
+    }
+
+    // Profiles
+
+    public func profiles() async throws -> JSON { try await json("/api/profiles") }
+    /// Lets this device keep an account that signed in before the server remembered devices.
+    public func rememberDevice() async throws { _ = try await json("/api/auth/device", [:]) }
+    public func switchProfile(_ id: String, _ secret: [String: JSON]) async throws {
+        _ = try await json("/api/profiles/switch", .object(["id": .string(id)].merging(secret) { $1 }), timeout: 30)
+        settleSession()
+    }
+    public func forgetProfile(_ id: String, _ secret: [String: JSON]) async throws { _ = try await json("/api/profiles/forget", .object(["id": .string(id)].merging(secret) { $1 })) }
+    public func avatars() async throws -> [String] { try await json("/api/avatar/presets")["presets"].items.compactMap(\.text) }
+    public func choose(avatar: String?) async throws -> JSON { try await json("/api/auth/avatar", ["preset": avatar.map(JSON.string) ?? .null], method: "PATCH")["avatar"] }
 
     // Home
 

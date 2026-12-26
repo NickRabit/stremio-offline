@@ -71,6 +71,7 @@ public struct SubtitleLook: Equatable, Sendable {
 
 extension Preferences {
     /// The first and the second language for subtitles.
+    var repeatsWithSubtitles: Bool { raw["skipBackSubtitles"].bool ?? true }
     var subtitleLanguages: [String] { [raw["subtitleLanguage"], raw["secondSubtitleLanguage"]].compactMap { Words.code($0.text) }.filter { $0 != "none" } }
 
     public func subtitleLook(hdr: Bool) -> SubtitleLook { SubtitleLook(hdr && raw["subtitleStyleHdr"].isObject ? raw["subtitleStyleHdr"] : raw["subtitleStyle"]) }
@@ -103,7 +104,6 @@ extension Words {
     /// The two-letter code of a language written in any usual way.
     static func code(_ language: String?) -> String? {
         guard let short = language?.trimmed.lowercased().split(whereSeparator: { "-_".contains($0) }).first.map(String.init), short != "und" else { return nil }
-        if short.count == 2 { return ["cz": "cs"][short] ?? short }
-        return Locale.LanguageCode(short).identifier(.alpha2) ?? (short == "none" ? short : nil)
+        return languages[short] ?? (short.count == 2 || short == "none" ? short : Locale.LanguageCode(short).identifier(.alpha2))
     }
 }

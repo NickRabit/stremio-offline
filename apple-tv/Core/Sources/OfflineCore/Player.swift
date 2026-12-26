@@ -112,6 +112,8 @@ public final class PlayerModel {
     private var trigger = UpNextTrigger()
     private var hasEnded = false
     private var closed = false
+    private var again: Repeat?
+    private var spare: (id: String?, cues: Cues) = (nil, Cues())
 
     public init(_ client: Client, _ engine: Engine, _ order: PlayOrder, preferences: Preferences, _ texts: Texts, capabilities: JSON, day: @escaping @Sendable () -> Date = { Date() },
                 clock: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }) {
@@ -208,7 +210,7 @@ public final class PlayerModel {
     }
 
     private func passed() {
-        cue = cues.at((position - delay - timing.shift) / timing.stretch)
+        cue = repeated() ?? cues.at((position - delay - timing.shift) / timing.stretch)
         report()
         if preferences.skipsSegments, playing, let now = segments.at(position), !skipped.contains(now.kind), now.kind != .outro || next == nil {
             skipped.insert(now.kind)
@@ -399,6 +401,7 @@ public final class PlayerModel {
         reached = before
         (position, moving, hasEnded) = (place, place, false)
         cue = ""
+        repeats(from: before, to: place)
         if !isStream {
             engine.seek(place)
             return
@@ -477,7 +480,7 @@ public final class PlayerModel {
         self.order = order
         (wanted, refills) = (true, 0)
         (converted, repacked, restarted, forced, hasEnded, skipped, trigger, segments) = (false, false, false, false, false, [], UpNextTrigger(), Segments())
-        (delay, timing, timings) = (0, .none, [:])
+        (delay, timing, timings, again, spare) = (0, .none, [:], nil, (nil, Cues()))
         (addonTracks, subtitle, cues, cue, descriptor, duration) = ([], .off, Cues(), "", .null, 0)
         await begin(at: order.start)
     }
@@ -597,7 +600,7 @@ public final class PlayerModel {
         case .off, .embedded:
             let before = subtitle
             subtitle = track
-            (cues, cue) = (Cues(), "")
+            (cues, cue, again) = (Cues(), "", nil)
             var body: JSON = ["subtitle": nil]
             if case .embedded(let index) = track { body = ["subtitle": .number(Double(index))] }
             // The server draws nothing: a subtitle an addon gave is only ours to take away.
@@ -605,7 +608,7 @@ public final class PlayerModel {
             await change(body)
         case .addon:
             subtitle = track
-            (cues, cue) = (Cues(), "")
+            (cues, cue, again) = (Cues(), "", nil)
             readSubtitles()
         }
     }
@@ -625,6 +628,38 @@ public final class PlayerModel {
         } catch {
             if mine == turn { say(texts("player_track_kept")) }
         }
+    }
+
+    // What did they say?
+
+    /// A short move back shows subtitles until the film is where it was.
+    private struct Repeat { let until: Double; var reached = false }
+
+    private func repeats(from: Double, to: Double) {
+        guard to < from else { return }
+        let until = again?.until ?? from
+        guard preferences.repeatsWithSubtitles, subtitle == .off, until - to <= 30, let track = spoken else { return again = nil }
+        again = Repeat(until: until)
+        guard spare.id != track["subtitleId"].text else { return }
+        let id = track["subtitleId"].words
+        spare = (id, Cues())
+        Task { if let text = try? await client.subtitle(addonIds[id].text ?? id, language: track["lang"].string), spare.id == id { spare.cues = Cues(text) } }
+    }
+
+    /// Subtitles of an addon in the languages of the account, or in the one that is heard.
+    private var spoken: JSON? {
+        let heard = Words.code(descriptor["audioTracks"].items.dropFirst(sound).first?["language"].text)
+        return (preferences.subtitleLanguages + [heard].compactMap { $0 }).lazy.compactMap { code in self.addonTracks.first { Words.code($0["lang"].text) == code } }.first
+    }
+
+    private func repeated() -> String? {
+        guard let now = again else { return nil }
+        if position < now.until {
+            again?.reached = true
+            return spare.cues.at(position)
+        }
+        if now.reached { again = nil }
+        return nil
     }
 
     private func readSubtitles() {

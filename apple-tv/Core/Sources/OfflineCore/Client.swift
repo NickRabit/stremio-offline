@@ -47,6 +47,7 @@ public final class Client: @unchecked Sendable {
 
     public let address: Address
     public let device: DeviceChoices
+    public let journal = Journal()
     private let transport: Transport
     private let store: SessionStore?
     private let lock = NSLock()
@@ -89,6 +90,11 @@ public final class Client: @unchecked Sendable {
 
     /// Forgets the session. The device stays known, so its accounts can still be switched.
     public func forgetSession() { change { $0[Self.sessionCookie] = nil } }
+
+    /// After a sign-out of the whole device not even its accounts are known.
+    public func forgetDevice() { change { $0 = [:] } }
+    /// Another account's session has just arrived; answers still on their way belong to the old one.
+    func settleSession() { change { _ in } }
 
     private func change(_ edit: (inout [String: String]) -> Void) {
         lock.withLock {
@@ -136,6 +142,7 @@ public final class Client: @unchecked Sendable {
             throw error
         } catch {
             if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
+            journal.note("WARN", "\(request.httpMethod ?? "GET") \(path.prefix { $0 != "?" }) did not reach the server", ["code": "\((error as? URLError)?.code.rawValue ?? 0)"])
             throw ApiError.unreachable
         }
         lock.withLock {
@@ -144,7 +151,8 @@ public final class Client: @unchecked Sendable {
         }
         if (200..<300).contains(reply.status) || allowed.contains(reply.status) { return reply }
         let said = (try? JSON(data: reply.body)) ?? .null
-        if reply.status == 401, !path.hasPrefix("/api/auth/login"), !path.hasPrefix("/api/auth/pair") {
+        journal.note("WARN", "\(request.httpMethod ?? "GET") \(path.prefix { $0 != "?" }) answered \(reply.status)", ["key": said["messageKey"].text ?? ""])
+        if reply.status == 401, !path.hasPrefix("/api/auth/login"), !path.hasPrefix("/api/auth/pair"), !path.hasPrefix("/api/profiles") {
             lock.withLock { asked == epoch ? left : nil }?()
         }
         throw ApiError(reply.status, said["messageKey"].string ?? "", message: said["error"].string ?? "", vars: said["vars"],
@@ -190,4 +198,17 @@ public final class DeviceChoices: @unchecked Sendable {
     }
 
     public var name: String { self[.deviceName] ?? model }
+}
+
+/// The last things worth knowing when something goes wrong, sent only when somebody asks for it. No names of titles and no addresses.
+public final class Journal: @unchecked Sendable {
+    private let lock = NSLock()
+    private var kept: [JSON] = []
+
+    public func note(_ level: String, _ message: String, _ context: [String: String] = [:]) {
+        let line: JSON = ["t": .string(Date().ISO8601Format()), "level": .string(level), "message": .string(message), "context": .object(context.filter { !$0.value.isEmpty }.mapValues(JSON.string))]
+        lock.withLock { kept = kept.suffix(399) + [line] }
+    }
+
+    public var lines: [JSON] { lock.withLock { kept } }
 }

@@ -72,6 +72,31 @@ import XCTest
         XCTAssertEqual(player.position, 602)
     }
 
+    func testLanguagesAreKnownByAnyOfTheirNames() {
+        XCTAssertEqual(["ger", "cze", "slo", "fre", "cs-CZ", "pt_BR", "English", "cz", "pol", "und", "none", "xx1"].map(Words.code), ["de", "cs", "sk", "fr", "cs", "pt", "en", "cs", "pl", nil, "none", nil])
+        XCTAssertEqual(english.name(ofLanguage: "ger"), "German")
+    }
+
+    func testAShortMoveBackSaysWithSubtitlesWhatWasSaid() async {
+        server.on("GET /api/subtitle/b1", { _ in Reply(body: Data("WEBVTT\n\n01:30.000 --> 01:50.000\nHallo".utf8)) })
+        let german: [JSON] = [["subtitleId": "x", "lang": "fr"], ["subtitleId": "a1", "lang": "ger"]]
+        let player = await player(preferences: ["subtitleLanguage": "de", "secondSubtitleLanguage": "none"], subtitles: german)
+        engine.happened(.time(100))
+        player.seek(94)
+        await until("shown") { self.engine.happened(.time(95)); return player.cue == "Hallo" }
+        XCTAssertEqual(player.subtitle, .off, "nothing was chosen")
+        engine.happened(.time(100))
+        XCTAssertEqual(player.cue, "", "the film is where it was")
+        player.seek(60)
+        engine.happened(.time(95))
+        XCTAssertEqual(player.cue, "", "that was a move, not a question")
+        let quiet = await self.player(preferences: ["subtitleLanguage": "de", "skipBackSubtitles": false], subtitles: german)
+        engine.happened(.time(100))
+        quiet.seek(94)
+        engine.happened(.time(95))
+        XCTAssertEqual(server.lines.filter { $0.hasPrefix("GET /api/subtitle/") }.count, 1)
+    }
+
     func testMovesInAFileAtOnceAndInAStreamThroughTheServer() async {
         let file = await player()
         file.seek(9999)

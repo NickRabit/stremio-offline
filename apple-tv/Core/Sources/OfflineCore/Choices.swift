@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 
 /// A panel that says itself what is in it: a title and rows, so that one view draws them all.
 @MainActor public protocol ChoiceModel: AnyObject, Observable {
@@ -15,7 +16,7 @@ import Foundation
 
 extension ChoiceModel {
     /// The rows that can take the focus.
-    public var reachable: [String] { rows.filter { ($0.kind == .option || $0.kind == .button) && $0.enabled }.map(\.id) }
+    public var reachable: [String] { rows.filter { [.option, .button, .field].contains($0.kind) && $0.enabled }.map(\.id) }
     public var start: String? {
         let all = reachable
         return [opening, rows.first { $0.on }?.id, all.first].compactMap { $0 }.first { all.contains($0) }
@@ -23,19 +24,42 @@ extension ChoiceModel {
 }
 
 @MainActor public struct ChoiceRow: Identifiable {
-    public enum Kind { case option, button, words, loud, quiet, wrong }
+    public enum Kind { case option, button, field, code, words, loud, quiet, wrong, notice }
     public let id: String
     public let kind: Kind
     public let text: String
     public var under = ""
     public var on = false
     public var enabled = true
+    /// The button the panel is there for.
+    public var main = true
+    /// A colour of its own instead of the usual one.
+    public var tone: Tone?
+    /// A word at the end of the row.
+    public var mark: (text: String, tone: Tone)?
+    /// Left and Right change the value.
+    public var step: ((Int) -> Void)?
+    /// What was typed into a field.
+    public var typed: ((String) -> Void)?
     public var act: () -> Void = {}
 
     static func option(_ id: String, _ text: String, under: String = "", on: Bool = false, _ act: @escaping () -> Void) -> Self { Self(id: id, kind: .option, text: text, under: under, on: on, act: act) }
     static func setting(_ id: String, _ name: String, _ value: String, _ act: @escaping () -> Void) -> Self { option(id, "\(name) · \(value)", act) }
-    static func button(_ id: String, _ text: String, enabled: Bool = true, _ act: @escaping () -> Void) -> Self { Self(id: id, kind: .button, text: text, enabled: enabled, act: act) }
+    static func button(_ id: String, _ text: String, enabled: Bool = true, main: Bool = true, _ act: @escaping () -> Void) -> Self { Self(id: id, kind: .button, text: text, enabled: enabled, main: main, act: act) }
+    static func steps(_ id: String, _ text: String, _ value: String, _ step: @escaping (Int) -> Void) -> Self { Self(id: id, kind: .option, text: text, under: value, step: step) { step(1) } }
+    static func field(_ id: String, _ label: String, _ value: String, _ typed: @escaping (String) -> Void) -> Self { Self(id: id, kind: .field, text: label, under: value, typed: typed) }
     static func says(_ text: String, _ kind: Kind = .words) -> Self { Self(id: "says:" + text, kind: kind, text: text) }
+}
+
+/// A panel of one step whose rows follow from what is known now.
+@MainActor @Observable final class PlainChoice: ChoiceModel {
+    let step = "choose", title: String, opening: String?
+    @ObservationIgnored private let made: () -> [ChoiceRow]
+    @ObservationIgnored private let reads: () async -> Void
+    init(_ title: String, opening: String? = nil, reads: @escaping () async -> Void = {}, _ made: @escaping () -> [ChoiceRow]) { (self.title, self.opening, self.reads, self.made) = (title, opening, reads, made) }
+    var rows: [ChoiceRow] { made() }
+    func back() -> Bool { false }
+    func load() async { await reads() }
 }
 
 /// A download rule somebody may choose.
@@ -131,8 +155,14 @@ struct Destination: Equatable {
 extension Texts {
     public func name(ofLanguage code: String?) -> String {
         guard let code = code?.trimmed, !code.isEmpty, code != "und" else { return "" }
-        return locale.localizedString(forLanguageCode: code) ?? code.uppercased()
+        return locale.localizedString(forLanguageCode: Words.code(code) ?? code) ?? code.uppercased()
     }
+    /// The same at the start of a line.
+    func title(ofLanguage code: String) -> String {
+        let name = name(ofLanguage: code)
+        return name.prefix(1).uppercased(with: locale) + name.dropFirst()
+    }
+    func percent(_ value: Int) -> String { (Double(value) / 100).formatted(.percent.locale(locale)) }
 
     /// Why saving or following failed.
     func why(_ error: Error) -> String {
