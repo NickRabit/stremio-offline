@@ -58,6 +58,7 @@ struct PlayerPage: View {
             if let run { follow(run) } else {
                 player.next = title.next
                 player.goOn = { [title, player] in title.goOn(from: player.order.source) }
+                title.refused = { close() }
                 title.begin = { [player, title] order in
                     Task {
                         await player.take(order)
@@ -114,7 +115,10 @@ struct PlayerPage: View {
         if asking { player.declineNext(); focus = .picture } else if controls { hide() } else { close() }
     }
 
-    private func close() { dismiss() }
+    private func close() {
+        title.cancelPlay()
+        dismiss()
+    }
 
     private func press(_ press: RemotePress) {
         player.touched()

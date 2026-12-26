@@ -6,6 +6,8 @@ struct TitlePage: View {
     @Environment(Session.self) private var session
     @State private var model: TitleModel
     @State private var film: Film?
+    /// True until the player is really gone; a panel opened before that would only stand in for it.
+    @State private var filming = false
     @State private var opened: Opening?
     @State private var asksForget = false
     @State private var marking: EpisodeInfo?
@@ -38,18 +40,21 @@ struct TitlePage: View {
             if model.phase != .ready { await model.load() }
         }
         .onChange(of: model.phase) { _, now in if now == .ready { focus = .play } }
-        .panel($model.panelOpen) { SourcesPanel(model: model).environment(session) }
+        .panel(Binding { model.panelOpen && !filming } set: { model.panelOpen = $0 }) { SourcesPanel(model: model).environment(session) }
         .panel($asksForget) { forgetPanel }
         .panel(Binding { model.choices != nil } set: { if !$0 { model.choices = nil } }) { if let choices = model.choices { ChoicePanel(model: choices) { model.choices = nil } } }
         .over($marking, clear: true) { MarksPanel(model: model, episode: $0).environment(session) }
-        .over($film, closed: { listen(); Task { await model.refresh(); session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
+        .over($film, closed: { filming = false; listen(); Task { await model.refresh(); session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
         .over($opened, closed: { Task { await model.refresh() } }) { PageOf($0).environment(session) }
         .onPlayPauseCommand { model.start() }
         .onBack(perform: model.play == .waiting ? { model.cancelPlay() } : nil)
     }
 
     /// The player takes the starts over while it is open, to play them in itself.
-    private func listen() { model.begin = { film = Film(order: $0) } }
+    private func listen() {
+        model.begin = { (filming, film) = (true, Film(order: $0)) }
+        model.refused = {}
+    }
 
     private var background: some View {
         Artwork(path: model.backdrop, side: 1920)

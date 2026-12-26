@@ -67,6 +67,8 @@ public final class TitleModel {
     public var panelOpen = false
     /// Called when a play may begin.
     @ObservationIgnored public var begin: (PlayOrder) -> Void = { _ in }
+    /// Called when a play that waited has nothing to begin with; the page says why.
+    @ObservationIgnored public var refused: () -> Void = {}
 
     public let texts: Texts
     public let account: Account
@@ -313,6 +315,7 @@ public final class TitleModel {
         guard let source = current, let keeper = backend.keeper(episode, source) else {
             if search.done {
                 cancelPlay()
+                refused()
                 if Sources.needsChoice(all, current) { panelOpen = true } else { say(texts(sourcesFailed ? "player_sources_failed" : "sources_none")) }
             }
             return

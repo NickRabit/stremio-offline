@@ -61,8 +61,11 @@ import XCTest
     func testPlayOpensThePanelWhenEverySourceBreaksTheRule() async {
         film([bad])
         let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        var open: Bool?
+        page.refused = { open = page.panelOpen }
         page.start()
         await until("panel") { page.panelOpen }
+        XCTAssertEqual(open, false)
         XCTAssertEqual(orders.count, 0)
     }
 
