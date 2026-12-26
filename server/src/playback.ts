@@ -1850,6 +1850,9 @@ export class PlaybackManager {
       if (extension === ".mkv") return "mkv";
       if (extension === ".ts" || extension === ".m2ts") return "ts";
       if (extension === ".avi") return "avi";
+      if (extension === ".mpg" || extension === ".mpeg" || extension === ".vob") return "mpeg";
+      if (extension === ".wmv" || extension === ".asf") return "asf";
+      if (extension === ".flv") return "flv";
     }
     return undefined;
   }

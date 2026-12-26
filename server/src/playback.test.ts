@@ -1960,6 +1960,9 @@ test("old films in AVI, MPEG and Windows Media reach only a native client that d
     assert.equal(manager.directPlay(stream, info, { ...old, videoDecode: [] }).ok, false, `${name} without its picture`);
     assert.equal(manager.directPlay(stream, info, playCaps).ok, false, `${name} in a browser`);
   }
+  for (const name of ["film.avi", "film.mpg", "film.vob", "film.wmv"]) {
+    assert.equal(manager.directPlay({ url: `https://cdn.example/${name}` }, film("", "mpeg4", "mp3"), old).ok, true, `${name} by its name`);
+  }
   const deep = { ...film("avi", "mpeg4", "mp3"), video: { codec: "mpeg4", pixelFormat: "yuv422p" } };
   assert.equal(manager.directPlay({ url: "https://cdn.example/film.avi" }, deep, old).ok, false);
   assert.deepEqual(clientCapabilities({ videoDecode: ["MPEG4", 7, "mpeg4"] }).videoDecode, ["mpeg4"]);
