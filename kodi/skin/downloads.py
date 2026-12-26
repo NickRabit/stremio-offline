@@ -1,7 +1,7 @@
 """The Downloads screen, the TV's queue row by row."""
 
 from . import base
-from .base import ACCENT2, LINE, MUTED, PANEL, TEXT, backdrop, image, label, rail, states, tint, window, words
+from .base import ACCENT2, LINE, MUTED, PANEL, TEXT, backdrop, image, label, rail, states, tint, to_rail, window, words
 from .tv import COLORS
 
 LEFT, LIST, WIDE = 184, 100, 1660
@@ -49,4 +49,4 @@ def xml():
     foot = image(LEFT, 976, WIDE, 2, "white.png", some, tint(LINE)) + label(LEFT, 994, 900, 40, "font12", MUTED, "$INFO[Window.Property(footer)]", some) + label(
         1084, 994, 760, 40, "font12", MUTED, words("tv_downloads_manage_on_web"), "<align>right</align>" + some)
     right = '<onright condition="Integer.IsGreater(Container(%d).NumItems,0)">%d</onright>' % (LIST, LIST)
-    return window(backdrop() + head + _listing() + nothing + foot + states() + rail(right), 49)
+    return window(backdrop() + head + _listing() + nothing + foot + states(more=to_rail()) + rail(right), 49)

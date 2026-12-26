@@ -2,7 +2,7 @@
 
 from lib import model
 
-from .base import ACCENT, MARGIN_X, MUTED, RAIL, TEXT, big_name, label, page_backdrop, rail, row, row_height, states, watched_bar, window, words
+from .base import ACCENT, MARGIN_X, MUTED, RAIL, TEXT, big_name, label, page_backdrop, rail, row, row_height, states, to_rail, watched_bar, window, words
 
 LEFT = 184
 # The cards stand under the panel's words; the room their frame grows into lies left of that edge.
@@ -42,4 +42,4 @@ def _empty():
 
 
 def xml():
-    return window(page_backdrop("$INFO[Window.Property(hero.art)]") + _panel() + _rows() + states() + _empty() + rail("<onright>50</onright>"), HERE)
+    return window(page_backdrop("$INFO[Window.Property(hero.art)]") + _panel() + _rows() + states(more=to_rail()) + _empty() + rail("<onright>50</onright>"), HERE)

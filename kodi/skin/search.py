@@ -1,6 +1,6 @@
 """Global search: the field, filters, recent rows, people and result cards."""
 
-from .base import (ACCENT, ACCENT2, LINE, MARGIN_X, MUTED, PANEL, TEXT, backdrop, button, chip, grid_layouts, image, label,
+from .base import (ACCENT, ACCENT2, FAILED, LINE, MARGIN_X, MUTED, PANEL, TEXT, backdrop, button, chip, grid_layouts, image, label,
                    person, rail, states, steps, tint, to_rail, window, words, STAY, STAY_BELOW)
 from .browse import ACROSS, LEFT
 
@@ -33,7 +33,7 @@ def _filters():
                                               (LIBRARY_SOURCE, "libraries", None)))
     values += "".join(chip(own, "$INFO[Window.Property(%s)]" % name, shown)
                       for own, name, shown in ((KIND, "kind", None), (SCOPE, "scope", _shown("scope")), (LIBRARY, "library", _shown("library"))))
-    down = steps("ondown", ((STRIP, _shown("strip")), (PEOPLE, _shown("people")), (RECENT, _shown("recent")), (LIST, None)))
+    down = steps("ondown", ((9, FAILED), (STRIP, _shown("strip")), (PEOPLE, _shown("people")), (RECENT, _shown("recent")), (LIST, None)))
     return ('<control type="grouplist" id="30"><left>%d</left><top>172</top><width>%d</width><height>62</height>'
             '<orientation>horizontal</orientation><itemgap>14</itemgap><onup>20</onup>%s%s%s%s</control>') % (
         LEFT, WIDTH, to_rail(), STAY, down, values)
@@ -116,4 +116,4 @@ def xml():
                     "<align>center</align><visible>%s</visible>" % _shown("message"))
     return window(
         backdrop() + heading + aside + _field() + _filters() + _strip() + _people() + _results() + _recent()
-        + message + states(words("tv_global_search_state_loading")) + rail('<onright>20</onright>'), FIELD)
+        + message + states(words("tv_global_search_state_loading"), more="<onup>30</onup>" + to_rail()) + rail('<onright>20</onright>'), FIELD)

@@ -149,6 +149,14 @@ class ListsTest(unittest.TestCase):
         self.assertEqual(shown, [("ListPage", ("list", "m"))])
         self.assertEqual(opened(ListsPage, {"lists": {"lists": [], "available": False}}).getProperty("note"), "Lists cannot be stored on this server right now.")
 
+    def test_try_again_leads_to_the_rail_and_back(self):
+        from xml.etree import ElementTree
+        from skin import browse, downloads, home, search
+        for page in (browse, downloads, home, search):
+            controls = {one.get("id"): one for one in ElementTree.fromstring(page.xml()).iter("control")}
+            self.assertIn("45", [one.text for one in controls["9"].findall("onleft")], page.__name__)
+            self.assertEqual(controls["47"].find("onright").text, "9", page.__name__)
+
     def test_the_account_leads_up_past_sections_a_child_does_not_see(self):
         from xml.etree import ElementTree
         from skin import base

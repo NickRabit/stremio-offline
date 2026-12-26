@@ -203,6 +203,9 @@ STAY = "<onright>noop</onright>"
 STAY_BELOW = STAY + "<ondown>noop</ondown>"
 
 
+FAILED = "String.IsEqual(Window.Property(state),failed)"
+
+
 def steps(tag, ahead):
     """Where the key `tag` leads: to the first of `ahead`, pairs of a control and when it is offered."""
     return "".join("<%s%s>%d</%s>" % (tag, ' condition="%s"' % offered if offered else "", one, tag) for one, offered in ahead)
@@ -225,7 +228,8 @@ def _rail_item(own, icon, right):
 
 
 def rail(right):
-    """The way to every page. `right` leads back to the content."""
+    """The way to every page. `right` leads back to the content, or to Try again on a page that failed."""
+    right = '<onright condition="%s">9</onright>' % FAILED + right
     items = "".join('<control type="group" id="%d"><width>76</width><height>72</height>%s%s</control>' % (
         own + 10, "<visible>String.IsEmpty(Window.Property(%s))</visible>" % hidden if hidden else "", _rail_item(own, icon, right)) for own, icon, hidden in SECTIONS)
     account = _account_item(right)
@@ -271,11 +275,12 @@ def button(own, left, top, width, height, words, more=""):
     return '<control type="button" id="%d">%s<label>%s</label>%s</control>' % (own, look, words, more)
 
 
-def states(loading=None, retry=None):
-    """The loading and failed looks of a page; they follow the window property `state`."""
+def states(loading=None, retry=None, more=""):
+    """The loading and failed looks of a page; they follow the window property `state`. `more` says where the keys lead from Try again."""
     loading = loading or "$ADDON[%s 32010]" % ADDON
     retry = retry or words("tv_try_again")
     return (label(0, 500, 1920, 60, "font13", MUTED, loading, "<align>center</align><visible>String.IsEqual(Window.Property(state),loading)</visible>")
-            + '<control type="group"><visible>String.IsEqual(Window.Property(state),failed)</visible>%s%s</control>' % (
+            + '<control type="group"><visible>%s</visible>%s%s</control>' % (
+                FAILED,
                 label(160, 440, 1600, 60, "font13", TEXT, "$INFO[Window.Property(problem)]", "<align>center</align>"),
-                button(9, 760, 560, 400, 80, retry)))
+                button(9, 760, 560, 400, 80, retry, more)))
