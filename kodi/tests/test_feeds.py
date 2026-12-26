@@ -149,6 +149,14 @@ class ListsTest(unittest.TestCase):
         self.assertEqual(shown, [("ListPage", ("list", "m"))])
         self.assertEqual(opened(ListsPage, {"lists": {"lists": [], "available": False}}).getProperty("note"), "Lists cannot be stored on this server right now.")
 
+    def test_the_account_leads_up_past_sections_a_child_does_not_see(self):
+        from xml.etree import ElementTree
+        from skin import base
+        account = next(one for one in ElementTree.fromstring("<a>%s</a>" % base.rail("")).iter("control") if one.get("id") == "43")
+        self.assertEqual([one.text for one in account.findall("onup")][:3], ["49", "48", "47"])
+        self.assertTrue(all(one.get("condition") for one in account.findall("onup")[:3]))
+        self.assertIsNone(next(one for one in account.findall("onup") if one.text == "45").get("condition"))
+
     def test_the_rail_of_a_page_inside_closes_the_one_under_it_as_well(self):
         page = opened(ListsPage, {"lists": {"lists": self.LISTS}})
         closed = []

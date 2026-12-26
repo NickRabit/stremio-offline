@@ -208,8 +208,11 @@ def steps(tag, ahead):
     return "".join("<%s%s>%d</%s>" % (tag, ' condition="%s"' % offered if offered else "", one, tag) for one, offered in ahead)
 
 
+RAIL_ORDER = [(one, "String.IsEmpty(Window.Property(%s))" % hidden if hidden else None) for one, _, hidden in SECTIONS]
+
+
 def _rail_item(own, icon, right):
-    order = [(one, "String.IsEmpty(Window.Property(%s))" % hidden if hidden else None) for one, _, hidden in SECTIONS] + [(43, None)]
+    order = RAIL_ORDER + [(43, None)]
     at = [one for one, _ in order].index(own)
     others = order[at + 1:] + order[:at]
     focus, here = "Control.HasFocus(%d)" % own, "String.IsEqual(Window.Property(here),%d)" % own
@@ -251,7 +254,7 @@ def _account_item(right):
                   ' background="true" diffuse="circle.png"')
     listing = ('<control type="list" id="43"><width>76</width><height>72</height><orientation>vertical</orientation>%s'
                '<itemlayout width="76" height="72">%s</itemlayout><focusedlayout width="76" height="72">%s</focusedlayout></control>') % (
-        right, face, face)
+        steps("onup", RAIL_ORDER[::-1]) + steps("ondown", RAIL_ORDER) + right, face, face)
     return listing + image(0, 0, 76, 72, "round-focus.png", "<visible>%s</visible>" % focus, tint(ACCENT2, 20))
 
 

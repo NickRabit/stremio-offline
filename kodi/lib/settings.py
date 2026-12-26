@@ -514,7 +514,8 @@ class SettingsMixin:
         if value == "recommended":
             first = next((label for wire, label in choices if wire.startswith("rule:")), None)
             return first or tv("sources_sort_recommended")
-        return dict(choices).get(value, value)
+        # A child does not get the family's rules, so its own has no name here.
+        return dict(choices).get(value, "" if value.startswith("rule:") else value)
 
     def _home_layout_summary(self):
         layout = self._settings_layout or {}
