@@ -1,5 +1,7 @@
 """Choosing a source on a title page only switches to it, as on the web and the TV."""
 
+import threading
+import time
 import unittest
 
 from . import fake_kodi
@@ -111,6 +113,42 @@ class SourceChoiceTest(unittest.TestCase):
         page.onClick(21)
         self.assertTrue(until(lambda: page.session.played))
         self.assertEqual(page.session.played[0][1]["id"], "best")
+
+    def test_a_chosen_source_that_is_gone_is_not_saved_as_another_one(self):
+        answers = [[BEST, OTHER], [BEST]]
+        page = self.settled(FILM, sources=lambda *own: answers.pop(0), me={"child": False}, source_profiles=RULES,
+                            settings=SETTINGS, libraries=LIBS, addons=[], stream_sources=[])
+        self.choose(page, "other")
+        page._searches.clear()
+        page._look(page._target())
+        self.assertTrue(until(lambda: page.getProperty("willPlay") == "" and page.getProperty("count") == "Sources · 1"), page.properties)
+        page.onClick(26)
+        self.assertTrue(until(lambda: page.getControl(90).items and page._saving_state["selected"] is None))
+        self.assertTrue(until(lambda: "Selected source" not in [one.label for one in page.getControl(90).items]))
+
+    def test_a_late_count_of_the_episode_before_changes_nothing(self):
+        gate, asked, held = threading.Event(), [], threading.Event()
+
+        def order():
+            asked.append(1)
+            if len(asked) == 1:
+                held.set()
+                gate.wait(3)
+            return "r"
+        page = title(SHOW, sources=[BEST, OTHER], source_order=lambda: "r")
+        self.assertTrue(until(lambda: page.getProperty("willPlay")))
+        page.client.answers["source_order"] = order
+        page._searches.clear()
+        target = page._target()
+        page._look(target)
+        self.assertTrue(held.wait(3))
+        page.getControl(71).at = 1
+        page.onClick(71)
+        self.assertTrue(until(lambda: page.getProperty("willPlay") and page._copy_choice[0].endswith(":1:2")))
+        gate.set()
+        time.sleep(0.15)
+        self.assertTrue(page.getProperty("willPlay"))
+        self.assertTrue(page._copy_choice[0].endswith(":1:2"))
 
 
 class ScoreBadgeTest(unittest.TestCase):

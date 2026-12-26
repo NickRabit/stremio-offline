@@ -850,8 +850,10 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             (one for one in sources if chosen["stableKey"] and one["stableKey"] == chosen["stableKey"]), None)
 
     def _active_source(self, sources, target, position):
-        """What Play, To library and the line under the buttons mean."""
-        return self._chosen_among(sources, target) or model.choose(sources, position, self._origin(target))
+        """What Play, To library and the line under the buttons mean. None when the chosen source is not there."""
+        if self._chosen_of(target):
+            return self._chosen_among(sources, target)
+        return model.choose(sources, position, self._origin(target))
 
     def _origin(self, target):
         """The library version the title was opened from. Another episode only stays on its server."""
@@ -982,27 +984,35 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
 
     def _count(self, turn, search, target):
         """Writes how many sources there are for what Play means, as they come."""
+        def wanted():
+            # Another episode, or a newer search for this one, has a worker of its own.
+            return self.current(turn) and self._searches.get(target["source_id"]) is search and (self._target() or {}).get("key") == target["key"]
+
         known, done = -1, False
         try:
-            while not done and self.current(turn) and (self._target() or {}).get("key") == target["key"]:
+            while not done and wanted():
                 done = search.done
                 raws = search.wait(max(known, 0))
-                if len(raws) != known or done:
-                    known = len(raws)
-                    self._preview_target, self._preview_raws = target, list(raws)
-                    self._show_will_play()
-                    self.setProperty("count", tv("tv_sources_count") % len(model.arrange(raws, "addon")) if known or done else tv("sources_heading"))
-                    order = self.client.source_order()
-                    chosen = self._active_source(model.arrange(raws, order), target, self._known_position(target["key"]))
-                    self._copy_choice = (target["key"], chosen)
-                    if self._account_known:
-                        self._show_actions()
+                if len(raws) == known and not done:
+                    continue
+                known = len(raws)
+                order = self.client.source_order()
+                if not wanted():
+                    return
+                self._preview_target, self._preview_raws = target, list(raws)
+                self._show_will_play()
+                self.setProperty("count", tv("tv_sources_count") % len(model.arrange(raws, "addon")) if known or done else tv("sources_heading"))
+                active = self._active_source(model.arrange(raws, order), target, self._known_position(target["key"]))
+                if active or done:
+                    self._copy_choice = (target["key"], active)
+                if self._account_known:
+                    self._show_actions()
         except ApiError as error:
             if error.status == 401:
                 raise
-            if self.current(turn):
+            if wanted():
                 self.setProperty("count", tv("sources_heading"))
-        if self.current(turn) and (self._target() or {}).get("key") == target["key"]:
+        if wanted():
             self._show_will_play()
 
     @staticmethod
