@@ -234,35 +234,33 @@ public enum Sources {
             ?? sources.first { origin.stableKey != nil && $0.stableKey == origin.stableKey }
     }
 
-    /// The first that fits `rule`, then the first of unknown quality, then a copy we have. Nothing when every one breaks the rule.
-    static func pick(_ sources: [Source], _ rule: String?, stableKey: String? = nil) -> Source? {
+    /// The first that fits `rule`, then the first of unknown quality, then what `home` would start, or a copy we have. Nothing when every one breaks the rule.
+    static func pick(_ sources: [Source], _ rule: String?, stableKey: String? = nil, home: (() -> Source?)? = nil) -> Source? {
         sources.first { stableKey != nil && $0.stableKey == stableKey }
             ?? sources.first { [.meets, nil].contains($0.verdict(rule)) }
             ?? sources.first { $0.verdict(rule) == .unverified }
-            ?? sources.first { $0.kind == .local }
+            ?? (home.map { $0() } ?? sources.first { $0.kind == .local })
     }
 
     /// What Play starts when nobody chose: the version watched before, the one the title was opened from, else the best one.
-    /// `before` is the source of the episode that has just ended.
-    public static func choose(_ sources: [Source], _ rule: String?, position: JSON, origin: Origin, before: Source? = nil) -> Source? {
+    /// `before` is the source somebody chose for the episode that has just ended.
+    public static func choose(_ sources: [Source], _ rule: String?, position: JSON, origin: Origin, before: Source? = nil, language: String = "en", home: (() -> Source?)? = nil) -> Source? {
+        if let before, let same = follow(sources, before, language) { return same }
         let stable = position["stableKey"].text, version = position["mediaSourceId"].text
         let played = version != nil ? sources.first { $0.item?.version == version } : sources.first { stable != nil && $0.stableKey == stable }
-        if let played, before != nil || resumable(position["position"].double ?? 0, position["duration"].double ?? 0) { return played }
-        if let before { return follow(sources, rule, before) }
+        if let played, resumable(position["position"].double ?? 0, position["duration"].double ?? 0) { return played }
         if let found = from(origin, sources) { return found }
         let servers = origin.server == nil ? [] : sources.filter { $0.kind == .server }
-        return pick(servers + sources.filter { !servers.contains($0) }, rule, stableKey: stable)
+        return pick(servers + sources.filter { !servers.contains($0) }, rule, stableKey: stable, home: home)
     }
 
-    /// One like `before` that does not break the rule, else what Play would start.
-    static func follow(_ sources: [Source], _ rule: String?, _ before: Source) -> Source? {
-        if let server = before.item {
-            if let same = sources.first(where: { $0.item?.library == server.library }) { return same }
-        } else if let key = before.addonKey, before.kind == .addon {
-            let same = sources.filter { $0.addonKey == key && $0.kind == .addon && $0.verdict(rule) != .breaks }
-            if let found = same.first(where: { before.group != nil && $0.group == before.group }) ?? pick(same, rule) { return found }
+    /// The next episode from the same addon: in the wanted language, then of the closest size.
+    static func follow(_ sources: [Source], _ before: Source, _ language: String) -> Source? {
+        let offered = sources.filter { $0.kind == .addon }, same = offered.filter { before.addonKey != nil && $0.addonKey == before.addonKey }
+        func far(_ one: Source) -> [Double] {
+            [one.languages.contains(language) ? 0 : 1, before.size.map { size in one.size.map { abs(log($0 / size)) } ?? .infinity } ?? 0]
         }
-        return pick(sources, rule)
+        return (same.isEmpty ? offered.filter { !before.addon.isEmpty && $0.addon == before.addon } : same).min { far($0).lexicographicallyPrecedes(far($1)) }
     }
 
     /// The stored position when it belongs to `source`. One of a media server may name the version it is for.
@@ -319,6 +317,7 @@ public struct SourceFilter: Equatable, Sendable {
         }
     }
 
+    /// Each menu counts only what passes the other one, so the two never contradict each other.
     public func menus(_ sources: [Source], order: Order, profiles: [JSON], _ texts: Texts) -> [Menu] {
         var sorting = profiles.compactMap { one in one["id"].text.map { Option(id: "rule:" + $0, label: Self.name(one, texts)) } }
         sorting += [Option(id: "size-desc", label: texts("sources_sort_largest")), Option(id: "size-asc", label: texts("sources_sort_smallest")),
@@ -326,24 +325,26 @@ public struct SourceFilter: Equatable, Sendable {
         let sort = (sort ?? order).wire
         if !sorting.contains(where: { $0.id == sort }) { sorting.insert(Option(id: sort, label: texts("sources_sort_recommended")), at: 0) }
 
+        func passing(_ change: (inout SourceFilter) -> Void) -> [Source] { var other = self; change(&other); return other.apply(sources) }
+        let spoken = passing { $0.addon = "" }, placed = passing { $0.language = "" }
         var places = [Option(id: "", label: texts("sources_all_addons"))]
-        if sources.contains(where: { $0.kind == .local }) || addon == "local" { places.append(Option(id: "local", label: texts("sources_local_filter"))) }
-        var servers: [String] = [], addons: [String] = [], spoken: [String: Int] = [:]
-        for one in sources {
+        if spoken.contains(where: { $0.kind == .local }) || addon == "local" { places.append(Option(id: "local", label: texts("sources_local_filter"))) }
+        var servers = addon.hasPrefix("remote:") ? [String(addon.dropFirst(7))] : [], addons = addon.hasPrefix("addon:") ? [String(addon.dropFirst(6))] : [], counts: [String: Int] = language.isEmpty ? [:] : [language: 0]
+        for one in spoken {
             if let library = one.item?.library { if !servers.contains(library) { servers.append(library) } }
             else if one.kind == .addon, !one.addon.isEmpty, !addons.contains(one.addon) { addons.append(one.addon) }
-            for code in one.languages { spoken[code, default: 0] += 1 }
         }
+        for one in placed { for code in one.languages { counts[code, default: 0] += 1 } }
         for library in servers {
-            let rows = sources.filter { $0.item?.library == library }
-            places.append(Option(id: "remote:" + library, label: "\(rows[0].place(texts)) · \(rows.count)"))
+            guard let known = sources.first(where: { $0.item?.library == library }) else { continue }
+            places.append(Option(id: "remote:" + library, label: "\(known.place(texts)) · \(spoken.count { $0.item?.library == library })"))
         }
         places += addons.map { Option(id: "addon:" + $0, label: $0) }
 
         var menus = [Menu(id: .sort, title: texts("common_sorting"), chosen: sort, options: sorting),
                      Menu(id: .addon, title: texts("sources_addon"), chosen: addon, options: places)]
-        if !spoken.isEmpty {
-            let codes = spoken.keys.sorted { (-spoken[$0]!, $0) < (-spoken[$1]!, $1) }
+        if !counts.isEmpty {
+            let codes = counts.keys.sorted { (-counts[$0]!, $0) < (-counts[$1]!, $1) }
             menus.append(Menu(id: .language, title: texts("auth_language"), chosen: language,
                               options: [Option(id: "", label: texts("sources_any_language"))] + codes.map { Option(id: $0, label: Words.label($0)) }))
         }

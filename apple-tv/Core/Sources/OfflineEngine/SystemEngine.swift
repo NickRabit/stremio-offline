@@ -161,6 +161,8 @@ public final class SystemEngine: Engine {
             guard mine == turn, item === player.currentItem else { return }
             ready = true
             happened(.time(item.currentTime().seconds))
+            // A film that has ended stands still even after a move back.
+            if wanted, player.rate == 0 { play() }
         }
     }
 

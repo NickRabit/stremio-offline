@@ -11,7 +11,7 @@ struct PlayerPage: View {
     @State private var player: PlayerModel
     @State private var title: TitleModel
     private let run: Shuffle?
-    @State private var controls = false
+    @State private var controls = true
     @State private var strip = false
     @State private var panel: Panel?
     @State private var touched = 0
@@ -44,20 +44,27 @@ struct PlayerPage: View {
                 RemoteCatcher(vertical: true) { press($0) }.focused($focus, equals: .picture)
             }
             if !player.cue.isEmpty { SubtitleLines(text: player.cue, lifted: controls, look: session.preferences.subtitleLook(hdr: player.descriptor["playing"]["hdr"].text != nil)) }
-            if player.loading, player.trouble == nil { Spinner() }
+            if player.finding, player.trouble == nil {
+                VStack(spacing: 12.dp) { Spinner(); Text(texts("tv_player_finding_source")).type(13, .semibold) }
+            } else if player.loading, player.trouble == nil, player.bubble == nil { Spinner() }
+            if let bubble = player.bubble { Text(bubble).type(18, .heavy).monospacedDigit().padding(.horizontal, 22.dp).padding(.vertical, 12.dp).background(Tone.bg.color.opacity(0.65), in: Capsule()) }
             if controls { osd } else if strip { seekStrip }
-            if !controls, !asking, let skip = player.skip { VStack { FocusHint(text: skip.label) }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(.trailing, Look.sideEdge).padding(.bottom, 60.dp) }
+            if !asking, panel == nil, let skip = player.skip {
+                Text(skip.label).type(15, .bold).padding(.horizontal, 20.dp).padding(.vertical, 11.dp).background(Tone.bg.color.opacity(0.78), in: Capsule())
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(.trailing, Look.sideEdge).padding(.bottom, controls ? 128.dp : Look.topEdge)
+            }
             if player.offersNext, let next = player.next { NextCard(next: next, texts: texts, rating: title.ratings[next.at]) { player.takeNext(itself: $0) }.padding(40.dp).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
             if player.asksStillWatching { StillWatching(next: player.next, texts: texts) { player.takeNext() } stop: { close() } }
-            if let notice = player.notice ?? (player.slept ? texts("player_slept") : nil) { Text(notice).type(12, .semibold).padding(.horizontal, 18.dp).padding(.vertical, 9.dp).background(Tone.panel2.color, in: Capsule()).frame(maxHeight: .infinity, alignment: .top).padding(.top, 27.dp) }
+            if let notice = player.notice ?? (player.slept ? texts("player_slept") : nil) { Text(notice).type(16, .semibold).padding(.horizontal, 22.dp).padding(.vertical, 10.dp).background(Tone.bg.color.opacity(0.7), in: Capsule()).frame(maxHeight: .infinity, alignment: .top).padding(.top, 27.dp) }
             if let trouble = player.trouble { failed(trouble) }
         }
         .ignoresSafeArea()
         .task {
             player.leave = { close() }
+            player.renewed = { [player] order, heard, last in await titleOf(player)?.renewed(order, heard, last: last) }
             if let run { follow(run) } else {
                 player.next = title.next
-                player.goOn = { [title, player] in title.goOn(from: player.order.source) }
+                player.goOn = { [title] in title.goOn() }
                 title.refused = { close() }
                 title.begin = { [player, title] order in
                     Task {
@@ -66,24 +73,27 @@ struct PlayerPage: View {
                     }
                 }
             }
-            focus = .picture
-            UIApplication.shared.isIdleTimerDisabled = true
             await player.start()
+        }
+        .onChange(of: player.wants && player.trouble == nil, initial: true) { _, watched in UIApplication.shared.isIdleTimerDisabled = watched }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in park() }
+        .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
+            Task { await player.wake() }
+            show()
         }
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = false; Task { await player.close() } }
         .onPlayPauseCommand {
-            // The engine says that it has paused only a moment later.
-            let pauses = player.playing
             player.toggle()
-            if pauses { show() }
+            if !player.wants { show() }
         }
         .onBack { back() }
         .task(id: touched) {
             guard controls || strip else { return }
             try? await Task.sleep(for: .seconds(controls ? 5 : 2))
-            if !Task.isCancelled, panel == nil, player.playing || !controls { hide() }
+            if !Task.isCancelled, panel == nil, player.wants || !controls { hide() }
         }
-        .onChange(of: player.playing) { _, _ in touched += 1 }
+        .onChange(of: player.wants) { _, _ in touched += 1 }
+        .onChange(of: asking) { _, now in if !now { Task { focus = controls ? .play : .picture } } }
         .onChange(of: player.slept) { _, now in if now { show() } }
         .onChange(of: fills) { _, now in session.client.device[.pictureFill] = now ? "1" : nil }
         .onChange(of: zoom) { _, now in session.client.device[.pictureZoom] = String(now) }
@@ -104,6 +114,20 @@ struct PlayerPage: View {
         }
     }
 
+    /// The page of what plays now; films played at random each bring their own.
+    private func titleOf(_ player: PlayerModel) -> TitleModel? { run.map(\.title) ?? title }
+
+    /// The system lets an app in the background finish only what it asked time for.
+    private func park() {
+        let app = UIApplication.shared
+        var pass = UIBackgroundTaskIdentifier.invalid
+        pass = app.beginBackgroundTask { app.endBackgroundTask(pass) }
+        Task { [player] in
+            await player.park()
+            app.endBackgroundTask(pass)
+        }
+    }
+
     private var asking: Bool { player.offersNext || player.asksStillWatching }
 
     private func show() {
@@ -117,7 +141,7 @@ struct PlayerPage: View {
     }
 
     private func back() {
-        if asking { player.declineNext(); focus = .picture } else if controls { hide() } else { close() }
+        if asking { player.declineNext() } else if controls { hide() } else { close() }
     }
 
     private func close() {
@@ -131,12 +155,12 @@ struct PlayerPage: View {
         case .left(let step): seek(-step)
         case .right(let step): seek(step)
         case .up, .down: show()
-        case .click: if let skip = player.skip { player.seek(skip.end) } else { show() }
+        case .click: player.skip == nil ? show() : player.takeSkip()
         }
     }
 
     private func seek(_ step: Double) {
-        player.seek(player.position + step)
+        player.step(by: step)
         if !controls { strip = true }
         touched += 1
     }
@@ -174,24 +198,26 @@ struct PlayerPage: View {
                 }
                 HStack(spacing: 14.dp) {
                     round(.back, "10", texts("tv_back10"), mark: SeekMark(forward: false)) { seek(-10) }
-                    Button { player.toggle(); touched += 1 } label: { Image(systemName: player.playing ? "pause.fill" : "play.fill") }
+                    Button { player.toggle(); touched += 1 } label: { Image(systemName: player.wants ? "pause.fill" : "play.fill") }
                         .drawn { label, focused in
                             label.font(.system(size: 17.dp, weight: .bold)).foregroundStyle(.white).frame(width: 46.dp, height: 46.dp).background(Look.accent, in: Circle())
                                 .overlay { if focused { Circle().fill(.white.opacity(0.12)); Circle().strokeBorder(.white, lineWidth: 4) } }
                         }
-                        .focused($focus, equals: .play).accessibilityLabel(texts(player.playing ? "tv_pause" : "tv_play"))
+                        .focused($focus, equals: .play).accessibilityLabel(texts(player.wants ? "tv_pause" : "tv_play"))
                     round(.forward, "10", texts("tv_forward10"), mark: SeekMark(forward: true)) { seek(10) }
                     round(.tracks, player.soundLanguage.isEmpty ? "CC" : player.soundLanguage, texts("tv_tracks_title")) { panel = .tracks }
                     if title.everySource.count > 1 { round(.sources, texts("sources_heading"), texts("sources_heading"), mark: SourcesMark()) { panel = .sources } }
                     round(.quality, player.label(player.quality), texts("player_quality")) { panel = .quality }
                     if player.chapters.count >= 2 { round(.chapters, "☰", texts("player_chapters")) { panel = .chapters } }
                     if player.next != nil { round(.next, "»", texts("player_next_episode")) { player.takeNext() } }
-                    if let skip = player.skip { round(.skip, skip.label, skip.label) { player.seek(skip.end); touched += 1 } }
+                    if let skip = player.skip { round(.skip, skip.label, skip.label) { player.takeSkip(); focus = .play; touched += 1 } }
                     round(.facts, "i", texts("diag_title")) { panel = .facts }
                 }.focusSection()
             }
             .padding(.horizontal, Look.sideEdge).padding(.vertical, Look.topEdge).background(LinearGradient(colors: [.clear, .black.opacity(0.82)], startPoint: .top, endPoint: .bottom))
         }
+        // A press that moves nothing keeps the controls too.
+        .onMoveCommand { _ in touched += 1; player.touched() }
         // Only what is on screen can take the focus.
         .defaultFocus($focus, .play, priority: .userInitiated).onAppear { Task { focus = .play } }
     }
@@ -222,7 +248,7 @@ struct PlayerPage: View {
             SourcesPanel(model: title, playing: player.order.source) { source in
                 panel = nil
                 guard source.id != player.order.source.id, let order = title.order(source, from: player.position) else { return }
-                Task { await player.take(order) }
+                Task { if await player.change(to: order) { title.took(source) } }
             }
         case .chapters:
             SidePanel(title: texts("player_chapters")) {
@@ -235,8 +261,9 @@ struct PlayerPage: View {
         case .quality: QualityPanel(player: player, fills: $fills, zoom: $zoom) { panel = nil }
         case .facts:
             SidePanel(title: texts("diag_title")) {
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(player.facts + engine.facts) { one in
+                TimelineView(.periodic(from: .now, by: 1)) { _ in
+                    VStack(alignment: .leading, spacing: 0) {
+                    ForEach(player.facts + engine.facts + device) { one in
                         HStack(alignment: .firstTextBaseline) {
                             Text(texts("tv_diag_" + one.id)).type(12, .semibold, .muted)
                             Spacer()
@@ -244,8 +271,23 @@ struct PlayerPage: View {
                         }.padding(.horizontal, 12.dp).padding(.vertical, 5.dp)
                     }
                     if player.isConverted { Text(texts("tv_diag_converted")).type(11.5, .regular, .muted, line: 16).padding(.horizontal, 12.dp).padding(.top, 5.dp) }
+                    }
                 }.focusable()
             }
+        }
+    }
+
+    private var device: [PlayerModel.Fact] {
+        let ago = Int(player.silence)
+        return [.init(id: "session", value: ago < 1 ? texts("diag_just_now") : texts("tv_diag_ping", ago)), .init(id: "device", value: "Apple TV · tvOS \(UIDevice.current.systemVersion)")]
+    }
+
+    private func words(_ trouble: PlayerModel.Trouble) -> String {
+        switch trouble {
+        case .stopped: "player_source_stopped_early"
+        case .network: "tv_err_unreachable"
+        case .gone: "tv_player_source_not_found"
+        default: "tv_player_error"
         }
     }
 
@@ -254,9 +296,9 @@ struct PlayerPage: View {
             Color.black.opacity(0.75)
             VStack(spacing: 12.dp) {
                 Text("!").type(20, .heavy, .red).frame(width: 40.dp, height: 40.dp).background(Tone.red.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 10.dp))
-                Text(texts(trouble == .stopped ? "player_source_stopped_early" : trouble == .network ? "tv_err_unreachable" : "tv_player_error")).type(12, .regular, .muted)
+                Text(texts(words(trouble))).type(12, .regular, .muted)
                 HStack(spacing: 10.dp) {
-                    FocusButton(texts("tv_try_again"), .primary) { Task { await player.retry() }; focus = .picture }
+                    FocusButton(texts("tv_try_again"), .primary) { Task { await player.retry() }; show() }
                     FocusButton(texts("tv_back")) { close() }
                 }
             }.padding(.horizontal, 32.dp).padding(.vertical, 24.dp).background(Tone.panel.color, in: RoundedRectangle(cornerRadius: 12.dp))
@@ -379,22 +421,15 @@ struct SubtitleLines: View {
         Text(line(back)).font(.system(size: 48 * look.size, weight: .semibold)).foregroundStyle(color.opacity(look.textOpacity)).multilineTextAlignment(.center).lineSpacing(6)
             .shadow(color: look.edge == .shadow ? .black : .clear, radius: 1, x: 3, y: 3).shadow(color: look.edge == .shadow ? .black.opacity(0.8) : .clear, radius: 6)
             .shadow(color: outline, radius: 1, x: 2, y: 2).shadow(color: outline, radius: 1, x: -2, y: -2)
-            .padding(.horizontal, look.background == .box ? 14 : 0).background(look.background == .box ? back : .clear)
-            .padding(.horizontal, Look.sideEdge).padding(.bottom, max(lifted ? 132.dp : 0, 24.dp + 1080 * look.lift)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            .padding(.horizontal, look.background == .box ? 48 * look.size * 0.45 : 0).padding(.vertical, look.background == .box ? 48 * look.size * 0.15 : 0)
+            .background(look.background == .box ? back : .clear, in: RoundedRectangle(cornerRadius: 4.dp))
+            .padding(.horizontal, Look.sideEdge).padding(.bottom, (lifted ? 132.dp : 24.dp) + 1080 * look.lift).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
     }
 
     private func line(_ back: Color) -> AttributedString {
         var said = AttributedString(text)
         if look.background == .line { said.backgroundColor = back }
         return said
-    }
-}
-
-/// A button the click of the remote stands for while nothing else has the focus.
-private struct FocusHint: View {
-    let text: String
-    var body: some View {
-        Text(text).font(.system(size: 12.5.dp, weight: .bold)).foregroundStyle(.white).padding(.horizontal, 16.dp).frame(height: 36.dp).background(Look.accent, in: RoundedRectangle(cornerRadius: 8.dp))
     }
 }
 

@@ -49,13 +49,35 @@ final class SourceTests: XCTestCase {
         XCTAssertEqual(Sources.position(position, for: Source(small)!), .null)
     }
 
-    func testTheNextEpisodeStaysWithTheSameAddonAndGroup() {
-        func one(_ id: String, _ group: String, _ rule: String = "meets") -> JSON {
-            stream(id, rule: rule, ["addonKey": "one", "addonName": "One", "behaviorHints": ["bingeGroup": .string(group)]])
+    func testTheNextEpisodeStaysWithTheAddonInTheSameLanguageAndSize() {
+        func one(_ id: String, _ size: Double, _ language: String) -> JSON {
+            stream(id, rule: "breaks", ["addonKey": "one", "addonName": "One", "audioLanguages": [.string(language)], "behaviorHints": ["videoSize": .number(size)]])
         }
-        let before = Source(one("before", "g2"))!
-        let sources = Sources.arrange([small.with("addonKey", "other"), one("a", "g1"), one("b", "g2")], .addon)
-        XCTAssertEqual(Sources.choose(sources, "r1", position: .null, origin: Origin(), before: before)?.id, "b")
+        let before = Source(one("before", 4e9, "cs"))!
+        let sources = Sources.arrange([small.with("addonKey", "other"), one("a", 9e9, "cs"), one("b", 5e9, "cs"), one("c", 4e9, "en")], .addon)
+        func next(_ language: String) -> String? { Sources.choose(sources, "r1", position: .null, origin: Origin(), before: before, language: language)?.id }
+        XCTAssertEqual(next("cs"), "b")
+        XCTAssertEqual(next("en"), "c")
+        XCTAssertEqual(next("de"), "c", "no language fits, so the size decides")
+    }
+
+    func testASourceIsFoundAgainOrAnotherLikeIt() {
+        func one(_ id: String, _ height: Double, _ size: Double, _ language: String = "cs", _ key: String = "one") -> Source {
+            Source(stream(id, ["addonKey": .string(key), "audioLanguages": [.string(language)], "videoFacts": ["heightPixels": .number(height)], "behaviorHints": ["videoSize": .number(size)]]))!
+        }
+        let gone = one("gone", 1080, 4e9)
+        XCTAssertTrue(gone.isSame(as: Source(stream("new", ["stableKey": "s-gone"]))!))
+        XCTAssertFalse(gone.isMissed(in: [one("x", 1080, 4e9, "cs", "two")]))
+        XCTAssertTrue(gone.isMissed(in: [one("x", 720, 4e9)]))
+        XCTAssertEqual(gone.similar(in: [one("other", 1080, 4e9, "cs", "two"), one("low", 720, 4e9), one("far", 1080, 40e9), one("near", 1080, 5e9), one("english", 1080, 4e9, "en")], heard: "cze")?.id, "near")
+        XCTAssertNil(gone.similar(in: [one("english", 1080, 4e9, "en")], heard: nil))
+        XCTAssertNil(Source(stream("blind"))!.similar(in: [one("near", 1080, 5e9)], heard: "cs"), "nothing is known about it")
+    }
+
+    func testAwayTheRuleOfHomeStandsIn() {
+        let sources = Sources.arrange([stream("a", rule: "breaks")], .rule("r1"))
+        XCTAssertNil(Sources.choose(sources, "r1", position: .null, origin: Origin()))
+        XCTAssertEqual(Sources.choose(sources, "r1", position: .null, origin: Origin(), home: { sources.first })?.id, "a")
     }
 
     func testReadsSizeAndLanguages() {
@@ -81,6 +103,10 @@ final class SourceTests: XCTestCase {
         XCTAssertEqual(menus[0].value, "Mine")
         XCTAssertEqual(menus[1].options.map(\.id), ["", "local", "remote:L", "addon:One", "addon:Two"])
         XCTAssertEqual(menus[2].options.map(\.label).dropFirst(), ["CZ", "EN"])
+        let narrow = filter.menus(sources, order: .rule("r1"), profiles: [], english)
+        XCTAssertTrue(narrow[1].options.contains { $0.id == "addon:One" }, "the chosen one stays, although nothing passes")
+        XCTAssertTrue(narrow[1].options.contains { $0.id == "addon:Two" })
+        XCTAssertFalse(narrow[1].options.contains { $0.id == "local" }, "nothing of ours is known to speak English")
     }
 
     func testWordsUnderTheButtons() {

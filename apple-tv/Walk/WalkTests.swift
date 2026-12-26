@@ -119,7 +119,8 @@ import XCTest
             stands(on: "Play")
             press(.select)
         }
-        Thread.sleep(forTimeInterval: 4)
+        stands(on: "Pause")
+        XCTAssertTrue(says("Pause").waitForNonExistence(timeout: 12), "the controls hide by themselves")
         press(.down)
         stands(on: "Pause")
         press(.up)

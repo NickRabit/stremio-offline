@@ -23,6 +23,10 @@ final class SeriesTests: XCTestCase {
         XCTAssertEqual(next(.null, [["key": "series:tt1:1:2", "position": 100, "duration": 1000]]), Episode(1, 2))
         XCTAssertEqual(next(["pointer": ["season": 1, "episode": 2]], [["key": "series:tt1:1:2", "position": 990, "duration": 1000]]), Episode(2, 1))
         XCTAssertEqual(next(["episodes": [["season": 1, "episode": 1, "watched": true]]]), Episode(1, 2))
+        let running: [JSON] = [["key": "series:tt1:1:2", "position": 100, "duration": 1000, "updatedAt": "2026-02-02"]]
+        func card(_ time: String) -> Episode? { series.nextUp(Watched(.null), positions: running, id: "tt1", wanted: Episode(1, 1), asked: time, today: today) }
+        XCTAssertEqual(card("2026-02-01"), Episode(1, 2), "another episode was watched since the card was drawn")
+        XCTAssertEqual(card("2026-02-03"), Episode(1, 1))
     }
 
     func testMarksUpToAPlace() {

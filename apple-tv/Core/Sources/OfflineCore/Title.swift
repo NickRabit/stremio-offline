@@ -17,6 +17,11 @@ public struct PlayOrder {
     public let videoId: String?
     public let keeper: PlayKeeper
     public let episode: Episode?
+
+    /// The same play under a new id of its source.
+    func with(_ source: Source) -> PlayOrder {
+        PlayOrder(source: source, start: start, name: name, line: line, poster: poster, key: key, kind: kind, videoId: videoId, keeper: keeper, episode: episode)
+    }
 }
 
 /// The page of one title, wherever it came from.
@@ -63,6 +68,15 @@ public final class TitleModel {
     public private(set) var filter = SourceFilter()
     /// What the person chose; nothing leaves the choice to the rule.
     private var chosenId: String?
+    /// Media servers that could not say what they have.
+    public private(set) var silent: [String] = []
+    /// The addon source the person chose for this play; the next episode stays with it.
+    private var picked: Source?
+    /// The stored position of the episode is still being read.
+    private var readingPosition = false
+    private var pressed = Date.distantPast
+    /// The order at home, when the one for away is in force and nobody chose another.
+    private var homeOrder: Order?
     /// Opens the panel, because every source breaks the rule.
     public var panelOpen = false
     /// Called when a play may begin.
@@ -99,7 +113,7 @@ public final class TitleModel {
     public var facts: String { Labels.facts(meta, texts, known: card?.year ?? "", rated: extras.raw["ratings"]["imdb"].words.isEmpty && meta["imdbRating"].words.isEmpty) }
     public var pills: [Extras.Pill] { extras.pills(imdb: meta["imdbRating"].words, texts) }
     public var titleLanguage: String? { Words.titleLanguage(meta["language"]) }
-    public var canStar: Bool { backend.map { $0.canStar && account.stars($0.inCatalogue) } ?? false }
+    public var canStar: Bool { backend.map { $0.canStar && account.seesCatalogue } ?? false }
     public var episodes: [EpisodeInfo] { season.map(series.episodes) ?? [] }
     private var target: EpisodeInfo? { series[episode] }
 
@@ -108,15 +122,16 @@ public final class TitleModel {
 
     /// Seconds and length of the position Play goes on from; nothing when it would start at the beginning.
     public var resume: (position: Double, duration: Double)? {
-        let known = current.map { Sources.position(position, for: $0) } ?? position
         guard let at = known["position"].double, resumable(at, known["duration"].double ?? 0) else { return nil }
         return (at, known["duration"].double ?? 0)
     }
 
     /// Whether there is anything to take back: a stored position or a mark.
-    public var canForget: Bool { (position["position"].double ?? 0) > 0 || (episode.map { watched[$0] } ?? watched.all) }
+    public var canForget: Bool { (known["position"].double ?? 0) > 0 || (episode.map { watched[$0] } ?? watched.all) }
     /// A film that is only marked goes back at once, without the question.
-    public var forgetsSilently: Bool { (position["position"].double ?? 0) <= 0 }
+    public var forgetsSilently: Bool { (known["position"].double ?? 0) <= 0 }
+    /// The stored position, when it belongs to the version Play is about.
+    private var known: JSON { current.map { Sources.position(position, for: $0) } ?? position }
 
     public var inCatalogue: Bool { backend?.inCatalogue ?? false }
     /// Watched already and with nothing to go on from.
@@ -145,6 +160,8 @@ public final class TitleModel {
                 guard let own = try await Titles.open(client, way, card: card, own: true) else { throw error }
                 opened = own
                 meta = try await own.backend.meta()
+            } catch let error as ApiError where !error.signedOut && opened?.backend.title.isSeries == false && !(card?.name ?? "").isEmpty {
+                // The card says enough to play the film.
             }
             guard let opened else { return }
             backend = opened.backend
@@ -163,7 +180,7 @@ public final class TitleModel {
         async let known = quiet { try await backend.positions(opened.wanted?.season ?? opened.season) }
         (watched, positions) = (try await seen ?? Watched(), try await known ?? [])
         if backend.title.isSeries {
-            episode = opened.wanted == nil && opened.season != nil ? series.next(in: opened.season!, watched) : series.nextUp(watched, positions: positions, id: backend.title.id, wanted: opened.wanted)
+            episode = opened.wanted == nil && opened.season != nil ? series.next(in: opened.season!, watched) : series.nextUp(watched, positions: positions, id: backend.title.id, wanted: opened.wanted, asked: card?.updated)
             season = episode?.season ?? series.seasons.first
         }
         position = try await quiet { try await backend.position(episode) } ?? .null
@@ -179,6 +196,8 @@ public final class TitleModel {
         profiles = (try? await known) ?? []
         order = Order.effective(account: preferences.raw["streamSort"].string, accountAway: preferences.raw["streamSortAway"].string, device: client.device[.streamSort],
                                 deviceAway: client.device[.streamSortAway], profiles: profiles.compactMap { $0["id"].text }, away: client.away)
+        homeOrder = client.away ? Order.effective(account: preferences.raw["streamSort"].string, accountAway: nil, device: client.device[.streamSort], deviceAway: nil,
+                                                  profiles: profiles.compactMap { $0["id"].text }, away: false) : nil
     }
 
     private func readAround() async {
@@ -224,12 +243,12 @@ public final class TitleModel {
     public func pick(_ at: Episode) {
         guard at != episode, let backend else { return }
         cancelPlay()
-        (episode, chosenId, position, before, queued) = (at, nil, .null, nil, nil)
+        (episode, chosenId, position, before, queued, readingPosition) = (at, nil, .null, nil, nil, true)
         filter = SourceFilter()
         search()
         Task {
             let known = try? await backend.position(at)
-            if episode == at { position = known ?? .null }
+            if episode == at { (position, readingPosition) = (known ?? .null, false) }
         }
     }
 
@@ -241,12 +260,13 @@ public final class TitleModel {
     public var rule: String? { (filter.sort ?? order).rule }
     public var menus: [SourceFilter.Menu] { filter.menus(everySource, order: order, profiles: profiles, texts) }
 
-    /// The one the person chose.
-    public var chosen: Source? { chosenId.flatMap { id in everySource.first { $0.id == id } } }
+    /// The one the person chose, unless a filter has hidden it since.
+    public var chosen: Source? { chosenId.flatMap { id in sources.first { $0.id == id } } }
     /// The one Play starts when nobody chooses.
     public var preferred: Source? {
         let shown = sources
-        return Sources.choose(shown.isEmpty ? everySource : shown, rule, position: position, origin: origin, before: before)
+        return Sources.choose(shown.isEmpty ? everySource : shown, rule, position: position, origin: origin, before: before, language: before?.languages.first ?? preferences.raw["audioLanguage"].text ?? "en",
+                              home: filter.sort == nil ? homeOrder.map { order in { Sources.pick(self.filter.apply(Sources.arrange(self.raws, order, titleLanguage: self.titleLanguage)), order.rule) } } : nil)
     }
     /// What Play, From the beginning and the line under the buttons are about.
     public var current: Source? { chosen ?? preferred }
@@ -269,7 +289,8 @@ public final class TitleModel {
     private func take(_ search: SourceSearch) {
         raws = search.raws
         asking = !search.done
-        sourcesFailed = search.done && search.raws.isEmpty && search.failure != nil
+        silent = search.silent
+        sourcesFailed = search.done && search.raws.isEmpty && (search.failure != nil || !silent.isEmpty)
         proceed()
     }
 
@@ -291,7 +312,7 @@ public final class TitleModel {
     /// Plays from where it was left, or from the beginning. Waits for the sources when it has to.
     public func start(beginning: Bool = false) {
         self.beginning = beginning
-        play = .waiting
+        (play, pressed) = (.waiting, now())
         if raws.isEmpty, !asking { retrySources() }
         waiting?.cancel()
         waiting = Task { [weak self] in
@@ -309,9 +330,9 @@ public final class TitleModel {
     }
 
     private func proceed() {
-        guard play == .waiting, let backend, let search = searches[episode?.code ?? ""] else { return }
+        guard play == .waiting, !readingPosition, let backend, let search = searches[episode?.code ?? ""] else { return }
         let all = everySource
-        guard chosen != nil || search.enough(all, rule, stableKey: position["stableKey"].text ?? origin.stableKey, awaited: !origin.isEmpty && Sources.from(origin, all) == nil, now: now()) else { return }
+        guard chosen != nil || search.done || current != nil && now().timeIntervalSince(pressed) >= SourceSearch.patience else { return }
         guard let source = current, let keeper = backend.keeper(episode, source) else {
             if search.done {
                 cancelPlay()
@@ -321,6 +342,7 @@ public final class TitleModel {
             return
         }
         cancelPlay()
+        picked = chosen ?? (before.map { $0.addonKey == source.addonKey } == true ? source : nil)
         let stored = Sources.position(position, for: source), at = stored["position"].double ?? 0
         begin(PlayOrder(source: source, start: !beginning && resumable(at, stored["duration"].double ?? 0) ? at : 0, name: name, line: episodeLine, poster: poster,
                         key: backend.key(episode), kind: backend.title.kind, videoId: subtitleId,
@@ -330,9 +352,26 @@ public final class TitleModel {
     /// The same film or episode from another source.
     public func order(_ source: Source, from start: Double) -> PlayOrder? {
         guard let backend, let keeper = backend.keeper(episode, source) else { return nil }
-        chosenId = source.id
         return PlayOrder(source: source, start: start, name: name, line: episodeLine, poster: poster, key: backend.key(episode), kind: backend.title.kind,
                          videoId: subtitleId, keeper: keeper, episode: episode)
+    }
+
+    /// The player plays this one now.
+    public func took(_ source: Source) { (chosenId, picked) = (source.id, source) }
+
+    /// The source that plays, asked for again: under an id the server knows, or one like it once whoever offered it no longer does.
+    public func renewed(_ gone: PlayOrder, _ heard: String?, last: Bool) async -> PlayOrder? {
+        let key = episode?.code ?? ""
+        retrySources()
+        guard let search = searches[key] else { return nil }
+        func found() -> [Source] { Sources.arrange(search.raws, order, titleLanguage: titleLanguage) }
+        while !search.done, !found().contains(where: gone.source.isSame) { try? await Task.sleep(for: .milliseconds(100)) }
+        guard key == episode?.code ?? "" else { return nil }
+        let fresh = found()
+        if let same = fresh.first(where: gone.source.isSame) { return gone.with(same) }
+        guard last || gone.source.isMissed(in: fresh), let other = gone.source.similar(in: fresh, heard: heard) else { return nil }
+        took(other)
+        return self.order(other, from: gone.start)
     }
 
     private var subtitleId: String? {
@@ -343,11 +382,12 @@ public final class TitleModel {
     /// The episode after the one that is playing.
     public var next: EpisodeInfo? { episode.flatMap { series.after($0) }.flatMap { series[$0] } }
 
-    /// Goes on to the next episode from a source like the one that has just played.
-    public func goOn(from source: Source) {
+    /// Goes on to the next episode, with the addon the person chose if there was one.
+    public func goOn() {
         guard let next else { return }
+        let chosen = picked?.kind == .addon ? picked : nil
         pick(next.at)
-        (before, season) = (source, next.at.season)
+        (before, season) = (chosen, next.at.season)
         start(beginning: false)
     }
 

@@ -32,7 +32,6 @@ public struct Account: Equatable, Sendable {
     // What the title page offers.
     public var seesExtras: Bool { !isChild }
     public var savesToLibrary: Bool { !isChild }
-    public func stars(_ inCatalogue: Bool) -> Bool { seesCatalogue || !inCatalogue }
 }
 
 /// The account's settings the app acts on.

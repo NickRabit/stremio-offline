@@ -112,7 +112,7 @@ import XCTest
         await until("plays") { self.orders.count == 1 }
         XCTAssertEqual(orders[0].videoId, "tt1:1:2")
         XCTAssertEqual(page.next?.at, Episode(2, 1))
-        page.goOn(from: orders[0].source)
+        page.goOn()
         await until("goes on") { self.orders.count == 2 }
         XCTAssertEqual(orders[1].key, "series:tt1:2:1")
         XCTAssertEqual(page.season, 2)

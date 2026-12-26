@@ -14,15 +14,18 @@ public actor PlayKeeper {
     private let client: Client
     public let place: Place
     private let server: ServerItem?
-    private let play = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+    private var play = ""
     private var about: [String: JSON] = [:]
     private var playback: String?
-    private var pinged = 0.0, savedAt = 0.0, toldAt = 0.0
+    /// When the server last heard that the playback goes on.
+    public private(set) var pinged = 0.0
+    private var savedAt = 0.0, toldAt = 0.0
     private var saved: Int?
     private var position: Double?
     private var duration = 0.0
     private var paused = true
     private var told = false, ended = false
+    private var saves = InTurn(), reports = InTurn()
     /// The server no longer knows this playback; it has to be started anew.
     public private(set) var lost = false
 
@@ -36,11 +39,11 @@ public actor PlayKeeper {
         about["addonKey"] = addonKey.map { .string($0) }
     }
 
-    public func begin(_ playback: String, at start: Double, now: Double) async {
+    public func begin(_ playback: String, at start: Double, now: Double) {
         (self.playback, pinged, savedAt, lost) = (playback, now, now, false)
         if !told, server?.version != nil {
-            (told, toldAt) = (true, now)
-            await tell("start", start)
+            (told, toldAt, play) = (true, now, UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased())
+            tell("start", start)
         }
     }
 
@@ -50,13 +53,21 @@ public actor PlayKeeper {
         let jumped = self.position.map { abs($0 - position) > 5 } ?? false, turned = paused != self.paused
         (self.position, self.duration, self.paused) = (position, duration, paused)
         if now - pinged >= Self.pingEvery || turned { pinged = now; await ping() }
-        if jumped || turned && paused || now - savedAt >= Self.saveEvery { savedAt = now; await save(final: false) }
-        if told, turned || now - toldAt >= (paused ? Self.pausedEvery : Self.saveEvery) { toldAt = now; await tell("progress", position) }
+        if jumped || turned && paused || now - savedAt >= Self.saveEvery { savedAt = now; save(final: false) }
+        report(turned, now)
+    }
+
+    private func report(_ turned: Bool, _ now: Double) {
+        guard told, let position, turned || now - toldAt >= (paused ? Self.pausedEvery : Self.saveEvery) else { return }
+        toldAt = now
+        tell("progress", position)
     }
 
     /// The film stands and nothing new comes from the player.
     public func still(now: Double) async {
-        guard !ended, now - pinged >= Self.pingEvery else { return }
+        guard !ended else { return }
+        if paused { report(false, now) }
+        guard now - pinged >= Self.pingEvery else { return }
         pinged = now
         await ping()
     }
@@ -66,31 +77,35 @@ public actor PlayKeeper {
         do { try await client.ping(playback, paused: paused) } catch let error as ApiError where [403, 404].contains(error.status) { lost = true } catch {}
     }
 
-    private func save(final: Bool) async {
+    private func save(final: Bool) {
         guard let position, duration > 0, final || saved != Int(position) else { return }
+        saved = Int(position)
         var body: [String: JSON] = ["position": .number((position * 10).rounded() / 10), "duration": .number((duration * 10).rounded() / 10)]
         if final { body["final"] = true }
-        do {
-            switch place {
-            case .title(let key, let stable, let version):
-                body.merge(about) { $1 }
-                body["key"] = .string(key)
-                body["stableKey"] = stable.map { .string($0) }
-                if let server, let version { body["remote"] = ["libraryId": .string(server.library), "itemId": .string(server.item), "mediaSourceId": .string(version)] }
-                try await client.savePosition(.object(body))
-            case .item:
-                guard let server else { return }
-                body["mediaSourceId"] = server.version.map { .string($0) }
-                _ = try await client.saveServerState(server.library, server.item, .object(body))
-            }
-            saved = Int(position)
-        } catch {}
+        switch place {
+        case .title(let key, let stable, let source):
+            body.merge(about) { $1 }
+            body["key"] = .string(key)
+            body["stableKey"] = stable.map { .string($0) }
+            if let server, let source { body["remote"] = ["libraryId": .string(server.library), "itemId": .string(server.item), "mediaSourceId": .string(source)] }
+        case .item:
+            guard let server else { return }
+            body["mediaSourceId"] = server.version.map { .string($0) }
+        }
+        let (made, place, server, client) = (JSON.object(body), place, server, client)
+        saves.add { [weak self] in
+            do {
+                if case .title = place { try await client.savePosition(made) } else if let server { _ = try await client.saveServerState(server.library, server.item, made) }
+            } catch { await self?.unsaved() }
+        }
     }
 
-    private func tell(_ event: String, _ position: Double) async {
+    private func unsaved() { saved = nil }
+
+    private func tell(_ event: String, _ position: Double) {
         guard let server, let version = server.version else { return }
-        try? await client.tellServer(server.library, server.item, ["mediaSourceId": .string(version), "position": .number(max(0, position.rounded())),
-                                                                   "paused": .bool(paused), "event": .string(event), "playId": .string(play)])
+        let report: JSON = ["mediaSourceId": .string(version), "position": .number(max(0, position.rounded())), "paused": .bool(paused), "event": .string(event), "playId": .string(play)]
+        reports.add { [client] in try? await client.tellServer(server.library, server.item, report) }
     }
 
     /// Ends the server's playback but not the play, which goes on in another one.
@@ -100,13 +115,39 @@ public actor PlayKeeper {
         try? await client.stop(playback)
     }
 
+    /// The app goes to the background: the server is told the end, and a later start is a new one.
+    public func park(_ last: (position: Double, duration: Double)?) async {
+        guard !ended else { return }
+        if let last { (position, duration) = last }
+        paused = true
+        save(final: false)
+        await stop()
+    }
+
     /// `last` is the place the film stands at, when it has reached any.
     public func finish(_ last: (position: Double, duration: Double)? = nil) async {
         guard !ended else { return }
         ended = true
         if let last { (position, duration) = last }
-        await save(final: true)
-        if told { await tell("stop", position ?? 0) }
-        await drop()
+        save(final: true)
+        await stop()
     }
+
+    private func stop() async {
+        if told { tell("stop", position ?? 0) }
+        told = false
+        await drop()
+        await saves.wait()
+        await reports.wait()
+    }
+}
+
+/// Sends one thing after another, so that a late one never overtakes the last.
+struct InTurn {
+    private var last: Task<Void, Never>?
+    mutating func add(_ work: @escaping @Sendable () async -> Void) {
+        let before = last
+        last = Task { await before?.value; await work() }
+    }
+    func wait() async { await last?.value }
 }

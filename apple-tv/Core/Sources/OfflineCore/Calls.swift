@@ -237,14 +237,18 @@ extension Client {
     // Playing
 
     /// `subtitles` are ids of addon subtitles; the answer maps each to the id this playback must use.
-    public func play(_ source: String, _ capabilities: JSON, at start: Double, subtitles: [String] = []) async throws -> JSON {
-        try await json("/api/playback", ["sourceId": .string(source), "capabilities": capabilities, "time": .number(start),
-                                         "subtitleIds": .array(subtitles.prefix(50).map { .string($0) })], timeout: 90)
+    /// `more` names languages and a quality; what it leaves out the account decides.
+    public func play(_ source: String, _ capabilities: JSON, at start: Double, subtitles: [String] = [], _ more: [String: JSON] = [:]) async throws -> JSON {
+        try await json("/api/playback", .object(["sourceId": .string(source), "capabilities": capabilities, "time": .number(start),
+                                                 "subtitleIds": .array(subtitles.prefix(50).map { .string($0) })].merging(more) { $1 }), timeout: 90)
     }
     public func seek(_ playback: String, _ time: Double) async throws -> JSON { try await json("/api/playback" + at(playback, "seek"), ["time": .number(time)], timeout: 90) }
-    /// Asks for a conversion instead of what the player could not read. `copy` only repacks the file.
-    public func escalate(_ playback: String, _ time: Double, copy: Bool = false) async throws -> JSON {
-        try await json("/api/playback" + at(playback, "escalate"), copy ? ["time": .number(time), "stalled": true] : ["time": .number(time)], timeout: 90)
+    /// Asks for a conversion instead of what the player could not read. `copy` only repacks the file, `tracks` are the ones it plays.
+    public func escalate(_ playback: String, _ time: Double, copy: Bool = false, tracks: [String: JSON] = [:]) async throws -> JSON {
+        var body = tracks
+        body["time"] = .number(time)
+        if copy { body["stalled"] = true }
+        return try await json("/api/playback" + at(playback, "escalate"), .object(body), timeout: 90)
     }
     public func track(_ playback: String, _ change: JSON) async throws -> JSON { try await json("/api/playback" + at(playback, "track"), change, timeout: 90) }
     /// Whether a conversion is `running`, `complete`, `short` or `failed`.

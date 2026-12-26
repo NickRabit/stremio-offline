@@ -102,19 +102,21 @@ public struct CatalogueBackend: TitleBackend {
         let own = isOwn(at?.at) ? origin.server : nil
 
         // The versions of the item the title was opened from are there even when its server did not match them to the title.
-        let matched = { @Sendable (library: String) -> SourceSearch.Question in
+        let matched = { @Sendable (library: String, label: String) -> SourceSearch.Question in
             {
-                var found: [JSON] = []
-                do { found = try await client.serverMatches(library, kind, id, name: name) } catch let error as ApiError where !error.signedOut && library == own?.library {}
+                var found: [JSON] = [], silent: String?
+                do { found = try await client.serverMatches(library, kind, id, name: name) } catch let error as ApiError where !error.signedOut { silent = label }
                 if let own, own.library == library, !own.item.isEmpty, !found.contains(where: { $0["remoteItem"]["itemId"].string == own.item }) {
-                    found += try await client.serverSources(library, own.item)
+                    do { found += try await client.serverSources(library, own.item) } catch let error as ApiError where !error.signedOut { silent = label }
                 }
-                return .init(sources: found)
+                return .init(sources: found, silent: found.isEmpty ? silent : nil)
             }
         }
         return [
             { .init(sources: try await client.localSources(kind, id)) },
-            { .init(more: try await client.servers().filter { $0["enabled"].bool != false }.compactMap { $0["id"].text }.map(matched)) },
+            { .init(more: try await client.servers().filter { $0["enabled"].bool != false }.compactMap { one in
+                one["id"].text.map { matched($0, [["jellyfin": "Jellyfin", "emby": "Emby", "plex": "Plex"][one["provider"].words.lowercased()] ?? "", one["name"].words].joinedBy(" · ")) }
+            }) },
             {
                 .init(more: try await client.addonsWith(kind, id).enumerated().compactMap { order, one in
                     one["key"].text.map { key in

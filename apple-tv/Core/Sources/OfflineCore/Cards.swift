@@ -87,6 +87,8 @@ public struct Card: Identifiable, Hashable, Sendable {
     /// The title whose description the card may show.
     public var about: TitleRef?
     public var forgetKeys: [String]
+    /// When the position it stands for was stored.
+    var updated: String?
     /// Watched to the end.
     public var seen = false
     /// How many files a library holds.
@@ -128,6 +130,7 @@ public struct Card: Identifiable, Hashable, Sendable {
         way = Self.way(raw, kind, episode)
         about = Self.about(raw, kind)
         forgetKeys = raw["forgetKeys"].items.compactMap(\.text)
+        updated = raw["updatedAt"].text
         let leading: String? = switch kind {
         case "completed", "recent": "home_open_detail"
         case "episode": "home_new_episode"

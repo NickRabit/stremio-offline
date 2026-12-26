@@ -91,9 +91,13 @@ public struct Series: Equatable, Sendable {
         return regular[index + 1].at
     }
 
-    /// The episode Play starts: the one asked for, the one in progress, the one after the last finished, or the first.
-    public func nextUp(_ watched: Watched, positions: [JSON], id: String, wanted: Episode? = nil, today: String = Day.today()) -> Episode? {
-        if let wanted, self[wanted] != nil { return wanted }
+    /// The episode Play starts: the one asked for unless another one was watched after `asked`, the one in progress, the one after the last finished, or the first.
+    public func nextUp(_ watched: Watched, positions: [JSON], id: String, wanted: Episode? = nil, asked: String? = nil, today: String = Day.today()) -> Episode? {
+        if let wanted, self[wanted] != nil {
+            let later = asked.map { asked in positions.first { $0["updatedAt"].words > asked && Self.episode(of: $0["key"].words, series: id) != nil } } ?? nil
+            guard let later, let at = Self.episode(of: later["key"].words, series: id), self[at] != nil, resumable(later["position"].double ?? 0, later["duration"].double ?? 0) else { return wanted }
+            return at
+        }
         for position in positions {
             guard let at = Self.episode(of: position["key"].string ?? "", series: id), let known = self[at], !known.isFuture(today) else { continue }
             // The server also lists the episode after a finished one, at position 0.
