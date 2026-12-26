@@ -116,6 +116,7 @@ import { LiveHub } from "./live/hub.js";
 import { PartyRegistry } from "./live/party.js";
 import { registerSignedInDeviceRoutes } from "./routes/signed-in-devices.js";
 import { RepeatFilter } from "./access-log.js";
+import { refuseForeignChanges } from "./foreign-request.js";
 import { randomUUID } from "node:crypto";
 import type { MediaInfo } from "./naming.js";
 import { defaultDownloadSettings } from "./naming.js";
@@ -1410,6 +1411,8 @@ app.use("/api", (req, res, next) => {
   next();
 });
 app.use("/api", appVersionHeader());
+// Before any body is read and any session is looked at.
+app.use("/api", refuseForeignChanges());
 app.use("/api/auth", privateAuthResponses);
 // A client log bundle may carry up to 512 KB, more than an ordinary request. Its own parser
 // runs first, so the smaller limit below never sees the body. The parser sits a little above

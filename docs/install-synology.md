@@ -162,6 +162,9 @@ an HTTPS certificate; once the server sees `X-Forwarded-Proto: https`, it marks
 the cookie `Secure` itself. [Post-quantum readiness](post-quantum.md#checking)
 shows how to check that the proxy uses a post-quantum key exchange.
 
+The rule also offers **Enable HSTS**. It covers every service on the same name, so
+read [Always HTTPS](configuration.md#always-https-hsts) before you tick it.
+
 ## Keeping the NAS responsive
 
 Playing a large file can freeze Synology for minutes. Two causes, both fixable.
