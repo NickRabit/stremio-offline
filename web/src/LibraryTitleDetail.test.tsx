@@ -3,12 +3,13 @@ import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { DetailRatings } from "./detail-copy";
 import { LibraryTitleDetail, type LibraryTitleDetailProps } from "./LibraryTitleDetail";
+import type { TitleActions } from "./title-actions";
 import { TitleChips } from "./TitleChips";
 import type { LibrarySourceGroup } from "./library-sources";
 import type { GalleryImage } from "./gallery-images";
 import { sourceIdentity } from "./library-detail-sources";
 import { setLocale } from "./i18n";
-import type { Inspection, MediaServerProvider, SourceProfile, Stream, Track } from "./types";
+import type { Inspection, MediaServerProvider, SourceProfile, Stream, TitleStatusAnswer, Track } from "./types";
 
 const poster = (url: string): GalleryImage => ({ url, label: "Poster", shape: "poster", kind: "poster" });
 const still = (url: string): GalleryImage => ({ url, label: "Still 1", shape: "wide", kind: "still" });
@@ -46,15 +47,20 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** A detail's own actions: none unless the test hands one over. */
+const withActions = (over: Partial<TitleActions> = {}): TitleActions =>
+  ({ favorite: "not-offered", list: "not-offered", rating: "not-offered", status: "not-offered", ...over });
+const favorite = (toggle = vi.fn(), on = false) => ({ on, toggle });
+
 const render = (over: Partial<LibraryTitleDetailProps> = {}) => {
   const onPlay = vi.fn();
-  const props: LibraryTitleDetailProps = { identityKey: "t1", title: "One", sources: [remote("s1", "1080p", 2_000_000_000)], onPlay, ...over };
+  const props: LibraryTitleDetailProps = { identityKey: "t1", title: "One", actions: withActions(), sources: [remote("s1", "1080p", 2_000_000_000)], onPlay, ...over };
   act(() => root.render(<LibraryTitleDetail {...props}/>));
   return { onPlay, props };
 };
 const rerender = (over: Partial<LibraryTitleDetailProps>) => {
   const onPlay = vi.fn();
-  act(() => root.render(<LibraryTitleDetail identityKey="t1" title="One" sources={null} onPlay={onPlay} {...over}/>));
+  act(() => root.render(<LibraryTitleDetail identityKey="t1" title="One" actions={withActions()} sources={null} onPlay={onPlay} {...over}/>));
   return onPlay;
 };
 const click = (element: Element | null) => act(() => { (element as HTMLElement).click(); });
@@ -139,7 +145,7 @@ describe("LibraryTitleDetail sources", () => {
   });
 
   it("holds the source's rows below the actions, in their shape, until the sources land", () => {
-    render({ sources: null, onDownloadToDevice: vi.fn(), onToggleFavorite: vi.fn() });
+    render({ sources: null, onDownloadToDevice: vi.fn(), actions: withActions({ favorite: favorite() }) });
     const skeleton = host.querySelector(".detail-tech-skeleton[role=status]")!;
     expect(skeleton).not.toBeNull();
     // After the actions, exactly where the chosen source's rows will be drawn.
@@ -149,7 +155,7 @@ describe("LibraryTitleDetail sources", () => {
     // The device action waits disabled, so the row does not gain a button when the sources arrive.
     const device = host.querySelector<HTMLButtonElement>(".detail-secondary button[aria-label='Loading…']");
     expect(device?.disabled).toBe(true);
-    rerender({ sources: [remote("s1", "1080p", 2_000_000_000)], onDownloadToDevice: vi.fn(), onToggleFavorite: vi.fn() });
+    rerender({ sources: [remote("s1", "1080p", 2_000_000_000)], onDownloadToDevice: vi.fn(), actions: withActions({ favorite: favorite() }) });
     expect(host.querySelector(".detail-tech-skeleton")).toBeNull();
     expect(host.querySelector(".detail-tech")).not.toBeNull();
   });
@@ -349,7 +355,7 @@ describe("LibraryTitleDetail sources", () => {
     const onToggleFavorite = vi.fn();
     const onToggleWatched = vi.fn();
     const onOpenFolder = vi.fn();
-    render({ sources: [remote("s1", "1080p", 1)], favorite: true, watched: false, onToggleFavorite, onToggleWatched, onOpenFolder });
+    render({ sources: [remote("s1", "1080p", 1)], actions: withActions({ favorite: favorite(onToggleFavorite, true) }), watched: false, onToggleWatched, onOpenFolder });
     const row = lowerActions();
     expect(row.querySelector(".library-detail-play button.primary")).not.toBeNull();
     click(favoriteButton());
@@ -555,21 +561,21 @@ describe("LibraryTitleDetail favourite and action row", () => {
 
   it("draws Add to list only when the caller supplies its action", () => {
     const onAddToList = vi.fn();
-    render({ onToggleFavorite: vi.fn(), onAddToList });
+    render({ actions: withActions({ favorite: favorite(), list: onAddToList }) });
     const add = host.querySelector<HTMLButtonElement>('.detail-secondary button[aria-label="Add to list"]')!;
     expect(add.textContent).toContain("To list");
     expect(add.title).toBe("Add to list");
     click(add);
     expect(onAddToList).toHaveBeenCalledTimes(1);
 
-    rerender({ onToggleFavorite: vi.fn() });
+    rerender({ actions: withActions({ favorite: favorite() }) });
     expect(host.querySelector('.detail-secondary button[aria-label="Add to list"]')).toBeNull();
   });
 
   it("repeats the favourite and the list after the kind at the top, with the same semantics", () => {
     const onToggleFavorite = vi.fn();
     const onAddToList = vi.fn();
-    render({ chips: titleChips("One film"), favorite: true, onToggleFavorite, onAddToList });
+    render({ chips: titleChips("One film"), actions: withActions({ favorite: favorite(onToggleFavorite, true), list: onAddToList }) });
     const row = chipsRow()!;
     const top = row.querySelector<HTMLButtonElement>("button.title-action.watch-star")!;
     expect([...row.children].map((child) => child.className)).toEqual(["title-chips", "title-action watch-star on", "title-action"]);
@@ -590,27 +596,26 @@ describe("LibraryTitleDetail favourite and action row", () => {
     expect(onToggleFavorite).toHaveBeenCalledWith(false);
   });
 
-  it("draws the title status only with its callback, after the list and outside the play actions", () => {
-    const onTitleStatus = vi.fn();
-    render({
-      chips: titleChips("One film"), onToggleFavorite: vi.fn(), onAddToList: vi.fn(), onTitleStatus,
-      titleStatus: { enabled: true, status: "watching", explicit: false },
-    });
+  it("draws the title status only once the server keeps one, after the list and outside the play actions", () => {
+    const status = (answer: TitleStatusAnswer | null) => withActions({ favorite: favorite(), list: vi.fn<() => void>(), status: { answer, set: vi.fn() } });
+    render({ chips: titleChips("One film"), actions: status({ enabled: true, status: "watching", explicit: false }) });
     const row = chipsRow()!;
-    const status = row.querySelector<HTMLButtonElement>('button[aria-label="Status of this title"]')!;
-    expect([...row.children].at(-1)).toBe(status);
-    expect(status.textContent).toContain("Watching");
+    const shown = row.querySelector<HTMLButtonElement>('button[aria-label="Status of this title"]')!;
+    expect([...row.children].at(-1)).toBe(shown);
+    expect(shown.textContent).toContain("Watching");
     expect(host.querySelector('.detail-secondary button[aria-label="Status of this title"]')).toBeNull();
 
-    rerender({ onToggleFavorite: vi.fn(), onAddToList: vi.fn() });
-    expect(host.querySelector('button[aria-label="Status of this title"]')).toBeNull();
+    for (const none of [status(null), status({ enabled: false, status: null, explicit: false }), withActions()]) {
+      rerender({ actions: none });
+      expect(host.querySelector('button[aria-label="Status of this title"]')).toBeNull();
+    }
   });
 
   it("keeps one rating button beside a status that arrives later for the same title", () => {
-    const props = { chips: titleChips("One film"), identityKey: "movie:tt1", rated: { type: "movie" as const, id: "tt1" }, onTitleStatus: vi.fn() };
+    const props = { chips: titleChips("One film"), identityKey: "movie:tt1", actions: withActions({ rating: { type: "movie", id: "tt1" }, status: { answer: null, set: vi.fn() } }) };
     const loud = vi.spyOn(console, "error").mockImplementation(() => undefined);
     render(props);
-    for (const status of ["watching", "finished"] as const) rerender({ ...props, titleStatus: { enabled: true, status, explicit: false } });
+    for (const status of ["watching", "finished"] as const) rerender({ ...props, actions: { ...props.actions, status: { answer: { enabled: true, status, explicit: false }, set: vi.fn() } } });
     expect(host.querySelectorAll('button[aria-label="My rating"]').length).toBe(1);
     expect(loud).not.toHaveBeenCalled();
     loud.mockRestore();
@@ -618,7 +623,7 @@ describe("LibraryTitleDetail favourite and action row", () => {
 
   it("draws the same star off and disabled, and no row at all when there is nothing to put in it", () => {
     const onToggleFavorite = vi.fn();
-    render({ favorite: false, onToggleFavorite });
+    render({ actions: withActions({ favorite: favorite(onToggleFavorite) }) });
     const star = favoriteButton()!;
     expect(star.classList.contains("on")).toBe(false);
     expect(star.getAttribute("aria-pressed")).toBe("false");
@@ -626,7 +631,7 @@ describe("LibraryTitleDetail favourite and action row", () => {
     click(star);
     expect(onToggleFavorite).toHaveBeenCalledWith(true);
     // An owner that cannot star the title right now keeps the control, disabled, in the same place.
-    rerender({ favorite: true, onToggleFavorite, favoriteDisabled: true });
+    rerender({ actions: withActions({ favorite: { ...favorite(onToggleFavorite, true), disabled: true } }) });
     expect(favoriteButton()!.disabled).toBe(true);
     // Chips without a favourite draw the chips alone; neither of the two draws no row at all.
     rerender({ chips: titleChips("One film") });
@@ -911,7 +916,7 @@ describe("LibraryTitleDetail supplementary source groups", () => {
 function PendingGroupControl() {
   const [pending, setPending] = useState(false);
   const groups: LibrarySourceGroup[] = [{ key: "addon:a", kind: "addon", name: "Torrentio", status: pending ? "loading" : "error", streams: [], error: "gone" }];
-  return <LibraryTitleDetail identityKey="t1" title="One" sources={[remote("s1", "1080p")]} onPlay={vi.fn()}
+  return <LibraryTitleDetail identityKey="t1" title="One" actions={withActions()} sources={[remote("s1", "1080p")]} onPlay={vi.fn()}
     sourceGroups={{ groups, retry: () => setPending(true) }}/>;
 }
 
