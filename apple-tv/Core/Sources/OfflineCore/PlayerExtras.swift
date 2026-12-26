@@ -87,11 +87,11 @@ extension PlayerModel {
     }
 
     public var facts: [Fact] {
-        let mode = descriptor["mode"].string, stream = descriptor["videoStream"], path = mode == "direct" ? "direct" : mode == "remux" ? descriptor["copyAudio"].isTrue ? "remux" : "audio" : "transcode"
+        let mode = descriptor["mode"].string, path = mode == "direct" ? "direct" : mode == "remux" ? descriptor["copy"]["audio"].bool == false ? "audio" : "remux" : "transcode"
         let playing = descriptor["playing"]
         func dash(_ text: String) -> String { text.isEmpty ? "—" : text }
         return [Fact(id: "path", value: texts("tv_path_" + path), good: path == "direct"),
-                Fact(id: "container", value: dash(stream["container"].words)),
+                Fact(id: "container", value: "—"),
                 Fact(id: "video", value: dash([playing["videoCodec"].words.uppercased(), playing["resolution"].int.map { "\($0)p" } ?? ""].joinedBy(" · "))),
                 Fact(id: "hdr", value: dash(playing["hdr"].words)),
                 Fact(id: "audio", value: dash(sounds.first { $0.id == .sound(sound) }?.label ?? "")),

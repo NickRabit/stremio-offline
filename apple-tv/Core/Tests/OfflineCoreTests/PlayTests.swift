@@ -72,6 +72,14 @@ import XCTest
         XCTAssertEqual(player.position, 602)
     }
 
+    func testDiagnosticsSayWhatTheServerDoes() async {
+        func path(_ made: JSON) async -> PlayerModel.Fact { await player(made).facts.first { $0.id == "path" }! }
+        let remux = Self.direct.with("mode", "remux")
+        let direct = await path(Self.direct), whole = await path(remux.with("copy", ["video": true, "audio": true])), sound = await path(remux.with("copy", ["video": true, "audio": false])), all = await path(Self.stream(0))
+        XCTAssertEqual([direct, whole, sound, all].map(\.value), ["direct", "remux", "audio", "transcode"].map { english("tv_path_" + $0) })
+        XCTAssertEqual([direct, whole, sound, all].map(\.good), [true, false, false, false])
+    }
+
     func testLanguagesAreKnownByAnyOfTheirNames() {
         XCTAssertEqual(["ger", "cze", "slo", "fre", "cs-CZ", "pt_BR", "English", "cz", "pol", "und", "none", "xx1"].map(Words.code), ["de", "cs", "sk", "fr", "cs", "pt", "en", "cs", "pl", nil, "none", nil])
         XCTAssertEqual(english.name(ofLanguage: "ger"), "German")
