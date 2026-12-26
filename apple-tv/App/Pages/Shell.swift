@@ -72,11 +72,11 @@ struct Shell: View {
 
     init(_ session: Session) {
         #if DEBUG
-        let asked = ProcessInfo.processInfo.environment["ATV_OPEN"] == "settings"
+        let asked = ProcessInfo.processInfo.environment["ATV_OPEN"].flatMap(Account.Section.init)
         #else
-        let asked = false
+        let asked: Account.Section? = nil
         #endif
-        let first = session.returnsToLanguage || asked ? .account : session.account.sections.contains(session.preferences.start) ? session.preferences.start : Account.Section.home
+        let first = session.returnsToLanguage ? .account : asked != nil ? asked! : session.account.sections.contains(session.preferences.start) ? session.preferences.start : Account.Section.home
         _section = State(initialValue: first)
         _visited = State(initialValue: [first])
     }
@@ -104,7 +104,7 @@ struct Shell: View {
             case .profiles: ProfilesPage(session.client, session.texts, child: session.account.isChild, actions: actions, add: { leave { entrance.addAccount() } }, close: { cover = nil }) { leave { entrance.switched() } }
             }
         }
-        .onAppear { if section == .account { entries += 1 } }
+        .onAppear { if section != .home { entries += 1 } }
         #if DEBUG
         .modifier(OpensAtStart())
         #endif
@@ -221,7 +221,7 @@ struct Shell: View {
 }
 
 #if DEBUG
-/// Opens a title at once, "series/tt1234567" in ATV_OPEN, or a section, "settings", to look at it without walking there.
+/// Opens a title at once, "series/tt1234567" in ATV_OPEN, or a section, "library", to look at it without walking there.
 private struct OpensAtStart: ViewModifier {
     @Environment(Session.self) private var session
     @State private var opened = ProcessInfo.processInfo.environment["ATV_OPEN"].flatMap { said -> Opening? in

@@ -50,8 +50,9 @@ struct LibraryPage: View {
             while (try? await Task.sleep(for: .seconds(30))) != nil { if model.away { await model.load() } }
         }
         .onChange(of: session.changes) { Task { await model.load() } }
-        .environment(\.entered, levels.isEmpty && entered > 0 ? entered + steps : 0)
         .arrives(model.phase, $focus) { model.cards.first.map { .card($0.id) } ?? .button(model.label(model.filter)) }
+        // Inside a level this page does not count as entered; coming back to it does.
+        .environment(\.entered, levels.isEmpty && entered > 0 ? entered + steps : 0)
         .over($opened, closed: { session.changes += 1 }) { PageOf($0).environment(session).environment(\.deeper, nil) }
         .over($random, clear: true) { RandomPanel(card: $0) { opened = $0 }.environment(session) }
     }
