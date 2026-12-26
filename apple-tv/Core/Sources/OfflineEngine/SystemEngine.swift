@@ -38,7 +38,10 @@ public final class SystemEngine: Engine {
                 "audioDecode": ["aac", "mp3", "ac3", "eac3", "flac"], "audioPassthrough": [], "subtitles": [], "deepColor": ["hevc"], "startsInside": true]
     }
 
-    public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) {
+    public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) { open(url, cookies, at, sound, playing, tries: 12) }
+
+    /// The server announces a stream a moment before its list is written, so one that is not there yet is asked for again.
+    private func open(_ url: URL, _ cookies: [HTTPCookie], _ at: Double, _ sound: Int?, _ playing: Bool, tries: Int) {
         clear()
         (wanted, ready) = (playing, false)
         let mine = turn
@@ -50,7 +53,14 @@ public final class SystemEngine: Engine {
         watches.append(item.observe(\.status) { [weak self] item, _ in
             Task { @MainActor in
                 guard let self, mine == self.turn else { return }
-                if item.status == .failed { self.fail(item.error) }
+                if item.status == .failed {
+                    if Self.code(item.error) == -12938, plain.pathExtension == "m3u8", tries > 0 {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if mine == self.turn { self.open(url, cookies, at, sound, self.wanted, tries: tries - 1) }
+                    } else {
+                        self.fail(item.error)
+                    }
+                }
                 if item.status == .readyToPlay, self.opening == nil { self.opening = Task { await self.begin(item, asset, at: at, sound: sound, mine) } }
             }
         })
@@ -92,11 +102,16 @@ public final class SystemEngine: Engine {
 
     private func fail(_ error: Error?) {
         guard player.currentItem != nil else { return }
+        ready = false
+        happened(Self.isLoss(Self.cause(error)) ? .lost : .unreadable)
+    }
+
+    private static func cause(_ error: Error?) -> NSError? {
         var said = error as NSError?
         while let deeper = said?.userInfo[NSUnderlyingErrorKey] as? NSError { said = deeper }
-        ready = false
-        happened(Self.isLoss(said) ? .lost : .unreadable)
+        return said
     }
+    private static func code(_ error: Error?) -> Int? { cause(error)?.code }
 
     /// The stream could not be reached, or the server no longer knows it.
     nonisolated static func isLoss(_ error: NSError?) -> Bool {

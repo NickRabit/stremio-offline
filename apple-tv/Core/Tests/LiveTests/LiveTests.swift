@@ -42,7 +42,7 @@ import OfflineCore
     }
 
     /// Starts, plays, moves, closes, and goes on from the same place.
-    private func walk(_ path: String) async throws {
+    private func walk(_ path: String, _ expected: String) async throws {
         let client = try client()
         try await client.forget(["file:" + path])
         let (page, player, engine) = try await open(client, path)
@@ -52,6 +52,7 @@ import OfflineCore
         await until("\(path) moves", player) { player.position > 61 && !player.loading }
         XCTAssertLessThan(player.position, 66, path)
         let mode = player.descriptor["mode"].string ?? ""
+        XCTAssertEqual(mode, expected, path)
         await player.close()
         await page.refresh()
         let left = try XCTUnwrap(page.resume?.position, path)
@@ -65,12 +66,12 @@ import OfflineCore
         try await client.forget(["file:" + path])
     }
 
-    func testDirectFilm() async throws { try await walk("Formats/t-h264-aac.mp4") }
-    func testDirectHDR() async throws { try await walk("Formats/t-hevc10-eac3.mp4") }
-    func testRepackedFilm() async throws { try await walk("Formats/t-h264-ac3-subs.mkv") }
-    func testRepackedHDR() async throws { try await walk("Formats/t-hevc10-eac3.mkv") }
-    func testConvertedFilm() async throws { try await walk("Formats/t-xvid-mp3.avi") }
-    func testFilmWithoutAPicture() async throws { try await walk("Formats/u-hev1.mp4") }
+    func testDirectFilm() async throws { try await walk("Formats/t-h264-aac.mp4", "direct") }
+    func testDirectHDR() async throws { try await walk("Formats/t-hevc10-eac3.mp4", "direct") }
+    func testRepackedFilm() async throws { try await walk("Formats/t-h264-ac3-subs.mkv", "remux") }
+    func testRepackedHDR() async throws { try await walk("Formats/t-hevc10-eac3.mkv", "remux") }
+    func testConvertedFilm() async throws { try await walk("Formats/t-xvid-mp3.avi", "transcode") }
+    func testFilmWithoutAPicture() async throws { try await walk("Formats/u-hev1.mp4", "remux") }
 
     func testTwoSounds() async throws {
         let (_, player, engine) = try await open(try client(), "Formats/u-two-audio.mp4")
