@@ -73,8 +73,8 @@ export interface InstanceBackupsOptions {
   onScheduledFailure?(): Promise<void>;
   /** A backup succeeded, or the scheduled pass found a recent one in place. */
   onHealthy?(): Promise<void>;
-  /** While a restore runs, the schedule waits. */
-  paused?(): boolean;
+  /** The backup being restored: it is not pruned meanwhile, and the schedule waits. */
+  restoring?(): string | undefined;
   now?: () => number;
   copyDatabase?: typeof backupDatabase;
   freeBytes?: (folder: string) => Promise<number>;
@@ -250,7 +250,7 @@ export class InstanceBackups {
   /** The scheduled pass: takes a backup only when the newest one is old enough. */
   async runIfDue(signal?: AbortSignal): Promise<void> {
     const schedule = this.options.schedule();
-    if (schedule === "off" || this.options.paused?.()) return;
+    if (schedule === "off" || this.options.restoring?.()) return;
     // A clock set back leaves backups from the future; they say nothing about the last one.
     try {
       const newest = (await this.listNow()).find((backup) => !backup.beforeRestore && !this.fromFuture(backup));
@@ -282,11 +282,11 @@ export class InstanceBackups {
     return this.current;
   }
 
-  /** A copy of the data a restore is about to replace. `restoring` is not pruned to make room for it. */
-  async createSafetyCopy(restoring: string): Promise<InstanceBackup> {
+  /** A copy of the data a restore is about to replace. */
+  async createSafetyCopy(): Promise<InstanceBackup> {
     // One already running began before this was asked for, so it is not the last state.
     while (this.current) await this.current.catch(() => undefined);
-    this.current = this.take(this.stopping.signal, restoring).finally(() => { this.current = undefined; });
+    this.current = this.take(this.stopping.signal, true).finally(() => { this.current = undefined; });
     return this.current;
   }
 
@@ -298,7 +298,7 @@ export class InstanceBackups {
     }
   }
 
-  private async take(signal: AbortSignal, restoring?: string): Promise<InstanceBackup> {
+  private async take(signal: AbortSignal, beforeRestore = false): Promise<InstanceBackup> {
     const { dataDir, folder, database, version } = this.options;
     const startedAt = this.now();
     signal.throwIfAborted();
@@ -348,21 +348,21 @@ export class InstanceBackups {
       signal.throwIfAborted();
       const bytes = Object.values(written).reduce((sum, file) => sum + file.bytes, 0);
       const at = this.now();
-      const backup: InstanceBackup = { name: await this.freeName(at), createdAt: new Date(at).toISOString(), bytes, version, ...(restoring ? { beforeRestore: true } : {}) };
+      const backup: InstanceBackup = { name: await this.freeName(at), createdAt: new Date(at).toISOString(), bytes, version, ...(beforeRestore ? { beforeRestore: true } : {}) };
       await writeFile(path.join(partial, MANIFEST_FILE), JSON.stringify({
         format: FORMAT,
         createdAt: backup.createdAt,
         version,
         ...(database ? { schemaVersion: database.info.schemaVersion } : {}),
         bytes,
-        ...(restoring ? { beforeRestore: true } : {}),
+        ...(beforeRestore ? { beforeRestore: true } : {}),
         files: written,
       }, null, 2), { mode: 0o600 });
       signal.throwIfAborted();
       await rename(partial, path.join(folder, backup.name));
       await syncDirectory(folder);
       log("INFO", "The server's data was backed up", { name: backup.name, bytes, ms: this.now() - startedAt });
-      await this.prune(restoring);
+      await this.prune();
       return backup;
     } catch (error) {
       giveUp.abort();
@@ -400,7 +400,7 @@ export class InstanceBackups {
 
   private fromFuture(backup: InstanceBackup): boolean { return Date.parse(backup.createdAt) > this.now(); }
 
-  private async prune(restoring?: string): Promise<void> {
+  private async prune(): Promise<void> {
     const all = await this.list();
     const surplus = (backups: InstanceBackup[], kept: number) =>
       [...backups.filter((backup) => !this.fromFuture(backup)), ...backups.filter((backup) => this.fromFuture(backup))].slice(kept);
@@ -408,7 +408,7 @@ export class InstanceBackups {
       ...surplus(all.filter((backup) => !backup.beforeRestore), BACKUPS_KEPT),
       ...surplus(all.filter((backup) => backup.beforeRestore), SAFETY_COPIES_KEPT),
     ]) {
-      if (name === restoring) continue;
+      if (name === this.options.restoring?.()) continue;
       await rm(path.join(this.options.folder, name), { recursive: true, force: true }).catch((error: unknown) => {
         log("WARN", "An old backup could not be removed", { name, reason: reasonOf(error) });
       });

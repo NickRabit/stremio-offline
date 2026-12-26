@@ -27,6 +27,27 @@ function switchedOff(user: UserRecord, taken: UserRecord[]): UserRecord {
   return { ...rest, username: freeName(user.username, taken), disabled: true, secret: randomBytes(32).toString("hex"), revoked: {} };
 }
 
+/** Who may open a library or use an addon. Today's answer counts for everybody who has an account
+ *  today: what was taken away stays away, and what was given since is not lost. */
+function openTo(existing: Set<string>, today: string[] | undefined, backup: string[] | undefined): string[] {
+  return [...(backup ?? []).filter((id) => !existing.has(id)), ...(today ?? []).filter((id) => existing.has(id))];
+}
+
+function withRolesOfToday<T extends { roleOverrides?: Record<string, string> }>(existing: Set<string>, today: T, backup: T): T {
+  const { roleOverrides, ...rest } = backup;
+  const roles = Object.fromEntries([
+    ...Object.entries(roleOverrides ?? {}).filter(([id]) => !existing.has(id)),
+    ...Object.entries(today.roleOverrides ?? {}).filter(([id]) => existing.has(id)),
+  ]);
+  return (Object.keys(roles).length ? { ...rest, roleOverrides: roles } : rest) as T;
+}
+
+/** The records of the backup, each paired with the same one of today when there still is one. */
+const paired = <T>(backup: T[], today: T[] | undefined, idOf: (item: T) => string, merge: (today: T, backup: T) => T): T[] => {
+  const live = new Map((today ?? []).map((item) => [idOf(item), item]));
+  return backup.map((item) => { const now = live.get(idOf(item)); return now ? merge(now, item) : item; });
+};
+
 /** The state of a backup with the accounts, and everything that signs somebody in, as they are
  *  today. Applying it twice changes nothing more, so an interrupted restore can repeat it. */
 export function withAccountsOfToday(today: State, backup: State): State {
@@ -49,6 +70,25 @@ export function withAccountsOfToday(today: State, backup: State): State {
     const token = existing.has(id) ? today.userData?.[id]?.calendarFeedToken : undefined;
     return [[id, token ? { ...data, calendarFeedToken: token } : data]];
   }));
+
+  if (backup.libraries) {
+    merged.libraries = paired(backup.libraries, today.libraries, ({ id }) => id, (now, then) => {
+      const visibleTo = openTo(existing, now.visibleTo, then.visibleTo);
+      return withRolesOfToday(existing, now, { ...then, ...(then.visibleTo || visibleTo.length ? { visibleTo } : {}) });
+    });
+  }
+  if (backup.remoteLibraries) {
+    merged.remoteLibraries = paired(backup.remoteLibraries, today.remoteLibraries, ({ id }) => id, (now, then) =>
+      withRolesOfToday(existing, now, { ...then, allowedUsers: openTo(existing, now.allowedUsers, then.allowedUsers) }));
+  }
+  if (backup.addons) {
+    merged.addons = paired(backup.addons, today.addons, ({ key }) => key, (now, then) => {
+      const allowedUsers = openTo(existing, now.allowedUsers, then.allowedUsers);
+      return { ...then, ...(then.allowedUsers || allowedUsers.length ? { allowedUsers } : {}) };
+    });
+  }
+  const { requireAdminTwoFactor: _rule, ...settings } = backup.settings ?? {};
+  merged.settings = { ...settings, ...(today.settings?.requireAdminTwoFactor ? { requireAdminTwoFactor: true } : {}) } as State["settings"];
 
   for (const key of ["deviceAccounts", "legacySeeds", "deviceAccountsMigratedAt"] as const) {
     if (today[key] === undefined) delete merged[key];

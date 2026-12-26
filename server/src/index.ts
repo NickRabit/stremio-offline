@@ -2249,7 +2249,7 @@ const instanceBackups = new InstanceBackups({
     await metaStore.flushAll();
   },
   betweenStateWrites: (work) => store.betweenWrites(work),
-  paused: () => instanceRestores.active,
+  restoring: () => instanceRestores.restoring,
   onScheduledFailure: backupNotifier.failed,
   onHealthy: backupNotifier.healthy,
 });
@@ -2262,7 +2262,7 @@ const instanceRestores = new InstanceRestores({
   stateSchema: SCHEMA_VERSION,
   keyFile: mediaServerKeyFile,
   users: () => store.users(),
-  libraryBusy: () => libraryWritingNow() || libraryOps.activeItems().length > 0 || libraryOps.unfinished().length > 0,
+  libraryBusy: () => libraryWritingNow() || renameRecovery.hasUnresolved() || libraryOps.activeItems().length > 0 || libraryOps.unfinished().length > 0,
   destinations: async () => (await database?.all<{ id: string }>("SELECT id FROM notification_destinations") ?? []).map(({ id }) => id),
   restart: () => restartServer(),
 });
@@ -4625,7 +4625,17 @@ process.on("uncaughtException", (error) => {
 // `HOST` is what the desktop shell narrows to loopback; a plain install keeps the whole
 // interface. The port that comes back is the one the socket took, not the one requested.
 const listenTarget = resolveListenTarget();
-await notificationSender.recover();
+/** The handlers above keep a running server alive. One that has not started yet has to end, or
+ *  nothing would start it again and a restored backup it cannot use would never be taken back. */
+const orEnd = async (step: Promise<unknown> | undefined) => {
+  try { await step; } catch (error) {
+    unconfirmedRestore?.failed(error);
+    log("ERROR", "Stremio Offline could not start", { reason: error instanceof Error ? error.stack ?? error.message : String(error) });
+    await flushLog();
+    process.exit(1);
+  }
+};
+await orEnd(notificationSender.recover());
 // A player that was running when the last process stopped asks again with the source id it
 // had; a deploy must not have taken it away. Only live, enabled accounts get theirs back, and a
 // request still needs that session's cookie.
@@ -4642,7 +4652,7 @@ try {
   log("WARN", "Sources of running playback could not be read back", { reason: error instanceof Error ? error.message : String(error) });
 }
 // Every store has loaded, so what follows can no longer be the backup's fault.
-await unconfirmedRestore?.confirm();
+await orEnd(unconfirmedRestore?.confirm());
 try {
   const bound = await startServer({ app, ...listenTarget });
   markServerReady();

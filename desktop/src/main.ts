@@ -1065,10 +1065,14 @@ const resumeLocal = async (): Promise<void> => {
   localDownloading = false;
   syncAwake();
   pushState();
+  // Somebody who quits or picks another server while this one starts has ended the first try too.
+  const unchanged = requests.unchanged();
+  const wanted = () => !quitting && unchanged();
   await queue.run(async () => {
     const backend = localBackend;
-    if (!backend) return;
-    const ok = await startLocalInBackground(backend) || await startLocalInBackground(backend);
+    if (!backend || !wanted()) return;
+    const ok = await startLocalInBackground(backend) || wanted() && await startLocalInBackground(backend);
+    if (!wanted()) return;
     const connection = shellState.connection;
     if (shellState.screen.kind !== "connected" || connection?.target.kind !== "local") return;
     if (!ok) { failConnected("local-startup"); return; }

@@ -15,6 +15,9 @@ export interface BackupsDeps extends Pick<RouteContext, "store" | "currentUser">
   verifyAccount: VerifyAccount;
 }
 
+/** Well before the sixty seconds after which common proxies cut a silent request. */
+const CHECK_ANSWER_MS = 20_000;
+
 /** Copies of the server's own data: when they are taken, which ones there are, one now, and going
  *  back to one. */
 export function registerBackupRoutes(app: express.Express, { store, currentUser, backups, restores, verifyAccount }: BackupsDeps): void {
@@ -38,11 +41,16 @@ export function registerBackupRoutes(app: express.Express, { store, currentUser,
 
   // Answered at once: a copy on a busy disk can outlast a proxy's patience. The page asks again.
   app.post("/api/backups", asyncRoute(async (_req, res) => {
+    if (restores.active) throw new AppError("A backup is being restored.", "err.restoreRunning", 409);
     void backups.create().catch(() => undefined);
     res.status(202).json(await status());
   }));
 
-  app.post("/api/backups/:name/check", asyncRoute(async (req, res) => { res.json(await restores.check(String(req.params.name))); }));
+  app.post("/api/backups/:name/check", asyncRoute(async (req, res) => {
+    const preview = await restores.checkWithin(String(req.params.name), CHECK_ANSWER_MS);
+    if (preview) res.json(preview);
+    else res.status(202).json({ pending: true });
+  }));
 
   // A session left open must not be enough to replace everybody's data.
   app.post("/api/backups/:name/restore", asyncRoute(async (req, res) => {

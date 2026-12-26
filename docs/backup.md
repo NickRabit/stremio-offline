@@ -185,9 +185,12 @@ What comes back and what doesn't:
 
 - History, favourites, lists, followed series, libraries, addons and settings are those from
   the backup.
-- **Accounts stay as they are today:** passwords, rights and signed-in phones and
-  televisions. Nobody has to sign in again. An account you have deleted since comes back
-  switched off, and one you have added stays, only without its history.
+- **Accounts stay as they are today:** passwords, rights, who may open which library, and
+  signed-in phones and televisions. Nobody has to sign in again. An account you have deleted
+  since comes back switched off, and one you have added stays, only without its history. A
+  library or an addon you have removed since comes back open to the people it was open to.
+- A phone or browser where notifications were turned on after the backup has to turn them on
+  again.
 - Films and other files on the disk don't move. If you have renamed or moved some since the
   backup, run a library scan afterwards.
 - Downloads come back paused, because some of them have finished since. Resume or remove them

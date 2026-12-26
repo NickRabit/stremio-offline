@@ -571,8 +571,13 @@ export const api = {
   setBackupSchedule: (schedule: BackupSchedule) => request<InstanceBackupStatus>("/api/backups", { method: "PATCH", body: JSON.stringify({ schedule }) }),
   createBackup: () => request<InstanceBackupStatus>("/api/backups", { method: "POST", body: "{}" }),
   /** Reads the whole backup, which takes minutes for a big one on a slow disk. */
-  checkBackup: (name: string, signal?: AbortSignal) =>
-    request<RestorePreview>(`/api/backups/${encodeURIComponent(name)}/check`, { method: "POST", body: "{}", timeoutMs: 15 * 60_000, signal }),
+  /** A long check is answered with "still running" every few seconds, so no proxy cuts it off. */
+  checkBackup: async (name: string, signal?: AbortSignal): Promise<RestorePreview> => {
+    for (;;) {
+      const answer = await request<RestorePreview | { pending: true }>(`/api/backups/${encodeURIComponent(name)}/check`, { method: "POST", body: "{}", timeoutMs: 60_000, signal });
+      if (!("pending" in answer)) return answer;
+    }
+  },
   restoreBackup: (name: string, body: { currentPassword: string; code?: string; recoveryCode?: string }) =>
     request<InstanceBackupStatus>(`/api/backups/${encodeURIComponent(name)}/restore`, { method: "POST", body: JSON.stringify(body) }),
   previewSettingsImport: (backup: unknown) => request<SettingsImportPreview>("/api/settings/import/preview", { method: "POST", body: JSON.stringify(backup), timeoutMs: 120_000 }),

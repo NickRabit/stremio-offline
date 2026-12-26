@@ -244,6 +244,13 @@ test("what cannot be tidied up afterwards does not stop this start or the next o
   assert.equal((await readRestoreResult(dataDir))!.at, at, "it is still the same restore");
 });
 
+test("a result that cannot be written is still told by the server that runs on the backup", async (t) => {
+  const { dataDir } = await planned(t);
+  const io: SwapIo = { ...real, write: async (file, text) => { if (file.endsWith("result.json")) throw new Error("ENOSPC"); await real.write(file, text); } };
+  await (await applyPendingRestore(dataDir, io))!.confirm();
+  assert.equal((await readRestoreResult(dataDir))?.outcome, "restored");
+});
+
 test("a server that cannot record the end of a restore does not run on", async (t) => {
   const { dataDir } = await planned(t);
   let full = false;

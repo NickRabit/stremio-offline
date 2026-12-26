@@ -51,7 +51,8 @@ A plan that cannot be read stops the start: guessing could put two servers' file
 **A backup that will not start is taken back.** When the first start with the restored data
 fails, the next one puts the previous data back and says so in Settings. A failure is a process
 that ended by itself with an error; a crash or a power cut leaves no such trace, so those get
-three attempts. A file that refuses to move is handled the same way, at once.
+three attempts. A server that fails right before it starts to listen ends itself for the same
+reason. A file that refuses to move is handled the same way, at once.
 
 ## Which files belong together
 
@@ -99,12 +100,16 @@ removed accounts are all in the files being replaced. So:
 - A phone or a browser that no longer gets notifications does not get them again.
 - `ADMIN_PASSWORD_RESET` that was already used is not used again.
 
-All this needs the two servers to be the same one, which is so when they share an account. A
-**backup of another server** -- the old disk died and this is a new installation -- brings its
+All this needs the two servers to be the same one, which is so when they share an account. When
+every account of the backup has been replaced since, it counts as another one, and the dialog
+says why. A **backup of another server** -- the old disk died and this is a new installation -- brings its
 accounts as they were, passwords included, and the account that ran the restore is gone. The
 dialog names the administrators who will be able to sign in, and refuses a backup without one.
 
-Who may open which library is a property of the library and comes from the backup.
+Who may open a library or use an addon is written with the library or the addon. For those that
+exist in both, people with an account today keep the access they have today: what was taken away
+stays away. One removed since comes back with the access it had. The rule that administrators
+need two-factor sign-in is today's as well.
 
 ## What was going on
 
@@ -115,9 +120,11 @@ Who may open which library is a property of the library and comes from the backu
   backup is not carried out: its files have moved on. The record of today's changes stays.
   Files renamed or moved since the backup are matched again by the next scan.
 - **What waited to be sent** to Trakt or as a notification at the time of the backup was sent
-  long ago and is not sent again. Trakt and the media servers themselves do not go back. Trakt
+  long ago and is not sent again, and neither are marks for a media server. Episodes that came
+  out before the restore are not announced again. Trakt and the media servers themselves do not go back. Trakt
   changes its keys often, so it may ask to be connected again.
-- **A scheduled backup** does not start during a restore.
+- **No other backup** starts during a restore, and one already running does not delete the one
+  being restored.
 
 ## Restarting
 
@@ -149,7 +156,7 @@ Administrators only, with their password; not in restricted mode.
 
 | Route | |
 | --- | --- |
-| `POST /api/backups/:name/check` | Checks a backup and says what it would do to the accounts |
+| `POST /api/backups/:name/check` | Checks a backup and says what it would do to the accounts. After twenty seconds it answers 202 and the page asks again, because proxies cut long silent requests |
 | `POST /api/backups/:name/restore` | Password and code; answers at once |
 | `GET /api/backups` | Also the progress, the last failure and the result of the last restore |
 

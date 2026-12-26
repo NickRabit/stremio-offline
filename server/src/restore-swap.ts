@@ -50,6 +50,8 @@ export interface UnconfirmedRestore {
   /** Every store has loaded: the previous data may go. The server must not run on when this
    *  fails, or a later start could take back what was done in the meantime. */
   confirm(): Promise<void>;
+  /** Why the process is about to end, for whoever reads the result. */
+  failed(error: unknown): void;
 }
 
 /** What touches the disk, so a test can stop at any of it. */
@@ -114,7 +116,12 @@ export async function replaceable(dataDir: string, incoming: readonly string[]):
   return found;
 }
 
+/** Results a full disk refused, by data folder: this process can still tell them. */
+const unwritten = new Map<string, RestoreResult>();
+
 export async function readRestoreResult(dataDir: string): Promise<RestoreResult | undefined> {
+  const held = unwritten.get(dataDir);
+  if (held) return held;
   try {
     const result = JSON.parse(await readFile(restorePaths(dataDir).result, "utf8")) as RestoreResult;
     return typeof result.outcome === "string" && typeof result.at === "string" && typeof result.backup?.name === "string" ? result : undefined;
@@ -239,8 +246,11 @@ class Swap {
    *  goes last: with it gone, what remains in the folder is known to be waste. */
   private async finish(): Promise<void> {
     const { backup, safetyCopy, outcome = "notStarted", reason, at = new Date().toISOString() } = this.plan;
+    const result: RestoreResult = { backup, safetyCopy, at, outcome, ...(reason ? { reason } : {}) };
+    unwritten.set(this.dataDir, result);
     try {
-      await this.io.write(this.at.result, JSON.stringify({ backup, safetyCopy, at, outcome, ...(reason ? { reason } : {}) } satisfies RestoreResult));
+      await this.io.write(this.at.result, JSON.stringify(result));
+      unwritten.delete(this.dataDir);
       for (const name of await names(this.at.folder)) {
         if (name !== PLAN && name !== RESULT) await this.io.remove(path.join(this.at.folder, name));
       }
@@ -285,6 +295,7 @@ export async function applyPendingRestore(dataDir: string, io: SwapIo = disk): P
   process.on("uncaughtExceptionMonitor", remember);
   process.on("exit", onExit);
   return {
+    failed: remember,
     confirm: async () => {
       await swap.confirm();
       open = false;

@@ -117,3 +117,26 @@ test("a backup the server cannot start with is taken back by the next start", as
   assert.match(body.lastRestore?.reason ?? "", /already exists|migration/i);
   assert.deepEqual(await readdir(path.join(dataDir, ".restore")), ["result.json"]);
 });
+
+test("a server that cannot finish starting on the backup ends itself, so that something can start it again", async (t) => {
+  const { dataDir, boot, call, backUp, restore, setup } = await open(t);
+  const cookie = await setup();
+  const name = await backUp(cookie);
+  await call("PATCH", "/backups", { schedule: "off" }, cookie);
+  // Every store loads; only what the server does right before it listens fails.
+  const folder = path.join(dataDir, "backups", name);
+  const database = new DatabaseSync(path.join(folder, "application.sqlite"));
+  database.exec("ALTER TABLE notification_deliveries RENAME COLUMN updated_at TO changed_at");
+  database.close();
+  const manifest = JSON.parse(await readFile(path.join(folder, "backup.json"), "utf8")) as Record<string, unknown>;
+  delete manifest.files;
+  await writeFile(path.join(folder, "backup.json"), JSON.stringify(manifest));
+
+  await restore(name, cookie);
+  await assert.rejects(boot(), /The server exited with/);
+  await boot();
+  const { body } = await call<Status & { schedule: string }>("GET", "/backups", undefined, cookie);
+  assert.equal(body.schedule, "off");
+  assert.equal(body.lastRestore?.outcome, "rolledBack");
+  assert.match(body.lastRestore?.reason ?? "", /updated_at/);
+});

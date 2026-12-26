@@ -15,7 +15,7 @@ import { registerBackupRoutes } from "./backups.js";
 async function mount(t: TestContext) {
   const admin = { id: "usr_1", username: "ada", role: "admin", secret: "s", passwordHash: await hashPassword("right") } as UserRecord;
   const state = { users: [{ ...admin }], settings: {} } as unknown as State;
-  const calls = { writes: 0, created: 0, restored: [] as string[], verified: 0 };
+  const calls = { writes: 0, created: 0, restored: [] as string[], verified: 0, slow: 0 };
   let fail = false;
   const app = express();
   app.use(express.json());
@@ -28,7 +28,8 @@ async function mount(t: TestContext) {
     } as unknown as InstanceBackups,
     restores: {
       status: async () => (calls.restored.length ? { restore: { name: calls.restored[0], step: "checking" } } : {}),
-      check: async (name: string) => { if (name !== "one") throw new AppError("Gone.", "err.backupGone", 404); return { name, sameServer: true }; },
+      get active() { return calls.restored.length > 0; },
+      checkWithin: async (name: string) => { if (calls.slow-- > 0) return undefined; if (name !== "one") throw new AppError("Gone.", "err.backupGone", 404); return { name, sameServer: true }; },
       start: async (name: string) => { calls.restored.push(name); },
     } as unknown as InstanceRestores,
     verifyAccount: async (_id, verify) => { calls.verified += 1; await verify(); },
@@ -73,6 +74,22 @@ test("a backup is checked by its name", async (t) => {
   const { request } = await mount(t);
   assert.deepEqual(await (await request("POST", {}, "/one/check")).json(), { name: "one", sameServer: true });
   assert.equal((await request("POST", {}, "/two/check")).status, 404);
+});
+
+test("a check that takes long answers before a proxy gives up, to be asked again", async (t) => {
+  const { calls, request } = await mount(t);
+  calls.slow = 1;
+  const answer = await request("POST", {}, "/one/check");
+  assert.equal(answer.status, 202);
+  assert.deepEqual(await answer.json(), { pending: true });
+  assert.equal((await request("POST", {}, "/one/check")).status, 200);
+});
+
+test("no backup is started while a restore runs", async (t) => {
+  const { calls, request } = await mount(t);
+  calls.restored.push("one");
+  assert.equal((await request("POST")).status, 409);
+  assert.equal(calls.created, 0);
 });
 
 test("a restore asks for the password of whoever is signed in", async (t) => {

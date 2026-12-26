@@ -51,6 +51,9 @@ export interface InstanceRestoresOptions {
   freeBytes?: (folder: string) => Promise<number>;
 }
 
+/** How long a finished check waits for somebody to ask. */
+const UNASKED_MS = 30_000;
+
 interface Checked { backup: InstanceBackup; folder: string; manifest: BackupManifest; files: string[]; preview: RestorePreview }
 
 const damaged = (detail: string) => {
@@ -91,11 +94,13 @@ const sameBytes = async (left: string, right: string) => {
 export class InstanceRestores {
   private running: { name: string; step: RestoreStep } | undefined;
   private failed: RestoreStatus["restoreFailed"];
+  private readonly checks = new Map<string, Promise<RestorePreview>>();
   private lastResult: Promise<RestoreResult | undefined> | undefined;
 
   constructor(private readonly options: InstanceRestoresOptions) {}
 
   get active(): boolean { return this.running !== undefined; }
+  get restoring(): string | undefined { return this.running?.name; }
 
   async status(): Promise<RestoreStatus> {
     this.lastResult ??= readRestoreResult(this.options.dataDir);
@@ -108,6 +113,27 @@ export class InstanceRestores {
   }
 
   async check(name: string): Promise<RestorePreview> { return (await this.examine(name)).preview; }
+
+  /** The answer when it comes in time, nothing when the check still runs. It then goes on, and the
+   *  next question waits for the same one: a proxy gives up on an answer that takes minutes. */
+  async checkWithin(name: string, ms: number): Promise<RestorePreview | undefined> {
+    let running = this.checks.get(name);
+    if (!running) {
+      const check = running = this.check(name);
+      this.checks.set(name, check);
+      const forget = () => { setTimeout(() => { if (this.checks.get(name) === check) this.checks.delete(name); }, UNASKED_MS).unref(); };
+      check.then(forget, forget);
+    }
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      const preview = await Promise.race([running, new Promise<undefined>((resolve) => { timer = setTimeout(resolve, ms, undefined); })]);
+      if (preview) this.checks.delete(name);
+      return preview;
+    } catch (error) {
+      this.checks.delete(name);
+      throw error;
+    } finally { clearTimeout(timer); }
+  }
 
   private async examine(name: string): Promise<Checked> {
     const { backups, version, databaseSchema, stateSchema } = this.options;
@@ -195,7 +221,7 @@ export class InstanceRestores {
     await this.requireSwappable(checked.files);
     await this.requireRoom(checked.backup.bytes);
     this.running = { name, step: "saving" };
-    const safety = await backups.createSafetyCopy(name);
+    const safety = await backups.createSafetyCopy();
     this.running = { name, step: "preparing" };
     const at = restorePaths(dataDir);
     try {

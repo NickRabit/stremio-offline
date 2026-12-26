@@ -27,14 +27,14 @@ const session = (over: object = {}) => ({ username: "ada", role: "admin", ...ove
 
 type Answer = { body?: unknown; status?: number } | "down";
 /** Answers in order; the last one of a route repeats. */
-async function show(answers: { get?: Answer[]; check?: Answer; restore?: Answer[] }, who = session()) {
+async function show(answers: { get?: Answer[]; check?: Answer | Answer[]; restore?: Answer[] }, who = session()) {
   const sent: Array<Record<string, unknown>> = [];
   const next = (list: Answer[]) => (list.length > 1 ? list.shift()! : list[0]!);
   const get = answers.get ?? [{ body: status() }];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
     let answer: Answer;
-    if (url.endsWith("/check")) answer = answers.check ?? { body: preview() };
+    if (url.endsWith("/check")) answer = Array.isArray(answers.check) ? next(answers.check) : answers.check ?? { body: preview() };
     else if (url.endsWith("/restore")) { sent.push(JSON.parse(String(init?.body)) as Record<string, unknown>); answer = next(answers.restore!); }
     else answer = next(get);
     if (answer === "down") throw new TypeError("no server");
@@ -158,4 +158,33 @@ it("goes to the sign-in when the restored server does not know this session", as
 it("does not repeat the news of an old restore", async () => {
   await show({ get: [{ body: status({ lastRestore: last({ at: "2026-12-01T00:00:00Z" }) }) }] });
   expect(host.textContent).not.toContain(en["serverRestore.last"].split("{at}")[0]!.trim() + " Dec 1");
+});
+
+it("asks again while a long check still runs", async () => {
+  await show({ check: [{ status: 202, body: { pending: true } }, { status: 202, body: { pending: true } }, { body: preview() }] });
+  await openLast();
+  expect(text()).toContain(en["serverRestore.accounts"]);
+});
+
+it("says on the page why a restore ended when the dialog was closed before", async () => {
+  await show({ get: [{ body: status() }, { body: status({ restoreFailed: { name: backup.name, error: "x", messageKey: "err.restoreSpace" } }) }], restore: [{ status: 202, body: restoring() }] });
+  await start();
+  await act(async () => { dialog()!.querySelector<HTMLButtonElement>(".icon-button")!.click(); });
+  expect(dialog()).toBeNull();
+  await wait(2_000);
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(en["err.restoreSpace"]);
+});
+
+it("starts the page anew after the restart also when the dialog was closed before", async () => {
+  for (const back of [{ body: status({ lastRestore: last() }) }, { status: 401, body: { error: "x", messageKey: "err.notSignedIn" } }]) {
+    reload.mockReset();
+    await show({ get: [{ body: status() }, "down", back], restore: [{ status: 202, body: restoring() }] });
+    await start();
+    await act(async () => { dialog()!.querySelector<HTMLButtonElement>(".icon-button")!.click(); });
+    await wait(2_000);
+    await wait(2_000);
+    expect(reload).toHaveBeenCalled();
+    await act(async () => root.unmount());
+    root = createRoot(host);
+  }
 });

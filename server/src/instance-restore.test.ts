@@ -12,7 +12,7 @@ import { openAppDatabase } from "./storage/app-database.js";
 import type { State } from "./store.js";
 
 const migrations = [
-  { version: 1, statements: ["CREATE TABLE items (text TEXT NOT NULL)", "CREATE TABLE tracker_outbox (id TEXT)", "CREATE TABLE notification_destinations (id TEXT)", "CREATE TABLE notification_deliveries (id TEXT, state TEXT)"] },
+  { version: 1, statements: ["CREATE TABLE items (text TEXT NOT NULL)", "CREATE TABLE tracker_outbox (id TEXT)", "CREATE TABLE notification_destinations (id TEXT)", "CREATE TABLE notification_deliveries (id TEXT, state TEXT)", "CREATE TABLE notification_prefs (owner TEXT, data TEXT)", "CREATE TABLE personal_rows (domain TEXT, data TEXT)"] },
 ];
 const user = (id: string, extra: object = {}) => ({ id, username: id, role: "admin", passwordHash: "x", secret: "x", ...extra });
 const text = (users: object[], extra: object = {}) => JSON.stringify({ schemaVersion: 3, users, settings: {}, userData: {}, ...extra });
@@ -32,6 +32,8 @@ async function setup(t: TestContext, options: Partial<InstanceRestoresOptions> =
   await database.run("INSERT INTO tracker_outbox VALUES ('waiting')");
   await database.run("INSERT INTO notification_destinations VALUES ('kept'), ('gone')");
   await database.run("INSERT INTO notification_deliveries VALUES ('1', 'waiting'), ('2', 'sent')");
+  await database.run("INSERT INTO notification_prefs VALUES ('ada', '{\"releaseSince\":\"2026-01-01T00:00:00.000Z\",\"quiet\":1}'), ('bob', '{}')");
+  await database.run("INSERT INTO personal_rows VALUES ('remoteMedia', '{\"watched\":true,\"unsent\":{\"watched\":\"x\"}}'), ('progress', '{\"unsent\":1}')");
   const folder = backupFolder?.(dataDir) ?? path.join(dataDir, "backups");
   const clock = { now: Date.parse("2026-12-20T12:00:00Z") };
   const backups = new InstanceBackups({
@@ -114,9 +116,22 @@ test("a restore saves today's data, prepares the backup and the next start runs 
     assert.deepEqual(column("SELECT id FROM tracker_outbox"), [], "what waited to be sent then was sent long ago");
     assert.deepEqual(column("SELECT id FROM notification_destinations"), ["kept"]);
     assert.deepEqual(column("SELECT id FROM notification_deliveries"), ["2"]);
+    assert.deepEqual(column("SELECT data FROM personal_rows"), ['{"watched":true}', '{"unsent":1}'], "nor does an old mark overwrite what the media server has now");
+    const [ada, bob] = column("SELECT data FROM notification_prefs").map((data) => JSON.parse(String(data)) as { releaseSince?: string; quiet?: number });
+    assert.ok(Date.parse(ada!.releaseSince!) > Date.now() - 60_000, "an episode announced since is not announced again");
+    assert.equal(ada!.quiet, 1);
+    assert.deepEqual(bob, {}, "somebody who wants no announcements gets none");
   } finally { database.close(); }
   const backup = new DatabaseSync(path.join(env.backup, "application.sqlite"), { readOnly: true });
   try { assert.equal(backup.prepare("SELECT count(*) AS n FROM tracker_outbox").get()?.n, 1, "the backup itself stays as it was made"); } finally { backup.close(); }
+});
+
+test("a long check goes on between two questions and answers whoever asks next", async (t) => {
+  const env = await setup(t);
+  assert.equal(await env.restores.checkWithin(env.name, 0), undefined);
+  assert.equal((await env.restores.checkWithin(env.name, 60_000))?.name, env.name);
+  await rm(path.join(env.backup, "state.json"));
+  await refused(env.restores.checkWithin(env.name, 60_000), "err.backupDamaged", "an answer already given is not given again");
 });
 
 test("a backup of a newer version is refused by its version, its database and its state", async (t) => {

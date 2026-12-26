@@ -47,6 +47,12 @@ export function LastRestoreNote({ last }: { last: LastRestore | undefined }) {
     : <p className="login-error" role="alert">{t(last.outcome === "rolledBack" ? "serverRestore.rolledBack" : "serverRestore.notStarted", { when: from })}</p>;
 }
 
+/** Why a restore ended before it changed anything. */
+export function restoreFailure({ restoreFailed }: InstanceBackupStatus): string {
+  const { error = "", messageKey, vars } = restoreFailed ?? {};
+  return [messageKey && describeError(new ApiError(error, 0, undefined, messageKey, vars)), t("serverRestore.failed")].filter(Boolean).join(" ");
+}
+
 /** Checks the backup, says what it will do and asks for the password. */
 export function RestoreDialog({ backup, session, onClose, onStarted }: {
   backup: InstanceBackup;
@@ -120,7 +126,9 @@ export function RestoreDialog({ backup, session, onClose, onStarted }: {
 type End = { kind: "restored" | "failed"; text: string };
 
 /** Follows a restore over the restart, when there is no server to ask. */
-export function RestoreProgress({ started, onClose }: { started: InstanceBackupStatus; onClose(): void }) {
+export function RestoreProgress({ started, onClose, onNews }: { started: InstanceBackupStatus; onClose(): void; onNews(status: InstanceBackupStatus): void }) {
+  const news = useRef(onNews);
+  news.current = onNews;
   const overlay = useRef<HTMLDivElement>(null);
   const [step, setStep] = useState<RestoreStep>(started.restore?.step ?? "checking");
   const [late, setLate] = useState(false);
@@ -142,6 +150,7 @@ export function RestoreProgress({ started, onClose }: { started: InstanceBackupS
         if (stopped) return;
         silentSince = undefined;
         setLate(false);
+        news.current(now);
         if (now.restore) setStep(now.restore.step);
         else if (now.lastRestore && now.lastRestore.at !== before.current) {
           const { outcome, backup } = now.lastRestore;
@@ -150,8 +159,7 @@ export function RestoreProgress({ started, onClose }: { started: InstanceBackupS
             : { kind: "failed", text: t(outcome === "rolledBack" ? "serverRestore.rolledBack" : "serverRestore.notStarted", { when: from }) });
           return;
         } else {
-          const { error = "", messageKey, vars } = now.restoreFailed ?? {};
-          setEnd({ kind: "failed", text: [messageKey && describeError(new ApiError(error, 0, undefined, messageKey, vars)), t("serverRestore.failed")].filter(Boolean).join(" ") });
+          setEnd({ kind: "failed", text: restoreFailure(now) });
           return;
         }
       } catch (error) {

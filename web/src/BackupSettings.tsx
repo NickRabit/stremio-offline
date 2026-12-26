@@ -7,7 +7,7 @@ import { useDialogViewport } from "./dialog-viewport";
 import { t } from "./i18n";
 import { bytes, SettingControl, SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import { SettingsImportDialog } from "./SettingsImportDialog";
-import { BackupList, LastRestoreNote, RESTORE_STEPS, RestoreDialog, RestoreProgress, when } from "./BackupRestore";
+import { BackupList, LastRestoreNote, RESTORE_STEPS, RestoreDialog, RestoreProgress, restoreFailure, when } from "./BackupRestore";
 import type { BackupSchedule, InstanceBackup, InstanceBackupStatus, Session, SettingsImportPreview } from "./types";
 
 const RUNNING_POLL_MS = 2_000;
@@ -36,7 +36,14 @@ export function ServerBackupSettings({ session, onError }: { session: Session; o
     if (followed || (!status?.running && !status?.restore)) return;
     // A dropped answer must not leave the page saying "running" for good.
     const timer = window.setTimeout(() => {
-      void api.backups().then(setStatus, () => setStatus((current) => current && { ...current }));
+      void api.backups().then((next) => {
+        // The dialog that would have started the page anew was closed.
+        if (status.restore && next.lastRestore?.outcome === "restored" && next.lastRestore.at !== status.lastRestore?.at) window.location.reload();
+        else setStatus(next);
+      }, (error: unknown) => {
+        if (status.restore && error instanceof ApiError && error.status === 401) window.location.reload();
+        else setStatus((current) => current && { ...current });
+      });
     }, RUNNING_POLL_MS);
     return () => window.clearTimeout(timer);
   }, [status, followed]);
@@ -57,14 +64,14 @@ export function ServerBackupSettings({ session, onError }: { session: Session; o
       : last ? t("serverBackup.last", { when: when(last.createdAt), size: bytes(last.bytes) })
         : t("serverBackup.none")}</p>}
     {status?.failedAt && !status.running && <p className="login-error" role="alert">{t("serverBackup.failed", { when: when(status.failedAt) })}</p>}
-    <LastRestoreNote last={status?.lastRestore}/>
+    {status?.restoreFailed && !status.restore ? <p className="login-error" role="alert">{restoreFailure(status)}</p> : <LastRestoreNote last={status?.lastRestore}/>}
     {status && <BackupList backups={status.backups} disabled={busy || status.running || Boolean(status.restore)} onRestore={setChosen}/>}
     {status && <p className="server-backup-folder">{t("serverBackup.folder", { folder: status.folder })}</p>}
     <p className="notice">{t("serverBackup.warning")}</p>
     {lost ? <SettingsLoad failed onRetry={() => void act(() => api.backups())}/> : <div className="setting-actions"><button disabled={!status || busy || status.running || Boolean(status.restore)} onClick={() => void act(api.createBackup)}><Database/> {t("serverBackup.now")}</button></div>}
     {chosen && <RestoreDialog key={chosen.name} backup={chosen} session={session} onClose={() => setChosen(null)}
       onStarted={(started) => { setChosen(null); setStatus(started); setFollowed(started); }}/>}
-    {followed && <RestoreProgress started={followed} onClose={() => { setFollowed(null); void act(() => api.backups()); }}/>}
+    {followed && <RestoreProgress started={followed} onClose={() => setFollowed(null)} onNews={setStatus}/>}
   </section>;
 }
 
