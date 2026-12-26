@@ -158,6 +158,21 @@ private final class Notes: @unchecked Sendable {
         XCTAssertNil(kept["streamSort"])
     }
 
+    func testRecommendedAwayOrderShowsAndSelectsTheFirstRule() async {
+        let model = await model(["streamSortAway": "recommended"])
+        XCTAssertEqual(value(model, .sources, "streamSortAway"), "Balanced")
+        press(model, .sources, "streamSortAway")
+        XCTAssertEqual(model.panel?.start, "value:rule:r1")
+    }
+
+    func testRecommendedIsNotADeviceOverride() async {
+        kept["streamSort"] = "recommended"
+        kept["streamSortAway"] = "recommended"
+        let model = await model()
+        XCTAssertEqual(value(model, .sources, "deviceSort"), english("settings_stream_sort_device_account"))
+        XCTAssertEqual(value(model, .sources, "deviceSortAway"), english("settings_stream_sort_device_account"))
+    }
+
     func testTheHistoryOfSearchesIsForgottenAfterAQuestion() async {
         let model = await model()
         server.on("DELETE /api/search/history", ["saveHistory": true, "recent": []])
@@ -240,8 +255,13 @@ private final class Notes: @unchecked Sendable {
         pick(model, "up")
         XCTAssertEqual(layout.rows.prefix(2).map(\.id), ["row:catalog:a:movie:top", "row:resume"])
         pick(model, "row:catalog:a:movie:top")
-        XCTAssertEqual(layout.reachable, ["flip", "down"], "nothing is above the first row")
+        XCTAssertEqual(layout.reachable, ["flip", "up", "down", "top"], "the TV keeps impossible moves focusable")
+        pick(model, "up")
+        pick(model, "top")
+        XCTAssertEqual(layout.rows.map(\.id), ["flip", "up", "down", "top"], "a move past the edge keeps the action list open")
         XCTAssertTrue(layout.back())
+        XCTAssertEqual(layout.rows.prefix(2).map(\.id), ["row:catalog:a:movie:top", "row:resume"])
+        XCTAssertFalse(layout.back())
         await until("saved") { self.saved == ["homeLayout"] }
         XCTAssertEqual(server.bodies("PATCH /api/settings"), [["homeLayout": ["order": ["catalog:a:movie:top", "resume", "confirm", "gone"], "hidden": [], "feeds": ["x"], "filters": []]]], "two quick changes are one write")
         XCTAssertFalse(layout.back())
@@ -284,6 +304,20 @@ private final class Notes: @unchecked Sendable {
         XCTAssertNil(model.panel)
     }
 
+    func testAnInitialLayoutFailureCanBeOpenedAndRetried() async {
+        answers([:])
+        server.on("GET /api/home/layout", ["error": "No layout"], status: 500)
+        let model = SettingsModel(client(server), Account(["username": "Ann"]), Preferences(), english, about: .init(version: "1", device: "", plays: ""), pause: quick)
+        model.load()
+        await until("failed read") { model.layout.isReady && model.layout.summary == "No layout" }
+        press(model, .browsing, "homeLayout")
+        XCTAssertNotNil(model.panel)
+        server.on("GET /api/home/layout", ["rows": [["id": "resume", "kind": "builtin", "label": "home.continue", "shown": true, "added": true]],
+                                           "layout": ["order": [], "hidden": [], "feeds": []]])
+        await model.layout.load()
+        XCTAssertEqual(model.layout.rows.first?.text, "Continue watching")
+    }
+
     // Subtitles
 
     func testSubtitlesAreStyledStepByStep() async {
@@ -322,6 +356,30 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(model.panel?.rows.first { $0.id == "size" }?.under, english.percent(150))
         pick(model, "reset")
         XCTAssertTrue(model.shown["subtitleStyle"].isNull && model.shown["subtitleStyleHdr"].isNull)
+    }
+
+    func testResettingBothSubtitleStylesIsOneWrite() async {
+        let model = await model(["subtitleStyle": ["size": 150], "subtitleStyleHdr": ["size": 200]])
+        press(model, .languages, "subtitleStyle")
+        pick(model, "reset")
+        await until("saved") { self.saved == ["subtitleStyle"] }
+        XCTAssertEqual(server.bodies("PATCH /api/settings"), [["subtitleStyle": .null, "subtitleStyleHdr": .null]])
+    }
+
+    func testAChildNeverShowsOrAsksForTrakt() async {
+        let model = await model(account: ["username": "Kid", "child": true])
+        XCTAssertFalse(model.rows(.account).contains { $0.id == "trakt" })
+        XCTAssertFalse(model.trakt.rows.contains { $0.text == english("common_loading") })
+        XCTAssertFalse(server.lines.contains("GET /api/trackers"))
+    }
+
+    func testTraktHiddenByAnOlderServerClosesItsPanel() async {
+        let model = await model()
+        press(model, .account, "trakt")
+        XCTAssertNotNil(model.panel)
+        server.on("GET /api/trackers", [:], status: 404)
+        await model.trakt.look()
+        XCTAssertNil(model.panel)
     }
 }
 
@@ -379,7 +437,8 @@ private final class Notes: @unchecked Sendable {
         XCTAssertTrue(model.rows.map(\.text).contains(english("trakt_not_synced")))
         press(model, "disconnect")
         XCTAssertEqual(model.start, "cancel")
-        XCTAssertTrue(model.back())
+        XCTAssertFalse(model.back(), "Back closes the whole Trakt panel while confirmation is open")
+        await model.load()
         press(model, "disconnect")
         server.on("DELETE /api/trackers/trakt", [:])
         server.on("GET /api/trackers", overview())
@@ -467,9 +526,9 @@ private final class Notes: @unchecked Sendable {
         model.password = "x"
         model.confirm()
         await until("waits") { !model.canSend }
-        XCTAssertEqual(model.error, english("err_too_many_attempts", model.wait))
+        XCTAssertEqual(model.error, english("err_too_many_attempts", 20))
         await until("over") { model.canSend }
-        XCTAssertNil(model.error)
+        XCTAssertEqual(model.error, english("err_too_many_attempts", 20), "the warning keeps its original seconds")
     }
 
     func testAWrongPinDoesNotSignAnybodyOut() async {
@@ -522,5 +581,19 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(Profile.picture(["kind": "custom", "url": "/api/avatar/1"])?.drawn, false)
         XCTAssertNil(Profile.picture(.null))
         XCTAssertEqual(["probe", " Ondřej ", "someone with a long name"].map { String(Profile.color($0), radix: 16).uppercased() }, ["8A5A2B", "9B3F36", "704C9B"])
+    }
+
+    func testCancellingAnAvatarChoiceDoesNotApplyIt() async {
+        server.on("GET /api/avatar/presets", ["presets": ["fox"]])
+        server.on("PATCH /api/auth/avatar", ["avatar": ["kind": "preset", "id": "fox"]])
+        var applied: JSON?
+        let model = AvatarModel(client(server), Account(["username": "Ann"]), english) { applied = $0 }
+        let choice = Task { await model.choose("fox") }
+        choice.cancel()
+        await choice.value
+        try? await Task.sleep(for: .milliseconds(20))
+        XCTAssertNil(applied)
+        XCTAssertFalse(model.busy)
+        XCTAssertNil(model.error)
     }
 }

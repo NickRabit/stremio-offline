@@ -5,6 +5,8 @@ import SwiftUI
 /// The signed-in account and what every page needs to know about it.
 @MainActor @Observable
 final class Session {
+    enum Ending { case unfinished(String), expired }
+
     let client: Client
     private(set) var account: Account
     private(set) var preferences = Preferences()
@@ -16,6 +18,7 @@ final class Session {
     let returnsToLanguage: Bool
     /// Starts over with the same account.
     @ObservationIgnored var again: (_ toLanguage: Bool) -> Void = { _ in }
+    @ObservationIgnored var ended: (Ending) -> Void = { _ in }
 
     init(_ client: Client, _ account: Account, _ texts: Texts, returnsToLanguage: Bool = false) { (self.client, self.account, self.texts, self.returnsToLanguage) = (client, account, texts, returnsToLanguage) }
 
@@ -35,8 +38,14 @@ final class Session {
 
     /// What the account may do can change while the app is open. Another kind of account starts over.
     func readAccount() async {
-        guard let now = (try? await client.me()).map(Account.init), now.unfinished == nil, !now.name.isEmpty else { return }
-        if now.isChild != account.isChild || now.seesCatalogue != account.seesCatalogue { again(false) } else if now != account { account = now }
+        do {
+            let now = Account(try await client.me())
+            guard !now.name.isEmpty else { return }
+            if let unfinished = now.unfinished { return ended(.unfinished(unfinished)) }
+            if now.isChild != account.isChild || now.seesCatalogue != account.seesCatalogue { again(false) } else if now != account { account = now }
+        } catch let error as ApiError where error.signedOut {
+            ended(.expired)
+        } catch {}
     }
 }
 
@@ -70,7 +79,10 @@ final class Entrance {
         guard client.signedIn else { return await nobodyIsHere(client) }
         do {
             let account = Account(try await client.me())
-            if account.unfinished != nil { return signIn() }
+            if let unfinished = account.unfinished {
+                client.forgetSession()
+                return signIn(accountError(unfinished))
+            }
             await enter(client, account)
         } catch let error as ApiError where error.signedOut {
             client.forgetSession()
@@ -113,6 +125,10 @@ final class Entrance {
         let session = Session(client, account, texts, returnsToLanguage: toLanguage)
         await session.readPreferences()
         texts = session.texts
+        session.ended = { [weak self, weak session] ending in
+            guard let self, let session else { return }
+            Task { @MainActor in await self.accountEnded(session, ending) }
+        }
         session.again = { [weak self] toLanguage in
             Task {
                 guard let self, let now = (try? await client.me()).map(Account.init) else { return }
@@ -129,10 +145,20 @@ final class Entrance {
         guard !confirming, case .inside(let now) = place, now === session else { return }
         confirming = true
         defer { confirming = false }
-        do { _ = try await session.client.me() } catch let error as ApiError where error.signedOut {
-            session.client.forgetSession()
-            await nobodyIsHere(session.client, texts("tv_err_session_expired"))
-        } catch {}
+        await session.readAccount()
+    }
+
+    private func accountEnded(_ session: Session, _ ending: Session.Ending) async {
+        guard case .inside(let now) = place, now === session else { return }
+        session.client.forgetSession()
+        switch ending {
+        case .unfinished(let reason): signIn(accountError(reason))
+        case .expired: await nobodyIsHere(session.client, texts("tv_err_session_expired"))
+        }
+    }
+
+    private func accountError(_ unfinished: String) -> String {
+        texts(["setup": "tv_err_needs_setup", "password": "tv_err_must_change_password"][unfinished] ?? "tv_err_two_factor_setup")
     }
 
     /// The device has another account's session now.

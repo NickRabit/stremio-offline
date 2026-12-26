@@ -87,7 +87,7 @@ public final class ProfilesModel {
     private var canRemove: Bool { answer["canRemove"].isTrue && !child }
     private var waits: Bool { wait > 0 }
     public var canSend: Bool { !waits }
-    public var error: String? { waits ? texts("err_too_many_attempts", wait) : said }
+    public var error: String? { said }
 
     /// Where the focus belongs among the accounts.
     public var start: String? {
@@ -221,6 +221,7 @@ public final class ProfilesModel {
     private func count(from seconds: Int) {
         countdown?.cancel()
         wait = seconds
+        said = texts("err_too_many_attempts", seconds)
         countdown = Task { [weak self, pause] in
             while (try? await pause(.seconds(1))) != nil, let self, !Task.isCancelled, self.wait > 0 { self.wait -= 1 }
         }
@@ -251,6 +252,14 @@ public final class AvatarModel {
     public func choose(_ one: String?) async {
         guard !busy else { return }
         (busy, error) = (true, nil)
-        do { done(try await client.choose(avatar: one)) } catch { (self.error, busy) = (texts.failed(error), false) }
+        do {
+            let answer = try await client.choose(avatar: one)
+            guard !Task.isCancelled else { busy = false; return }
+            done(answer)
+        } catch is CancellationError {
+            busy = false
+        } catch {
+            (self.error, busy) = (texts.failed(error), false)
+        }
     }
 }

@@ -4,6 +4,7 @@ import XCTest
 @MainActor final class SavingTests: XCTestCase {
     private let server = FakeServer()
     private var said: [SavingModel.Done?] = []
+    private var closed = 0
     private let rules: JSON = ["profiles": [
         ["id": "b", "revision": 3, "operations": ["downloadToLibrary"], "nameKey": "rules.preset.balanced", "policy": ["criteria": [["kind": "audioTier"]], "constraints": [
             "heightPixels": ["min": 1080, "max": 2160], "audio": ["mode": "preferred", "preferred": ["code": "cs"]], "bytes": ["max": 4_500_000_000], "subtitles": ["mode": "off"]]]],
@@ -22,7 +23,7 @@ import XCTest
         server.on("POST /api/downloads/bulk", ["added": 1, "skipped": 0])
     }
     private func model(_ subject: SaveSubject, account: JSON = [:]) async -> SavingModel {
-        let made = SavingModel(client(server), subject, Preferences(account), english) { [weak self] in self?.said.append($0) }
+        let made = SavingModel(client(server), subject, Preferences(account), english, done: { [weak self] in self?.said.append($0) }, closed: { [weak self] in self?.closed += 1 })
         await made.load()
         return made
     }
@@ -65,6 +66,9 @@ import XCTest
         row(model, "library")?.act()
         XCTAssertEqual(model.rows.map(\.text), ["ONE", "TWO"])
         row(model, "library:one")?.act()
+        XCTAssertEqual(model.step, "library", "choosing a library leaves the list open")
+        XCTAssertTrue(row(model, "library:one")!.on)
+        XCTAssertTrue(model.back())
         XCTAssertEqual(model.opening, "library", "the focus comes back to the row it left")
         row(model, "add")?.act()
         row(model, "add")?.act()
@@ -83,6 +87,8 @@ import XCTest
         server.on("POST /api/downloads", ["status": "waiting"])
         let model = await model(film())
         row(model, "source")?.act()
+        XCTAssertEqual(closed, 1, "the source panel closes as the job is submitted")
+        XCTAssertTrue(said.isEmpty)
         await until("queued") { self.said.count == 1 }
         let sent = server.bodies("POST /api/downloads")[0]
         XCTAssertEqual(sent["sourceId"], "s1")
@@ -172,6 +178,17 @@ import XCTest
         XCTAssertTrue(said[0]!.text.contains(english.count("episodes_bulk_skipped", 1)))
     }
 
+    func testTheSourcePanelClosesBeforeALaterQueueFailureIsSaid() async {
+        starts(libraries: [library("one")])
+        server.on("POST /api/downloads", ["error": "No room"], status: 500)
+        let model = await model(film())
+        row(model, "source")?.act()
+        XCTAssertEqual(closed, 1)
+        await until("reported") { self.said.count == 1 }
+        XCTAssertEqual(said[0]?.good, false)
+        XCTAssertEqual(said[0]?.text, "No room")
+    }
+
     func testLongSeriesGoInPartsAndAPartialFailureIsSaid() async {
         let many = (1...501).map { ["id": .string("e\($0)"), "season": 1, "episode": .number(Double($0)), "status": "ready"] as JSON }
         starts(libraries: [library("shows", "series")])
@@ -200,6 +217,37 @@ import XCTest
         XCTAssertFalse(row(model, "add")!.enabled)
     }
 
+    func testAnOutrightPreparationFailureDoesNotOfferRetry() async {
+        starts(libraries: [library("shows", "series")])
+        server.on("POST /api/downloads/bulk/prepare", ["error": "No listing"], status: 500)
+        let model = await model(show())
+        row(model, "all")?.act()
+        await until("failed") { model.rows.last?.kind == .wrong }
+        XCTAssertNil(model.rows.first { $0.id == "retry" })
+        XCTAssertEqual(model.rows.last?.text, "No listing")
+    }
+
+    func testChoosingThisSourceMakesTheOneTitlePanelTheRoot() async {
+        starts(libraries: [library("shows", "series")])
+        server.on("POST /api/downloads/bulk/prepare", prepared)
+        let model = await model(show())
+        row(model, "this")?.act()
+        XCTAssertEqual(model.step, "one")
+        XCTAssertFalse(model.back(), "Back returns to the title page")
+    }
+
+    func testChoosingAJobsRuleFocusesTheFirstRule() async {
+        starts(libraries: [library("shows", "series")])
+        server.on("POST /api/downloads/bulk/prepare", prepared)
+        let model = await model(show(), account: ["downloadSourceProfile": "mine"])
+        await until("counts") { model.rows.contains { $0.text.hasSuffix(" · 2") } }
+        row(model, "all")?.act()
+        row(model, "rules")?.act()
+        XCTAssertEqual(model.rows.first?.id, "rule:b")
+        XCTAssertEqual(model.opening, "rule:b")
+        XCTAssertTrue(row(model, "rule:mine")!.on, "the chosen rule still has its tick")
+    }
+
     // Media servers
 
     private func copy(_ versions: [JSON], ids: JSON = ["imdb": "tt9"], matched: Bool = false) -> SaveSubject {
@@ -209,7 +257,9 @@ import XCTest
         return made
     }
     private func version(_ id: String, _ size: Double, allowed: Bool = true) -> JSON {
-        ["sourceId": .string(id), "name": "Copy", "size": .number(size), "playable": true, "remoteItem": ["libraryId": "L"], "capabilities": ["downloadToLibrary": .bool(allowed)], "downloadLibraryId": "one"]
+        ["sourceId": .string(id), "kind": "remote", "name": "Copy", "size": .number(size), "behaviorHints": ["videoSize": .number(size)],
+         "playable": true, "remoteItem": ["libraryId": "L", "itemId": "m1"],
+         "capabilities": ["downloadToLibrary": .bool(allowed)], "downloadLibraryId": "one"]
     }
 
     func testACopyFromAServerAsksForTheVersionThenThePlace() async {
@@ -256,5 +306,50 @@ import XCTest
         row(model, "catalogue")?.act()
         await until("settings") { model.step == "settings" }
         await until("prepared") { self.server.bodies("POST /api/downloads/bulk/prepare").last?["origin"]["kind"] == "catalogue" }
+    }
+
+    func testOnlyAMatchingDownloadableServerVersionOffersNativeCopy() {
+        let matching = Source(version("same", 1e9))!
+        let otherLibrary = Source(version("other", 1e9).with("remoteItem", ["libraryId": "elsewhere", "itemId": "m1"]))!
+        let addon = Source(stream("addon"))!
+        XCTAssertTrue(SavingModel.canSave(matching, from: "L", series: false))
+        XCTAssertFalse(SavingModel.canSave(otherLibrary, from: "L", series: false))
+        XCTAssertFalse(SavingModel.canSave(addon, from: "L", series: false))
+        XCTAssertEqual(SavingModel.nativeVersions(matching, from: "L"), [matching.raw])
+        XCTAssertEqual(SavingModel.nativeVersions(addon, from: "L"), [])
+    }
+
+    func testANativeCopyVersionPickerFocusesTheFirstVersion() async {
+        starts(libraries: [library("one"), library("two")])
+        let model = await model(copy([version("small", 1e9), version("big", 2e9)]))
+        XCTAssertEqual(model.rows.first?.id, "version:small")
+        XCTAssertEqual(model.opening, "version:small")
+        XCTAssertTrue(row(model, "version:big")!.on, "the preferred version still has its tick")
+    }
+
+    func testAFailedLibraryLookupDoesNotQueueAServerSource() async {
+        starts(libraries: [library("one")])
+        server.on("GET /api/libraries", ["error": "No libraries"], status: 500)
+        let raw = version("same", 1e9)
+        let model = await model(film(raw))
+        row(model, "source")?.act()
+        await until("refused") { self.said.count == 1 }
+        XCTAssertEqual(said[0]?.good, false)
+        XCTAssertEqual(said[0]?.text, english("tv_no_library_to_save"))
+        XCTAssertEqual(closed, 1)
+        XCTAssertTrue(server.bodies("POST /api/downloads").isEmpty)
+    }
+
+    func testServerSeriesThisEpisodeReplacesTheScopePanel() async {
+        starts(libraries: [library("shows", "series")])
+        let item: JSON = ["id": "ep1", "type": "episode", "name": "One", "season": 1, "episode": 1]
+        var subject = SaveSubject(title: TitleRef("series", "m2"), name: "Show", line: "S01E01")
+        subject.server = .init(library: "L", provider: "Jellyfin", name: "Shows", series: "m2")
+        subject.copy = .init(item: item, series: ["name": "Show"], versions: [version("small", 1e9), version("big", 2e9)])
+        let model = await model(subject)
+        XCTAssertEqual(model.step, "scope")
+        row(model, "this")?.act()
+        await until("versions") { model.step == "versions" }
+        XCTAssertFalse(model.back(), "Back returns to the title page")
     }
 }

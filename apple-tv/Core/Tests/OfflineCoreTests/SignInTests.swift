@@ -76,4 +76,38 @@ import XCTest
         page.startPairing()
         await until("failed") { page.pairing == .failed(english("pair_unsupported")) }
     }
+
+    func testApprovedPairingThatNeedsTwoFactorSetupFailsWithRetry() async {
+        server.on("POST /api/auth/pair/start", ["code": "ABCD2345", "pollToken": "t"])
+        server.on("POST /api/auth/pair/poll", ["status": "approved"], cookies: ["stremio_offline_session=a"])
+        let page = page()
+        server.on("GET /api/auth/me", ["username": "probe", "twoFactorSetupRequired": true])
+        page.startPairing()
+        await until("failed") { page.pairing == .failed(english("tv_err_two_factor_setup")) }
+        XCTAssertEqual(entered, [])
+    }
+
+    func testOrdinarySignInResumesTheStoredSessionWithoutCredentials() async {
+        let store = MemoryStore()
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "old", "stremio_offline_device": "d1"]
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        server.on("GET /api/auth/me", ["username": "probe", "role": "admin"])
+        let page = SignInModel(server: "http://tv.test:8090", english, make: { Client($0, transport: self.server, store: store) }) { [weak self] in self?.entered.append($1.name) }
+        await page.signIn()
+        XCTAssertEqual(entered, ["probe"])
+        XCTAssertNil(page.missing)
+        XCTAssertTrue(server.lines.contains("GET /api/auth/me"))
+        XCTAssertFalse(server.lines.contains("POST /api/auth/login"))
+    }
+
+    func testAddingAnAccountDoesNotReuseTheStoredSession() async {
+        let store = MemoryStore()
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "old", "stremio_offline_device": "d1"]
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        let page = SignInModel(server: "http://tv.test:8090", english, leave: {}, make: { Client($0, transport: self.server, store: store) }) { [weak self] in self?.entered.append($1.name) }
+        await page.signIn()
+        XCTAssertEqual(page.missing, .username)
+        XCTAssertEqual(entered, [])
+        XCTAssertFalse(server.lines.contains("GET /api/auth/me"))
+    }
 }

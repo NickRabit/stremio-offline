@@ -6,7 +6,7 @@ import Observation
 public final class TraktModel: ChoiceModel {
     private enum State { case loading, hidden, failed(String), ready }
 
-    private var state = State.loading
+    private var state: State
     private var overview: JSON = .null
     private var connection = ""
     private var pending: JSON = .null
@@ -17,11 +17,15 @@ public final class TraktModel: ChoiceModel {
     @ObservationIgnored private var turn = 0
     @ObservationIgnored private var watching: Task<Void, Never>?
     @ObservationIgnored var said: (String) -> Void = { _ in }
+    @ObservationIgnored var closed: () -> Void = {}
     @ObservationIgnored private let client: Client
     @ObservationIgnored private let texts: Texts
     @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private let child: Bool
 
-    init(_ client: Client, _ texts: Texts, pause: @escaping @Sendable (Duration) async throws -> Void) { (self.client, self.texts, self.pause) = (client, texts, pause) }
+    init(_ client: Client, _ texts: Texts, pause: @escaping @Sendable (Duration) async throws -> Void, child: Bool = false) {
+        (self.client, self.texts, self.pause, self.child, state) = (client, texts, pause, child, child ? .hidden : .loading)
+    }
 
     var hidden: Bool { if case .hidden = state { true } else { false } }
     private var link: JSON { overview["links"].items.first { $0["provider"].string == "trakt" } ?? .null }
@@ -44,6 +48,7 @@ public final class TraktModel: ChoiceModel {
 
     /// What the row in the settings says.
     func look() async {
+        if child { return }
         turn += 1
         let mine = turn
         do {
@@ -54,6 +59,7 @@ public final class TraktModel: ChoiceModel {
     }
 
     public func load() async {
+        if child { return }
         let mine = begin()
         (asking, busy) = (false, false)
         do {
@@ -73,7 +79,12 @@ public final class TraktModel: ChoiceModel {
 
     private func fail(_ error: Error, hides: Bool = false) {
         let status = (error as? ApiError)?.status
-        state = hides && (status == 404 || status == 403) ? .hidden : .failed(texts.failed(error))
+        if hides && (status == 404 || status == 403) {
+            state = .hidden
+            closed()
+        } else {
+            state = .failed(texts.failed(error))
+        }
         (busy, asking) = (false, false)
     }
 
@@ -161,7 +172,7 @@ public final class TraktModel: ChoiceModel {
     public var opening: String? { asking || connection == "pending" ? "cancel" : linked && link["syncing"].isTrue ? "disconnect" : nil }
 
     public func back() -> Bool {
-        if asking { asking = false; return true }
+        if asking { asking = false; return false }
         _ = begin()
         busy = false
         return false

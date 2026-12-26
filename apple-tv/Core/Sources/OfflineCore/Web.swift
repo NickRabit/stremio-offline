@@ -18,7 +18,23 @@ public final class Web: NSObject, Transport, URLSessionTaskDelegate, @unchecked 
 
     public func send(_ request: URLRequest) async throws -> Reply {
         let (body, answer) = try await session.data(for: request)
-        guard let answer = answer as? HTTPURLResponse else { throw ApiError.notTheApp }
+        return try reply(answer, body)
+    }
+
+    public func send(_ request: URLRequest, readingBody: Bool) async throws -> Reply {
+        if readingBody { return try await send(request) }
+        let (bytes, answer) = try await session.bytes(for: request)
+        if let answer = answer as? HTTPURLResponse, (200..<300).contains(answer.statusCode) {
+            bytes.task.cancel()
+            return try reply(answer, Data())
+        }
+        var body = Data()
+        for try await byte in bytes { body.append(byte) }
+        return try reply(answer, body)
+    }
+
+    private func reply(_ response: URLResponse, _ body: Data) throws -> Reply {
+        guard let answer = response as? HTTPURLResponse else { throw ApiError.notTheApp }
         if (300..<400).contains(answer.statusCode) { throw ApiError(0, "redirect", message: answer.value(forHTTPHeaderField: "Location") ?? "") }
         var headers: [String: String] = [:]
         for (name, value) in answer.allHeaderFields { headers["\(name)".lowercased()] = "\(value)" }

@@ -33,6 +33,13 @@ public struct Reply: Sendable {
 /// Carries one request to the server. Tests answer it themselves.
 public protocol Transport: Sendable {
     func send(_ request: URLRequest) async throws -> Reply
+    func send(_ request: URLRequest, readingBody: Bool) async throws -> Reply
+}
+
+public extension Transport {
+    func send(_ request: URLRequest, readingBody: Bool) async throws -> Reply {
+        try await send(request)
+    }
 }
 
 /// Where the session's cookies are kept between starts.
@@ -77,9 +84,9 @@ public final class Client: @unchecked Sendable {
     }
 
     /// A separate client for one sign-in; its cookies count only once `adopt` takes them.
-    public func staged() -> Client {
+    public func staged(includeSession: Bool = true) -> Client {
         let other = Client(address, transport: transport, device: device)
-        other.cookies = lock.withLock { cookies }.filter { $0.key == Self.deviceCookie }
+        other.cookies = lock.withLock { cookies }.filter { includeSession || $0.key == Self.deviceCookie }
         return other
     }
 
@@ -95,6 +102,10 @@ public final class Client: @unchecked Sendable {
     public func forgetDevice() { change { $0 = [:] } }
     /// Another account's session has just arrived; answers still on their way belong to the old one.
     func settleSession() { change { _ in } }
+
+    func accept(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20) async throws -> Reply {
+        try await reply(path, body, method: method, timeout: timeout, readingBody: false)
+    }
 
     private func change(_ edit: (inout [String: String]) -> Void) {
         lock.withLock {
@@ -132,12 +143,12 @@ public final class Client: @unchecked Sendable {
         return (String(decoding: reply.body, as: UTF8.self), reply.headers["x-sidecar-complete"] == "1", nil)
     }
 
-    private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = []) async throws -> Reply {
+    private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = [], readingBody: Bool = true) async throws -> Reply {
         let request = try request(path, body, method: method, timeout: timeout)
         let asked = lock.withLock { epoch }
         let reply: Reply
         do {
-            reply = try await transport.send(request)
+            reply = try await transport.send(request, readingBody: readingBody)
         } catch let error as ApiError {
             throw error
         } catch {

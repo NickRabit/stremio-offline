@@ -69,10 +69,14 @@ final class ListChoice: ChoiceModel {
     private var failure: String?
     private let of: TitleRef
     private let name: String
+    private let poster: String?
+    private let year: String?
     private let client: Client
     private let texts: Texts
 
-    init(_ client: Client, _ title: TitleRef, name: String, _ texts: Texts) { (self.client, of, self.name, self.texts) = (client, title, name, texts) }
+    init(_ client: Client, _ title: TitleRef, name: String, poster: String?, year: String?, _ texts: Texts) {
+        (self.client, of, self.name, self.poster, self.year, self.texts) = (client, title, name, poster, year, texts)
+    }
 
     var step: String { loading ? "loading" : "lists" }
     var title: String { texts("lists_add_to_title", name) }
@@ -91,7 +95,10 @@ final class ListChoice: ChoiceModel {
 
     var rows: [ChoiceRow] {
         let wrong: [ChoiceRow] = failure.map { [.says($0, .wrong)] } ?? []
-        if lists.isEmpty { return loading ? [] : wrong.isEmpty ? [.says(texts("tv_lists_create_on_web"), .quiet)] : wrong }
+        if lists.isEmpty {
+            if loading { return [.says("", .quiet)] }
+            return [.says(texts("tv_lists_create_on_web"), .quiet)] + wrong
+        }
         return lists.map { one in .option(one["id"].words, one["name"].words, on: inside.contains(one["id"].words)) { self.toggle(one["id"].words) } } + wrong
     }
 
@@ -102,7 +109,7 @@ final class ListChoice: ChoiceModel {
         failure = nil
         Task {
             defer { busy.remove(id) }
-            do { if add { try await client.add(of, name: name, to: id) } else { try await client.remove(of, from: id) } } catch {
+            do { if add { try await client.add(of, name: name, poster: poster, year: year, to: id) } else { try await client.remove(of, from: id) } } catch {
                 inside.formSymmetricDifference([id])
                 failure = texts.why(error)
             }
@@ -117,7 +124,7 @@ extension TitleModel {
 
     public var canSave: Bool {
         guard account.savesToLibrary, let backend else { return false }
-        if let server = backend as? ServerBackend { return server.title.isSeries || saveable != nil }
+        if let server = backend as? ServerBackend { return SavingModel.canSave(current, from: server.library, series: server.title.isSeries) }
         return backend.inCatalogue && (saveable != nil || !meta["videos"].items.isEmpty && isSeries)
     }
     private var saveable: Source? { current.flatMap { SavingModel.canSave($0.raw, debrid: preferences.raw["realDebridConfigured"].isTrue) ? $0 : nil } }
@@ -151,16 +158,18 @@ extension TitleModel {
         say(nil)
         switch panel {
         case .status: choices = status
-        case .list: choices = ListChoice(client, backend.title, name: name, texts)
+        case .list:
+            let released = meta["releaseInfo"].text.map { String($0.prefix(4)).trimmed }.flatMap { $0.isEmpty ? nil : $0 }
+            choices = ListChoice(client, backend.title, name: name, poster: poster, year: meta["year"].string ?? released, texts)
         case .follow:
             choices = FollowModel(client, backend.title, name: name, poster: poster, addon: meta["addonKey"].text, selected: episode, videos: meta["videos"].items, follow: follow ?? .null, preferences, texts,
                                   changed: { [weak self] in self?.follow = $0 }, done: { [weak self] in self?.choices = nil; self?.say($0, good: true) })
         case .saving:
             guard let subject = await subject(backend) else { return }
-            choices = SavingModel(client, subject, preferences, texts) { [weak self] said in
+            choices = SavingModel(client, subject, preferences, texts, done: { [weak self] said in
                 self?.choices = nil
                 if let said { self?.say(said.text, good: said.good); self?.queued = said.source ?? self?.queued }
-            }
+            }, closed: { [weak self] in self?.choices = nil })
         }
     }
 
@@ -168,7 +177,7 @@ extension TitleModel {
         var made = SaveSubject(title: backend.title, name: name, poster: poster, background: backdrop, year: Int(meta["releaseInfo"].words.prefix(4)), line: episodeLine, source: saveable)
         if let server = backend as? ServerBackend {
             let item = isSeries ? await server.view.item(episode) : server.view.subject
-            if let item { made.copy = .init(item: item, series: isSeries ? server.view.subject : .null, versions: isSeries ? nil : raws) }
+            if let item { made.copy = .init(item: item, series: isSeries ? server.view.subject : .null, versions: isSeries ? nil : SavingModel.nativeVersions(current, from: server.library)) }
             if isSeries {
                 let library = (try? await client.servers())?.first { $0["id"].string == server.library } ?? .null
                 let provider = current?.provider ?? library["provider"].text ?? library["type"].words

@@ -53,7 +53,7 @@ extension Client {
     /// Lets this device keep an account that signed in before the server remembered devices.
     public func rememberDevice() async throws { _ = try await json("/api/auth/device", [:]) }
     public func switchProfile(_ id: String, _ secret: [String: JSON]) async throws {
-        _ = try await json("/api/profiles/switch", .object(["id": .string(id)].merging(secret) { $1 }), timeout: 30)
+        _ = try await accept("/api/profiles/switch", .object(["id": .string(id)].merging(secret) { $1 }), timeout: 30)
         settleSession()
     }
     public func forgetProfile(_ id: String, _ secret: [String: JSON]) async throws { _ = try await json("/api/profiles/forget", .object(["id": .string(id)].merging(secret) { $1 })) }
@@ -144,8 +144,11 @@ extension Client {
     public func list(_ id: String, skip: Int) async throws -> JSON { try await json("/api/lists" + at(id) + query(["offset": String(skip), "limit": String(Self.page)])) }
     /// The lists that hold a title.
     public func lists(with title: TitleRef) async throws -> [String] { try await json("/api/lists/containing" + query(["type": title.kind, "id": title.id]))["lists"].items.compactMap(\.text) }
-    public func add(_ title: TitleRef, name: String, to list: String) async throws {
-        _ = try await json("/api/lists" + at(list, "items"), ["type": .string(title.kind), "id": .string(title.id), "name": .string(name), "origin": ["kind": "catalog"]])
+    public func add(_ title: TitleRef, name: String, poster: String? = nil, year: String? = nil, to list: String) async throws {
+        var body: [String: JSON] = ["type": .string(title.kind), "id": .string(title.id), "name": .string(name), "origin": ["kind": "catalog"]]
+        body["poster"] = poster.map(JSON.string)
+        body["year"] = year.map(JSON.string)
+        _ = try await json("/api/lists" + at(list, "items"), .object(body))
     }
     public func remove(_ title: TitleRef, from list: String) async throws { _ = try await json("/api/lists" + at(list, "items", title.kind, title.id), method: "DELETE") }
     public func pin(list id: String, _ wanted: Bool) async throws { _ = try await json("/api/lists" + at(id, "pin"), ["pinned": .bool(wanted)], method: "PUT") }

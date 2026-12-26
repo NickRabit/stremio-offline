@@ -79,14 +79,27 @@ public final class SignInModel {
         guard !busy else { return }
         cancelPairing()
         guard let address = address() else { error = texts("tv_err_unreachable"); return }
-        missing = username.trimmed.isEmpty ? .username : password.isEmpty ? .password : nil
-        if missing != nil { return }
-        let mine = turn, client = make(address).staged()
+        missing = nil
+        let mine = turn, client = make(address).staged(includeSession: leave == nil)
         await attempt(mine) {
             self.check = .checking
             let version = try await client.status()
             guard mine == self.turn else { return }
             self.check = .found(version)
+            if self.leave == nil, client.signedIn, let answer = try? await client.me() {
+                guard mine == self.turn else { return }
+                let account = Account(answer)
+                if let key = self.unfinishedKey(account.unfinished) {
+                    self.error = self.texts(key)
+                    return
+                }
+                if !account.name.isEmpty {
+                    self.done(client, account)
+                    return
+                }
+            }
+            self.missing = self.username.trimmed.isEmpty ? .username : self.password.isEmpty ? .password : nil
+            if self.missing != nil { return }
             do {
                 try await self.enter(client, try await client.signIn(self.username.trimmed, self.password), mine)
             } catch let error as ApiError where error.challenge != nil {
@@ -127,21 +140,26 @@ public final class SignInModel {
     private func enter(_ client: Client, _ answer: JSON, _ mine: Int) async throws {
         let key = answer["mustChangePassword"].isTrue ? "tv_err_must_change_password" : answer["twoFactorSetupRequired"].isTrue ? "tv_err_two_factor_setup" : nil
         if let key {
-            try? await client.signOut()
+            _ = try? await client.signOut()
             if mine == turn { error = texts(key) }
             return
         }
-        try await finish(client, mine)
+        _ = try await finish(client, mine)
     }
 
-    private func finish(_ client: Client, _ mine: Int) async throws {
+    private func finish(_ client: Client, _ mine: Int, says: Bool = true) async throws -> String? {
         let account = Account(try await client.me())
-        guard mine == turn else { return }
-        if let unfinished = account.unfinished {
-            error = texts(["setup": "tv_err_needs_setup", "password": "tv_err_must_change_password"][unfinished] ?? "tv_err_two_factor_setup")
-            return
+        guard mine == turn else { return nil }
+        if let key = unfinishedKey(account.unfinished) {
+            if says { error = texts(key) }
+            return key
         }
         done(client, account)
+        return nil
+    }
+
+    private func unfinishedKey(_ unfinished: String?) -> String? {
+        unfinished.map { ["setup": "tv_err_needs_setup", "password": "tv_err_must_change_password"][$0] ?? "tv_err_two_factor_setup" }
     }
 
     // With a phone
@@ -149,7 +167,7 @@ public final class SignInModel {
     public func startPairing() {
         guard !busy, let address = address() else { return }
         cancelPairing()
-        let mine = turn, client = make(address).staged()
+        let mine = turn, client = make(address).staged(includeSession: false)
         (pairing, error) = (.starting, nil)
         polling = Task { [weak self] in await self?.pair(client, address, mine) }
     }
@@ -181,7 +199,10 @@ public final class SignInModel {
                     let answer = try await client.pollPairing(token)
                     if mine != turn { return }
                     (wait, failures, blocked) = (every, 0, nil)
-                    if answer["status"].string == "approved" || client.signedIn { return try await finish(client, mine) }
+                    if answer["status"].string == "approved" || client.signedIn {
+                        if let key = try await finish(client, mine, says: false), mine == turn { pairing = .failed(texts(key)) }
+                        return
+                    }
                 } catch let error as ApiError {
                     switch error.key {
                     case "err.signInBanned":

@@ -49,6 +49,7 @@ final class SavingModel: ChoiceModel {
     private let texts: Texts
     private let account: Preferences
     private let done: (Done?) -> Void
+    private let closed: () -> Void
     private var kind: String { subject.title.kind }
 
     // What the server knows
@@ -87,8 +88,8 @@ final class SavingModel: ChoiceModel {
     private var copy: SaveSubject.Copy?
     private var version: JSON?
 
-    init(_ client: Client, _ subject: SaveSubject, _ account: Preferences, _ texts: Texts, done: @escaping (Done?) -> Void) {
-        (self.client, self.subject, self.account, self.texts, self.done) = (client, subject, account, texts, done)
+    init(_ client: Client, _ subject: SaveSubject, _ account: Preferences, _ texts: Texts, done: @escaping (Done?) -> Void, closed: @escaping () -> Void = {}) {
+        (self.client, self.subject, self.account, self.texts, self.done, self.closed) = (client, subject, account, texts, done, closed)
         at = subject.title.isSeries ? .scope : subject.server == nil ? .one : .place
         opening = "source"
         copy = subject.title.isSeries ? nil : subject.copy
@@ -116,7 +117,18 @@ final class SavingModel: ChoiceModel {
     private func go(_ next: Step, from row: String? = nil) {
         back_.append(at)
         came.append(row)
-        (at, opening, failure) = (next, next == .one ? "source" : nil, nil)
+        let first: String? = switch next {
+        case .one: "source"
+        case .rules: rules.first.map { "rule:" + $0.id }
+        default: nil
+        }
+        (at, opening, failure) = (next, first, nil)
+    }
+    private func root(_ next: Step) {
+        back_.removeAll()
+        came.removeAll()
+        let first = next == .one ? "source" : nil
+        (at, opening, failure) = (next, first, nil)
     }
     /// The rows the steps were left from, which get the focus on the way back.
     private var came: [String?] = []
@@ -242,7 +254,6 @@ final class SavingModel: ChoiceModel {
         case .library: return Destination.rows(places, target ?? preferred, texts) { id in
                 self.picked = id
                 if self.kind == "series" { self.prepare() }
-                _ = self.back()
             }
         case .skipped:
             return skipped.enumerated().map { order, one in
@@ -279,7 +290,7 @@ final class SavingModel: ChoiceModel {
         }
         var rows: [ChoiceRow] = []
         if subject.server == nil, let episode = subject.episode {
-            rows.append(subject.source == nil ? row(.episode, texts("tv_download_this_episode")) : .option("this", texts("series_bulk_this_source"), under: subject.line) { self.go(.one, from: "this") })
+            rows.append(subject.source == nil ? row(.episode, texts("tv_download_this_episode")) : .option("this", texts("series_bulk_this_source"), under: subject.line) { self.root(.one) })
             rows += [row(.season, texts("tv_download_this_season", episode["season"].int ?? 0), season: episode["season"].int), row(.from, texts("tv_download_from_episode")), row(.all, texts("tv_download_all_episodes"))]
         } else {
             if subject.copy != nil { rows.append(.option("this", texts("tv_download_this_episode"), under: subject.line) { Task { await self.takeCopy() } }) }
@@ -298,8 +309,8 @@ final class SavingModel: ChoiceModel {
     private var settingRows: [ChoiceRow] {
         var rows: [ChoiceRow] = [.says(summary, .loud), .says(texts("series_bulk_sources_later"), .quiet)]
         let complete = prepared["listing"]["complete"].isTrue, ready = chosen.count { $0["status"].string == "ready" }
-        if !prepared.isNull && !complete || prepareFailure != nil {
-            if prepareFailure == nil { rows.append(.says(texts("series_bulk_incomplete"), .wrong)) }
+        if !prepared.isNull && !complete {
+            rows.append(.says(texts("series_bulk_incomplete"), .wrong))
             rows.append(.option("retry", texts("tv_try_again")) { self.prepare() })
         }
         if subject.server != nil, prepared["series"]["catalogueId"].text != nil || usesCatalogue { rows.append(.setting("origin", texts("series_bulk_source"), usesCatalogue ? texts("series_bulk_from_catalogue") : originName) { self.go(.origin, from: "origin") }) }
@@ -335,9 +346,10 @@ final class SavingModel: ChoiceModel {
 
     // Saving
 
-    private func send(_ work: @escaping () async throws -> Done) {
+    private func send(reporting: Bool = false, _ work: @escaping () async throws -> Done) {
         guard !busy else { return }
         (busy, failure) = (true, nil)
+        if reporting { closed() }
         Task {
             do {
                 let said = try await work()
@@ -345,7 +357,9 @@ final class SavingModel: ChoiceModel {
                 done(said)
             } catch {
                 busy = false
-                failure = texts.why(error) + (added > 0 ? " " + texts.count("series_bulk_partly_added", added) : "")
+                let why = texts.why(error) + (added > 0 ? " " + texts.count("series_bulk_partly_added", added) : "")
+                if reporting { done(Done(text: why, good: false)) }
+                else { failure = why }
             }
         }
     }
@@ -393,15 +407,30 @@ final class SavingModel: ChoiceModel {
     private func take(_ source: Source) {
         guard !busy else { return }
         pending = source
+        if libraries != nil { route(source); return }
         Task {
-            if libraries == nil { libraries = try? await client.libraries() }
-            let all = places
-            if libraries != nil, all.isEmpty { return done(Done(text: texts("tv_no_library_to_save"), good: false)) }
-            if source.kind == .server, all.contains(where: { $0.id == Self.home(source.raw) }) || libraries == nil { return post(source, nil) }
-            if source.kind != .server, all.count < 2 { return post(source, all.first?.id) }
-            go(.place)
-            opening = "library:" + (placeChoice ?? "")
+            libraries = try? await client.libraries()
+            guard pending?.id == source.id else { return }
+            route(source)
         }
+    }
+
+    private func route(_ source: Source) {
+        let all = places
+        if source.kind == .server {
+            guard libraries != nil, !all.isEmpty else { return refuseNoLibrary() }
+            if all.contains(where: { $0.id == Self.home(source.raw) }) { return post(source, nil) }
+        } else {
+            if libraries != nil, all.isEmpty { return refuseNoLibrary() }
+            if all.count < 2 { return post(source, all.first?.id) }
+        }
+        go(.place)
+        opening = "library:" + (placeChoice ?? "")
+    }
+
+    private func refuseNoLibrary() {
+        closed()
+        done(Done(text: texts("tv_no_library_to_save"), good: false))
     }
 
     private func post(_ source: Source, _ library: String?) {
@@ -410,7 +439,7 @@ final class SavingModel: ChoiceModel {
         let whole = JSON.object(media).adding(["id": subject.title.id, "metaType": kind, "poster": subject.poster, "background": subject.background])
             .adding(["episodeTitle": subject.episode.flatMap { $0["title"].text ?? $0["name"].text }]).adding(numbers: ["season": subject.episode?["season"].int, "episode": subject.episode?["episode"].int])
         let body = JSON.made(["title": .string([subject.name, subject.line].joinedBy(" · ")), "sourceId": .string(source.id), "media": whole]).adding("target", library.map { ["libraryId": .string($0)] })
-        send { try await self.queue(body, source.id) }
+        send(reporting: true) { try await self.queue(body, source.id) }
     }
 
     private func queue(_ body: JSON, _ source: String) async throws -> Done {
@@ -425,6 +454,15 @@ final class SavingModel: ChoiceModel {
     static func canSave(_ raw: JSON, debrid: Bool = false) -> Bool {
         if raw["remoteItem"].isObject { return raw["playable"].isTrue && raw["capabilities"]["downloadToLibrary"].isTrue }
         return raw["kind"].string != "library" && (raw["playable"].isTrue || debrid && raw["kind"].string == "torrent")
+    }
+    static func canSave(_ source: Source?, from library: String, series: Bool) -> Bool {
+        if series { return true }
+        guard let source, source.kind == .server, source.raw["remoteItem"]["libraryId"].string == library else { return false }
+        return canSave(source.raw)
+    }
+    static func nativeVersions(_ source: Source?, from library: String) -> [JSON] {
+        guard let source, source.kind == .server, source.raw["remoteItem"]["libraryId"].string == library, canSave(source.raw) else { return [] }
+        return [source.raw]
     }
     private var versions: [JSON] { (copy?.versions ?? []).filter { Self.canSave($0) } }
 
@@ -455,12 +493,12 @@ final class SavingModel: ChoiceModel {
         }
         self.copy = copy
         version = versions.first { $0["sourceId"].string == subject.source?.id } ?? versions.max { (Words.size($0) ?? -1) < (Words.size($1) ?? -1) }
-        if versions.count > 1, at == .place { (at, opening) = (.versions, version.map { "version:" + $0["sourceId"].words }) }
+        if versions.count > 1, at == .place { (at, opening) = (.versions, versions.first.map { "version:" + $0["sourceId"].words }) }
     }
 
     private func takeCopy() async {
         copy = subject.copy
-        go(.place, from: "this")
+        root(.place)
         await readCopy()
     }
 
@@ -469,7 +507,7 @@ final class SavingModel: ChoiceModel {
         let media = Self.media(copy), at = copy.item["type"].string == "episode"
         let title = at ? "\(media["title"].words) · S\(media["season"].int ?? 0) · E\(media["episode"].int ?? 0)" : media["title"].words
         let body = JSON.made(["title": .string(title), "sourceId": version["sourceId"], "media": media]).adding("target", library == Self.home(version) ? nil : ["libraryId": .string(library)])
-        send { try await self.queue(body, version["sourceId"].words) }
+        send(reporting: true) { try await self.queue(body, version["sourceId"].words) }
     }
 
     /// What a copied film or episode is, with the catalogue's id only when its server is sure of it.

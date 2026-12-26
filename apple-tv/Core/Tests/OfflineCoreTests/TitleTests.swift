@@ -163,6 +163,7 @@ import XCTest
 
     func testListsAreTickedWithoutClosing() async {
         film([good])
+        server.on("GET /api/meta/movie/tt1", ["name": "Film", "releaseInfo": "2001", "poster": "/p.jpg"])
         server.on("GET /api/lists", ["lists": [["id": "l1", "name": "Mine", "own": true, "editable": true], ["id": "l2", "name": "Theirs", "own": false], ["id": "l3", "name": "Tracked", "own": true, "editable": false]]])
         server.on("GET /api/lists/containing", ["lists": ["l1"]])
         server.on("DELETE /api/lists/l1/items/movie/tt1", ["ok": true])
@@ -179,7 +180,17 @@ import XCTest
         XCTAssertEqual(page.choices?.rows[0].on, true)
         await until("taken back") { page.choices?.rows.last?.kind == .wrong }
         XCTAssertEqual(page.choices?.rows[0].on, false)
-        XCTAssertEqual(self.server.bodies("POST /api/lists/l1/items")[0], ["type": "movie", "id": "tt1", "name": "Film", "origin": ["kind": "catalog"]])
+        XCTAssertEqual(self.server.bodies("POST /api/lists/l1/items")[0], ["type": "movie", "id": "tt1", "name": "Film", "year": "2001", "poster": "/p.jpg", "origin": ["kind": "catalog"]])
+    }
+
+    func testListLoadingIsBlankAndAFailedLoadStillSaysToCreateOnWeb() async {
+        server.on("GET /api/lists", ["error": "No lists"], status: 500)
+        let choice = ListChoice(client(server), TitleRef("movie", "tt1"), name: "Film", poster: nil, year: nil, english)
+        XCTAssertEqual(choice.rows.map(\.text), [""])
+        XCTAssertTrue(choice.reachable.isEmpty)
+        await choice.load()
+        XCTAssertEqual(choice.rows.map(\.text), [english("tv_lists_create_on_web"), "No lists"])
+        XCTAssertEqual(choice.rows.last?.kind, .wrong)
     }
 
     func testAChildHasNoneOfTheSavingButtons() async {

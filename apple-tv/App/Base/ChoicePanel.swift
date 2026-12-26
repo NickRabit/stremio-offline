@@ -13,7 +13,7 @@ struct ChoicePanel: View {
         SidePanel(title: model.title) {
             ScrollViewReader { reader in
                 ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 6.dp) {
+                    VStack(alignment: .leading, spacing: 8.dp) {
                         ForEach(Self.lines(rows), id: \.first!.id) { line in
                             if line.count == 1 { row(for: line[0]) } else { Wrap(gap: 9.dp, line: 9.dp) { ForEach(line) { row(for: $0) } }.focusSection() }
                         }
@@ -55,10 +55,10 @@ struct ChoicePanel: View {
         case .field: Field(label: one.text, text: Binding { one.under } set: { one.typed?($0) }).focused($focus, equals: one.id)
         case .code:
             HStack(spacing: 16.dp) {
-                Text(one.text).font(.system(size: 26.dp, weight: .bold, design: .monospaced)).tracking(2.dp).lineLimit(1).minimumScaleFactor(0.6)
+                Text(one.text).font(.system(size: 28.dp, weight: .bold, design: .monospaced)).tracking(2.dp).lineLimit(1).minimumScaleFactor(0.6)
                 if !one.under.isEmpty { QrCode(text: one.under).frame(width: 112.dp, height: 112.dp) }
-            }.padding(.horizontal, 12.dp)
-            if !one.under.isEmpty { Text(one.under).type(11).padding(.horizontal, 12.dp) }
+            }
+            if !one.under.isEmpty { Text(one.under).type(11) }
         case .notice: Text(one.text).type(11, .regular, .gold).padding(.horizontal, 12.dp)
         case .words: Text(one.text).type(13, .regular).padding(.horizontal, 12.dp)
         case .loud: Text(one.text).type(13, .bold).padding(.horizontal, 12.dp)

@@ -20,14 +20,31 @@ struct SignInPage: View {
             if model.pairing != .idle { pairing } else if model.asksCode { code } else { password }
         }
         .padding(.horizontal, 32.dp).padding(.vertical, 28.dp).frame(width: 430.dp)
-        .background(Look.panel, in: RoundedRectangle(cornerRadius: 14.dp))
-        .overlay { RoundedRectangle(cornerRadius: 14.dp).strokeBorder(Tone.line.color, lineWidth: 2) }
+        .background(Look.panel, in: RoundedRectangle(cornerRadius: 12.dp))
+        .overlay { RoundedRectangle(cornerRadius: 12.dp).strokeBorder(Tone.line.color, lineWidth: 2) }
         .frame(maxWidth: .infinity, maxHeight: .infinity).appBackground()
         .onChange(of: model.missing) { _, missing in if let missing { focus = missing == .username ? .username : .password } }
         .onChange(of: model.asksCode) { _, asks in focus = asks ? .code : .username }
+        .onChange(of: model.check) { _, now in if !model.busy, case .found = now { focus = model.asksCode ? .code : .username } }
         .onChange(of: model.pairing == .idle) { _, idle in focus = idle ? .phone : .cancel }
         .onChange(of: focus) { before, _ in if before == .address { Task { await model.look() } } }
-        .onBack(perform: model.pairing != .idle ? { model.cancelPairing() } : model.asksCode ? { model.leaveCode() } : model.busy ? {} : model.leave)
+        .onBack(perform: back)
+    }
+
+    private var ready: Bool {
+        if case .found = model.check { return true }
+        if model.busy, case .checking = model.check { return true }
+        return false
+    }
+
+    private var back: (() -> Void)? {
+        if model.leave != nil {
+            return model.busy ? {} : {
+                if model.pairing != .idle { model.cancelPairing() }
+                model.leave?()
+            }
+        }
+        return model.pairing != .idle ? { model.cancelPairing() } : model.asksCode ? { model.leaveCode() } : model.busy ? {} : nil
     }
 
     @ViewBuilder private var status: some View {
@@ -49,11 +66,11 @@ struct SignInPage: View {
     }
 
     @ViewBuilder private var password: some View {
-        Field(label: texts("auth_username"), text: $model.username).focused($focus, equals: .username)
-        Field(label: texts("auth_password"), text: $model.password, secret: true).focused($focus, equals: .password)
+        Field(label: texts("auth_username"), text: $model.username).disabled(!ready).focused($focus, equals: .username)
+        Field(label: texts("auth_password"), text: $model.password, secret: true).disabled(!ready).focused($focus, equals: .password)
         HStack(spacing: 10.dp) {
-            FocusButton(texts("auth_sign_in"), .primary, busy: model.busy) { Task { await model.signIn() } }.focused($focus, equals: .signIn)
-            FocusButton(texts("pair_phone")) { model.startPairing() }.focused($focus, equals: .phone)
+            FocusButton(texts("auth_sign_in"), .primary, busy: model.busy) { Task { await model.signIn() } }.disabled(!ready).focused($focus, equals: .signIn)
+            FocusButton(texts("pair_phone")) { model.startPairing() }.disabled(!ready).focused($focus, equals: .phone)
         }
         trouble
     }
@@ -61,10 +78,10 @@ struct SignInPage: View {
     @ViewBuilder private var code: some View {
         Text(texts("auth_code_title")).type(15, .bold)
         Text(texts("tv_code_or_recovery_hint")).type(10, .regular, .muted, line: 14)
-        Field(label: texts("auth_code"), text: $model.code) { Task { await model.sendCode() } }.focused($focus, equals: .code)
-        FocusButton(texts("auth_sign_in"), .primary, busy: model.busy) { Task { await model.sendCode() } }
-        FocusButton(texts("pair_phone")) { model.startPairing() }
-        FocusButton(texts("auth_back")) { model.leaveCode() }
+        Field(label: texts("auth_code"), text: $model.code) { Task { await model.sendCode() } }.disabled(!ready).focused($focus, equals: .code)
+        FocusButton(texts("auth_sign_in"), .primary, busy: model.busy) { Task { await model.sendCode() } }.disabled(!ready)
+        FocusButton(texts("pair_phone")) { model.startPairing() }.disabled(!ready)
+        FocusButton(texts("auth_back")) { model.leaveCode() }.disabled(!ready)
         trouble
     }
 
@@ -86,8 +103,8 @@ struct SignInPage: View {
         default: Text(texts("common_loading")).type(11, .regular, .muted)
         }
         HStack(spacing: 10.dp) {
-            if case .failed = model.pairing { FocusButton(texts("common_retry"), .primary) { model.startPairing() } }
             FocusButton(texts("common_cancel")) { model.cancelPairing() }.focused($focus, equals: .cancel)
+            if case .failed = model.pairing { FocusButton(texts("common_retry"), .primary) { model.startPairing() } }
         }
     }
 }

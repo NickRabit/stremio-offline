@@ -61,9 +61,13 @@ public final class SettingsModel {
         (self.client, self.account, self.texts, self.about, self.pause, self.saved, self.open) = (client, account, texts, about, pause, saved, open)
         shown = preferences.raw.isObject ? preferences.raw : [:]
         layout = HomeLayoutModel(client, texts, pause: pause)
-        trakt = TraktModel(client, texts, pause: pause)
+        trakt = TraktModel(client, texts, pause: pause, child: account.isChild)
         layout.changed = { [weak self] in self.map { $0.saved(Preferences($0.shown), "homeLayout") } }
         trakt.said = { [weak self] in self?.notice = $0 }
+        trakt.closed = { [weak self] in
+            guard let self, let panel = self.panel as? TraktModel, panel === self.trakt else { return }
+            self.close()
+        }
     }
 
     // Reading
@@ -100,29 +104,49 @@ public final class SettingsModel {
     // Writing
 
     /// Shows a choice at once. Writes of one setting go in order, and only the newest decides what stays.
-    func set(_ field: String, _ value: JSON) {
-        let row = writes[field] ?? Writes()
-        writes[field] = row
-        if row.waiting == 0 { row.confirmed = shown[field] }
-        row.presses += 1
-        row.waiting += 1
-        (shown, error) = (shown.with(field, value), nil)
-        let press = row.presses, before = row.last
-        row.last = Task {
-            await before?.value
+    func set(_ field: String, _ value: JSON) { set([field: value]) }
+
+    /// Writes several settings together when either order would leave a value the server never had.
+    func set(_ values: [String: JSON]) {
+        guard !values.isEmpty else { return }
+        var before: [String: Task<Void, Never>?] = [:], presses: [String: Int] = [:]
+        for (field, value) in values {
+            let row = writes[field] ?? Writes()
+            writes[field] = row
+            if row.waiting == 0 { row.confirmed = shown[field] }
+            row.presses += 1
+            row.waiting += 1
+            shown = shown.with(field, value)
+            before[field] = row.last
+            presses[field] = row.presses
+        }
+        error = nil
+        let batch = Task {
+            for prior in before.values { await prior?.value }
             var failure: Error?
             do {
-                let kept = Preferences(answer: try await client.change(.object([field: value]))).raw[field]
-                row.confirmed = kept.isNull && !value.isNull ? value : kept
+                let answer = Preferences(answer: try await client.change(.object(values))).raw
+                for (field, value) in values {
+                    guard let row = writes[field] else { continue }
+                    let kept = answer[field]
+                    row.confirmed = kept.isNull && !value.isNull ? value : kept
+                }
             } catch {
                 failure = error
                 // The server may have taken it and only the answer got lost.
                 if (error as? ApiError)?.status == 0 { read = false }
             }
-            row.waiting -= 1
-            if press == row.presses { shown = shown.with(field, row.confirmed) }
-            if let failure { error = texts.failed(failure) } else if press == row.presses { saved(Preferences(shown), field) }
+            for field in values.keys {
+                guard let row = writes[field] else { continue }
+                row.waiting -= 1
+                if presses[field] == row.presses { shown = shown.with(field, row.confirmed) }
+            }
+            if let failure { error = texts.failed(failure) }
+            else if presses.allSatisfy({ writes[$0.key]?.presses == $0.value }) {
+                saved(Preferences(shown), values.keys.sorted().first ?? "")
+            }
         }
+        for field in values.keys { writes[field]?.last = batch }
     }
 
     private func flip(_ field: String, _ now: Bool) { set(field, .bool(!now)) }
@@ -234,17 +258,20 @@ public final class SettingsModel {
             + [("size-desc", texts("sources_sort_largest")), ("size-asc", texts("sources_sort_smallest")), ("addon", texts("sources_sort_addon"))]
     }
     /// The order a stored word stands for. One of a rule that is gone counts as none.
-    private func order(_ wire: String?) -> String? { Order(wire: wire).flatMap { one in orders.first { $0.0 == one.wire }?.0 } }
+    private func order(_ wire: String?, legacyRecommended: Bool = false) -> String? {
+        if legacyRecommended, wire == "recommended", let first = profiles.first?["id"].text { return "rule:" + first }
+        return Order(wire: wire).flatMap { one in orders.first { $0.0 == one.wire }?.0 }
+    }
 
     private var sourceRows: [Row] {
-        func row(_ id: String, _ key: String, _ hint: String, _ stored: String?, none: String? = nil, _ keep: @escaping (String) -> Void) -> Row {
-            let now = order(stored) ?? (none == nil ? orders[0].0 : ""), all = (none.map { [("", texts($0))] } ?? []) + orders
+        func row(_ id: String, _ key: String, _ hint: String, _ stored: String?, none: String? = nil, legacyRecommended: Bool = false, _ keep: @escaping (String) -> Void) -> Row {
+            let now = order(stored, legacyRecommended: legacyRecommended) ?? (none == nil ? orders[0].0 : ""), all = (none.map { [("", texts($0))] } ?? []) + orders
             return opens(id, key, all.first { $0.0 == now }?.1 ?? "", note: texts(hint)) { [self] in choose(key, all, now, note: hint, keep) }
         }
         let same = "settings_stream_sort_device_account"
         return [row("streamSort", "settings_stream_sort", "settings_default_rules_hint", shown["streamSort"].text) { [self] in set("streamSort", .string($0)) },
                 row("deviceSort", "settings_stream_sort_device", "settings_stream_sort_device_hint", own(.streamSort), none: same) { [self] in set(.streamSort, $0.isEmpty ? nil : $0) },
-                row("streamSortAway", "settings_stream_sort_away", "settings_stream_sort_away_hint", shown["streamSortAway"].text, none: "settings_stream_sort_away_same") { [self] in set("streamSortAway", .string($0)) },
+                row("streamSortAway", "settings_stream_sort_away", "settings_stream_sort_away_hint", shown["streamSortAway"].text, none: "settings_stream_sort_away_same", legacyRecommended: true) { [self] in set("streamSortAway", .string($0)) },
                 row("deviceSortAway", "settings_stream_sort_away_device", "settings_stream_sort_away_device_hint", own(.streamSortAway), none: same) { [self] in set(.streamSortAway, $0.isEmpty ? nil : $0) },
                 Row(id: "network", kind: .words, name: texts(client.away ? "settings_network_away" : "settings_network_home"))]
     }

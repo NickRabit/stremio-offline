@@ -185,6 +185,7 @@ struct AvatarPage: View {
     private let client: Client
     private let texts: Texts
     @State private var model: AvatarModel
+    @State private var saving: Task<Void, Never>?
     private enum Spot: Hashable { case initial, one(String) }
     @FocusState private var focus: Spot?
 
@@ -224,13 +225,18 @@ struct AvatarPage: View {
         .padding(.horizontal, Look.sideEdge).padding(.top, Look.topEdge).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading).page()
         .task { await claim($focus, .initial) }
         .task { await model.load() }
-        .onBack { dismiss() }
+        .onBack {
+            saving?.cancel()
+            dismiss()
+        }
+        .onDisappear { saving?.cancel() }
     }
 
     private func choose(_ one: String?) {
-        Task {
+        saving?.cancel()
+        saving = Task {
             await model.choose(one)
-            if model.error == nil { dismiss() }
+            if !Task.isCancelled, model.error == nil { dismiss() }
         }
     }
 }

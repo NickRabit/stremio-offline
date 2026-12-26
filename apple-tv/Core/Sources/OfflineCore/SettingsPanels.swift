@@ -5,7 +5,7 @@ import Observation
 @MainActor @Observable
 public final class HomeLayoutModel: ChoiceModel {
     struct Row: Equatable { let raw: JSON; var id: String { raw["id"].words }; var shown: Bool { raw["shown"].isTrue } }
-    private enum State { case loading, unavailable, ready }
+    private enum State { case loading, failed, unavailable, ready }
 
     private var state = State.loading
     private var arranged: [Row] = []
@@ -28,7 +28,7 @@ public final class HomeLayoutModel: ChoiceModel {
 
     init(_ client: Client, _ texts: Texts, pause: @escaping @Sendable (Duration) async throws -> Void) { (self.client, self.texts, self.pause) = (client, texts, pause) }
 
-    var isReady: Bool { state == .ready }
+    var isReady: Bool { state == .ready || state == .failed }
     var summary: String { state == .unavailable ? texts("tv_home_layout_unavailable") : failure ?? "" }
     public var step: String { chosen.map { "row:" + $0 } ?? "rows" }
     public var title: String { chosen.flatMap { id in arranged.first { $0.id == id } }.map(name) ?? texts("settings_section_home") }
@@ -51,6 +51,7 @@ public final class HomeLayoutModel: ChoiceModel {
             if (error as? ApiError)?.status == 404 { state = .unavailable; return }
             failure = said ?? texts.failed(error, said: true)
             if let kept { (arranged, layout, state) = (kept.rows, kept.layout, .ready) }
+            else { state = .failed }
         }
     }
 
@@ -79,13 +80,9 @@ public final class HomeLayoutModel: ChoiceModel {
                 return row
             } + (state == .ready ? [reset, .says(texts("tv_home_layout_note"), .quiet)] : [])
         }
-        func place(_ id: String, _ key: String, _ to: Int, _ possible: Bool) -> ChoiceRow {
-            var row = ChoiceRow.option(id, texts(key)) { [self] in move(chosen, to: to) }
-            row.enabled = possible
-            return row
-        }
+        func place(_ id: String, _ key: String, _ to: Int) -> ChoiceRow { .option(id, texts(key)) { [self] in move(chosen, to: to) } }
         let flip = ChoiceRow.option("flip", texts(arranged[at].shown ? "tv_home_hide" : "tv_home_show")) { [self] in toggle(chosen) }
-        return chosen == "confirm" ? [flip] : [flip, place("up", "tv_home_move_up", at - 1, at > 0), place("down", "tv_home_move_down", at + 1, at + 1 < arranged.count), place("top", "tv_home_move_top", 0, at > 0)]
+        return chosen == "confirm" ? [flip] : [flip, place("up", "tv_home_move_up", at - 1), place("down", "tv_home_move_down", at + 1), place("top", "tv_home_move_top", 0)]
     }
 
     private var reset: ChoiceRow {
@@ -108,7 +105,7 @@ public final class HomeLayoutModel: ChoiceModel {
     }
 
     private func move(_ id: String, to place: Int) {
-        guard let from = arranged.firstIndex(where: { $0.id == id }), arranged.indices.contains(place) else { return }
+        guard let from = arranged.firstIndex(where: { $0.id == id }), from != place, arranged.indices.contains(place) else { return }
         var next = arranged
         next.insert(next.remove(at: from), at: place)
         // What the account does not have on Home keeps its word in the order, behind the rest.
@@ -221,8 +218,8 @@ public final class SubtitleStyleModel: ChoiceModel {
         })
         rows.append(.option("reset", texts("settings_subtitle_style_reset")) { [self] in
             forHdr = false
-            settings.set("subtitleStyle", .null)
-            if own { settings.set("subtitleStyleHdr", .null) }
+            if own { settings.set(["subtitleStyle": .null, "subtitleStyleHdr": .null]) }
+            else { settings.set("subtitleStyle", .null) }
         })
         return rows
     }

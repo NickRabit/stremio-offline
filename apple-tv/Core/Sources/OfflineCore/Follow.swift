@@ -188,7 +188,7 @@ final class FollowModel: ChoiceModel {
             if case .from = start { isFrom = true }
             if case .ahead = start { isAhead = true }
             if let selected, selected.season >= 1, selected.number >= 1 { rows.append(.option("from", texts("follow_start_from", selected.code), on: isFrom) { self.choose(.from(selected), .setup, on: "start") }) }
-            return rows + [.option("ahead", texts("follow_start_ahead"), on: isAhead) { self.show(.ahead) }]
+            return rows + [.option("ahead", texts("follow_start_ahead"), on: isAhead) { self.show(.ahead, on: "ahead:1") }]
         case .ahead:
             var chosen = 3
             if case .ahead(let count) = start { chosen = count }
@@ -202,15 +202,15 @@ final class FollowModel: ChoiceModel {
     }
 
     private var setupRows: [ChoiceRow] {
-        var rows: [ChoiceRow] = [.setting("start", texts("follow_start_heading"), words(start)) { self.show(.start) }]
+        var rows: [ChoiceRow] = [.setting("start", texts("follow_start_heading"), words(start)) { self.show(.start, on: "new") }]
         rows += rules.isEmpty && rulesRead ? [.says(texts("rules_unavailable"))] : Rule.rows(rules, ruleId, texts) { self.picked = $0 }
         if let rule, rule.waitsForSound {
-            rows.append(.setting("wait", rule.soundLanguage.map { texts("rules_wait_for_audio_language", texts.name(ofLanguage: $0)) } ?? texts("rules_wait_for_audio"), wait(grace)) { self.show(.grace) })
+            rows.append(.setting("wait", rule.soundLanguage.map { texts("rules_wait_for_audio_language", texts.name(ofLanguage: $0)) } ?? texts("rules_wait_for_audio"), wait(grace)) { self.show(.grace, on: "grace:0") })
         }
-        rows.append(.setting("library", texts("nav_library"), placeName(target)) { self.show(.library) })
+        rows.append(.setting("library", texts("nav_library"), placeName(target)) { self.show(.library, on: self.places.first.map { "library:" + $0.id }) })
         let count = counted.flatMap { $0.0 == start ? $0.1 : nil } ?? Self.count(videos, start, watching: watching, now: now)
         rows.append(.says(count == 0 ? texts("follow_preview_none") : texts("follow_preview_count", count), .quiet))
-        rows.append(.button("save", texts(follow.isObject ? "common_save" : "follow_follow_and_download"), enabled: rule != nil) { self.save() })
+        rows.append(.button("save", texts(follow.isObject ? "common_save" : "follow_follow_and_download"), enabled: rule != nil && !busy) { self.save() })
         return rows
     }
 
