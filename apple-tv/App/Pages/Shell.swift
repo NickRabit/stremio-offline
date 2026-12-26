@@ -166,6 +166,7 @@ struct Shell: View {
         case .resume: FeedPage(session, .resume)
         case .favorites: FeedPage(session, .favorites)
         case .lists: ListsPage(session)
+        case .downloads: DownloadsPage(session)
         default: Waiting(name: session.texts(Self.names[section]!))
         }
     }

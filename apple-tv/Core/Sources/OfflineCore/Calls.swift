@@ -98,6 +98,10 @@ extension Client {
     public func list(_ id: String, skip: Int) async throws -> JSON { try await json("/api/lists" + at(id) + query(["offset": String(skip), "limit": String(Self.page)])) }
     public func pin(list id: String, _ wanted: Bool) async throws { _ = try await json("/api/lists" + at(id, "pin"), ["pinned": .bool(wanted)], method: "PUT") }
 
+    // Downloads
+
+    public func downloads() async throws -> [JSON] { try await json("/api/downloads")["jobs"].items }
+
     // Libraries
 
     public func libraries() async throws -> [JSON] { try await json("/api/libraries").items }
