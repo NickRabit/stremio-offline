@@ -43,8 +43,8 @@ Users** which accounts are connected and can disconnect them.
 ## What is sent
 
 - **Films and episodes you finish**, that is, watch to 94 %.
-- **What you mark watched by hand**, with the title's release date. Taking the
-  mark back removes it from Trakt too.
+- **What you mark watched by hand**, with the title's release date, also at a
+  title of Jellyfin, Emby or Plex. Taking the mark back removes it from Trakt too.
 - **What you are watching now**, while it plays.
 
 When Trakt cannot be reached, the server tries again later. The settings show how

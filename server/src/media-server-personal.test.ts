@@ -14,6 +14,7 @@ import type { MediaServerTransport } from "./media-server-security.js";
 import { MEDIA_SERVER_CAPABILITIES, MediaServerError, remoteProgressKey, type MediaServerKind } from "./media-server-types.js";
 import { Store } from "./store.js";
 import { emptyUserData, type UserRecord } from "./users.js";
+import { isEpisodeWatched, isFilmWatched, watchedItemKey } from "./watch-history.js";
 
 const ADA = "usr_00000001";
 const BOB = "usr_00000002";
@@ -1271,5 +1272,195 @@ test("folder personal-state writes are refused instead of returning a row that c
     harness.server.detailOf.f1 = { id: "f1", name: "Folder", type: "folder", providerIds: {} };
     harness.server.ancestorsOf.f1 = ["remote-1"];
     await assert.rejects(harness.personal.patch(harness.admin, harness.libraryId, "f1", { favorite: true }), { code: "invalid-input" });
+  });
+});
+
+/** The same account with a watch history, as the running server has it. */
+const withHistory = (h: Harness, over: { on?: () => boolean; ids?: (type: "movie" | "series", id: string) => string[] } = {}) => {
+  const queued: string[] = [];
+  const personal = new MediaServerPersonal(h.store, h.manager, undefined, over.ids, {
+    enabled: over.on ?? (() => true), trackers: () => ["trakt"], queued: (userId) => { queued.push(userId); },
+  });
+  return {
+    personal, queued,
+    mark: (itemId: string, patch: Record<string, unknown>) => personal.patch(h.admin, h.libraryId, itemId, patch),
+    read: async (itemId: string) => (await personal.read(h.admin, h.libraryId, itemId)).watched,
+    data: () => h.store.userData(ADA),
+    give: (fields: Record<string, unknown>) => h.store.update((state) => {
+      state.userData = { ...(state.userData ?? {}), [ADA]: { ...h.store.userData(ADA), ...fields } };
+    }),
+    outbox: () => Object.values(h.store.userData(ADA).trackerOutbox ?? {}) as Array<{ kind: string; action?: string; episode: number }>,
+  };
+};
+const MARKED_AT = "2026-01-01T00:00:00.000Z";
+const row = (kind: "movie" | "episode", id: string, season: number, episode: number, played: 0 | 1) =>
+  ({ [watchedItemKey(kind, id, season, episode)]: { played, plays: played, origin: "manual", updatedAt: MARKED_AT } });
+
+test("a film marked at a media server is marked in the history the catalogue reads, both ways", async () => {
+  await withHarness(async (harness) => {
+    const history = withHistory(harness);
+    // Taken off in the catalogue: a mark made here afterwards has to win over that.
+    await history.give({ watched: row("movie", "tt0078748", 0, 0, 0) });
+    assert.equal((await history.mark("tm", { watched: true })).watched, true);
+    assert.equal(isFilmWatched(history.data(), ["tt0078748"]), true);
+    assert.ok((history.data().watchedTitles as Record<string, unknown>)["movie:tt0078748"], "and it feeds the recommendations");
+    assert.deepEqual(history.outbox().map(({ kind, action }) => [kind, action]), [["movie", undefined]]);
+
+    assert.equal((await history.mark("tm", { watched: false })).watched, false);
+    assert.equal(isFilmWatched(history.data(), ["tt0078748"]), false);
+    assert.deepEqual(history.data().watchedTitles, {});
+    assert.deepEqual(history.outbox().map(({ kind, action }) => [kind, action]), [["movie", "remove"]]);
+    assert.deepEqual(history.queued, [ADA, ADA]);
+  });
+});
+
+test("an item reads as watched when the catalogue says so, and a mark repeated there lands", async () => {
+  await withHarness(async (harness) => {
+    const history = withHistory(harness, { ids: (_type, id) => id === "tt0078748" ? [id, "tmdb:348"] : [id] });
+    await history.give({
+      watched: { ...row("movie", "tmdb:348", 0, 0, 1), ...row("episode", "tt0903747", 1, 2, 0) },
+      watchedFloors: { tt0903747: { season: 1, episode: 2, at: MARKED_AT } },
+    });
+    assert.equal(await history.read("tm"), true, "under any id the film is known by");
+    assert.equal(await history.read("te1"), true, "covered by the episodes watched before the history began");
+    assert.equal(await history.read("te2"), false, "a mark taken off beats that");
+    assert.equal(await history.read("m1"), false, "a film nobody can name has only its own mark");
+
+    await history.mark("te1", { watched: true });
+    await history.give({ watched: row("episode", "tt0903747", 1, 1, 0) });
+    assert.equal(await history.read("te1"), false, "the catalogue's later word");
+    assert.equal((await history.mark("te1", { watched: true })).watched, true, "is not mistaken for nothing to do");
+    assert.equal(isEpisodeWatched(history.data(), ["tt0903747"], 1, 1), true);
+  });
+});
+
+test("an episode marked at a media server counts for its show the way it does in the catalogue", async () => {
+  await withHarness(async (harness) => {
+    const history = withHistory(harness);
+    const pointer = { name: "Show", season: 1, episode: 2, updatedAt: MARKED_AT };
+    await history.give({
+      titleStatus: { "series:tt0903747": { status: "planned", updatedAt: MARKED_AT, ids: ["tt0903747"] } },
+      watchedSeries: { tt0903747: pointer },
+    });
+    await history.mark("te2", { watched: true });
+    assert.deepEqual(history.data().titleStatus, {}, "the older status gives way");
+    assert.deepEqual(history.data().watchedSeries, { tt0903747: pointer }, "one episode does not move where the show stands");
+    await history.mark("te2", { watched: false });
+    assert.deepEqual(history.data().watchedSeries, { tt0903747: { ...pointer, episode: 1 } }, "until it is taken off");
+    await history.mark("te1", { watched: true });
+    await history.mark("te1", { watched: false });
+    assert.deepEqual(history.data().watchedSeries, {});
+  });
+});
+
+test("a star or a position is no mark, and without a history a mark stays with its item", async () => {
+  await withHarness(async (harness) => {
+    const history = withHistory(harness);
+    await history.mark("tm", { favorite: true });
+    await history.mark("te1", { position: 99, duration: 100, final: true });
+    assert.deepEqual(history.data().watched ?? {}, {});
+    const off = withHistory(harness, { on: () => false });
+    await off.give({ watched: row("movie", "tt0078748", 0, 0, 1) });
+    assert.equal(await off.read("tm"), false);
+    await off.mark("tm", { watched: true });
+    assert.deepEqual(off.data().watched, row("movie", "tt0078748", 0, 0, 1));
+    assert.deepEqual(off.outbox(), []);
+    assert.deepEqual([...history.queued, ...off.queued], []);
+  });
+});
+
+test("an account that keeps no positions sends its marks to no tracker", async () => {
+  await withHarness(async (harness) => {
+    const history = withHistory(harness);
+    await history.give({ prefs: { trackProgress: false } });
+    await history.mark("tm", { watched: true });
+    assert.equal(isFilmWatched(history.data(), ["tt0078748"]), true);
+    assert.deepEqual(history.outbox(), []);
+  });
+});
+
+test("a mark made in the catalogue reaches the records of that title and waits for their server", async () => {
+  await withHarness(async (harness) => {
+    const history = withHistory(harness);
+    for (const itemId of ["tm", "tm2", "te1", "te2", "ts"]) await history.mark(itemId, { favorite: true });
+    await harness.store.update((state) => { state.mediaConnections!.find((one) => one.id === harness.connectionId)!.marksFrom = ADA; });
+    let waiting = 0;
+    history.personal.onUnsent = () => { waiting += 1; };
+    const note = (...args: [type: "movie" | "series", ids: string[], episodes: Array<{ season: number; episode: number }>, watched: boolean]) =>
+      harness.store.update((state) => { history.personal.noteWatched(state.userData![ADA]!, ...args, ADA); });
+    const flags = () => Object.fromEntries(["tm", "tm2", "te1", "te2", "ts"].map((itemId) => {
+      const record = recordOf(harness, itemId)!;
+      return [itemId, [record.watched, Object.keys((record.unsent ?? {}) as object)]];
+    }));
+    const quiet = [false, []];
+    await note("movie", ["tt0078748"], [], true);
+    assert.deepEqual(flags(), { tm: [true, ["watched"]], tm2: quiet, te1: quiet, te2: quiet, ts: quiet });
+    await note("series", ["tt0903747"], [{ season: 1, episode: 2 }], true);
+    assert.deepEqual(flags(), { tm: [true, ["watched"]], tm2: quiet, te1: quiet, te2: [true, ["watched"]], ts: quiet });
+    const before = history.data().remoteMedia;
+    await note("series", ["tt0903747"], [{ season: 1, episode: 2 }], true);
+    assert.equal(history.data().remoteMedia, before, "a mark they already have writes nothing");
+    assert.equal(waiting, 2);
+    await note("series", ["tt0903747"], [{ season: 1, episode: 2 }], false);
+    assert.equal(recordOf(harness, "te2")!.watched, false);
+  });
+});
+
+test("a mark made before the title was known counts once it is, and is kept under the title", async () => {
+  await withHarness(async (harness) => {
+    const history = withHistory(harness);
+    const known = { tm: harness.server.detailOf.tm!, ts: harness.server.detailOf.ts! };
+    harness.server.detailOf.tm = { ...known.tm, providerIds: {} };
+    harness.server.detailOf.ts = { ...known.ts, providerIds: {} };
+    for (const itemId of ["tm", "te1", "te2"]) assert.equal((await history.mark(itemId, { watched: true })).watched, true);
+    assert.equal(recordOf(harness, "tm")!.title, undefined);
+    assert.equal(isFilmWatched(history.data(), ["tt0078748"]), false);
+
+    Object.assign(harness.server.detailOf, known);
+    // A later process: nothing of the first reading is remembered.
+    const later = withHistory(harness);
+    await later.give({ watched: row("episode", "tt0903747", 1, 2, 0) });
+    (harness.manager as unknown as { metadata: Map<string, unknown> }).metadata.clear();
+    assert.equal(await later.read("tm"), true);
+    assert.equal(await later.read("te1"), true);
+    assert.equal(await later.read("te2"), false, "a mark taken off in the catalogue beats it");
+    await harness.store.update(() => undefined);
+    assert.deepEqual(recordOf(harness, "tm")!.title, { type: "movie", id: "tt0078748" });
+    assert.equal(isFilmWatched(later.data(), ["tt0078748"]), true, "so the catalogue sees it");
+    assert.equal(isEpisodeWatched(later.data(), ["tt0903747"], 1, 1), true);
+    assert.equal(isEpisodeWatched(later.data(), ["tt0903747"], 1, 2), false);
+  });
+});
+
+test("a mark made or taken off at one server reaches the copy on another", async () => {
+  await withHarness(async (harness) => {
+    const history = withHistory(harness);
+    await history.mark("tm", { favorite: true });
+    await history.personal.patch(harness.admin, harness.embyLibraryId, "tm", { favorite: true });
+    await harness.store.update((state) => { for (const one of state.mediaConnections!) one.marksFrom = ADA; });
+    const copies = () => (Object.values(history.data().remoteMedia!) as Array<{ watched: boolean; unsent?: object }>)
+      .map(({ watched, unsent }) => [watched, Object.keys(unsent ?? {})]);
+    await history.mark("tm", { watched: true });
+    assert.deepEqual(copies(), [[true, ["watched"]], [true, ["watched"]]]);
+    await history.mark("tm", { watched: false });
+    assert.deepEqual(copies().map(([watched]) => watched), [false, false]);
+  });
+});
+
+test("taking off the first episode of a season leaves the show at the last one seen before it", async () => {
+  await withHarness(async (harness) => {
+    const history = withHistory(harness);
+    harness.server.detailOf.te2 = { ...harness.server.detailOf.te2!, season: 2, episode: 1 };
+    const pointer = { name: "Show", season: 2, episode: 1, updatedAt: MARKED_AT };
+    const seen = { ...row("episode", "tt0903747", 1, 2, 1), ...row("episode", "tt0903747", 1, 3, 1), ...row("episode", "tt0903747", 1, 4, 0),
+      ...row("episode", "tt0903747", 0, 9, 1), ...row("episode", "tt0903747", 2, 1, 1), ...row("episode", "tt5", 1, 9, 1) };
+    await history.give({ watchedSeries: { tt0903747: pointer }, watched: seen });
+    await history.mark("te2", { watched: false });
+    assert.deepEqual(history.data().watchedSeries, { tt0903747: { ...pointer, season: 1, episode: 3 } });
+
+    await history.give({ watchedSeries: { tt0903747: pointer }, watched: {}, watchedFloors: { tt0903747: { season: 1, episode: 6, at: MARKED_AT } } });
+    await history.mark("te2", { watched: true });
+    await history.mark("te2", { watched: false });
+    assert.deepEqual(history.data().watchedSeries, { tt0903747: { ...pointer, season: 1, episode: 6 } }, "or where the history began");
   });
 });

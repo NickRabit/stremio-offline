@@ -301,7 +301,11 @@ const mediaServerPersonal = new MediaServerPersonal(store, mediaServers, async (
   const records = metaStore.qualifiedMeta();
   const units = await libraryUnits();
   return (path) => { const title = titleOfPath(path, records, units); return title ? `${title.type}:${title.id}` : undefined; };
-}, (type, id) => { const identity = titleIdentity(type, id); return [identity.canonical, ...identity.aliases]; });
+}, (type, id) => { const identity = titleIdentity(type, id); return [identity.canonical, ...identity.aliases]; }, {
+  enabled: () => store.watchHistoryActive,
+  trackers: (userId) => linkedTrackers(userId),
+  queued: (userId) => trackerQueued(userId),
+});
 let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
@@ -3510,7 +3514,9 @@ const seriesIds = (metaId: string): string[] => {
   const identity = titleIdentity("series", metaId);
   return [identity.canonical, ...identity.aliases];
 };
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); }, partyRecorder });
+const linkedTrackers = (userId: string) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []);
+const trackerQueued = (userId: string): void => { if (!testInstance()) trackerWorker.kick(userId); };
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers, trackerQueued, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); }, partyRecorder });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -4284,7 +4290,7 @@ const libraryOps = new LibraryOps({
           .filter((file): file is string => Boolean(file && isPathWithin(file, resolved.key)));
         const unwatch = await personal.unwatchFiles([...new Set(files)]);
         await updateOneData(operation.ownerUserId, (data) => {
-          unwatch.apply(data);
+          unwatch.apply(data, operation.ownerUserId);
           data.progress = Object.fromEntries(Object.entries(progressOf(data)).filter(([key, record]) => {
             const stored = key.startsWith("file:") ? key.slice(5) : record.path;
             return !stored || !isPathWithin(stored, resolved.key);
