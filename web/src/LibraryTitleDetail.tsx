@@ -17,12 +17,13 @@ import { bytes } from "./settings-ui";
 import { SourceChooser } from "./SourceChooser";
 import { useSourceInspection } from "./source-inspection";
 import { trailerAction } from "./trailers";
-import { ratedKey, TitleRating, type RatedTitle } from "./TitleRating";
+import { offered, type TitleActions } from "./title-actions";
+import { ratedKey, TitleRating } from "./TitleRating";
 import { TitleStatusMenu } from "./TitleStatusMenu";
 import { useLiveTv } from "./LiveTv";
 import { partyTitle, type TvRequest } from "./live-tv";
 import { useParty } from "./Party";
-import type { Inspection, SourceProfile, Stream, TitlePerson, TitleStatus, TitleStatusAnswer, Trailer, VideoFacts } from "./types";
+import type { Inspection, SourceProfile, Stream, TitlePerson, Trailer, VideoFacts } from "./types";
 
 export interface LibraryTitleDetailProps {
   /** Scopes the viewer's source choice to one title, so another title opens with a fresh default. */
@@ -62,18 +63,8 @@ export interface LibraryTitleDetailProps {
   chips?: ReactNode;
   /** The age rating, drawn in the top row right after the kind. */
   age?: ReactNode;
-  /** The favorite control, present wherever the owner of the title can toggle it. */
-  favorite?: boolean;
-  onToggleFavorite?: (favorite: boolean) => void | Promise<unknown>;
-  onAddToList?: () => void;
-  /** What the account may rate here; an episode stands for its series. */
-  rated?: RatedTitle;
-  titleStatus?: TitleStatusAnswer | null;
-  onTitleStatus?: (status: TitleStatus | null) => void;
-  favoriteDisabled?: boolean;
-  /** Replaces the favourite control's accessible name. The visible label stays Favourite. */
-  favoriteAriaLabel?: string;
-  favoriteTitle?: string;
+  /** The favourite, the list, the rating and the status: each is here, or says why it is not. */
+  actions: TitleActions;
   /** The watched control; absent when the owner has nothing to mark. */
   watched?: boolean;
   onToggleWatched?: () => void | Promise<unknown>;
@@ -221,7 +212,7 @@ function factPieces(facts: string): ReactNode {
   return parts.map((fact, index) => <Fragment key={index}>{index > 0 ? " " : null}<span className="meta-fact">{fact}{index < parts.length - 1 ? " ·" : null}</span></Fragment>);
 }
 
-export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, onPosterFailed, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, rated, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, onIdentify, identifyDisabled, onRefreshData, refreshDataDisabled, onMove, onRename, moveDisabled, onDelete, deleteDisabled, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, onPosterFailed, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, actions, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, onIdentify, identifyDisabled, onRefreshData, refreshDataDisabled, onMove, onRename, moveDisabled, onDelete, deleteDisabled, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
   useI18n();
   const tv = useLiveTv();
   const party = useParty();
@@ -491,21 +482,25 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
   // The title's own actions also join the kind at the top: the trailer, following, the favourite
   // and a list concern the whole title, so a series does not hide them under its episodes. They
   // stay in the action row under Play as well, where they have always been.
-  const favoriteName = favoriteAriaLabel ?? t(favorite ? "favorite.remove" : "favorite.add");
+  const favorite = offered(actions.favorite);
+  const openLists = offered(actions.list);
+  const rated = offered(actions.rating);
+  const status = offered(actions.status);
+  const favoriteName = favorite?.ariaLabel ?? t(favorite?.on ? "favorite.remove" : "favorite.add");
   const topTrailer = trailerAction(trailer, secureMode ?? false);
-  const titleActions = topTrailer || onToggleFavorite || onAddToList || rated || (onTitleStatus && titleStatus?.enabled) ? <>
+  const titleActions = topTrailer || favorite || openLists || rated || status?.answer?.enabled ? <>
     {topTrailer && (topTrailer.kind === "external"
       ? <a className="title-action trailer" href={topTrailer.href} target="_blank" rel="noopener noreferrer" title={t("trailers.openHint")} aria-label={t("trailers.openOnYouTube")}>
         <Play/><span className="title-action-label">{t("detail.action.trailer")}</span></a>
       : <button type="button" className="title-action trailer" title={t("trailers.openHint")} aria-label={t("trailers.watch")}
         onClick={() => onTrailer?.(topTrailer.trailer)}><Play/><span className="title-action-label">{t("detail.action.trailer")}</span></button>)}
-    {onToggleFavorite && <button type="button" className={`title-action watch-star${favorite ? " on" : ""}`} aria-pressed={favorite ?? false}
-      disabled={favoriteDisabled ?? false} aria-label={favoriteName} title={favoriteTitle ?? favoriteName}
-      onClick={() => onToggleFavorite(!(favorite ?? false))}><Star/><span className="title-action-label">{t("detail.action.favorite")}</span></button>}
-    {onAddToList && <button type="button" className="title-action" aria-label={t("lists.addTo")} title={t("lists.addTo")}
-      onClick={onAddToList}><ListPlus/><span className="title-action-label">{t("detail.action.list")}</span></button>}
+    {favorite && <button type="button" className={`title-action watch-star${favorite.on ? " on" : ""}`} aria-pressed={favorite.on}
+      disabled={favorite.disabled ?? false} aria-label={favoriteName} title={favorite.title ?? favoriteName}
+      onClick={() => void favorite.toggle(!favorite.on)}><Star/><span className="title-action-label">{t("detail.action.favorite")}</span></button>}
+    {openLists && <button type="button" className="title-action" aria-label={t("lists.addTo")} title={t("lists.addTo")}
+      onClick={openLists}><ListPlus/><span className="title-action-label">{t("detail.action.list")}</span></button>}
     {rated && <TitleRating key={ratedKey(rated)} title={rated}/>}
-    {onTitleStatus && titleStatus?.enabled && <TitleStatusMenu key={identityKey} answer={titleStatus} onTitleStatus={onTitleStatus}/>}
+    {status?.answer?.enabled && <TitleStatusMenu key={identityKey} answer={status.answer} onTitleStatus={status.set}/>}
   </> : null;
   const chipRow = chips || age || titleActions ? <div className="library-detail-chips">{chips}{age ? <span className="title-age">{age}</span> : null}{titleActions}</div> : undefined;
   // The gallery is the same overlay the catalogue and a library row open; the corner only says how
@@ -710,9 +705,9 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
           disabled={!onTv} onClick={() => { if (onTv) void tv.play(onTv); }}/>}
         {party.available && tvRequest && (!party.party || party.party.host) && <DetailIcon icon={<Users/>} label={t("party.action")} aria-label={t("party.title")} title={t("party.title")}
           disabled={!onTv || partyBusy} onClick={() => void playTogether()}/>}
-        {onToggleFavorite && <DetailFavoriteButton favorite={favorite} disabled={favoriteDisabled} onToggle={onToggleFavorite}
-          {...(favoriteAriaLabel ? { ariaLabel: favoriteAriaLabel } : {})} {...(favoriteTitle ? { title: favoriteTitle } : {})}/>}
-        {onAddToList && <DetailIcon icon={<ListPlus/>} label={t("detail.action.list")} aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={onAddToList}/>}
+        {favorite && <DetailFavoriteButton favorite={favorite.on} disabled={favorite.disabled} onToggle={favorite.toggle}
+          {...(favorite.ariaLabel ? { ariaLabel: favorite.ariaLabel } : {})} {...(favorite.title ? { title: favorite.title } : {})}/>}
+        {openLists && <DetailIcon icon={<ListPlus/>} label={t("detail.action.list")} aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={openLists}/>}
         {onOpenFolder && <DetailIcon icon={<FolderOpen/>} label={t("detail.action.folder")} aria-label={t("library.openFolder")} title={t("library.openFolder")} onClick={onOpenFolder}/>}
         {onIdentify && <DetailIcon icon={<Sparkles/>} label={t("detail.action.identify")} aria-label={t("remoteMatch.title")} title={t("remoteMatch.title")} disabled={identifyDisabled ?? false} onClick={onIdentify}/>}
         {onRefreshData && <DetailIcon icon={<RefreshCw/>} label={t("detail.action.refresh")} aria-label={t("remoteRefresh.action")} title={t("remoteRefresh.action")} disabled={refreshDataDisabled ?? false} onClick={onRefreshData}/>}

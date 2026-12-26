@@ -37,6 +37,24 @@ export function storedStatusOf(
   return newest;
 }
 
+/** The statuses left once those of one title chosen before `at` are taken out, or nothing when it
+ *  has none: a manual watched mark takes over from them, and an unmark after it must not bring an
+ *  older choice back. */
+export function withoutStatusesBefore(
+  all: Record<string, StoredTitleStatus>,
+  type: "movie" | "series",
+  ids: readonly string[],
+  at: Date,
+): Record<string, StoredTitleStatus> | undefined {
+  const older = Object.entries(all).filter(([key, entry]) => key.startsWith(`${type}:`)
+    && Date.parse(entry.updatedAt) < at.getTime()
+    && (ids.some((id) => key === titleStatusKey(type, id)) || entry.ids.some((id) => ids.includes(id))));
+  if (!older.length) return undefined;
+  const next = { ...all };
+  for (const [key] of older) delete next[key];
+  return next;
+}
+
 export function effectiveTitleStatus(input: {
   stored?: StoredTitleStatus;
   lastActivity?: string;
