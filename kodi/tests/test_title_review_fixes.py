@@ -113,6 +113,9 @@ class TitleReviewFixTest(unittest.TestCase):
         self.assertTrue(until(lambda: page.getFocusId() == 80 and len(page.sources) == 2))
         page.getControl(80).at = [one["id"] for one in page.sources].index("a")
         page.onClick(80)
+        self.assertEqual(page.getProperty("play"), "Play")
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
         self.assertEqual((page.session.played[0][1]["id"], page.session.played[0][2]), ("a", 0))
 
     def test_delayed_remote_state_does_not_start_old_episode(self):

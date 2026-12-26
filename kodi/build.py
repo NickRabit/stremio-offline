@@ -49,7 +49,7 @@ def build(out):
                        ("browse", browse), ("search", search), ("downloads", downloads), ("overlay", overlay)):
         (skin / ("stremio-%s.xml" % name)).write_text(base.stop_at_ends(page.xml()), "utf-8")
     icons.write(media)
-    shapes.write(media, base.SIZES)
+    shapes.write(media, base.SIZES, title.TMDB)
     avatars.write(HERE.parent / "web/public/avatars", media / "avatars")
     shutil.copy(HERE.parent / "web/public/avatars/LICENSE.txt", media / "avatars/LICENSE.txt")
     (media / "white.png").write_bytes(picture.png(8, 8, lambda x, y: (255, 255, 255, 255)))

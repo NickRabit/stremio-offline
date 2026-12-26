@@ -341,12 +341,28 @@ class TitleSaving:
         state["library"] = saving.preferred_library_id(state["libraries"], self.kind, addon=addon_library)
         if state["rules_failed"] or not state["offered"]:
             state["note"] = tv("rules_unavailable")
+        state["selected"] = self._known_source(turn, state)
+        if not self._save_live(turn, state):
+            return
+        if state["selected"]:
+            # As on the TV: one more OK saves what Play means, the rules are under it.
+            state["menu"].at = 0
         self._draw_title_saving(state)
         state["selected"], source_error = self._saving_source(turn, state, state["target"], state["settings"], state["profiles"])
         if not self._save_live(turn, state):
             return
         if source_error:
             state["error"] = state["error"] or self._saving_error(source_error)
+
+    def _known_source(self, turn, state):
+        """What Play means, when no search has to be waited for."""
+        chosen = self._chosen_of(state["target"])
+        if chosen:
+            return chosen if chosen.get("queue") else None
+        search = self._searches.get(state["target"].get("source_id"))
+        if not search or not search.done or not search.usable:
+            return None
+        return self._saving_source(turn, state, state["target"], state["settings"], state["profiles"])[0]
 
     def _saving_source(self, turn, state, target, settings, profiles, copyable_only=True):
         try:
@@ -367,7 +383,7 @@ class TitleSaving:
             return None, error
         order = getattr(self, "_source_order", "") or self.client.source_order()
         sources = model.arrange(raws, order)
-        chosen = model.choose(sources, self._known_position(target["key"]), self._origin(target))
+        chosen = self._active_source(sources, target, self._known_position(target["key"]))
         return (chosen if chosen and (not copyable_only or chosen.get("queue")) else None), None
 
     def _source_text(self, source):
