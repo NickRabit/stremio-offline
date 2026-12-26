@@ -17,7 +17,7 @@ test.describe("server backups", () => {
 
     await rows.first().getByRole("button").click();
     const dialog = page.getByRole("dialog", { name: "Obnovení zálohy" });
-    await expect(dialog).toContainText("Účty, hesla a přihlášená zařízení zůstanou tak, jak jsou dnes.");
+    await expect(dialog).toContainText("Účty, hesla, přístup do knihoven a přihlášená zařízení zůstanou tak, jak jsou dnes.");
     const go = dialog.getByRole("button", { name: "Obnovit a restartovat" });
     await expect(go).toBeDisabled();
     await dialog.getByLabel("Stávající heslo").fill("not-the-password");
