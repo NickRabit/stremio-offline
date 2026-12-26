@@ -80,6 +80,7 @@ import { killRunningMedia } from "./media-tools.js";
 import { browseDirectory, describePath, entryDirectory, heldTree, isPathWithin, isVideo, listVideos, listVideosChecked, walkLibrary, pageFiles, summarize, buildLibrary, withinLibraryRoot, type FoundFile, type HeldTree, type LibraryEntry } from "./library.js";
 import { createArtworkSweep, type SweepDeps, type SweepLibrary } from "./artwork-sweep.js";
 import { DEFAULT_BACKUP_SCHEDULE, InstanceBackups } from "./instance-backup.js";
+import { BackupTransfer } from "./backup-transfer.js";
 import { InstanceRestores } from "./instance-restore.js";
 import { applyPendingRestore } from "./restore-swap.js";
 import { createMaintenance } from "./maintenance.js";
@@ -4426,7 +4427,7 @@ registerDeviceRoutes(app, { ...routeContext, stats, countBytes, deviceDownloadTi
 registerDownloadRoutes(app, { ...routeContext, queue, mediaSources: mediaServerSources, deviceTransfers, jobView, sourceOf, ownerOf, mediaSource, posterOf, rememberTitle, titleKey, saveCatalogPoster, libraryKey, nestedHidden, cachedMeta, prefsOf, defaultDownloadLibrary: downloadDefaultLibrary });
 const freeSpace = async (target: string) => ({ path: target, ...await volumeSpace(target) });
 registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, playbackUserId: (id) => playbackOwners.get(id)?.owner.userId, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
-registerBackupRoutes(app, { ...routeContext, backups: instanceBackups, restores: instanceRestores, verifyAccount });
+registerBackupRoutes(app, { ...routeContext, backups: instanceBackups, restores: instanceRestores, transfer: new BackupTransfer(instanceBackups), verifyAccount });
 registerSettingsRoutes(app, { ...routeContext, STREAM_SORTS, accountIdOf, invalidateLibrary, invalidateLibraryMeta, mediaServers, metaCache, metaStore, mutateData, playback, prefsOf, queue, streamCache, publicAddonView });
 registerNetworkRoutes(app, routeContext);
 const introSegments = new IntroSegmentsCache();

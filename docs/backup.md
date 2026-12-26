@@ -32,7 +32,8 @@ keeps failing, a reminder comes after about a month.
 
 Each backup is a folder named after the date and time, such as
 `2026-12-23_030000`, in `DATA_PATH/backups`. The newest four are kept, and next to them
-two copies taken before a [restore](#restoring). One is about
+two copies taken before a [restore](#restoring) and one [added from a file](#a-backup-as-a-file).
+One is about
 as big as your `application.sqlite` plus a few small files, usually tens of
 megabytes. If there isn't room for at least two such copies, the backup is refused
 rather than filling the disk.
@@ -54,11 +55,11 @@ You don't have to stop anything. Elsewhere, point your backup tool or `rsync` at
 same folder:
 
 ```sh
-rsync -a --exclude '.partial-*' data/backups/ user@other-machine:/backup/stremio-offline/
+rsync -a --exclude '.partial-*' --exclude '.upload-*' data/backups/ user@other-machine:/backup/stremio-offline/
 ```
 
-A folder starting with `.partial-` is a backup that is just being made. If one ends up
-in your copy, ignore it.
+A folder starting with `.partial-` or `.upload-` is a backup that is just being made or
+uploaded. If one ends up in your copy, ignore it.
 
 Or let the server write them straight to another disk:
 
@@ -171,6 +172,26 @@ migrations may already have moved authoritative data into the database. Restore
 the whole data folder from a backup, including `application.sqlite` and its
 `-wal` and `-shm` files when present.
 
+## A backup as a file
+
+Without another disk in the server, keep a copy on your computer. In **Settings → Backup →
+Server backup** press the arrow next to a backup, type your password, and choose a password for
+the file. The browser then saves the whole backup as one file ending in `.sobackup`.
+
+Write that password down. Without it nobody can open the file, and neither can the server that
+made it. If you set `MEDIA_SERVER_KEY_FILE`, or you use a desktop app, the key to your media
+server sign-ins isn't in the backup and so not in the file either.
+
+To go back, press **Add from a file** on the same page, on this server or a new one, and type the
+file's password. The backup appears in the list marked **from a file**, and you
+[restore](#restoring) it like any other. One such backup is kept; the next one takes its place.
+
+If the page says that something on the way doesn't let such a big file through, it is usually the
+proxy in front of the server. Open the app at the server's local address, or raise the limit; in
+nginx it is `client_max_body_size`.
+
+How the file is made is in [its specification](backup-file-spec.md).
+
 ## Restoring
 
 **Settings → Backup → Server backup** lists the backups. Press **Restore** next to one. The
@@ -208,8 +229,8 @@ the restore finishes.
 A restore is refused when the backup is damaged, when it comes from a newer version than the
 one you run, when there isn't room for two copies, and while files are being moved or copied
 in a library. A backup from another server, say after you have replaced the disk and
-installed again, can be restored too: copy its folder into the backup folder and it shows up
-in the list. Its accounts and passwords then replace the ones you have now.
+installed again, can be restored too: [add it from a file](#a-backup-as-a-file), or copy its
+folder into the backup folder, and it shows up in the list. Its accounts and passwords then replace the ones you have now.
 
 How it works inside is in [the specification](backup-restore-spec.md).
 

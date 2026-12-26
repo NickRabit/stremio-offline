@@ -46,6 +46,8 @@ export function reportProgress(parentPort: UtilityParentPort | null = utilityPar
   parentPort?.postMessage({ type: "progress" });
 }
 
+const UPLOAD_LIMIT_MS = 60 * 60_000;
+
 /** Tells the desktop shell that the coming end of this process is a restart, not a crash. */
 export function announceRestart(parentPort: UtilityParentPort | null = utilityParentPort()): void {
   parentPort?.postMessage({ type: "restarting" });
@@ -85,6 +87,8 @@ export function startServer(options: StartServerOptions): Promise<BoundServer> {
       parentPort?.postMessage({ type: "ready", port: bound.port, address: bound.address });
       resolve({ server, port: bound.port, address: bound.address });
     });
+    // Node cuts a request off after five minutes, and an uploaded backup may take longer on a slow line.
+    server.requestTimeout = UPLOAD_LIMIT_MS;
     server.once("error", fail);
   });
 }
