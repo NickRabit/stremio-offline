@@ -31,5 +31,6 @@
   "32142": ["Paused", "Pozastaveno"],
   "32180": ["About", "O aplikaci"],
   "32181": ["%d shown", "Zobrazeno: %d"],
-  "32182": ["This device already remembers the maximum number of accounts.", "Toto zařízení si již pamatuje maximální počet účtů."]
+  "32182": ["This device already remembers the maximum number of accounts.", "Toto zařízení si již pamatuje maximální počet účtů."],
+  "32183": ["The sign-in could not be saved. Check the device's storage.", "Přihlášení se nepodařilo uložit. Zkontrolujte úložiště zařízení."]
 }

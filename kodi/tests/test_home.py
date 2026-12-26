@@ -45,7 +45,8 @@ class Server:
             raise self.broken
         if not wanted:
             return {"order": self.order, "rows": {}}
-        return {"order": self.order, "rows": {own: self.rows[own] for own in wanted if own in self.rows}}
+        present = {entry["id"] for entry in self.order}
+        return {"order": self.order, "rows": {own: self.rows[own] for own in wanted if own in present and own in self.rows}}
 
 
 def opened(server, **answers):
@@ -121,6 +122,20 @@ class HomeTest(unittest.TestCase):
         self.shows(page, [("recent", ["Film 1"])])
         self.assertEqual(page.getProperty("row0.note"), "")
 
+    def test_later_catalogues_load_when_focus_reaches_empty_or_failed_rows(self):
+        ids = [TOP % at for at in range(5)]
+        rows = {"catalog": {own: ok(card(at)) for at, own in enumerate(ids)}}
+        rows["catalog"][ids[0]] = ok()
+        rows["catalog"][ids[1]] = {"status": "error"}
+        server = Server(order(*ids), **rows["catalog"])
+        page = opened(server)
+        self.assertTrue(until(lambda: len(page.shown) == 4))
+        self.assertNotIn(ids[2], sum(server.asked, []))
+        page.setFocusId(101)
+        page.onAction(Action(4))
+        self.assertTrue(until(lambda: ids[2] in sum(server.asked, [])))
+        self.assertEqual(page.getProperty("state"), "ready")
+
     def test_a_partial_catalogue_is_asked_three_more_times(self):
         own = TOP % 1
         server = Server(order(own), **{own: ok(card(1), partial=True)})
@@ -147,6 +162,16 @@ class HomeTest(unittest.TestCase):
         page.onInit()
         self.shows(page, [("resume", ["Film 1", "Show all"]), ("recent", ["Film 2"])])
         self.assertEqual(page.getFocusId(), 101)
+
+    def test_returning_reconciles_pinned_and_unpinned_list_rows(self):
+        server = Server(order("recent", "list:old"),
+                        recent=ok(card(1, "recent")), **{"list:old": ok(card(2)), "list:new": ok(card(3))})
+        page = opened(server)
+        self.shows(page, [("recent", ["Film 1"]), ("list:old", ["Film 2"])])
+        server.order[:] = order("recent", "list:new")
+        page.onInit()
+        self.shows(page, [("recent", ["Film 1"]), ("list:new", ["Film 3"])])
+        self.assertEqual([slot.id for slot in page.slots], ["recent", "list:new"])
 
     def test_the_chosen_card_stays_and_another_row_arranged_anew_goes_to_its_start(self):
         server = Server(order("favorites", "recent"), favorites=ok(card(1), card(2)), recent=ok(card(5), card(6)))
@@ -235,6 +260,30 @@ class HomeTest(unittest.TestCase):
             page.onClick(100 + at)
         self.assertEqual(shown, [("ResumePage", {}), ("FavouritesPage", {})])
 
+    def test_a_child_only_sees_show_all_for_sections_and_catalogues_they_may_open(self):
+        catalog = TOP % 1
+        rows = [("catalog", catalog), ("resume", "resume"), ("favorites", "favorites"), ("recent", "recent")]
+
+        def server_for():
+            return Server(order(*(own for _, own in rows)),
+                          **{own: ok(card(at + 1), hasMore=True) for at, (_, own) in enumerate(rows)})
+
+        page = opened(server_for(), me={"child": True, "catalogue": False})
+        self.shows(page, [
+            (catalog, ["Film 1"]),
+            ("resume", ["Film 2"]),
+            ("favorites", ["Film 3"]),
+            ("recent", ["Film 4", "Show all"]),
+        ])
+
+        page = opened(server_for(), me={"child": True, "catalogue": True})
+        self.shows(page, [
+            (catalog, ["Film 1", "Show all"]),
+            ("resume", ["Film 2"]),
+            ("favorites", ["Film 3"]),
+            ("recent", ["Film 4", "Show all"]),
+        ])
+
     def test_every_section_of_the_rail_opens_in_a_window_of_its_own_kind(self):
         with tempfile.TemporaryDirectory() as folder:
             build.build(Path(folder))
@@ -258,10 +307,31 @@ class HomeTest(unittest.TestCase):
         self.assertEqual(shown, [("ResumePage", {}), ("ListsPage", {})])
         self.assertEqual(page.getFocusId(), 50)
 
-    def test_no_more_rows_than_the_page_can_hold(self):
-        ids = [TOP % at for at in range(model.MAX_ROWS + 5)]
-        page = opened(Server(order(*ids), **{own: ok(card(1)) for own in ids}))
-        self.assertTrue(until(lambda: len(page.shown) == model.MAX_ROWS))
+    def test_home_keeps_forty_rows_and_logs_rows_it_leaves_out(self):
+        ids = ["list:%d" % at for at in range(41)]
+        with mock.patch.object(page_code, "log", create=True) as log:
+            page = opened(Server(order(*ids), **{own: ok(card(1)) for own in ids}))
+            self.assertTrue(until(lambda: len(page.shown) == 40))
+            self.assertTrue(log.called)
+            self.assertTrue(any("41" in str(call) and "40" in str(call) for call in log.call_args_list))
+
+    def test_the_generated_home_window_has_forty_row_controls(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build.build(Path(folder))
+            path = Path(folder) / build.ADDON / "resources/skins/Default/1080i/stremio-home.xml"
+            import xml.etree.ElementTree as ElementTree
+            controls = {one.get("id"): one for one in ElementTree.parse(str(path)).iter("control")}
+        for index in range(40):
+            self.assertIn(str(100 + index), controls)
+        self.assertNotIn("140", controls)
+
+    def test_the_generated_home_window_has_unique_control_ids(self):
+        with tempfile.TemporaryDirectory() as folder:
+            build.build(Path(folder))
+            path = Path(folder) / build.ADDON / "resources/skins/Default/1080i/stremio-home.xml"
+            import xml.etree.ElementTree as ElementTree
+            ids = [one.get("id") for one in ElementTree.parse(str(path)).iter("control") if one.get("id")]
+        self.assertEqual(len(ids), len(set(ids)), ids)
 
 
 if __name__ == "__main__":

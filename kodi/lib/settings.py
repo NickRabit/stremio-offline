@@ -8,6 +8,7 @@ from urllib.parse import unquote
 
 import xbmcgui
 
+from . import compat
 from .api import ApiError
 from .device import DevicePreferences
 from .diagnostics import diagnostics
@@ -165,9 +166,7 @@ class SettingsMixin:
         self.fill_side(root, self._root_options(epoch, root))
 
     def _read_trakt(self, account):
-        live = getattr(self.session, "account", None) or {}
-        if account.get("child") or self._settings_account.get("child") or (
-                isinstance(live, dict) and live.get("child")):
+        if account.get("child") or self._child():
             return None
         try:
             overview = self.client.trackers()
@@ -180,6 +179,10 @@ class SettingsMixin:
         if not isinstance(overview, dict):
             return None
         return {"overview": overview, "connect": {}}
+
+    def _child(self):
+        live = getattr(self.session, "account", None) or {}
+        return bool(self._settings_account.get("child") or isinstance(live, dict) and live.get("child"))
 
     def _client_away(self):
         value = getattr(self.client, "away", self._settings_away)
@@ -208,6 +211,8 @@ class SettingsMixin:
             ("sources", tv("tv_settings_section_sources"), self._source_order_value(self._value("streamSort", "recommended"))),
             ("about", text(32180), self.client.base),
         )
+        if self._child():
+            sections = tuple(one for one in sections if one[0] in ("account", "about"))
         return [option(label, do=lambda key=key: self._open_section(epoch, key), under=value, keep=True)
                 for key, label, value in sections] + [
             option(text(32021), self.retry),
@@ -862,7 +867,7 @@ class SettingsMixin:
         root = self._root_menu()
         if root is None:
             return
-        self._settings_changed = self._settings_changed or field == "hideSpoilers"
+        self._settings_changed = self._settings_changed or field in ("hideSpoilers", "resumeOpen")
         slot = self._slot(field, self._value(field))
         with self._settings_lock:
             old = self._settings.get(field, slot["confirmed"])
@@ -1136,7 +1141,7 @@ class SettingsMixin:
             return label
         if row.get("kind") == "builtin":
             key = BUILT_IN_ROWS.get(label)
-            return tv(key) if key else label.removeprefix("home.")
+            return tv(key) if key else compat.without_prefix(label, "home.")
         parts = str(row.get("id") or "").split(":")
         if len(parts) == 4 and parts[0] == "catalog":
             kind = unquote(parts[2])
@@ -1245,9 +1250,17 @@ class SettingsMixin:
             slot["sending"] = token
         error = None
         answer = None
+        fresh_rows = None
         try:
             answer = self.client.update_settings({"homeLayout": layout})
             saved = self._saved_layout(answer)
+            if layout is None:
+                fresh = self.client.home_layout()
+                saved = self._saved_layout(fresh)
+                fresh_rows = [
+                    dict(one) for one in (fresh or {}).get("rows", [])
+                    if isinstance(one, dict) and one.get("added") and one.get("id")
+                ]
             slot["confirmed"] = saved if saved is not None else (
                 layout if layout is not None else {"order": [], "hidden": [], "feeds": []}
             )
@@ -1273,7 +1286,9 @@ class SettingsMixin:
                                          "layout": confirmed}
             elif latest:
                 saved = self._saved_layout(answer)
-                if saved:
+                if fresh_rows is not None:
+                    self._settings_layout = {"rows": fresh_rows, "layout": slot["confirmed"]}
+                elif saved:
                     current_rows = (self._settings_layout or {}).get("rows", [])
                     rows = [next((one for one in current_rows if one.get("id") == row_id), None)
                             for row_id in saved["order"]]
@@ -1287,6 +1302,8 @@ class SettingsMixin:
     @staticmethod
     def _saved_layout(answer):
         layout = (answer or {}).get("homeLayout") if isinstance(answer, dict) else None
+        if not isinstance(layout, dict) and isinstance(answer, dict):
+            layout = answer.get("layout")
         if not isinstance(layout, dict):
             return None
         return {"order": list(layout.get("order") or []), "hidden": list(layout.get("hidden") or []),
@@ -1438,6 +1455,8 @@ class SettingsMixin:
 
     @staticmethod
     def _profile_error(error):
+        if error.key == "storage":
+            return str(error)
         return tv("tv_err_unreachable" if error.status == 0 else "tv_err_generic")
 
     def _profiles_after_failure(self, menu, words):
@@ -1491,6 +1510,8 @@ class SettingsMixin:
         except ApiError:
             pass
         self.client.forget()
+        from .app import clear_local_data
+        clear_local_data()
         if self.current(turn):
             self.session.leave("auth")
 

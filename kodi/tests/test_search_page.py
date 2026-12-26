@@ -17,6 +17,7 @@ fake_kodi.install()
 
 from lib.api import ApiError  # noqa: E402
 from lib.local import LocalPage  # noqa: E402
+from lib.remote import RemoteLibraryPage  # noqa: E402
 from lib.search import SearchPage  # noqa: E402
 from lib.sections import SEARCH, page_of  # noqa: E402
 from lib.title import TitlePage  # noqa: E402
@@ -41,6 +42,25 @@ class Session(BaseSession):
     def show(self, page, xml, **about):
         self.shows.append((page, xml, about))
         return None
+
+
+class CommitGate:
+    def __init__(self):
+        self.real = threading.RLock()
+        self.armed = False
+        self.waiting = threading.Event()
+        self.release = threading.Event()
+
+    def __enter__(self):
+        if self.armed and threading.current_thread() is not threading.main_thread():
+            self.armed = False
+            self.waiting.set()
+            self.release.wait(3)
+        self.real.acquire()
+        return self
+
+    def __exit__(self, kind, value, trace):
+        self.real.release()
 
 
 def cluster(key, *members, **more):
@@ -321,7 +341,7 @@ class SearchPageTest(unittest.TestCase):
 
     def test_a_single_member_opens_the_copy_and_several_members_open_a_chooser(self):
         local = {"memberKey": "m1", "kind": "folder", "title": "Films", "sourceLabel": "Local files", "poster": "/f",
-                 "locator": {"kind": "local", "key": "Films"}}
+                 "locator": {"kind": "local", "key": "Films", "itemKind": "folder"}}
         page = self.make(global_search_start={
             "id": "gs", "snapshot": snapshot(1, [cluster("one", "m1")])},
             global_search_members={"clusterKey": "one", "members": [local]})
@@ -330,6 +350,32 @@ class SearchPageTest(unittest.TestCase):
         page.onClick(LIST)
         self.assertIs(page.session.shows[-1][0], LocalPage)
         self.assertEqual(page.session.shows[-1][2]["card"]["page"], ("local", "Films"))
+
+    def test_a_loose_local_file_from_search_opens_as_a_file(self):
+        local = {"memberKey": "m1", "kind": "file", "title": "Loose", "sourceLabel": "Local files",
+                 "locator": {"kind": "local", "key": "lib_00000001/Loose.mkv", "libraryId": "lib_00000001", "itemKind": "file"}}
+        page = self.make(global_search_start={
+            "id": "gs", "snapshot": snapshot(1, [cluster("one", "m1")])},
+            global_search_members={"clusterKey": "one", "members": [local]})
+        page._start_search("matrix", fresh_layout=True, record=True)
+        self.assertTrue(until(lambda: page.cards))
+        page.onClick(LIST)
+        self.assertIs(page.session.shows[-1][0], TitlePage)
+        self.assertEqual(page.session.shows[-1][2]["card"]["page"], ("file", "lib_00000001/Loose.mkv"))
+
+    def test_a_remote_folder_from_search_opens_as_a_remote_folder(self):
+        folder = {"memberKey": "m1", "kind": "folder", "title": "Shows", "sourceLabel": "Jellyfin",
+                  "locator": {"kind": "remote", "libraryId": "rlib", "itemId": "folder-1", "itemType": "folder", "provider": "jellyfin"}}
+        page = self.make(global_search_start={
+            "id": "gs", "snapshot": snapshot(1, [cluster("one", "m1", kind="folder")])},
+            global_search_members={"clusterKey": "one", "members": [folder]})
+        page._start_search("matrix", fresh_layout=True, record=True)
+        self.assertTrue(until(lambda: page.cards))
+        page.onClick(LIST)
+        shown = page.session.shows[-1][2]["card"]
+        self.assertIs(page.session.shows[-1][0], RemoteLibraryPage)
+        self.assertEqual((shown["page"][0], shown["page"][1]["id"], shown["parent"]),
+                         ("remote-library", "rlib", "folder-1"))
 
     def test_the_searching_note_goes_once_the_copies_are_listed(self):
         copies = [{"memberKey": one, "kind": "file", "name": "Long.File.Name.Without.One.Single.Space.2023.mkv", "libraryName": one} for one in ("A", "B")]
@@ -426,6 +472,28 @@ class SearchPageTest(unittest.TestCase):
         self.assertEqual([one["cluster"]["key"] for one in page.cards], ["two", "one", "zero"])
         self.assertEqual((page.getControl(LIST).at, page.getFocusId()), (0, KIND))
 
+    def test_focus_in_expanded_unidentified_results_survives_a_new_snapshot(self):
+        page = self.make(global_search_start={
+            "id": "gs", "snapshot": snapshot(
+                1, [cluster("one", "m1")], state="partial",
+                unidentified=[cluster("loose-one", "u1", kind="file"), cluster("loose-two", "u2", kind="file")])}
+        )
+        page._start_search("matrix", fresh_layout=True)
+        self.assertTrue(until(lambda: len(page.cards) == 1))
+        page.onClick(UNIDENTIFIED)
+        page.getControl(LIST).at = 1
+        page.setFocusId(LIST)
+        page.onFocus(LIST)
+        self.poll = {"changed": True, "revision": 2, "snapshot": snapshot(
+            2, [cluster("one", "m1")], state="complete",
+            unidentified=[cluster("loose-one", "u1", kind="file"), cluster("loose-two", "u2", kind="file"),
+                          cluster("loose-three", "u3", kind="file")])}
+        self.gate.set()
+        self.assertTrue(until(lambda: len(page.cards) == 4 and page.revision == 2))
+        self.assertEqual([one["cluster"]["key"] for one in page.cards],
+                         ["loose-one", "loose-two", "loose-three", "one"])
+        self.assertEqual((page.getControl(LIST).at, page.focus_anchor), (1, "u2"))
+
     def test_new_results_never_move_focus_away_from_the_field(self):
         page = self.make(global_search_start={
             "id": "gs", "snapshot": snapshot(1, [cluster("two", "m2"), cluster("one", "m1")], state="complete")}
@@ -513,6 +581,111 @@ class SearchPageTest(unittest.TestCase):
         first.set()
         self.assertTrue(until(lambda: ("global_search_end", "gs1") in page.client.asked))
         self.assertEqual([one["cluster"]["key"] for one in page.cards], ["new"])
+
+    def test_a_start_that_passed_its_checks_cannot_restore_an_older_session(self):
+        asked, first_release, old_done = threading.Event(), threading.Event(), threading.Event()
+
+        def start(body):
+            if body["query"] == "first":
+                asked.set()
+                first_release.wait(3)
+                return {"id": "gs-old", "snapshot": snapshot(1, [cluster("old", "m1")])}
+            return {"id": "gs-new", "snapshot": snapshot(1, [cluster("new", "m2")])}
+
+        page = self.make(global_search_start=start)
+        page.turn = page.fresh()
+        page.active = True
+        gate = CommitGate()
+        page.lock = gate
+        work = page.work
+
+        def tracked(job, *args):
+            if job == page._start_job and args and args[0] == "first":
+                original = job
+
+                def finish(turn, *more):
+                    try:
+                        return original(turn, *more)
+                    finally:
+                        old_done.set()
+
+                return work(finish, *args)
+            return work(job, *args)
+
+        page.work = tracked
+        page._start_search("first", fresh_layout=True)
+        self.assertTrue(asked.wait(3))
+        gate.armed = True
+        first_release.set()
+        self.assertTrue(gate.waiting.wait(3))
+        page._start_search("second", fresh_layout=True)
+        self.assertTrue(until(lambda: [one["cluster"]["key"] for one in page.cards] == ["new"]))
+        gate.release.set()
+        self.assertTrue(old_done.wait(3))
+        self.assertEqual((page.session_id, [one["cluster"]["key"] for one in page.cards]), ("gs-new", ["new"]))
+
+    def test_a_poll_that_passed_its_checks_cannot_undo_reset(self):
+        poll_started, allow, poll_done = threading.Event(), threading.Event(), threading.Event()
+
+        def poll(search_id, revision):
+            poll_started.set()
+            allow.wait(3)
+            return {"changed": True, "revision": 2, "snapshot": snapshot(2, [cluster("old", "m1")])}
+
+        client = Client(search_state={"saveHistory": True, "recent": []}, searchable=[],
+                        global_search_start={"id": "gs", "snapshot": snapshot(1, [cluster("old", "m1")])},
+                        global_search_poll=poll, global_search_end=None)
+        page = SearchPage(session=Session(client), query="first")
+        self.pages.append(page)
+        work = page.work
+
+        def tracked(job, *args):
+            if job == page._poll_job:
+                original = job
+
+                def finish(turn, *more):
+                    try:
+                        return original(turn, *more)
+                    finally:
+                        poll_done.set()
+
+                return work(finish, *args)
+            return work(job, *args)
+
+        page.work = tracked
+        page.onInit()
+        self.assertTrue(until(lambda: page.cards))
+        self.assertTrue(poll_started.wait(3))
+        gate = CommitGate()
+        gate.armed = True
+        page.lock = gate
+        allow.set()
+        self.assertTrue(gate.waiting.wait(3))
+        page._reset()
+        gate.release.set()
+        self.assertTrue(poll_done.wait(3))
+        self.assertEqual((page.snapshot, page.cards, page.session_id), (None, [], None))
+
+    def test_a_new_session_can_page_at_the_same_revision_number(self):
+        def start(body):
+            search_id = "gs-" + body["query"]
+            return {"id": search_id, "snapshot": snapshot(
+                1, [cluster(body["query"], body["query"])], sources=[source(hasMore=True)])}
+
+        page = self.make(global_search_start=start, global_search_page={})
+        page._start_search("first", fresh_layout=True)
+        self.assertTrue(until(lambda: [one["cluster"]["key"] for one in page.cards] == ["first"]))
+        page.getControl(LIST).at = 0
+        page._near_more()
+        self.assertTrue(until(lambda: ("global_search_page", "gs-first") in page.client.asked))
+        self.assertTrue(until(lambda: not page._loading_more))
+
+        page._start_search("second", fresh_layout=True)
+        self.assertTrue(until(lambda: [one["cluster"]["key"] for one in page.cards] == ["second"]))
+        self.assertTrue(until(lambda: not page._loading_more))
+        page.getControl(LIST).at = 0
+        page._near_more()
+        self.assertTrue(until(lambda: ("global_search_page", "gs-second") in page.client.asked))
 
     def test_a_query_closed_before_start_answers_deletes_the_late_session(self):
         gate, answered = threading.Event(), threading.Event()

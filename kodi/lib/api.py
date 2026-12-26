@@ -6,6 +6,7 @@ import os
 import threading
 import urllib.error
 import urllib.request
+from contextlib import contextmanager
 from urllib.parse import quote, urlencode, urljoin, urlsplit
 
 from .device import DevicePreferences, FIXED, effective_order
@@ -77,6 +78,7 @@ class Client:
         self._lock = threading.Lock()
         self._cookies = {}
         self._cookie_epoch = 0
+        self._local = threading.local()
         self._source_profile_list = None
         self._opener = urllib.request.build_opener(_SameOriginOnly)
         if cookie_file and os.path.exists(cookie_file):
@@ -92,6 +94,23 @@ class Client:
     @property
     def signed_in(self):
         return SESSION_COOKIE in self._cookies
+
+    def auth_epoch(self):
+        with self._lock:
+            return self._cookie_epoch
+
+    @contextmanager
+    def expected_auth(self, epoch):
+        missing = object()
+        previous = getattr(self._local, "epoch", missing)
+        self._local.epoch = epoch
+        try:
+            yield
+        finally:
+            if previous is missing:
+                del self._local.epoch
+            else:
+                self._local.epoch = previous
 
     def forget(self):
         with self._lock:
@@ -187,6 +206,9 @@ class Client:
             data = json.dumps(body).encode("utf-8")
             headers["Content-Type"] = "application/json"
         with self._lock:
+            expected = getattr(self._local, "epoch", None)
+            if expected is not None and expected != self._cookie_epoch:
+                raise ApiError(409, "err.accountChanged", "The account changed.")
             cookie_epoch = self._cookie_epoch
             if self._cookies:
                 headers["Cookie"] = "; ".join("%s=%s" % pair for pair in self._cookies.items())

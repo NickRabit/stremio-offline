@@ -1809,6 +1809,11 @@
       "The disk quota is used up.",
       "Vyčerpaná disková kvóta."
     ],
+    "err_restricted": [
+      33599,
+      "This instance is in restricted mode.",
+      "Tato instance běží v omezeném režimu."
+    ],
     "err_sign_in_banned": [
       33584,
       "Sign-in from this address is blocked. Try again in %s s.",

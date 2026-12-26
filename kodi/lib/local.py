@@ -49,7 +49,7 @@ class LocalPage(GridPage):
         self.setProperty("lead", tv("tv_nav_search"))
         self.setProperty("note", "")
         self.setProperty("state", "loading")
-        shuffle.toolbar(self, bool(self.path))
+        shuffle.toolbar(self, bool(self.path) and self.group is None)
         self._claim()
         self.work(self._load)
 

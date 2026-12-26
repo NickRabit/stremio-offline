@@ -110,6 +110,7 @@ NUMBERS = {
     "err_person_unavailable": 33268,
     "err_profile_unavailable": 33382,
     "err_quota_spent": 33228,
+    "err_restricted": 33599,
     "err_sign_in_banned": 33584,
     "err_sign_in_banned_permanent": 33585,
     "err_sign_in_unavailable": 33586,

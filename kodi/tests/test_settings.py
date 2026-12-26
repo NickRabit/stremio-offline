@@ -17,13 +17,14 @@ fake_kodi.install()
 
 import xbmcgui  # noqa: E402
 
-from lib.api import ApiError, Client as ApiClient  # noqa: E402
+from lib.api import ApiError, Client as ApiClient, SESSION_COOKIE  # noqa: E402
 from lib import app, settings as made_settings  # noqa: E402
 from lib.backends import RemoteBackend  # noqa: E402
 from lib.device import DevicePreferences, effective_order  # noqa: E402
 from lib.page import RowsPage  # noqa: E402
 from lib.profiles import ProfileChooser  # noqa: E402
 from lib.sections import HOME, Railed  # noqa: E402
+from lib.session import Session as RealSession  # noqa: E402
 from .test_pages import Client, until  # noqa: E402
 
 
@@ -219,6 +220,11 @@ class SettingsListTest(unittest.TestCase):
             "This device is now at home.",
         ])
         self.assertEqual(unders(made), ["Balanced", "Same as account", "Smallest first", "Same as account", ""])
+
+    def test_a_child_only_gets_the_settings_sections_that_can_change(self):
+        made = page(me={**ACCOUNT, "child": True})
+        open_settings(made)
+        self.assertEqual(labels(made), ["Account", "About", "Refresh", "Sign out", "Close"])
 
     def test_each_choice_sends_only_that_setting_and_changes_the_row_at_once(self):
         made = page()
@@ -431,6 +437,26 @@ class HomeLayoutTest(unittest.TestCase):
         press(made, "Home screen")
         press(made, "Reset to default")
         asked(made, ("update_settings", {"homeLayout": None}))
+
+    def test_a_reset_reloads_the_default_order_before_another_move(self):
+        reset = {
+            "rows": [
+                {"id": "catalog:addon:series:shows", "kind": "feed", "label": "Shows", "shown": True, "added": True},
+                {"id": "resume", "kind": "builtin", "label": "home.continue", "shown": True, "added": True},
+            ],
+            "layout": {"order": ["catalog:addon:series:shows", "resume"], "hidden": [], "feeds": ["shows"]},
+        }
+        layouts = [LAYOUT, reset]
+        made = page(home_layout=lambda: layouts.pop(0), update_settings=lambda patch: {})
+        open_settings(made)
+        press(made, "Appearance and browsing")
+        press(made, "Home screen")
+        press(made, "Reset to default")
+        self.assertTrue(until(lambda: labels(made)[:2] == ["Shows (series)", "Continue watching"]), labels(made))
+
+        press(made, "Continue watching")
+        press(made, "Move to the top")
+        self.assertTrue(until(lambda: labels(made)[:2] == ["Continue watching", "Shows (series)"]), labels(made))
 
 
 class ProfileTest(unittest.TestCase):
@@ -780,6 +806,16 @@ class SettingsRowsTest(unittest.TestCase):
         press(made, "Selecting a Continue watching card")
         asked(made, ("update_settings", {"resumeOpen": "detail"}))
         self.assertEqual(unders(made)[row], "Open the title detail")
+
+    def test_changing_resume_open_reloads_home_when_settings_close(self):
+        made = page(settings={**SETTINGS, "resumeOpen": "play"})
+        open_settings(made)
+        press(made, "Appearance and browsing")
+        press(made, "Selecting a Continue watching card")
+        asked(made, ("update_settings", {"resumeOpen": "detail"}))
+        made.back_side()
+        made.back_side()
+        self.assertTrue(until(lambda: getattr(made, "refreshed", False)))
 
     def test_clear_search_history_shows_only_with_history_and_clears_with_the_tv_question(self):
         for search, shown in (
@@ -1282,6 +1318,27 @@ class StartupChooserTest(unittest.TestCase):
         self.assertIs(app.sign_in(client), True)
         self.assertEqual(client.asked, ["device"])
 
+    def test_sign_in_keeps_child_limits_before_the_first_page_is_chosen(self):
+        child = Client(me={"username": "Kid", "child": True, "catalogue": False},
+                       settings={"startView": "library"})
+        self.assertIs(app.sign_in(child), True)
+        session = RealSession(child, Art())
+        page = PanelPage(session=session)
+        page.start()
+        self.assertEqual((session.account.get("username"), session.limits),
+                         ("Kid", {"child": True, "nocatalogue": True}))
+        self.assertEqual((page.getProperty("child"), page.getProperty("nocatalogue")), ("1", "1"))
+
+        catalog = Client(me={"username": "Kid", "child": True, "catalogue": False},
+                         settings={"startView": "catalog"})
+        self.assertIs(app.sign_in(catalog), True)
+        self.assertEqual(app.start_page(catalog), HOME)
+
+        allowed = Client(me={"username": "Kid", "child": True, "catalogue": True},
+                         settings={"startView": "catalog"})
+        self.assertIs(app.sign_in(allowed), True)
+        self.assertEqual(app.start_page(allowed), 42)
+
     def test_an_expired_session_keeps_the_device_cookie_and_asks_who_is_watching(self):
         class Client:
             def __init__(self):
@@ -1346,10 +1403,39 @@ class StartupChooserTest(unittest.TestCase):
         chooser = ProfileChooser(session=session)
         chooser.onInit()
         self.assertTrue(until(lambda: "Sign out of all accounts on this device" in labels(chooser)))
-        press(chooser, "Sign out of all accounts on this device")
-        self.assertTrue(until(lambda: session.left == "auth"))
+        with mock.patch.object(app.shutil, "rmtree") as remove:
+            press(chooser, "Sign out of all accounts on this device")
+            self.assertTrue(until(lambda: session.left == "auth"))
+        remove.assert_any_call(app.ART, ignore_errors=True)
+        remove.assert_any_call(app.SUBTITLES, ignore_errors=True)
         self.assertEqual(signed_out, [True])
         self.assertIn(("forget",), client.asked)
+
+    def test_failing_to_close_artwork_does_not_skip_sign_out(self):
+        client = mock.Mock()
+        client.network.return_value = False
+
+        class Artwork:
+            def __init__(self, served):
+                pass
+
+            def close(self):
+                raise OSError("workers did not close")
+
+        class FinishedSession:
+            def __init__(self, served, art):
+                self.client, self.art = served, art
+                self.closing, self.film, self.result = False, None, "signout"
+                self.busy = threading.Lock()
+
+        with mock.patch.object(app, "connect", return_value=client), \
+                mock.patch.object(app, "sign_in", side_effect=[True, False]), \
+                mock.patch.object(app, "Session", FinishedSession), \
+                mock.patch.object(app, "Artwork", Artwork), \
+                mock.patch.object(app, "start_page", return_value=None), \
+                mock.patch.object(app, "sign_out") as sign_out:
+            app.main()
+        sign_out.assert_called_once_with(client)
 
 
 class ApiContractTest(unittest.TestCase):
@@ -1460,6 +1546,78 @@ class ApiContractTest(unittest.TestCase):
         client = ApiClient("http://box:8090")
         client._cookies = {"stremio_offline_session": "ada"}
         self.assertIsNone(client.staged_for_add())
+
+
+class AccountWritesTest(unittest.TestCase):
+    def test_queued_writes_are_rejected_after_the_account_cookie_changes(self):
+        class Headers:
+            def get_all(self, name):
+                return []
+
+            def get(self, name):
+                return None
+
+        class Answer:
+            headers = Headers()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self):
+                return b"{}"
+
+        gate, first_started, second_started = threading.Event(), threading.Event(), threading.Event()
+
+        class Opener:
+            def __init__(self):
+                self.requests = []
+
+            def open(self, request, timeout=None):
+                self.requests.append(request)
+                if len(self.requests) == 1:
+                    first_started.set()
+                    gate.wait(3)
+                return Answer()
+
+        client = ApiClient("http://box:8090")
+        client._cookies = {SESSION_COOKIE: "ada"}
+        opener = Opener()
+        client._opener = opener
+        session = RealSession(client, None)
+        errors = {}
+
+        def write(name, language):
+            if name == "second":
+                second_started.set()
+            try:
+                with session.writes:
+                    client.update_settings({"uiLanguage": language})
+            except Exception as error:
+                errors[name] = error
+
+        first = threading.Thread(target=write, args=("first", "cs"))
+        second = threading.Thread(target=write, args=("second", "de"))
+        first.start()
+        self.assertTrue(first_started.wait(3))
+        second.start()
+        self.assertTrue(second_started.wait(3))
+        time.sleep(0.05)
+
+        other = ApiClient("http://box:8090")
+        other._cookies = {SESSION_COOKIE: "bob"}
+        client.adopt(other)
+        gate.set()
+        first.join(3)
+        second.join(3)
+
+        self.assertEqual(len(opener.requests), 1)
+        self.assertEqual(opener.requests[0].get_header("Cookie"), SESSION_COOKIE + "=ada")
+        self.assertNotIn("first", errors)
+        self.assertIsInstance(errors.get("second"), ApiError)
+        self.assertEqual(errors["second"].key, "err.accountChanged")
 
 
 if __name__ == "__main__":

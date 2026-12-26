@@ -5,7 +5,7 @@ from urllib.parse import unquote_plus
 
 from . import stream
 
-MAX_ROWS = 24
+MAX_ROWS = 40
 
 
 def seconds(value):

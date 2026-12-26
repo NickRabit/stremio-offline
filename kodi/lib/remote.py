@@ -108,6 +108,10 @@ class RemoteLibraryPage(GridPage):
             try:
                 page = self.client.remote_page(self.library.get("id"), self.mode, self.parent, self.cursor, self.kind)
             except ApiError as error:
+                if not first and error.status == 409 and self.cursor:
+                    # The server's connection changed; what is already shown is left out by `seen`.
+                    self.cursor = None
+                    continue
                 if first:
                     raise
                 return self._no_more(turn, error)

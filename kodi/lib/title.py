@@ -8,7 +8,7 @@ from datetime import date
 import xbmc
 import xbmcgui
 
-from . import backends, labels, model, stream, title_extras, title_model
+from . import backends, compat, labels, model, stream, title_extras, title_model
 from .api import ApiError
 from .page import RETRY, RowsPage
 from .shell import BACK, MENU, comma, drawable, explain, language, language_name, list_item, say, say_date, text, tv
@@ -308,7 +308,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                             title_model.related_rows(self.extras, self.film_series, tv("detail_related")), turn)
         finally:
             unfinished = any(not future.done() for future in jobs)
-            pool.shutdown(wait=not unfinished and self.current(turn), cancel_futures=unfinished)
+            compat.shutdown(pool, jobs, wait=not unfinished and self.current(turn))
 
     def _show_name(self, name):
         self.setProperty("name", name)

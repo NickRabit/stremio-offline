@@ -65,6 +65,7 @@ def sign_in(client):
             except ApiError as error:
                 if error.status == 401:
                     return _device_chooser(client)
+        client.account = account
         return True
     except ApiError as error:
         if error.status != 401:
@@ -74,6 +75,7 @@ def sign_in(client):
 
 
 def _device_chooser(client):
+    client.account = None
     client.forget_session()
     try:
         answer = client.profiles()
@@ -88,7 +90,7 @@ def _device_chooser(client):
     window = Pairing("stremio-pair.xml", FOLDER, "Default", "1080i", client=client)
     window.doModal()
     if window.error:
-        say(explain(window.error))
+        say(str(window.error) if window.error.key == "storage" else explain(window.error))
     return window.done
 
 
@@ -99,21 +101,31 @@ def start_page(client, force_home=False):
         wanted = (client.settings() or {}).get("startView")
     except ApiError:
         wanted = None
+    account = getattr(client, "account", None)
+    account = account if isinstance(account, dict) else {}
+    if wanted == "catalog" and account.get("child") and account.get("catalogue") is not True:
+        wanted = None
     return {"catalog": CATALOGUE, "library": LIBRARIES}.get(wanted, HOME)
+
+
+def clear_local_data():
+    for folder in (ART, SUBTITLES):
+        shutil.rmtree(folder, ignore_errors=True)
 
 
 def sign_out(client):
     """Leaves this account; the others remembered on the device stay, as on the TV."""
     try:
-        left = (client.sign_out() or {}).get("remaining", 0)
-    except ApiError:
-        left = None
-    if left == 0:
-        client.forget()
-    else:
-        client.forget_session()
-    for folder in (ART, SUBTITLES):
-        shutil.rmtree(folder, ignore_errors=True)
+        try:
+            left = (client.sign_out() or {}).get("remaining", 0)
+        except ApiError:
+            left = None
+        if left == 0:
+            client.forget()
+        else:
+            client.forget_session()
+    finally:
+        clear_local_data()
 
 
 def main():
@@ -147,7 +159,10 @@ def main():
         # The last position is still on its way to the server.
         if session.busy.acquire(timeout=15):
             session.busy.release()
-        session.art.close()
+        try:
+            session.art.close()
+        except Exception:
+            pass
         if session.result == "close":
             return
         if session.result == "profile":

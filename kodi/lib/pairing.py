@@ -45,6 +45,8 @@ def _refusal(error):
         return tv("tv_err_too_many") % _seconds(error)
     if error.status == 409 and error.key == "err.tooManyAccounts":
         return text(32182)
+    if error.status == 403 and error.key == "err.restricted":
+        return tv("err_restricted")
     if error.key == "err.signInUnavailable":
         return tv("err_sign_in_unavailable")
     if error.key == "err.noAccount":
@@ -356,7 +358,20 @@ class Pairing(xbmcgui.WindowXMLDialog):
         if client is not self.client:
             adopt = getattr(self.client, "adopt", None)
             if callable(adopt):
-                adopt(client)
+                try:
+                    adopt(client)
+                except OSError:
+                    with self._lock:
+                        self._winner = None
+                        self._token = None
+                        self._busy = False
+                        self._closed = True
+                        self.done = False
+                        self.error = ApiError(0, "storage", text(32183))
+                    self.gone.set()
+                    self._discard(client)
+                    self.close()
+                    return False
         if source == "sign-in" and token:
             self._cancel_code(token)
         with self._lock:
@@ -397,10 +412,14 @@ class Pairing(xbmcgui.WindowXMLDialog):
             with self._lock:
                 if self._closed or self._winner:
                     return
-                self._closed = True
-                self.error = error
+                self._token = None
             self.gone.set()
-            self.close()
+            self.clearProperty("code")
+            self.clearProperty("qr")
+            self.clearProperty("expires")
+            self.clearProperty("status")
+            self.clearProperty("hint")
+            self.setProperty("error", _refusal(error))
         except Exception as error:
             log("pairing failed: %s" % type(error).__name__, xbmc.LOGERROR)
             with self._lock:

@@ -31,7 +31,7 @@ def _rows():
         one = row(index, left=HERE, width=WIDTH)
         out += one.replace("</height>", "</height>" + fade % (0, above % index) + fade % (55, "!%s + !String.IsEqual(Window.Property(top),%d)" % (above % index, index)), 1)
     return ('<control type="group" id="50"><left>%d</left><top>%d</top><width>%d</width><height>%d</height><visible>String.IsEqual(Window.Property(state),ready)</visible>%s'
-            '<control type="grouplist" id="51"><left>0</left><top>0</top><width>%d</width><height>%d</height><orientation>vertical</orientation><itemgap>0</itemgap>%s</control></control>') % (
+            '<control type="grouplist" id="60"><left>0</left><top>0</top><width>%d</width><height>%d</height><orientation>vertical</orientation><itemgap>0</itemgap>%s</control></control>') % (
         LEFT - MARGIN_X, ROWS_TOP, WIDTH, 1080 - ROWS_TOP, moves, WIDTH, model.MAX_ROWS * row_height(False), out)
 
 

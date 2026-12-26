@@ -9,6 +9,45 @@ from .playing import Left, Refused, play
 from .shell import FOLDER, explain, log, say, text
 
 
+class _Writes:
+    """Serialises writes and keeps each one on the account that opened the session."""
+
+    def __init__(self, client):
+        self._lock = threading.Lock()
+        self._guard = None
+        auth_epoch = getattr(client, "auth_epoch", None)
+        self._epoch = auth_epoch() if callable(auth_epoch) else None
+        self._client = client
+
+    def __enter__(self):
+        self._lock.acquire()
+        if self._epoch is not None:
+            self._guard = self._client.expected_auth(self._epoch)
+            try:
+                self._guard.__enter__()
+            except BaseException:
+                self._lock.release()
+                raise
+        return self
+
+    def __exit__(self, kind, error, trace):
+        try:
+            if self._guard is not None:
+                return self._guard.__exit__(kind, error, trace)
+        finally:
+            self._guard = None
+            self._lock.release()
+
+    def acquire(self, *args, **kwargs):
+        return self._lock.acquire(*args, **kwargs)
+
+    def release(self):
+        self._lock.release()
+
+    def locked(self):
+        return self._lock.locked()
+
+
 class Session:
     def __init__(self, client, art):
         self.client = client
@@ -23,13 +62,20 @@ class Session:
         self._asked = 0
         self.waiting = threading.Lock()
         # Held while a change goes to the server, so a page that reads next sees it.
-        self.writes = threading.Lock()
+        self.writes = _Writes(client)
         self.closing = False
         # While another account signs in on this device the server drops the session on the screen.
         self.handing = False
         self.result = "close"
         self._windows = []
         self.account = None
+        self.limits = {}
+        self.limit(getattr(client, "account", None))
+
+    def limit(self, account):
+        self.account = account if isinstance(account, dict) else {}
+        child = bool(self.account.get("child"))
+        self.limits = {"child": child, "nocatalogue": child and self.account.get("catalogue") is not True}
 
     def show(self, kind, xml, **about):
         """Opens a window and returns once the person has left it: None, or the section they chose in
@@ -43,6 +89,10 @@ class Session:
         if self.closing and self._windows:
             self._windows[-1].close()
         return getattr(window, "going", None)
+
+    def on_top(self, window):
+        """True while nothing of ours lies over `window`."""
+        return bool(self._windows) and self._windows[-1] is window
 
     def leave(self, result):
         """Closes everything; `result` says why: close, signout, auth or profile."""

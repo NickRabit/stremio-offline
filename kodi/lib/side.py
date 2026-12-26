@@ -21,6 +21,7 @@ class Menu:
     def __init__(self, title, options, note, left):
         self.title, self.options, self.note, self.left = title, options, note, left
         self.at = None
+        self.focus = None
 
 
 class Side:
@@ -52,6 +53,7 @@ class Side:
                 return False
             if menu is self._menus[-1] and menu.options:
                 menu.at = self._side_at()
+                menu.focus = menu.options[menu.at]["label"] if 0 <= menu.at < len(menu.options) else None
             menu.options = options
             menu.note = menu.note if note is None else note
             menu.title = title or menu.title
@@ -120,7 +122,10 @@ class Side:
             control.reset()
             control.addItems(items)
             if items:
+                focus, menu.focus = menu.focus, None
                 at = menu.at if menu.at is not None and menu.at >= 0 else next((at for at, one in enumerate(options) if one["on"]), 0)
+                if focus is not None:
+                    at = next((at for at, one in enumerate(options) if one["label"] == focus), at)
                 control.selectItem(min(at, len(items) - 1))
         xbmc.sleep(50)
         if self.side_open(menu):

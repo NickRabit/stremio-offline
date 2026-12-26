@@ -10,7 +10,7 @@ from . import labels, model
 from .api import ApiError
 from .page import FIRST_LIST, RETRY, RowsPage
 from .sections import CATALOGUE, FAVOURITES, HOME, LIBRARIES, RAIL, RESUME, Railed, page_of
-from .shell import facts, monitor, tv
+from .shell import facts, log, monitor, tv
 
 CONTENT = 50
 WHOLE = {"catalogue": CATALOGUE, "libraries": LIBRARIES, "resume": RESUME, "favourites": FAVOURITES}
@@ -58,7 +58,7 @@ class Slot:
         self.row, self.state, self.partial = row, READY, row.get("partial") is True
         self.cards = model.row_cards(row, words)
 
-    def drawn(self, words):
+    def drawn(self, words, limits=None):
         """The row as the page shows it, or None when there is nothing to show."""
         retry = _tile(name=words("home_retry"), retry=self.id, key="retry", face="reset")
         cards, note = self.cards, ""
@@ -71,6 +71,10 @@ class Slot:
         elif self.partial:
             cards, note = cards + [retry], words("home_partial")
         whole = model.whole_row(self.id, self.row.get("hasMore")) if self.cards else None
+        limits = limits or {}
+        if whole and limits.get("child") and whole[0] != "libraries" and not (
+                whole[0] == "catalogue" and not limits.get("nocatalogue")):
+            whole = None
         if whole:
             cards = cards + [_tile(name=words("detail_row_show_all"), whole=whole, key="whole", face="show-all")]
         if not cards:
@@ -100,6 +104,7 @@ class Home(Railed, RowsPage):
         self._moved = threading.Event()
         self._key = None
         self._metas = {}
+        self._omitted_rows = 0
 
     # Loading
 
@@ -141,7 +146,7 @@ class Home(Railed, RowsPage):
         if self.shown:
             xbmc.sleep(50)
             self.setFocusId(FIRST_LIST)
-            self.moved()
+            self.moved(False)
         own = [slot.id for slot in slots if not slot.catalogue and slot.id != "because"]
         near = [slot.id for slot in slots if slot.catalogue][:FIRST_CATALOGUES]
         for ids in (own, ["because"] if any(slot.id == "because" for slot in slots) else [], near):
@@ -155,6 +160,9 @@ class Home(Railed, RowsPage):
             self.limit(account)
             if account.get("child"):
                 self.setProperty("empty", tv("home_child_empty_text"))
+            with self.lock:
+                if self.slots:
+                    self._draw()
         except ApiError as error:
             if error.status == 401:
                 raise
@@ -174,15 +182,21 @@ class Home(Railed, RowsPage):
             self._draw()
         rows, failed = {}, False
         try:
-            rows = self.client.home(list(ids)).get("rows") or {}
+            answer = self.client.home(list(ids))
+            rows = answer.get("rows") or {} if isinstance(answer, dict) else {}
+            order = answer.get("order") if isinstance(answer, dict) and isinstance(answer.get("order"), list) else None
         except ApiError as error:
             if error.status == 401:
                 raise
             failed = True
+            rows, order = {}, None
         again = []
+        added = []
         with self.lock:
             if not self.current(turn):
                 return
+            if order is not None:
+                added = self._reconcile(order)
             for slot in self.slots:
                 if asked.get(slot.id) == slot.claim:
                     slot.take(rows.get(slot.id), tv)
@@ -196,6 +210,29 @@ class Home(Railed, RowsPage):
             self._later(turn, PARTIAL_WAIT, again)
         elif kept and tries < len(REFRESH_WAITS):
             self._later(turn, REFRESH_WAITS[tries], list(ids), tries + 1)
+        if added and self.current(turn):
+            self.work(self._ask, added)
+
+    def _reconcile(self, order):
+        """Puts the slots in the server's order, keeping what is already known for rows that remain."""
+        old = {slot.id: slot for slot in self.slots}
+        slots, added, seen = [], [], set()
+        for entry in order:
+            if not isinstance(entry, dict) or not entry.get("id") or entry["id"] == "confirm":
+                continue
+            own = str(entry["id"])
+            if own in seen:
+                continue
+            seen.add(own)
+            if own in old:
+                slot = old[own]
+                slot.entry = entry
+            else:
+                slot = Slot(entry)
+                added.append(own)
+            slots.append(slot)
+        self.slots = slots
+        return added
 
     def _later(self, turn, wait, ids, tries=0):
         if not monitor.waitForAbort(wait) and self.current(turn):
@@ -237,7 +274,14 @@ class Home(Railed, RowsPage):
 
     def _draw(self):
         """Shows the rows as they are known now. Call with `lock` held."""
-        rows = [row for row in (slot.drawn(tv) for slot in self.slots) if row][:model.MAX_ROWS]
+        limits = getattr(self.session, "limits", {})
+        all_rows = [row for row in (slot.drawn(tv, limits) for slot in self.slots) if row]
+        omitted = max(0, len(all_rows) - model.MAX_ROWS)
+        if omitted != self._omitted_rows:
+            self._omitted_rows = omitted
+            if omitted:
+                log("Home has %d rows; showing the first %d" % (len(all_rows), model.MAX_ROWS))
+        rows = all_rows[:model.MAX_ROWS]
         self._arrange(rows)
         nothing = not rows and all(slot.state in (READY, FAILED) for slot in self.slots)
         self.setProperty("state", "empty" if nothing else "ready")
@@ -283,9 +327,9 @@ class Home(Railed, RowsPage):
     def onFocus(self, control):
         if 0 <= control - FIRST_LIST < len(self.shown):
             self.setProperty("top", str(control - FIRST_LIST))
-        self.moved()
+        self.moved(focus=True)
 
-    def moved(self):
+    def moved(self, reveal=True, focus=False):
         """Tells the panel about the chosen card: at once what the card knows, the rest after a moment."""
         with self.lock:
             at = self._row()
@@ -295,6 +339,8 @@ class Home(Railed, RowsPage):
             place = self.getControl(FIRST_LIST + at).getSelectedPosition()
             card = row["cards"][place] if 0 <= place < len(row["cards"]) else None
         if not card or card.get("blank") or card.get("face"):
+            if focus:
+                self._reveal()
             return
         key = "%s %s" % (row["id"], card["key"])
         with self._panel:
@@ -307,8 +353,9 @@ class Home(Railed, RowsPage):
                                 ("hero.bar", "bar%02d.png" % max(1, round(card["percent"] / 5)) if card["percent"] else ""),
                                 ("hero.watched", tv("tv_detail_watched") % card["percent"] if card["percent"] else "")):
                 self.setProperty(name, value)
+        if reveal:
+            self._reveal()
         self._moved.set()
-        self._reveal()
 
     def hero_part(self, key, name, value):
         with self._panel:
@@ -354,7 +401,7 @@ class Home(Railed, RowsPage):
 
     def acted(self, action):
         if not self.rail_action(action):
-            self.moved()
+            self.moved(focus=True)
 
     def content(self):
         if self.shown:

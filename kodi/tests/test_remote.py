@@ -111,6 +111,26 @@ class LibraryTest(unittest.TestCase):
         self.assertEqual([one["id"] for one in page.cards], ["t0", "t1", "t2", "t3", "t4", "t5", "t6"])
         self.assertEqual([one["id"] for one in pages[0]["items"]], ["t7"])
 
+    def test_a_rejected_cursor_restarts_the_listing_without_it(self):
+        calls = []
+
+        def answer(own, mode, parent, cursor, kind):
+            calls.append(cursor)
+            if cursor is None:
+                first = calls.count(None) == 1
+                return {"items": [item("t%d" % n, "movie", "T%d" % n) for n in range(30)],
+                        "cursor": "old" if first else "current"}
+            if cursor == "old":
+                raise ApiError(409, "library.staleCursor", "Stale")
+            return {"items": [item("t%d" % n, "movie", "T%d" % n) for n in range(30, 34)]}
+
+        page = self.open(library(), answer)
+        self.assertTrue(until(lambda: len(page.cards) == 30 and not page._busy))
+        page.getControl(100).at = 29
+        page.onAction(MOVE)
+        self.assertTrue(until(lambda: len(page.cards) == 34 and page.done and not page._busy))
+        self.assertEqual(calls, [None, "old", None, "current"])
+
     def test_a_library_opens_as_titles_or_folders_and_a_folder_lists_what_is_in_it(self):
         for found, parent, mode in (
                 (library(mode="folders"), None, "folders"), (library(mode=None), None, "titles"),

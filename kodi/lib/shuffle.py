@@ -384,6 +384,8 @@ def _card_target(page, card, at):
             return {"kind": "remote", "library": library, "parent": card["parent"], "title": str(card.get("name") or "")}
         return None
     if isinstance(page, LocalPage):
+        if card.get("group") is not None:
+            return None
         if ref and ref[0] == "local" and isinstance(ref[1], str):
             return {"kind": "local", "path": ref[1], "title": str(card.get("name") or "")}
         folder = card.get("group") is not None or (card.get("open") and card.get("origin") is None and not ref)

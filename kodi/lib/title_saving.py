@@ -365,7 +365,7 @@ class TitleSaving:
             if error.status == 401:
                 raise
             return None, error
-        order = saving.source_order(settings, profiles)
+        order = getattr(self, "_source_order", "") or self.client.source_order()
         sources = model.arrange(raws, order)
         chosen = model.choose(sources, self._known_position(target["key"]), self._origin(target))
         return (chosen if chosen and (not copyable_only or chosen.get("queue")) else None), None

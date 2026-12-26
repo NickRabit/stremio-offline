@@ -512,6 +512,7 @@ class SearchPage(GridPage):
             self.restart_waiting = False
             self._loading_more = False
             self._retries = set()
+            self._last_more_revision = None
             self._poll_epoch += 1
             self.complete_since = None
             if fresh_layout:
@@ -569,11 +570,9 @@ class SearchPage(GridPage):
         if not isinstance(answer, dict) or not isinstance(answer.get("id"), str) or not answer["id"] or not isinstance(answer.get("snapshot"), dict):
             self._hard_failure(ApiError(0, "", "Incomplete search answer"), generation)
             return
-        with self.lock:
-            self.session_id = answer["id"]
-            self.session_current = True
-            self.restart_waiting = False
-        self._apply_snapshot(answer["snapshot"], fresh_layout)
+        if not self._apply_snapshot(answer["snapshot"], fresh_layout, turn, generation, answer["id"], True):
+            self._delete(answer["id"])
+            return
         if self.current(turn) and generation == self.generation and self._record_on_answer:
             self._record_on_answer = False
             self.work(self._record_job, query)
@@ -682,20 +681,25 @@ class SearchPage(GridPage):
                 return
             self.failures = 0
             self.restart_depth = 0
-            self._recover()
+            if not self._recover(turn, generation, search_id):
+                return
             if isinstance(answer, dict) and answer.get("changed") is True and isinstance(answer.get("snapshot"), dict):
-                self._apply_snapshot(answer["snapshot"], False)
+                if not self._apply_snapshot(answer["snapshot"], False, turn, generation, search_id):
+                    return
                 continue
             with self.lock:
                 delay = search_model.poll_delay(self.snapshot, self.complete_since, time.monotonic())
             self._wait(delay)
 
-    def _recover(self):
+    def _recover(self, turn, generation, search_id):
         with self.lock:
+            if not self.current(turn) or generation != self.generation or self.session_id != search_id:
+                return False
             self.error = None
-        self.clearProperty("problem")
-        if self.getProperty("state") == "failed":
-            self.setProperty("state", "ready")
+            self.clearProperty("problem")
+            if self.getProperty("state") == "failed":
+                self.setProperty("state", "ready")
+        return True
 
     def _expired(self, generation):
         with self.lock:
@@ -717,39 +721,57 @@ class SearchPage(GridPage):
         elif not restart:
             self.failed(tv("tv_global_search_restart_failed"))
 
-    def _apply_snapshot(self, snapshot, fresh_layout):
+    def _apply_snapshot(self, snapshot, fresh_layout, turn, generation, search_id=None, starting=False):
         if not isinstance(snapshot, dict):
-            return
+            return False
         with self.lock:
-            if not self.current(self.turn):
-                return
-            clusters = [one for one in snapshot.get("clusters") or [] if isinstance(one, dict) and one.get("key")]
-            unidentified = [one for one in snapshot.get("unidentified") or [] if isinstance(one, dict) and one.get("key")]
-            aliases = [one for one in snapshot.get("aliases") or [] if isinstance(one, dict)]
-            old_snapshot = self.snapshot if isinstance(self.snapshot, dict) else {}
-            old_order, old_clusters = list(self.order), old_snapshot.get("clusters") or []
-            previous_state = old_snapshot.get("state")
-            if snapshot.get("state") == "complete" and previous_state != "complete":
-                self.complete_since = time.monotonic()
-            elif snapshot.get("state") != "complete":
-                self.complete_since = None
-            adopt = fresh_layout or not self.interacted
-            self.order = [one["key"] for one in clusters] if adopt else search_model.merge_order(old_order, clusters, aliases)
-            self.unidentified_order = ([one["key"] for one in unidentified] if adopt
-                                       else search_model.merge_order(self.unidentified_order, unidentified, aliases))
-            self.focus_anchor = search_model.retained_focus_anchor(
-                self.focus_anchor, old_order, old_clusters, clusters, aliases
-            )
-            self.snapshot = snapshot
-            revision = snapshot.get("revision")
-            if isinstance(revision, int) and not isinstance(revision, bool):
-                self.revision = revision
-            self.previous_query = False
-            self.error = None
-            self.loading = False
-            self.setProperty("state", "ready")
-            self.clearProperty("problem")
+            if not self.current(turn) or generation != self.generation:
+                return False
+            if starting:
+                self.session_id = search_id
+                self.session_current = True
+                self.restart_waiting = False
+            elif search_id is not None and (not self.session_current or self.session_id != search_id):
+                return False
+            self._store_snapshot(snapshot, fresh_layout)
         self._draw_results()
+        return True
+
+    def _store_snapshot(self, snapshot, fresh_layout):
+        """Replaces the snapshot and its display state. Call with `lock` held."""
+        clusters = [one for one in snapshot.get("clusters") or [] if isinstance(one, dict) and one.get("key")]
+        unidentified = [one for one in snapshot.get("unidentified") or [] if isinstance(one, dict) and one.get("key")]
+        aliases = [one for one in snapshot.get("aliases") or [] if isinstance(one, dict)]
+        old_snapshot = self.snapshot if isinstance(self.snapshot, dict) else {}
+        old_order, old_clusters = list(self.order), old_snapshot.get("clusters") or []
+        old_unidentified_order = list(self.unidentified_order)
+        old_unidentified = old_snapshot.get("unidentified") or []
+        previous_state = old_snapshot.get("state")
+        if snapshot.get("state") == "complete" and previous_state != "complete":
+            self.complete_since = time.monotonic()
+        elif snapshot.get("state") != "complete":
+            self.complete_since = None
+        adopt = fresh_layout or not self.interacted
+        self.order = [one["key"] for one in clusters] if adopt else search_model.merge_order(old_order, clusters, aliases)
+        self.unidentified_order = ([one["key"] for one in unidentified] if adopt
+                                   else search_model.merge_order(self.unidentified_order, unidentified, aliases))
+        focus_order, focus_clusters = (
+            (old_unidentified_order + old_order, old_unidentified + old_clusters)
+            if self.unidentified_open else (old_order, old_clusters)
+        )
+        self.focus_anchor = search_model.retained_focus_anchor(
+            self.focus_anchor, focus_order, focus_clusters,
+            unidentified + clusters if self.unidentified_open else clusters, aliases
+        )
+        self.snapshot = snapshot
+        revision = snapshot.get("revision")
+        if isinstance(revision, int) and not isinstance(revision, bool):
+            self.revision = revision
+        self.previous_query = False
+        self.error = None
+        self.loading = False
+        self.setProperty("state", "ready")
+        self.clearProperty("problem")
 
     def _draw_results(self):
         close_source = False
@@ -840,6 +862,8 @@ class SearchPage(GridPage):
             return
         snapshot = search_model.legacy_snapshot(answer)
         with self.lock:
+            if not self.current(turn) or generation != self.generation:
+                return
             if cursor and isinstance(self.snapshot, dict):
                 old = [one for one in self.snapshot.get("clusters") or [] if isinstance(one, dict)]
                 seen = {one.get("key") for one in old}
@@ -850,7 +874,8 @@ class SearchPage(GridPage):
             self._legacy_cursor = next_cursor
             self._legacy_has_more = bool(isinstance(answer, dict) and answer.get("hasMore") is True and next_cursor and next_cursor != before)
             self._legacy_loading_more = False
-        self._apply_snapshot(snapshot, fresh_layout)
+            self._store_snapshot(snapshot, fresh_layout)
+        self._draw_results()
         if fresh_layout and self.current(turn) and generation == self.generation and self._record_on_answer:
             self._record_on_answer = False
             self.work(self._record_job, query)
@@ -1023,15 +1048,21 @@ class SearchPage(GridPage):
             if not isinstance(path, str) or not path:
                 say(tv("tv_global_search_open_failed"))
                 return
-            card["page"] = ("local", path)
+            card["page"] = ("file" if locator.get("itemKind") == "file" else "local", path)
         elif kind == "remote":
             library, item = locator.get("libraryId"), locator.get("itemId")
             if not isinstance(library, str) or not library or not isinstance(item, str) or not item:
                 say(tv("tv_global_search_open_failed"))
                 return
-            card["page"] = ("remote", library, item)
-            card["kind"] = "remote"
-            card["itemType"] = locator.get("itemType") or member.get("kind") or ""
+            item_type = locator.get("itemType") or member.get("kind") or ""
+            if item_type == "folder":
+                card["page"] = ("remote-library", {"id": library, "name": str(member.get("sourceLabel") or "")})
+                card["parent"] = item
+                card["kind"] = "folder"
+            else:
+                card["page"] = ("remote", library, item)
+                card["kind"] = "remote"
+                card["itemType"] = item_type
         else:
             say(tv("tv_global_search_open_failed"))
             return
@@ -1231,6 +1262,7 @@ class SearchPage(GridPage):
             self._record_on_answer = False
             self._loading_more = False
             self._retries = set()
+            self._last_more_revision = None
             self._legacy = False
             self._legacy_cursor = None
             self._legacy_has_more = False

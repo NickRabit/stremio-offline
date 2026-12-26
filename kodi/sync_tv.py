@@ -118,6 +118,7 @@ STRINGS = (
     "err_person_unavailable",
     "err_profile_unavailable",
     "err_quota_spent",
+    "err_restricted",
     "err_sign_in_banned",
     "err_sign_in_banned_permanent",
     "err_sign_in_unavailable",

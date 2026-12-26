@@ -186,6 +186,18 @@ class ListsTest(unittest.TestCase):
         self.assertTrue(until(lambda: not page.pinning))
         self.assertEqual(page.getProperty("lead"), "Unpin from Home")
 
+    def test_a_revoked_or_missing_list_is_cleared_and_closed_when_coming_back(self):
+        for status in (403, 404):
+            with self.subTest(status=status):
+                card = {"name": "Mine", "page": ("list", "m"), "pinned": False}
+                answer = {"list": {"id": "m", "name": "Mine"}, "items": [{"type": "movie", "id": "tt1", "name": "One"}], "total": 1}
+                page = opened(ListPage, {"list_titles": answer}, card=card)
+                page.client.answers["list_titles"] = ApiError(status, "list.gone", "Gone")
+                page.onInit()
+                self.assertTrue(until(lambda: page.gone))
+                self.assertEqual(page.cards, [])
+                self.assertEqual(page.getControl(100).items, [])
+
     def test_back_goes_to_the_rail_first_and_out_of_an_inner_page(self):
         page = opened(ListsPage, {"lists": {"lists": self.LISTS}})
         page.onAction(Action(92))

@@ -474,6 +474,39 @@ class PairingCodeTest(unittest.TestCase):
         self.assertEqual(adopted, [{DEVICE_COOKIE: "device-only", SESSION_COOKIE: "login-session:bob"}])
 
 
+class PairingFailureTest(unittest.TestCase):
+    def test_a_refused_pairing_start_leaves_password_sign_in_available(self):
+        for error in (
+            ApiError(403, "err.restricted", "This instance is in restricted mode."),
+            ApiError(429, "err.tooManyAttempts", "Too many attempts.", data={"seconds": 12}),
+        ):
+            client = FakeAuth(pair_start=error, login=lambda username, password: {"username": username},
+                              me={"username": "bob"})
+            page = window(client, on_init=True)
+            self.assertTrue(until(lambda: page.getProperty("error") == pairing._refusal(error)),
+                            page.properties)
+            self.assertFalse(page._closed)
+            self.assertFalse(page.done)
+            fields(page, Dialog(), "bob", "secret")
+            self.assertTrue(until(lambda: page.done), page.properties)
+
+    def test_a_cookie_write_failure_closes_with_a_storage_error(self):
+        client = FakeAuth(login=lambda username, password: {"username": username}, me={"username": "bob"})
+
+        def refuse(other):
+            client.calls.append(("adopt", dict(other.cookies)))
+            raise OSError("disk full")
+
+        client.adopt = refuse
+        page = window(client)
+        fields(page, Dialog(), "bob", "secret")
+        self.assertTrue(until(lambda: page._closed and page.error is not None))
+        self.assertIsNone(page._winner)
+        self.assertFalse(page.done)
+        self.assertEqual((page.error.key, str(page.error)), ("storage", text(32183)))
+        self.assertNotIn(SESSION_COOKIE, page.client.cookies)
+
+
 class LoginApiTest(unittest.TestCase):
     class Capture(ApiClient):
         def __init__(self, *answers):

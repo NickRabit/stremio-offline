@@ -202,6 +202,24 @@ class LocalShuffleTest(unittest.TestCase):
         self.assertTrue(until(lambda: page.session.played))
         self.assertIn(("start_shuffle", "Films/Heat"), client.asked)
 
+    def test_a_film_collection_offers_no_random_play(self):
+        collection = {"kind": "series", "path": "Films/Saga", "seriesId": 7, "name": "Saga",
+                      "filmCount": 3, "posters": ["/one", "/two"]}
+        client = Client(**local_answers(library={"path": "Films", "items": [collection], "total": 1, "pending": False}))
+        page = local_page(client)
+        self.assertTrue(ready(page))
+        page.setFocusId(100)
+        page.getControl(100).at = 0
+        page.onAction(MENU)
+        labels = [one.label for one in page.getControl(90).items] if page.side_open() else []
+        self.assertNotIn("Play random", labels)
+        self.assertNotIn("start_shuffle", [call[0] for call in client.asked])
+
+        inside = LocalPage(session=TrackingSession(client), card={"name": "Saga", "page": ("local", "Films"), "group": 7})
+        inside.onInit()
+        self.assertTrue(ready(inside))
+        self.assertEqual(inside.getProperty("second"), "")
+
     def test_a_late_start_answer_after_close_plays_nothing(self):
         gate, started = threading.Event(), threading.Event()
 

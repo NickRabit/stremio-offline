@@ -136,6 +136,15 @@ class FeedPage(GridPage):
         except ApiError as error:
             if error.status == 401:
                 raise
+            if error.status in (403, 404):
+                leave = False
+                with self.lock:
+                    if self.current(turn):
+                        self._clear()
+                        self.name = ""
+                        leave = True
+                if leave:
+                    self.close()
         finally:
             self._release(turn)
 

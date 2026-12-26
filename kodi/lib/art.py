@@ -5,6 +5,7 @@ import os
 import threading
 from concurrent.futures import ThreadPoolExecutor
 
+from . import compat
 from .api import ApiError
 from .shell import ART
 
@@ -16,6 +17,8 @@ class Artwork:
         self.client = client
         self.pool = ThreadPoolExecutor(6)
         self.count = 0
+        self._pending = set()
+        self._pending_lock = threading.Lock()
         os.makedirs(ART, exist_ok=True)
         self._trim()
 
@@ -36,7 +39,14 @@ class Artwork:
     def put(self, item, kind, address):
         # With secure mode off the server names outside addresses; those are left out.
         if address and self.client.url(address):
-            self.pool.submit(self._put, item, kind, address)
+            future = self.pool.submit(self._put, item, kind, address)
+            with self._pending_lock:
+                self._pending.add(future)
+            future.add_done_callback(self._forget)
+
+    def _forget(self, future):
+        with self._pending_lock:
+            self._pending.discard(future)
 
     def _put(self, item, kind, address):
         path = os.path.join(ART, hashlib.sha256((self.client.base + address).encode("utf-8")).hexdigest()[:32])
@@ -55,4 +65,6 @@ class Artwork:
             pass
 
     def close(self):
-        self.pool.shutdown(wait=False, cancel_futures=True)
+        with self._pending_lock:
+            pending = list(self._pending)
+        compat.shutdown(self.pool, pending, wait=False)

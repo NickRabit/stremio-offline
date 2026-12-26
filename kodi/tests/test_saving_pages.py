@@ -125,6 +125,39 @@ class SavingPageTest(unittest.TestCase):
         self.assertTrue(until(lambda: not page.side_open()))
         self.assertIn("Waiting for Real-Debrid.", Dialog.said)
 
+    def test_selected_source_uses_the_same_effective_order_as_play(self):
+        large = stream("large", name="Large", behaviorHints={"videoSize": 4_000_000_000})
+        small = stream("small", name="Small", behaviorHints={"videoSize": 1_000_000_000})
+        page = title(
+            FILM, me={"child": False}, sources=[large, small], source_order="size-asc",
+            source_profiles=RULES, settings={**SETTINGS, "streamSort": "size-desc"},
+            libraries=LIBS, addons=[], stream_sources=[],
+        )
+        self.settled(page)
+        self.open_title_panel(page)
+        self.assertIn("1.0 GB", page.getControl(90).items[0].label2)
+        self.assertNotIn("4.0 GB", page.getControl(90).items[0].label2)
+
+    def test_a_late_selected_source_does_not_move_focus_to_another_action(self):
+        gate = threading.Event()
+
+        def sources(*args):
+            gate.wait(3)
+            return [stream()]
+
+        page = title(
+            FILM, me={"child": False}, sources=sources, source_profiles=RULES, settings=SETTINGS,
+            libraries=LIBS, addons=[], stream_sources=[],
+        )
+        self.settled(page)
+        page.onClick(26)
+        self.assertTrue(until(lambda: "Balanced" in labels(page)), labels(page))
+        control = page.getControl(90)
+        control.selectItem(labels(page).index("Balanced"))
+        gate.set()
+        self.assertTrue(until(lambda: "Selected source" in labels(page)), labels(page))
+        self.assertEqual(control.getListItem(control.getSelectedPosition()).label, "Balanced")
+
     def test_no_writable_library_is_named_in_the_nested_list_and_on_exact_source(self):
         page = title(
             FILM, me={"child": False}, sources=[stream()], source_profiles=RULES, settings=SETTINGS,

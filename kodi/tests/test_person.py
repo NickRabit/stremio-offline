@@ -55,6 +55,10 @@ class Session:
         self.client, self.during, self.shown = client, during, []
         self.art, self.closing, self.left, self.account = Art(), False, None, None
         self.busy, self.writes = threading.Lock(), threading.Lock()
+        self.covered = False
+
+    def on_top(self, window):
+        return not self.covered
 
     def show(self, kind, xml, **about):
         self.shown.append((kind, xml, about))
@@ -166,6 +170,36 @@ class PersonPageTest(unittest.TestCase):
             page.onClick(page.getFocusId())
             self.assertEqual(len(session.shown), 2)
             self.assertEqual(session.shown[1][2]["card"]["open"], {"type": "movie", "id": "tt20"})
+
+    def test_a_found_title_opens_nothing_once_the_person_has_moved_on(self):
+        found = filmography(sections=[{"key": "acting", "titles": [
+            person_title("movie", 20, "tmdb:20", "First"), person_title("movie", 10, "tt10", "Second"),
+        ]}])
+
+        def other_card(page, session):
+            page.getControl(100).at = 1
+
+        def other_button(page, session):
+            page.setFocusId(21)
+
+        def other_window(page, session):
+            session.covered = True
+
+        for move in (other_card, other_button, other_window):
+            gate, builtins = threading.Event(), []
+            session = Session(Client(person=found, person_title=lambda *_: gate.wait(3) and {"id": "tt20"}))
+            page = PersonPage(session=session, person={"id": 138, "name": "Quentin Tarantino"})
+            page.onInit()
+            self.ready(page)
+            page.setFocusId(100)
+            with mock.patch.object(person_module.xbmc, "executebuiltin", side_effect=builtins.append):
+                page.onClick(100)
+                move(page, session)
+                where = page.getFocusId(), page.getControl(100).at
+                gate.set()
+                self.assertTrue(until(lambda: page.cards[0].get("resolved") and page.opening is None))
+                time.sleep(0.1)
+            self.assertEqual((builtins, where), ([], (page.getFocusId(), page.getControl(100).at)), move.__name__)
 
     def test_a_title_without_imdb_shows_the_tv_note(self):
         found = filmography(sections=[{"key": "acting", "titles": [
@@ -336,9 +370,7 @@ class PersonNavigationTest(unittest.TestCase):
         title = self.title_page(session, [{"id": 1, "name": "Other"}, person])
 
         def during(page):
-            self.assertTrue(until(lambda: builtins == ["Action(Select)"]))
-            self.assertEqual(page.getFocusId(), 21)
-            page.onClick(page.getFocusId())
+            self.assertTrue(until(lambda: page.gone))
 
         session.during = during
         with mock.patch.object(person_module.xbmc, "executebuiltin", side_effect=builtins.append):

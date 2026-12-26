@@ -219,13 +219,14 @@ class PersonPage(GridPage):
             return
         self.fallback = True
         self.setProperty("state", "ready")
-        self._wake(SEARCH)
+        self._leave_search()
 
-    def _wake(self, control):
-        """Queue OK on `control`, so the worker never opens a window itself."""
-        self.setFocusId(control)
+    def _wake(self, turn, card):
+        """Presses OK on `card`, so the worker never opens a window itself. Whoever has moved on is left alone."""
         xbmc.sleep(50)
-        xbmc.executebuiltin("Action(Select)")
+        if (self.current(turn) and self.session.on_top(self) and self.getFocusId() == LIST
+                and self._selected_card() is card):
+            xbmc.executebuiltin("Action(Select)")
 
     def _leave_search(self):
         if not self.name:
@@ -280,9 +281,8 @@ class PersonPage(GridPage):
             card["imdb"] = _name(answer, "imdb")
             card["resolved"] = True
             self.opening = None
-            select = next((at for at, one in enumerate(self.sections[self.active]["cards"]) if one is card), 0)
-            self._show_cards(select)
-        self._wake(LIST)
+            self._show_cards()
+        self._wake(turn, card)
 
     def _title_failed(self, turn, key, words):
         with self.lock:

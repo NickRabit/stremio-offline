@@ -80,9 +80,13 @@ class Railed(SettingsMixin):
 
     def limit(self, account):
         """A child sees fewer sections, as on the TV."""
-        self.session.account = account if isinstance(account, dict) else {}
-        child = bool(account.get("child"))
-        self.session.limits = {"child": child, "nocatalogue": child and account.get("catalogue") is not True}
+        limit = getattr(self.session, "limit", None)
+        if callable(limit):
+            limit(account)
+        else:
+            self.session.account = account if isinstance(account, dict) else {}
+            child = bool(account.get("child"))
+            self.session.limits = {"child": child, "nocatalogue": child and account.get("catalogue") is not True}
         self.draw_rail()
 
     def go(self, own, **about):

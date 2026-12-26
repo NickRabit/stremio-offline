@@ -5,7 +5,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import local_model, remote_model, saving_model
+from . import compat, local_model, remote_model, saving_model
 from .api import ApiError
 
 
@@ -388,7 +388,7 @@ class RemoteView:
                             self.states[item_id] = state
                 finally:
                     unfinished = any(not future.done() for future in futures)
-                    pool.shutdown(wait=not unfinished, cancel_futures=unfinished)
+                    compat.shutdown(pool, futures, wait=not unfinished)
         return bool(self.alive())
 
     def _read(self, item_id):
