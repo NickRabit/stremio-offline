@@ -200,7 +200,13 @@ npm run test:e2e:snapshots
 ```
 
 The **Update screenshot baselines** workflow does the same thing on a branch and
-pushes the result. It runs on the same amd64 runner that checks them, so it is
+pushes the result. Start it on that branch, not on `main`, where it skips itself:
+
+```
+gh workflow run update-snapshots.yml --ref <branch>
+```
+
+It runs on the same amd64 runner that checks them, so it is
 the path that cannot get the architecture wrong -- prefer it whenever a change
 touches a baseline at all. It sets `LAYOUT_SEED_ONLY=1`, the same as the layout
 jobs. Without that flag the chromium journeys run first on the shared server: a

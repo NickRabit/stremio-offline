@@ -1,15 +1,14 @@
 # Screenshot baselines are only comparable when every one of them is produced in
 # the same place. Regenerating them by hand means remembering to use the
 # container; this does it, and pushes the result back to the branch.
+#
+# Run it on the branch itself: gh workflow run update-snapshots.yml --ref <branch>
+# There is no branch input on purpose. A run started on main that checks out another
+# branch saves its caches as main's, and the release jobs restore those.
 name: Update screenshot baselines
 
 on:
   workflow_dispatch:
-    inputs:
-      branch:
-        description: "Branch to regenerate the baselines on"
-        type: string
-        required: true
 
 # Nothing here writes but the last job, and it runs no code from the branch.
 permissions:
@@ -19,20 +18,15 @@ jobs:
   # Builds and renders the branch with a read-only token that is not kept in the checkout:
   # the branch's own code (npm scripts, the build, the tests) never sees a token that writes.
   update:
+    # main takes its baselines through a pull request, never from this push.
+    if: github.ref_type == 'branch' && github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
     container:
       image: mcr.microsoft.com/playwright:v1.66.1-noble
-    outputs:
-      sha: ${{ steps.head.outputs.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.branch }}
           persist-credentials: false
-      - id: head
-        run: |
-          git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "26"
@@ -69,7 +63,7 @@ jobs:
       # The token stays in this checkout for the push below; this job runs no branch code.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
         with:
-          ref: ${{ needs.update.outputs.sha }}
+          ref: ${{ github.sha }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: baselines
@@ -88,8 +82,8 @@ jobs:
             exit 0
           fi
           git commit -m "test: refresh screenshot baselines"
-          # A short name or refs/heads/<name>, through the environment, never spliced into the
-          # script. A branch that moved since the render refuses the push instead of losing work.
-          git push origin "HEAD:refs/heads/${BRANCH#refs/heads/}"
+          # Through the environment, never spliced into the script. A branch that moved since
+          # the render refuses the push instead of losing work.
+          git push origin "HEAD:$BRANCH_REF"
         env:
-          BRANCH: ${{ inputs.branch }}
+          BRANCH_REF: ${{ github.ref }}
