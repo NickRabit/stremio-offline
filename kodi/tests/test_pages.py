@@ -146,13 +146,16 @@ class TitlePageTest(unittest.TestCase):
         self.assertTrue(until(lambda: page.session.played))
         self.assertEqual(fake_kodi.Progress.open, 0)
 
-    def test_the_panel_opens_plays_and_gives_the_focus_back(self):
+    def test_the_panel_opens_and_a_choice_goes_back_to_play(self):
         page = title(FILM, sources=[{**SOURCE, "kind": "remote", "rules": {"r": {"status": "breaks", "rank": [1]}}}])
         self.settled(page)
         page.onClick(21)
         self.assertTrue(until(lambda: page.getFocusId() == 80), page.properties)
         page.onClick(80)
-        self.assertEqual((page.session.played[0][1]["id"], page.getFocusId(), page.getProperty("panel")), ("s1", 21, ""))
+        self.assertEqual((page.session.played, page.getFocusId(), page.getProperty("panel")), ([], 21, ""))
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
+        self.assertEqual(page.session.played[0][1]["id"], "s1")
 
     def test_star_and_watched_change_at_once_and_go_back_when_refused(self):
         page = title(FILM, save_title={}, mark_watched=ApiError(500, "x", "No"))
@@ -288,6 +291,8 @@ class TitlePageTest(unittest.TestCase):
         self.assertEqual(page.getProperty("panelFor"), "S01E03")
         page.getControl(80).at = 1
         page.onClick(80)
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
         wanted, chosen, _ = page.session.played[0]
         self.assertEqual((wanted["progressKey"], chosen["id"]), ("series:tt2:1:3", "tt2:1:3b"))
         self.assertEqual(len(asked), 2)
@@ -872,7 +877,8 @@ class SourcesTest(unittest.TestCase):
         gate.set()
         self.assertTrue(until(lambda: [one["id"] for one in page.sources] == ["s1", "s2"] and not page.getProperty("panelMore")))
         page.onClick(80)
-        self.assertTrue(page.session.played)
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
         self.assertEqual(len(asked), 1)
 
     def test_a_refused_source_opens_the_list_of_the_others(self):
@@ -921,6 +927,8 @@ class SourcesTest(unittest.TestCase):
         self.assertTrue(until(lambda: [one["id"] for one in page.sources] == ["s2", "s1"] and not page.getProperty("panelMore")))
         self.assertEqual(page.getControl(80).getSelectedPosition(), 1)
         page.onClick(80)
+        page.onClick(21)
+        self.assertTrue(until(lambda: page.session.played))
         self.assertEqual(page.session.played[0][1]["id"], "s1")
 
     def test_source_filters_narrow_and_reorder_the_panel(self):
