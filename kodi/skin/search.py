@@ -73,15 +73,15 @@ def _results():
         when = "%s + %s" % (people if people_on else no_people, strip if strip_on else no_strip)
         moves += '<animation effect="slide" start="0,0" end="0,%d" time="120" condition="%s">Conditional</animation>' % (offset, when)
     nothing_above = "String.IsEmpty(Window.Property(unidentified)) + String.IsEmpty(Window.Property(limit))"
-    closer = '<animation effect="slide" start="0,0" end="0,-52" time="0" condition="%s">Conditional</animation>' % nothing_above
+    closer = '<animation effect="slide" start="0,0" end="0,-58" time="0" condition="%s">Conditional</animation>' % nothing_above
     up = steps("onup", ((UNIDENTIFIED, _shown("unidentified")), (PEOPLE, people), (STRIP, strip), (30, None)))
-    listing = ('<control type="panel" id="%d"><left>%d</left><top>56</top><width>%d</width><height>650</height>'
+    listing = ('<control type="panel" id="%d"><left>%d</left><top>62</top><width>%d</width><height>650</height>'
                '<orientation>vertical</orientation>%s%s%s<scrolltime tween="quadratic">180</scrolltime>'
                '<preloaditems>2</preloaditems>%s%s</control>') % (
         LIST, LEFT - MARGIN_X, ACROSS, up, to_rail(), STAY_BELOW, closer, grid_layouts(LIST))
-    loose = button(UNIDENTIFIED, LEFT, 0, 340, 52, "$INFO[Window.Property(unidentified)]",
+    loose = button(UNIDENTIFIED, LEFT, 0, 560, 52, "$INFO[Window.Property(unidentified)]",
                    "<visible>%s</visible><onup>30</onup><ondown>%d</ondown>" % (_shown("unidentified"), LIST))
-    limit = label(LEFT + 360, 8, WIDTH - 360, 38, "font12", MUTED, "$INFO[Window.Property(limit)]",
+    limit = label(LEFT + 580, 8, WIDTH - 580, 38, "font12", MUTED, "$INFO[Window.Property(limit)]",
                   "<align>right</align><visible>%s</visible>" % _shown("limit"))
     return ('<control type="group"><left>0</left><top>%d</top><width>1920</width><height>780</height>%s%s%s%s</control>') % (
         TOP, moves, loose, limit, listing)
