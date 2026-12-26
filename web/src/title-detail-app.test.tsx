@@ -33,6 +33,7 @@ vi.mock("./SettingsPage", async () => {
 import { openSettingsSection } from "./settings-sections";
 import { setLocale } from "./i18n";
 import { clearSeasonRatingsCache } from "./episode-ratings";
+import { clearTitleEnrichment } from "./title-enrichment";
 import { clearTitleExtras } from "./title-extras";
 import type { Meta, SearchLocator, SearchSnapshot, Settings, TitleExtras } from "./types";
 import { emptyViews } from "./views";
@@ -178,6 +179,7 @@ let catalogsDown = false;
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   setLocale("en");
+  clearTitleEnrichment();
   clearTitleExtras();
   clearSeasonRatingsCache();
   sessionStorage.clear();
@@ -1365,6 +1367,96 @@ describe("the same series from the catalogue and from the library", () => {
     await settled(() => expect(host.querySelectorAll(".library-local-detail .episode-list button")).toHaveLength(2));
     const { "01×02": _missing, ...held } = catalogue.rows;
     await settled(() => expect(said(host.querySelector(".library-local-detail")!)).toEqual({ ...catalogue, rows: held }));
+  });
+});
+
+describe("the title's own actions, wherever it was opened from", () => {
+  /** Every action of the whole title in the detail's top row, by its accessible name. */
+  const actions = (detail: ParentNode) => [...detail.querySelectorAll<HTMLElement>(".library-detail-chips .title-action, .library-detail-chips .follow-chip")]
+    .map((node) => node.getAttribute("aria-label")).sort();
+  const remoteItems = {
+    film: { ...jelly, id: "film", name: "Heat", providerIds: { imdb: "tt1" } },
+    show: { ...jelly, id: "show", name: "The Show", type: "series" as const, providerIds: { imdb: "tt9" } },
+    pilot: { ...jelly, id: "pilot", name: "Pilot", type: "episode" as const, season: 1, episode: 1, seriesId: "show", providerIds: {} },
+  };
+  const showFile = {
+    kind: "file" as const, path: "Show/Show - S01E01.mkv", label: "Show - S01E01.mkv", season: 1, episode: 1,
+    size: 2_000, modified: "2026-01-01T00:00:00Z", match: "matched" as const, titleType: "series" as const, titleId: "tt9",
+  };
+  const showFolder = {
+    kind: "folder" as const, path: "Show", name: "The Show", fileCount: 1, size: 2_000, match: "matched" as const, titleType: "series" as const, titleId: "tt9",
+  };
+  const replies = (kind: "film" | "show") => (url: URL): Response | undefined => {
+    const path = url.pathname;
+    if (path.startsWith("/api/title-status/")) return json({ enabled: true, status: "planned", explicit: true });
+    if (path.startsWith("/api/title-rating/")) return json({ enabled: true, rating: null });
+    if (path.startsWith("/api/trailer/") || path === "/api/library/trailer") return json({ trailer: { youtubeId: "abcdefghijk", provider: "tmdb" } });
+    if (path === "/api/library/browse" && kind === "show") {
+      const items = url.searchParams.get("path") === "Show" ? [showFile] : [showFolder];
+      return json({ path: url.searchParams.get("path") ?? "", items, total: 1, pending: false });
+    }
+    if (path === "/api/library/identity" && kind === "show") return json({
+      path: "Show", key: "Show", kind: "series", file: false, label: "Show", parsed: { title: "The Show", query: "The Show" },
+      match: "matched", bound: { type: "series", id: "tt9", name: "The Show" },
+    });
+    if (/^\/api\/remote-libraries\/[^/]+\/browse$/.test(path)) {
+      const item = kind === "film" ? remoteItems.film : url.searchParams.get("type") === "episode" ? remoteItems.pilot : remoteItems.show;
+      return json({ items: [item], total: 1, asOf: "2026-01-01T00:00:00Z", stale: false, capabilities: remoteCapabilities });
+    }
+    const itemId = /^\/api\/remote-libraries\/[^/]+\/items\/([^/]+)$/.exec(path)?.[1];
+    if (itemId) return json({ item: remoteItems[itemId as keyof typeof remoteItems], capabilities: remoteCapabilities });
+    return undefined;
+  };
+  const settled = (check: () => void) => vi.waitFor(async () => { await flush(); check(); }, { timeout: 5_000 });
+  /** What a detail offers once the last of its actions has come. */
+  const offered = async (selector: string) => {
+    await settled(() => expect(host.querySelector(`${selector} .library-detail-chips [aria-label="Status of this title"]`)).not.toBeNull());
+    for (let step = 0; step < 6; step += 1) await flush();
+    return actions(host.querySelector(selector)!);
+  };
+  const openShared = async (path: string) => {
+    await settled(() => expect(host.querySelector(`[data-path='${path}'] .library-open`)).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>(`[data-path='${path}'] .library-open`)!.click(); });
+    const local = await offered(".library-local-detail");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".library-page .library-back")!.click(); });
+    if (host.querySelector(".library-local-detail")) await act(async () => { host.querySelector<HTMLButtonElement>(".library-page .library-back")!.click(); });
+    await settled(() => expect(host.querySelector(".remote-libraries .library-open")).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>(".remote-libraries .library-open")!.click(); });
+    await settled(() => expect(host.querySelector("[data-remote-id] .library-open")).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-remote-id] .library-open")!.click(); });
+    return { local, remote: await offered(".remote-detail") };
+  };
+
+  it.each([["film", heat, "Films/Heat.mkv"], ["show", show, "Show"]] as const)("are the same for a %s of the catalogue, the library and a media server", async (kind, meta, path) => {
+    ownReply = replies(kind);
+    // A film that can be played is not offered to be followed, and the other two always can.
+    addonStreamReply = () => json([{ sourceId: "one", kind: "remote", playable: true, name: "One" }]);
+    catalogItems = [meta];
+    libraryItems = [heatFile];
+    remoteLibraries = [jellyLibrary];
+    await openCatalog();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".poster-card")!.click(); });
+    await settled(() => expect(host.querySelector(".detail-panel .detail-info")).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>(".detail-info")!.click(); });
+    const catalogue = await offered(".view-title-detail");
+    expect(catalogue).toEqual([
+      "Add to favorites", "Add to list", ...(kind === "show" ? ["Follow"] : []), "My rating", "Status of this title", "TRAILER",
+    ]);
+    await act(async () => { catalogueSection()!.querySelector<HTMLButtonElement>(".library-back")!.click(); });
+    await clickNav("Library");
+    expect(await openShared(path)).toEqual({ local: catalogue, remote: catalogue });
+  });
+
+  it.each([["film", "Films/Heat.mkv"], ["show", "Show"]] as const)("are the same for a child's %s in the library and on a media server", async (kind, path) => {
+    ownReply = replies(kind);
+    childAccount = true;
+    libraryItems = [heatFile];
+    remoteLibraries = [jellyLibrary];
+    await act(async () => { root.render(<App/>); });
+    await settled(() => expect(host.querySelector('nav button[aria-label="Library"]')).not.toBeNull());
+    await clickNav("Library");
+    const own = ["Add to favorites", "My rating", "Status of this title"];
+    expect(await openShared(path)).toEqual({ local: own, remote: own });
   });
 });
 

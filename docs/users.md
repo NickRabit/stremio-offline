@@ -206,7 +206,9 @@ what watching already shows.
 ## Status per title
 
 An account can mark a film or series as **Watching**, **Planned**, **Finished**
-or **Dropped** from the title page on the web. With no mark, a watched film is
+or **Dropped** from the title page on the web. It is one status per title, whether
+the page was opened from the catalogue, your library or a media server; an item of
+a media server has it once the app knows which title it is. With no mark, a watched film is
 shown as Finished, a title with progress or a next episode is Watching, and a
 starred title is Planned. A mark remains in charge until
 playback happens later, at which point the derived status takes over again. A

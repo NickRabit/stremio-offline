@@ -677,6 +677,45 @@ for (const width of [390, 1280]) {
   });
 }
 
+for (const width of [390, 1280]) {
+  test(`a film of a media server keeps the title's own status at ${width}px`, async ({ page, request }) => {
+    await page.setViewportSize({ width, height: 800 });
+    const status = `/api/title-status/movie/tt99010${width}`;
+    await remoteLibraries(page, { items: () => [
+      { id: "m1", name: "Film One", type: "movie", providerIds: { imdb: `tt99010${width}` } },
+      { id: "m2", name: "Clip Two", type: "movie", providerIds: {} },
+    ] });
+    try {
+      await page.locator(".remote-libraries .browse-item.library").filter({ hasText: "Remote clips" }).getByRole("button").click();
+      const panel = page.locator(".remote-browse-panel");
+      const open = (name: string) => panel.locator(".browse-item").filter({ hasText: name }).locator(".library-open").click();
+      await open("Film One");
+      const button = panel.getByRole("button", { name: "Stav titulu" });
+      await button.click();
+      const menu = page.getByRole("menu", { name: "Stav titulu" });
+      const box = (await menu.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(width);
+      expect(box.y + box.height).toBeLessThanOrEqual(800);
+      await page.screenshot({ path: `e2e/.tmp/remote-status-menu-${width}.png` });
+      await menu.getByRole("menuitemradio", { name: "Plánuji" }).click();
+      // Kept by the real server under the title, which is what every other detail reads.
+      await expect.poll(async () => (await request.get(status)).json()).toMatchObject({ enabled: true, status: "planned", explicit: true });
+      await panel.locator(".crumbs button").filter({ hasText: "Remote clips" }).click();
+      await open("Clip Two");
+      await expect(panel.getByRole("button", { name: "Moje hodnocení" })).toBeVisible();
+      await expect(button).toHaveCount(0);
+      await panel.locator(".crumbs button").filter({ hasText: "Remote clips" }).click();
+      await open("Film One");
+      await expect(button).toContainText("Plánuji");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+      await page.screenshot({ path: `e2e/.tmp/remote-status-${width}.png` });
+    } finally {
+      await request.put(status, { data: { status: null } });
+    }
+  });
+}
+
 test("rating at an open episode rates its show", async ({ page }) => {
   const remote = await remoteLibraries(page, {
     items: (url) => url.searchParams.get("type") === "episode" || url.pathname.endsWith("/episodes")

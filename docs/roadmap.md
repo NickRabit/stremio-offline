@@ -25,7 +25,7 @@ Simkl was declined on 2026-12-19.
 
 | State | Item | What remains |
 | --- | --- | --- |
-| In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2. Titles of Jellyfin, Emby and Plex come next. |
+| In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2, and titles of Jellyfin, Emby and Plex have a status since 0.9.3. |
 | In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. Left: a threat model and an outside review, scans of Kotlin and Gradle dependencies, `actionlint`, HSTS, signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
 | Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
@@ -118,7 +118,7 @@ metadata store, or scheduler for each platform.
 | In progress | Security assurance and release supply chain | Used by every release since v0.8.45: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit. Still open: scans of Kotlin and of Gradle dependencies, `actionlint`, HSTS, signatures on images and desktop packages where credentials exist, a written threat model and an adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
 | Implemented | Roles and library rights | Roles made of four rights (Viewer, Downloader, Library manager and up to 20 custom ones beside the Administrator), given to an account and changeable for one library, so somebody can look after a library without being an administrator (0.8.73). Changes on media servers build on it. See [Accounts](users.md#roles) and the [specification](roles-permissions-spec.md), part A. |
 | Implemented | Changes on media servers | Deleting a title with its files on Jellyfin, Emby and Plex is done (0.8.74), and so is telling the server which film or series a title is and having it look up what is missing (0.8.75). The favourites, watched marks and ratings of one chosen account can be sent to the server, and every account can rate films and series from 1 to 10 (0.8.76). Everything that writes to a server is off by default for each connection (see [Deleting](users.md#deleting-on-a-media-server) and [Identifying](users.md#identifying-on-a-media-server) on a media server and [Sending marks](users.md#sending-marks-to-a-media-server)). Titles whose files are also in a local library can be moved and renamed, and their favourites, positions and ratings follow them (0.8.79, see [Moving](users.md#moving-and-renaming-on-a-media-server)); two later reviews found cases where they did not, fixed in 0.8.80 and 0.9.1. Tried on throwaway servers on 2026-12-25, the later fixes only by tests. Web and desktop only. [Specification](roles-permissions-spec.md), part B. |
-| In progress | One title detail | The library, the catalogue and media servers should show a title the same way and offer the same actions, on every client. The own library shows the catalogue's episode names, pictures, synopses and ratings since 0.9.2. See [One title detail](#one-title-detail). |
+| In progress | One title detail | The library, the catalogue and media servers should show a title the same way and offer the same actions, on every client. The own library shows the catalogue's episode names, pictures, synopses and ratings since 0.9.2, and media-server titles have the title status since 0.9.3. See [One title detail](#one-title-detail). |
 | Implemented | Sleep timer | Pauses after 15 minutes to 2 hours, or stops when the title ends: web and desktop since 0.8.16, Android TV since 0.8.24. See [Player controls](playback.md#player-controls). |
 | Implemented | Online backups | The server backs itself up on a schedule while it runs, and the settings export can be locked or made without secrets (0.8.8). Administrators hear about a failed backup, and an import shows what it would change (0.8.39). Restoring from the app is open. See [Backups](#backups). |
 | Proposed | Platform-enforced quality gates | Protect `main` and release tags, require CI and security checks, separate implementation access from release authority, and require the owner to review changes to the gates themselves. Add changed-code coverage and targeted mutation testing. See [Platform-enforced quality gates](#platform-enforced-quality-gates-and-test-effectiveness). |
@@ -578,10 +578,13 @@ time.
 
 - Following is one shared part of all four web details (0.8.78).
 - The own library shows the catalogue's episode data (0.9.2).
+- Titles of Jellyfin, Emby and Plex have the title status, and all web details take
+  the star, the list, the rating and the status from one shared part (0.9.3).
+  Android TV and Kodi open a known title of a media server in the catalogue detail,
+  which has the status already.
 
-Proposed next, each for the owner to choose: the title status and the same choice
-of actions for media-server titles; watched marks there; episode ratings there and
-season posters in both kinds of library; matching and deleting inside the
+Proposed next, each for the owner to choose: watched marks for media-server titles;
+episode ratings there and season posters in both kinds of library; matching and deleting inside the
 own-library detail.
 
 ### Search by cast and crew
