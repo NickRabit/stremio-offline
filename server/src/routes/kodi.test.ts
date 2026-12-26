@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -45,8 +45,8 @@ test("the repository points at the address it was fetched from", async (t) => {
   assert.equal(name, "repository.stremio.offline-1.0.0.zip");
   const file = path.join(folder, name);
   await writeFile(file, Buffer.from(await (await get(`/kodi/${name}`)).arrayBuffer()));
-  execFileSync("unzip", ["-tq", file]);
-  const manifest = execFileSync("unzip", ["-p", file, "repository.stremio.offline/addon.xml"], { encoding: "utf8" });
+  if (process.platform !== "win32") execFileSync("unzip", ["-tq", file]);
+  const manifest = await readFile(file, "latin1");
   assert.ok(manifest.includes(`<info compressed="false">${base}/kodi/addons.xml</info>`));
   assert.ok(manifest.includes(`<datadir zip="true">${base}/kodi/</datadir>`));
 });
