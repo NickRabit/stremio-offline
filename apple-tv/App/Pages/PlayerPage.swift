@@ -138,8 +138,8 @@ struct PlayerPage: View {
         VStack(spacing: 0) {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4.dp) {
-                    Text((player.order.line.isEmpty ? player.order.source.place(texts) : player.order.name).uppercased()).type(10, .bold, .accent, tracking: 1.8)
-                    Text(player.order.line.isEmpty ? player.order.name : player.order.line).type(22, .heavy)
+                    Text(player.pathLine).type(10, .bold, .accent, tracking: 1.8)
+                    Text(player.heading).type(22, .heavy)
                     HStack(spacing: 6.dp) {
                         ForEach(player.badges, id: \.self) { Text($0).type(9, .bold).padding(.horizontal, 8.dp).padding(.vertical, 3.dp).background(.white.opacity(0.14), in: Capsule()) }
                     }
@@ -164,16 +164,16 @@ struct PlayerPage: View {
                     Text(Labels.clock(player.duration)).type(11).monospacedDigit()
                 }
                 HStack(spacing: 14.dp) {
-                    round(.back, "−10", texts("tv_back10")) { seek(-10) }
+                    round(.back, "10", texts("tv_back10"), mark: SeekMark(forward: false)) { seek(-10) }
                     Button { player.toggle(); touched += 1 } label: { Image(systemName: player.playing ? "pause.fill" : "play.fill") }
                         .drawn { label, focused in
                             label.font(.system(size: 17.dp, weight: .bold)).foregroundStyle(.white).frame(width: 46.dp, height: 46.dp).background(Look.accent, in: Circle())
                                 .overlay { if focused { Circle().fill(.white.opacity(0.12)); Circle().strokeBorder(.white, lineWidth: 4) } }
                         }
                         .focused($focus, equals: .play).accessibilityLabel(texts(player.playing ? "tv_pause" : "tv_play"))
-                    round(.forward, "+10", texts("tv_forward10")) { seek(10) }
+                    round(.forward, "10", texts("tv_forward10"), mark: SeekMark(forward: true)) { seek(10) }
                     round(.tracks, player.soundLanguage.isEmpty ? "CC" : player.soundLanguage, texts("tv_tracks_title")) { panel = .tracks }
-                    if title.everySource.count > 1 { round(.sources, texts("sources_heading"), texts("sources_heading")) { panel = .sources } }
+                    if title.everySource.count > 1 { round(.sources, texts("sources_heading"), texts("sources_heading"), mark: SourcesMark()) { panel = .sources } }
                     round(.quality, player.label(player.quality), texts("player_quality")) { panel = .quality }
                     if player.chapters.count >= 2 { round(.chapters, "☰", texts("player_chapters")) { panel = .chapters } }
                     if player.next != nil { round(.next, "»", texts("player_next_episode")) { player.takeNext() } }
@@ -187,8 +187,8 @@ struct PlayerPage: View {
         .defaultFocus($focus, .play, priority: .userInitiated).onAppear { Task { focus = .play } }
     }
 
-    private func round(_ which: Control, _ text: String, _ name: String, act: @escaping () -> Void) -> some View {
-        Button(action: act) { Text(text) }
+    private func round(_ which: Control, _ text: String, _ name: String, mark: (some View)? = Optional<EmptyView>.none, act: @escaping () -> Void) -> some View {
+        Button(action: act) { HStack(spacing: 7.dp) { mark; Text(text) } }
             .drawn { label, focused in
                 label.type(12, .bold).padding(.horizontal, 16.dp).padding(.vertical, 9.dp).background(focused ? Tone.panel2.color : .white.opacity(0.14), in: Capsule())
                     .overlay { if focused { Capsule().strokeBorder(Tone.accent2.color, lineWidth: 3) } }
@@ -552,5 +552,23 @@ private struct StillWatching: View {
                 FocusButton(texts("player_still_watching_stop"), act: stop)
             }.padding(.top, 4.dp)
         }.onAppear { focused = true }
+    }
+}
+
+/// The open circle beside the ten seconds, open to the side the film moves to.
+private struct SeekMark: View {
+    let forward: Bool
+    var body: some View {
+        Circle().trim(from: 0, to: 240.0 / 360).stroke(.white, style: StrokeStyle(lineWidth: 2.dp, lineCap: .round))
+            .rotationEffect(.degrees(forward ? 120 : 60)).frame(width: 20.dp, height: 20.dp)
+    }
+}
+
+/// A list whose top row is the one playing.
+private struct SourcesMark: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2.5.dp) {
+            ForEach([0.62, 0.85, 1], id: \.self) { share in Capsule().fill(.white.opacity(share < 0.7 ? 1 : 0.55)).frame(width: (18 * share).dp, height: 3.dp) }
+        }.frame(width: 18.dp, height: 18.dp, alignment: .topLeading)
     }
 }

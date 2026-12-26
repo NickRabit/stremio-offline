@@ -86,11 +86,18 @@ extension PlayerModel {
         public init(id: String, value: String, good: Bool = false) { (self.id, self.value, self.good) = (id, value, good) }
     }
 
+    /// How the film gets here, nothing before the server answers.
+    public var path: String? {
+        guard let mode = descriptor["mode"].string else { return nil }
+        return mode == "direct" ? "direct" : mode == "remux" ? descriptor["copy"]["audio"].bool == false ? "audio" : "remux" : "transcode"
+    }
+    public var pathLine: String { path.map { texts("tv_path_" + $0) } ?? "" }
+    public var heading: String { [order.name, order.line].joinedBy(" · ") }
+
     public var facts: [Fact] {
-        let mode = descriptor["mode"].string, path = mode == "direct" ? "direct" : mode == "remux" ? descriptor["copy"]["audio"].bool == false ? "audio" : "remux" : "transcode"
         let playing = descriptor["playing"]
         func dash(_ text: String) -> String { text.isEmpty ? "—" : text }
-        return [Fact(id: "path", value: texts("tv_path_" + path), good: path == "direct"),
+        return [Fact(id: "path", value: dash(pathLine), good: path == "direct"),
                 Fact(id: "container", value: "—"),
                 Fact(id: "video", value: dash([playing["videoCodec"].words.uppercased(), playing["resolution"].int.map { "\($0)p" } ?? ""].joinedBy(" · "))),
                 Fact(id: "hdr", value: dash(playing["hdr"].words)),

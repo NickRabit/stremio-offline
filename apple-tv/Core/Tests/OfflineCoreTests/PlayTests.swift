@@ -78,6 +78,8 @@ import XCTest
         let direct = await path(Self.direct), whole = await path(remux.with("copy", ["video": true, "audio": true])), sound = await path(remux.with("copy", ["video": true, "audio": false])), all = await path(Self.stream(0))
         XCTAssertEqual([direct, whole, sound, all].map(\.value), ["direct", "remux", "audio", "transcode"].map { english("tv_path_" + $0) })
         XCTAssertEqual([direct, whole, sound, all].map(\.good), [true, false, false, false])
+        let playing = await player(Self.direct)
+        XCTAssertEqual(playing.pathLine, english("tv_path_direct"))
     }
 
     func testLanguagesAreKnownByAnyOfTheirNames() {

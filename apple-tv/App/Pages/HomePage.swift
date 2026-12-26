@@ -131,9 +131,13 @@ private struct RowView: View {
                 } else { cards }
             case .failed: retry(session.texts("home_row_failed"))
             case .ready:
-                if row.cards.isEmpty { if row.partial { retry(session.texts("home_partial")) } } else { cards }
+                if row.partial { retry(session.texts("home_partial")) }
+                if !row.cards.isEmpty { cards }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        // Cards leave at the edges of the row, the glow of the focused one may reach over it.
+        .mask { Rectangle().padding(.vertical, -30.dp) }.padding(.horizontal, Look.sideEdge)
     }
 
     private var cards: some View {

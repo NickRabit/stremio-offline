@@ -132,7 +132,7 @@ struct Shell: View {
 
     private var menu: some View {
         VStack(spacing: 11.dp) {
-            BrandMark(size: 32, corner: 9).padding(.bottom, 4.dp)
+            BrandMark(size: 32, corner: 9).padding(.bottom, 17.dp)
             ForEach(session.account.sections, id: \.self) { one in
                 item(.section(one), Self.glyphs[one]!, session.texts(Self.names[one]!)) {
                     go(to: one)
