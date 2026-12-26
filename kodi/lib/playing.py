@@ -24,12 +24,18 @@ class Film(xbmc.Player):
 
     def __init__(self):
         super().__init__()
-        self.ended = False
+        self.ended = self.failed = self.halted = False
         # Somebody paused, so they are watching.
         self.touched = False
 
     def onPlayBackEnded(self):
         self.ended = True
+
+    def onPlayBackError(self):
+        self.failed = True
+
+    def onPlayBackStopped(self):
+        self.halted = True
 
     def onPlayBackPaused(self):
         self.touched = True
@@ -105,17 +111,63 @@ class _Commands:
             return self.items.pop(0) if self.items else None
 
 
-def stay(session):
-    if session.closing or monitor.abortRequested():
+def stay(session, alive=None):
+    if session.closing or monitor.abortRequested() or alive and not alive():
         raise Left()
 
 
-def play(session, card, chosen, start=0):
+def _begins(opened):
+    """Where in the film the server's answer begins. A copied one starts at the key frame before the
+    wanted place."""
+    if opened.get("mode") == "direct":
+        return 0
+    start = opened.get("streamStart")
+    return start if isinstance(start, (int, float)) and not isinstance(start, bool) else opened.get("offset") or 0
+
+
+def _item(card, captions, start):
+    item = list_item(card["name"])
+    item.setProperty("IsPlayable", "true")
+    if captions:
+        item.setSubtitles(captions)
+    title = " ".join(part for part in (card["name"], card["under"]) if part)
+    tag = item.getVideoInfoTag() if hasattr(item, "getVideoInfoTag") else None
+    if hasattr(tag, "setTitle"):
+        tag.setTitle(title)
+    else:  # Kodi 19
+        item.setInfo("video", {"title": title})
+    if start:
+        item.setProperty("StartOffset", str(start))
+    return item
+
+
+def _converted(session, opened, at, offered):
+    """The same film converted by the server, with its subtitles, or None when it cannot be."""
+    # The failed one has to be gone, or its end would be taken for the end of the new one.
+    until = time.time() + 5
+    while xbmc.Player().isPlaying() and time.time() < until:
+        monitor.waitForAbort(0.1)
+    wait = xbmcgui.DialogProgressBG()
+    wait.create("Stremio Offline", text(32035))
+    try:
+        again = session.client.escalate(opened["id"], at)
+        if offered:
+            offered.again()
+        return again, offered.files(_begins(again)) if offered else []
+    except ApiError as error:
+        if error.status == 401:
+            raise
+        return None
+    finally:
+        wait.close()
+
+
+def play(session, card, chosen, start=0, alive=None):
     """Plays the source `chosen`, made by `model.source`, of the title `card` from `start` seconds;
-    True when it played to its end."""
+    True when it played to its end. `alive()` is false once the page no longer wants it."""
     client, target = session.client, card["target"]
     remote = chosen.get("remote") or {}
-    stay(session)
+    stay(session, alive)
     session.watch_result = None
 
     wait = xbmcgui.DialogProgressBG()
@@ -126,7 +178,7 @@ def play(session, card, chosen, start=0):
     try:
         opened = client.play(chosen["id"], model.capabilities(settings), start)
         if offered:
-            captions = offered.files(0 if opened.get("mode") == "direct" else opened.get("offset") or 0)
+            captions = offered.files(_begins(opened))
     except ApiError as error:
         if error.status in (0, 401):
             raise
@@ -134,9 +186,8 @@ def play(session, card, chosen, start=0):
     finally:
         wait.close()
     if not opened:
-        stay(session)
+        stay(session, alive)
         raise Refused()
-    direct = opened.get("mode") == "direct"
     log = None
     if target[0] == "remote":
         progress, log = {"title": card["name"]}, RemotePlay(target[1], target[2], remote.get("mediaSourceId"), start)
@@ -159,34 +210,40 @@ def play(session, card, chosen, start=0):
             log = RemotePlay(remote["libraryId"], remote["itemId"], remote.get("mediaSourceId"), start, own=False)
             if remote.get("mediaSourceId"):
                 progress["remote"] = {name: remote[name] for name in ("libraryId", "itemId", "mediaSourceId")}
-    report = Report(client, opened["id"], progress, start, 0 if direct else opened.get("offset") or 0, log)
+    report = Report(client, opened["id"], progress, start, _begins(opened), log)
     info = PlaybackInfo(card.get("nextName") or "", card.get("nextSource"))
-    started = False
+    report.playback_info = info
+    report.next_title = card.get("nextName") or ""
+    report.auto_count = card.get("inRow") or 0
+    started = converted = False
     try:
-        stay(session)
-        address = client.url(opened["url"])
-        if not address:
-            raise ApiError(0, "foreign")
-        item = list_item(card["name"])
-        item.setProperty("IsPlayable", "true")
-        if captions:
-            item.setSubtitles(captions)
-        tag = item.getVideoInfoTag()
-        tag.setTitle(" ".join(part for part in (card["name"], card["under"]) if part))
-        if direct and start:
-            item.setProperty("StartOffset", str(start))
-        player = Film()
-        asked = time.time()
-        report.play.open(client, asked, True)
-        player.play(address, item)
-        report.playback_info = info
-        report.next_title = card.get("nextName") or ""
-        report.auto_count = card.get("inRow") or 0
-        started = watch(session, player, address, report, asked, opened, settings)
+        while True:
+            stay(session, alive)
+            address = client.url(opened["url"])
+            if not address:
+                raise ApiError(0, "foreign")
+            item = _item(card, captions, start if opened.get("mode") == "direct" else 0)
+            player = Film()
+            asked = time.time()
+            if not converted:
+                report.play.open(client, asked, True)
+            player.play(address, item)
+            started = watch(session, player, address, report, asked, opened, settings) or started
+            if converted or session.closing or not (player.failed is True or not started and not report.left):
+                break
+            # Kodi could not play it; the server may.
+            start = start if report.position is None else report.position
+            again = _converted(session, opened, start, offered)
+            if not again:
+                break
+            converted, (opened, captions) = True, again
+            report.moved(start, _begins(opened))
     finally:
         session.ending = True
         report.finish()
     if not started and not session.closing:
+        if report.left:
+            raise Left()
         raise Refused()
     result = getattr(session, "watch_result", None) or {}
     if not result and player.touched:
@@ -232,6 +289,7 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
     paused_for_prompt = False
     point_known = False
     offset = getattr(report, "offset", 0) or 0
+    before = None
     direct = opened.get("mode") == "direct"
 
     def result(kind, automatic=False):
@@ -409,6 +467,9 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
                         next_card = {"at": now, "seconds": seconds}
                         dialog.present_next(next_title, seconds)
 
+                if next_card and paused and before is not None:
+                    next_card["at"] += now - before
+                before = now
                 if next_card:
                     seconds = max(0, NEXT_EPISODE_COUNTDOWN - int(now - next_card["at"]))
                     if seconds != next_card["seconds"]:
@@ -437,6 +498,8 @@ def watch(session, player, address, report, asked, opened, settings, info=None, 
                 monitor.waitForAbort(0.3)
                 return True
             elif now - asked > START_WAIT or (now - asked > 5 and not player.isPlaying() and not xbmc.getCondVisibility("Window.IsActive(busydialog) | Window.IsActive(busydialognocancel)")):
+                # Stopped before the first picture means nobody wants it, not that it is broken.
+                report.left = getattr(player, "halted", False)
                 player.stop()
                 return False
             monitor.waitForAbort(0.25 if began else 0.2)

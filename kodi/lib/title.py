@@ -828,7 +828,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         remote = origin.get("remote")
         return {"remote": {"libraryId": remote["libraryId"]}} if remote else {}
 
-    def _start_chosen(self, target, source, start, beginning=False, claim=None):
+    def _start_chosen(self, target, source, start, beginning, claim):
         position = model.source_position(target.get("position"), source)
         card = title_model.play_card(
             self.kind, self.title_id, target["name"], target["poster"], position,
@@ -842,9 +842,9 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             return
         self._last = (target["season"], target["episode"], source)
         if source["remote"] and not beginning and not target.get("position"):
-            self.work(self._start_from_its_server, card, source, claim or (self.turn, self._picks))
+            self.work(self._start_from_its_server, card, source, claim)
         else:
-            self.session.play(card, source, start, after=self.played, refused=self._play_refused)
+            self.session.play(card, source, start, after=self.played, refused=self._play_refused, alive=lambda: self._wanted_still(claim))
 
     def _next_title(self, target):
         if self.kind != "series" or target.get("season") is None:
@@ -871,7 +871,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         state = state if isinstance(state, dict) and state.get("watched") is not True and state.get("mediaSourceId") in (None, ref.get("mediaSourceId")) else {}
         if self._wanted_still(claim):
             self.session.play(card, source, self._numbers(state)[0] if self._resumable(state) else 0,
-                              after=self.played, refused=self._play_refused)
+                              after=self.played, refused=self._play_refused, alive=lambda: self._wanted_still(claim))
 
     def _play_refused(self):
         """The source did not start: the others are one key away."""
@@ -1139,7 +1139,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             start = self._numbers(position)[0] if self._resumable(position) else 0
         self._close_panel(21)
         self.in_row = 0
-        self._start_chosen(target, source, start, claim=(self.turn, self._picks))
+        self._start_chosen(target, source, start, False, (self.turn, self._picks))
 
     def _toggle_star(self):
         if not self.getProperty("star"):

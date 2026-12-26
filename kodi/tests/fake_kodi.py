@@ -28,6 +28,9 @@ class ListItem:
     def setArt(self, art):
         self.art.update(art)
 
+    def setInfo(self, kind, about):
+        self.info = {kind: about}
+
 
 class Control:
     def __init__(self):

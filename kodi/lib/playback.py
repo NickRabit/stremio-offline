@@ -6,8 +6,10 @@ from .api import ApiError
 
 PING_EVERY = 30
 SAVE_EVERY = 10
-# Kodi starts at the beginning and seeks a moment later; that beginning is not a position.
+# Kodi starts at the beginning and seeks a moment later; that beginning is not a position until
+# the film has really played on from it.
 SETTLE = 20
+SETTLED_BY = 10
 # How often a media server is told. Paused, every other tick of the playing interval.
 PLAYING_EVERY = 10
 PAUSED_EVERY = 20
@@ -110,14 +112,26 @@ class Report:
         self.saved_at = 0
         self.saved = None
         self.paused = False
-        self.lost = False
+        self.low = None
+        # The sign-in is gone, or only the server's session of this play is.
+        self.out = self.lost = False
+        # The person stopped it before the first picture.
+        self.left = False
+
+    def moved(self, start, offset):
+        """The server sends the film anew, from another place."""
+        self.start, self.offset, self.began, self.low = start, offset, None, None
 
     def _call(self, ask, *args):
+        if self.out:
+            return False
         try:
             ask(*args)
             return True
         except ApiError as error:
-            if error.status in (401, 403, 404):
+            if error.status == 401:
+                self.out = True
+            elif error.status in (403, 404) and ask == self.client.ping:
                 self.lost = True
             return False
 
@@ -125,21 +139,27 @@ class Report:
         position += self.offset
         if self.began is None:
             self.began = self.pinged = self.saved_at = now
-        if now - self.pinged >= PING_EVERY or paused != self.paused:
+        self.low = position if self.low is None else min(self.low, position)
+        if not self.lost and (now - self.pinged >= PING_EVERY or paused != self.paused):
             self.pinged = now
             self._call(self.client.ping, self.id, paused)
-        settled = self.position is not None or position >= self.start - 15 or now - self.began > SETTLE
+        settled = (self.position is not None or position >= self.start - 15
+                   or now - self.began > SETTLE and position - self.low >= SETTLED_BY)
         jumped = self.position is not None and abs(position - self.position) > 5
         stopped = paused and not self.paused
         self.paused = paused
         if not settled:
-            self.play.note(self.client, now, position, paused, False)
+            self._note(now, position, paused, False)
             return
         self.position, self.duration = position, duration
         if jumped or stopped or now - self.saved_at >= SAVE_EVERY:
             self.saved_at = now
             self._save(False)
-        self.play.note(self.client, now, position, paused, True)
+        self._note(now, position, paused, True)
+
+    def _note(self, now, position, paused, settled):
+        if not self.out:
+            self.play.note(self.client, now, position, paused, settled)
 
     def _save(self, final):
         if self.position is None or not self.duration or not self.progress:
@@ -158,6 +178,7 @@ class Report:
             self._save(True)
         finally:
             try:
-                self.play.end(self.client, self.position, self.paused)
+                if not self.out:
+                    self.play.end(self.client, self.position, self.paused)
             finally:
                 self._call(self.client.stop, self.id)

@@ -424,6 +424,23 @@ class WatchCase(unittest.TestCase):
         self.assertGreaterEqual(client.saved[-1]["position"], 75)
         self.assertLess(client.saved[-1]["position"], 76)
 
+    def test_a_pause_holds_the_countdown(self):
+        paused_at = []
+
+        def pause(now, player):
+            if player.time >= 72 and not paused_at:
+                player.paused = True
+                paused_at.append(now)
+            elif paused_at and now > paused_at[0] + 60:
+                player.paused = False
+
+        client = Client({"upNextAt": "sec30", "stillWatching": "off"})
+        _, own, player, _, _ = self.run_watch(client, next_title="Next", wait_hook=pause)
+        self.assertEqual(own.watch_result, {"kind": "next", "automatic": True})
+        self.assertGreater(self.clock[0], paused_at[0] + 60)
+        self.assertGreaterEqual(player.time, 75)
+        self.assertLess(player.time, 76)
+
     def test_a_pause_shows_somebody_is_watching(self):
         def pause(now, player):
             player.touched = player.touched or now > 10

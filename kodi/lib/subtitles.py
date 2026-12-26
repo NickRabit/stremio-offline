@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import tempfile
 import threading
 import time
 
@@ -36,23 +37,29 @@ class Subtitles:
         except (ApiError, AttributeError, TypeError) as error:
             log("subtitles left out: %s" % type(error).__name__)
 
+    def again(self):
+        """The film is being opened once more, so the wait starts over."""
+        self.until = time.time() + WAIT
+
     def files(self, offset):
         """Paths of what arrived in time. `offset` is where a converted film begins."""
         self.listing.join(max(0, self.until - time.time()))
+        # A folder of its own, so a late answer never lands among the subtitles of another play.
+        os.makedirs(FOLDER, exist_ok=True)
+        folder = tempfile.mkdtemp(dir=FOLDER)
         found = list(self.found)
         paths = [None] * len(found)
 
         def fetch(at, language, subtitle_id):
             try:
                 data = self.client.subtitle(subtitle_id, language, offset)
-                path = os.path.join(FOLDER, "%d.%s.vtt" % (at + 1, language))
+                path = os.path.join(folder, "%d.%s.vtt" % (at + 1, language))
                 with open(path, "wb") as file:
                     file.write(data)
                 paths[at] = path
             except (ApiError, OSError):
                 pass
 
-        os.makedirs(FOLDER, exist_ok=True)
         workers = [threading.Thread(target=fetch, args=(at,) + offer, daemon=True) for at, offer in enumerate(found)]
         for worker in workers:
             worker.start()

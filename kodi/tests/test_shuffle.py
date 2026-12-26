@@ -19,7 +19,7 @@ class TrackingSession(Session):
         super().__init__(client)
         self.afters = []
 
-    def play(self, wanted, chosen, start=0, after=None, refused=None):
+    def play(self, wanted, chosen, start=0, after=None, refused=None, alive=None):
         super().play(wanted, chosen, start)
         self.afters.append(after)
 

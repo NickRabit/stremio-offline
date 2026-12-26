@@ -60,6 +60,7 @@ class Session:
         # How many times a page came back to the screen; tells `watch` the picture was left.
         self.returns = 0
         self._asked = 0
+        self._alive = None
         self.waiting = threading.Lock()
         # Held while a change goes to the server, so a page that reads next sees it.
         self.writes = _Writes(client)
@@ -103,30 +104,32 @@ class Session:
         for window in reversed(list(self._windows)):
             window.close()
 
-    def play(self, wanted, chosen, start=0, after=None, refused=None):
+    def play(self, wanted, chosen, start=0, after=None, refused=None, alive=None):
         """Plays in the background, one film at a time; a new one stops the one that plays.
-        `after(ended)` runs in the worker once it is over, `refused()` when the source did not start."""
+        `after(ended)` runs in the worker once it is over, `refused()` when the source did not start.
+        `alive()` says whether the page still wants it, asked until the picture is there."""
         if not self.opening() and self.waiting.acquire(False):
             self._asked += 1
-            threading.Thread(target=self._take_over, args=(wanted, chosen, start, after, refused), daemon=True).start()
+            threading.Thread(target=self._take_over, args=(wanted, chosen, start, after, refused, alive), daemon=True).start()
 
     def opening(self):
         """True while a film is on its way to the screen; another one has to wait."""
-        return self.busy.locked() and not self.film and not self.ending
+        return self.busy.locked() and not self.film and not self.ending and (self._alive is None or self._alive())
 
-    def _take_over(self, wanted, chosen, start, after, refused):
+    def _take_over(self, wanted, chosen, start, after, refused, alive):
         own = self._asked
         try:
             if self.film:
                 xbmc.Player().stop()
-            free = self.busy.acquire(timeout=20)
+            # A start nobody wants any more still waits for the server's answer.
+            free = self.busy.acquire(timeout=90)
         finally:
             self.waiting.release()
         if not free:
             return
-        self.ending = False
+        self.ending, self._alive = False, alive
         try:
-            ended = self._play(wanted, chosen, start)
+            ended = self._play(wanted, chosen, start, alive)
         except Refused:
             ended = None
             if not self.closing:
@@ -137,10 +140,10 @@ class Session:
             # A film that made way for another one leads to no next episode.
             after(bool(ended) and own == self._asked)
 
-    def _play(self, wanted, chosen, start):
+    def _play(self, wanted, chosen, start, alive):
         """Whether the film played to its end, or None when it did not get that far. A source that did not start raises Refused."""
         try:
-            return bool(play(self, wanted, chosen, start))
+            return bool(play(self, wanted, chosen, start, alive))
         except Refused:
             raise
         except Left:
@@ -155,6 +158,6 @@ class Session:
             if not self.closing:
                 say(text(32033) % type(error).__name__)
         finally:
-            self.film = None
+            self.film = self._alive = None
             self.ending = False
             self.busy.release()

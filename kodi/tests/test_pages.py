@@ -78,7 +78,7 @@ class Session:
     def opening(self):
         return False
 
-    def play(self, wanted, chosen, start=0, after=None, refused=None):
+    def play(self, wanted, chosen, start=0, after=None, refused=None, alive=None):
         self.played.append((wanted, chosen, start))
 
 
@@ -776,7 +776,7 @@ class SessionTest(unittest.TestCase):
     def test_a_new_film_takes_over_and_one_that_opens_is_left_alone(self):
         real, gate, begun, over = session.play, threading.Event(), [], []
 
-        def play(own, wanted, chosen, start):
+        def play(own, wanted, chosen, start, alive=None):
             begun.append(wanted)
             gate.wait(3)
             gate.clear()

@@ -451,6 +451,10 @@ class Client:
             query.update({"season": season, "episode": episode})
         return self.json("/api/intro-segments?" + urlencode(query), timeout=10)
 
+    def escalate(self, playback_id, at):
+        """Has the server convert what Kodi could not play, from `at` seconds on."""
+        return self.json("/api/playback/%s/escalate" % quote(playback_id, safe=""), {"time": at}, timeout=90)
+
     def ping(self, playback_id, paused):
         return self.json("/api/playback/%s/ping" % quote(playback_id, safe=""), {"paused": paused}, timeout=10)
 
