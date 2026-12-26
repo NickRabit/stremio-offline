@@ -24,7 +24,7 @@ struct HomePage: View {
             hero.padding(.leading, 32.dp).padding(.top, 48.dp)
             switch model.phase {
             case .failed(let why): Note(text: why, button: texts("home_retry")) { model.load() }
-            case .empty: Note(title: texts("home_empty_title"), text: model.emptyText, button: texts("home_retry")) { model.load() }
+            case .empty: Note(title: texts("home_empty_title"), text: model.emptyText)
             case .loading: if model.rows.isEmpty { Spinner().frame(maxWidth: .infinity, maxHeight: .infinity) }
             case .ready: rows
             }
@@ -175,17 +175,18 @@ struct Backdrop: View {
     }
 }
 
-/// A sentence in the middle of a page, with a button.
+/// A sentence in the middle of a page. A button under it takes the focus.
 struct Note: View {
     var title = ""
     let text: String
-    let button: String
-    let act: () -> Void
+    var button: String?
+    var act: () -> Void = {}
+    @FocusState private var focus: Bool?
     var body: some View {
         VStack(spacing: 10.dp) {
             if !title.isEmpty { Text(title).type(20, .heavy) }
             Text(text).type(12, .regular, .muted).multilineTextAlignment(.center)
-            FocusButton(button, .primary, act: act).padding(.top, 6.dp)
+            if let button { FocusButton(button, .primary, act: act).focused($focus, equals: true).padding(.top, 6.dp).task { await claim($focus, true) } }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
