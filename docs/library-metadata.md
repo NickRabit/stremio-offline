@@ -314,6 +314,13 @@ These concern the whole title, so a series no longer hides them under its
 episode list. The trailer, the favourite and the list stay in the action row
 under Play as well. On a phone the actions are round icons without labels.
 
+A matched show opened from the library says the same about its episodes as the
+catalogue does: the name, the picture, the synopsis and the rating come from
+the catalogue, and the file's own name, frame and stored text fill in where the
+catalogue has nothing or cannot be reached. The poster is the show's, not a
+frame of the chosen episode. A folder nothing is matched to keeps what its
+files say.
+
 The catalogue side panel draws its row the same way, with icons, and ends the
 right side with the way into the full detail. That button wears the accent,
 in the panel and in its header on a phone, because it is the panel's main

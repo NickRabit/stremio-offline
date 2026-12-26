@@ -24,6 +24,11 @@ test.beforeEach(async ({ request }) => {
   expect(matched.ok(), await matched.text()).toBe(true);
 });
 
+test("every file of a matched series names the title it belongs to", async ({ request }) => {
+  const listing = await (await request.get("/api/library/browse", { params: { path: series.folder } })).json() as { items: Array<{ titleId?: string }> };
+  expect(listing.items.map((item) => item.titleId)).toEqual(series.files.map(() => series.id));
+});
+
 test("a matched local series opens like its catalogue detail and Back leaves the show", async ({ page }) => {
   await page.goto("/");
   await goToView(page, "Knihovna");

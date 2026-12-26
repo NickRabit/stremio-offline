@@ -1,4 +1,4 @@
-import { cloneElement, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { cloneElement, Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type HTMLAttributes, type ReactElement, type ReactNode, type SyntheticEvent } from "react";
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -31,6 +31,8 @@ export interface LibraryTitleDetailProps {
   backdropKey?: string;
   title: string;
   poster?: string;
+  /** Told which leading picture did not load, so a host that holds another can hand it over. */
+  onPosterFailed?: (url: string) => void;
   /** The backdrops to try, best first, optionally ending with an existing preview. */
   backdrops?: Array<string | undefined>;
   /** The pictures the gallery overlay will hold, computed by the caller from its own metadata. */
@@ -219,7 +221,7 @@ function factPieces(facts: string): ReactNode {
   return parts.map((fact, index) => <Fragment key={index}>{index > 0 ? " " : null}<span className="meta-fact">{fact}{index < parts.length - 1 ? " ·" : null}</span></Fragment>);
 }
 
-export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, rated, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, onIdentify, identifyDisabled, onRefreshData, refreshDataDisabled, onMove, onRename, moveDisabled, onDelete, deleteDisabled, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, onPosterFailed, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, favorite, onToggleFavorite, onAddToList, rated, titleStatus, onTitleStatus, favoriteDisabled, favoriteAriaLabel, favoriteTitle, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, onIdentify, identifyDisabled, onRefreshData, refreshDataDisabled, onMove, onRename, moveDisabled, onDelete, deleteDisabled, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
   useI18n();
   const tv = useLiveTv();
   const party = useParty();
@@ -516,11 +518,13 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     open: () => onGallery(gallery ?? [], undefined),
   } : undefined;
 
+  const brokenPicture = (event: SyntheticEvent<HTMLImageElement>) => { hideBroken(event); if (primary) onPosterFailed?.(primary); };
+
   // Below the width where the poster gets a column of its own, a smaller one stands left of the
   // title and its facts instead of the corner tile; both open the gallery.
   const headingPoster = trigger && !trigger.wide
     ? <button type="button" className="detail-heading-poster" title={t("gallery.openHint")} aria-label={trigger.label} onClick={() => trigger.open()}>
-      <img key={trigger.image} src={trigger.image} alt="" onError={hideBroken}/><span><Images/>{(gallery?.length ?? 0) > 1 ? gallery!.length : null}</span>
+      <img key={trigger.image} src={trigger.image} alt="" onError={brokenPicture}/><span><Images/>{(gallery?.length ?? 0) > 1 ? gallery!.length : null}</span>
     </button>
     : null;
   const copy = <>
@@ -613,7 +617,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
   // below that; the corner tile remains only where container queries are unavailable.
   const posterColumn = trigger && !trigger.wide
     ? <button type="button" className="detail-poster" title={t("gallery.openHint")} onClick={() => trigger.open()}>
-      <img key={trigger.image} src={trigger.image} alt="" onError={hideBroken}/><span><Images/> {trigger.label}</span>
+      <img key={trigger.image} src={trigger.image} alt="" onError={brokenPicture}/><span><Images/> {trigger.label}</span>
     </button>
     : null;
   const techPanel = <>
@@ -641,7 +645,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, ba
     <DetailHero className="library-detail-hero"
       {...(chipRow && !posterColumn ? { chips: chipRow } : {})}
       gallery={trigger ? <button type="button" className={`gallery-open ${trigger.wide ? "wide" : "poster"}`} title={t("gallery.openHint")} onClick={() => trigger.open()}>
-        <img key={trigger.image} src={trigger.image} alt="" onError={hideBroken}/><span><Images/> {trigger.label}</span>
+        <img key={trigger.image} src={trigger.image} alt="" onError={brokenPicture}/><span><Images/> {trigger.label}</span>
       </button> : undefined}
       copy={copy}/>
     {episodeCard}
