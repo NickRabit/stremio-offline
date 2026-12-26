@@ -14,9 +14,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  android-dependencies:
+    name: Android TV dependencies
+    uses: ./.github/workflows/android-dependencies.yml
+
   runtime-image:
-    name: Runtime image
-    runs-on: ubuntu-24.04
+    name: Runtime image ${{ matrix.platform }}
+    # Each platform builds on its own architecture, as in image.yml.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-24.04
+            cache: linux-amd64
+            category: trivy-runtime-image
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+            cache: linux-arm64
+            category: trivy-runtime-image-arm64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -35,7 +52,7 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          platforms: linux/amd64
+          platforms: ${{ matrix.platform }}
           load: true
           pull: true
           tags: stremio-offline:security-scan
@@ -43,14 +60,21 @@ jobs:
             BUILD_TIME=${{ env.BUILD_TIME }}
             GIT_COMMIT=${{ github.sha }}
           # Reuse the same platform cache as the release image build.
-          cache-from: type=gha,scope=linux-amd64
+          cache-from: type=gha,scope=${{ matrix.cache }}
 
       - name: Record scanned image
+        env:
+          PLATFORM: ${{ matrix.platform }}
         run: |
           set -euo pipefail
           image_id="$(docker image inspect --format '{{.Id}}' stremio-offline:security-scan)"
+          architecture="$(docker image inspect --format '{{.Os}}/{{.Architecture}}' stremio-offline:security-scan)"
+          if [ "$architecture" != "$PLATFORM" ]; then
+            echo "::error::built $architecture instead of $PLATFORM"
+            exit 1
+          fi
           {
-            echo "### Runtime image scan"
+            echo "### Runtime image scan: $PLATFORM"
             echo
             echo "- commit: \`${GITHUB_SHA}\`"
             echo "- image: \`${image_id}\`"
@@ -83,7 +107,7 @@ jobs:
         uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: trivy-results.sarif
-          category: trivy-runtime-image
+          category: ${{ matrix.category }}
 
       - name: Enforce vulnerability policy
         if: ${{ success() }}
