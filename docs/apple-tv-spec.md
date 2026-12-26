@@ -50,7 +50,7 @@ framework accepts, not how an Apple TV performs.
 | MKV, HEVC + DTS or TrueHD | Cannot open | Remuxed, sound becomes AAC stereo |
 | MKV or WebM, AV1 or VP9 | Cannot open | Transcoded to H.264 |
 | AVI, Xvid | Cannot open | Transcoded to H.264 |
-| MP4 with HEVC tagged `hev1` | Sound without a picture, and no error | Remuxed |
+| MP4 with HEVC tagged `hev1` | Sound without a picture, and no error | The remuxed copy is refused with `-12848`, so it is transcoded |
 
 What the client has to do because of it:
 

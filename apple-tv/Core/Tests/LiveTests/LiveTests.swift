@@ -71,7 +71,8 @@ import OfflineCore
     func testRepackedFilm() async throws { try await walk("Formats/t-h264-ac3-subs.mkv", "remux") }
     func testRepackedHDR() async throws { try await walk("Formats/t-hevc10-eac3.mkv", "remux") }
     func testConvertedFilm() async throws { try await walk("Formats/t-xvid-mp3.avi", "transcode") }
-    func testFilmWithoutAPicture() async throws { try await walk("Formats/u-hev1.mp4", "remux") }
+    /// The player shows no picture and refuses the repacked copy as well, so the server has to convert it.
+    func testFilmWithoutAPicture() async throws { try await walk("Formats/u-hev1.mp4", "transcode") }
 
     func testTwoSounds() async throws {
         let (_, player, engine) = try await open(try client(), "Formats/u-two-audio.mp4")
