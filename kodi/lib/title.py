@@ -72,6 +72,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._reads = 0
         self._raw_sources = []
         self._copy_choice = None
+        # (key of the film or episode, source) once the person chose one in the panel.
+        self._chosen_source = None
         self._source_order = ""
         self._source_profiles = []
         self._source_filters = {"sort": "", "addon": "", "language": ""}
@@ -104,7 +106,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                      "count", "eyebrow", "status", "statusOn", "statusText", "follow", "followOn", "followText",
                      "library", "libraryText", "list", "listText", "original", "announced", "people", "videos", "filterSort", "filterCount",
                      "seasonPosters", "willPlay",
-                     *("pill%d" % at for at in range(8))):
+                     *("score." + one for one in title_extras.BADGES), "scores"):
             self.clearProperty(name)
         self.meta = None
         self.extras = None
@@ -124,6 +126,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._picked_position = None
         self._raw_sources = []
         self._copy_choice = None
+        self._chosen_source = None
         self._source_order = ""
         self._source_profiles = []
         self._source_filters = {"sort": "", "addon": "", "language": ""}
@@ -328,8 +331,9 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         if self.meta is None:
             return
         scores = title_extras.pills(self.extras, self.meta.get("imdbRating"), comma())
-        for at in range(8):
-            self.setProperty("pill%d" % at, scores[at] if at < len(scores) else "")
+        for badge in title_extras.BADGES:
+            self.setProperty("score." + badge, scores.get(badge, ""))
+        self.setProperty("scores", "1" if scores else "")
         self.setProperty("facts", labels.facts({**self.meta, "imdbRating": None}, tv, year_known=self._card_year()))
         self.setProperty("original", title_extras.original(self.extras, self.meta.get("name"), language(), tv, language_name))
         self.setProperty("announced", title_extras.announced(self.extras, tv, say_date))
@@ -453,6 +457,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
 
     def _pick_episode(self, episode):
         """Play, Sources and the mark now mean `episode`."""
+        if episode != self.next_episode:
+            self._chosen_source = None
         self._picks += 1
         self._picked, self._picked_position = episode, None
         self.next_episode = episode
@@ -546,6 +552,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
 
         target = self._target()
         position = self._known_position(target["key"]) if target else None
+        if self._chosen_of(target):
+            position = model.source_position(position, self._chosen_of(target))
         at, length = self._numbers(position)
         percent = max(0, min(100, int(100 * at / length))) if length else 0
         self.setProperty("bar", "bar%02d.png" % max(1, round(percent / 5)) if percent else "")
@@ -796,13 +804,22 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                     if len(raws) != known:
                         sources = model.arrange(raws, order)
                     found = model.origin_row(sources, origin) if origin and not before else None
-                    if done or enough(search, sources, stable or found and found["stableKey"], bool(origin and not before and not found)):
+                    if self._chosen_of(target):
+                        if done or self._chosen_among(sources, target):
+                            break
+                    elif done or enough(search, sources, stable or found and found["stableKey"], bool(origin and not before and not found)):
                         break
             finally:
                 wait.close()
             if not self._wanted_still(claim):
                 return
-            chosen = model.choose(sources, position, origin, before)
+            if self._chosen_of(target):
+                # Never another version silently: when it is gone, the person chooses again.
+                chosen = self._chosen_among(sources, target)
+                if not chosen:
+                    self._chosen_source = None
+            else:
+                chosen = model.choose(sources, position, origin, before)
             if chosen:
                 chosen_position = model.source_position(position, chosen)
                 chosen_start = 0 if beginning or not self._resumable(chosen_position) else self._numbers(chosen_position)[0]
@@ -819,6 +836,23 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                 say(explain(error))
         finally:
             self._end_start(claim)
+
+    def _chosen_of(self, target):
+        """The source the person chose for `target`, as it was then."""
+        chosen = self._chosen_source
+        return chosen[1] if chosen and target and chosen[0] == target["key"] else None
+
+    def _chosen_among(self, sources, target):
+        """The chosen source in `sources`; a new search gives the same one another id."""
+        chosen = self._chosen_of(target)
+        if not chosen:
+            return None
+        return next((one for one in sources if one["id"] == chosen["id"]), None) or next(
+            (one for one in sources if chosen["stableKey"] and one["stableKey"] == chosen["stableKey"]), None)
+
+    def _active_source(self, sources, target, position):
+        """What Play, To library and the line under the buttons mean."""
+        return self._chosen_among(sources, target) or model.choose(sources, position, self._origin(target))
 
     def _origin(self, target):
         """The library version the title was opened from. Another episode only stays on its server."""
@@ -961,8 +995,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                     self._show_will_play()
                     self.setProperty("count", tv("tv_sources_count") % len(model.arrange(raws, "addon")) if known or done else tv("sources_heading"))
                     order = self.client.source_order()
-                    chosen = model.choose(
-                        model.arrange(raws, order), self._known_position(target["key"]), self._origin(target))
+                    chosen = self._active_source(model.arrange(raws, order), target, self._known_position(target["key"]))
                     self._copy_choice = (target["key"], chosen)
                     if self._account_known:
                         self._show_actions()
@@ -993,7 +1026,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             self.clearProperty("willPlay")
             return
         sources = model.arrange(raws, self._source_display_order or "addon")
-        chosen = model.choose(sources, self._known_position(target["key"]), self._origin(target))
+        chosen = self._active_source(sources, target, self._known_position(target["key"]))
         said = self._will_play_name(chosen) if chosen else ""
         if said:
             self.setProperty("willPlay", said)
@@ -1060,7 +1093,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
     def _title_language(self):
         return stream.title_language((self.meta or {}).get("language"))
 
-    def _source_item(self, source, default, rule):
+    def _source_item(self, source, default, chosen, rule):
         """One row: who offers it, its name, size, languages and picture, and why it breaks the rule."""
         raw = source["raw"]
         badge = "local" if source["local"] else "remote" if source["remote"] else "http"
@@ -1072,6 +1105,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         item.setProperty("note", stream.breaks(raw, rule, tv))
         if default:
             item.setProperty("mark", tv("tv_default"))
+        if chosen:
+            item.setProperty("chosen", "1")
         return item
 
     def _show_panel(self, turn, target, raws, start, done=True):
@@ -1084,11 +1119,12 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         rules = [one.get("id") for one in self._source_profiles if isinstance(one, dict)]
         rule = next((one for one in (self._source_filters["sort"], self._source_order) if one in rules), None)
         default = model.choose(model.arrange(raws, self._source_order or "addon"), target.get("position"), self._origin(target)) if target and raws else None
+        picked = self._chosen_among(sources, target)
         default_start = start
         if default:
             default_position = model.source_position(target.get("position"), default)
             default_start = self._numbers(default_position)[0] if self._resumable(default_position) else 0
-        items = [self._source_item(one, bool(default) and one["id"] == default["id"], rule) for one in sources]
+        items = [self._source_item(one, bool(default) and one["id"] == default["id"], one is picked, rule) for one in sources]
         control = self.getControl(80)
         with self._panel_lock:
             if self._panel_target is not target:
@@ -1100,6 +1136,8 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             control.addItems(items)
             self.sources = sources
             self._panel_start = default_start
+            if first:
+                kept = (picked or default or {}).get("id")
             if kept:
                 control.selectItem(next((at for at, one in enumerate(sources) if one["id"] == kept), 0))
             self.setProperty("panelState", "ready" if items else "empty" if done else "loading")
@@ -1130,16 +1168,17 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self.setFocusId(focus)
 
     def _click_source(self):
+        """OK on a source switches to it; Play and To library then mean it."""
         with self._panel_lock:
             index = self.getControl(80).getSelectedPosition()
-            if not self._panel_target or not 0 <= index < len(self.sources) or self.session.opening():
+            if not self._panel_target or not 0 <= index < len(self.sources):
                 return
-            target, source = self._panel_target, self.sources[index]
-            position = model.source_position(target.get("position"), source)
-            start = self._numbers(position)[0] if self._resumable(position) else 0
+            self._chosen_source = self._copy_choice = (self._panel_target["key"], self.sources[index])
         self._close_panel(21)
-        self.in_row = 0
-        self._start_chosen(target, source, start, False, (self.turn, self._picks))
+        self._update_properties()
+        self._show_will_play()
+        if self._account_known:
+            self._show_actions()
 
     def _toggle_star(self):
         if not self.getProperty("star"):
