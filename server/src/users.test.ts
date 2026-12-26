@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { hashPassword } from "./auth.js";
 import {
-  assertAdminRemains, bumpPermissions, dormantGrants, emptyUserData, enabledAdmins, envResetApplied, envResetPending, findUser, findUserById, forEachUserData,
+  assertAdminRemains, bumpPermissions, dormantGrants, emptyUserData, enabledAdmins, workingAdmin, envResetApplied, envResetPending, findUser, findUserById, forEachUserData,
   effectiveUnlock, migrateUsers, newUserPermissions, newUserId, normalizeUsername, PASSWORD_MIN, PERSONAL_SETTINGS, PIN_PATTERN,
   publicUser, twoFactorSetupRequired, USER_ID,
   USERNAME_MIN, usersToBump, type MigratableState, type UserData, type UserRecord,
@@ -202,6 +202,12 @@ test("a change that touches nobody, or a plain user, is not the guard's business
 test("only administrators who can still sign in count as administrators", () => {
   const users = [admin(), admin({ id: "usr_00000002", username: "vypnuty", disabled: true }), user({ role: "admin" })];
   assert.deepEqual(enabledAdmins(users).map((entry) => entry.id), ["usr_00000001", "usr_a1b2c3d4"]);
+});
+
+test("the app works as an administrator who does not have to change a password first", () => {
+  const waiting = admin({ mustChangePassword: true });
+  assert.equal(workingAdmin([waiting, admin({ id: "usr_00000002", disabled: true }), admin({ id: "usr_00000003" })])?.id, "usr_00000003");
+  assert.equal(workingAdmin([waiting]), undefined);
 });
 
 test("bumping a permissions list names everyone who left it or entered it", () => {

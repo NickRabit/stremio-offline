@@ -1384,6 +1384,8 @@ export function createPlexProvider(plex: MediaServerTransport<PlexOperationArgs>
       start += rows.length;
       if (start >= total) break;
     }
+    // Another episode of a found file can be on a page that was not read.
+    if (!film) for (const id of new Set([...found.values()].flatMap(({ seriesId }) => seriesId ?? []))) take(await episodeRows(token, "allLeaves", id, signal));
     return [...found.values()];
   }
 

@@ -292,6 +292,15 @@ export function carveOuts(
     .map(({ relative }) => relative);
 }
 
+/** What the libraries around the one of this key call the same place. The key itself names the
+ *  innermost library; a server that reads an outer folder sees the inner one too. */
+export function outerKeys(libraries: readonly Pick<LibraryRecord, "id" | "root">[], key: string): string[] {
+  const place = parseLibraryPath(key);
+  const inner = place && libraries.find(({ id }) => id === place.libraryId);
+  if (!inner) return [];
+  return libraries.flatMap((outer) => carveOuts([inner], outer).map((relative) => libraryPath(outer.id, posixJoin(relative, place.relative))));
+}
+
 export interface ResolvedPath {
   library: LibraryRecord;
   /** Library-relative POSIX path, `""` for the root. */
