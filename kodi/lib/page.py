@@ -10,7 +10,7 @@ import xbmcgui
 from . import overlay
 from .api import ApiError
 from .browse_model import LIT
-from .shell import BACK, explain, log, monitor, say, text, tv
+from .shell import BACK, drawable, explain, list_item, log, monitor, say, text, tv
 from .side import Side
 
 FIRST_LIST = 100
@@ -39,6 +39,9 @@ class Page(Side, xbmcgui.WindowXML):
         else:
             self.began = True
             self.start()
+
+    def setProperty(self, name, value):
+        super().setProperty(name, drawable(value))
 
     def start(self):
         """Fills the page."""
@@ -193,7 +196,7 @@ class RowsPage(Page):
         self.shown[index] = row
         items = []
         for card in row["cards"]:
-            item = xbmcgui.ListItem(card["name"], card["under"], offscreen=True)
+            item = list_item(card["name"], card["under"])
             if card.get("blank"):
                 item.setProperty("blank", "1")
             if card.get("face"):

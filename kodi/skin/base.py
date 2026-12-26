@@ -1,5 +1,7 @@
 """Pieces of Kodi skin XML shared by all windows."""
 
+import xml.etree.ElementTree as ElementTree
+
 from lib import model
 from lib.browse_model import LIT
 
@@ -284,3 +286,20 @@ def states(loading=None, retry=None, more=""):
                 FAILED,
                 label(160, 440, 1600, 60, "font13", TEXT, "$INFO[Window.Property(problem)]", "<align>center</align>"),
                 button(9, 760, 560, 400, 80, retry, more)))
+
+
+def stop_at_ends(xml):
+    """Kodi jumps between the first card and the last wherever a list leaves a direction out or
+    leads to itself. The TV app stops there."""
+    page = ElementTree.fromstring(xml)
+    for control in page.iter("control"):
+        if control.get("type") not in ("list", "panel"):
+            continue
+        across = control.get("type") == "list" and control.findtext("orientation") == "horizontal"
+        for way in ("onleft", "onright") if across else ("onup", "ondown"):
+            for step in control.findall(way):
+                if step.text == control.get("id"):
+                    step.text = "noop"
+            if not [step for step in control.findall(way) if not step.get("condition")]:
+                ElementTree.SubElement(control, way).text = "noop"
+    return '<?xml version="1.0" encoding="UTF-8"?>\n%s\n' % ElementTree.tostring(page, "unicode")

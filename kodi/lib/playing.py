@@ -12,7 +12,7 @@ from .overlay import NEXT_EPISODE_COUNTDOWN, STILL_WATCHING_WAIT, Overlay
 from .playback import RemotePlay, Report
 from .segments import (OUTRO, active_segment, fit_segments, intro_query, playback_settings,
                        should_ask_still_watching, up_next_point, UpNextTrigger)
-from .shell import FOLDER, audio_settings, facts, monitor, text, tv
+from .shell import FOLDER, audio_settings, facts, list_item, monitor, text, tv
 from .subtitles import Subtitles
 
 START_WAIT = 60
@@ -167,7 +167,7 @@ def play(session, card, chosen, start=0):
         address = client.url(opened["url"])
         if not address:
             raise ApiError(0, "foreign")
-        item = xbmcgui.ListItem(card["name"], offscreen=True)
+        item = list_item(card["name"])
         item.setProperty("IsPlayable", "true")
         if captions:
             item.setSubtitles(captions)

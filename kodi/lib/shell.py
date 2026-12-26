@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 
 import xbmc
 import xbmcaddon
@@ -92,3 +93,26 @@ def rpc(method, **params):
 def audio_settings():
     found = rpc("Settings.GetSettings", level="expert").get("settings", [])
     return {item["id"].split(".", 1)[1]: item.get("value") for item in found if item["id"].startswith("audiooutput.")}
+
+
+# Pictures in addons' texts, for which Kodi's fonts only have an empty box, and the few symbols they do know.
+_PICTURES = re.compile("[\U0001F000-\U0001F1E5\U0001F200-\U0001FBFF\U000E0000-\U000E007F\uFE0E\uFE0F\u200D\u20E3]|"
+                       "(?![\u2302\u2310\u2320\u2321\u25CA-\u25CC\u25CF\u25D8\u25D9\u25E6\u2605\u2606\u263A-\u263C"
+                       "\u2640\u2642\u2660\u2663\u2665\u2666\u266A\u266B\u266F])[\u2300-\u24FF\u25C6-\u2BFF]")
+_FLAG = re.compile("([\U0001F1E6-\U0001F1FF])([\U0001F1E6-\U0001F1FF])")
+
+
+def drawable(words):
+    """`words` without the pictures Kodi cannot draw; a flag becomes its country's letters."""
+    if not isinstance(words, str):
+        return words
+    words = words.replace("\u2715", "\u00d7")
+    if not (_PICTURES.search(words) or _FLAG.search(words)):
+        return words
+    flat = _FLAG.sub(lambda two: " %s " % "".join(chr(ord(one) - 0x1F1E6 + 65) for one in two.groups()), words)
+    return re.sub(r" *\n *", "\n", re.sub(r" {2,}", " ", _PICTURES.sub("", flat))).strip()
+
+
+def list_item(name="", under=""):
+    """An item of a list."""
+    return xbmcgui.ListItem(drawable(name), drawable(under), offscreen=True)

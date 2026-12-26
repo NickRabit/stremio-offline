@@ -12,7 +12,7 @@ from .api import ApiError
 from .model import mosaic, with_kind
 from .page import RETRY, Page
 from .sections import CATALOGUE, RAIL, Railed
-from .shell import explain, say, text, tv
+from .shell import explain, list_item, say, text, tv
 from .side import option
 
 LIST, FIRST, LEAD = 100, 21, 23
@@ -84,7 +84,7 @@ class GridPage(Railed, Page):
             self.getControl(LIST).reset()
 
     def _items(self, cards):
-        items = [xbmcgui.ListItem(card.get("name") or "", card.get("under") or "", offscreen=True) for card in cards]
+        items = [list_item(card.get("name") or "", card.get("under") or "") for card in cards]
         for item, card in zip(items, cards):
             if card.get("percent"):
                 item.setProperty("bar", "bar%02d.png" % max(1, round(card["percent"] / 5)))

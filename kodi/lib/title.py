@@ -11,7 +11,7 @@ import xbmcgui
 from . import backends, labels, model, stream, title_extras, title_model
 from .api import ApiError
 from .page import RETRY, RowsPage
-from .shell import BACK, MENU, comma, explain, language, language_name, say, say_date, text, tv
+from .shell import BACK, MENU, comma, explain, language, language_name, list_item, say, say_date, text, tv
 from .side import option
 from .sources import Search, enough
 from .title_actions import TitleActions
@@ -155,7 +155,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         return last if re.fullmatch(r"(?:19|20)\d{2}", last) else ""
 
     def _set_backdrop(self, address):
-        item = xbmcgui.ListItem("", offscreen=True)
+        item = list_item("")
         control = self.getControl(60)
         control.reset()
         control.addItems([item])
@@ -340,7 +340,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         for own, name, found, picture in ((72, "people", self.people, "photo"), (73, "videos", self.videos, "thumbnail")):
             items = []
             for one in found:
-                item = xbmcgui.ListItem(one["name"], one["under"], offscreen=True)
+                item = list_item(one["name"], one["under"])
                 item.setProperty("initials", one.get("initials", ""))
                 items.append(item)
             control = self.getControl(own)
@@ -599,7 +599,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
             return
         labels = [tv("episodes_specials") if season == 0 else tv("episodes_season_number") % season for season in seasons]
         for own in (70, 74):
-            items = [xbmcgui.ListItem(label, offscreen=True) for label in labels]
+            items = [list_item(label) for label in labels]
             control = self.getControl(own)
             control.reset()
             control.addItems(items)
@@ -688,7 +688,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                     bar = "bar%02d.png" % max(1, round(percent / 5))
             watched = self._watching() and title_model.is_watched(self.watched, season, number)
             hidden = self._hide_spoilers and not watched and not (at > 0 and length > 0)
-            item = xbmcgui.ListItem(words, episode.get("name") or "", offscreen=True)
+            item = list_item(words, episode.get("name") or "")
             if chosen:
                 item.setProperty("chosen", "1")
             if bar:
@@ -1048,7 +1048,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         badge = "local" if source["local"] else "remote" if source["remote"] else "http"
         said = {"local": tv("sources_local_badge"), "remote": tv("media_server_source_badge"), "http": "HTTP"}[badge]
         facts = [model.size(source["size"], comma())] + [stream.language_label(one) for one in source["languages"]] + stream.video(raw, tv)
-        item = xbmcgui.ListItem(source["label"], " · ".join(part for part in facts if part), offscreen=True)
+        item = list_item(source["label"], " · ".join(part for part in facts if part))
         item.setProperty("badge", "[COLOR %s]%s[/COLOR]" % (BADGES[badge], said))
         item.setProperty("where", stream.where(raw, tv))
         item.setProperty("note", stream.breaks(raw, rule, tv))

@@ -6,7 +6,7 @@ from . import fake_kodi
 
 fake_kodi.install()
 
-from lib import overlay  # noqa: E402
+from lib import overlay, shell  # noqa: E402
 from skin import overlay as skin  # noqa: E402
 
 
@@ -132,6 +132,31 @@ class OverlaySkinTest(unittest.TestCase):
                 walk(one, left, top)
         for one in ElementTree.fromstring(skin.xml()).find("controls"):
             walk(one)
+
+
+class ListEndTest(unittest.TestCase):
+    def test_no_list_jumps_from_its_last_card_to_the_first(self):
+        from skin import base, browse, downloads, home, pair, person, profiles, search, title
+        for page in (browse, downloads, home, pair, person, profiles, search, title):
+            for one in ElementTree.fromstring(base.stop_at_ends(page.xml())).iter("control"):
+                if one.get("type") not in ("list", "panel"):
+                    continue
+                across = one.get("type") == "list" and one.findtext("orientation") == "horizontal"
+                for way in ("onleft", "onright") if across else ("onup", "ondown"):
+                    steps = one.findall(way)
+                    where = (page.__name__, one.get("id"), way)
+                    self.assertTrue([step for step in steps if not step.get("condition")], where)
+                    self.assertNotIn(one.get("id"), [step.text for step in steps], where)
+
+
+class DrawableTest(unittest.TestCase):
+    def test_pictures_kodi_has_no_letters_for_are_left_out(self):
+        for said, shown in (("\U0001F3AC Films", "Films"), ("(Fracture) \u00b7 \U0001F39E\uFE0F HD \u00b7 \U0001F50A CS", "(Fracture) \u00b7 HD \u00b7 CS"),
+                            ("HD \U0001F1E8\U0001F1FF\U0001F1EC\U0001F1E7", "HD CZ GB"), ("\u2605 8,1 \u2713", "\u2605 8,1"), ("Films  \u2715", "Films  \u00d7"),
+                            ("P\u0159\u00edb\u011bh  dvou", "P\u0159\u00edb\u011bh  dvou"), ("\U0001F468\u200D\U0001F469\u200D\U0001F467 Rodina\n\u26A1 Rychle", "Rodina\nRychle"), ("", ""), (None, None)):
+            self.assertEqual(shell.drawable(said), shown)
+        item = shell.list_item("\U0001F3AC Films", "\U0001F1E8\U0001F1FF")
+        self.assertEqual((item.label, item.label2), ("Films", "CZ"))
 
 
 class ConditionTest(unittest.TestCase):

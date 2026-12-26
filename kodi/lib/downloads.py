@@ -8,7 +8,7 @@ from . import sections
 from .api import ApiError
 from .model import size
 from .page import Page
-from .shell import comma, monitor, tv, tv_count
+from .shell import comma, drawable, list_item, monitor, tv, tv_count
 
 LIST, RETRY = 100, 9
 REFRESH = 3
@@ -153,7 +153,7 @@ class DownloadsPage(sections.Railed, Page):
         """Other rows than a moment ago: the selection stays on its job wherever that moved."""
         at = control.getSelectedPosition() if self.rows else 0
         held = before[at] if 0 <= at < len(before) else None
-        items = [xbmcgui.ListItem(str(job.get("title") or ""), offscreen=True) for job in rows]
+        items = [list_item(str(job.get("title") or "")) for job in rows]
         for item, job in zip(items, rows):
             self._write(item, job)
         control.reset()
@@ -166,7 +166,7 @@ class DownloadsPage(sections.Railed, Page):
             control.selectItem(ids.index(held) if held in ids else 0)
 
     def _write(self, item, job):
-        item.setLabel(str(job.get("title") or ""))
+        item.setLabel(drawable(str(job.get("title") or "")))
         item.setLabel2(detail(job, self.names.get(job.get("libraryId"))))
         done, state = percent(job), job.get("status")
         for name, value in (("status", status(job)), ("tone", state), ("moving", "" if state == "failed" else "1"), ("numbers", numbers(job)),

@@ -7,7 +7,7 @@ import time
 import xbmcgui
 
 from .settings import SettingsMixin
-from .shell import BACK, FOLDER, MENU, tv
+from .shell import BACK, FOLDER, MENU, list_item, tv
 
 SEARCH, HOME, CATALOGUE, LIBRARIES, MORE, RESUME, FAVOURITES, LISTS, DOWNLOADS = 41, 45, 42, 44, 43, 46, 47, 48, 49
 RAIL = (SEARCH, HOME, CATALOGUE, LIBRARIES, RESUME, FAVOURITES, LISTS, DOWNLOADS, MORE)
@@ -62,7 +62,7 @@ class Railed(SettingsMixin):
         self.setProperty("here", str(self.HERE))
         account = getattr(self.session, "account", None) or {}
         initial, color, avatar = _profile(account)
-        item = xbmcgui.ListItem(str(account.get("username") or ""), offscreen=True)
+        item = list_item(str(account.get("username") or ""))
         item.setProperty("initial", initial)
         item.setProperty("color", color)
         if avatar.get("kind") == "preset":

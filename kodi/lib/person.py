@@ -6,7 +6,7 @@ import xbmcgui
 from .api import ApiError
 from .browse import LIST, GridPage
 from .page import RETRY
-from .shell import BACK, explain, say, tv, tv_count
+from .shell import BACK, explain, list_item, say, tv, tv_count
 
 SEARCH, SECTION, PORTRAIT = 21, 31, 60
 ACTING, CREW = "acting", "crew"
@@ -190,7 +190,7 @@ class PersonPage(GridPage):
         self.setProperty("name", shown)
         self.setProperty("count", "%s · %s" % (category, tv_count("lists_count", total)))
         self.setProperty("search", tv("person_search_as_text") % shown if shown else "")
-        item = xbmcgui.ListItem("", offscreen=True)
+        item = list_item("")
         control = self.getControl(PORTRAIT)
         control.reset()
         control.addItems([item])

@@ -12,7 +12,7 @@ from .browse import GridPage
 from .browse_model import COLUMNS, near_end
 from .page import RETRY
 from .sections import SEARCH
-from .shell import MENU, explain, monitor, say, text, tv, tv_count
+from .shell import MENU, explain, list_item, monitor, say, text, tv, tv_count
 from .side import option
 
 FIELD, RESET, STRIP, UNIDENTIFIED, REMOVE_RECENT = 21, 22, 23, 24, 25
@@ -381,7 +381,7 @@ class SearchPage(GridPage):
         control = self.getControl(RECENT)
         with self.lock:
             at = control.getSelectedPosition()
-            items = [] if self.committed else [xbmcgui.ListItem(one["query"], offscreen=True) for one in self.recent]
+            items = [] if self.committed else [list_item(one["query"]) for one in self.recent]
             control.reset()
             if items:
                 control.addItems(items)
@@ -470,7 +470,7 @@ class SearchPage(GridPage):
                        if search_model.person_anchor(one.get("id")) == anchor), 0)
             items = []
             for one in people:
-                item = xbmcgui.ListItem(str(one.get("name") or ""), search_model.person_under(one, tv), offscreen=True)
+                item = list_item(str(one.get("name") or ""), search_model.person_under(one, tv))
                 item.setProperty("initials", search_model.person_initials(one.get("name")))
                 items.append(item)
             control.reset()

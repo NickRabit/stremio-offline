@@ -215,7 +215,7 @@ class SearchPageTest(unittest.TestCase):
         page = self.make(preset=preset, global_search_start=lambda body: (
             starts.append(body) or {"id": "gs", "snapshot": snapshot(1, [cluster("one", "m1")])}
         ))
-        self.assertEqual(page.getProperty("library"), "Films  ›  Shows  ✕")
+        self.assertEqual(page.getProperty("library"), "Films  ›  Shows  ×")
         self.assertEqual(page.getProperty("field"), "Search this library. Press OK to search.")
         page._start_search("matrix", fresh_layout=True, record=True)
         self.assertTrue(until(lambda: len(starts) == 1))

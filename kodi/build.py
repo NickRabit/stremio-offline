@@ -47,7 +47,7 @@ def build(out):
     shutil.copy(HERE.parent / "LICENSE", root / "LICENSE.txt")
     for name, page in (("home", home), ("pair", pair), ("profiles", profiles), ("title", title), ("person", person),
                        ("browse", browse), ("search", search), ("downloads", downloads), ("overlay", overlay)):
-        (skin / ("stremio-%s.xml" % name)).write_text(page.xml(), "utf-8")
+        (skin / ("stremio-%s.xml" % name)).write_text(base.stop_at_ends(page.xml()), "utf-8")
     icons.write(media)
     shapes.write(media, base.SIZES)
     avatars.write(HERE.parent / "web/public/avatars", media / "avatars")

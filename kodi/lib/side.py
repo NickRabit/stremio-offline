@@ -6,6 +6,7 @@ import xbmc
 import xbmcgui
 
 from .side_rows import LINE_LETTERS, NOTE_LINE, ROOM, ROWS, TITLE_LETTERS, note_lines
+from .shell import list_item, tv
 
 LIST, HOLD = 90, 89
 
@@ -107,7 +108,7 @@ class Side:
             self.setProperty("side", "1")
             items = []
             for one in options:
-                item = xbmcgui.ListItem(one["label"], one["under"], offscreen=True)
+                item = list_item(one["label"], one["under"])
                 for name in ("on", "off"):
                     if one[name]:
                         item.setProperty(name, "1")
@@ -144,5 +145,4 @@ class Side:
 
     def ask(self, title, words, yes, do):
         """A question before something that cannot be taken back; Cancel is offered first."""
-        from .shell import tv
         self.open_side(title, [option(tv("common_cancel"), self.back_side, keep=True), option(yes, do)], note=words)
