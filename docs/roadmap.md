@@ -1547,7 +1547,7 @@ release as security-hardened or production-ready.
    or Gradle cache restored into a release (the FFmpeg caches, keyed by the
    build script, stay); step outputs reaching the shell through the
    environment; and a seven-day Dependabot cooldown, which security updates
-   skip. Since 0.9.4 actionlint 1.7.12 runs in the same job, pinned by digest,
+   skip. Since 0.9.5 actionlint 1.7.12 runs in the same job, pinned by digest,
    with shellcheck over every `run` step. It found a check that could never
    fail: a line starting with `!` does not stop a script, so the AppImage would
    have passed with its sandbox turned off. Still open: zizmor's `$/`
@@ -1618,7 +1618,7 @@ release as security-hardened or production-ready.
    clean scan for each one; the run summary records the digests, the scanner and
    the age of its database. The weekly scan uses the same version and policy.
    `SECURITY.md` lists what no scan covers. Releases since v0.8.45 have gone
-   through this gate. Since 0.9.4 the libraries inside the Android TV app are
+   through this gate. Since 0.9.5 the libraries inside the Android TV app are
    scanned with the same policy for every change to the app, every week and
    before a release, and the weekly image scan builds arm64 too. The first run
    found CVE-2026-102554 in the Guava that Media3 brings along. The app reads no
