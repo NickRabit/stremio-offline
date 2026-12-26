@@ -20,6 +20,7 @@ FROM python:3.13-slim-trixie AS kodi
 WORKDIR /app
 COPY package.json LICENSE ./
 COPY web/public/icon-512.png web/public/icon-512.png
+COPY web/public/avatars web/public/avatars
 COPY kodi kodi
 RUN python kodi/build.py
 

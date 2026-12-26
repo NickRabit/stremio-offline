@@ -1,8 +1,10 @@
 import json
-import json
 import os
+import shutil
 import socket
 import stat
+import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -285,6 +287,28 @@ class PackTest(unittest.TestCase):
             grid = picture.qr("x" * length)
             self.assertTrue(all(cell is not None for line in grid for cell in line))
         self.assertIsNone(picture.qr("x" * 200))
+
+
+class ImageTest(unittest.TestCase):
+    def test_the_docker_image_can_build_the_add_on_from_what_it_copies(self):
+        root = Path(build.HERE).parent
+        stage = (root / "Dockerfile").read_text("utf-8").split(" AS kodi\n", 1)[1].split("\nFROM ", 1)[0]
+        with tempfile.TemporaryDirectory() as folder:
+            for line in stage.splitlines():
+                if not line.startswith("COPY "):
+                    continue
+                *sources, target = line.split()[1:]
+                for source in sources:
+                    to = Path(folder) / target / (Path(source).name if target.endswith("/") else "")
+                    if (root / source).is_dir():
+                        shutil.copytree(root / source, to, ignore=shutil.ignore_patterns("dist", "__pycache__"))
+                    else:
+                        to.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.copy(root / source, to)
+            made = subprocess.run([sys.executable, "kodi/build.py"], cwd=folder, capture_output=True, text=True)
+            self.assertEqual(made.returncode, 0, made.stderr)
+            pictures = Path(folder) / "kodi/dist" / build.ADDON / "resources/skins/Default/media/avatars"
+            self.assertTrue(list(pictures.glob("*.png")))
 
 
 class SourceOrderTest(unittest.TestCase):
