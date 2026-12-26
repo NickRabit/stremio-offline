@@ -12,6 +12,7 @@ import { assertStillAdmin } from "../roles.js";
 import { matchFactor, spendFactor } from "../two-factor.js";
 import { findUserById } from "../users.js";
 import type { VerifyAccount } from "./auth.js";
+import { allowLongBody } from "../server-start.js";
 import { asyncRoute, type RouteContext } from "./context.js";
 
 export interface BackupsDeps extends Pick<RouteContext, "store" | "currentUser" | "currentSession"> {
@@ -19,14 +20,17 @@ export interface BackupsDeps extends Pick<RouteContext, "store" | "currentUser" 
   restores: InstanceRestores;
   transfer: BackupTransfer;
   verifyAccount: VerifyAccount;
+  uploadIdleMs?: number;
 }
 
 /** Well before the sixty seconds after which common proxies cut a silent request. */
 const CHECK_ANSWER_MS = 20_000;
+/** A phone that lost its network says no goodbye, and nobody else can upload meanwhile. */
+const UPLOAD_IDLE_MS = 2 * 60_000;
 
 /** Copies of the server's own data: when they are taken, which ones there are, one now, going back
  *  to one, and one as a file. */
-export function registerBackupRoutes(app: express.Express, { store, currentUser, currentSession, backups, restores, transfer, verifyAccount }: BackupsDeps): void {
+export function registerBackupRoutes(app: express.Express, { store, currentUser, currentSession, backups, restores, transfer, verifyAccount, uploadIdleMs = UPLOAD_IDLE_MS }: BackupsDeps): void {
   const status = async () => ({ ...await backups.status(), ...await restores.status() });
   const text = (value: unknown) => typeof value === "string" ? value : undefined;
 
@@ -116,10 +120,16 @@ export function registerBackupRoutes(app: express.Express, { store, currentUser,
   }));
 
   app.post("/api/backups/upload", asyncRoute(async (req, res) => {
+    allowLongBody(req);
+    req.setTimeout(uploadIdleMs, () => { req.destroy(); });
     try {
       const { password, file } = await splitUpload(req as AsyncIterable<Buffer>);
       await transfer.receive(file, password);
     } catch (error) {
+      if (req.destroyed && !req.complete) {
+        log("WARN", "The upload of a backup broke off");
+        return;
+      }
       // A browser reads the answer only after it has sent everything.
       void (async () => { for await (const _rest of req) { /* thrown away */ } })().catch(() => undefined);
       throw error;

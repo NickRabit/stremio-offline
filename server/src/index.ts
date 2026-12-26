@@ -70,7 +70,7 @@ import { ExternalIdStore } from "./external-ids.js";
 import { FollowService, FollowStore } from "./follows.js";
 import { createFollowQueueAdapter } from "./follow-queue.js";
 import { currentLevel, flushLog, initLogger, log, parseLevel, startLogMaintenance, setLevel } from "./logger.js";
-import { announceRestart, reportProgress, resolveListenTarget, startServer, utilityParentPort } from "./server-start.js";
+import { bodyTimeLimit, announceRestart, reportProgress, resolveListenTarget, startServer, utilityParentPort } from "./server-start.js";
 import { loopbackHostCheck } from "./host-check.js";
 import { InFlight } from "./in-flight.js";
 import { apiRequestLimiter, authRequestLimiter, isMediaTransferRequest, pageRequestLimiter } from "./request-limits.js";
@@ -1374,6 +1374,7 @@ const requireAccess = (req: express.Request, need: AccessNeed = {}): void => {
 };
 
 const inFlight = new InFlight();
+app.use(bodyTimeLimit());
 app.use(inFlight.middleware());
 app.use(loopbackHostCheck());
 app.use(securityHeaders());

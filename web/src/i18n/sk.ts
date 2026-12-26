@@ -2207,6 +2207,7 @@ export const sk: Catalog = {
   "serverBackup.downloadFrom": "Stiahnuť zálohu z {when}",
   "backupFile.downloadTitle": "Stiahnutie zálohy",
   "backupFile.downloadText": "Záloha z {when} sa uloží do tohto zariadenia ako jeden súbor zamknutý heslom. Schovajte ho inam než na server.",
+  "backupFile.accountPassword": "Heslo k vášmu účtu",
   "backupFile.password": "Heslo k súboru",
   "backupFile.passwordHint": "Aspoň {count} znakov. Zapíšte si ho: bez neho súbor nikto neotvorí, ani tento server.",
   "backupFile.download": "Stiahnuť",

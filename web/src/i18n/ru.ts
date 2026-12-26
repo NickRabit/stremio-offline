@@ -2207,6 +2207,7 @@ export const ru: Catalog = {
   "serverBackup.downloadFrom": "Скачать копию от {when}",
   "backupFile.downloadTitle": "Скачивание копии",
   "backupFile.downloadText": "Копия от {when} сохранится на этом устройстве одним файлом, защищённым паролем. Храните его не на сервере, а в другом месте.",
+  "backupFile.accountPassword": "Пароль от вашей учётной записи",
   "backupFile.password": "Пароль к файлу",
   "backupFile.passwordHint": "Не менее {count} символов. Запишите его: без него файл не откроет никто, даже этот сервер.",
   "backupFile.download": "Скачать",

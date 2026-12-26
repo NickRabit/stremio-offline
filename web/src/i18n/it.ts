@@ -2205,6 +2205,7 @@ export const it: Catalog = {
   "serverBackup.downloadFrom": "Scarica il backup del {when}",
   "backupFile.downloadTitle": "Scaricare un backup",
   "backupFile.downloadText": "Il backup del {when} verrà salvato su questo dispositivo come un unico file protetto da password. Lo conservi altrove, non sul server.",
+  "backupFile.accountPassword": "Password del suo account",
   "backupFile.password": "Password del file",
   "backupFile.passwordHint": "Almeno {count} caratteri. La annoti: senza, nessuno può aprire il file, nemmeno questo server.",
   "backupFile.download": "Scarica",

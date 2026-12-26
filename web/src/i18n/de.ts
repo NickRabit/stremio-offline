@@ -2205,6 +2205,7 @@ export const de: Catalog = {
   "serverBackup.downloadFrom": "Sicherung vom {when} herunterladen",
   "backupFile.downloadTitle": "Sicherung herunterladen",
   "backupFile.downloadText": "Die Sicherung vom {when} wird auf diesem Gerät als eine Datei gespeichert, die mit einem Passwort geschützt ist. Bewahren Sie sie woanders als auf dem Server auf.",
+  "backupFile.accountPassword": "Passwort Ihres Kontos",
   "backupFile.password": "Passwort für die Datei",
   "backupFile.passwordHint": "Mindestens {count} Zeichen. Notieren Sie es: Ohne das Passwort kann niemand die Datei öffnen, auch dieser Server nicht.",
   "backupFile.download": "Herunterladen",

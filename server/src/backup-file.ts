@@ -69,6 +69,10 @@ export class Pieces {
     return piece;
   }
 
+  /** Ends the source too, which closes the file it reads. Not for a request: ending that would
+   *  take the way to answer it. */
+  async close(): Promise<void> { await this.iterator.return?.(); }
+
   async* rest(): AsyncGenerator<Buffer> {
     while (await this.has(1)) yield await this.take(this.size);
   }
@@ -80,14 +84,16 @@ export async function* seal(content: AsyncIterable<Buffer>, { salt, key }: Backu
   const header = Buffer.concat([MARK, Buffer.from([VERSION]), salt, prefix]);
   yield header;
   const pieces = new Pieces(content);
-  for (let index = 0, last = false; !last; index += 1) {
-    last = !await pieces.has(CHUNK_BYTES + 1);
-    const cipher = createCipheriv("aes-256-gcm", key, nonceOf(prefix, index, last));
-    cipher.setAAD(header);
-    const body = cipher.update(await pieces.take(CHUNK_BYTES));
-    cipher.final();
-    yield Buffer.concat([body, cipher.getAuthTag()]);
-  }
+  try {
+    for (let index = 0, last = false; !last; index += 1) {
+      last = !await pieces.has(CHUNK_BYTES + 1);
+      const cipher = createCipheriv("aes-256-gcm", key, nonceOf(prefix, index, last));
+      cipher.setAAD(header);
+      const body = cipher.update(await pieces.take(CHUNK_BYTES));
+      cipher.final();
+      yield Buffer.concat([body, cipher.getAuthTag()]);
+    }
+  } finally { await pieces.close(); }
 }
 
 /** The content of such a file. Nothing is handed on before it has been verified. */

@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { X } from "lucide-react";
 import { api, describeError } from "./api";
 import { when } from "./BackupRestore";
@@ -12,7 +12,8 @@ import type { InstanceBackup, InstanceBackupStatus, Session } from "./types";
 const PASSWORD_MIN = 8;
 const PASSWORD_MAX = 1024;
 
-/** The shell the two dialogs share: a form that stays open, with its reason, until it succeeds. */
+/** The shell the two dialogs share: a form that stays open, with its reason, until it succeeds.
+ *  A stray click or key does not end what is under way; the buttons do. */
 function FileDialog({ title, submit, ready, working, onClose, onSubmit, children }: {
   title: string;
   submit: string;
@@ -20,12 +21,17 @@ function FileDialog({ title, submit, ready, working, onClose, onSubmit, children
   /** Said while the answer is awaited, when it can take long. */
   working?: string;
   onClose(): void;
-  onSubmit(): Promise<void>;
+  onSubmit(signal: AbortSignal): Promise<void>;
   children: ReactNode;
 }) {
   const overlay = useRef<HTMLDivElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const leaving = useRef(new AbortController());
+  useEffect(() => {
+    const controller = leaving.current = new AbortController();
+    return () => controller.abort();
+  }, []);
   useDialogFocus(overlay, () => { if (!busy) onClose(); });
   useDialogViewport(overlay);
   const send = async (event: FormEvent) => {
@@ -33,14 +39,15 @@ function FileDialog({ title, submit, ready, working, onClose, onSubmit, children
     if (!ready || busy) return;
     setBusy(true);
     setError("");
-    try { await onSubmit(); } catch (caught) { setError(describeError(caught)); setBusy(false); }
+    const { signal } = leaving.current;
+    try { await onSubmit(signal); } catch (caught) { if (!signal.aborted) { setError(describeError(caught)); setBusy(false); } }
   };
   return <div ref={overlay} tabIndex={-1} className="identify-overlay" role="dialog" aria-modal="true" aria-label={title}
     onClick={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
     <form className="panel identify-card dialog-split device-dialog restore-dialog" onSubmit={(event) => void send(event)}>
       <div className="identify-head">
         <h2>{title}</h2>
-        <button type="button" className="icon-button" aria-label={t("common.close")} disabled={busy} onClick={onClose}><X/></button>
+        <button type="button" className="icon-button" aria-label={t("common.close")} onClick={onClose}><X/></button>
       </div>
       <div className="dialog-body">
         {children}
@@ -48,7 +55,7 @@ function FileDialog({ title, submit, ready, working, onClose, onSubmit, children
         {error && <p className="login-error" role="alert">{error}</p>}
       </div>
       <footer className="dialog-foot">
-        <button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button>
+        <button type="button" onClick={onClose}>{t("common.cancel")}</button>
         <button type="submit" className="primary" disabled={!ready || busy}>{submit}</button>
       </footer>
     </form>
@@ -61,19 +68,19 @@ export function BackupDownloadDialog({ backup, session, onClose }: { backup: Ins
   const [factor, setFactor] = useState("");
   const [recovery, setRecovery] = useState(false);
   const [filePassword, setFilePassword] = useState("");
-  const save = async () => {
+  const save = async (signal: AbortSignal) => {
     try {
       await api.downloadBackup(backup.name, {
         currentPassword: password,
         ...(session.twoFactor ? recovery ? { recoveryCode: factor } : { code: factor.replace(/\D/g, "") } : {}),
         filePassword,
-      });
+      }, signal);
     } catch (error) { setFactor(""); throw error; }
     onClose();
   };
   return <FileDialog title={t("backupFile.downloadTitle")} submit={t("backupFile.download")} ready={Boolean(password) && filePassword.length >= PASSWORD_MIN} onClose={onClose} onSubmit={save}>
     <p>{t("backupFile.downloadText", { when: when(backup.createdAt) })}</p>
-    <label><span>{t("auth.currentPassword")}</span>
+    <label><span>{t("backupFile.accountPassword")}</span>
       <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" required autoFocus/></label>
     {session.twoFactor && <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}/>}
     <label><span>{t("backupFile.password")}</span>
@@ -86,9 +93,9 @@ export function BackupDownloadDialog({ backup, session, onClose }: { backup: Ins
 export function BackupUploadDialog({ file, onClose, onUploaded }: { file: File; onClose(): void; onUploaded(status: InstanceBackupStatus): void }) {
   const [password, setPassword] = useState("");
   return <FileDialog title={t("backupFile.uploadTitle")} submit={t("backupFile.upload")} working={t("backupFile.uploading")} ready={Boolean(password)} onClose={onClose}
-    onSubmit={async () => onUploaded(await api.uploadBackup(file, password))}>
+    onSubmit={async (signal) => { const status = await api.uploadBackup(file, password, signal); if (!signal.aborted) onUploaded(status); }}>
     <p>{t("backupFile.uploadText", { name: file.name })}</p>
     <label><span>{t("backupFile.password")}</span>
-      <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" required autoFocus/></label>
+      <PasswordInput value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="off" maxLength={PASSWORD_MAX} required autoFocus/></label>
   </FileDialog>;
 }

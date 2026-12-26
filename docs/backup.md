@@ -32,10 +32,9 @@ keeps failing, a reminder comes after about a month.
 
 Each backup is a folder named after the date and time, such as
 `2026-12-23_030000`, in `DATA_PATH/backups`. The newest four are kept, and next to them
-two copies taken before a [restore](#restoring) and one [added from a file](#a-backup-as-a-file).
-One is about
-as big as your `application.sqlite` plus a few small files, usually tens of
-megabytes. If there isn't room for at least two such copies, the backup is refused
+two copies taken before a [restore](#restoring) and one
+[added from a file](#a-backup-as-a-file). A backup is about as big as your
+`application.sqlite` plus a few small files, usually tens of megabytes. If there isn't room for at least two such copies, the backup is refused
 rather than filling the disk.
 
 While the server runs, the database is copied with SQLite's own backup, so the copy
@@ -175,7 +174,7 @@ the whole data folder from a backup, including `application.sqlite` and its
 ## A backup as a file
 
 Without another disk in the server, keep a copy on your computer. In **Settings → Backup →
-Server backup** press the arrow next to a backup, type your password, and choose a password for
+Server backup** press the arrow next to a backup, type the password to your account, and choose a password for
 the file. The browser then saves the whole backup as one file ending in `.sobackup`.
 
 Write that password down. Without it nobody can open the file, and neither can the server that
@@ -230,7 +229,8 @@ A restore is refused when the backup is damaged, when it comes from a newer vers
 one you run, when there isn't room for two copies, and while files are being moved or copied
 in a library. A backup from another server, say after you have replaced the disk and
 installed again, can be restored too: [add it from a file](#a-backup-as-a-file), or copy its
-folder into the backup folder, and it shows up in the list. Its accounts and passwords then replace the ones you have now.
+folder into the backup folder, and it shows up in the list. Its accounts and passwords then
+replace the ones you have now.
 
 How it works inside is in [the specification](backup-restore-spec.md).
 

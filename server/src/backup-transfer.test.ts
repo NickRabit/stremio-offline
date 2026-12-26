@@ -74,6 +74,8 @@ test("a backup with a file missing or of another size is not sent, and one remov
   await truncate(one, 100);
   await assert.rejects(all(content), "a file cut while it is being sent breaks the download off");
   await refused(env.transfer.open(id, "sid"), "err.backupDamaged");
+  await writeFile(one, Buffer.alloc(2_500_000, 8));
+  await refused(all((await env.transfer.open(id, "sid")).content), "err.backupDamaged", "changed without changing its size");
   await rm(one);
   await refused(env.transfer.open(id, "sid"), "err.backupDamaged");
   await rm(path.join(env.folder, name), { recursive: true });
@@ -90,15 +92,28 @@ test("what cannot be taken in leaves nothing behind", async (t) => {
     length.writeUInt32BE(index.length);
     return all(seal(pieces(Buffer.concat([length, index, Buffer.from(body)])), await newBackupFileKey(PASSWORD)));
   };
+  /** A backup that is whole but for its manifest. */
+  const claiming = (manifest: object, name = "backup.json") => {
+    const text = JSON.stringify({ format: "stremio-offline-instance", createdAt: "2026-12-01T03:00:00Z", version: "1.2.3", ...manifest });
+    return crafted([{ name: "state.json", bytes: 2 }, { name, bytes: Buffer.byteLength(text) }], `{}${text}`);
+  };
+  const long = "x".repeat(300);
   const away = await setup(t);
   const attempts: Array<[string, Buffer, string, string?]> = [
     ["the wrong password", file, "err.backupPasswordWrong", "wrong"],
     ["a file cut short", file.subarray(0, file.length - 1000), "err.backupDamaged"],
     ["something else", Buffer.from("PK\u0003\u0004 a zip of holiday pictures, nothing else"), "err.backupNotAFile"],
     ["a name that leads out", await crafted([{ name: "../escape", bytes: 1 }], "x"), "err.backupDamaged"],
-    ["a name that leads out on Windows", await crafted([{ name: "..\\escape", bytes: 1 }], "x"), "err.backupDamaged"],
+    ["another content than the backup lists", await claiming({ files: { "state.json": { bytes: 2, sha256: "0" } } }), "err.backupDamaged"],
+    ["a file the backup lists and does not have", await claiming({ files: { "gone.json": { bytes: 2, sha256: "0" } } }), "err.backupDamaged"],
+    ["a list of files that is none", await claiming({ files: { "state.json": null } }), "err.backupDamaged"],
+    ["a date no folder can be named after", await claiming({ createdAt: "+010000-01-01T00:00:00Z" }), "err.backupDamaged"],
+    ["a file in the place of a folder", await crafted([{ name: "a", bytes: 1 }, { name: "a/b", bytes: 1 }], "xx"), "err.backupDamaged"],
+    ["a name too long for the disk", await crafted([{ name: long, bytes: 1 }], "x"), "err.backupDamaged"],
+    ["a name with an end in it", await crafted([{ name: "a\0b", bytes: 1 }], "x"), "err.backupDamaged"],
+    ["a name that leads out by a detour", await crafted([{ name: "a/../../escape", bytes: 1 }], "x"), "err.backupDamaged"],
     ["an absolute name", await crafted([{ name: "/escape", bytes: 1 }], "x"), "err.backupDamaged"],
-    ["the same name twice", await crafted([{ name: "a", bytes: 1 }, { name: "A", bytes: 1 }], "xx"), "err.backupDamaged"],
+    ["the same name twice", await crafted([{ name: "a", bytes: 1 }, { name: "a", bytes: 1 }], "xx"), "err.backupDamaged"],
     ["a negative size", await crafted([{ name: "a", bytes: -1 }]), "err.backupDamaged"],
     ["less than the list says", await crafted([{ name: "a", bytes: 5 }], "x"), "err.backupDamaged"],
     ["more than the list says", await crafted([{ name: "a", bytes: 1 }], "xyz"), "err.backupDamaged"],
@@ -117,9 +132,42 @@ test("what cannot be taken in leaves nothing behind", async (t) => {
   async function* broken() { yield file.subarray(0, 2_000_000); throw new Error("aborted"); }
   await assert.rejects(away.transfer.receive(broken(), PASSWORD), /aborted/);
   assert.deepEqual([...await readdir(full.folder), ...await readdir(away.folder)], []);
+  assert.equal((await away.transfer.receive(pieces(await claiming({ bytes: 1 })), PASSWORD)).bytes, 2, "the size is counted, not believed");
   await away.transfer.receive(pieces(file), PASSWORD);
   await refused(away.transfer.receive(pieces(file), PASSWORD), "err.backupPresent");
   assert.equal((await readdir(away.folder)).length, 1);
+});
+
+test("a download given up closes the file it was reading", async (t) => {
+  const env = await setup(t);
+  const { name } = await env.backups.create();
+  let closed = false;
+  async function* source() { try { for (;;) yield Buffer.alloc(300_000); } finally { closed = true; } }
+  const sealed = seal(source(), await newBackupFileKey(PASSWORD));
+  await sealed.next();
+  await sealed.next();
+  await sealed.return(undefined);
+  assert.equal(closed, true);
+  if (process.platform !== "linux" && process.platform !== "darwin") return;
+  const opened = async () => (await readdir("/dev/fd")).length;
+  const before = await opened();
+  for (let index = 0; index < 10; index += 1) {
+    const { content } = await env.transfer.open((await env.transfer.ticketFor(name, "sid", PASSWORD)).id, "sid");
+    for await (const piece of content) if (piece.length > 1000) break;
+  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  assert.ok(await opened() <= before + 1);
+});
+
+test("whatever a backup holds goes out and comes back, also a name another system would not take", { skip: process.platform === "win32" }, async (t) => {
+  const home = await setup(t);
+  await writeFile(path.join(home.dataDir, "state.json.2026-12-01T10:00:00"), "a copy made by hand");
+  await writeFile(path.join(home.dataDir, "old\\copy.json"), "another");
+  const { name } = await home.backups.create();
+  const away = await setup(t);
+  const added = await away.transfer.receive(pieces(await download(home, name)), PASSWORD);
+  assert.equal(await readFile(path.join(away.folder, added.name, "state.json.2026-12-01T10:00:00"), "utf8"), "a copy made by hand");
+  assert.equal(await readFile(path.join(away.folder, added.name, "old\\copy.json"), "utf8"), "another");
 });
 
 test("one upload at a time, none during a restore, and what a crash left is swept", async (t) => {
@@ -139,8 +187,16 @@ test("one upload at a time, none during a restore, and what a crash left is swep
   away.clock.now += HOUR;
   await away.backups.create();
   assert.equal((await readdir(away.folder)).filter((entry) => entry.startsWith(".upload-")).length, 1, "an ordinary backup sweeps the old one, not the one under way");
+  await mkdir(path.join(away.folder, ".partial-0123456789ab"));
   go();
   await first;
+  await mkdir(path.join(away.folder, ".upload-0123456789ab"));
+  await refused(away.transfer.receive(pieces(file), PASSWORD), "err.backupPresent");
+  assert.deepEqual((await readdir(away.folder)).filter((entry) => entry.startsWith(".")), [".partial-0123456789ab"], "the next upload sweeps too, but no backup under way");
+  await rm(path.join(away.folder, ".partial-0123456789ab"), { recursive: true });
+  // A restore that began while the file was coming in finds the list as it was.
+  async function* late() { yield file.subarray(0, 1_500_000); restoring = name; yield file.subarray(1_500_000); }
+  await refused(away.transfer.receive(late(), PASSWORD), "err.restoreRunning");
   assert.deepEqual((await readdir(away.folder)).filter((entry) => entry.startsWith(".")), []);
 });
 

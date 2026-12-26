@@ -701,7 +701,7 @@ describe("SettingsPage search and external opens", () => {
   it("offers a restore without the addons that do not answer, and stops when that is refused", async () => {
     const refusal = new ApiError("no", 502, undefined, "err.backupAddonLoad", { addons: "addon.example" });
     const pick = async () => {
-      const input = host.querySelector<HTMLInputElement>('.backup-section input[type="file"]')!;
+      const input = host.querySelector<HTMLInputElement>('.settings-backup-section input[type="file"]')!;
       Object.defineProperty(input, "files", { configurable: true, value: [new File(["{}"], "backup.json", { type: "application/json" })] });
       await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); await new Promise((done) => setTimeout(done, 20)); });
     };

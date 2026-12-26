@@ -2205,6 +2205,7 @@ export const ptBR: Catalog = {
   "serverBackup.downloadFrom": "Baixar o backup de {when}",
   "backupFile.downloadTitle": "Baixar um backup",
   "backupFile.downloadText": "O backup de {when} será salvo neste dispositivo como um único arquivo protegido por senha. Guarde-o em outro lugar que não o servidor.",
+  "backupFile.accountPassword": "Senha da sua conta",
   "backupFile.password": "Senha do arquivo",
   "backupFile.passwordHint": "Pelo menos {count} caracteres. Anote-a: sem ela ninguém abre o arquivo, nem este servidor.",
   "backupFile.download": "Baixar",

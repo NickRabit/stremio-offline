@@ -580,15 +580,15 @@ export const api = {
   },
   restoreBackup: (name: string, body: { currentPassword: string; code?: string; recoveryCode?: string }) =>
     request<InstanceBackupStatus>(`/api/backups/${encodeURIComponent(name)}/restore`, { method: "POST", body: JSON.stringify(body) }),
-  downloadBackup: async (name: string, body: { currentPassword: string; code?: string; recoveryCode?: string; filePassword: string }) => {
-    openTicket(await request<{ url: string; filename: string }>(`/api/backups/${encodeURIComponent(name)}/download`, { method: "POST", body: JSON.stringify(body) }));
+  downloadBackup: async (name: string, body: { currentPassword: string; code?: string; recoveryCode?: string; filePassword: string }, signal?: AbortSignal) => {
+    openTicket(await request<{ url: string; filename: string }>(`/api/backups/${encodeURIComponent(name)}/download`, { method: "POST", body: JSON.stringify(body), signal }));
   },
   /** The password goes in front of the file, with its length: an address or a header may end up in a log. */
-  uploadBackup: async (file: File, password: string) => {
+  uploadBackup: async (file: File, password: string, signal?: AbortSignal) => {
     const secret = new TextEncoder().encode(password);
     const body = new Blob([new Uint8Array([secret.length >> 8, secret.length & 255]), secret, file]);
     try {
-      return await request<InstanceBackupStatus>("/api/backups/upload", { method: "POST", body, headers: { "content-type": "application/octet-stream" }, timeoutMs: 60 * 60_000 });
+      return await request<InstanceBackupStatus>("/api/backups/upload", { method: "POST", body, headers: { "content-type": "application/octet-stream" }, timeoutMs: 60 * 60_000, signal });
     } catch (error) {
       // This server has no limit of its own, so it is something on the way.
       if (error instanceof ApiError && error.status === 413) throw new ApiError(t("backupFile.tooBig"), 413);

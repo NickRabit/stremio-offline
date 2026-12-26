@@ -48,8 +48,8 @@ encrypted archive (7z, age) would need a program or a library the image does not
    big backup does not fill the memory of a phone.
 
 The server reads the backup, encrypts and sends. **It writes nothing to the disk.** Each file is
-checked against the backup's own list on the way; a file that does not match, or a backup removed
-meanwhile, breaks the download off, and the browser reports it as failed.
+checked against the size and the SHA-256 in the backup's own list on the way; a file that does not
+match, or a backup removed meanwhile, breaks the download off, and the browser reports it as failed.
 
 ## Giving it back
 
@@ -61,14 +61,17 @@ and only then renames it to a backup. Refused are:
 | --- | --- |
 | Wrong password, or a changed file | Known from the first chunk, or from the one that was changed |
 | A file cut short | The last chunk is missing |
+| A damaged backup inside | A size or a SHA-256 differs from the list in its manifest |
 | Something else | No mark at the start, or a list that makes no sense: names that lead outside, twice the same, sizes that do not add up |
 | No room | It needs twice its size, as every backup does |
 | A backup that is there already | Same date and version |
 | Any upload during a restore | It would change the list under it |
 | Another upload under way | One at a time |
 
-A connection that breaks leaves the unfinished folder, which is deleted at once, or by the next
-backup when the server went down with it.
+When the connection breaks, the unfinished folder is deleted at once, or by the next backup or
+upload when the server went down with it. A connection silent for two minutes counts as broken:
+a phone that lost its network says no goodbye, and nobody else can upload meanwhile. **Cancel**
+ends an upload too.
 
 **Only one uploaded backup is kept**, apart from the four and the two safety copies; the next one
 replaces it. Otherwise an old one would disappear at the next scheduled backup, or push a newer one
@@ -76,7 +79,7 @@ out. It counts neither as the last backup nor for the schedule.
 
 A proxy in front of the server may limit the size of a request (nginx takes 1 MB unless told
 otherwise). The page then says to use the server's local address. One request may take an hour;
-Node would cut it after five minutes.
+Node would cut it after five minutes, which every other request is still held to.
 
 ## Who may do it
 

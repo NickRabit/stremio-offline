@@ -307,45 +307,62 @@ export class InstanceBackups {
     return this.current;
   }
 
-  /** Puts a backup from outside among the others: `fill` unpacks it, and it appears only when it
-   *  is whole. It takes the place of the last one that came this way. */
-  async adopt(fill: (folder: string) => Promise<void>): Promise<InstanceBackup> {
-    if (this.options.restoring?.()) throw new AppError("Another restore is already running.", "err.restoreRunning", 409);
+  /** Puts a backup from outside among the others: `fill` unpacks it and says what it wrote, and it
+   *  appears only when it is whole. It takes the place of the last one that came this way. */
+  async adopt(fill: (folder: string) => Promise<BackupFiles>): Promise<InstanceBackup> {
+    const refuseDuringRestore = () => {
+      if (this.options.restoring?.()) throw new AppError("A backup is being restored.", "err.restoreRunning", 409);
+    };
+    refuseDuringRestore();
     if (this.adopting) throw new AppError("Another backup is being uploaded.", "err.backupUploading", 409);
     const { folder } = this.options;
-    const damaged = () => new AppError("The backup is damaged or incomplete.", "err.backupDamaged", 422);
     this.adopting = `${UPLOAD}${randomBytes(6).toString("hex")}`;
     const unfinished = path.join(folder, this.adopting);
     try {
       await mkdir(unfinished, { recursive: true, mode: 0o700 });
-      await fill(unfinished);
-      let manifest: Record<string, unknown> & BackupManifest;
-      try { manifest = JSON.parse(await readFile(path.join(unfinished, MANIFEST_FILE), "utf8")) as typeof manifest; } catch { throw damaged(); }
-      const createdAt = typeof manifest?.createdAt === "string" ? Date.parse(manifest.createdAt) : NaN;
-      if (manifest?.format !== FORMAT || Number.isNaN(createdAt)) throw damaged();
-      for (const [name, { bytes }] of Object.entries(manifest.files ?? {})) {
-        if (await stat(path.join(unfinished, name)).then((info) => info.size, () => undefined) !== bytes) throw damaged();
-      }
+      await this.sweepUploads();
+      const files = await fill(unfinished);
+      const manifest = await this.readForeign(unfinished, files);
+      refuseDuringRestore();
       const others = await this.list();
-      if (others.some((backup) => backup.createdAt === manifest.createdAt && backup.version === String(manifest.version ?? ""))) {
+      if (others.some((backup) => backup.createdAt === manifest.createdAt && backup.version === manifest.version)) {
         throw new AppError("This backup is in the list already.", "err.backupPresent", 409);
       }
-      const { beforeRestore: _before, ...rest } = manifest;
-      await writeFile(path.join(unfinished, MANIFEST_FILE), JSON.stringify({ ...rest, uploaded: true }, null, 2), { mode: 0o600 });
-      const name = await this.freeName(createdAt);
+      await writeFile(path.join(unfinished, MANIFEST_FILE), JSON.stringify(manifest, null, 2), { mode: 0o600 });
+      const name = await this.freeName(Date.parse(manifest.createdAt));
       await rename(unfinished, path.join(folder, name));
       await syncDirectory(folder);
       for (const other of others) {
-        if (other.uploaded && other.name !== this.options.restoring?.()) await rm(path.join(folder, other.name), { recursive: true, force: true });
+        if (other.uploaded && other.name !== this.options.restoring?.()) await this.discard(other.name);
       }
       log("INFO", "A backup was uploaded", { name });
-      return (await this.find(name))!.backup;
+      return { name, createdAt: manifest.createdAt, bytes: manifest.bytes, version: manifest.version, uploaded: true };
     } catch (error) {
       await rm(unfinished, { recursive: true, force: true }).catch(() => undefined);
       throw error;
     } finally {
       this.adopting = undefined;
     }
+  }
+
+  /** The manifest of a backup from outside, held against what was really unpacked. */
+  private async readForeign(folder: string, files: BackupFiles) {
+    const damaged = () => new AppError("The backup is damaged or incomplete.", "err.backupDamaged", 422);
+    let manifest: Record<string, unknown> | null;
+    try { manifest = JSON.parse(await readFile(path.join(folder, MANIFEST_FILE), "utf8")) as typeof manifest; } catch { throw damaged(); }
+    if (manifest?.format !== FORMAT || typeof manifest.createdAt !== "string") throw damaged();
+    const at = new Date(manifest.createdAt);
+    if (Number.isNaN(at.getTime()) || !NAME.test(nameOf(at))) throw damaged();
+    if (manifest.files !== undefined) {
+      if (typeof manifest.files !== "object" || manifest.files === null) throw damaged();
+      for (const [name, listed] of Object.entries(manifest.files as Record<string, Partial<BackupFiles[string]> | null>)) {
+        const found = Object.hasOwn(files, name) ? files[name] : undefined;
+        if (!found || found.bytes !== listed?.bytes || found.sha256 !== listed.sha256) throw damaged();
+      }
+    }
+    const bytes = Object.entries(files).reduce((sum, [name, file]) => name === MANIFEST_FILE ? sum : sum + file.bytes, 0);
+    const { beforeRestore: _before, ...rest } = manifest;
+    return { ...rest, createdAt: manifest.createdAt, version: String(manifest.version ?? ""), bytes, uploaded: true };
   }
 
   /** The folder name says the second, and two copies can end in the same one. */
@@ -452,8 +469,21 @@ export class InstanceBackups {
 
   private async sweepPartial(): Promise<void> {
     for (const name of await readdir(this.options.folder)) {
-      if (PARTIAL_NAME.test(name) || (UPLOAD_NAME.test(name) && name !== this.adopting)) await rm(path.join(this.options.folder, name), { recursive: true, force: true });
+      if (PARTIAL_NAME.test(name)) await rm(path.join(this.options.folder, name), { recursive: true, force: true });
     }
+    await this.sweepUploads();
+  }
+
+  private async sweepUploads(): Promise<void> {
+    for (const name of await readdir(this.options.folder)) {
+      if (UPLOAD_NAME.test(name) && name !== this.adopting) await this.discard(name);
+    }
+  }
+
+  private async discard(name: string): Promise<void> {
+    await rm(path.join(this.options.folder, name), { recursive: true, force: true }).catch((error: unknown) => {
+      log("WARN", "An old backup could not be removed", { name, reason: reasonOf(error) });
+    });
   }
 
   private fromFuture(backup: InstanceBackup): boolean { return Date.parse(backup.createdAt) > this.now(); }
@@ -467,9 +497,7 @@ export class InstanceBackups {
       ...surplus(all.filter((backup) => backup.beforeRestore), SAFETY_COPIES_KEPT),
     ]) {
       if (name === this.options.restoring?.()) continue;
-      await rm(path.join(this.options.folder, name), { recursive: true, force: true }).catch((error: unknown) => {
-        log("WARN", "An old backup could not be removed", { name, reason: reasonOf(error) });
-      });
+      await this.discard(name);
     }
   }
 }

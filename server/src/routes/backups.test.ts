@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import express from "express";
@@ -13,7 +14,7 @@ import type { UserRecord } from "../users.js";
 import { TOTP_STEP_SECONDS, totpAt } from "../totp.js";
 import { registerBackupRoutes } from "./backups.js";
 
-async function mount(t: TestContext) {
+async function mount(t: TestContext, uploadIdleMs?: number) {
   const admin = { id: "usr_1", username: "ada", role: "admin", secret: "s", passwordHash: await hashPassword("right") } as UserRecord;
   const state = { users: [{ ...admin }], settings: {} } as unknown as State;
   const calls = { writes: 0, created: 0, restored: [] as string[], verified: 0, slow: 0, tickets: [] as string[][], received: [] as Array<[string, number]> };
@@ -33,6 +34,7 @@ async function mount(t: TestContext) {
       checkWithin: async (name: string) => { if (calls.slow-- > 0) return undefined; if (name !== "one") throw new AppError("Gone.", "err.backupGone", 404); return { name, sameServer: true }; },
       start: async (name: string) => { calls.restored.push(name); },
     } as unknown as InstanceRestores,
+    uploadIdleMs,
     currentSession: () => ({ sid: "sid" }) as never,
     transfer: {
       ticketFor: async (...given: string[]) => { calls.tickets.push(given); return { id: "t1", filename: "x.sobackup" }; },
@@ -60,7 +62,7 @@ async function mount(t: TestContext) {
   const upload = (password: string, bytes: number) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/backups/upload`, {
     method: "POST", headers: { "content-type": "application/octet-stream" }, body: Buffer.concat([Buffer.from([0, password.length]), Buffer.from(password), Buffer.alloc(bytes)]),
   });
-  return { admin, state, calls, request, upload, failNext: () => { fail = true; } };
+  return { admin, state, calls, request, port: () => (server.address() as AddressInfo).port, upload, failNext: () => { fail = true; } };
 }
 
 test("the schedule is saved once and an unknown one is refused", async (t) => {
@@ -173,4 +175,14 @@ test("an upload is read as it comes, and a refused one is still answered", async
   assert.equal(refused.status, 400);
   assert.deepEqual(await refused.json(), { messageKey: "err.backupPasswordWrong" });
   assert.equal((await upload("", 10)).status, 400);
+});
+
+test("an upload that went silent is ended, so the next one gets its turn", async (t) => {
+  const { port } = await mount(t, 100);
+  const socket = connect(port(), "127.0.0.1");
+  t.after(() => socket.destroy());
+  socket.on("error", () => undefined);
+  socket.write("POST /api/backups/upload HTTP/1.1\r\nhost: x\r\ncontent-type: application/octet-stream\r\ncontent-length: 1000000\r\n\r\n");
+  socket.write(Buffer.concat([Buffer.from([0, 4]), Buffer.from("good"), Buffer.alloc(1000)]));
+  await once(socket, "close");
 });

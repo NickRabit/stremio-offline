@@ -2281,6 +2281,7 @@ export const cs: Catalog = {
   "serverBackup.downloadFrom": "Stáhnout zálohu z {when}",
   "backupFile.downloadTitle": "Stažení zálohy",
   "backupFile.downloadText": "Záloha z {when} se uloží do tohoto zařízení jako jeden soubor zamčený heslem. Schovejte ho jinam než na server.",
+  "backupFile.accountPassword": "Heslo k vašemu účtu",
   "backupFile.password": "Heslo k souboru",
   "backupFile.passwordHint": "Aspoň {count} znaků. Zapište si ho: bez něj soubor nikdo neotevře, ani tento server.",
   "backupFile.download": "Stáhnout",

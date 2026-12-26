@@ -2205,6 +2205,7 @@ export const es: Catalog = {
   "serverBackup.downloadFrom": "Descargar la copia del {when}",
   "backupFile.downloadTitle": "Descargar una copia",
   "backupFile.downloadText": "La copia del {when} se guardará en este dispositivo como un solo archivo protegido con contraseña. Guárdelo en otro lugar que no sea el servidor.",
+  "backupFile.accountPassword": "Contraseña de su cuenta",
   "backupFile.password": "Contraseña del archivo",
   "backupFile.passwordHint": "Al menos {count} caracteres. Anótela: sin ella nadie puede abrir el archivo, ni siquiera este servidor.",
   "backupFile.download": "Descargar",

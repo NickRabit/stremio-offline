@@ -34,6 +34,7 @@ export function ServerBackupSettings({ session, onError }: { session: Session; o
   report.current = onError;
   const act = useCallback(async (request: () => Promise<InstanceBackupStatus>) => {
     setBusy(true);
+    setAdded(false);
     try { setStatus(await request()); } catch (error) { report.current(error); } finally { setBusy(false); }
   }, []);
   useEffect(() => { void act(() => api.backups()); }, [act]);
@@ -65,7 +66,7 @@ export function ServerBackupSettings({ session, onError }: { session: Session; o
         <option value="weekly">{t("serverBackup.weekly")}</option>
       </select>
     </SettingControl>
-    {status && <p role="status">{status.restore ? t(RESTORE_STEPS[status.restore.step]) : status.running ? t("serverBackup.running")
+    {status && (status.restore || status.running || last || !status.backups.length) && <p role="status">{status.restore ? t(RESTORE_STEPS[status.restore.step]) : status.running ? t("serverBackup.running")
       : last ? t("serverBackup.last", { when: when(last.createdAt), size: bytes(last.bytes) })
         : t("serverBackup.none")}</p>}
     {status?.failedAt && !status.running && <p className="login-error" role="alert">{t("serverBackup.failed", { when: when(status.failedAt) })}</p>}
@@ -84,7 +85,7 @@ export function ServerBackupSettings({ session, onError }: { session: Session; o
     {taken && <BackupDownloadDialog backup={taken} session={session} onClose={() => setTaken(null)}/>}
     {file && <BackupUploadDialog file={file} onClose={() => setFile(null)} onUploaded={(next) => { setFile(null); setStatus(next); setAdded(true); }}/>}
     {chosen && <RestoreDialog key={chosen.name} backup={chosen} session={session} onClose={() => setChosen(null)}
-      onStarted={(started) => { setChosen(null); setStatus(started); setFollowed(started); }}/>}
+      onStarted={(started) => { setChosen(null); setAdded(false); setStatus(started); setFollowed(started); }}/>}
     {followed && <RestoreProgress started={followed} onClose={() => setFollowed(null)} onNews={setStatus}/>}
   </section>;
 }

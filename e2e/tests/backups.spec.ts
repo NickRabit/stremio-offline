@@ -54,7 +54,7 @@ test.describe("server backups", () => {
 
     await rows.first().getByRole("button", { name: /^Stáhnout zálohu/ }).click();
     const saving = page.getByRole("dialog", { name: "Stažení zálohy" });
-    await saving.getByLabel("Stávající heslo").fill(ADMIN.password);
+    await saving.getByLabel("Heslo k vašemu účtu").fill("e2e-password");
     await saving.getByLabel("Heslo k souboru").fill("password-of-the-file");
     const started = page.waitForEvent("download");
     await saving.getByRole("button", { name: "Stáhnout" }).click();

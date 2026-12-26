@@ -88,3 +88,29 @@ it("explains a proxy that refuses a file of this size", async () => {
   await press(submit());
   expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe(en["backupFile.tooBig"]);
 });
+
+it("ends an upload under way when it is cancelled, and says nothing about it", async () => {
+  await show([]);
+  let signal: AbortSignal | undefined;
+  vi.stubGlobal("fetch", vi.fn((_input: RequestInfo | URL, init?: RequestInit) => new Promise((_resolve, reject) => {
+    signal = init!.signal!;
+    signal.addEventListener("abort", () => reject(signal!.reason));
+  })));
+  await pick(new File(["content"], "one.sobackup"));
+  await type(dialog()!.querySelector("input")!, "secret");
+  await press(submit());
+  expect(dialog()!.textContent).toContain(en["backupFile.uploading"]);
+  await press(dialog()!.querySelector<HTMLButtonElement>("footer button:not(.primary)")!);
+  expect(signal!.aborted).toBe(true);
+  expect(dialog()).toBeNull();
+  expect(host.textContent).not.toContain(en["backupFile.uploaded"]);
+});
+
+it("does not say there is no backup above one added from a file", async () => {
+  await show([]);
+  expect(host.textContent).not.toContain(en["serverBackup.none"]);
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(status([{ ...backup, uploaded: true }])), { status: 200 })));
+  await act(async () => { root.render(<ServerBackupSettings key="again" session={{ username: "ada", role: "admin" } as Session} onError={vi.fn()}/>); });
+  expect(host.querySelectorAll(".server-backup-list li")).toHaveLength(1);
+  expect(host.textContent).not.toContain(en["serverBackup.none"]);
+});
