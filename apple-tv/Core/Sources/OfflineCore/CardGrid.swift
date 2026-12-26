@@ -36,8 +36,6 @@ public final class CardGrid {
     public let columns: Int
     public let loadMoreCard: Bool
 
-    /// The next page is asked for when the focus comes to one of the last rows.
-    static let near = 3
     static let recheck: Duration = .seconds(4)
 
     private let pause: @Sendable (Duration) async throws -> Void
@@ -106,7 +104,7 @@ public final class CardGrid {
         return found.filter { seen.insert($0.id).inserted }
     }
 
-    private var wanting: Bool { next != nil && place >= cards.count - Self.near * columns }
+    private var wanting: Bool { next != nil && place >= cards.count - columns }
 
     private func fill(_ mine: Int) async {
         while mine == turn, wanting, let question {
@@ -135,7 +133,7 @@ public final class CardGrid {
         if mine == turn { loadingMore = false }
     }
 
-    /// The focus came to a card; near the end the next ones are asked for.
+    /// The focus came to a card; on the last row the next ones are asked for.
     public func reached(_ id: Card.ID) {
         guard let at = cards.firstIndex(where: { $0.id == id }) else { return }
         place = at

@@ -31,9 +31,9 @@ import XCTest
         XCTAssertEqual(page.catalogues.map(\.id), ["a:movie:top", "b:series:year"], "what needs a search or is no film cannot be browsed")
         XCTAssertEqual(page.current?.fullTitle(english), "One · Popular (movie)")
         XCTAssertEqual(page.genres, [nil, "Drama", "Horror"])
-        page.grid.reached(page.grid.cards[5].id)
-        XCTAssertFalse(page.grid.asking, "the end is far")
-        page.grid.reached(page.grid.cards[25].id)
+        page.grid.reached(page.grid.cards[33].id)
+        XCTAssertFalse(page.grid.asking, "not the last row yet")
+        page.grid.reached(page.grid.cards[34].id)
         await until("second page") { page.grid.cards.count == 70 && !page.grid.asking }
         page.grid.reached(page.grid.cards[69].id)
         await until("last page") { !page.grid.asking }
