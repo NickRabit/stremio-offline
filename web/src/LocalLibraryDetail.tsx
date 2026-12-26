@@ -13,7 +13,7 @@ import { LibraryTitleDetail } from "./LibraryTitleDetail";
 import { namedTitle, tvRequest } from "./live-tv";
 import { orderSources, sourceIdentity } from "./library-detail-sources";
 import { useLibrarySources } from "./library-sources";
-import { episodeFacts, useSeasonFacts, type CatalogueEpisodes } from "./season-facts";
+import { episodeFacts, isOfTitle, useSeasonFacts, type CatalogueEpisodes } from "./season-facts";
 import { sourceProgressOwner, versionSavedRow } from "./source-progress";
 import { TitleChips } from "./TitleChips";
 import { FollowChip } from "./title-follow";
@@ -165,7 +165,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   // Nothing is asked about a title without one, and a loose number never stands in for a season.
   // Another episode of the same show keeps the show's title in hand while its own file is read,
   // so the series lines above never blank out between two episodes.
-  const bound = boundRef(identity) ?? (identity === null && seriesKey ? knownSeries.get(seriesKey) ?? null : null);
+  const remembered = identity === null && seriesKey ? knownSeries.get(seriesKey) : undefined;
+  const bound = boundRef(identity) ?? (remembered && isOfTitle(item, remembered.id) ? remembered : null);
   useEffect(() => {
     const own = boundRef(identity);
     if (seriesKey && own?.type === "series") knownSeries.set(seriesKey, own);
@@ -447,7 +448,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const seasonFactsWanted = !child && Boolean(episodes) && bound?.type === "series" && Boolean(titleExtras.extras);
   const seasonFacts = useSeasonFacts(bound?.id, catalogueVideos, episode ? item.season : null, seasonFactsWanted);
   const catalogueEpisodes = bound?.type === "series" && enrichment.meta
-    ? { id: bound.id, videos: catalogueVideos, facts: seasonFactsWanted } : null;
+    ? { id: bound.id, videos: catalogueVideos, facts: seasonFactsWanted, chosen: { season: episode ? item.season : null, facts: seasonFacts } } : null;
   const chosenEpisodeSpoilersVisible = hideSpoilers !== true
     || watchState?.watched === true
     || (isFile && (item.progress?.position ?? 0) > 0);
@@ -474,7 +475,10 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const backdrops = episode && episodes ? [enrichment.meta?.background, ownFrame] : [enrichment.meta?.background, item.wide, item.poster];
   // The corner counts what the opened gallery shows: the file's own artwork, the catalogue's
   // pictures and stills, and the pictures saved with the download.
-  const gallery = mergeGallery(posterAndWide(poster, chosenEpisodeSpoilersVisible ? item.wide : undefined), catalogueGalleryImages(enrichment.meta), storedGallery, catalogueStills);
+  const framesHidden = episode && !chosenEpisodeSpoilersVisible;
+  const pictures = mergeGallery(posterAndWide(poster, framesHidden ? undefined : item.wide), catalogueGalleryImages(enrichment.meta), storedGallery, catalogueStills);
+  // The first picture is drawn on the page itself, so it must not be a still of an unseen episode.
+  const gallery = framesHidden && pictures[0]?.kind === "still" ? pictures.filter((image) => image.kind !== "still") : pictures;
   const listTitle: AddToListTitle | null = !child && bound ? {
     type: bound.type,
     id: bound.id,

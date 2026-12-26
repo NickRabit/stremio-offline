@@ -69,6 +69,20 @@ describe("LocalEpisodePicker", () => {
     ]);
   });
 
+  it("leaves a file of another show, or of none, with its own word", async () => {
+    await render({ files: [
+      file(1, 1, { titleId: "tt1" }),
+      file(1, 2, { titleId: "tt2", catalogName: "Of another show", wide: "/frame.jpg" }),
+      file(1, 3, { match: "unmatched" }),
+    ] });
+    await vi.waitFor(() => expect(rows()[0]!.rating).toBeDefined());
+    expect(rows()).toEqual([
+      { title: "Title 1", still: "/still-1.jpg", overview: "Overview 1.", rating: "★ 8.1" },
+      { title: "Of another show", still: "/frame.jpg", overview: undefined, rating: undefined },
+      { title: "File name 3", still: undefined, overview: undefined, rating: undefined },
+    ]);
+  });
+
   it("keeps the file's own word for a show nothing identifies, and asks for nothing", async () => {
     await render({ catalogue: null, files: [file(1, 1, { wide: "/frame.jpg", description: "From the file." })] });
     expect(rows()).toEqual([{ title: "File name 1", still: "/frame.jpg", overview: "From the file.", rating: undefined }]);

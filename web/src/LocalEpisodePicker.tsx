@@ -2,7 +2,7 @@ import type { ComponentProps, JSX } from "react";
 import { EpisodePicker, episodePickerSeason, type PickerEpisode } from "./EpisodePicker";
 import type { EpisodeRating } from "./episode-ratings";
 import { episodeName } from "./LocalSeriesDetail";
-import { episodeFacts, useSeasonFacts, type CatalogueEpisodes, type EpisodeFacts } from "./season-facts";
+import { episodeFacts, isOfTitle, useSeasonFacts, type CatalogueEpisodes, type EpisodeFacts } from "./season-facts";
 import type { BrowseFile, Video } from "./types";
 
 const NO_VIDEOS: Video[] = [];
@@ -37,13 +37,18 @@ export function LocalEpisodePicker({ files, catalogue, selectedPath, season, isW
     ...(file.episode != null ? { episode: file.episode } : {}),
   }));
   const videos = catalogue?.videos ?? NO_VIDEOS;
-  const facts = useSeasonFacts(catalogue?.id, videos, episodePickerSeason(rows, selectedPath, season), catalogue?.facts ?? false);
+  const shown = episodePickerSeason(rows, selectedPath, season);
+  const chosen = catalogue?.chosen?.season === shown ? catalogue.chosen.facts : undefined;
+  const read = useSeasonFacts(catalogue?.id, videos, shown, !chosen && (catalogue?.facts ?? false));
+  const facts = chosen ?? read;
   const ratings = new Map<string, EpisodeRating>();
   const episodes = files.map((file, index): PickerEpisode => {
     const watched = isWatched(file);
+    const known = catalogue && (file.path === selectedPath || isOfTitle(file, catalogue.id))
+      ? episodeFacts(videos, facts, file.season, file.episode) : {};
     const position = file.progress?.position ?? 0;
     const duration = file.progress?.duration ?? 0;
-    const { rating, ...said } = localEpisode(file, episodeFacts(videos, facts, file.season, file.episode), !hideSpoilers || watched || position > 0);
+    const { rating, ...said } = localEpisode(file, known, !hideSpoilers || watched || position > 0);
     if (rating) ratings.set(file.path, rating);
     return {
       ...rows[index]!, ...said, watched,

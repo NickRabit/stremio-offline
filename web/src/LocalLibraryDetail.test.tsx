@@ -4,12 +4,13 @@ import { createRoot, type Root } from "react-dom/client";
 import { LocalLibraryDetail, type LocalDetailItem } from "./LocalLibraryDetail";
 import { ChildModeProvider } from "./child-mode";
 import { EpisodePicker } from "./EpisodePicker";
+import { LocalEpisodePicker } from "./LocalEpisodePicker";
 import { clearSeasonRatingsCache } from "./episode-ratings";
 import { setLocale, t } from "./i18n";
 import { clearTitleEnrichment } from "./title-enrichment";
 import { clearTitleExtras } from "./title-extras";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
-import type { IdentityPreview, MarkWatchedRequest, Stream } from "./types";
+import type { BrowseFile, IdentityPreview, MarkWatchedRequest, Stream } from "./types";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -414,6 +415,22 @@ describe("LocalLibraryDetail poster", () => {
     expect(poster()).toBe("/frame.jpg");
   });
 
+  it("leads with no still of an unseen episode when the show has no picture of its own", async () => {
+    identityHandler = () => json(identity({ bound: { type: "series", id: "tt9", name: "The Show" } } as Partial<IdentityPreview>));
+    meta = () => json({ id: "tt9", type: "series", name: "The Show", videos: [{ id: "tt9:1:1", season: 1, episode: 1, title: "First", thumbnail: "/still-1.jpg" }] });
+    await render(show, { episodes, onGallery: vi.fn(), hideSpoilers: true });
+    expect(host.innerHTML).not.toContain("/still-1.jpg");
+    await render(show, { episodes, onGallery: vi.fn() });
+    expect(poster()).toBe("/frame.jpg");
+  });
+
+  it("keeps a film's wide picture in its gallery under spoilers", async () => {
+    const onGallery = vi.fn();
+    await render(file({ poster: "/own.jpg", wide: "/own-wide.jpg" }), { onGallery, hideSpoilers: true });
+    await click(host.querySelector(".detail-poster"));
+    expect((onGallery.mock.calls[0]![0] as Array<{ url: string }>).map((image) => image.url)).toContain("/own-wide.jpg");
+  });
+
   it("keeps a film's own poster", async () => {
     identityHandler = () => json(identity({ bound: { type: "movie", id: "tt1", name: "Heat" } } as Partial<IdentityPreview>));
     meta = () => json({ id: "tt1", type: "movie", name: "Heat", poster: "/catalogue.jpg" });
@@ -497,6 +514,41 @@ describe("LocalLibraryDetail chosen episode of a known show", () => {
     await render(chosen, { episodes: <div/>, hideSpoilers: true });
     await flush();
     expect(card()).toEqual({ title: "01×02 Second", still: undefined, overview: "", facts: "" });
+  });
+
+  it("drops the show remembered for the folder once the file belongs to another one", async () => {
+    await render({ ...chosen, titleId: "tt9" } as LocalDetailItem, { episodes: <div/>, seriesKey: "Show" });
+    await flush();
+    expect(card().title).toBe("01×02 Second");
+    act(() => root.unmount());
+    root = createRoot(host);
+    identityHandler = () => json({ error: "boom" }, 500);
+    await render({ ...chosen, titleId: "tt10" } as LocalDetailItem, { episodes: <div/>, seriesKey: "Show" });
+    await flush();
+    expect(card().title).toBe("01×02 1080p");
+    // The same show stays in hand while its lookup fails.
+    act(() => root.unmount());
+    root = createRoot(host);
+    await render({ ...chosen, titleId: "tt9" } as LocalDetailItem, { episodes: <div/>, seriesKey: "Show" });
+    await flush();
+    expect(card().title).toBe("01×02 Second");
+  });
+
+  it("rates the card and the list from one answer, even when the first request fails", async () => {
+    let asked = 0;
+    ratings = () => { asked += 1; return asked === 1 ? json({ error: "busy" }, 503)
+      : json({ episodes: [{ episode: 2, airDate: null, tmdbEpisodeId: 2, rating: 8.44, votes: 9 }], seasonAirDates: [], episodeNumbers: [2] }); };
+    const answer = meta;
+    let release = () => {};
+    const held = new Promise<void>((done) => { release = done; });
+    meta = ((url: URL, init?: RequestInit) => held.then(() => answer(url, init))) as unknown as typeof meta;
+    await render(chosen, { episodes: (catalogue) => <LocalEpisodePicker files={[{ ...chosen, match: "matched" } as BrowseFile]} catalogue={catalogue} selectedPath={chosen.path}
+      season={null} onSeason={vi.fn()} onPick={vi.fn()} isWatched={() => false} hideSpoilers={false}/> });
+    await flush();
+    await act(async () => { release(); await held; });
+    await vi.waitFor(() => expect(card().title).toBe("01×02 Second"));
+    await flush();
+    expect(Boolean(host.querySelector(".episode-list .episode-rating"))).toBe(card().facts !== "");
   });
 
   it("uses what the file carries when the catalogue cannot be read, and for a child", async () => {
