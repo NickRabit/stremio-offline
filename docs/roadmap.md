@@ -701,12 +701,11 @@ feature can now build on this storage.
 
 The server backs itself up on a schedule while it runs, and the settings export can
 be locked with a password or made without secrets (0.8.8). Administrators are told when
-a scheduled backup fails, and an import first shows what it would change (0.8.39). What
-would make it better, in this order:
+a scheduled backup fails, and an import first shows what it would change (0.8.39). A backup
+can be restored from the page: the server checks it, saves today's data, and restarts into it
+([spec](backup-restore-spec.md), 0.9.4). What would make it better:
 
-1. **Restore from the app.** Pick a backup, check its version and database, take a
-   safety copy of what is there, and restart into it. Restoring is a manual copy today.
-2. **Download a backup** as one encrypted file, for servers without another disk. It
+1. **Download a backup** as one encrypted file, for servers without another disk. It
    needs a streamed archive, because the export's format encrypts in memory.
 
 ### Major dependency updates
@@ -2033,7 +2032,7 @@ Deliver in these boundaries:
    bindings, download settings), which is verified rebuildable cache, and how
    addon URL secrets are handled. The target is a restore preview that
    validates before mutation. A full-instance restore from the app is a separate
-   operation and has no design yet.
+   operation: [backup-restore-spec.md](backup-restore-spec.md).
 
 **Follow/queue reconciliation:** preserve the newly shipped owner-aware policy,
 reserved episode intents, adoption of manual jobs and completion/removal guards.
