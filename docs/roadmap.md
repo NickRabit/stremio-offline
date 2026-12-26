@@ -29,7 +29,7 @@ Simkl was declined on 2026-12-19.
 | In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. The threat model is written and the clients and the release path were attacked against it. Left: the same for the server, a scan of the Kotlin code (waits for CodeQL), HSTS, signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
 | Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
-| Proposed | [Backups](#backups) | Restore from the app, then a backup as one encrypted download. |
+| Proposed | [Backups](#backups) | A backup as one encrypted download. |
 | Proposed | [Quality gates](#platform-enforced-quality-gates-and-test-effectiveness), [architecture checks](#architecture-fitness-checks) | Not started. `main` has no required checks and the repository no rulesets. |
 | Proposed | Title detail | An unwatched count on series posters, quality chips, and the poster beside the title on Android TV ([specification](title-detail-poster-spec.md)). |
 | Proposed | [Home rows](#smarter-home-rows) | Jellyfin, Emby and Plex libraries in filter rows, automatic MDBList rows, a one-tap action for a missing next episode. |
@@ -120,7 +120,7 @@ metadata store, or scheduler for each platform.
 | Implemented | Changes on media servers | Deleting a title with its files on Jellyfin, Emby and Plex is done (0.8.74), and so is telling the server which film or series a title is and having it look up what is missing (0.8.75). The favourites, watched marks and ratings of one chosen account can be sent to the server, and every account can rate films and series from 1 to 10 (0.8.76). Everything that writes to a server is off by default for each connection (see [Deleting](users.md#deleting-on-a-media-server) and [Identifying](users.md#identifying-on-a-media-server) on a media server and [Sending marks](users.md#sending-marks-to-a-media-server)). Titles whose files are also in a local library can be moved and renamed, and their favourites, positions and ratings follow them (0.8.79, see [Moving](users.md#moving-and-renaming-on-a-media-server)); two later reviews found cases where they did not, fixed in 0.8.80 and 0.9.1. Tried on throwaway servers on 2026-12-25, the later fixes only by tests. Web and desktop only. [Specification](roles-permissions-spec.md), part B. |
 | In progress | One title detail | The library, the catalogue and media servers should show a title the same way and offer the same actions, on every client. The own library shows the catalogue's episode names, pictures, synopses and ratings since 0.9.2, and media-server titles have the title status since 0.9.3. See [One title detail](#one-title-detail). |
 | Implemented | Sleep timer | Pauses after 15 minutes to 2 hours, or stops when the title ends: web and desktop since 0.8.16, Android TV since 0.8.24. See [Player controls](playback.md#player-controls). |
-| Implemented | Online backups | The server backs itself up on a schedule while it runs, and the settings export can be locked or made without secrets (0.8.8). Administrators hear about a failed backup, and an import shows what it would change (0.8.39). Restoring from the app is open. See [Backups](#backups). |
+| Implemented | Online backups | The server backs itself up on a schedule while it runs, and the settings export can be locked or made without secrets (0.8.8). Administrators hear about a failed backup, and an import shows what it would change (0.8.39), and a backup can be restored from the app (0.9.7). See [Backups](#backups). |
 | Proposed | Platform-enforced quality gates | Protect `main` and release tags, require CI and security checks, separate implementation access from release authority, and require the owner to review changes to the gates themselves. Add changed-code coverage and targeted mutation testing. See [Platform-enforced quality gates](#platform-enforced-quality-gates-and-test-effectiveness). |
 | Proposed | Architecture fitness checks | Enforce a small declared dependency model, important cycles, ownership of persistent-data writes, complexity ratchets for critical components and changes to public API contracts. These are architecture guards, not arbitrary file-size limits. See [Architecture fitness checks](#architecture-fitness-checks). |
 | Implemented | Library file fingerprint | Re-associates metadata, favourites, resume positions, artwork and first-seen dates when a file is moved outside the app, using size, modification time and a partial content hash. [Libraries](libraries.md#files-moved-outside-the-app). |
@@ -701,12 +701,11 @@ feature can now build on this storage.
 
 The server backs itself up on a schedule while it runs, and the settings export can
 be locked with a password or made without secrets (0.8.8). Administrators are told when
-a scheduled backup fails, and an import first shows what it would change (0.8.39). What
-would make it better, in this order:
+a scheduled backup fails, and an import first shows what it would change (0.8.39). A backup
+can be restored from the page: the server checks it, saves today's data, and restarts into it
+([spec](backup-restore-spec.md), 0.9.7). What would make it better:
 
-1. **Restore from the app.** Pick a backup, check its version and database, take a
-   safety copy of what is there, and restart into it. Restoring is a manual copy today.
-2. **Download a backup** as one encrypted file, for servers without another disk. It
+1. **Download a backup** as one encrypted file, for servers without another disk. It
    needs a streamed archive, because the export's format encrypts in memory.
 
 ### Major dependency updates
@@ -2065,7 +2064,7 @@ Deliver in these boundaries:
    bindings, download settings), which is verified rebuildable cache, and how
    addon URL secrets are handled. The target is a restore preview that
    validates before mutation. A full-instance restore from the app is a separate
-   operation and has no design yet.
+   operation: [backup-restore-spec.md](backup-restore-spec.md).
 
 **Follow/queue reconciliation:** preserve the newly shipped owner-aware policy,
 reserved episode intents, adoption of manual jobs and completion/removal guards.

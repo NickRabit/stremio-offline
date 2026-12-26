@@ -508,7 +508,8 @@ export interface QueueHooks {
   segments?: () => number;
   notifications?: QueueNotificationHook;
   /** Every unfinished job comes back paused by the user instead of running again: a test
-   *  instance on a copy of the data must not repeat the original's transfers on its own. */
+   *  instance on a copy of the data, or a server on a restored backup, must not repeat on its
+   *  own what was done since the copy was taken. */
   holdOnLoad?: boolean;
   /** Bytes per second shared by every running transfer. `0` or absent means no limit. */
   speedLimit?: () => number;
@@ -1428,7 +1429,7 @@ export class DownloadQueue {
         job.pauseReason = "user";
         held += 1;
       }
-      if (held) log("INFO", "Restored downloads were paused for a test instance", { count: held });
+      if (held) log("INFO", "Restored downloads were paused, the data comes from a copy", { count: held });
     }
     if (this.jobs.some((job) => job.status === "paused" && job.pauseReason === "storage")) {
       this.halt = { reason: "storage", at: new Date().toISOString(), message: "No space left on the disk.", messageKey: "err.noSpace" };

@@ -3,7 +3,7 @@ import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
-import { reportProgress, resolveListenTarget, startServer, utilityParentPort, type UtilityParentPort } from "./server-start.js";
+import { announceRestart, reportProgress, resolveListenTarget, startServer, utilityParentPort, type UtilityParentPort } from "./server-start.js";
 
 const close = (server: ReturnType<typeof createServer>) => new Promise<void>((resolve) => server.close(() => resolve()));
 
@@ -31,6 +31,13 @@ test("a load step tells the desktop shell the start goes on, and outside it says
   assert.deepEqual(messages, [{ type: "progress" }, { type: "progress" }]);
   assert.doesNotThrow(() => reportProgress(null));
   assert.doesNotThrow(() => reportProgress());
+});
+
+test("a restart is announced to the desktop shell, and outside it says nothing", () => {
+  const { messages, parentPort } = collector();
+  announceRestart(parentPort);
+  assert.deepEqual(messages, [{ type: "restarting" }]);
+  assert.doesNotThrow(() => announceRestart());
 });
 
 test("a bound listener reports its actual address and writes the port back", async () => {

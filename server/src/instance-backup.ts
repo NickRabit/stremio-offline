@@ -1,6 +1,8 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { createReadStream } from "node:fs";
 import { chmod, copyFile, mkdir, readFile, readdir, realpath, rename, rm, stat, statfs, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { pipeline } from "node:stream/promises";
 import { AppError } from "./errors.js";
 import { syncDirectory } from "./fs-retry.js";
 import { log } from "./logger.js";
@@ -11,6 +13,8 @@ export const BACKUP_SCHEDULES = ["off", "daily", "weekly"] as const;
 export type BackupSchedule = typeof BACKUP_SCHEDULES[number];
 export const DEFAULT_BACKUP_SCHEDULE: BackupSchedule = "weekly";
 export const BACKUPS_KEPT = 4;
+/** Copies taken before a restore, on top of the ordinary ones. */
+export const SAFETY_COPIES_KEPT = 2;
 
 const DAY_MS = 24 * 60 * 60_000;
 /** A pass comes every few hours; without the slack a daily backup would slip later every day. */
@@ -18,22 +22,33 @@ const SLACK_MS = 3 * 60 * 60_000;
 const EVERY: Record<Exclude<BackupSchedule, "off">, number> = { daily: DAY_MS, weekly: 7 * DAY_MS };
 
 const STOP_WAIT_MS = 3_000;
-const DATABASE = "application.sqlite";
-const MANIFEST = "backup.json";
+export const DATABASE_FILE = "application.sqlite";
+export const MANIFEST_FILE = "backup.json";
+export const STATE_FILE = "state.json";
 const PARTIAL = ".partial-";
 const PARTIAL_NAME = /^\.partial-[0-9a-f]{12}$/;
 const FORMAT = "stremio-offline-instance";
-const STATE = "state.json";
 const NAME = /^\d{4}-\d{2}-\d{2}_\d{6}$/;
-/** Folders of `DATA_PATH` that cannot be rebuilt. Everything else there is a cache. */
-/** Read together with the state file, which names the secrets and the libraries in them. */
-const STATE_FOLDERS = ["library-rename-intents", "media-server-secrets", "tracker-secrets"];
-const OTHER_FOLDERS = ["avatars", "library"];
+/** Folders of `DATA_PATH` that cannot be rebuilt; the others there are caches. These are read
+ *  together with the state file, which names the secrets and the libraries in them. */
+export const STATE_FOLDERS: readonly string[] = ["library-rename-intents", "media-server-secrets", "tracker-secrets"];
+export const OTHER_FOLDERS: readonly string[] = ["avatars", "library"];
 /** Every other file at the top is copied, so one added later is not forgotten here. */
-const skipped = (name: string) => name.startsWith(DATABASE) || name.startsWith("app.log") || name.startsWith(".")
-  || name.endsWith(".tmp") || name.endsWith(".bak") || name.includes(".damaged-") || name === MANIFEST;
+export const skippedByBackup = (name: string) => name.startsWith(DATABASE_FILE) || name.startsWith("app.log") || name.startsWith(".")
+  || name.endsWith(".tmp") || name.endsWith(".bak") || name.includes(".damaged-") || name === MANIFEST_FILE;
 
-export interface InstanceBackup { name: string; createdAt: string; bytes: number; version: string }
+/** What a backup says about each of its files; its paths use forward slashes everywhere. */
+export type BackupFiles = Record<string, { bytes: number; sha256: string }>;
+export interface InstanceBackup {
+  name: string;
+  createdAt: string;
+  bytes: number;
+  version: string;
+  /** Taken by a restore, of the data it was about to replace. */
+  beforeRestore?: true;
+}
+/** What only the checks before a restore need to know. */
+export interface BackupManifest { schemaVersion?: number; files?: BackupFiles }
 export interface InstanceBackupStatus {
   schedule: BackupSchedule;
   kept: number;
@@ -58,9 +73,16 @@ export interface InstanceBackupsOptions {
   onScheduledFailure?(): Promise<void>;
   /** A backup succeeded, or the scheduled pass found a recent one in place. */
   onHealthy?(): Promise<void>;
+  /** The backup being restored: it is not pruned meanwhile, and the schedule waits. */
+  restoring?(): string | undefined;
   now?: () => number;
   copyDatabase?: typeof backupDatabase;
   freeBytes?: (folder: string) => Promise<number>;
+}
+
+export async function freeBytesAt(folder: string): Promise<number> {
+  const disk = await statfs(folder);
+  return disk.bavail * disk.bsize;
 }
 
 const pad = (value: number) => String(value).padStart(2, "0");
@@ -95,7 +117,7 @@ async function readFiles(folder: string, keep: (name: string) => boolean): Promi
   for (const entry of entries) {
     if (!entry.isFile() || !keep(entry.name)) continue;
     const data = await readFile(path.join(folder, entry.name)).catch((error: unknown) => {
-      if (missing(error) && entry.name !== STATE) return undefined;
+      if (missing(error) && entry.name !== STATE_FILE) return undefined;
       throw error;
     });
     if (data) files.push({ name: entry.name, data });
@@ -103,31 +125,35 @@ async function readFiles(folder: string, keep: (name: string) => boolean): Promi
   return files;
 }
 
-async function copyTree(from: string, to: string, signal: AbortSignal): Promise<number> {
+export async function sha256Of(file: string, signal?: AbortSignal): Promise<string> {
+  const hash = createHash("sha256");
+  await pipeline(createReadStream(file, { highWaterMark: 1 << 20 }), hash, { signal });
+  return hash.digest("hex");
+}
+
+/** Copies a folder and notes each file under its place in the backup. */
+async function copyTree(from: string, to: string, name: string, files: BackupFiles, signal: AbortSignal): Promise<void> {
   const entries = await readdir(from, { withFileTypes: true }).catch((error: unknown) => {
     if (missing(error)) return undefined;
     throw error;
   });
-  if (!entries?.length) return 0;
+  if (!entries?.length) return;
   await mkdir(to, { recursive: true, mode: 0o700 });
-  let bytes = 0;
   for (const entry of entries) {
     signal.throwIfAborted();
-    if (entry.isDirectory()) bytes += await copyTree(path.join(from, entry.name), path.join(to, entry.name), signal);
-    else if (entry.isFile() && !entry.name.endsWith(".tmp")) bytes += await copyOne(path.join(from, entry.name), path.join(to, entry.name));
+    const [source, target, place] = [path.join(from, entry.name), path.join(to, entry.name), `${name}/${entry.name}`];
+    if (entry.isDirectory()) await copyTree(source, target, place, files, signal);
+    else if (entry.isFile() && !entry.name.endsWith(".tmp")) {
+      try {
+        await copyFile(source, target);
+      } catch (error) {
+        if (missing(error)) continue;
+        throw error;
+      }
+      await chmod(target, 0o600);
+      files[place] = { bytes: (await stat(target)).size, sha256: await sha256Of(target, signal) };
+    }
   }
-  return bytes;
-}
-
-async function copyOne(from: string, to: string): Promise<number> {
-  try {
-    await copyFile(from, to);
-  } catch (error) {
-    if (missing(error)) return 0;
-    throw error;
-  }
-  await chmod(to, 0o600);
-  return (await stat(to)).size;
 }
 
 /** Copies of everything the server cannot rebuild, taken while it runs. Each one is a folder
@@ -149,15 +175,23 @@ export class InstanceBackups {
     });
     const found = await Promise.all(names.filter((name) => NAME.test(name)).map(async (name) => {
       try {
-        const { format, createdAt, bytes, version } = JSON.parse(await readFile(path.join(this.options.folder, name, MANIFEST), "utf8")) as Record<string, unknown>;
+        const { format, createdAt, bytes, version, beforeRestore } = JSON.parse(await readFile(path.join(this.options.folder, name, MANIFEST_FILE), "utf8")) as Record<string, unknown>;
         // Somebody else's dated folder is neither offered nor pruned.
         if (format !== FORMAT || typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) return [];
-        return [{ name, createdAt, bytes: Number(bytes) || 0, version: String(version ?? "") }];
+        return [{ name, createdAt, bytes: Number(bytes) || 0, version: String(version ?? ""), ...(beforeRestore === true ? { beforeRestore: true as const } : {}) }];
       } catch {
         return [];
       }
     }));
     return found.flat().sort((left, right) => Date.parse(right.createdAt) - Date.parse(left.createdAt));
+  }
+
+  /** One backup of the list with its folder and what it says about itself. */
+  async find(name: string): Promise<{ backup: InstanceBackup; folder: string; manifest: BackupManifest } | undefined> {
+    const backup = NAME.test(name) ? (await this.list()).find((candidate) => candidate.name === name) : undefined;
+    if (!backup) return undefined;
+    const folder = path.join(this.options.folder, name);
+    return { backup, folder, manifest: JSON.parse(await readFile(path.join(folder, MANIFEST_FILE), "utf8")) as BackupManifest };
   }
 
   private async listNow(): Promise<InstanceBackup[]> {
@@ -216,10 +250,10 @@ export class InstanceBackups {
   /** The scheduled pass: takes a backup only when the newest one is old enough. */
   async runIfDue(signal?: AbortSignal): Promise<void> {
     const schedule = this.options.schedule();
-    if (schedule === "off") return;
+    if (schedule === "off" || this.options.restoring?.()) return;
     // A clock set back leaves backups from the future; they say nothing about the last one.
     try {
-      const newest = (await this.listNow()).find((backup) => !this.fromFuture(backup));
+      const newest = (await this.listNow()).find((backup) => !backup.beforeRestore && !this.fromFuture(backup));
       if (newest && this.now() - Date.parse(newest.createdAt) < EVERY[schedule] - SLACK_MS) {
         await this.tell(this.options.onHealthy);
         return;
@@ -248,7 +282,23 @@ export class InstanceBackups {
     return this.current;
   }
 
-  private async take(signal: AbortSignal): Promise<InstanceBackup> {
+  /** A copy of the data a restore is about to replace. */
+  async createSafetyCopy(): Promise<InstanceBackup> {
+    // One already running began before this was asked for, so it is not the last state.
+    while (this.current) await this.current.catch(() => undefined);
+    this.current = this.take(this.stopping.signal, true).finally(() => { this.current = undefined; });
+    return this.current;
+  }
+
+  /** The folder name says the second, and two copies can end in the same one. */
+  private async freeName(at: number): Promise<string> {
+    for (let second = 0; ; second += 1) {
+      const name = nameOf(new Date(at + second * 1000));
+      if (!await stat(path.join(this.options.folder, name)).then(() => true, () => false)) return name;
+    }
+  }
+
+  private async take(signal: AbortSignal, beforeRestore = false): Promise<InstanceBackup> {
     const { dataDir, folder, database, version } = this.options;
     const startedAt = this.now();
     signal.throwIfAborted();
@@ -267,7 +317,7 @@ export class InstanceBackups {
     try {
       await this.options.flush();
       const files: Array<{ name: string; data: Buffer }> = [];
-      const target = path.join(partial, DATABASE);
+      const target = path.join(partial, DATABASE_FILE);
       // The database's moment is fixed and the state file read while neither can change.
       await this.options.betweenStateWrites(async () => {
         if (database) {
@@ -276,34 +326,37 @@ export class InstanceBackups {
             copying.then(resolve, reject);
           });
         }
-        files.push(...await readFiles(dataDir, (name) => !skipped(name)));
+        files.push(...await readFiles(dataDir, (name) => !skippedByBackup(name)));
         for (const name of STATE_FOLDERS) {
           for (const file of await readFiles(path.join(dataDir, name), (entry) => !entry.endsWith(".tmp"))) files.push({ name: path.join(name, file.name), data: file.data });
         }
       });
-      if (!files.some(({ name }) => name === STATE)) throw new Error(`${STATE} is missing.`);
-      let bytes = 0;
+      if (!files.some(({ name }) => name === STATE_FILE)) throw new Error(`${STATE_FILE} is missing.`);
+      const written: BackupFiles = {};
       for (const { name, data } of files) {
         signal.throwIfAborted();
         await mkdir(path.dirname(path.join(partial, name)), { recursive: true, mode: 0o700 });
         await writeFile(path.join(partial, name), data, { mode: 0o600 });
-        bytes += data.length;
+        written[name.split(path.sep).join("/")] = { bytes: data.length, sha256: createHash("sha256").update(data).digest("hex") };
       }
-      for (const name of OTHER_FOLDERS) bytes += await copyTree(path.join(dataDir, name), path.join(partial, name), signal);
+      for (const name of OTHER_FOLDERS) await copyTree(path.join(dataDir, name), path.join(partial, name), name, written, signal);
       if (copying) {
         await copying;
         await chmod(target, 0o600);
-        bytes += (await stat(target)).size;
+        written[DATABASE_FILE] = { bytes: (await stat(target)).size, sha256: await sha256Of(target, signal) };
       }
       signal.throwIfAborted();
-      const at = new Date(this.now());
-      const backup: InstanceBackup = { name: nameOf(at), createdAt: at.toISOString(), bytes, version };
-      await writeFile(path.join(partial, MANIFEST), JSON.stringify({
+      const bytes = Object.values(written).reduce((sum, file) => sum + file.bytes, 0);
+      const at = this.now();
+      const backup: InstanceBackup = { name: await this.freeName(at), createdAt: new Date(at).toISOString(), bytes, version, ...(beforeRestore ? { beforeRestore: true } : {}) };
+      await writeFile(path.join(partial, MANIFEST_FILE), JSON.stringify({
         format: FORMAT,
         createdAt: backup.createdAt,
         version,
         ...(database ? { schemaVersion: database.info.schemaVersion } : {}),
         bytes,
+        ...(beforeRestore ? { beforeRestore: true } : {}),
+        files: written,
       }, null, 2), { mode: 0o600 });
       signal.throwIfAborted();
       await rename(partial, path.join(folder, backup.name));
@@ -319,18 +372,22 @@ export class InstanceBackups {
     }
   }
 
-  private async requireSpace(): Promise<void> {
-    const { dataDir, folder, database } = this.options;
+  /** What a copy of the current data takes. */
+  async currentBytes(): Promise<number> {
+    const { dataDir, database } = this.options;
     const sizes = [...STATE_FOLDERS, ...OTHER_FOLDERS].map((name) => sizeOf(path.join(dataDir, name)));
     let needed = (await Promise.all(sizes)).reduce((sum, size) => sum + size, 0);
     for (const entry of await readdir(dataDir, { withFileTypes: true })) {
-      if (entry.isFile() && !skipped(entry.name)) needed += await stat(path.join(dataDir, entry.name)).then((file) => file.size, () => 0);
+      if (entry.isFile() && !skippedByBackup(entry.name)) needed += await stat(path.join(dataDir, entry.name)).then((file) => file.size, () => 0);
     }
     if (database) needed += (await stat(database.info.file)).size + await stat(`${database.info.file}-wal`).then((file) => file.size, () => 0);
-    const free = await (this.options.freeBytes ?? (async (at) => {
-      const disk = await statfs(at);
-      return disk.bavail * disk.bsize;
-    }))(folder);
+    return needed;
+  }
+
+  private async requireSpace(): Promise<void> {
+    const { folder } = this.options;
+    const needed = await this.currentBytes();
+    const free = await (this.options.freeBytes ?? freeBytesAt)(folder);
     // The live database must never be the one that runs out of room because of its backup.
     if (free < needed * 2) throw new AppError("There is not enough free space for a backup.", "err.backupSpace", 507);
   }
@@ -345,10 +402,15 @@ export class InstanceBackups {
 
   private async prune(): Promise<void> {
     const all = await this.list();
-    const inOrder = [...all.filter((backup) => !this.fromFuture(backup)), ...all.filter((backup) => this.fromFuture(backup))];
-    for (const { name } of inOrder.slice(BACKUPS_KEPT)) {
+    const surplus = (backups: InstanceBackup[], kept: number) =>
+      [...backups.filter((backup) => !this.fromFuture(backup)), ...backups.filter((backup) => this.fromFuture(backup))].slice(kept);
+    for (const { name } of [
+      ...surplus(all.filter((backup) => !backup.beforeRestore), BACKUPS_KEPT),
+      ...surplus(all.filter((backup) => backup.beforeRestore), SAFETY_COPIES_KEPT),
+    ]) {
+      if (name === this.options.restoring?.()) continue;
       await rm(path.join(this.options.folder, name), { recursive: true, force: true }).catch((error: unknown) => {
-        log("WARN", "An old backup could not be removed", { name, reason: error instanceof Error ? error.message : String(error) });
+        log("WARN", "An old backup could not be removed", { name, reason: reasonOf(error) });
       });
     }
   }

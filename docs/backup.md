@@ -31,7 +31,8 @@ fails: one message, not one for every new attempt, until a backup succeeds again
 keeps failing, a reminder comes after about a month.
 
 Each backup is a folder named after the date and time, such as
-`2026-12-23_030000`, in `DATA_PATH/backups`. The newest four are kept. One is about
+`2026-12-23_030000`, in `DATA_PATH/backups`. The newest four are kept, and next to them
+two copies taken before a [restore](#restoring). One is about
 as big as your `application.sqlite` plus a few small files, usually tens of
 megabytes. If there isn't room for at least two such copies, the backup is refused
 rather than filling the disk.
@@ -99,6 +100,7 @@ Or let the server write them straight to another disk:
 | `migration-backup/` | The pre-migration `state-*.json`, `images/index.json`, `image-stats.json`, `provider-stats.json`, `stats.json`, `activity.json`, `follows.json`, `downloads.json`, `artwork/index.json`, `library-seen.json`, `external-ids.json` and library metadata files | Optional — safe to delete once the migration is satisfactory |
 | `remote-images/` | Cached Jellyfin and Emby posters | **No** — refetched on demand |
 | `app.log` | The log | No |
+| `.restore/` | Working files of a [restore](#restoring), and a note of how the last one went | No |
 | `backups/` | The server's own backups | **Yes** — this is the folder to copy elsewhere |
 | `*.damaged-*` | A state file that could not be read at start, kept aside | Keep until you have looked at it |
 | `state.json.v1.bak` and other `*.bak` | Copies taken before a migration | Keep while a rollback is possible |
@@ -171,7 +173,56 @@ the whole data folder from a backup, including `application.sqlite` and its
 
 ## Restoring
 
-From a server backup:
+**Settings → Backup → Server backup** lists the backups. Press **Restore** next to one. The
+server first reads the whole backup to see that nothing is missing or damaged, and tells you
+what will happen. Then you type your password, and the code if you sign in with one.
+
+The server saves today's data as another backup, restarts, and is back with the old data in
+a few seconds, or a few minutes when the database is big or the disk slow. You can leave the
+page open; it says when it is done.
+
+What comes back and what doesn't:
+
+- History, favourites, lists, followed series, libraries, addons and settings are those from
+  the backup.
+- **Accounts stay as they are today:** passwords, rights, who may open which library, and
+  signed-in phones and televisions. Nobody has to sign in again. An account you have deleted
+  since comes back switched off, and one you have added stays, only without its history. A
+  library or an addon you have removed since comes back open to the people it was open to.
+- A phone or browser where notifications were turned on after the backup has to turn them on
+  again.
+- Films and other files on the disk don't move. If you have renamed or moved some since the
+  backup, run a library scan afterwards.
+- Downloads come back paused, because some of them have finished since. Resume or remove them
+  yourself.
+- Trakt changes its keys as it goes, so you may have to connect it again.
+
+**Changed your mind?** The data from just before the restore is in the same list, marked
+**before a restore**. Restore that one. The last two of these are kept.
+
+**If the server can't start with the backup**, the next start puts today's data back and the
+backup page says so. Docker and the desktop app start the server again by themselves. If you
+run it with `npm start`, or your container has no `restart:` policy, start it again by hand and
+the restore finishes.
+
+A restore is refused when the backup is damaged, when it comes from a newer version than the
+one you run, when there isn't room for two copies, and while files are being moved or copied
+in a library. A backup from another server, say after you have replaced the disk and
+installed again, can be restored too: copy its folder into the backup folder and it shows up
+in the list. Its accounts and passwords then replace the ones you have now.
+
+How it works inside is in [the specification](backup-restore-spec.md).
+
+### When a restore gets stuck
+
+If the server doesn't start and the log says that `.restore/plan.json` cannot be read, it
+doesn't know which files it has already swapped, so it leaves them alone. The data from before
+the restore is complete in the newest folder in `backups`. Restore that one by hand, as below.
+
+### By hand
+
+You need this when the server doesn't start at all, or when a folder inside `data` is a link
+or a mount of its own. From a server backup:
 
 1. Stop the server.
 2. Rename the current data folder, for example to `data-old`, and keep it until you

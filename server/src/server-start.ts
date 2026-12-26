@@ -46,6 +46,11 @@ export function reportProgress(parentPort: UtilityParentPort | null = utilityPar
   parentPort?.postMessage({ type: "progress" });
 }
 
+/** Tells the desktop shell that the coming end of this process is a restart, not a crash. */
+export function announceRestart(parentPort: UtilityParentPort | null = utilityParentPort()): void {
+  parentPort?.postMessage({ type: "restarting" });
+}
+
 /**
  * Binds the listener and answers with the address the OS handed out. The parent is told only
  * after the bind succeeded, and the actual port is written back to `process.env.PORT` first:

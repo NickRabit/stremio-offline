@@ -4,10 +4,11 @@ import { api, ApiError, describeError } from "./api";
 import { askConfirm } from "./confirm-dialog";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
-import { localeTag, t } from "./i18n";
+import { t } from "./i18n";
 import { bytes, SettingControl, SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import { SettingsImportDialog } from "./SettingsImportDialog";
-import type { BackupSchedule, InstanceBackupStatus, SettingsImportPreview } from "./types";
+import { BackupList, LastRestoreNote, RESTORE_STEPS, RestoreDialog, RestoreProgress, restoreFailure, when } from "./BackupRestore";
+import type { BackupSchedule, InstanceBackup, InstanceBackupStatus, Session, SettingsImportPreview } from "./types";
 
 const RUNNING_POLL_MS = 2_000;
 const PASSWORD_MIN = 8;
@@ -16,29 +17,37 @@ const ENCRYPTED_FORMAT = "stremio-offline-settings-encrypted";
 const REDACTED_FORMAT = "stremio-offline-settings-redacted";
 type ExportKind = "plain" | "encrypted" | "redacted";
 
-const when = (iso: string) => new Date(iso).toLocaleString(localeTag(), { dateStyle: "medium", timeStyle: "short" });
 const isEncrypted = (value: unknown) => (value as { format?: unknown } | null)?.format === ENCRYPTED_FORMAT;
 
 /** Copies of the whole server, taken by the server itself while it runs. */
-export function ServerBackupSettings({ onError }: { onError(error: unknown): void }) {
+export function ServerBackupSettings({ session, onError }: { session: Session; onError(error: unknown): void }) {
   const [status, setStatus] = useState<InstanceBackupStatus | null>(null);
   const [busy, setBusy] = useState(true);
+  const [chosen, setChosen] = useState<InstanceBackup | null>(null);
+  const [followed, setFollowed] = useState<InstanceBackupStatus | null>(null);
   const report = useRef(onError);
   report.current = onError;
   const act = useCallback(async (request: () => Promise<InstanceBackupStatus>) => {
     setBusy(true);
     try { setStatus(await request()); } catch (error) { report.current(error); } finally { setBusy(false); }
   }, []);
-  useEffect(() => { void act(api.backups); }, [act]);
+  useEffect(() => { void act(() => api.backups()); }, [act]);
   useEffect(() => {
-    if (!status?.running) return;
+    if (followed || (!status?.running && !status?.restore)) return;
     // A dropped answer must not leave the page saying "running" for good.
     const timer = window.setTimeout(() => {
-      void api.backups().then(setStatus, () => setStatus((current) => current && { ...current }));
+      void api.backups().then((next) => {
+        // The dialog that would have started the page anew was closed.
+        if (status.restore && next.lastRestore?.outcome === "restored" && next.lastRestore.at !== status.lastRestore?.at) window.location.reload();
+        else setStatus(next);
+      }, (error: unknown) => {
+        if (status.restore && error instanceof ApiError && error.status === 401) window.location.reload();
+        else setStatus((current) => current && { ...current });
+      });
     }, RUNNING_POLL_MS);
     return () => window.clearTimeout(timer);
-  }, [status]);
-  const last = status?.backups[0];
+  }, [status, followed]);
+  const last = status?.backups.find((backup) => !backup.beforeRestore);
   const lost = !status && !busy;
   return <section className="panel settings-section backup-section server-backup-section">
     <SettingsSectionHead icon={<Database/>} title={t("serverBackup.title")} text={t("serverBackup.text")}/>
@@ -51,13 +60,18 @@ export function ServerBackupSettings({ onError }: { onError(error: unknown): voi
         <option value="weekly">{t("serverBackup.weekly")}</option>
       </select>
     </SettingControl>
-    {status && <p role="status">{status.running ? t("serverBackup.running")
+    {status && <p role="status">{status.restore ? t(RESTORE_STEPS[status.restore.step]) : status.running ? t("serverBackup.running")
       : last ? t("serverBackup.last", { when: when(last.createdAt), size: bytes(last.bytes) })
         : t("serverBackup.none")}</p>}
     {status?.failedAt && !status.running && <p className="login-error" role="alert">{t("serverBackup.failed", { when: when(status.failedAt) })}</p>}
+    {status?.restoreFailed && !status.restore ? <p className="login-error" role="alert">{restoreFailure(status)}</p> : <LastRestoreNote last={status?.lastRestore}/>}
+    {status && <BackupList backups={status.backups} disabled={busy || status.running || Boolean(status.restore)} onRestore={setChosen}/>}
     {status && <p className="server-backup-folder">{t("serverBackup.folder", { folder: status.folder })}</p>}
     <p className="notice">{t("serverBackup.warning")}</p>
-    {lost ? <SettingsLoad failed onRetry={() => void act(api.backups)}/> : <div className="setting-actions"><button disabled={!status || busy || status.running} onClick={() => void act(api.createBackup)}><Database/> {t("serverBackup.now")}</button></div>}
+    {lost ? <SettingsLoad failed onRetry={() => void act(() => api.backups())}/> : <div className="setting-actions"><button disabled={!status || busy || status.running || Boolean(status.restore)} onClick={() => void act(api.createBackup)}><Database/> {t("serverBackup.now")}</button></div>}
+    {chosen && <RestoreDialog key={chosen.name} backup={chosen} session={session} onClose={() => setChosen(null)}
+      onStarted={(started) => { setChosen(null); setStatus(started); setFollowed(started); }}/>}
+    {followed && <RestoreProgress started={followed} onClose={() => setFollowed(null)} onNews={setStatus}/>}
   </section>;
 }
 

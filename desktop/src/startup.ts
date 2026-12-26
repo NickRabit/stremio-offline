@@ -90,4 +90,10 @@ export class LatestRequest {
   isCurrent(ticket: number): boolean {
     return this.latest !== null && ticket === this.latest;
   }
+
+  /** Holds until somebody asks for something newer; takes no ticket itself. */
+  unchanged(): () => boolean {
+    const { latest } = this;
+    return () => this.latest === latest;
+  }
 }

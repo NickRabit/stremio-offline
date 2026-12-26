@@ -335,6 +335,8 @@ const REFUSED: Array<[string, string]> = [
   ["GET", "/settings/export"],
   ["GET", "/backups"],
   ["POST", "/backups"],
+  ["POST", "/backups/2026-12-01_030000/check"],
+  ["POST", "/backups/2026-12-01_030000/restore"],
   ["POST", "/downloads/job-1/move"],
   ["POST", "/downloads/reorder"],
   ["DELETE", "/downloads"],
@@ -911,6 +913,7 @@ const ADMIN_ONLY = new Set([
   "DELETE /security/locks/:userId",
   "GET /settings/export", "POST /settings/export", "POST /settings/import", "POST /settings/import/preview",
   "GET /backups", "PATCH /backups", "POST /backups",
+  "POST /backups/:name/check", "POST /backups/:name/restore",
   "GET /notifications/admin", "PATCH /notifications/admin",
   // Libraries and their curation.
   "POST /libraries", "PATCH /libraries/:id", "DELETE /libraries/:id", "GET /libraries/:id/split-plan",

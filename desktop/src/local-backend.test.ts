@@ -478,6 +478,26 @@ test("an exit after readiness is reported and permits another start", async (t) 
   await harness.backend.stop();
 });
 
+test("a server that asked to be started again is not reported as a crash", async (t) => {
+  const dir = await tempDir(t);
+  const calls: string[] = [];
+  const harness = makeBackend(dir, { onUnexpectedExit: () => { calls.push("crash"); }, onPlannedRestart: () => { calls.push("restart"); } });
+  const started = start(harness);
+  const first = await harness.nextChild();
+  first.child.emit("message", READY);
+  await started;
+  first.child.emit("message", { type: "restarting" });
+  assert.deepEqual(calls, []);
+  first.child.emit("exit", 75);
+  assert.deepEqual(calls, ["restart"]);
+  const again = start(harness);
+  const second = await harness.nextChild();
+  second.child.emit("message", READY);
+  await again;
+  second.child.emit("exit", 1);
+  assert.deepEqual(calls, ["restart", "crash"], "the next process has asked for nothing");
+});
+
 test("a local server that fails the status check is stopped and remembered by nothing", async (t) => {
   const dir = await tempDir(t);
   const harness = makeBackend(dir, { probeStatus: async () => ({ ok: false, reason: "unreachable" }) });
