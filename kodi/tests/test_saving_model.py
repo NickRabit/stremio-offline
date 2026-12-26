@@ -240,6 +240,37 @@ class SavingModelTest(unittest.TestCase):
             },
         })
 
+    def test_native_copy_bodies_match_media_server_items_and_omit_projected_targets(self):
+        movie = saving_model.native_copy_subject({
+            "type": "movie", "name": "Film", "year": 1999,
+            "providerIds": {"imdb": "tt123", "tmdb": "456"},
+        })
+        self.assertEqual(movie, {
+            "kind": "movie", "title": "Film", "year": 1999, "id": "tt123", "metaType": "movie",
+        })
+        matched = saving_model.native_copy_subject({
+            "type": "movie", "name": "Film", "providerIds": {"imdb": "tt123"},
+            "providerIdsMatched": True,
+        })
+        self.assertNotIn("id", matched)
+        episode = saving_model.native_copy_subject(
+            {"id": "e2", "type": "episode", "name": "Part 2", "season": 1, "episode": 2},
+            {"name": "Show", "providerIds": {"tmdb": "123"}},
+        )
+        self.assertEqual(saving_model.native_download_body(episode, "src", "shows", "shows"), {
+            "title": "Show · S1 · E2", "sourceId": "src",
+            "media": {
+                "kind": "episode", "title": "Show", "id": "tmdb:123", "metaType": "series",
+                "season": 1, "episode": 2, "episodeTitle": "Part 2",
+            },
+        })
+        override = saving_model.native_download_body(movie, "src", "mixed", "films")
+        self.assertEqual(override["target"], {"libraryId": "mixed"})
+        self.assertEqual(saving_model.native_download_body(movie, "src", "films", "films"), {
+            "title": "Film", "sourceId": "src",
+            "media": {"kind": "movie", "title": "Film", "year": 1999, "id": "tt123", "metaType": "movie"},
+        })
+
     def test_auto_download_patch_is_exact_for_each_start_mode(self):
         rule = profile("rule", revision=9, policy={
             "constraints": {"audio": {"mode": "preferred"}}, "criteria": [{"kind": "audioTier"}],

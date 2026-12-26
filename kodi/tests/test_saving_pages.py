@@ -32,6 +32,16 @@ def profile(own, name_key=None, revision=1, waits=False, template="rules"):
     }
 
 
+def remote_stream(own="s1", item_id="m1", library="lib", **more):
+    result = stream(
+        own, kind="remote", provider="jellyfin", libraryName="Movies",
+        remoteItem={"libraryId": library, "itemId": item_id, "mediaSourceId": own, "progressKey": "remote:" + item_id},
+        capabilities={"downloadToLibrary": True},
+    )
+    result.update(more)
+    return result
+
+
 def labels(page):
     return [item.label for item in page.getControl(90).items] if page.side_open() else []
 
@@ -418,6 +428,165 @@ class SavingPageTest(unittest.TestCase):
         self.assertTrue(until(lambda: "The episode list could not be read completely." not in panel(page).note))
         self.assertEqual(labels(page)[-1], "Add 1 episode to queue")
 
+    def test_a_remote_film_copies_its_exact_version_to_the_projected_library(self):
+        source = remote_stream(
+            "s1", "m1", downloadLibraryId="films", downloadTarget={"libraryId": "films"},
+            behaviorHints={"videoSize": 2_000_000_000},
+        )
+        page = title(
+            {"name": "Card", "page": ("remote", "lib", "m1")}, me={"child": False},
+            remote_item={"id": "m1", "type": "movie", "name": "Remote Film", "year": 1999},
+            remote_state={"position": 0, "duration": 0}, remote_sources=[source], libraries=LIBS,
+            download={"id": "job", "status": "queued"},
+        )
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getProperty("star")), page.properties)
+        self.assertTrue(until(lambda: page.getProperty("library") == "1"), page.properties)
+        page.onClick(26)
+        self.assertTrue(until(lambda: labels(page) == ["Films", "Everything"]), labels(page))
+        self.assertEqual(panel(page).title, "To library")
+        press(page, "Films")
+        self.assertTrue(until(lambda: any(call[0] == "download" for call in page.real.asked)))
+        body = next(call[1] for call in page.real.asked if call[0] == "download")
+        self.assertEqual(body, {
+            "title": "Remote Film", "sourceId": "s1",
+            "media": {"kind": "movie", "title": "Remote Film", "year": 1999},
+        })
+        self.assertTrue(until(lambda: not page.side_open()))
+
+    def test_a_remote_film_needs_the_servers_copy_right_and_an_adult_account(self):
+        denied = remote_stream(capabilities={"downloadToLibrary": False})
+        for more in (
+            {"me": {"child": False}, "remote_sources": [denied]},
+            {"me": {"child": True}, "remote_sources": [remote_stream()]},
+        ):
+            page = title(
+                {"name": "Card", "page": ("remote", "lib", "m1")},
+                remote_item={"id": "m1", "type": "movie", "name": "Remote Film"},
+                remote_state={"position": 0, "duration": 0}, libraries=LIBS, **more,
+            )
+            self.assertTrue(until(lambda current=page: current.getProperty("state") == "ready" and current.getProperty("star")), page.properties)
+            self.assertTrue(until(lambda current=page: current._account_known), page.properties)
+            time.sleep(0.05)
+            self.assertEqual(page.getProperty("library"), "")
+
+    def remote_series(self, sources, prepared, **more):
+        episodes = [
+            {"id": "e1", "type": "episode", "name": "Part 1", "season": 1, "episode": 1},
+            {"id": "e2", "type": "episode", "name": "Part 2", "season": 1, "episode": 2},
+        ]
+        series = {"id": "show", "type": "series", "name": "Show"}
+
+        def remote_item(library_id, item_id):
+            if item_id == "show":
+                return series
+            return dict(next(one for one in episodes if one["id"] == item_id), seriesId="show")
+
+        answers = dict(
+            me={"child": False}, remote_item=remote_item, remote_episodes={"items": episodes},
+            remote_state={"position": 0, "duration": 1000, "watched": False, "favorite": False},
+            remote_sources=sources, source_profiles=RULES, settings=SETTINGS, libraries=LIBS,
+            addons=[], stream_sources=[], prepare_bulk=prepared,
+        )
+        answers.update(more)
+        return title({"name": "Part 2", "page": ("remote", "lib", "e2")}, **answers)
+
+    def test_a_remote_series_prepares_and_downloads_with_its_media_server_origin(self):
+        prepared = {
+            "origin": "remote", "series": {"title": "Show"},
+            "target": {"libraryId": "shows", "libraryName": "TV shows"},
+            "episodes": [
+                {"id": "remote:vlib:e1", "season": 1, "episode": 1, "title": "Part 1", "remoteItemId": "e1", "status": "ready"},
+                {"id": "remote:vlib:e2", "season": 1, "episode": 2, "title": "Part 2", "remoteItemId": "e2", "status": "ready"},
+            ],
+            "listing": {"complete": True},
+        }
+        page = self.remote_series([remote_stream("s1", "e2")], prepared, download_bulk={"added": 2, "skipped": 0})
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getProperty("star")), page.properties)
+        self.assertTrue(until(lambda: page.getProperty("library") == "1"), page.properties)
+        page.onClick(26)
+        self.assertTrue(until(lambda: "All episodes · 2" in labels(page)), labels(page))
+        self.assertIn("This episode", labels(page))
+        self.assertNotIn("From this episode on", labels(page))
+        prepare = next(call[1] for call in page.real.asked if call[0] == "prepare_bulk")
+        self.assertEqual(prepare, {
+            "scope": "series", "specials": True, "title": "Show",
+            "selection": {"profile": {"profileId": "smaller", "revision": 4}},
+            "origin": {"kind": "remote", "libraryId": "lib", "seriesItemId": "show"},
+        })
+        press(page, "All episodes · 2")
+        self.assertIn("Library · TV shows", labels(page))
+        press(page, "Add 2 episodes to queue")
+        self.assertTrue(until(lambda: any(call[0] == "download_bulk" for call in page.real.asked)))
+        body = next(call[1] for call in page.real.asked if call[0] == "download_bulk")
+        self.assertEqual(body, {
+            "title": "Show", "type": "series",
+            "episodes": [
+                {"id": "remote:vlib:e1", "season": 1, "episode": 1, "title": "Part 1", "remoteItemId": "e1"},
+                {"id": "remote:vlib:e2", "season": 1, "episode": 2, "title": "Part 2", "remoteItemId": "e2"},
+            ],
+            "selection": {"profile": {"profileId": "smaller", "revision": 4}},
+            "media": {"id": "show", "metaType": "series"},
+            "origin": {"kind": "remote", "libraryId": "lib", "seriesItemId": "show"},
+        })
+
+    def test_a_remote_series_copies_one_episode_as_its_exact_native_item(self):
+        prepared = {
+            "series": {"title": "Show"}, "target": {"libraryId": "shows", "libraryName": "TV shows"},
+            "episodes": [
+                {"id": "remote:vlib:e1", "season": 1, "episode": 1, "title": "Part 1", "remoteItemId": "e1", "status": "ready"},
+                {"id": "remote:vlib:e2", "season": 1, "episode": 2, "title": "Part 2", "remoteItemId": "e2", "status": "ready"},
+            ],
+            "listing": {"complete": True},
+        }
+        sources = [
+            remote_stream("small", "e2", name="1080p", downloadLibraryId="shows",
+                          downloadTarget={"libraryId": "shows"}, behaviorHints={"videoSize": 1_000_000_000}),
+            remote_stream("large", "e2", name="4K", downloadLibraryId="shows",
+                          downloadTarget={"libraryId": "shows"}, behaviorHints={"videoSize": 4_000_000_000}),
+        ]
+        page = self.remote_series(sources, prepared, download={"id": "job", "status": "queued"})
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getProperty("star")), page.properties)
+        page.onClick(26)
+        self.assertTrue(until(lambda: "This episode" in labels(page)), labels(page))
+        press(page, "This episode")
+        self.assertTrue(until(lambda: panel(page) and panel(page).title == "Versions"), panel(page).title if panel(page) else "")
+        self.assertEqual(labels(page), ["1080p · 1.0 GB", "4K · 4.0 GB"])
+        press(page, "1080p · 1.0 GB")
+        self.assertEqual(panel(page).title, "To library")
+        press(page, "TV shows")
+        self.assertTrue(until(lambda: any(call[0] == "download" for call in page.real.asked)))
+        body = next(call[1] for call in page.real.asked if call[0] == "download")
+        self.assertEqual(body, {
+            "title": "Show · S1 · E2", "sourceId": "small",
+            "media": {
+                "kind": "episode", "title": "Show", "season": 1, "episode": 2, "episodeTitle": "Part 2",
+            },
+        })
+
+    def test_a_remote_series_is_offered_without_a_direct_copy_right_but_not_to_a_child(self):
+        prepared = {
+            "series": {"title": "Show"}, "target": {"libraryId": "shows", "libraryName": "TV shows"},
+            "episodes": [
+                {"id": "remote:vlib:e2", "season": 1, "episode": 2, "title": "Part 2", "remoteItemId": "e2", "status": "ready"},
+            ],
+            "listing": {"complete": True},
+        }
+        denied = remote_stream("s1", "e2", capabilities={"downloadToLibrary": False})
+        page = self.remote_series([denied], prepared)
+        self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getProperty("star")), page.properties)
+        self.assertTrue(until(lambda: page.getProperty("library") == "1"), page.properties)
+        page.onClick(26)
+        self.assertTrue(until(lambda: "This episode" in labels(page)), labels(page))
+        press(page, "This episode")
+        self.assertTrue(until(lambda: labels(page) == ["Downloads are disabled for this server account."]), labels(page))
+        self.assertFalse(any(call[0] == "download" for call in page.real.asked))
+
+        child = self.remote_series([remote_stream("s1", "e2")], prepared, me={"child": True})
+        self.assertTrue(until(lambda: child.getProperty("state") == "ready" and child.getProperty("star")), child.properties)
+        self.assertTrue(until(lambda: child._account_known), child.properties)
+        time.sleep(0.05)
+        self.assertEqual(child.getProperty("library"), "")
+
     def test_follow_setup_defaults_to_my_language_and_sends_start_wait_and_library(self):
         videos = [
             {"id": "tt2:1:%d" % number, "season": 1, "episode": number, "title": "Episode %d" % number,
@@ -457,11 +626,12 @@ class SavingPageTest(unittest.TestCase):
         press(page, "7 days")
         self.assertIn("Wait for audio in English · 7 days", labels(page))
 
-        press(page, "Where to start · Only episodes released from now on")
+        press(page, "Where to start")
         press(page, "Keep episodes ready from where I am watching")
         press(page, "5 episodes")
         back(page)
-        self.assertIn("Where to start · 5 episodes ahead of viewing", labels(page))
+        self.assertIn(("Where to start", "5 episodes ahead of viewing"),
+                      [(one.label, one.label2) for one in page.getControl(90).items])
         self.assertTrue(until(lambda: "5 already released episodes will download now." in panel(page).note))
         press(page, "Follow and download")
         self.assertTrue(until(lambda: patches))
@@ -630,7 +800,7 @@ class SavingPageTest(unittest.TestCase):
         self.assertTrue(until(lambda: "Download new episodes automatically…" in labels(page)), labels(page))
         press(page, "Download new episodes automatically…")
         self.assertTrue(until(lambda: len(calls) == 1 and calls[0][1] == "new"))
-        press(page, "Where to start · Only episodes released from now on")
+        press(page, "Where to start")
         press(page, "Keep episodes ready from where I am watching")
         press(page, "3 episodes")
         back(page)

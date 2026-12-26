@@ -2354,6 +2354,11 @@
       "Unpin from Home",
       "Odepnout z Domů"
     ],
+    "media_server_download_disabled": [
+      33508,
+      "Downloads are disabled for this server account.",
+      "Stahování je pro tento účet na serveru vypnuté."
+    ],
     "media_server_empty_items": [
       33259,
       "Nothing to show in this library.",
@@ -2408,6 +2413,16 @@
       33265,
       "Media servers",
       "Mediální servery"
+    ],
+    "media_server_version_number": [
+      33509,
+      "Version %s",
+      "Verze %s"
+    ],
+    "media_server_versions": [
+      33510,
+      "Versions",
+      "Verze"
     ],
     "nav_catalog": [
       33062,

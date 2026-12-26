@@ -289,6 +289,82 @@ def single_media(title, kind, title_id, poster=None, background=None, year=None,
     return body
 
 
+def provider_identity(kind, provider_ids, matched=False):
+    """The catalogue id a media-server item carries, as the TV app reads it."""
+    if matched:
+        return None
+    ids = _mapping(provider_ids)
+    imdb = ids.get("imdb")
+    if isinstance(imdb, str) and re.fullmatch(r"tt\d+", imdb):
+        return imdb, kind
+    tmdb = ids.get("tmdb")
+    if isinstance(tmdb, int) and not isinstance(tmdb, bool):
+        tmdb = str(tmdb)
+    if isinstance(tmdb, str) and re.fullmatch(r"\d+", tmdb):
+        return "tmdb:" + tmdb, kind
+    return None
+
+
+def native_copy_subject(item, series=None, series_name=None):
+    """The exact media object fields for one film or episode copied from a media server."""
+    item = _mapping(item)
+    if item.get("type") == "episode":
+        series = _mapping(series)
+        identity = provider_identity(
+            "series", series.get("providerIds"),
+            item.get("providerIdsMatched") is True or series.get("providerIdsMatched") is True,
+        )
+        title = str(series_name or series.get("name") or item.get("name") or "")
+        subject = {
+            "kind": "episode", "title": title,
+            "season": item.get("season") if _whole(item.get("season")) else None,
+            "episode": item.get("episode") if _whole(item.get("episode")) else None,
+            "episodeTitle": str(item.get("name") or ""),
+        }
+    else:
+        identity = provider_identity("movie", item.get("providerIds"), item.get("providerIdsMatched") is True)
+        subject = {
+            "kind": "movie", "title": str(item.get("name") or ""),
+            "year": item.get("year") if _whole(item.get("year")) else None,
+        }
+    if identity:
+        subject["id"], subject["metaType"] = identity
+    return subject
+
+
+def native_copy_title(subject):
+    subject = _mapping(subject)
+    if subject.get("kind") == "episode" and (
+        subject.get("season") is not None or subject.get("episode") is not None
+    ):
+        return "%s · S%s · E%s" % (
+            subject.get("title") or "", subject.get("season") if subject.get("season") is not None else 0,
+            subject.get("episode") if subject.get("episode") is not None else 0,
+        )
+    return str(subject.get("title") or "")
+
+
+def native_copy_media(subject):
+    subject = _mapping(subject)
+    body = {"kind": subject.get("kind"), "title": subject.get("title") or ""}
+    for key in ("year", "id", "metaType", "season", "episode", "episodeTitle"):
+        value = subject.get(key)
+        if value is not None:
+            body[key] = value
+    return body
+
+
+def native_download_body(subject, source_id, library_id=None, projected_library_id=None):
+    body = {
+        "title": native_copy_title(subject),
+        "sourceId": source_id,
+        "media": native_copy_media(subject),
+    }
+    if library_id and library_id != projected_library_id:
+        body["target"] = {"libraryId": library_id}
+    return body
+
+
 def single_download_body(title, source_id, media, library_id=None):
     body = {"title": title, "sourceId": source_id, "media": media}
     if library_id:

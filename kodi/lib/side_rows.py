@@ -6,6 +6,10 @@ ROOM, ROWS = 900, (72, 108, 148)
 LINE_LETTERS, NOTE_LETTERS, NOTE_LINE, NOTE_LINES = 44, 52, 32, 6
 
 
+# A title longer than this is drawn smaller, on two lines.
+TITLE_LETTERS = 26
+
+
 def note_lines(note):
     """How many lines the note takes, a little more rather than less."""
     return min(NOTE_LINES, sum(-(-len(one) // NOTE_LETTERS) or 1 for one in note.split("\n"))) if note else 0

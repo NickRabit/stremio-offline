@@ -23,7 +23,7 @@ def _option(focused, height, tall, picture=False):
     middle, alone = (height - 8 - 36) // 2, "String.IsEmpty(ListItem.Label2)"
     left, width = (86, INNER - 122) if picture else (24, INNER - 60)
     places = ((14, "!" + alone + " + "), (middle, alone + " + ")) if tall else ((middle, ""),)
-    lines = "".join(label(left, top, width, 36, "font25_title", color, "$INFO[ListItem.Label]", "<visible>%s%s</visible>" % (where, when))
+    lines = "".join(label(left, top, width, 36, "font25_title", color, "$INFO[ListItem.Label]", "<visible>%s%s</visible>%s" % (where, when, "<scroll>true</scroll>" if focused else ""))
                     for top, where in places for color, when in ((TEXT, plain), (MUTED, dim)))
     if tall:
         lines += ('<control type="textbox"><left>24</left><top>52</top><width>%d</width><height>%d</height><font>font10</font><textcolor>%s</textcolor>'
@@ -53,7 +53,11 @@ def panel():
     waiting = label(48, 150, INNER, 40, "font13", MUTED, words("common_loading"), "<visible>!String.IsEmpty(Window.Property(side.busy))</visible>")
     note = ('<control type="textbox"><left>48</left><top>%d</top><width>%d</width><height>%d</height><font>font12</font><textcolor>%s</textcolor>'
             '<label>$INFO[Window.Property(side.note)]</label><visible>%s</visible></control>')
+    long = "String.IsEmpty(Window.Property(side.long))"
+    heading = label(48, 52, INNER, 54, "font36_title", TEXT, "$INFO[Window.Property(side.title)]", "<visible>%s</visible>" % long) + (
+        '<control type="textbox"><left>48</left><top>36</top><width>%d</width><height>76</height><font>font25_title</font><textcolor>%s</textcolor>'
+        '<label>$INFO[Window.Property(side.title)]</label><visible>!%s</visible></control>') % (INNER, TEXT, long)
     empty = "String.IsEmpty(Window.Property(side.ready))"
     notes = note % (118, INNER, NOTE_LINE * NOTE_LINES + 8, MUTED, "!" + empty) + note % (150, INNER, 700, MUTED, empty + " + String.IsEmpty(Window.Property(side.busy))")
     return ('<control type="group"><left>%d</left><top>0</top><width>%d</width><height>1080</height><visible>!String.IsEmpty(Window.Property(side))</visible>%s%s%s%s%s%s</control>') % (
-        LEFT, WIDTH, ground(), label(48, 52, INNER, 54, "font36_title", TEXT, "$INFO[Window.Property(side.title)]"), hold, listing, waiting, notes)
+        LEFT, WIDTH, ground(), heading, hold, listing, waiting, notes)

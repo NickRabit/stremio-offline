@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import xbmcgui
 
-from . import model, saving_model as saving, stream
+from . import backends, model, saving_model as saving, stream
 from .api import ApiError
 from .shell import comma, language_name, say_date, say, text, tv, tv_count
 from .side import option
@@ -32,6 +32,13 @@ class TitleSaving:
         with self._side_lock:
             state = getattr(self, "_saving_state", None)
             if state and (state.get("lock_back") or state.get("kind") == "follow" and state.get("busy")):
+                return
+            if (
+                state and state.get("native") and state.get("step") == "destinations"
+                and len(state.get("versions") or []) > 1 and not state.get("busy")
+            ):
+                state["step"] = "versions"
+                self._draw_title_saving(state)
                 return
             super().back_side()
             if state and not self.side_open():
@@ -114,28 +121,200 @@ class TitleSaving:
 
     # To library: a film or one episode
 
+    def _remote_backend(self):
+        return self.client if isinstance(self.client, backends.RemoteBackend) else None
+
     def _choose_library_version(self):
         if not self.getProperty("library"):
+            return
+        remote = self._remote_backend()
+        if remote:
+            copy = remote.to_library(self._copy_source())
+            if not copy:
+                return
+            if copy.get("kind") == "series":
+                self._open_series_saving(copy)
+            else:
+                self._open_title_saving(native=copy)
             return
         if self.kind == "series":
             self._open_series_saving()
         else:
             self._open_title_saving()
 
-    def _open_title_saving(self, target=None):
+    def _open_title_saving(self, target=None, native=None):
         target = dict(target or self._target() or {})
         if not target:
             say(text(32026))
             return
+        if native is None:
+            remote = self._remote_backend()
+            copy = remote.to_library(self._copy_source()) if remote else None
+            native = copy if copy and copy.get("kind") == "native" else None
         state = {
             "turn": self.turn, "kind": "title", "target": target, "profiles": [], "offered": [],
             "rules_failed": False, "settings": {}, "libraries": [], "busy": False,
             "closed": False, "lock_back": False, "rule": None, "selected": None,
-            "library": None, "error": "", "note": "",
+            "library": None, "error": "", "note": "", "native": dict(native) if native else None,
+            "versions": [], "version": None, "step": "destinations",
         }
         self._saving_state = state
-        state["menu"] = self.open_side(tv("bulk_title_movie" if self.kind == "movie" else "bulk_title_episode"))
-        self.work(self._load_title_saving, state)
+        state["menu"] = self.open_side(tv(
+            "save_to_library" if native else "bulk_title_movie" if self.kind == "movie" else "bulk_title_episode"))
+        self.work(self._load_native_copy if native else self._load_title_saving, state)
+
+    @staticmethod
+    def _native_projected(raw):
+        target = raw.get("downloadTarget") if isinstance(raw.get("downloadTarget"), dict) else {}
+        return target.get("libraryId") or raw.get("downloadLibraryId")
+
+    def _native_versions(self, raw_sources):
+        made = []
+        for raw in raw_sources:
+            one = model.source(raw)
+            if one and one.get("queue"):
+                made.append({"raw": raw, "source": one})
+        return made
+
+    def _load_native_copy(self, turn, state):
+        native = state["native"]
+        ok, libraries = self._saving_read(turn, state, self.client.libraries, [])
+        if not self._save_live(turn, state):
+            return
+        if native.get("all_versions"):
+            target = state["target"]
+            try:
+                search = self._search(target)
+                raws = []
+                while self._save_live(turn, state):
+                    done, known = search.done, len(raws)
+                    raws = search.wait(known)
+                    if not self._save_live(turn, state):
+                        return
+                    if done and len(raws) == known:
+                        break
+            except ApiError as error:
+                if error.status == 401:
+                    raise
+                if not self._save_live(turn, state):
+                    return
+                state["error"] = self._saving_error(error)
+                self._draw_title_saving(state)
+                return
+        else:
+            raw = native.get("raw") if isinstance(native.get("raw"), dict) else {}
+            raws = [raw] if raw else []
+        state["libraries"] = saving.writable_libraries(
+            libraries if ok and isinstance(libraries, list) else [],
+            "series" if native.get("subject", {}).get("kind") == "episode" else "movie",
+        )
+        state["versions"] = self._native_versions(raws)
+        if state["versions"]:
+            preferred = next(
+                (at for at, one in enumerate(state["versions"])
+                 if one["raw"].get("sourceId") == native.get("source_id")), None)
+            if preferred is None:
+                preferred = max(
+                    range(len(state["versions"])),
+                    key=lambda at: state["versions"][at]["source"].get("size") or -1,
+                )
+            state["version"] = preferred
+            projected = self._native_projected(state["versions"][preferred]["raw"])
+            writable = {one.get("id") for one in state["libraries"]}
+            state["library"] = projected if projected in writable else next(
+                (one.get("id") for one in state["libraries"] if one.get("id")), None)
+        state["step"] = "versions" if len(state["versions"]) > 1 else "destinations"
+        self._draw_title_saving(state)
+
+    def _native_version_labels(self, versions):
+        labels = []
+        for one in versions:
+            raw = one["raw"]
+            name = stream.name(raw) or tv("tv_version")
+            size = model.size(one["source"].get("size"), comma())
+            labels.append(" · ".join(part for part in (name, size) if part))
+        counts = {}
+        for label in labels:
+            counts[label] = counts.get(label, 0) + 1
+        return [
+            tv("media_server_version_number") % (at + 1) if counts[label] > 1 else label
+            for at, label in enumerate(labels)
+        ]
+
+    def _draw_native_copy(self, state):
+        versions = state["versions"]
+        options = []
+        title = tv("save_to_library")
+        if not versions:
+            options.append(option(tv("media_server_download_disabled"), off=True))
+        elif state["step"] == "versions":
+            title = tv("media_server_versions")
+            labels = self._native_version_labels(versions)
+            for at, label in enumerate(labels):
+                options.append(option(
+                    label, lambda own=at: self._take_native_version(state, own),
+                    on=at == state["version"], keep=True, off=state["busy"],
+                ))
+        elif state["libraries"]:
+            for library in state["libraries"]:
+                options.append(option(
+                    str(library.get("name") or library.get("id")),
+                    lambda own=library.get("id"): self._queue_native(state, own),
+                    on=library.get("id") == state["library"], keep=True, off=state["busy"],
+                ))
+        else:
+            options.append(option(tv("save_target_no_library"), off=True))
+        self.fill_side(state["menu"], options, state["error"], title=title)
+
+    def _take_native_version(self, state, at):
+        if state["busy"] or not 0 <= at < len(state["versions"]):
+            return
+        state["version"] = at
+        state["step"] = "destinations"
+        state["error"] = ""
+        projected = self._native_projected(state["versions"][at]["raw"])
+        writable = {one.get("id") for one in state["libraries"]}
+        state["library"] = projected if projected in writable else next(
+            (one.get("id") for one in state["libraries"] if one.get("id")), None)
+        self._draw_native_copy(state)
+
+    def _queue_native(self, state, library_id):
+        if state["busy"] or state["version"] is None:
+            return
+        if not any(one.get("id") == library_id for one in state["libraries"]):
+            return
+        state["library"] = library_id
+        state["busy"] = True
+        state["lock_back"] = True
+        state["error"] = ""
+        self._draw_native_copy(state)
+        self.work(self._post_native, state, state["version"], library_id)
+
+    def _post_native(self, turn, state, at, library_id):
+        version = state["versions"][at]
+        raw = version["raw"]
+        body = saving.native_download_body(
+            state["native"]["subject"], raw.get("sourceId") or raw.get("id"),
+            library_id, self._native_projected(raw),
+        )
+        try:
+            with self.session.writes:
+                answer = self.client.download(body)
+            if not self._save_live(turn, state):
+                return
+        except ApiError as error:
+            if error.status == 401:
+                raise
+            if self._save_live(turn, state):
+                state["busy"] = False
+                state["lock_back"] = False
+                state["error"] = self._saving_error(error)
+                self._draw_native_copy(state)
+            return
+        if not self._finish_saving(turn, state):
+            return
+        status = answer.get("status") if isinstance(answer, dict) else None
+        self._notify(tv("downloads_waiting_debrid") if status == "waiting" else tv("save_queued"))
 
     def _load_title_saving(self, turn, state):
         self._load_title_inputs(turn, state)
@@ -169,7 +348,7 @@ class TitleSaving:
         if source_error:
             state["error"] = state["error"] or self._saving_error(source_error)
 
-    def _saving_source(self, turn, state, target, settings, profiles):
+    def _saving_source(self, turn, state, target, settings, profiles, copyable_only=True):
         try:
             search = self._search(target)
             raws = []
@@ -189,7 +368,7 @@ class TitleSaving:
         order = saving.source_order(settings, profiles)
         sources = model.arrange(raws, order)
         chosen = model.choose(sources, self._known_position(target["key"]), self._origin(target))
-        return (chosen if chosen and chosen.get("queue") else None), None
+        return (chosen if chosen and (not copyable_only or chosen.get("queue")) else None), None
 
     def _source_text(self, source):
         if not source:
@@ -234,6 +413,8 @@ class TitleSaving:
         return state["error"] or state["note"]
 
     def _draw_title_saving(self, state):
+        if state.get("native"):
+            return self._draw_native_copy(state)
         self.fill_side(state["menu"], self._title_saving_options(state), self._title_saving_note(state))
 
     def _take_title_rule(self, state, profile_id):
@@ -366,8 +547,11 @@ class TitleSaving:
 
     # To library: a series
 
-    def _open_series_saving(self):
+    def _open_series_saving(self, copy=None):
         target = self._target()
+        if copy is None and self._remote_backend():
+            copy = self.client.to_library(self._copy_source())
+        remote = copy if isinstance(copy, dict) and copy.get("kind") == "series" else None
         state = {
             "turn": self.turn, "kind": "series", "target": dict(target) if target else None, "profiles": [], "offered": [],
             "rules_failed": False, "settings": {}, "libraries": [], "addons": [], "active": None,
@@ -376,6 +560,8 @@ class TitleSaving:
             "specials": False, "busy": False, "done": 0, "total": 0, "queue_error": "",
             "failed_added": 0, "closed": False, "lock_back": False, "loaded": False,
             "scope_menu": None, "settings_menu": None,
+            "remote_origin": dict(remote["origin"]) if remote else None,
+            "native": dict(remote["selected"]) if remote and remote.get("selected") else None,
         }
         self._saving_state = state
         state["scope_menu"] = self.open_side(tv("tv_download_which_episodes"))
@@ -398,7 +584,10 @@ class TitleSaving:
         state["addons"] = addons if addons_ok and isinstance(addons, list) else []
         keys = [one.get("key") for one in providers if isinstance(one, dict) and one.get("key")] if source_ok else []
         addon_library = saving.addon_library_id(state["addons"], keys, "series")
-        state["library"] = saving.preferred_library_id(state["libraries"], "series", addon=addon_library)
+        state["library"] = (
+            None if state.get("remote_origin")
+            else saving.preferred_library_id(state["libraries"], "series", addon=addon_library)
+        )
         if state["target"]:
             self.work(self._load_series_source, state)
         state["loaded"] = True
@@ -413,10 +602,17 @@ class TitleSaving:
 
     def _load_series_source(self, turn, state):
         """The chosen episode's own source; the scopes are offered before it is known."""
-        active, error = self._saving_source(turn, state, state["target"], state["settings"], state["profiles"])
+        active, error = self._saving_source(
+            turn, state, state["target"], state["settings"], state["profiles"],
+            copyable_only=not bool(state.get("remote_origin")),
+        )
         if not self._save_live(turn, state):
             return
         state["active"] = active
+        if state.get("remote_origin") and active:
+            copy = self.client.to_library(active)
+            if isinstance(copy, dict) and copy.get("selected"):
+                state["native"] = copy["selected"]
         if error and not state["queue_error"]:
             state["queue_error"] = self._saving_error(error)
         self._redraw_series_saving(state)
@@ -466,6 +662,28 @@ class TitleSaving:
         def labels(label, scope, season=None):
             return "%s · %d" % (label, self._series_scope_ready(state, scope, season)) if prepared else label
 
+        if state.get("remote_origin"):
+            if state.get("native"):
+                options.append(option(
+                    tv("tv_download_this_episode"), lambda: self._series_this_source(state),
+                    under=saving.episode_line(target.get("season"), target.get("episode"), target.get("episode_name")),
+                    keep=True, off=state["busy"]))
+            options.append(option(
+                labels(tv("tv_series_bulk_season_picker"), "all"),
+                lambda: self._open_series_seasons(state), under=preparing, keep=True))
+            options.append(option(
+                labels(tv("tv_download_all_episodes"), "all"),
+                lambda: self._pick_series_scope(state, "all"), under=preparing, keep=True))
+            prepared_episodes = (state.get("prepared") or {}).get("episodes") or []
+            if any(isinstance(one, dict) and one.get("season") == 0 for one in prepared_episodes):
+                label = tv("episodes_specials")
+                if prepared:
+                    label += " · %d" % self._series_scope_ready(state, "season", 0)
+                options.append(option(
+                    label, lambda: self._toggle_series_specials(state), under=preparing,
+                    on=state["specials"], keep=True))
+            return options
+
         if active and selected:
             options.append(option(
                 tv("series_bulk_this_source"), lambda: self._series_this_source(state),
@@ -508,8 +726,9 @@ class TitleSaving:
 
     def _series_this_source(self, state):
         target = dict(state["target"])
+        native = state.get("native")
         self.close_side()
-        self._open_title_saving(target)
+        self._open_title_saving(target, native=native if state.get("remote_origin") else None)
 
     def _pick_series_scope(self, state, scope, season=None):
         state["scope"] = scope
@@ -577,7 +796,7 @@ class TitleSaving:
             if state["failed_added"]:
                 line += " " + tv_count("series_bulk_partly_added", state["failed_added"])
             lines.append(line)
-        if not state["libraries"]:
+        if not state["libraries"] and not state.get("remote_origin"):
             lines.append(tv("save_target_no_library"))
         return "\n".join(part for part in lines if part)
 
@@ -593,7 +812,7 @@ class TitleSaving:
                 "%s · %s" % (tv("rules_title"), saving.rule_name(profile, tv)),
                 lambda: self._open_series_rules(state), keep=True, off=state["busy"]))
         options.append(option(
-            "%s · %s" % (tv("nav_library"), self._library_name(state["libraries"], state["library"])),
+            "%s · %s" % (tv("nav_library"), self._series_library_name(state)),
             lambda: self._open_library_option(state), keep=True, off=state["busy"]))
         scoped = self._series_scope_episodes(state, state["scope"])
         skipped = [one for one in scoped if one.get("status") != "ready"]
@@ -609,6 +828,13 @@ class TitleSaving:
         )
         options.append(option(label, lambda: self._submit_series(state), keep=True, off=not can_submit))
         return options
+
+    def _series_library_name(self, state):
+        if state.get("remote_origin") and not state.get("library"):
+            target = (state.get("prepared") or {}).get("target")
+            if isinstance(target, dict) and target.get("libraryName"):
+                return str(target["libraryName"])
+        return self._library_name(state["libraries"], state["library"])
 
     def _redraw_series_saving(self, state):
         if state.get("scope_menu"):
@@ -664,8 +890,8 @@ class TitleSaving:
                 self._redraw_series_saving(state)
             return
         body = saving.prepare_series_body(
-            self._saving_title(), profile, self._bulk_media(), (self.meta or {}).get("videos") or [],
-            state["library"],
+            self._saving_title(), profile, self._series_bulk_media(state),
+            (self.meta or {}).get("videos") or [], state["library"], state.get("remote_origin"),
         )
         try:
             answer = self.client.prepare_bulk(body)
@@ -683,6 +909,10 @@ class TitleSaving:
         state["preparing"] = False
         state["prepare_error"] = ""
         self._redraw_series_saving(state)
+
+    def _series_bulk_media(self, state):
+        origin = state.get("remote_origin")
+        return saving.bulk_media(origin.get("seriesItemId"), "series") if origin else self._bulk_media()
 
     def _open_series_skipped(self, state, skipped):
         options = [option(tv("tv_back"), lambda: self._saving_back(), keep=True)]
@@ -713,7 +943,7 @@ class TitleSaving:
         profile = next((one for one in state["offered"] if one.get("id") == state["rule"]), None)
         if not profile:
             return
-        media = self._bulk_media()
+        media = self._series_bulk_media(state)
         title = str((prepared.get("series") or {}).get("title") or self._saving_title())
         added, skipped = 0, 0
         try:
@@ -722,10 +952,13 @@ class TitleSaving:
                 for one in batch:
                     made = {"id": one.get("id")}
                     for key in ("season", "episode", "title", "remoteItemId"):
-                        if one.get(key) not in (None, ""):
+                        if one.get(key) is not None and (state.get("remote_origin") or one.get(key) != ""):
                             made[key] = one[key]
                     episodes.append(made)
-                body = saving.bulk_download_body(title, "series", episodes, profile, media, state["library"])
+                body = saving.bulk_download_body(
+                    title, "series", episodes, profile, media, state["library"],
+                    remote_origin=state.get("remote_origin"),
+                )
                 with self.session.writes:
                     answer = self.client.download_bulk(body)
                 if not self._save_live(turn, state):
@@ -950,8 +1183,8 @@ class TitleSaving:
 
     def _follow_setup_options(self, state):
         options = [option(
-            "%s · %s" % (tv("follow_start_heading"), self._follow_start_text(state["start"])),
-            lambda: self._open_follow_start(state), keep=True, off=state["busy"])]
+            tv("follow_start_heading"), lambda: self._open_follow_start(state),
+            under=self._follow_start_text(state["start"]), keep=True, off=state["busy"])]
         for profile in state["offered"]:
             options.append(option(
                 saving.rule_name(profile, tv), lambda own=profile.get("id"): self._take_follow_rule(state, own),

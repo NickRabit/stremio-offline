@@ -5,7 +5,7 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import local_model, remote_model
+from . import local_model, remote_model, saving_model
 from .api import ApiError
 
 
@@ -109,6 +109,24 @@ class Backend:
 
     def downloads(self):
         return self.real.downloads()
+
+    def settings(self):
+        return self.real.settings()
+
+    def addons(self):
+        return self.real.addons()
+
+    def stream_sources(self, kind, title_id):
+        return self.real.stream_sources(kind, title_id)
+
+    def prepare_bulk(self, body):
+        return self.real.prepare_bulk(body)
+
+    def download_bulk(self, body):
+        return self.real.download_bulk(body)
+
+    def to_library(self, source=None):
+        return None
 
 
 class CatalogueBackend(Backend):
@@ -464,6 +482,49 @@ class RemoteBackend(Backend):
         base.update(state if isinstance(state, dict) else patch)
         self.view.subject_state = base
         return state
+
+    def to_library(self, source=None):
+        if self.view.kind == "series":
+            raw = source.get("raw") if isinstance(source, dict) and isinstance(source.get("raw"), dict) else {}
+            remote = raw.get("remoteItem") if isinstance(raw.get("remoteItem"), dict) else {}
+            selected = None
+            if remote.get("libraryId") == self.view.library_id and remote.get("itemId"):
+                episode = next((one for one in self.view.episodes if one.get("id") == remote["itemId"]), None)
+                if isinstance(episode, dict):
+                    selected = {
+                        "kind": "native",
+                        "subject": saving_model.native_copy_subject(
+                            episode, self.view.subject, series_name=self.view.subject.get("name")),
+                        "item_id": episode["id"],
+                        "source_id": raw.get("sourceId"),
+                        "raw": raw,
+                        "all_versions": True,
+                    }
+            origin = {
+                "libraryId": self.view.library_id,
+                "seriesItemId": self.view.title_id,
+            }
+            if raw:
+                origin["libraryName"] = raw.get("libraryName") or ""
+                origin["provider"] = raw.get("provider") or ""
+            return {
+                "kind": "series", "title": str(self.view.subject.get("name") or ""),
+                "origin": origin, "selected": selected,
+            }
+        if self.view.kind != "movie" or not isinstance(source, dict) or not source.get("queue"):
+            return None
+        raw = source.get("raw") if isinstance(source.get("raw"), dict) else {}
+        remote = raw.get("remoteItem") if isinstance(raw.get("remoteItem"), dict) else {}
+        if remote.get("libraryId") != self.view.library_id:
+            return None
+        return {
+            "kind": "native",
+            "subject": saving_model.native_copy_subject(self.view.subject),
+            "item_id": self.view.title_id,
+            "source_id": raw.get("sourceId"),
+            "raw": raw,
+            "all_versions": False,
+        }
 
     def source_parts(self, kind, source_id):
         if kind == "movie":

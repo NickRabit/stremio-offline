@@ -71,6 +71,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._picked_position = None
         self._reads = 0
         self._raw_sources = []
+        self._copy_choice = None
         self._source_order = ""
         self._source_profiles = []
         self._source_filters = {"sort": "", "addon": "", "language": ""}
@@ -87,6 +88,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._hide_spoilers = False
         self.status = self.follow = None
         self._account = {}
+        self._account_known = False
         self._status_known = self._follow_known = False
 
     def start(self):
@@ -120,6 +122,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._picked = None
         self._picked_position = None
         self._raw_sources = []
+        self._copy_choice = None
         self._source_order = ""
         self._source_profiles = []
         self._source_filters = {"sort": "", "addon": "", "language": ""}
@@ -132,6 +135,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
         self._hide_spoilers = False
         self.status = self.follow = None
         self._account = {}
+        self._account_known = False
         self._status_known = self._follow_known = False
         self.setProperty("kind", self.kind)
         self.setProperty("state", "loading")
@@ -270,6 +274,7 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                         if ok:
                             self._show_star(data)
                     elif name == "account":
+                        self._account_known = True
                         self._account = data if ok and isinstance(data, dict) else {}
                         self._show_actions()
                         self._show_follow()
@@ -385,17 +390,25 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
 
     def _show_actions(self):
         catalogue = isinstance(self.client, backends.CatalogueBackend)
+        remote = isinstance(self.client, backends.RemoteBackend)
         child = self._account.get("child") is True
         if catalogue and self.kind in ("movie", "series"):
             self.setProperty("list", "1")
             self.setProperty("listText", tv("detail_action_list"))
         else:
             self.clearProperty("list")
-        if catalogue and not child:
+        copy = self.client.to_library(self._copy_source()) if remote else None
+        if not child and (catalogue and self.kind in ("movie", "series") or remote and copy):
             self.setProperty("library", "1")
             self.setProperty("libraryText", tv("save_to_library"))
         else:
             self.clearProperty("library")
+
+    def _copy_source(self):
+        target = self._target()
+        if not target or not isinstance(self._copy_choice, tuple) or self._copy_choice[0] != target["key"]:
+            return None
+        return self._copy_choice[1]
 
     def _show_follow(self):
         if not self._follow_known or self.kind != "series" or self._account.get("child") is True or not isinstance(self.client, backends.CatalogueBackend):
@@ -914,6 +927,12 @@ class TitlePage(TitleActions, TitleSaving, RowsPage):
                     self._preview_target, self._preview_raws = target, list(raws)
                     self._show_will_play()
                     self.setProperty("count", tv("tv_sources_count") % len(model.arrange(raws, "addon")) if known or done else tv("sources_heading"))
+                    order = self.client.source_order()
+                    chosen = model.choose(
+                        model.arrange(raws, order), self._known_position(target["key"]), self._origin(target))
+                    self._copy_choice = (target["key"], chosen)
+                    if self._account_known:
+                        self._show_actions()
         except ApiError as error:
             if error.status == 401:
                 raise
