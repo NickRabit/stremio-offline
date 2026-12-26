@@ -472,6 +472,13 @@ class TitlePageTest(unittest.TestCase):
         self.assertTrue(until(lambda: page.getProperty("state") == "ready" and page.getControl(71).items), page.properties)
         page.setFocusId(71)
         page.extras = {"seasons": [{"season": 1, "poster": "/season-one"}]}
+        fill = page._fill_seasons
+
+        def hidden(*args, **about):  # Kodi drops the focus of a row that has just been hidden.
+            page.setFocusId(0)
+            fill(*args, **about)
+
+        page._fill_seasons = hidden
         page._apply_season_posters()
         self.assertEqual(page.getFocusId(), 75)
 
