@@ -382,6 +382,36 @@ public final class PlayerModel {
             return Track(id: .sound(index), label: [language(one["language"].string), one["title"].text ?? "", one["codec"].text ?? "", shape].joinedBy(" · "))
         }
     }
+    /// The language of what is heard, short enough for a button.
+    public var soundLanguage: String { descriptor["audioTracks"].items.dropFirst(sound).first?["language"].text.flatMap { $0 == "und" ? nil : Words.label(String($0.prefix(2)).lowercased()) } ?? "" }
+
+    // What the controls say
+
+    public struct Chapter: Equatable, Sendable {
+        public let start: Double
+        public let name: String
+    }
+    public var chapters: [Chapter] {
+        descriptor["chapters"].items.enumerated().map { Chapter(start: $1["start"].double ?? 0, name: $1["title"].text ?? texts("player_chapter_number", $0 + 1)) }
+    }
+    public var chapterIndex: Int? { chapters.lastIndex { $0.start <= position } }
+    public var chapter: String? { chapters.count >= 2 ? chapterIndex.map { chapters[$0].name } : nil }
+
+    /// Resolution, HDR and sound of what is playing.
+    public var badges: [String] {
+        let facts = descriptor["playing"]
+        let codecs = ["eac3": "E-AC-3", "ac3": "AC-3", "truehd": "TrueHD", "dts": "DTS", "aac": "AAC", "opus": "Opus", "flac": "FLAC", "mp3": "MP3", "vorbis": "Vorbis"]
+        var out: [String] = []
+        if let height = facts["resolution"].int { out.append(height == 2160 ? "4K" : "\(height)p") }
+        if let range = facts["hdr"].text { out.append(["dolbyVision": "Dolby Vision", "hdr10": "HDR10", "hlg": "HLG"][range] ?? range) }
+        if let codec = facts["audioCodec"].text {
+            let count = facts["audioChannels"].int, shape = count.map { [1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"][$0] ?? "\($0)ch" }
+            out.append([codecs[codec.lowercased()] ?? codec.uppercased(), shape ?? ""].joinedBy(" "))
+        }
+        if speed != 1 { out.append(Extras.score(speed, texts) + "×") }
+        return out
+    }
+
     public var sound: Int { descriptor["audioTrack"].int ?? 0 }
 
     public var subtitles: [Track] {

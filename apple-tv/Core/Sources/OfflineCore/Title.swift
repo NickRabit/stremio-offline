@@ -104,6 +104,10 @@ public final class TitleModel {
     /// A film that is only marked goes back at once, without the question.
     public var forgetsSilently: Bool { (position["position"].double ?? 0) <= 0 }
 
+    public var inCatalogue: Bool { backend?.inCatalogue ?? false }
+    /// Watched already and with nothing to go on from.
+    public var canFinish: Bool { !(episode.map { watched[$0] } ?? watched.all) || resume != nil }
+
     /// How much of an episode was watched.
     public func progress(_ at: Episode) -> Double? {
         guard let backend else { return nil }
@@ -301,8 +305,21 @@ public final class TitleModel {
         cancelPlay()
         let stored = Sources.position(position, for: source), at = stored["position"].double ?? 0
         begin(PlayOrder(source: source, start: !beginning && resumable(at, stored["duration"].double ?? 0) ? at : 0, name: name, line: episodeLine, poster: poster,
-                        key: backend.key(episode), kind: backend.title.kind, videoId: backend.inCatalogue ? target?.videoId ?? episode.map { "\(backend.title.id):\($0.season):\($0.number)" } ?? backend.title.id : nil,
+                        key: backend.key(episode), kind: backend.title.kind, videoId: subtitleId,
                         keeper: keeper, episode: episode))
+    }
+
+    /// The same film or episode from another source.
+    public func order(_ source: Source, from start: Double) -> PlayOrder? {
+        guard let backend, let keeper = backend.keeper(episode, source) else { return nil }
+        chosenId = source.id
+        return PlayOrder(source: source, start: start, name: name, line: episodeLine, poster: poster, key: backend.key(episode), kind: backend.title.kind,
+                         videoId: subtitleId, keeper: keeper, episode: episode)
+    }
+
+    private var subtitleId: String? {
+        guard let backend, backend.inCatalogue else { return nil }
+        return target?.videoId ?? episode.map { "\(backend.title.id):\($0.season):\($0.number)" } ?? backend.title.id
     }
 
     /// The episode after the one that is playing.
@@ -336,6 +353,8 @@ public final class TitleModel {
     public func mark(_ seen: Bool, _ at: Episode?, season: Int? = nil) async {
         await change { self.watched = try await $0.mark(seen, at, season: season) }
     }
+
+    public func mark(upTo at: Episode) async { await change { _ in self.watched = Watched(try await self.client.mark(self.backend!.title, watched: true, season: at.season, episode: at.number, upTo: true)) } }
 
     private func change(_ work: (any TitleBackend) async throws -> Void) async {
         guard let backend else { return }

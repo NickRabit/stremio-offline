@@ -1,0 +1,105 @@
+import CoreImage.CIFilterBuiltins
+import OfflineCore
+import SwiftUI
+
+struct SignInPage: View {
+    @Bindable var model: SignInModel
+    let texts: Texts
+    private enum Spot: Hashable { case address, username, password, signIn, phone, code, cancel }
+    @FocusState private var focus: Spot?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 11.dp) {
+            BrandMark(size: 38, corner: 10)
+            Text(texts("auth_brand_eyebrow")).type(8, .bold, .accent, tracking: 1.5)
+            Text(texts("tv_connect_title")).type(23, .heavy, tracking: -0.6)
+            VStack(alignment: .leading, spacing: 4.dp) {
+                Field(label: texts("tv_server_address"), text: $model.server, address: true) { Task { await model.look() } }.focused($focus, equals: .address)
+                status
+            }
+            if model.pairing != .idle { pairing } else if model.asksCode { code } else { password }
+        }
+        .padding(.horizontal, 32.dp).padding(.vertical, 28.dp).frame(width: 430.dp)
+        .background(Look.panel, in: RoundedRectangle(cornerRadius: 14.dp))
+        .overlay { RoundedRectangle(cornerRadius: 14.dp).strokeBorder(Tone.line.color, lineWidth: 2) }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).appBackground()
+        .onChange(of: model.missing) { _, missing in if let missing { focus = missing == .username ? .username : .password } }
+        .onChange(of: model.asksCode) { _, asks in focus = asks ? .code : .username }
+        .onChange(of: model.pairing == .idle) { _, idle in focus = idle ? .phone : .cancel }
+        .onChange(of: focus) { before, _ in if before == .address { Task { await model.look() } } }
+        .onExitCommand(perform: model.pairing != .idle ? { model.cancelPairing() } : model.asksCode ? { model.leaveCode() } : nil)
+    }
+
+    @ViewBuilder private var status: some View {
+        switch model.check {
+        case .idle: EmptyView()
+        case .checking: Text(texts("common_loading")).type(9.5, .regular, .muted)
+        case .found(let version):
+            HStack(spacing: 6.dp) {
+                Circle().fill(Tone.green.color).frame(width: 6.dp, height: 6.dp)
+                Text(texts("tv_server_found", version)).type(9.5, .regular, .green)
+            }
+        case .failed(let why): Text(why).type(9.5, .regular, .red)
+        }
+    }
+
+    @ViewBuilder private var trouble: some View {
+        if let error = model.error { Text(error).type(10, .regular, .red, line: 14).fixedSize(horizontal: false, vertical: true) }
+        Text(texts("tv_signin_note")).type(9.5, .regular, .muted, line: 14).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder private var password: some View {
+        Field(label: texts("auth_username"), text: $model.username).focused($focus, equals: .username)
+        Field(label: texts("auth_password"), text: $model.password, secret: true).focused($focus, equals: .password)
+        HStack(spacing: 10.dp) {
+            FocusButton(texts("auth_sign_in"), .primary, busy: model.busy) { Task { await model.signIn() } }.focused($focus, equals: .signIn)
+            FocusButton(texts("pair_phone")) { model.startPairing() }.focused($focus, equals: .phone)
+        }
+        trouble
+    }
+
+    @ViewBuilder private var code: some View {
+        Text(texts("auth_code_title")).type(15, .bold)
+        Text(texts("tv_code_or_recovery_hint")).type(10, .regular, .muted, line: 14)
+        Field(label: texts("auth_code"), text: $model.code) { Task { await model.sendCode() } }.focused($focus, equals: .code)
+        FocusButton(texts("auth_sign_in"), .primary, busy: model.busy) { Task { await model.sendCode() } }
+        FocusButton(texts("pair_phone")) { model.startPairing() }
+        FocusButton(texts("auth_back")) { model.leaveCode() }
+        trouble
+    }
+
+    @ViewBuilder private var pairing: some View {
+        Text(texts("pair_phone")).type(15, .bold)
+        switch model.pairing {
+        case .waiting(let code, let link, let seconds, let blocked):
+            HStack(spacing: 18.dp) {
+                VStack(alignment: .leading, spacing: 8.dp) {
+                    Text(code).font(.system(size: 30.dp, weight: .heavy, design: .monospaced)).tracking(3.dp).lineLimit(1).minimumScaleFactor(0.6)
+                    Text(texts("pair_expires", seconds)).type(9.5, .regular, .muted)
+                    if let blocked { Text(texts("err_sign_in_banned", blocked)).type(10, .regular, .red) }
+                }
+                Spacer(minLength: 0)
+                QrCode(text: link).frame(width: 112.dp, height: 112.dp)
+            }
+            Text(texts("pair_instructions")).type(10, .regular, .muted, line: 14).fixedSize(horizontal: false, vertical: true)
+        case .failed(let why): Text(why).type(10, .regular, .red, line: 14).fixedSize(horizontal: false, vertical: true)
+        default: Text(texts("common_loading")).type(11, .regular, .muted)
+        }
+        HStack(spacing: 10.dp) {
+            if case .failed = model.pairing { FocusButton(texts("common_retry"), .primary) { model.startPairing() } }
+            FocusButton(texts("common_cancel")) { model.cancelPairing() }.focused($focus, equals: .cancel)
+        }
+    }
+}
+
+struct QrCode: View {
+    let text: String
+    var body: some View {
+        if let picture { Image(uiImage: picture).interpolation(.none).resizable().padding(6.dp).background(.white, in: RoundedRectangle(cornerRadius: 6.dp)) }
+    }
+    private var picture: UIImage? {
+        let made = CIFilter.qrCodeGenerator()
+        made.message = Data(text.utf8)
+        return made.outputImage.flatMap { CIContext().createCGImage($0, from: $0.extent) }.map { UIImage(cgImage: $0) }
+    }
+}

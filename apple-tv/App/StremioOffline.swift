@@ -1,0 +1,45 @@
+import AVFoundation
+import OfflineCore
+import SwiftUI
+
+@main
+struct StremioOffline: App {
+    @State private var entrance = Entrance()
+
+    init() { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
+
+    var body: some Scene {
+        WindowGroup {
+            Group {
+                switch entrance.place {
+                case .opening: Spinner().frame(maxWidth: .infinity, maxHeight: .infinity).appBackground()
+                case .offline(let server): Offline(server: server)
+                case .signIn(let model): SignInPage(model: model, texts: entrance.words)
+                case .inside(let session): Shell().environment(session).id(ObjectIdentifier(session))
+                }
+            }
+            .environment(entrance)
+            .task { await entrance.open() }
+        }
+    }
+}
+
+private struct Offline: View {
+    let server: String
+    @Environment(Entrance.self) private var entrance
+    @State private var trying = false
+
+    var body: some View {
+        let texts = entrance.words
+        VStack(spacing: 12.dp) {
+            Icon(.offline, 40).foregroundStyle(Tone.muted.color)
+            Text(texts("tv_offline_title")).type(22, .heavy)
+            Text(texts("tv_offline_text", server)).type(12, .regular, .muted)
+            HStack(spacing: 10.dp) {
+                FocusButton(texts("tv_try_again"), .primary, busy: trying) { Task { trying = true; await entrance.open(); trying = false } }
+                FocusButton(texts("tv_change_server")) { entrance.signIn() }
+            }.padding(.top, 8.dp)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).appBackground()
+    }
+}

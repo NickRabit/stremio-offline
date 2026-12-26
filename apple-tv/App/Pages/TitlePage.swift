@@ -1,0 +1,244 @@
+import OfflineCore
+import SwiftUI
+
+/// The one page of a title, wherever it came from.
+struct TitlePage: View {
+    @Environment(Session.self) private var session
+    @State private var model: TitleModel
+    @State private var film: Film?
+    @State private var opened: Opening?
+    @State private var asksForget = false
+    @State private var marking: EpisodeInfo?
+    @FocusState private var focus: Place?
+
+    enum Place: Hashable { case play, action(String), season(Int), episode(Episode), extra(Spot) }
+    struct Film: Identifiable {
+        let id = UUID()
+        let order: PlayOrder
+    }
+
+    init(_ session: Session, _ opening: Opening) {
+        _model = State(initialValue: TitleModel(session.client, opening.way, card: opening.card, account: session.account, preferences: session.preferences, session.texts, autoplay: opening.autoplay))
+    }
+
+    private var texts: Texts { session.texts }
+
+    var body: some View {
+        ZStack {
+            background
+            switch model.phase {
+            case .loading: Spinner()
+            case .failed(let why): Note(text: why, button: texts("common_retry")) { Task { await model.load() } }
+            case .ready: page
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity).ignoresSafeArea().appBackground()
+        .task {
+            model.begin = { film = Film(order: $0) }
+            if model.phase != .ready { await model.load() }
+        }
+        .onChange(of: model.phase) { _, now in if now == .ready { focus = .play } }
+        .panel($model.panelOpen) { SourcesPanel(model: model).environment(session) }
+        .panel($asksForget) { forgetPanel }
+        .over($marking, clear: true) { MarksPanel(model: model, episode: $0).environment(session) }
+        .over($film, closed: { Task { await model.refresh(); session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
+        .over($opened, closed: { Task { await model.refresh() } }) { TitlePage(session, $0).environment(session) }
+        .onPlayPauseCommand { model.start() }
+        .onExitCommand(perform: model.play == .waiting ? { model.cancelPlay() } : nil)
+    }
+
+    private var background: some View {
+        Artwork(path: model.backdrop, side: 1920)
+            .overlay { LinearGradient(colors: [Tone.bg.color, Tone.bg.color.opacity(0.8), .clear], startPoint: .leading, endPoint: .trailing) }
+            .overlay { LinearGradient(colors: [.clear, Tone.bg.color.opacity(0.7), Tone.bg.color], startPoint: .top, endPoint: .bottom) }
+            .ignoresSafeArea()
+    }
+
+    private var page: some View {
+        ScrollViewReader { scroll in
+            ScrollView(.vertical) {
+                VStack(alignment: .leading, spacing: 9.dp) {
+                    VStack(alignment: .leading, spacing: 9.dp) { facts; actions; chosen }.padding(.horizontal, 60.dp)
+                    if model.isSeries, !model.series.isEmpty { SeriesRows(model: model, focus: $focus) { marking = $0 }.padding(.top, 6.dp) }
+                    extras.padding(.top, 12.dp)
+                }
+                .padding(.top, 27.dp).padding(.bottom, 60.dp).frame(maxWidth: .infinity, alignment: .leading).id("top")
+            }
+            .scrollIndicators(.hidden)
+            .onChange(of: focus) { _, now in
+                switch now {
+                case .play, .action: withAnimation(.easeInOut(duration: 0.28)) { scroll.scrollTo("top", anchor: .top) }
+                default: break
+                }
+            }
+        }
+    }
+
+    // What the title is
+
+    private var eyebrow: String {
+        let addon = model.meta["addonName"].text ?? ""
+        guard model.inCatalogue, !addon.isEmpty else { return model.inCatalogue ? texts(model.isSeries ? "catalog_type_series" : "catalog_type_movie") : texts("tv_detail_eyebrow_library") }
+        return texts(model.isSeries ? "tv_detail_eyebrow_series" : "tv_detail_eyebrow_movie", addon)
+    }
+
+    @ViewBuilder private var facts: some View {
+        Text(eyebrow.uppercased()).type(10, .bold, .accent, tracking: 1.8)
+        Text(model.name).type(42, .heavy, tracking: -1.2).lineLimit(2).minimumScaleFactor(0.7).frame(maxWidth: 760.dp, alignment: .leading)
+        let original = model.extras.original(model.name, texts), line = model.facts, announced = model.isSeries ? model.extras.announced(texts) : ""
+        if !original.isEmpty { Text(original).type(10.5, .regular, .muted) }
+        if !line.isEmpty { Text(line).type(11.5, .medium, .muted) }
+        if !model.pills.isEmpty { HStack(spacing: 6.dp) { ForEach(model.pills, id: \.self) { ScorePill(pill: $0) } } }
+        if !announced.isEmpty { Text(announced).type(10.5, .semibold).padding(.horizontal, 10.dp).padding(.vertical, 5.dp).background(Tone.panel2.color, in: Capsule()) }
+        if !model.episodeLine.isEmpty { Text(model.episodeLine).type(11.5, .regular, .muted) }
+        if let about = model.meta["description"].text { Text(about).type(12.5, .regular, .text, line: 18).opacity(0.82).lineLimit(3).frame(maxWidth: 700.dp, alignment: .leading) }
+        if let at = model.resume, at.duration > 0 {
+            HStack(spacing: 9.dp) {
+                ProgressLine(share: at.position / at.duration, height: 3).frame(width: 140.dp)
+                Text(texts("tv_detail_watched", Int((at.position / at.duration * 100).rounded()))).type(10, .regular, .muted)
+            }
+        }
+    }
+
+    // What can be done
+
+    private var playWords: String {
+        if model.play == .waiting { return texts("tv_play_when_ready") }
+        if model.asking, model.sources.isEmpty { return texts("tv_finding_sources") }
+        return texts(model.resume == nil ? "player_play" : "tv_resume")
+    }
+
+    private var actions: some View {
+        HStack(alignment: .top, spacing: 10.dp) {
+            FocusButton(playWords, .primary, busy: model.play == .waiting) { model.play == .waiting ? model.cancelPlay() : model.start() }.focused($focus, equals: .play).frame(height: 44.dp)
+            if model.resume != nil { action("over", .replay, texts("detail_action_from_start"), texts("tv_start_over")) { model.start(beginning: true) } }
+            FocusButton(model.everySource.isEmpty ? texts("sources_heading") : texts("tv_sources_count", model.everySource.count), busy: model.asking) { model.panelOpen = true }
+                .focused($focus, equals: .action("sources")).frame(height: 44.dp)
+            if model.canStar, let starred = model.starred {
+                action("star", .railStar, texts("detail_action_favorite"), texts(starred ? "favorite_remove" : "favorite_add"), on: starred) { Task { await model.toggleStar() } }
+            }
+            if model.canForget {
+                action("unwatched", .eyeOff, texts("detail_action_unwatched"), texts("media_server_unwatch")) { if model.forgetsSilently { Task { await model.forget() } } else { asksForget = true } }
+            }
+            if model.canFinish { action("watched", .eye, texts("detail_action_watched"), texts("media_server_mark_watched")) { Task { await model.finish(); session.changes += 1 } } }
+        }
+        .padding(.top, 3.dp).focusSection()
+    }
+
+    private func action(_ id: String, _ glyph: Glyph, _ short: String, _ name: String, on: Bool = false, act: @escaping () -> Void) -> some View {
+        Button(action: act) { Color.clear }
+            .drawn { _, focused in
+                VStack(spacing: 5.dp) {
+                    Icon(glyph, 18).foregroundStyle(focused ? .white : on ? Tone.gold.color : Tone.text.color).frame(width: 44.dp, height: 44.dp)
+                        .background { ButtonBack(focused: focused, primary: false) }.scaleEffect(focused ? 1.06 : 1).glow(focused)
+                    Text(short).type(11, .medium, focused ? .text : .muted).lineLimit(1).fixedSize()
+                }.frame(minWidth: 44.dp)
+            }
+            .focused($focus, equals: .action(id)).accessibilityLabel(name)
+    }
+
+    @ViewBuilder private var chosen: some View {
+        if let current = model.current { Text(current.caption(texts)).type(11, .regular, .muted).lineLimit(1) }
+        if let notice = model.notice { Text(notice).type(11, .regular, .red) }
+    }
+
+    private var forgetPanel: some View {
+        SidePanel(title: texts("tv_forget_title")) {
+            PanelOption(texts("common_cancel")) { asksForget = false }
+            PanelOption(texts("tv_forget_remove")) {
+                asksForget = false
+                Task { await model.forget(); session.changes += 1 }
+            }
+        }
+    }
+
+    // People and other titles
+
+    @ViewBuilder private var extras: some View {
+        let people = model.extras.people(texts)
+        if !people.isEmpty {
+            section(texts("detail_people"), hint: texts("person_hint_tv")) {
+                ForEach(people) { one in PersonCard(person: one).focused($focus, equals: .extra(Spot(row: "people", card: one.id))) }
+            }
+        }
+        ForEach(model.extras.rows(filmSeries: model.filmSeries, texts)) { row in
+            section(row.title) {
+                ForEach(row.cards) { card in
+                    Group {
+                        if row.wide { WideCard(name: card.name, picture: card.wide, caption: card.year, seen: row.watched.contains(card.id)) { go(card) } } else {
+                            PosterCard(name: card.name, picture: card.poster, caption: card.year, seen: row.watched.contains(card.id)) { go(card) }
+                        }
+                    }.focused($focus, equals: .extra(Spot(row: row.id, card: card.id)))
+                }
+            }
+        }
+    }
+
+    private func go(_ card: Card) { if let way = card.way { opened = Opening(way: way, card: card) } }
+
+    private func section<Cards: View>(_ title: String, hint: String = "", @ViewBuilder cards: @escaping () -> Cards) -> some View {
+        VStack(alignment: .leading, spacing: 9.dp) {
+            HStack(alignment: .firstTextBaseline, spacing: 10.dp) {
+                Text(title).type(14, .bold)
+                if !hint.isEmpty { Text(hint).type(9.5, .regular, .muted) }
+            }.padding(.leading, 60.dp)
+            CardRow(edge: 60.dp, inside: cards)
+        }.padding(.top, 6.dp)
+    }
+}
+
+private struct PersonCard: View {
+    let person: Extras.Person
+    var body: some View {
+        Button {} label: { Color.clear }
+            .drawn { _, focused in
+                VStack(spacing: 5.dp) {
+                    Artwork(path: person.photo, side: 280) { Tone.panel2.color.overlay { Text(person.initials).type(18, .bold, .muted) } }
+                        .frame(width: 72.dp, height: 72.dp).clipShape(Circle())
+                        .overlay { Circle().strokeBorder(focused ? Tone.accent2.color : .clear, lineWidth: 4) }.scaleEffect(focused ? 1.08 : 1)
+                    Text(person.name).type(11, .semibold).padding(.top, focused ? 4.dp : 0)
+                    Text(person.under.isEmpty ? " " : person.under).type(9.5, .regular, .muted)
+                }.lineLimit(1).frame(width: 96.dp).opacity(focused ? 1 : 0.8)
+            }
+            .accessibilityLabel([person.name, person.under].filter { !$0.isEmpty }.joined(separator: ", "))
+    }
+}
+
+private struct ScorePill: View {
+    let pill: Extras.Pill
+    var body: some View {
+        HStack(spacing: 5.dp) {
+            switch pill.tone {
+            case .age: EmptyView()
+            case .dots: HStack(spacing: -2.dp) { ForEach([0xFF8000, 0x00E054, 0x40BCF4], id: \.self) { Circle().fill(Self.color($0)).frame(width: 6.dp, height: 6.dp) } }
+            default:
+                Text(pill.name).font(.system(size: 9.dp, weight: .heavy)).foregroundStyle(ink).padding(.horizontal, 4.dp).padding(.vertical, 1.dp).background(back, in: RoundedRectangle(cornerRadius: 3.dp))
+            }
+            Text(pill.value).type(10.5, .bold)
+        }
+        .padding(.horizontal, 8.dp).padding(.vertical, 4.dp)
+        .background(pill.tone == .age ? .clear : Tone.panel2.color, in: Capsule()).overlay { if pill.tone == .age { Capsule().strokeBorder(Tone.muted.color, lineWidth: 2) } }
+        .accessibilityElement().accessibilityLabel("\(pill.name) \(pill.value)")
+    }
+
+    private var ink: Color {
+        switch pill.tone {
+        case .gold: Self.color(0x111111)
+        case .tmdb: Self.color(0x0D253F)
+        default: .white
+        }
+    }
+    private var back: AnyShapeStyle {
+        switch pill.tone {
+        case .gold: AnyShapeStyle(Tone.gold.color)
+        case .tmdb: AnyShapeStyle(LinearGradient(colors: [Self.color(0x90CEA1), Self.color(0x01B4E4)], startPoint: .leading, endPoint: .trailing))
+        case .rotten: AnyShapeStyle(Self.color(0x0AC855))
+        case .fresh: AnyShapeStyle(Self.color(0xFA320A))
+        case .good: AnyShapeStyle(Self.color(0x00CE7A))
+        case .mixed: AnyShapeStyle(Self.color(0xFFBD3F))
+        case .bad: AnyShapeStyle(Self.color(0xFF6874))
+        default: AnyShapeStyle(.clear)
+        }
+    }
+    private static func color(_ rgb: Int) -> Color { Color(red: Double(rgb >> 16 & 255) / 255, green: Double(rgb >> 8 & 255) / 255, blue: Double(rgb & 255) / 255) }
+}
