@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
 import test from "node:test";
 import express from "express";
-import { reportProgress, resolveListenTarget, startServer, utilityParentPort, type UtilityParentPort } from "./server-start.js";
+import { allowLongBody, announceRestart, bodyTimeLimit, reportProgress, resolveListenTarget, startServer, utilityParentPort, type UtilityParentPort } from "./server-start.js";
 
 const close = (server: ReturnType<typeof createServer>) => new Promise<void>((resolve) => server.close(() => resolve()));
 
@@ -31,6 +33,13 @@ test("a load step tells the desktop shell the start goes on, and outside it says
   assert.deepEqual(messages, [{ type: "progress" }, { type: "progress" }]);
   assert.doesNotThrow(() => reportProgress(null));
   assert.doesNotThrow(() => reportProgress());
+});
+
+test("a restart is announced to the desktop shell, and outside it says nothing", () => {
+  const { messages, parentPort } = collector();
+  announceRestart(parentPort);
+  assert.deepEqual(messages, [{ type: "restarting" }]);
+  assert.doesNotThrow(() => announceRestart());
 });
 
 test("a bound listener reports its actual address and writes the port back", async () => {
@@ -92,4 +101,28 @@ test("an express app that cannot bind reports the error instead of a missing add
   } finally {
     await close(taken);
   }
+});
+
+test("a request that never sends its body is cut off, unless its route allows a long one", async () => {
+  const app = express();
+  app.use(bodyTimeLimit(80));
+  app.post("/long", (req, res) => { allowLongBody(req); req.resume().on("end", () => res.end("whole")); });
+  app.post("/short", express.json(), (_req, res) => { res.end("whole"); });
+  app.get("/slow", (_req, res) => { setTimeout(() => res.end("whole"), 200); });
+  const { server, port } = await startServer({ app, port: 0, host: "127.0.0.1", parentPort: null });
+  try {
+    const send = async (place: string) => {
+      const socket = connect(port, "127.0.0.1");
+      let answer = "";
+      socket.on("data", (data) => { answer += String(data); }).on("error", () => undefined);
+      socket.write(`POST ${place} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncontent-type: application/json\r\ncontent-length: 2\r\n\r\n{`);
+      const later = setTimeout(() => socket.write("}"), 250);
+      await once(socket, "close");
+      clearTimeout(later);
+      return answer;
+    };
+    assert.equal(await send("/short"), "");
+    assert.match(await send("/long"), /whole/);
+    assert.equal(await (await fetch(`http://127.0.0.1:${port}/slow`)).text(), "whole", "a slow answer is no slow request");
+  } finally { server.closeAllConnections(); await close(server); }
 });

@@ -62,6 +62,8 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: node scripts/check-pinned-actions.mjs
       - run: node --test scripts/check-pinned-actions.test.mjs
+      # The threat model points at code and tests; a renamed one must not leave it behind.
+      - run: node --test scripts/threat-model.test.mjs
       # What stands between a build and a published release; see SECURITY.md.
       - run: node --test scripts/image-scan-gate.test.mjs scripts/dependency-scan-gate.test.mjs scripts/apk-policy.test.mjs scripts/release-verification.test.mjs scripts/attach-release-assets.test.mjs scripts/release-workflows.test.mjs scripts/mac-package-needed.test.mjs
       # The server suite drives a real FFmpeg where one is installed (the lead cap, the Dolby

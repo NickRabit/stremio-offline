@@ -26,10 +26,9 @@ Simkl was declined on 2026-12-19.
 | State | Item | What remains |
 | --- | --- | --- |
 | In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2, and titles of Jellyfin, Emby and Plex have a status since 0.9.3. |
-| In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. Left: a threat model and an outside review, a scan of the Kotlin code (waits for CodeQL), HSTS, signed desktop packages. |
+| In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. The threat model is written and the clients and the release path were attacked against it. Left: the same for the server, a scan of the Kotlin code (waits for CodeQL), HSTS, signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
 | Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
-| Proposed | [Backups](#backups) | Restore from the app, then a backup as one encrypted download. |
 | Proposed | [Quality gates](#platform-enforced-quality-gates-and-test-effectiveness), [architecture checks](#architecture-fitness-checks) | Not started. `main` has no required checks and the repository no rulesets. |
 | Proposed | Title detail | An unwatched count on series posters, quality chips, and the poster beside the title on Android TV ([specification](title-detail-poster-spec.md)). |
 | Proposed | [Home rows](#smarter-home-rows) | Jellyfin, Emby and Plex libraries in filter rows, automatic MDBList rows, a one-tap action for a missing next episode. |
@@ -115,12 +114,12 @@ metadata store, or scheduler for each platform.
 | Implemented | Play random | Shuffle a local, Jellyfin or Emby library or folder on the web, desktop and Android TV; the player moves on to the next random title with its own sources and subtitles. |
 | Implemented | Android TV launcher and queue | Continue watching appears in the launcher's Play Next row (Android 8 and newer), and the download queue opens on the television. |
 | Implemented | API rate limiting and security scanning | Bursts of API requests are limited per client, and CodeQL with a triaged baseline runs in CI. |
-| In progress | Security assurance and release supply chain | Used by every release since v0.8.45: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit, and the TV app's libraries are scanned like the image. Still open: a scan of the Kotlin code, HSTS, signatures on images and desktop packages where credentials exist, a written threat model and an adversarial release review. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
+| In progress | Security assurance and release supply chain | Used by every release since v0.8.45: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit, and the TV app's libraries are scanned like the image. Still open: a scan of the Kotlin code, HSTS, signatures on images and desktop packages where credentials exist, and an adversarial review of the server; the [threat model](threat-model.md) is written, and the clients and the release path have been reviewed. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
 | Implemented | Roles and library rights | Roles made of four rights (Viewer, Downloader, Library manager and up to 20 custom ones beside the Administrator), given to an account and changeable for one library, so somebody can look after a library without being an administrator (0.8.73). Changes on media servers build on it. See [Accounts](users.md#roles) and the [specification](roles-permissions-spec.md), part A. |
 | Implemented | Changes on media servers | Deleting a title with its files on Jellyfin, Emby and Plex is done (0.8.74), and so is telling the server which film or series a title is and having it look up what is missing (0.8.75). The favourites, watched marks and ratings of one chosen account can be sent to the server, and every account can rate films and series from 1 to 10 (0.8.76). Everything that writes to a server is off by default for each connection (see [Deleting](users.md#deleting-on-a-media-server) and [Identifying](users.md#identifying-on-a-media-server) on a media server and [Sending marks](users.md#sending-marks-to-a-media-server)). Titles whose files are also in a local library can be moved and renamed, and their favourites, positions and ratings follow them (0.8.79, see [Moving](users.md#moving-and-renaming-on-a-media-server)); two later reviews found cases where they did not, fixed in 0.8.80 and 0.9.1. Tried on throwaway servers on 2026-12-25, the later fixes only by tests. Web and desktop only. [Specification](roles-permissions-spec.md), part B. |
 | In progress | One title detail | The library, the catalogue and media servers should show a title the same way and offer the same actions, on every client. The own library shows the catalogue's episode names, pictures, synopses and ratings since 0.9.2, and media-server titles have the title status since 0.9.3. See [One title detail](#one-title-detail). |
 | Implemented | Sleep timer | Pauses after 15 minutes to 2 hours, or stops when the title ends: web and desktop since 0.8.16, Android TV since 0.8.24. See [Player controls](playback.md#player-controls). |
-| Implemented | Online backups | The server backs itself up on a schedule while it runs, and the settings export can be locked or made without secrets (0.8.8). Administrators hear about a failed backup, and an import shows what it would change (0.8.39). Restoring from the app is open. See [Backups](#backups). |
+| Implemented | Online backups | The server backs itself up on a schedule while it runs, and the settings export can be locked or made without secrets (0.8.8). Administrators hear about a failed backup, and an import shows what it would change (0.8.39), and a backup can be restored from the app (0.9.7) and downloaded as one encrypted file (0.9.8). See [Backups](#backups). |
 | Proposed | Platform-enforced quality gates | Protect `main` and release tags, require CI and security checks, separate implementation access from release authority, and require the owner to review changes to the gates themselves. Add changed-code coverage and targeted mutation testing. See [Platform-enforced quality gates](#platform-enforced-quality-gates-and-test-effectiveness). |
 | Proposed | Architecture fitness checks | Enforce a small declared dependency model, important cycles, ownership of persistent-data writes, complexity ratchets for critical components and changes to public API contracts. These are architecture guards, not arbitrary file-size limits. See [Architecture fitness checks](#architecture-fitness-checks). |
 | Implemented | Library file fingerprint | Re-associates metadata, favourites, resume positions, artwork and first-seen dates when a file is moved outside the app, using size, modification time and a partial content hash. [Libraries](libraries.md#files-moved-outside-the-app). |
@@ -701,13 +700,11 @@ feature can now build on this storage.
 
 The server backs itself up on a schedule while it runs, and the settings export can
 be locked with a password or made without secrets (0.8.8). Administrators are told when
-a scheduled backup fails, and an import first shows what it would change (0.8.39). What
-would make it better, in this order:
-
-1. **Restore from the app.** Pick a backup, check its version and database, take a
-   safety copy of what is there, and restart into it. Restoring is a manual copy today.
-2. **Download a backup** as one encrypted file, for servers without another disk. It
-   needs a streamed archive, because the export's format encrypts in memory.
+a scheduled backup fails, and an import first shows what it would change (0.8.39). A backup
+can be restored from the page: the server checks it, saves today's data, and restarts into it
+([spec](backup-restore-spec.md), 0.9.7). For servers without another disk a backup downloads as one
+encrypted file, and that file can be added to the backups of any server
+([spec](backup-file-spec.md), 0.9.8). Nothing else is planned here.
 
 ### Major dependency updates
 
@@ -1651,6 +1648,19 @@ release as security-hardened or production-ready.
    finds no blocker or lists reproducible blockers, and those blockers have
    regressions before the next release.
 
+   Started on 2026-12-26: [the threat model](threat-model.md) is written. Every
+   protection it names points to code or a test, and CI checks that the pointers
+   still lead somewhere. On the same day a separate reviewer
+   attacked the code of the clients and the release path, with a running server,
+   a hostile addon and hand-made release inputs. Nobody got code to run, a cookie
+   to leak or a foreign package to install. A malformed addon title that stopped
+   the web and Kodi pages, two flaws of the launcher row on Android TV and four
+   gaps in the release checks were fixed with tests in 0.9.6.
+
+   Still open: the same kind of attack on the server itself (sign-in, roles,
+   address checks, caches), which has not taken place, and a try of the clients
+   on real devices.
+
 5. **Keep application hardening current while doing assurance work.**
    Add `Strict-Transport-Security` only when the request is known to be HTTPS
    and the deployment owns the host for the full max-age period. Keep CSP,
@@ -2052,7 +2062,7 @@ Deliver in these boundaries:
    bindings, download settings), which is verified rebuildable cache, and how
    addon URL secrets are handled. The target is a restore preview that
    validates before mutation. A full-instance restore from the app is a separate
-   operation and has no design yet.
+   operation: [backup-restore-spec.md](backup-restore-spec.md).
 
 **Follow/queue reconciliation:** preserve the newly shipped owner-aware policy,
 reserved episode intents, adoption of manual jobs and completion/removal guards.

@@ -130,6 +130,8 @@ export interface LocalBackendOptions {
   /** How a child that ignores the graceful signal is finished off. */
   forceKill?: (pid: number) => void;
   onUnexpectedExit?: () => void;
+  /** The server ended because it asked to be started again, as it does to restore a backup. */
+  onPlannedRestart?: () => void;
   log?: (line: string) => void;
 }
 
@@ -160,6 +162,10 @@ export function readReadyMessage(message: unknown): BoundAddress | null {
 /** The server is still loading: a starting child that reports this is not silent. */
 export const isProgressMessage = (message: unknown): boolean =>
   typeof message === "object" && message !== null && (message as Record<string, unknown>).type === "progress";
+
+/** The server is about to end on purpose and wants to be started again. */
+export const isRestartingMessage = (message: unknown): boolean =>
+  typeof message === "object" && message !== null && (message as Record<string, unknown>).type === "restarting";
 
 export function readErrorMessage(message: unknown): { code: string | null } | null {
   if (typeof message !== "object" || message === null) return null;
@@ -659,7 +665,9 @@ export class LocalBackend {
       this.recoveryChecks.delete(reply.requestId);
       pending.resolve(reply.reason ? { outcome: reply.outcome, reason: reply.reason } : { outcome: reply.outcome });
     });
-    child.on("exit", (code) => this.onExit(tracked, code));
+    let restarting = false;
+    child.on("message", (message) => { if (isRestartingMessage(message)) restarting = true; });
+    child.on("exit", (code) => this.onExit(tracked, code, restarting));
     // A fresh child gets the whole limit, and every progress report starts it again.
     const heard = this.startHeard ?? (() => {});
     heard();
@@ -720,7 +728,7 @@ export class LocalBackend {
     return this.connection;
   }
 
-  private onExit(tracked: TrackedChild, code: number): void {
+  private onExit(tracked: TrackedChild, code: number, restarting: boolean): void {
     if (this.tracked !== tracked) return;
     const wasConnected = this.connection !== null;
     this.tracked = null;
@@ -732,6 +740,7 @@ export class LocalBackend {
     }
     this.recoveryChecks.clear();
     if (!wasConnected) return;
+    if (restarting) { this.options.onPlannedRestart?.(); return; }
     this.options.log?.(`The local server exited (code ${code}).`);
     this.options.onUnexpectedExit?.();
   }

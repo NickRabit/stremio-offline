@@ -281,6 +281,17 @@ test("catalog paging keeps the raw skip and an unsupported continuation ends aft
   assert.equal(page.exhausted, true);
 });
 
+test("a title repeated in a page counts for paging and keeps its first position", async (t) => {
+  allowPrivateAddons(t);
+  setFetchTransport(async () => jsonResponse({
+    metas: [{ id: "tt1", type: "movie", name: "Alien" }, null, { id: "tt2", type: "movie", name: "Aliens" }, { id: "tt1", type: "movie", name: "Alien" }],
+  }));
+  t.after(() => setFetchTransport());
+  const page = await (await catalogSource({ addons: [addon("alpha")] })).next(undefined, signal());
+  assert.deepEqual(page.records.map(({ title, sourcePosition }) => [title, sourcePosition]), [["Alien", 0], ["Aliens", 1]]);
+  assert.equal(page.cursor, 4);
+});
+
 test("catalog failures map to fixed source failures", async (t) => {
   allowPrivateAddons(t);
   const cases: Array<{ key: string; response: () => Response | Promise<Response>; code: string }> = [
