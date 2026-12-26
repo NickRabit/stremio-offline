@@ -33,7 +33,7 @@ public struct Extras: Equatable, Sendable {
 
         public var link: URL? {
             guard !key.trimmed.isEmpty else { return nil }
-            return URL(string: "https://www.youtube.com/watch?v=\(key)")
+            return URL(string: "youtube://www.youtube.com/watch?v=\(key)")
         }
 
         public func kindName(_ texts: Texts) -> String {

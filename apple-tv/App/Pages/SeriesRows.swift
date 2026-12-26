@@ -29,7 +29,7 @@ struct SeriesRows: View {
                             model.pick(one.at)
                             focus = .play
                         }
-                        .holding { menu(one) }
+                        .holding { if model.watched.enabled { menu(one) } }
                         .focused($focus, equals: .episode(one.at)).id(one.at)
                     }
                 }
@@ -95,14 +95,14 @@ struct MarksPanel: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        let texts = session.texts, at = episode.at, seen = model.watched[at], all = model.series.episodes(at.season).allSatisfy { model.watched[$0.at] }
-        SidePanel(title: [at.code, episode.name].filter { !$0.isEmpty }.joined(separator: " · ")) {
+        let texts = session.texts, at = episode.at, seen = model.watched[at], special = at.season == 0
+        SidePanel(title: texts("episodes_watched_menu")) {
             option(texts(seen ? "media_server_unwatch" : "media_server_mark_watched")) { await model.mark(!seen, at) }
-            if at.season > 0, model.inCatalogue { option(texts("episodes_mark_up_to_watched", at.code)) { await model.mark(upTo: at) } }
-            if at.season == 0 { option(texts(all ? "episodes_mark_specials_unwatched" : "episodes_mark_specials_watched")) { await model.mark(!all, nil, season: 0) } } else {
-                option(texts(all ? "episodes_mark_season_unwatched" : "episodes_mark_season_watched", at.season)) { await model.mark(!all, nil, season: at.season) }
-            }
-            option(texts(model.watched.all ? "episodes_mark_show_unwatched" : "episodes_mark_show_watched")) { await model.mark(!model.watched.all, nil) }
+            option(special ? texts("episodes_mark_specials_watched") : texts("episodes_mark_season_watched", at.season)) { await model.mark(true, nil, season: at.season) }
+            option(special ? texts("episodes_mark_specials_unwatched") : texts("episodes_mark_season_unwatched", at.season)) { await model.mark(false, nil, season: at.season) }
+            if !special, model.inCatalogue { option(texts("episodes_mark_up_to_watched", at.code)) { await model.mark(upTo: at) } }
+            option(texts("episodes_mark_show_watched")) { await model.mark(true, nil) }
+            option(texts("episodes_mark_show_unwatched")) { await model.mark(false, nil) }
         }
     }
 

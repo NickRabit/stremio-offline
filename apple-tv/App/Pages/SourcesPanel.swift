@@ -22,15 +22,28 @@ struct SourcesPanel: View {
                 LazyVStack(alignment: .leading, spacing: 4.dp) {
                     ForEach(shown) { one in row(one).focused($focus, equals: one.id) }
                     if model.asking { HStack(spacing: 8.dp) { Spinner(size: 14); Text(texts("tv_finding_sources")).type(11, .regular, .muted) }.padding(12.dp) }
-                    if !model.asking, shown.isEmpty {
-                        Text(texts(model.sourcesFailed ? "player_sources_failed" : "sources_none")).type(12, .regular, .muted).padding(12.dp)
-                        PanelOption(texts("common_retry")) { model.retrySources() }
+                    if !model.silent.isEmpty { Text(silence).type(11, .regular, .muted).padding(12.dp) }
+                    if !model.asking, shown.isEmpty || !model.silent.isEmpty {
+                        if model.sourcesFailed, model.silent.isEmpty { Text(texts("player_sources_failed")).type(12, .regular, .red).padding(12.dp) }
+                        if shown.isEmpty, !model.sourcesFailed { Text(texts("sources_none")).type(12, .regular, .muted).padding(12.dp) }
+                        if model.sourcesFailed || !model.silent.isEmpty { PanelOption(texts("tv_try_again")) { model.retrySources() }.focused($focus, equals: "retry") }
                     }
+                    // Something has to hold the remote until there are rows.
+                    if shown.isEmpty, !model.sourcesFailed, model.silent.isEmpty { Color.clear.frame(height: 1).focusable().focused($focus, equals: "waiting") }
                 }.padding(.bottom, 40.dp)
             }.scrollIndicators(.hidden).scrollClipDisabled()
         }
-        .onAppear { focus = (playing ?? model.current ?? model.sources.first)?.id }
+        .onAppear { enter() }
+        .onChange(of: shown.isEmpty) { _, _ in enter() }
+        .onChange(of: model.asking) { _, _ in if focus == nil || focus == "waiting" { enter() } }
         .over($menu, clear: true) { one in FilterPanel(model: model, menu: one).environment(session) }
+    }
+
+    private var silence: String { session.texts("media_server_group_failed", model.silent.joined(separator: ", ")) }
+
+    private func enter() {
+        let shown = model.sources, start = playing.flatMap { one in shown.first { $0.id == one.id } } ?? model.current ?? shown.first
+        Task { focus = start?.id ?? (!model.asking && (model.sourcesFailed || !model.silent.isEmpty) ? "retry" : "waiting") }
     }
 
     private func chip(_ one: SourceFilter.Menu) -> some View {

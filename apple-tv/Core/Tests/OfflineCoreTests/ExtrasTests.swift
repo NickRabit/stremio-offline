@@ -30,9 +30,9 @@ import XCTest
 
         XCTAssertTrue(extras.hasOpenableVideo { url in
             checked.append(url)
-            return url.absoluteString == "https://www.youtube.com/watch?v=abcdefghijk"
+            return url.absoluteString == "youtube://www.youtube.com/watch?v=abcdefghijk"
         })
-        XCTAssertEqual(checked.map(\.absoluteString), ["https://www.youtube.com/watch?v=abcdefghijk"])
+        XCTAssertEqual(checked.map(\.absoluteString), ["youtube://www.youtube.com/watch?v=abcdefghijk"])
         XCTAssertEqual(extras.videos.first?.link?.absoluteString, checked.first?.absoluteString)
         XCTAssertNil(extras.videos.last?.link)
         XCTAssertFalse(extras.hasOpenableVideo { _ in false })

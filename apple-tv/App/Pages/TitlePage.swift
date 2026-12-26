@@ -137,7 +137,7 @@ struct TitlePage: View {
     private var actions: some View {
         Wrap(gap: icons > 7 ? 6.dp : 12.dp, line: 6.dp) {
             FocusButton(playWords, .primary, busy: model.play == .waiting) { model.play == .waiting ? model.cancelPlay() : model.start() }.focused($focus, equals: .play).frame(height: 44.dp)
-            FocusButton(model.everySource.isEmpty ? texts("sources_heading") : texts("tv_sources_count", model.everySource.count), busy: model.asking) { model.panelOpen = true }
+            FocusButton(model.sourcesFailed && model.sources.isEmpty ? texts("sources_heading") : texts("tv_sources_count", model.sources.count), busy: model.asking) { model.cancelPlay(); model.panelOpen = true }
                 .focused($focus, equals: .action("sources")).frame(height: 44.dp)
             if model.resume != nil { action("over", .replay, texts("detail_action_from_start"), texts("tv_start_over")) { model.start(beginning: true) } }
             if model.canSave {
