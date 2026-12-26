@@ -5,7 +5,8 @@ import XCTest
     var happened: (EngineEvent) -> Void = { _ in }
     var log: [String] = []
     var takesSound = false
-    func open(_ url: URL, cookies: [HTTPCookie], at: Double, playing: Bool) { log.append("open \(url.path) \(Int(at)) \(playing)") }
+    func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) { sounds.append(sound); log.append("open \(url.path) \(Int(at)) \(playing)") }
+    var sounds: [Int?] = []
     func play() { log.append("play"); happened(.playing(true)) }
     func pause() { log.append("pause"); happened(.playing(false)) }
     func seek(_ at: Double) { log.append("seek \(Int(at))") }
@@ -183,6 +184,7 @@ import XCTest
     func testChangesSoundThroughTheServerOnlyWhenThePlayerCannot() async {
         let player = await player()
         engine.happened(.time(100))
+        XCTAssertEqual(engine.sounds, [0], "the sound the account prefers, not the first one of the file")
         engine.takesSound = true
         await player.choose(.sound(1))
         XCTAssertEqual(player.sound, 1)

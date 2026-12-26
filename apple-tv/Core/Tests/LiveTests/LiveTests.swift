@@ -1,0 +1,97 @@
+import XCTest
+import OfflineCore
+@testable import OfflineEngine
+
+/// Plays real files from a running server through the whole chain. Runs only when it is told where:
+/// `ATV_SERVER=http://localhost:28211 ATV_COOKIES=<file with "name=value; …"> swift test --filter LiveTests`, against a server with test data only.
+@MainActor final class LiveTests: XCTestCase {
+    private struct Kept: SessionStore {
+        let cookies: [String: String]
+        func load(_ base: String) -> [String: String] { cookies }
+        func save(_ base: String, _ cookies: [String: String]) {}
+    }
+
+    private func client() throws -> Client {
+        let given = ProcessInfo.processInfo.environment
+        guard let server = given["ATV_SERVER"].flatMap(Address.init), let file = given["ATV_COOKIES"] else { throw XCTSkip("no server given") }
+        let pairs = try String(contentsOfFile: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "; ").map { $0.split(separator: "=", maxSplits: 1).map(String.init) }
+        return Client(server, transport: Web(), store: Kept(cookies: Dictionary(uniqueKeysWithValues: pairs.map { ($0[0], $0[1]) })))
+    }
+
+    private func until(_ what: String, _ player: PlayerModel, _ seconds: Double = 20, _ holds: () -> Bool) async {
+        let end = Date().addingTimeInterval(seconds)
+        while Date() < end, !holds() {
+            if let trouble = player.trouble { return XCTFail("\(what): \(trouble)") }
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        if !holds() { XCTFail("did not happen: \(what), at \(player.position), \(player.descriptor["mode"].string ?? "?")") }
+    }
+
+    private func open(_ client: Client, _ path: String) async throws -> (TitleModel, PlayerModel, SystemEngine) {
+        let page = TitleModel(client, .file(path), account: Account(try await client.me()), preferences: Preferences(), Texts("en"))
+        var order: PlayOrder?
+        page.begin = { order = $0 }
+        await page.load()
+        page.start()
+        for _ in 0..<200 where order == nil { try await Task.sleep(for: .milliseconds(20)) }
+        let engine = SystemEngine()
+        engine.player.isMuted = true
+        let player = PlayerModel(client, engine, try XCTUnwrap(order, path), preferences: Preferences(), Texts("en"), capabilities: SystemEngine.capabilities())
+        await player.start()
+        return (page, player, engine)
+    }
+
+    /// Starts, plays, moves, closes, and goes on from the same place.
+    private func walk(_ path: String) async throws {
+        let client = try client()
+        try await client.forget(["file:" + path])
+        let (page, player, engine) = try await open(client, path)
+        await until("\(path) starts", player) { player.position > 1 && !player.loading }
+        XCTAssertGreaterThan(engine.player.currentItem?.presentationSize.width ?? 0, 0, path)
+        player.seek(60)
+        await until("\(path) moves", player) { player.position > 61 && !player.loading }
+        XCTAssertLessThan(player.position, 66, path)
+        let mode = player.descriptor["mode"].string ?? ""
+        await player.close()
+        await page.refresh()
+        let left = try XCTUnwrap(page.resume?.position, path)
+        XCTAssertEqual(left, player.position, accuracy: 1, path)
+
+        let (_, again, _) = try await open(client, path)
+        await until("\(path) goes on", again) { again.position > left + 1 && !again.loading }
+        XCTAssertLessThan(again.position, left + 6, path)
+        print("\(path): \(mode), left at \(Int(left)), went on at \(Int(again.position))")
+        await again.close()
+        try await client.forget(["file:" + path])
+    }
+
+    func testDirectFilm() async throws { try await walk("Formats/t-h264-aac.mp4") }
+    func testDirectHDR() async throws { try await walk("Formats/t-hevc10-eac3.mp4") }
+    func testRepackedFilm() async throws { try await walk("Formats/t-h264-ac3-subs.mkv") }
+    func testRepackedHDR() async throws { try await walk("Formats/t-hevc10-eac3.mkv") }
+    func testConvertedFilm() async throws { try await walk("Formats/t-xvid-mp3.avi") }
+    func testFilmWithoutAPicture() async throws { try await walk("Formats/u-hev1.mp4") }
+
+    func testTwoSounds() async throws {
+        let (_, player, engine) = try await open(try client(), "Formats/u-two-audio.mp4")
+        await until("starts", player) { player.position > 1 }
+        XCTAssertEqual(player.sounds.count, 2)
+        let other = 1 - player.sound
+        await player.choose(.sound(other))
+        await until("changed", player) { player.sound == other && !player.loading }
+        XCTAssertEqual(player.descriptor["mode"].string, "direct")
+        XCTAssertNotNil(engine.player.currentItem)
+        await player.close()
+    }
+
+    func testSubtitlesOfTheFile() async throws {
+        let (_, player, _) = try await open(try client(), "Formats/t-h264-ac3-subs.mkv")
+        await until("starts", player) { player.position > 1 }
+        print(player.subtitles.map(\.label))
+        let first = try XCTUnwrap(player.subtitles.dropFirst().first)
+        await player.choose(first.id)
+        await until("draws a line", player, 30) { !player.cue.isEmpty }
+        print("line:", player.cue, "at", player.position)
+        await player.close()
+    }
+}

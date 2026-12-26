@@ -1,0 +1,168 @@
+import AVFoundation
+import OfflineCore
+import VideoToolbox
+
+/// Apple's own player.
+@MainActor
+public final class SystemEngine: Engine {
+    public let player = AVPlayer()
+    public var happened: (EngineEvent) -> Void = { _ in }
+    /// Called with every film before it starts, so that the television can switch to its picture.
+    public var prepares: (AVAsset) async -> Void = { _ in }
+
+    private var turn = 0
+    private var ready = false
+    private var speed = 1.0
+    private var wanted = false
+    private var sounds: AVMediaSelectionGroup?
+    private var opening: Task<Void, Never>?
+    private var watches: [NSKeyValueObservation] = []
+    private var notes: [NSObjectProtocol] = []
+    private var ticks: Any?
+
+    public init() {
+        // Which sound plays is our choice, and subtitles are drawn by the app.
+        player.appliesMediaSelectionCriteriaAutomatically = false
+        player.actionAtItemEnd = .pause
+        ticks = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.ticked(time.seconds) }
+        }
+        watches = [player.observe(\.timeControlStatus) { [weak self] _, _ in Task { @MainActor in self?.turned() } }]
+    }
+
+    /// What the server is told this player reads.
+    public static func capabilities(prefersConversion: Bool = false) -> JSON {
+        if prefersConversion { return ["h264": true, "aac": true, "containers": [], "audioDecode": ["aac"], "startsInside": true] }
+        return ["h264": true, "hevc": true, "hevc10": true, "av1": .bool(VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)),
+                "aac": true, "mp3": true, "ac3": true, "eac3": true, "flac": true, "containers": ["mp4", "ts"],
+                "audioDecode": ["aac", "mp3", "ac3", "eac3", "flac"], "audioPassthrough": [], "subtitles": [], "deepColor": ["hevc"], "startsInside": true]
+    }
+
+    public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) {
+        clear()
+        (wanted, ready) = (playing, false)
+        let mine = turn
+        // The master list says nothing about HDR, and Apple's player then refuses the film. The list behind it plays.
+        let plain = url.lastPathComponent == "master.m3u8" ? url.deletingLastPathComponent().appending(path: "index-0.m3u8") : url
+        let asset = AVURLAsset(url: plain, options: [AVURLAssetHTTPCookiesKey: cookies])
+        let item = AVPlayerItem(asset: asset)
+        item.appliesPerFrameHDRDisplayMetadata = true
+        watches.append(item.observe(\.status) { [weak self] item, _ in
+            Task { @MainActor in
+                guard let self, mine == self.turn else { return }
+                if item.status == .failed { self.fail(item.error) }
+                if item.status == .readyToPlay, self.opening == nil { self.opening = Task { await self.begin(item, asset, at: at, sound: sound, mine) } }
+            }
+        })
+        note(AVPlayerItem.didPlayToEndTimeNotification, item) { engine, _ in engine.happened(.ended) }
+        note(AVPlayerItem.failedToPlayToEndTimeNotification, item) { engine, note in engine.fail(note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error) }
+        player.replaceCurrentItem(with: item)
+    }
+
+    private func begin(_ item: AVPlayerItem, _ asset: AVURLAsset, at: Double, sound: Int?, _ mine: Int) async {
+        if asset.url.pathExtension != "m3u8" {
+            if await Self.hidesPicture(asset) { if mine == turn { happened(.unreadable) }; return }
+            sounds = try? await asset.loadMediaSelectionGroup(for: .audible)
+            if mine != turn { return }
+            if let sound, !takeSound(sound), sound > 0 { happened(.soundMissing(sound)) }
+        }
+        await prepares(asset)
+        if mine != turn { return }
+        // A list that still grows would start at its newest end, so the place is always said.
+        await player.seek(to: Self.time(at), toleranceBefore: .zero, toleranceAfter: Self.time(0.5))
+        guard mine == turn else { return }
+        ready = true
+        happened(.time(item.currentTime().seconds))
+        if wanted { play() }
+    }
+
+    /// HEVC marked "hev1" plays here as sound without a picture and without an error.
+    private static func hidesPicture(_ asset: AVURLAsset) async -> Bool {
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first, let format = try? await track.load(.formatDescriptions).first else { return false }
+        return CMFormatDescriptionGetMediaSubType(format) == 0x6865_7631
+    }
+
+    private func ticked(_ seconds: Double) { if ready, seconds.isFinite, player.rate != 0 { happened(.time(seconds)) } }
+
+    private func turned() {
+        guard ready else { return }
+        happened(.playing(player.timeControlStatus != .paused))
+        happened(.waiting(player.timeControlStatus == .waitingToPlayAtSpecifiedRate))
+    }
+
+    private func fail(_ error: Error?) {
+        guard player.currentItem != nil else { return }
+        var said = error as NSError?
+        while let deeper = said?.userInfo[NSUnderlyingErrorKey] as? NSError { said = deeper }
+        ready = false
+        happened(Self.isLoss(said) ? .lost : .unreadable)
+    }
+
+    /// The stream could not be reached, or the server no longer knows it.
+    nonisolated static func isLoss(_ error: NSError?) -> Bool {
+        guard let error else { return false }
+        let network: Set = [NSURLErrorTimedOut, NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorDNSLookupFailed,
+                            NSURLErrorNotConnectedToInternet, NSURLErrorBadServerResponse, NSURLErrorFileDoesNotExist, NSURLErrorNoPermissionsToReadFile, NSURLErrorResourceUnavailable]
+        // -12938, -12660, -12937 and -12661: the list or a piece of it was not found or was refused.
+        return error.domain == NSURLErrorDomain && network.contains(error.code) || error.domain == "CoreMediaErrorDomain" && [-12938, -12660, -12937, -12661].contains(error.code)
+    }
+
+    private static func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 600) }
+
+    private func note(_ name: Notification.Name, _ item: AVPlayerItem, _ work: @escaping @MainActor (SystemEngine, Notification) -> Void) {
+        notes.append(NotificationCenter.default.addObserver(forName: name, object: item, queue: .main) { [weak self] note in
+            nonisolated(unsafe) let note = note
+            MainActor.assumeIsolated { if let self { work(self, note) } }
+        })
+    }
+
+    private func clear() {
+        turn += 1
+        opening?.cancel()
+        (opening, sounds, ready) = (nil, nil, false)
+        watches.removeLast(watches.count - 1)
+        notes.forEach(NotificationCenter.default.removeObserver)
+        notes = []
+    }
+
+    public func play() {
+        wanted = true
+        if ready { player.playImmediately(atRate: Float(speed)) }
+        if ready, player.currentItem?.isPlaybackLikelyToKeepUp == false { player.play(); player.rate = Float(speed) }
+    }
+
+    public func pause() {
+        wanted = false
+        player.pause()
+    }
+
+    public func seek(_ at: Double) {
+        guard let item = player.currentItem, ready else { return }
+        let mine = turn
+        ready = false
+        Task {
+            await player.seek(to: Self.time(at), toleranceBefore: Self.time(0.5), toleranceAfter: Self.time(0.5))
+            // A newer move took over; it reports instead.
+            guard mine == turn, item === player.currentItem else { return }
+            ready = true
+            happened(.time(item.currentTime().seconds))
+        }
+    }
+
+    public func setSpeed(_ speed: Double) {
+        self.speed = speed
+        if player.rate != 0 { player.rate = Float(speed) }
+    }
+
+    public func takeSound(_ index: Int) -> Bool {
+        guard let sounds, sounds.options.indices.contains(index) else { return false }
+        player.currentItem?.select(sounds.options[index], in: sounds)
+        return true
+    }
+
+    public func close() {
+        clear()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+    }
+}

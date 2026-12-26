@@ -5,8 +5,8 @@ import Observation
 @MainActor
 public protocol Engine: AnyObject {
     var happened: (EngineEvent) -> Void { get set }
-    /// Opens a stream and stands at `at`, playing when `playing`.
-    func open(_ url: URL, cookies: [HTTPCookie], at: Double, playing: Bool)
+    /// Opens a stream and stands at `at`, playing when `playing`. `sound` is the wanted sound of a file with more of them.
+    func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool)
     func play()
     func pause()
     func seek(_ at: Double)
@@ -22,6 +22,8 @@ public enum EngineEvent: Equatable, Sendable {
     case playing(Bool)
     case waiting(Bool)
     case ended
+    /// The file does not offer the sound it was opened with.
+    case soundMissing(Int)
     /// The file could not be read or decoded.
     case unreadable
     /// The stream could not be reached.
@@ -141,7 +143,7 @@ public final class PlayerModel {
         duration = made["duration"].double ?? duration
         (moving, loading, trouble) = (place, true, nil)
         if case .addon = subtitle {} else { subtitle = made["subtitleTrack"].int.map { .embedded($0) } ?? .off }
-        engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), playing: wanted)
+        engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil, playing: wanted)
         readSubtitles()
     }
 
@@ -184,6 +186,7 @@ public final class PlayerModel {
             report()
         case .waiting(let now): loading = now
         case .ended: Task { await ended() }
+        case .soundMissing(let index): Task { await change(["audio": .number(Double(index))]) }
         case .unreadable: Task { await convert() }
         case .lost: Task { await recover() }
         }
