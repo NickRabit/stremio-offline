@@ -39,7 +39,9 @@ import { rememberedRootCount, rememberedRoots, rememberRoots } from "./remote-ro
 import { RemoteRootsPlaceholder } from "./RemoteRootsPlaceholder";
 import { pickTileArt } from "./tile-shape";
 import { TitleChips } from "./TitleChips";
+import { titleActions } from "./title-actions";
 import { FollowChip } from "./title-follow";
+import { useTitleStatus } from "./title-status";
 import { catalogueGalleryImages, mergeGallery, posterAndWide, type GalleryImage } from "./gallery-images";
 import { createCompactOnScroll } from "./scroll-fold";
 import { bytes } from "./settings-ui";
@@ -1353,6 +1355,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     if (!current) return;
     try {
       const saved = await api.saveRemoteState(current.libraryId, current.item.id, { favorite: !current.favorite });
+      reloadTitleStatus();
       setPlaying((value) => value && value.libraryId === current.libraryId && value.item.id === current.item.id ? { ...value, favorite: saved.favorite } : value);
       if (selectedRef.current?.id === current.libraryId) {
         rememberState(current.libraryId, current.item.id, saved);
@@ -1367,10 +1370,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     const next = !(state?.watched ?? false);
     const scope = titleScope;
     if (!await toggleState({ watched: next })) return;
-    if (!next || !addonIdentity) return;
-    await api.forgetProgress(genericProgressKey(addonIdentity)).catch(() => undefined);
-    if (titleScopeRef.current === scope) setAlternativeProgress(null);
-    onPersonalChange?.();
+    if (next && addonIdentity) {
+      await api.forgetProgress(genericProgressKey(addonIdentity)).catch(() => undefined);
+      if (titleScopeRef.current === scope) setAlternativeProgress(null);
+      onPersonalChange?.();
+    }
+    reloadTitleStatus();
   };
   const refreshState = async () => {
     const library = selectedRef.current;
@@ -1470,6 +1475,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   // copies of it and the other libraries are asked by. Nothing is read until the chooser opens.
   const addonIdentity = supplementaryIdentity(detail, series);
   const listIdentity = listTitleIdentity(detail, series);
+  // Kept with the title, not with the item, so it is the status the other details show. An item
+  // nobody can name has none.
+  const titleStatus = useTitleStatus(listIdentity?.type ?? "movie", listIdentity?.id, listIdentity !== null);
+  const reloadTitleStatus = titleStatus.reload;
   const listTitle: AddToListTitle | null = !child && detail && selected && listIdentity
     && (listIdentity.type === "movie" || listIdentity.type === "series") ? {
     type: listIdentity.type,
@@ -1596,6 +1605,16 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     && playing.item.id === shuffleRun.itemId,
   );
   const previewKey = { libraryId: selected?.id ?? "", generation: nonce };
+
+  const detailActions = titleActions({
+    child, name: heroItem?.name ?? "",
+    favorite: { on: state?.favorite ?? false, disabled: !state, toggle: (next) => toggleState({ favorite: next }) },
+    openLists: listTitle ? () => setAddToListOpen(true) : "unknown-title",
+    rated: selected && heroItem?.type === "series" ? { libraryId: selected.id, itemId: heroItem.id }
+      : selected && heroItem?.type === "movie" ? { libraryId: selected.id, itemId: heroItem.id, rating: state ? state.rating ?? null : "loading" }
+        : "unknown-title",
+    status: listIdentity ? titleStatus : "unknown-title",
+  });
 
   /** One kind pill and the sites, in the same row the catalogue draws: no provider, library or
    *  series-name chip. The trailer and the star are secondary actions, and an episode's numbering
@@ -2072,6 +2091,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const refreshPlayedProgress = async (current: Playing) => {
     const owner = current.owner;
     const scope = current.scope;
+    // Playing a title changes what its status says, whichever of its versions was played.
+    reloadTitleStatus();
     try {
       if (owner.kind === "remote" && owner.item.libraryId === selectedRef.current?.id && owner.item.itemId === detailRef.current?.id) {
         // The read itself is scoped to the item on screen: it is refused there when the reader
@@ -2302,12 +2323,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             trailerPending={copyPending}
             {...(detailDescription ? { description: detailDescription } : {})}
             {...(heroItem ? { chips: detailChips(heroItem) } : {})}
-            favorite={state?.favorite ?? false}
-            favoriteDisabled={!state}
-            onToggleFavorite={(next) => void toggleState({ favorite: next })}
-            {...(listTitle ? { onAddToList: () => setAddToListOpen(true) } : {})}
-            {...(heroItem?.type === "series" ? { rated: { libraryId: selected.id, itemId: heroItem.id } }
-              : heroItem?.type === "movie" ? { rated: { libraryId: selected.id, itemId: heroItem.id, rating: state ? state.rating ?? null : "loading" } } : {})}
+            actions={detailActions}
             watched={state?.watched ?? false}
             watchedDisabled={!state}
             onToggleWatched={() => void toggleWatched()}
@@ -2337,11 +2353,17 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             // Only the item's own version drops the media-server item's own state; every other row
             // -- and every version of a title the catalogue can name -- clears what the row itself
             // stands for.
-            onClearProgress={(stream) => {
+            onClearProgress={async (stream) => {
               const owner = sourceProgressOwner(stream, addonIdentity);
-              return owner?.kind === "remote" && owner.item.libraryId === selected!.id && owner.item.itemId === detail?.id
-                ? toggleState({ position: 0, duration: 0, final: true })
-                : clearAlternativeProgress(stream);
+              try {
+                return await (owner?.kind === "remote" && owner.item.libraryId === selected!.id && owner.item.itemId === detail?.id
+                  ? toggleState({ position: 0, duration: 0, final: true })
+                  : clearAlternativeProgress(stream));
+              } finally {
+                // A show keeps its status while the viewer moves on to another episode, so a
+                // position dropped behind their back changes it just the same.
+                reloadTitleStatus();
+              }
             }}
             onPlay={playDetailStream}
             tvRequest={(stream) => tvRequest(stream, stream.remoteItem?.libraryId === selected!.id ? null : namedTitle(addonIdentity))}

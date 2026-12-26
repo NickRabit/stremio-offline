@@ -5535,9 +5535,7 @@ export function App() {
               },
             })}
             ratedSeries={openLocalSeries.path}
-            titleStatus={localTitleStatus.answer}
-            onTitleStatus={(status) => localTitleStatus.set(status, openLocalSeries.catalogName || openLocalSeries.name)}
-            onTitleStatusReload={localTitleStatus.reload}
+            titleStatus={localTitleStatus}
             hideSpoilers={settings.hideSpoilers === true}/>
           </> : null : <>
         {!browsePath && !scanHintDismissed && !libraryScan?.finishedAt && (browse?.total ?? 0) >= 10 && <div className="library-scan-hint" role="status">

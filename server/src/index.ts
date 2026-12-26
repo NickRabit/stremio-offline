@@ -294,7 +294,7 @@ const mediaServerPersonal = new MediaServerPersonal(store, mediaServers, async (
   const records = metaStore.qualifiedMeta();
   const units = await libraryUnits();
   return (path) => { const title = titleOfPath(path, records, units); return title ? `${title.type}:${title.id}` : undefined; };
-});
+}, (type, id) => { const identity = titleIdentity(type, id); return [identity.canonical, ...identity.aliases]; });
 let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
