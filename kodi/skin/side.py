@@ -50,6 +50,7 @@ def panel():
                '<scrolltime tween="quadratic">180</scrolltime><visible>!String.IsEmpty(Window.Property(side.ready))</visible>%s%s</control>') % (LIST, INNER + 24, ROOM, lower, layouts)
     # Holds the focus while there is nothing to choose from yet.
     hold = '<control type="button" id="%d"><left>0</left><top>0</top><width>1</width><height>1</height><label></label><texturefocus></texturefocus><texturenofocus></texturenofocus></control>' % HOLD
+    more = image(WIDTH // 2 - 14, 1044, 28, 28, "chevron-down.png", "<visible>Container(%d).HasNext + !String.IsEmpty(Window.Property(side.ready))</visible>" % LIST, tint(MUTED))
     waiting = label(48, 150, INNER, 40, "font13", MUTED, words("common_loading"), "<visible>!String.IsEmpty(Window.Property(side.busy))</visible>")
     note = ('<control type="textbox"><left>48</left><top>%d</top><width>%d</width><height>%d</height><font>font12</font><textcolor>%s</textcolor>'
             '<label>$INFO[Window.Property(side.note)]</label><visible>%s</visible></control>')
@@ -60,4 +61,4 @@ def panel():
     empty = "String.IsEmpty(Window.Property(side.ready))"
     notes = note % (118, INNER, NOTE_LINE * NOTE_LINES + 8, MUTED, "!" + empty) + note % (150, INNER, 700, MUTED, empty + " + String.IsEmpty(Window.Property(side.busy))")
     return ('<control type="group"><left>%d</left><top>0</top><width>%d</width><height>1080</height><visible>!String.IsEmpty(Window.Property(side))</visible>%s%s%s%s%s%s</control>') % (
-        LEFT, WIDTH, ground(), heading, hold, listing, waiting, notes)
+        LEFT, WIDTH, ground(), heading, hold, listing, more + waiting, notes)
