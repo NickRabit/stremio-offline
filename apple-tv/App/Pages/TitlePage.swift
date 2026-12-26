@@ -103,8 +103,12 @@ struct TitlePage: View {
                 .padding(.top, 27.dp).padding(.bottom, 60.dp).frame(maxWidth: .infinity, alignment: .leading).id("top")
             }
             .scrollIndicators(.hidden)
-            .onChange(of: focus) { _, now in
+            .onChange(of: focus) { before, now in
                 switch now {
+                case .extra(let spot):
+                    if case .extra(let last) = before, last.row == spot.row { return }
+                    // The name of the row stays on screen above its cards.
+                    withAnimation(.easeInOut(duration: 0.28)) { scroll.scrollTo("row " + spot.row, anchor: UnitPoint(x: 0, y: 0.25)) }
                 case .play, .action: withAnimation(.easeInOut(duration: 0.28)) { scroll.scrollTo("top", anchor: .top) }
                 default: break
                 }
@@ -249,12 +253,12 @@ struct TitlePage: View {
     @ViewBuilder private var extraSections: some View {
         let people = model.extras.people(texts)
         if !people.isEmpty {
-            section(texts("detail_people"), hint: texts("person_hint_tv"), gap: 16) {
+            section("people", texts("detail_people"), hint: texts("person_hint_tv"), gap: 16) {
                 ForEach(people) { one in PersonCard(person: one) { opened = Opening(person: one, from: model.name) }.focused($focus, equals: .extra(Spot(row: "people", card: one.id))) }
             }
         }
         if videosOpen, !model.extras.videos.isEmpty {
-            section(texts("detail_videos"), gap: 16) {
+            section("videos", texts("detail_videos"), gap: 16) {
                 ForEach(model.extras.videos) { video in
                     VideoCard(video: video, texts: texts) {
                         if let link = video.link { UIApplication.shared.open(link) }
@@ -263,7 +267,7 @@ struct TitlePage: View {
             }
         }
         if let series = model.extraRows.filmSeries {
-            section(texts("film_series_title")) {
+            section("film-series", texts("film_series_title")) {
                 ForEach(series.parts) { part in
                     FilmSeriesCard(part: part, texts: texts) {
                         guard let id = part.catalogueId else { return }
@@ -277,7 +281,7 @@ struct TitlePage: View {
 
     @ViewBuilder private func extraRow(_ row: Extras.Row) -> some View {
         let width = RelatedCard.width(row.wide), height = RelatedCard.height(row.wide)
-        section(row.title) {
+        section(row.id, row.title) {
             if row.phase == .ready {
                 ForEach(row.cards) { card in
                     RelatedCard(card: card, wide: row.wide) { go(card) }.focused($focus, equals: .extra(Spot(row: row.id, card: card.id)))
@@ -315,12 +319,12 @@ struct TitlePage: View {
 
     private func go(_ card: Card) { if let way = card.way { opened = Opening(way: way, card: card) } }
 
-    private func section<Cards: View>(_ title: String, hint: String = "", gap: Double = 20, @ViewBuilder cards: @escaping () -> Cards) -> some View {
+    private func section<Cards: View>(_ id: String, _ title: String, hint: String = "", gap: Double = 20, @ViewBuilder cards: @escaping () -> Cards) -> some View {
         VStack(alignment: .leading, spacing: 8.dp) {
             Text(title).type(14, .bold).padding(.leading, 60.dp)
             if !hint.isEmpty { Text(hint).type(9.5, .regular, .muted).padding(.leading, 60.dp) }
             CardRow(edge: 24.dp, gap: gap, inside: cards).cutAtMargins(60.dp).padding(.vertical, 8.dp)
-        }
+        }.id("row " + id)
     }
 }
 
