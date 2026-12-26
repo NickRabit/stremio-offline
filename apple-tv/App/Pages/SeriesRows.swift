@@ -29,7 +29,7 @@ struct SeriesRows: View {
                             model.pick(one.at)
                             focus = .play
                         }
-                        .onLongPressGesture { menu(one) }
+                        .holding { menu(one) }
                         .focused($focus, equals: .episode(one.at)).id(one.at)
                     }
                 }
@@ -48,6 +48,8 @@ struct SeriesRows: View {
 
     /// The seasons are entered at the one on screen, the episodes at the one Play is about.
     private func entered(_ before: TitlePage.Place?, _ now: TitlePage.Place?) {
+        // A panel that closes gives the focus back to where it was.
+        guard before != nil else { return }
         func isSeason(_ place: TitlePage.Place?) -> Bool { if case .season = place { return true } else { return false } }
         func isEpisode(_ place: TitlePage.Place?) -> Bool { if case .episode = place { return true } else { return false } }
         if isSeason(now), !isSeason(before), let season = model.season, now != .season(season) { focus = .season(season) }

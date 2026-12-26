@@ -111,7 +111,7 @@ extension View {
 
     /// A long press, where there is something for it.
     @ViewBuilder func holding(_ act: (() -> Void)?) -> some View {
-        if let act { simultaneousGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in act() }) } else { self }
+        if let act { highPriorityGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in act() }) } else { self }
     }
 }
 
