@@ -578,6 +578,31 @@ test("favourite and watched persist; a picked version must be a current ordinary
   });
 });
 
+test("marking a film watched here takes over from the status chosen before it", async () => {
+  const chosen = (key: string, ids: string[]) => ({ [key]: { status: "planned", updatedAt: "2026-01-01T00:00:00.000Z", ids } });
+  const film = chosen("movie:tmdb:348", ["tmdb:348", "tt0078748"]);
+  const others = { ...chosen("movie:tt9999999", ["tt9999999"]), ...chosen("series:tt0078748", ["tt0078748"]) };
+  await withHarness(async (harness) => {
+    const give = (titleStatus: Record<string, unknown>) => harness.store.update((state) => {
+      state.userData = { ...(state.userData ?? {}), [ADA]: { ...harness.store.userData(ADA), titleStatus } };
+    });
+    const held = () => harness.store.userData(ADA).titleStatus;
+    const mark = (patch: Record<string, unknown>) => harness.personal.patch(harness.admin, harness.libraryId, "tm", patch);
+    await give({ ...film, ...others });
+    await mark({ favorite: true });
+    await mark({ position: 10, duration: 100, final: true });
+    assert.deepEqual(held(), { ...film, ...others }, "neither a star nor a position is a mark");
+    await mark({ watched: true });
+    assert.deepEqual(held(), others, "only this film's own status goes, under any of its ids");
+
+    await give(film);
+    await mark({ watched: true });
+    assert.deepEqual(held(), film, "a mark that changes nothing keeps a status chosen since");
+    await mark({ watched: false });
+    assert.deepEqual(held(), film, "and so does taking the mark off");
+  });
+});
+
 test("repeated local progress over one item costs the provider nothing inside the shared window", async () => {
   await withHarness(async (harness) => {
     const first = await harness.personal.patch(harness.admin, harness.libraryId, "m1", { position: 10, duration: 100, mediaSourceId: "v1" });

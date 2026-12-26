@@ -21,6 +21,7 @@ import { titleLanguage } from "./languages";
 import { arrangeStreams, catalogSourceRows, compareRuleRank, homeFallback, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId, type StreamOrder } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
+import { titleActions } from "./title-actions";
 import { useTitleStatus } from "./title-status";
 
 /** One catalogue title's detail: the same body the libraries draw, hosted for a title that only
@@ -168,13 +169,15 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     if (marked) reloadTitleStatus();
     return marked;
   };
-  const toggleFavorite = onToggleFavorite ? async (next: boolean) => {
-    try {
-      await onToggleFavorite(next);
-    } finally {
-      reloadTitleStatus();
-    }
-  } : undefined;
+  const actions = titleActions({
+    child, name,
+    favorite: onToggleFavorite
+      ? { on: favorite ?? false, toggle: onToggleFavorite, disabled: favoriteDisabled, ariaLabel: favoriteAriaLabel, title: favoriteTitle }
+      : "not-offered",
+    openLists: onAddToList ?? "not-offered",
+    rated: type === "movie" || type === "series" ? { type, id } : "unknown-title",
+    status: titleStatus,
+  });
   // A play that finished, or a position forgotten elsewhere, changes the marks behind this detail.
   const progressStamp = `${progress?.position ?? ""}|${[...(startedEpisodeIds ?? [])].sort().join(",")}`;
   const firstStamp = useRef(progressStamp);
@@ -700,11 +703,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       copyPending={copyPending}
       trailerPending={trailerPending}
       {...(chips ? { chips } : {})}
-      {...(toggleFavorite ? { favorite: favorite ?? false, onToggleFavorite: toggleFavorite, favoriteDisabled, ...(favoriteAriaLabel ? { favoriteAriaLabel } : {}), ...(favoriteTitle ? { favoriteTitle } : {}) } : {})}
-      {...(onAddToList ? { onAddToList } : {})}
-      {...(type === "movie" || type === "series" ? { rated: { type, id } } : {})}
-      titleStatus={titleStatus.answer}
-      onTitleStatus={(status) => titleStatus.set(status, name)}
+      actions={actions}
       sources={detailSources}
       keepOrder
       {...(addonPriority ? { addonPriority } : {})}

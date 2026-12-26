@@ -20,6 +20,7 @@ import { carryMovedTitles, releaseGoneTitles } from "./media-server-retention.js
 import { ResourceError } from "./media-resources.js";
 import type { State, Store } from "./store.js";
 import { isTitleRating, ratingOf, withRating } from "./title-rating.js";
+import { withoutStatusesBefore, type StoredTitleStatus } from "./title-status.js";
 import { emptyUserData, findUserById, type UserData, type UserRecord } from "./users.js";
 
 /** What one account sees for one verified remote item. Never carries a URL, token, seal or
@@ -778,7 +779,12 @@ export class MediaServerPersonal {
         if (!ratings) throw new MediaServerError("busy", "There is no room for another rating.");
         if (noteUnsentRating(next.mediaConnections ?? [], resolved.userId, map, as.type, as.ids)) this.onUnsent?.();
       }
-      next.userData = { ...(next.userData ?? {}), [resolved.userId]: { ...data, remoteMedia: map, watchlist, favorites, ...(ratings ? { ratings } : {}) } };
+      // A film marked here is a film marked: the status chosen before it gives way, as it does for a
+      // mark made in the catalogue. A show's status follows its episodes' history, which is not here.
+      const titleStatus = patch.watched === true && !stored?.watched && built.title?.type === "movie"
+        ? withoutStatusesBefore((data.titleStatus ?? {}) as Record<string, StoredTitleStatus>, "movie", [built.title.id], new Date())
+        : undefined;
+      next.userData = { ...(next.userData ?? {}), [resolved.userId]: { ...data, remoteMedia: map, watchlist, favorites, ...(ratings ? { ratings } : {}), ...(titleStatus ? { titleStatus } : {}) } };
       state = stateOf(validRecord(map[resolved.key]) ?? built, watchlist, ratings);
     };
     const progressOnly = patch.position !== undefined || patch.duration !== undefined || patch.mediaSourceId !== undefined;

@@ -434,7 +434,8 @@ describe("the remote", () => {
 it("the title detail sends the row on screen", async () => {
   const row = { sourceId: "s1", kind: "library", playable: true, name: "1080p", localPath: "Films/Heat.mkv" } as const;
   await act(async () => {
-    root.render(<LiveTvProvider account="owner" enabled><LibraryTitleDetail identityKey="t1" title="Heat" sources={[row]} onPlay={() => undefined}
+    root.render(<LiveTvProvider account="owner" enabled><LibraryTitleDetail identityKey="t1" title="Heat" sources={[row]}
+      actions={{ favorite: "not-offered", list: "not-offered", rating: "not-offered", status: "not-offered" }} onPlay={() => undefined}
       tvRequest={(stream) => stream.localPath ? { title: { kind: "file", path: stream.localPath } } : null}/></LiveTvProvider>);
   });
   await flush();

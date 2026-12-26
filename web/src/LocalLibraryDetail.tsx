@@ -26,9 +26,10 @@ import { useFilmSeries } from "./film-series";
 import { genericProgressKey } from "./native-addon-sources";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
+import { titleActions, type StatusControl } from "./title-actions";
 import { useTitleStatus } from "./title-status";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
-import type { BrowseFile, BrowseFolder, IdentityPreview, SourceProfile, Stream, TitleStatus, TitleStatusAnswer, Trailer, Video } from "./types";
+import type { BrowseFile, BrowseFolder, IdentityPreview, SourceProfile, Stream, Trailer, Video } from "./types";
 
 export type LocalDetailItem = ({ kind: "folder" } & BrowseFolder) | ({ kind: "file" } & BrowseFile);
 
@@ -64,9 +65,8 @@ interface Props {
   watchState?: { watched: boolean; onToggle: () => Promise<void> };
   /** The path of the series an episode is opened under. */
   ratedSeries?: string;
-  titleStatus?: TitleStatusAnswer | null;
-  onTitleStatus?: (status: TitleStatus | null) => void;
-  onTitleStatusReload?: () => void;
+  /** The status of that series, where the caller keeps it; a file on its own reads its own. */
+  titleStatus?: StatusControl;
   /** Plays one of this library's own files. The identity the detail already resolved travels with
    *  it, so the player can offer the title's other sources without resolving it a second time. */
   onPlay: (stream: Stream, fromBeginning: boolean | undefined, catalogue: CatalogueRef | null) => void;
@@ -122,7 +122,7 @@ function withListedFacts(opened: Stream, listed: Stream): Stream {
   return { ...opened, ...facts };
 }
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onTitleStatus, onTitleStatusReload, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -157,7 +157,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const fileWatched = useWatchedTitle(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
   const fileTitleStatus = useTitleStatus(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
   const reloadFileTitleStatus = fileTitleStatus.reload;
-  const reloadTitleStatus = onTitleStatusReload ?? reloadFileTitleStatus;
+  const reloadTitleStatus = titleStatus?.reload ?? reloadFileTitleStatus;
   const selectedKey = selected ? sourceIdentity(selected) : null;
   const currentSelection = useRef(selectedKey);
   currentSelection.current = selectedKey;
@@ -488,6 +488,15 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     origin: { kind: "local" },
   } : null;
 
+  const actions = titleActions({
+    child, name: title,
+    favorite: { on: favorite, toggle: onToggleFavorite },
+    openLists: listTitle ? () => setAddToListOpen(true) : "unknown-title",
+    rated: ratedSeries ? { type: "series", id: `local:${ratedSeries}` }
+      : ownKind === "series" || (ownKind && bound) ? { type: ownKind, id: `local:${item.path}` } : "unknown-title",
+    status: titleStatus ?? (ownKind ? fileTitleStatus : "unknown-title"),
+  });
+
   return <>{fileWatched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}
   <div className="library-local-detail" data-path={item.path} tabIndex={-1}><LibraryTitleDetail
     identityKey={item.path}
@@ -514,22 +523,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     trailerPending={trailerPending}
     {...(description ? { description } : {})}
     chips={chips}
-    favorite={favorite}
-    onToggleFavorite={async (next) => {
-      try {
-        await onToggleFavorite(next);
-      } finally {
-        reloadTitleStatus();
-      }
-    }}
-    {...(listTitle ? { onAddToList: () => setAddToListOpen(true) } : {})}
-    {...(ratedSeries ? { rated: { type: "series" as const, id: `local:${ratedSeries}` } } : ownKind === "series" || (ownKind && bound) ? { rated: { type: ownKind, id: `local:${item.path}` } } : {})}
-    titleStatus={titleStatus ?? fileTitleStatus.answer}
-    {...(onTitleStatus
-      ? { onTitleStatus }
-      : !watchState && fileTitleStatus.answer?.enabled
-        ? { onTitleStatus: (status: TitleStatus | null) => fileTitleStatus.set(status, title) }
-        : {})}
+    actions={actions}
     episodes={typeof episodes === "function" ? episodes(catalogueEpisodes) : episodes}
     {...(episodeCard ? { episodeCard } : {})}
     {...(onOpenFolder ? { onOpenFolder } : {})}
