@@ -7,6 +7,7 @@ import { useDialogViewport } from "./dialog-viewport";
 import { t } from "./i18n";
 import { bytes, SettingControl, SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import { SettingsImportDialog } from "./SettingsImportDialog";
+import { BackupDownloadDialog, BackupUploadDialog } from "./BackupFile";
 import { BackupList, LastRestoreNote, RESTORE_STEPS, RestoreDialog, RestoreProgress, restoreFailure, when } from "./BackupRestore";
 import type { BackupSchedule, InstanceBackup, InstanceBackupStatus, Session, SettingsImportPreview } from "./types";
 
@@ -24,11 +25,16 @@ export function ServerBackupSettings({ session, onError }: { session: Session; o
   const [status, setStatus] = useState<InstanceBackupStatus | null>(null);
   const [busy, setBusy] = useState(true);
   const [chosen, setChosen] = useState<InstanceBackup | null>(null);
+  const [taken, setTaken] = useState<InstanceBackup | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [added, setAdded] = useState(false);
+  const picker = useRef<HTMLInputElement>(null);
   const [followed, setFollowed] = useState<InstanceBackupStatus | null>(null);
   const report = useRef(onError);
   report.current = onError;
   const act = useCallback(async (request: () => Promise<InstanceBackupStatus>) => {
     setBusy(true);
+    setAdded(false);
     try { setStatus(await request()); } catch (error) { report.current(error); } finally { setBusy(false); }
   }, []);
   useEffect(() => { void act(() => api.backups()); }, [act]);
@@ -47,7 +53,7 @@ export function ServerBackupSettings({ session, onError }: { session: Session; o
     }, RUNNING_POLL_MS);
     return () => window.clearTimeout(timer);
   }, [status, followed]);
-  const last = status?.backups.find((backup) => !backup.beforeRestore);
+  const last = status?.backups.find((backup) => !backup.beforeRestore && !backup.uploaded);
   const lost = !status && !busy;
   return <section className="panel settings-section backup-section server-backup-section">
     <SettingsSectionHead icon={<Database/>} title={t("serverBackup.title")} text={t("serverBackup.text")}/>
@@ -60,17 +66,26 @@ export function ServerBackupSettings({ session, onError }: { session: Session; o
         <option value="weekly">{t("serverBackup.weekly")}</option>
       </select>
     </SettingControl>
-    {status && <p role="status">{status.restore ? t(RESTORE_STEPS[status.restore.step]) : status.running ? t("serverBackup.running")
+    {status && (status.restore || status.running || last || !status.backups.length) && <p role="status">{status.restore ? t(RESTORE_STEPS[status.restore.step]) : status.running ? t("serverBackup.running")
       : last ? t("serverBackup.last", { when: when(last.createdAt), size: bytes(last.bytes) })
         : t("serverBackup.none")}</p>}
     {status?.failedAt && !status.running && <p className="login-error" role="alert">{t("serverBackup.failed", { when: when(status.failedAt) })}</p>}
     {status?.restoreFailed && !status.restore ? <p className="login-error" role="alert">{restoreFailure(status)}</p> : <LastRestoreNote last={status?.lastRestore}/>}
-    {status && <BackupList backups={status.backups} disabled={busy || status.running || Boolean(status.restore)} onRestore={setChosen}/>}
+    {status && <BackupList backups={status.backups} disabled={busy || status.running || Boolean(status.restore)} onRestore={setChosen} onDownload={setTaken}/>}
+    {added && <p role="status">{t("backupFile.uploaded")}</p>}
     {status && <p className="server-backup-folder">{t("serverBackup.folder", { folder: status.folder })}</p>}
     <p className="notice">{t("serverBackup.warning")}</p>
-    {lost ? <SettingsLoad failed onRetry={() => void act(() => api.backups())}/> : <div className="setting-actions"><button disabled={!status || busy || status.running || Boolean(status.restore)} onClick={() => void act(api.createBackup)}><Database/> {t("serverBackup.now")}</button></div>}
+    {lost ? <SettingsLoad failed onRetry={() => void act(() => api.backups())}/> : <div className="setting-actions"><button disabled={!status || busy || status.running || Boolean(status.restore)} onClick={() => void act(api.createBackup)}><Database/> {t("serverBackup.now")}</button>
+      <button disabled={!status || busy || Boolean(status.restore)} onClick={() => picker.current?.click()}><Upload/> {t("backupFile.fromFile")}</button>
+      <input ref={picker} className="file-input" type="file" aria-label={t("backupFile.fromFile")} onChange={(event) => {
+        const [picked] = event.target.files ?? [];
+        event.target.value = "";
+        if (picked) { setAdded(false); setFile(picked); }
+      }}/></div>}
+    {taken && <BackupDownloadDialog backup={taken} session={session} onClose={() => setTaken(null)}/>}
+    {file && <BackupUploadDialog file={file} onClose={() => setFile(null)} onUploaded={(next) => { setFile(null); setStatus(next); setAdded(true); }}/>}
     {chosen && <RestoreDialog key={chosen.name} backup={chosen} session={session} onClose={() => setChosen(null)}
-      onStarted={(started) => { setChosen(null); setStatus(started); setFollowed(started); }}/>}
+      onStarted={(started) => { setChosen(null); setAdded(false); setStatus(started); setFollowed(started); }}/>}
     {followed && <RestoreProgress started={followed} onClose={() => setFollowed(null)} onNews={setStatus}/>}
   </section>;
 }

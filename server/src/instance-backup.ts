@@ -27,6 +27,8 @@ export const MANIFEST_FILE = "backup.json";
 export const STATE_FILE = "state.json";
 const PARTIAL = ".partial-";
 const PARTIAL_NAME = /^\.partial-[0-9a-f]{12}$/;
+const UPLOAD = ".upload-";
+const UPLOAD_NAME = /^\.upload-[0-9a-f]{12}$/;
 const FORMAT = "stremio-offline-instance";
 const NAME = /^\d{4}-\d{2}-\d{2}_\d{6}$/;
 /** Folders of `DATA_PATH` that cannot be rebuilt; the others there are caches. These are read
@@ -46,6 +48,8 @@ export interface InstanceBackup {
   version: string;
   /** Taken by a restore, of the data it was about to replace. */
   beforeRestore?: true;
+  /** Came back as a file, from this server or another one. */
+  uploaded?: true;
 }
 /** What only the checks before a restore need to know. */
 export interface BackupManifest { schemaVersion?: number; files?: BackupFiles }
@@ -131,6 +135,17 @@ export async function sha256Of(file: string, signal?: AbortSignal): Promise<stri
   return hash.digest("hex");
 }
 
+/** Every file of a backup, by its place with forward slashes. Links are nobody's backup. */
+export async function filesIn(folder: string, prefix = ""): Promise<string[]> {
+  const found: string[] = [];
+  for (const entry of await readdir(path.join(folder, prefix), { withFileTypes: true })) {
+    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
+    if (entry.isDirectory()) found.push(...await filesIn(folder, name));
+    else if (entry.isFile()) found.push(name);
+  }
+  return found;
+}
+
 /** Copies a folder and notes each file under its place in the backup. */
 async function copyTree(from: string, to: string, name: string, files: BackupFiles, signal: AbortSignal): Promise<void> {
   const entries = await readdir(from, { withFileTypes: true }).catch((error: unknown) => {
@@ -160,6 +175,8 @@ async function copyTree(from: string, to: string, name: string, files: BackupFil
  *  that replaces the content of `DATA_PATH`; it appears under its name only once it is whole. */
 export class InstanceBackups {
   private current: Promise<InstanceBackup> | undefined;
+  /** The unfinished folder of an upload under way. */
+  private adopting: string | undefined;
   private failedAt: string | undefined;
   /** `failedAt` only means that the folder could not be read, so reading it again clears it. */
   private unreadable = false;
@@ -175,10 +192,10 @@ export class InstanceBackups {
     });
     const found = await Promise.all(names.filter((name) => NAME.test(name)).map(async (name) => {
       try {
-        const { format, createdAt, bytes, version, beforeRestore } = JSON.parse(await readFile(path.join(this.options.folder, name, MANIFEST_FILE), "utf8")) as Record<string, unknown>;
+        const { format, createdAt, bytes, version, beforeRestore, uploaded } = JSON.parse(await readFile(path.join(this.options.folder, name, MANIFEST_FILE), "utf8")) as Record<string, unknown>;
         // Somebody else's dated folder is neither offered nor pruned.
         if (format !== FORMAT || typeof createdAt !== "string" || Number.isNaN(Date.parse(createdAt))) return [];
-        return [{ name, createdAt, bytes: Number(bytes) || 0, version: String(version ?? ""), ...(beforeRestore === true ? { beforeRestore: true as const } : {}) }];
+        return [{ name, createdAt, bytes: Number(bytes) || 0, version: String(version ?? ""), ...(beforeRestore === true ? { beforeRestore: true as const } : {}), ...(uploaded === true ? { uploaded: true as const } : {}) }];
       } catch {
         return [];
       }
@@ -253,7 +270,7 @@ export class InstanceBackups {
     if (schedule === "off" || this.options.restoring?.()) return;
     // A clock set back leaves backups from the future; they say nothing about the last one.
     try {
-      const newest = (await this.listNow()).find((backup) => !backup.beforeRestore && !this.fromFuture(backup));
+      const newest = (await this.listNow()).find((backup) => !backup.beforeRestore && !backup.uploaded && !this.fromFuture(backup));
       if (newest && this.now() - Date.parse(newest.createdAt) < EVERY[schedule] - SLACK_MS) {
         await this.tell(this.options.onHealthy);
         return;
@@ -288,6 +305,64 @@ export class InstanceBackups {
     while (this.current) await this.current.catch(() => undefined);
     this.current = this.take(this.stopping.signal, true).finally(() => { this.current = undefined; });
     return this.current;
+  }
+
+  /** Puts a backup from outside among the others: `fill` unpacks it and says what it wrote, and it
+   *  appears only when it is whole. It takes the place of the last one that came this way. */
+  async adopt(fill: (folder: string) => Promise<BackupFiles>): Promise<InstanceBackup> {
+    const refuseDuringRestore = () => {
+      if (this.options.restoring?.()) throw new AppError("A backup is being restored.", "err.restoreRunning", 409);
+    };
+    refuseDuringRestore();
+    if (this.adopting) throw new AppError("Another backup is being uploaded.", "err.backupUploading", 409);
+    const { folder } = this.options;
+    this.adopting = `${UPLOAD}${randomBytes(6).toString("hex")}`;
+    const unfinished = path.join(folder, this.adopting);
+    try {
+      await mkdir(unfinished, { recursive: true, mode: 0o700 });
+      await this.sweepUploads();
+      const files = await fill(unfinished);
+      const manifest = await this.readForeign(unfinished, files);
+      refuseDuringRestore();
+      const others = await this.list();
+      if (others.some((backup) => backup.createdAt === manifest.createdAt && backup.version === manifest.version)) {
+        throw new AppError("This backup is in the list already.", "err.backupPresent", 409);
+      }
+      await writeFile(path.join(unfinished, MANIFEST_FILE), JSON.stringify(manifest, null, 2), { mode: 0o600 });
+      const name = await this.freeName(Date.parse(manifest.createdAt));
+      await rename(unfinished, path.join(folder, name));
+      await syncDirectory(folder);
+      for (const other of others) {
+        if (other.uploaded && other.name !== this.options.restoring?.()) await this.discard(other.name);
+      }
+      log("INFO", "A backup was uploaded", { name });
+      return { name, createdAt: manifest.createdAt, bytes: manifest.bytes, version: manifest.version, uploaded: true };
+    } catch (error) {
+      await rm(unfinished, { recursive: true, force: true }).catch(() => undefined);
+      throw error;
+    } finally {
+      this.adopting = undefined;
+    }
+  }
+
+  /** The manifest of a backup from outside, held against what was really unpacked. */
+  private async readForeign(folder: string, files: BackupFiles) {
+    const damaged = () => new AppError("The backup is damaged or incomplete.", "err.backupDamaged", 422);
+    let manifest: Record<string, unknown> | null;
+    try { manifest = JSON.parse(await readFile(path.join(folder, MANIFEST_FILE), "utf8")) as typeof manifest; } catch { throw damaged(); }
+    if (manifest?.format !== FORMAT || typeof manifest.createdAt !== "string") throw damaged();
+    const at = new Date(manifest.createdAt);
+    if (Number.isNaN(at.getTime()) || !NAME.test(nameOf(at))) throw damaged();
+    if (manifest.files !== undefined) {
+      if (typeof manifest.files !== "object" || manifest.files === null) throw damaged();
+      for (const [name, listed] of Object.entries(manifest.files as Record<string, Partial<BackupFiles[string]> | null>)) {
+        const found = Object.hasOwn(files, name) ? files[name] : undefined;
+        if (!found || found.bytes !== listed?.bytes || found.sha256 !== listed.sha256) throw damaged();
+      }
+    }
+    const bytes = Object.entries(files).reduce((sum, [name, file]) => name === MANIFEST_FILE ? sum : sum + file.bytes, 0);
+    const { beforeRestore: _before, ...rest } = manifest;
+    return { ...rest, createdAt: manifest.createdAt, version: String(manifest.version ?? ""), bytes, uploaded: true };
   }
 
   /** The folder name says the second, and two copies can end in the same one. */
@@ -396,6 +471,19 @@ export class InstanceBackups {
     for (const name of await readdir(this.options.folder)) {
       if (PARTIAL_NAME.test(name)) await rm(path.join(this.options.folder, name), { recursive: true, force: true });
     }
+    await this.sweepUploads();
+  }
+
+  private async sweepUploads(): Promise<void> {
+    for (const name of await readdir(this.options.folder)) {
+      if (UPLOAD_NAME.test(name) && name !== this.adopting) await this.discard(name);
+    }
+  }
+
+  private async discard(name: string): Promise<void> {
+    await rm(path.join(this.options.folder, name), { recursive: true, force: true }).catch((error: unknown) => {
+      log("WARN", "An old backup could not be removed", { name, reason: reasonOf(error) });
+    });
   }
 
   private fromFuture(backup: InstanceBackup): boolean { return Date.parse(backup.createdAt) > this.now(); }
@@ -405,13 +493,11 @@ export class InstanceBackups {
     const surplus = (backups: InstanceBackup[], kept: number) =>
       [...backups.filter((backup) => !this.fromFuture(backup)), ...backups.filter((backup) => this.fromFuture(backup))].slice(kept);
     for (const { name } of [
-      ...surplus(all.filter((backup) => !backup.beforeRestore), BACKUPS_KEPT),
+      ...surplus(all.filter((backup) => !backup.beforeRestore && !backup.uploaded), BACKUPS_KEPT),
       ...surplus(all.filter((backup) => backup.beforeRestore), SAFETY_COPIES_KEPT),
     ]) {
       if (name === this.options.restoring?.()) continue;
-      await rm(path.join(this.options.folder, name), { recursive: true, force: true }).catch((error: unknown) => {
-        log("WARN", "An old backup could not be removed", { name, reason: reasonOf(error) });
-      });
+      await this.discard(name);
     }
   }
 }

@@ -54,7 +54,7 @@ async function open(t: TestContext) {
     const { cookie } = await call("POST", "/auth/setup", { username: "ada", password: PASSWORD });
     return cookie;
   };
-  return { dataDir, boot, call, signIn, backUp, restore, setup };
+  return { dataDir, boot: Object.assign(boot, { current: () => server! }), call, signIn, backUp, restore, setup };
 }
 
 test("a backup, a change, a restore: the old state is back, the accounts are today's, and the way back works", async (t) => {
@@ -139,4 +139,34 @@ test("a server that cannot finish starting on the backup ends itself, so that so
   assert.equal(body.schedule, "off");
   assert.equal(body.lastRestore?.outcome, "rolledBack");
   assert.match(body.lastRestore?.reason ?? "", /updated_at/);
+});
+
+test("a backup downloaded from one server is uploaded to a new one and restored there", async (t) => {
+  const old = await open(t);
+  const cookie = await old.setup();
+  await old.call("PATCH", "/backups", { schedule: "daily" }, cookie);
+  const name = await old.backUp(cookie);
+  const link = await old.call<{ url: string }>("POST", `/backups/${name}/download`, { currentPassword: PASSWORD, filePassword: "for the file" }, cookie);
+  assert.equal(link.status, 201);
+  const place = link.body.url.slice("/api".length);
+  assert.equal((await old.call("GET", place)).status, 401);
+  const { base } = old.boot.current();
+  const file = Buffer.from(await (await fetch(`${base}/api${place}`, { headers: { cookie } })).arrayBuffer());
+
+  const fresh = await open(t);
+  await fresh.boot();
+  const { cookie: eve } = await fresh.call("POST", "/auth/setup", { username: "eve", password: PASSWORD });
+  const upload = async (password: string) => fetch(`${fresh.boot.current().base}/api/backups/upload`, {
+    method: "POST", headers: { cookie: eve, "content-type": "application/octet-stream" }, body: Buffer.concat([Buffer.from([0, password.length]), Buffer.from(password), file]),
+  });
+  assert.equal((await upload("not that one")).status, 400);
+  const answer = await upload("for the file");
+  assert.equal(answer.status, 201);
+  const [added] = (await answer.json() as Status).backups;
+  assert.equal(added!.uploaded, true);
+  await fresh.restore(added!.name, eve);
+  await fresh.boot();
+  assert.equal((await fresh.call("GET", "/auth/me", undefined, eve)).status, 401, "its own account is gone");
+  const ada = (await fresh.signIn("ada", PASSWORD)).cookie;
+  assert.equal((await fresh.call<{ schedule: string }>("GET", "/backups", undefined, ada)).body.schedule, "daily");
 });

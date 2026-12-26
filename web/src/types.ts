@@ -783,7 +783,7 @@ export interface InstanceBackupStatus {
   restoreFailed?: { name: string; error: string; messageKey?: string; vars?: Record<string, string | number> };
   lastRestore?: LastRestore;
 }
-export interface InstanceBackup { name: string; createdAt: string; bytes: number; version: string; beforeRestore?: true }
+export interface InstanceBackup { name: string; createdAt: string; bytes: number; version: string; beforeRestore?: true; uploaded?: true }
 export type RestoreStep = "checking" | "saving" | "preparing" | "restarting";
 export interface LastRestore { backup: { name: string; createdAt: string; version: string }; safetyCopy: string; at: string; outcome: "restored" | "rolledBack" | "notStarted" }
 export interface RestorePreview extends InstanceBackup { sameServer: boolean; returning: string[]; newer: string[]; administrators: string[]; signInsLost: boolean }

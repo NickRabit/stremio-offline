@@ -1,4 +1,5 @@
-import type { Server } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
+import type { RequestHandler } from "express";
 
 /** A narrow view of `process.parentPort`, the channel Electron adds to a utility process. */
 export interface UtilityParentPort {
@@ -46,6 +47,24 @@ export function reportProgress(parentPort: UtilityParentPort | null = utilityPar
   parentPort?.postMessage({ type: "progress" });
 }
 
+const UPLOAD_LIMIT_MS = 60 * 60_000;
+const BODY_LIMIT_MS = 5 * 60_000;
+const timers = new WeakMap<IncomingMessage, NodeJS.Timeout>();
+
+/** Node's own limit is as long as the longest upload needs, so every other request is held to five
+ *  minutes here: anybody can begin one, signed in or not. */
+export const bodyTimeLimit = (ms = BODY_LIMIT_MS): RequestHandler => (req, _res, next) => {
+  if (req.headers["transfer-encoding"] !== undefined || Number(req.headers["content-length"]) > 0) {
+    const timer = setTimeout(() => { if (!req.complete) req.destroy(); }, ms).unref();
+    timers.set(req, timer);
+    req.once("close", () => clearTimeout(timer));
+  }
+  next();
+};
+
+/** For a route that knows who is asking and expects a big body. */
+export const allowLongBody = (req: IncomingMessage): void => clearTimeout(timers.get(req));
+
 /** Tells the desktop shell that the coming end of this process is a restart, not a crash. */
 export function announceRestart(parentPort: UtilityParentPort | null = utilityParentPort()): void {
   parentPort?.postMessage({ type: "restarting" });
@@ -85,6 +104,8 @@ export function startServer(options: StartServerOptions): Promise<BoundServer> {
       parentPort?.postMessage({ type: "ready", port: bound.port, address: bound.address });
       resolve({ server, port: bound.port, address: bound.address });
     });
+    // Node cuts a request off after five minutes, and an uploaded backup may take longer on a slow line.
+    server.requestTimeout = UPLOAD_LIMIT_MS;
     server.once("error", fail);
   });
 }

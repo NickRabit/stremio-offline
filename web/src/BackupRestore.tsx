@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { RotateCcw, X } from "lucide-react";
+import { Download, RotateCcw, X } from "lucide-react";
 import { api, ApiError, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
@@ -25,14 +25,15 @@ export const RESTORE_STEPS: Record<RestoreStep, MessageKey> = {
 };
 
 /** The server's own backups, each with the way back to it. */
-export function BackupList({ backups, disabled, onRestore }: { backups: InstanceBackup[]; disabled: boolean; onRestore(backup: InstanceBackup): void }) {
+export function BackupList({ backups, disabled, onRestore, onDownload }: { backups: InstanceBackup[]; disabled: boolean; onRestore(backup: InstanceBackup): void; onDownload(backup: InstanceBackup): void }) {
   if (!backups.length) return null;
   return <ul className="server-backup-list" aria-label={t("serverBackup.list")}>
     {backups.map((backup) => <li key={backup.name}>
       <div>
         <strong>{when(backup.createdAt)}</strong>
-        <small>{[backup.beforeRestore && t("serverBackup.beforeRestore"), bytes(backup.bytes), t("serverBackup.version", { version: backup.version })].filter(Boolean).join(" · ")}</small>
+        <small>{[backup.beforeRestore && t("serverBackup.beforeRestore"), backup.uploaded && t("serverBackup.uploaded"), bytes(backup.bytes), t("serverBackup.version", { version: backup.version })].filter(Boolean).join(" · ")}</small>
       </div>
+      <button className="server-backup-download" disabled={disabled} title={t("backupFile.download")} aria-label={t("serverBackup.downloadFrom", { when: when(backup.createdAt) })} onClick={() => onDownload(backup)}><Download/></button>
       <button disabled={disabled} aria-label={t("serverBackup.restoreFrom", { when: when(backup.createdAt) })} onClick={() => onRestore(backup)}><RotateCcw/> {t("serverBackup.restore")}</button>
     </li>)}
   </ul>;

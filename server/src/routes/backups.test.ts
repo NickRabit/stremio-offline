@@ -1,21 +1,23 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { connect } from "node:net";
 import type { AddressInfo } from "node:net";
 import { test, type TestContext } from "node:test";
 import express from "express";
 import { hashPassword } from "../auth.js";
 import { AppError, messageKeyOf } from "../errors.js";
 import type { InstanceBackups } from "../instance-backup.js";
+import type { BackupTransfer } from "../backup-transfer.js";
 import type { InstanceRestores } from "../instance-restore.js";
 import type { State, Store } from "../store.js";
 import type { UserRecord } from "../users.js";
 import { TOTP_STEP_SECONDS, totpAt } from "../totp.js";
 import { registerBackupRoutes } from "./backups.js";
 
-async function mount(t: TestContext) {
+async function mount(t: TestContext, uploadIdleMs?: number) {
   const admin = { id: "usr_1", username: "ada", role: "admin", secret: "s", passwordHash: await hashPassword("right") } as UserRecord;
   const state = { users: [{ ...admin }], settings: {} } as unknown as State;
-  const calls = { writes: 0, created: 0, restored: [] as string[], verified: 0, slow: 0 };
+  const calls = { writes: 0, created: 0, restored: [] as string[], verified: 0, slow: 0, tickets: [] as string[][], received: [] as Array<[string, number]> };
   let fail = false;
   const app = express();
   app.use(express.json());
@@ -32,6 +34,20 @@ async function mount(t: TestContext) {
       checkWithin: async (name: string) => { if (calls.slow-- > 0) return undefined; if (name !== "one") throw new AppError("Gone.", "err.backupGone", 404); return { name, sameServer: true }; },
       start: async (name: string) => { calls.restored.push(name); },
     } as unknown as InstanceRestores,
+    uploadIdleMs,
+    currentSession: () => ({ sid: "sid" }) as never,
+    transfer: {
+      ticketFor: async (...given: string[]) => { calls.tickets.push(given); return { id: "t1", filename: "x.sobackup" }; },
+      open: async (id: string, sid: string) => {
+        if (id !== "t1" || sid !== "sid") throw new AppError("Expired.", "err.downloadTicketExpired", 404);
+        return { filename: "x.sobackup", bytes: 6, content: (async function* () { yield Buffer.from("abc"); if (fail) throw new Error("gone"); yield Buffer.from("def"); })() };
+      },
+      receive: async (file: AsyncIterable<Buffer>, password: string) => {
+        let bytes = 0;
+        for await (const piece of file) { bytes += piece.length; if (password === "wrong") throw new AppError("Wrong.", "err.backupPasswordWrong", 400); }
+        calls.received.push([password, bytes]);
+      },
+    } as unknown as BackupTransfer,
     verifyAccount: async (_id, verify) => { calls.verified += 1; await verify(); },
   });
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
@@ -43,7 +59,10 @@ async function mount(t: TestContext) {
   const request = (method: string, body?: unknown, place = "") => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/backups${place}`, {
     method, headers: { "content-type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
   });
-  return { admin, state, calls, request, failNext: () => { fail = true; } };
+  const upload = (password: string, bytes: number) => fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/backups/upload`, {
+    method: "POST", headers: { "content-type": "application/octet-stream" }, body: Buffer.concat([Buffer.from([0, password.length]), Buffer.from(password), Buffer.alloc(bytes)]),
+  });
+  return { admin, state, calls, request, port: () => (server.address() as AddressInfo).port, upload, failNext: () => { fail = true; } };
 }
 
 test("the schedule is saved once and an unknown one is refused", async (t) => {
@@ -123,4 +142,47 @@ test("an account with two-factor sign-in needs a code as well, and each code wor
   assert.equal(await ask(code), "restored");
   assert.equal(await ask(code), "err.badCode");
   assert.equal(calls.restored.length, 1);
+});
+
+test("a download asks for the account's password and one for the file, and answers with a link", async (t) => {
+  const { calls, request } = await mount(t);
+  assert.equal((await request("POST", { currentPassword: "right", filePassword: "short" }, "/one/download")).status, 400);
+  assert.equal((await request("POST", { currentPassword: "wrong", filePassword: "long enough" }, "/one/download")).status, 400);
+  assert.deepEqual(calls.tickets, []);
+  const answer = await request("POST", { currentPassword: "right", filePassword: "long enough" }, "/one/download");
+  assert.equal(answer.status, 201);
+  assert.deepEqual(await answer.json(), { url: "/api/backups/files/t1", filename: "x.sobackup" });
+  assert.deepEqual(calls.tickets, [["one", "sid", "long enough"]]);
+});
+
+test("the file is an attachment nobody caches, and one that breaks off does not look whole", async (t) => {
+  const { request, failNext } = await mount(t);
+  const answer = await request("GET", undefined, "/files/t1");
+  assert.equal(answer.headers.get("content-disposition"), 'attachment; filename="x.sobackup"');
+  assert.equal(answer.headers.get("content-length"), "6");
+  assert.equal(answer.headers.get("cache-control"), "private, no-store");
+  assert.equal(await answer.text(), "abcdef");
+  assert.equal((await request("GET", undefined, "/files/t2")).status, 404);
+  failNext();
+  await assert.rejects(request("GET", undefined, "/files/t1").then((broken) => broken.text()));
+});
+
+test("an upload is read as it comes, and a refused one is still answered", async (t) => {
+  const { calls, upload } = await mount(t);
+  assert.equal((await upload("good one", 5_000_000)).status, 201);
+  assert.deepEqual(calls.received, [["good one", 5_000_000]]);
+  const refused = await upload("wrong", 20_000_000);
+  assert.equal(refused.status, 400);
+  assert.deepEqual(await refused.json(), { messageKey: "err.backupPasswordWrong" });
+  assert.equal((await upload("", 10)).status, 400);
+});
+
+test("an upload that went silent is ended, so the next one gets its turn", async (t) => {
+  const { port } = await mount(t, 100);
+  const socket = connect(port(), "127.0.0.1");
+  t.after(() => socket.destroy());
+  socket.on("error", () => undefined);
+  socket.write("POST /api/backups/upload HTTP/1.1\r\nhost: x\r\ncontent-type: application/octet-stream\r\ncontent-length: 1000000\r\n\r\n");
+  socket.write(Buffer.concat([Buffer.from([0, 4]), Buffer.from("good"), Buffer.alloc(1000)]));
+  await once(socket, "close");
 });

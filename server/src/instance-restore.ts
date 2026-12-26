@@ -1,9 +1,9 @@
 import { constants } from "node:fs";
-import { chmod, copyFile, lstat, mkdir, readFile, readdir, rm, stat } from "node:fs/promises";
+import { chmod, copyFile, lstat, mkdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { AppError, messageKeyOf } from "./errors.js";
 import { syncDirectory } from "./fs-retry.js";
-import { DATABASE_FILE, freeBytesAt, sha256Of, STATE_FILE, type BackupManifest, type InstanceBackup, type InstanceBackups } from "./instance-backup.js";
+import { DATABASE_FILE, filesIn, freeBytesAt, sha256Of, STATE_FILE, type BackupManifest, type InstanceBackup, type InstanceBackups } from "./instance-backup.js";
 import { log } from "./logger.js";
 import { MEDIA_SERVER_KEY_NAME, MEDIA_SERVER_SECRETS_DIRECTORY, TRACKER_SECRETS_DIRECTORY } from "./prepare-media-key.js";
 import { returningAccounts, sharesAccounts } from "./restore-accounts.js";
@@ -71,17 +71,6 @@ export function isNewerVersion(version: string, than: string): boolean {
   if (!left || !right) return false;
   const at = left.findIndex((part, index) => part !== right[index]);
   return at !== -1 && left[at]! > right[at]!;
-}
-
-/** Every file of a backup, by its place with forward slashes. Links are nobody's backup. */
-async function filesIn(folder: string, prefix = ""): Promise<string[]> {
-  const found: string[] = [];
-  for (const entry of await readdir(path.join(folder, prefix), { withFileTypes: true })) {
-    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) found.push(...await filesIn(folder, name));
-    else if (entry.isFile()) found.push(name);
-  }
-  return found;
 }
 
 const sameBytes = async (left: string, right: string) => {

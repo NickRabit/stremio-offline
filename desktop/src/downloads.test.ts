@@ -10,6 +10,7 @@ test("a ticket of the active server handed to its own page is recognized", () =>
     ticket("/api/device-download/Az09_-"),
     ticket(`/api/device-download/${"a".repeat(64)}`),
     ticket("/api/device-download/1"),
+    ticket("/api/backups/files/Az09_-"),
   ];
   for (const url of accepted) assert.equal(isDeviceTicketDownload(url, SERVER, SERVER), true, url);
 });

@@ -580,6 +580,21 @@ export const api = {
   },
   restoreBackup: (name: string, body: { currentPassword: string; code?: string; recoveryCode?: string }) =>
     request<InstanceBackupStatus>(`/api/backups/${encodeURIComponent(name)}/restore`, { method: "POST", body: JSON.stringify(body) }),
+  downloadBackup: async (name: string, body: { currentPassword: string; code?: string; recoveryCode?: string; filePassword: string }, signal?: AbortSignal) => {
+    openTicket(await request<{ url: string; filename: string }>(`/api/backups/${encodeURIComponent(name)}/download`, { method: "POST", body: JSON.stringify(body), signal }));
+  },
+  /** The password goes in front of the file, with its length: an address or a header may end up in a log. */
+  uploadBackup: async (file: File, password: string, signal?: AbortSignal) => {
+    const secret = new TextEncoder().encode(password);
+    const body = new Blob([new Uint8Array([secret.length >> 8, secret.length & 255]), secret, file]);
+    try {
+      return await request<InstanceBackupStatus>("/api/backups/upload", { method: "POST", body, headers: { "content-type": "application/octet-stream" }, timeoutMs: 60 * 60_000, signal });
+    } catch (error) {
+      // This server has no limit of its own, so it is something on the way.
+      if (error instanceof ApiError && error.status === 413) throw new ApiError(t("backupFile.tooBig"), 413);
+      throw error;
+    }
+  },
   previewSettingsImport: (backup: unknown) => request<SettingsImportPreview>("/api/settings/import/preview", { method: "POST", body: JSON.stringify(backup), timeoutMs: 120_000 }),
   /** `skipMissing` restores without the addons that do not answer; otherwise they stop it. */
   importSettings: (backup: unknown, skipMissing = false) => request<{ settings: Settings; addons: Addon[]; remapped: number }>(`/api/settings/import${skipMissing ? "?skipMissing=1" : ""}`, { method: "POST", body: JSON.stringify(backup), timeoutMs: 120_000 }),
@@ -1041,14 +1056,18 @@ export const api = {
 export async function saveToDevice(payload: { title?: string; stream?: Stream; media?: Record<string, unknown>; path?: string }) {
   const stream = payload.stream ?? (payload.path ? await api.librarySource(payload.path) : undefined);
   const prepared = await api.prepareDeviceDownload({ ...payload, stream });
+  openTicket(prepared);
+  return prepared.filename;
+}
+
+function openTicket({ url, filename }: { url: string; filename: string }): void {
   const link = document.createElement("a");
-  link.href = prepared.url;
-  link.download = prepared.filename;
+  link.href = url;
+  link.download = filename;
   link.hidden = true;
   document.body.appendChild(link);
   link.click();
   link.remove();
-  return prepared.filename;
 }
 
 /** The download has to be the log the viewer is looking at, filters and all. */
