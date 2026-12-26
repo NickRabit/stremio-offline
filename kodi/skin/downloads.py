@@ -20,9 +20,9 @@ def _row(focused):
     out += image(20, 20, 82, 124, "$INFO[ListItem.Art(poster)]", '<aspectratio scalediffuse="false">scale</aspectratio>')
     out += label(130, 22, 860, 40, "font13", TEXT, "[B]$INFO[ListItem.Label][/B]")
     known = " | ".join(tone % name for name in ("downloading", "waiting", "failed"))
-    for name, color in (("downloading", GREEN), ("waiting", GOLD), ("failed", RED)):
-        out += label(1010, 26, 300, 34, "font12", color, "[B]%s[/B]" % prop % "status", "<align>right</align><visible>%s</visible>" % tone % name)
-    out += label(1010, 26, 300, 34, "font12", MUTED, prop % "status", "<align>right</align><visible>!(%s)</visible>" % known)
+    for name, color, left in (("downloading", GREEN, 1010), ("waiting", GOLD, 1010), ("failed", RED, 1320)):
+        out += label(left, 26, 300, 34, "font12", color, "[B]%s[/B]" % prop % "status", "<align>right</align><visible>%s</visible>" % tone % name)
+    out += label(1010, 26, 300, 34, "font12", MUTED, prop % "status", "<align>right</align><visible>![%s]</visible>" % known)
     moving = "<visible>!String.IsEmpty(ListItem.Property(moving))</visible>"
     out += label(130, 68, 1180, 34, "font12", MUTED, "$INFO[ListItem.Label2]", moving) + label(
         130, 68, 1490, 34, "font12", MUTED, "$INFO[ListItem.Label2]", "<visible>String.IsEmpty(ListItem.Property(moving))</visible>")

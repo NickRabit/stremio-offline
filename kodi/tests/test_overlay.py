@@ -102,5 +102,13 @@ class OverlaySkinTest(unittest.TestCase):
             walk(one)
 
 
+class ConditionTest(unittest.TestCase):
+    def test_conditions_group_with_the_brackets_kodi_knows(self):
+        from skin import browse, downloads, home, pair, person, profiles, search, title
+        for page in (browse, downloads, home, pair, person, profiles, search, title, skin):
+            for one in ElementTree.fromstring(page.xml()).iter("visible"):
+                self.assertNotRegex(one.text or "", r"(^|[!+|\[]\s*)\(", page.__name__)
+
+
 if __name__ == "__main__":
     unittest.main()
