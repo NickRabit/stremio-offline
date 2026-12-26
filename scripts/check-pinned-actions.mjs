@@ -6,14 +6,15 @@ import { join, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseAllDocuments } from "yaml";
 
-/** Whether one `uses:` value can change without the file changing. */
+/** Whether one `uses:` value can change without the file changing. A local action counts as pinned
+ *  only under `.github`, where `actionFiles` reads what it runs. */
 export function isMutable(reference) {
-  if (reference.startsWith("./")) return false;
+  if (reference.startsWith("./")) return !reference.startsWith("./.github/") || reference.split("/").includes("..");
   if (reference.startsWith("docker://")) return !/@sha256:[0-9a-fA-F]{64}$/.test(reference);
   return !/@[0-9a-fA-F]{40}$/.test(reference);
 }
 
-/** Every `uses:` value in a YAML source, however it is written: block or flow mappings, quoted
+/** Every `uses:` value, and every `docker://` image of an action manifest, in a YAML source, however it is written: block or flow mappings, quoted
  *  keys, values on the next line. A key whose value is not a string is reported as it is. */
 export function mutableReferences(source) {
   const found = [];
@@ -23,6 +24,8 @@ export function mutableReferences(source) {
     for (const [key, value] of Object.entries(node)) {
       if (key === "uses") {
         if (typeof value !== "string" || isMutable(value.trim())) found.push(String(value));
+      } else if (key === "image" && typeof value === "string" && value.trim().startsWith("docker://")) {
+        if (isMutable(value.trim())) found.push(value);
       } else {
         visit(value);
       }
@@ -55,7 +58,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   const problems = actionFiles(root).flatMap((file) =>
     mutableReferences(readFileSync(file, "utf8")).map((reference) => `${relative(root, file)}: ${reference}`));
   if (problems.length) {
-    console.error(`Pin these to a commit SHA (an image to a sha256 digest), with the version in a comment:\n${problems.join("\n")}`);
+    console.error(`Pin these to a commit SHA (an image to a sha256 digest), with the version in a comment, and keep local actions under .github:\n${problems.join("\n")}`);
     process.exit(1);
   }
 }
