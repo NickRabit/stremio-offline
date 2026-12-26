@@ -42,7 +42,7 @@ import type { ScrobbleReport } from "../trackers/scrobble.js";
 import type { TrackerProvider } from "../trackers/types.js";
 import { isTitleRating, ratingOf, TITLE_RATING_LIMIT, withRating } from "../title-rating.js";
 import {
-  droppedIndex, effectiveTitleStatus, isTitleStatus, storedStatusOf, titleStatusKey,
+  droppedIndex, effectiveTitleStatus, isTitleStatus, storedStatusOf, titleStatusKey, withoutStatusesBefore,
   type StoredTitleStatus, type TitleStatusAnswer,
 } from "../title-status.js";
 
@@ -499,18 +499,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
    *  library's titles; a catalogue title's does not. */
   const localStatusMemo = async (ids: readonly string[]): Promise<TitleStatusMemo | undefined> =>
     ids[0]?.startsWith("local:") ? { units: await libraryUnits() } : undefined;
-  /** Removes the explicit statuses of a title that are older than `at`: a manual watched mark
-   *  takes over from them, and an unmark after it must not bring an older choice back. */
   const retireStatusesBefore = (data: UserData, type: "movie" | "series", ids: readonly string[], at: Date): void => {
-    const all = titleStatusOf(data);
-    let next: Record<string, StoredTitleStatus> | undefined;
-    for (const [key, entry] of Object.entries(all)) {
-      if (!key.startsWith(`${type}:`) || !(Date.parse(entry.updatedAt) < at.getTime())) continue;
-      const related = ids.some((id) => key === titleStatusKey(type, id)) || entry.ids.some((id) => ids.includes(id));
-      if (!related) continue;
-      next ??= { ...all };
-      delete next[key];
-    }
+    const next = withoutStatusesBefore(titleStatusOf(data), type, ids, at);
     if (next) data.titleStatus = next;
   };
   const titleStatusOfIds = (

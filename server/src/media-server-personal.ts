@@ -20,6 +20,7 @@ import { carryMovedTitles, releaseGoneTitles } from "./media-server-retention.js
 import { ResourceError } from "./media-resources.js";
 import type { State, Store } from "./store.js";
 import { isTitleRating, ratingOf, withRating } from "./title-rating.js";
+import { withoutStatusesBefore, type StoredTitleStatus } from "./title-status.js";
 import { emptyUserData, findUserById, type UserData, type UserRecord } from "./users.js";
 
 /** What one account sees for one verified remote item. Never carries a URL, token, seal or
@@ -552,9 +553,11 @@ export class MediaServerPersonal {
 
   /** `titleOfPath`, when given, reads which title a starred library path stands for, so clearing a
    *  remote title's star clears the library copies' stars of that title too. It is read before a
-   *  write, because the reading waits on the library's units. */
+   *  write, because the reading waits on the library's units. `titleIds` names a title by every id
+   *  known for it now, which may be more than were known when something was kept under one. */
   constructor(private readonly store: Store, private readonly manager: MediaServerManager,
-    private readonly titleOfPath?: () => Promise<(path: string) => string | undefined>) {}
+    private readonly titleOfPath?: () => Promise<(path: string) => string | undefined>,
+    private readonly titleIds: (type: "movie" | "series", id: string) => string[] = (_type, id) => [id]) {}
 
   /** Called when a mark waits for its server. */
   onUnsent?: () => void;
@@ -778,7 +781,12 @@ export class MediaServerPersonal {
         if (!ratings) throw new MediaServerError("busy", "There is no room for another rating.");
         if (noteUnsentRating(next.mediaConnections ?? [], resolved.userId, map, as.type, as.ids)) this.onUnsent?.();
       }
-      next.userData = { ...(next.userData ?? {}), [resolved.userId]: { ...data, remoteMedia: map, watchlist, favorites, ...(ratings ? { ratings } : {}) } };
+      // A film marked here is a film marked: the status chosen before it gives way, as it does for a
+      // mark made in the catalogue. A show's status follows its episodes' history, which is not here.
+      const titleStatus = patch.watched === true && !stored?.watched && built.title?.type === "movie"
+        ? withoutStatusesBefore((data.titleStatus ?? {}) as Record<string, StoredTitleStatus>, "movie", this.titleIds("movie", built.title.id), new Date())
+        : undefined;
+      next.userData = { ...(next.userData ?? {}), [resolved.userId]: { ...data, remoteMedia: map, watchlist, favorites, ...(ratings ? { ratings } : {}), ...(titleStatus ? { titleStatus } : {}) } };
       state = stateOf(validRecord(map[resolved.key]) ?? built, watchlist, ratings);
     };
     const progressOnly = patch.position !== undefined || patch.duration !== undefined || patch.mediaSourceId !== undefined;

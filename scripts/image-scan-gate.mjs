@@ -48,6 +48,13 @@ export function assertAttestations(manifest) {
   if (missing.length) throw new Error(`the image was pushed without: ${missing.join(", ")}`);
 }
 
+/** The findings the policy blocks on, in an image or in the TV app's dependencies. */
+export const blockingFindings = (results) => results.flatMap((result) => result.Vulnerabilities ?? [])
+  .filter((item) => BLOCKING.has(item.Severity) && (item.FixedVersion || item.Status === "fixed"));
+
+export const describeFinding = (item) =>
+  `${item.Severity} ${item.VulnerabilityID} ${item.PkgName} ${item.InstalledVersion}, fixed in ${item.FixedVersion}`;
+
 /** Checks that a Trivy report is a complete scan of `image@digest`; returns the evidence and what blocks. */
 export function evaluateReport({ report, scanner, image, digest, platform }) {
   assertDigest(digest, "the scanned image");
@@ -65,8 +72,7 @@ export function evaluateReport({ report, scanner, image, digest, platform }) {
   }
   const database = scanner?.VulnerabilityDB?.UpdatedAt;
   if (!scanner?.Version || !database) throw new Error("the scanner or its vulnerability database is not identified");
-  const blocking = results.flatMap((result) => result.Vulnerabilities ?? [])
-    .filter((item) => BLOCKING.has(item.Severity) && (item.FixedVersion || item.Status === "fixed"));
+  const blocking = blockingFindings(results);
   return { evidence: { platform, digest, scanner: scanner.Version, database, blocking: blocking.length }, blocking };
 }
 
@@ -101,9 +107,7 @@ const commands = {
       report: readJson(reportFile), scanner: readJson(scannerFile), image, digest, platform,
     });
     if (blocking.length) {
-      for (const item of blocking) {
-        console.error(`${item.Severity} ${item.VulnerabilityID} ${item.PkgName} ${item.InstalledVersion}, fixed in ${item.FixedVersion}`);
-      }
+      for (const item of blocking) console.error(describeFinding(item));
       throw new Error(`${blocking.length} fixable HIGH or CRITICAL vulnerabilities in ${platform} ${digest}`);
     }
     writeFileSync(evidenceFile, `${JSON.stringify(evidence)}\n`);

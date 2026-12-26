@@ -2,6 +2,7 @@
 
 from datetime import date
 
+BADGES = ("age", "imdb", "tmdb", "fresh", "rotten", "mc-good", "mc-mixed", "mc-bad", "letterboxd")
 ORDER = ("creator", "director", "cast", "writer", "novel")
 VIDEO_KINDS = {"trailer": "trailer", "teaser": "teaser", "clip": "clip", "featurette": "featurette", "behindTheScenes": "behind_the_scenes"}
 
@@ -29,30 +30,26 @@ def votes(value, comma=False):
     return "{:,}".format(int(value)).replace(",", "\u00a0" if comma else ",")
 
 
-def _pill(color, name, value):
-    return "[COLOR %s]%s[/COLOR]  %s" % (color, name, value)
-
-
 def pills(extras, fallback=None, comma=False):
-    """The age rating, then every score out of ten."""
+    """The age rating and every score out of ten: {badge: words}. The badges are drawn in `skin/title.py`."""
     extras = _dict(extras)
-    ratings, out = _dict(extras.get("ratings")), []
+    ratings, out = _dict(extras.get("ratings")), {}
     if str(extras.get("ageRating") or "").strip():
-        out.append(str(extras["ageRating"]).strip())
+        out["age"] = str(extras["ageRating"]).strip()
     imdb = str(ratings.get("imdb") or fallback or "").strip()
     if imdb:
-        out.append(_pill("FFE9B560", "IMDb", score(imdb, comma)))
+        out["imdb"] = score(imdb, comma)
     if ratings.get("tmdb") is not None:
         count = ratings.get("tmdbVotes")
-        out.append(_pill("FF01B4E4", "TMDB", score(ratings["tmdb"], comma) + (" · " + votes(count, comma) if count else "")))
+        out["tmdb"] = score(ratings["tmdb"], comma) + (" · " + votes(count, comma) if count else "")
     if ratings.get("rottenTomatoes") is not None:
         value = ratings["rottenTomatoes"]
-        out.append(_pill("FF0AC855" if value < 60 else "FFFA320A", "RT", score(value / 10, comma)))
+        out["rotten" if value < 60 else "fresh"] = score(value / 10, comma)
     if ratings.get("metacritic") is not None:
         value = ratings["metacritic"]
-        out.append(_pill("FF00CE7A" if value >= 61 else "FFFFBD3F" if value >= 40 else "FFFF6874", "MC", score(value / 10, comma)))
+        out["mc-good" if value >= 61 else "mc-mixed" if value >= 40 else "mc-bad"] = score(value / 10, comma)
     if ratings.get("letterboxd") is not None:
-        out.append(_pill("FFFF8000", "Letterboxd", score(ratings["letterboxd"] * 2, comma)))
+        out["letterboxd"] = score(ratings["letterboxd"] * 2, comma)
     return out
 
 

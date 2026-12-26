@@ -138,6 +138,11 @@ dependencies {
   implementation(libs.coil.network.okhttp)
   implementation(libs.coil.network.cache.control)
   implementation(libs.coil.svg)
+  constraints {
+    implementation(libs.guava) {
+      because("Media3 1.11.1 asks for 33.3.1, which CVE-2026-102554 affects")
+    }
+  }
   coreLibraryDesugaring(libs.desugar.jdk.libs)
 
   debugImplementation(libs.androidx.compose.ui.test.manifest)

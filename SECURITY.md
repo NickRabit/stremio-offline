@@ -31,11 +31,16 @@ not be treated as a vulnerability will follow once the report is understood.
   protection can stop a detected secret before it enters the repository.
 - GitHub CodeQL scans the JavaScript and TypeScript workspaces and the
   workflows (`.github/workflows/codeql.yml`).
-- zizmor checks the workflows on every pull request.
-- A weekly workflow builds the final runtime image and scans its operating
-  system packages and bundled libraries with Trivy. Fixable `HIGH` and
-  `CRITICAL` findings fail the workflow after the SARIF report has been
-  uploaded to code scanning.
+- zizmor and actionlint check the workflows on every pull request. actionlint
+  also runs shellcheck over the scripts inside them.
+- A weekly workflow builds the final runtime image for `linux/amd64` and
+  `linux/arm64` and scans its operating system packages and bundled libraries
+  with Trivy. Fixable `HIGH` and `CRITICAL` findings fail the workflow after the
+  SARIF report has been uploaded to code scanning.
+- Trivy checks the libraries inside the Android TV app with the same policy, for
+  every change to the app, every week and before a release
+  (`.github/workflows/android-dependencies.yml`). Gradle lists what goes into the
+  release APK, and a scan that leaves any of it out fails.
 - A release scans the `linux/amd64` and `linux/arm64` images with the same
   policy, at the digests it is about to publish. No tag and no GitHub Release
   appears until both scans have passed.
@@ -46,20 +51,26 @@ summaries or ordinary artifacts. Suppress a finding only with a narrow scanner
 rule that records the reason, owner and review or expiry date. A scanner
 failure or an incomplete upload is not a clean result.
 
-What the checks do not cover: CodeQL does not read Kotlin or Swift. The weekly
-Trivy run builds a fresh `linux/amd64` image only; arm64 is scanned when a
-release is made. Trivy reads the image's Ubuntu packages and Node.js packages.
-It does not recognise the Node.js program itself, which is copied into the
-image, or the libraries bundled into the web interface. Nothing scans the
-desktop installers or the Android TV app. The Trivy policy leaves out
+What the checks do not cover: no scanner reads the Kotlin code of the Android TV
+app. CodeQL supports Kotlin only up to 2.4.2x and only while watching a real
+build, and the app is built with a newer Kotlin; the
+[roadmap](docs/roadmap.md#security-assurance-and-release-supply-chain) says what
+it waits for. CodeQL does not read the Python of the Kodi add-on either. The
+weekly scan builds fresh images from `main`; it does not scan the images already
+published. Trivy reads the image's Ubuntu packages and Node.js packages. It does
+not recognise the Node.js program itself, which is copied into the image, or the
+libraries bundled into the web interface. For the Android TV app it reads the
+libraries that go into the APK, not the plugins that build it. Nothing scans the
+desktop installers. The Trivy policy leaves out
 vulnerabilities without a fix and fails on every remaining `HIGH` or
 `CRITICAL` finding, new or old.
 
 To update the scanner, review the Trivy action release and its pinned setup
 dependency, update the action commit and commented version, review the selected
 Trivy version and its release notes, then run **Security scan** manually before
-merging. `security.yml` and `image.yml` have to name the same version; a test
-in CI compares them. The vulnerability database updates on every run. GitHub can delay a
+merging. `security.yml`, `image.yml` and `android-dependencies.yml` have to name the
+same version; a test in CI compares them. Dependabot does not update the versions
+of zizmor and actionlint in `ci.yml`. The vulnerability database updates on every run. GitHub can delay a
 scheduled run or disable schedules after a period without repository activity,
 so maintainers should also run the workflow manually after quiet periods and
 check the latest successful run.
