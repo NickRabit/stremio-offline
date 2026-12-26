@@ -134,6 +134,10 @@ extension Client {
     public func subtitle(_ id: String, language: String?) async throws -> String {
         String(decoding: try await data("/api/subtitle" + at(id) + query(["lang": language])), as: UTF8.self)
     }
+    public func timing(_ playback: String, subtitle: String, language: String?, sound: Int, label: String) async throws -> JSON {
+        try await json("/api/playback" + at(playback, "subtitle-sync"), .object(["subtitleId": .string(subtitle), "audioTrack": .number(Double(sound)), "label": .string(label)]
+            .merging(language.map { ["lang": .string($0)] } ?? [:]) { $1 }), timeout: 180)
+    }
     public func segments(_ key: String) async throws -> JSON {
         guard let question = Segments.question(key) else { return .null }
         return try await json(question, timeout: 10)

@@ -14,14 +14,18 @@ struct PlayerPage: View {
     @State private var strip = false
     @State private var panel: Panel?
     @State private var touched = 0
+    @State private var fills: Bool
+    @State private var zoom: Int
     @FocusState private var focus: Control?
 
-    enum Panel: String, Identifiable { case tracks, sources, chapters; var id: String { rawValue } }
-    enum Control: Hashable { case picture, timeline, back, play, forward, tracks, sources, chapters, next, skip }
+    enum Panel: String, Identifiable { case tracks, sources, quality, chapters, facts; var id: String { rawValue } }
+    enum Control: Hashable { case picture, timeline, back, play, forward, tracks, sources, quality, chapters, next, skip, facts }
 
     init(_ session: Session, _ title: TitleModel, _ order: PlayOrder) {
         let engine = SystemEngine()
         self.title = title
+        _fills = State(initialValue: session.client.device[.pictureFill] == "1")
+        _zoom = State(initialValue: min(150, max(100, session.client.device[.pictureZoom].flatMap(Int.init) ?? 100)))
         _engine = State(initialValue: engine)
         _player = State(initialValue: PlayerModel(session.client, engine, order, preferences: session.preferences, session.texts,
                                                   capabilities: SystemEngine.capabilities(prefersConversion: session.client.device[.serverConversion] == "1")))
@@ -32,18 +36,18 @@ struct PlayerPage: View {
     var body: some View {
         ZStack {
             Color.black
-            Picture(player: engine.player)
+            Picture(player: engine.player, fills: fills).scaleEffect(Double(zoom) / 100)
             if player.trouble == nil, !controls, !asking {
                 // With the controls hidden the whole screen takes the remote.
                 RemoteCatcher(vertical: true) { press($0) }.focused($focus, equals: .picture)
             }
-            if !player.cue.isEmpty { SubtitleLines(text: player.cue, lifted: controls) }
+            if !player.cue.isEmpty { SubtitleLines(text: player.cue, lifted: controls, look: session.preferences.subtitleLook(hdr: player.descriptor["playing"]["hdr"].text != nil)) }
             if player.loading, player.trouble == nil { Spinner() }
             if controls { osd } else if strip { seekStrip }
             if !controls, !asking, let skip = player.skip { VStack { FocusHint(text: skip.label) }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(.trailing, Look.sideEdge).padding(.bottom, 60.dp) }
             if player.offersNext, let next = player.next { NextCard(next: next, texts: texts, rating: title.ratings[next.at]) { player.takeNext(itself: $0) }.padding(40.dp).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
             if player.asksStillWatching { StillWatching(next: player.next, texts: texts) { player.takeNext() } stop: { close() } }
-            if let notice = player.notice { Text(notice).type(12, .semibold).padding(.horizontal, 18.dp).padding(.vertical, 9.dp).background(Tone.panel2.color, in: Capsule()).frame(maxHeight: .infinity, alignment: .top).padding(.top, 27.dp) }
+            if let notice = player.notice ?? (player.slept ? texts("player_slept") : nil) { Text(notice).type(12, .semibold).padding(.horizontal, 18.dp).padding(.vertical, 9.dp).background(Tone.panel2.color, in: Capsule()).frame(maxHeight: .infinity, alignment: .top).padding(.top, 27.dp) }
             if let trouble = player.trouble { failed(trouble) }
         }
         .ignoresSafeArea()
@@ -70,6 +74,9 @@ struct PlayerPage: View {
             if !Task.isCancelled, panel == nil, player.playing || !controls { hide() }
         }
         .onChange(of: player.playing) { _, _ in touched += 1 }
+        .onChange(of: player.slept) { _, now in if now { show() } }
+        .onChange(of: fills) { _, now in session.client.device[.pictureFill] = now ? "1" : nil }
+        .onChange(of: zoom) { _, now in session.client.device[.pictureZoom] = String(now) }
         .onChange(of: focus) { _, _ in touched += 1 }
         .over($panel, clear: true, closed: { touched += 1 }) { which in panels(which).environment(session) }
     }
@@ -125,6 +132,7 @@ struct PlayerPage: View {
                     VStack(alignment: .trailing) {
                         Text(Date(), format: .dateTime.hour().minute()).type(20, .bold)
                         if player.duration > player.position { Text(texts("player_ends_at", Date().addingTimeInterval((player.duration - player.position) / player.speed).formatted(date: .omitted, time: .shortened))).type(12, .regular, .muted) }
+                        if let line = player.sleepLine { Text(line).type(12, .regular, .accent) }
                     }
                 }
             }
@@ -149,14 +157,17 @@ struct PlayerPage: View {
                     round(.forward, "+10", texts("tv_forward10")) { seek(10) }
                     round(.tracks, player.soundLanguage.isEmpty ? "CC" : player.soundLanguage, texts("tv_tracks_title")) { panel = .tracks }
                     if title.everySource.count > 1 { round(.sources, texts("sources_heading"), texts("sources_heading")) { panel = .sources } }
+                    round(.quality, player.label(player.quality), texts("player_quality")) { panel = .quality }
                     if player.chapters.count >= 2 { round(.chapters, "☰", texts("player_chapters")) { panel = .chapters } }
                     if player.next != nil { round(.next, "»", texts("player_next_episode")) { player.takeNext() } }
                     if let skip = player.skip { round(.skip, skip.label, skip.label) { player.seek(skip.end); touched += 1 } }
+                    round(.facts, "i", texts("diag_title")) { panel = .facts }
                 }.focusSection()
             }
             .padding(.horizontal, Look.sideEdge).padding(.vertical, Look.topEdge).background(LinearGradient(colors: [.clear, .black.opacity(0.82)], startPoint: .top, endPoint: .bottom))
-        }        // Only what is on screen can take the focus.
-        .onAppear { Task { focus = .play } }
+        }
+        // Only what is on screen can take the focus.
+        .defaultFocus($focus, .play, priority: .userInitiated).onAppear { Task { focus = .play } }
     }
 
     private func round(_ which: Control, _ text: String, _ name: String, act: @escaping () -> Void) -> some View {
@@ -189,13 +200,25 @@ struct PlayerPage: View {
             }
         case .chapters:
             SidePanel(title: texts("player_chapters")) {
-                ScrollView(.vertical) {
-                    VStack(spacing: 4.dp) {
-                        ForEach(Array(player.chapters.enumerated()), id: \.offset) { index, one in
-                            PanelOption(one.name, under: Labels.clock(one.start), selected: index == player.chapterIndex) { player.seek(one.start); panel = nil }
-                        }
+                PanelList(start: player.chapterIndex ?? 0) { focus in
+                    ForEach(Array(player.chapters.enumerated()), id: \.offset) { index, one in
+                        PanelOption("\(one.name) · \(Labels.clock(one.start))", selected: index == player.chapterIndex) { player.seek(one.start); panel = nil }.focused(focus, equals: index)
                     }
-                }.scrollIndicators(.hidden).scrollClipDisabled()
+                }
+            }
+        case .quality: QualityPanel(player: player, fills: $fills, zoom: $zoom) { panel = nil }
+        case .facts:
+            SidePanel(title: texts("diag_title")) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(player.facts + engine.facts) { one in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(texts("tv_diag_" + one.id)).type(12, .semibold, .muted)
+                            Spacer()
+                            Text(one.value).type(12, .semibold, one.good ? .green : .text).multilineTextAlignment(.trailing)
+                        }.padding(.horizontal, 12.dp).padding(.vertical, 5.dp)
+                    }
+                    if player.isConverted { Text(texts("tv_diag_converted")).type(11.5, .regular, .muted, line: 16).padding(.horizontal, 12.dp).padding(.top, 5.dp) }
+                }.focusable()
             }
         }
     }
@@ -218,6 +241,7 @@ struct PlayerPage: View {
 /// The film itself.
 private struct Picture: UIViewRepresentable {
     let player: AVPlayer
+    let fills: Bool
     final class Screen: UIView {
         override static var layerClass: AnyClass { AVPlayerLayer.self }
         override var canBecomeFocused: Bool { false }
@@ -227,7 +251,7 @@ private struct Picture: UIViewRepresentable {
         (screen.layer as? AVPlayerLayer)?.player = player
         return screen
     }
-    func updateUIView(_ screen: Screen, context: Context) {}
+    func updateUIView(_ screen: Screen, context: Context) { (screen.layer as? AVPlayerLayer)?.videoGravity = fills ? .resizeAspectFill : .resizeAspect }
 }
 
 enum RemotePress: Equatable { case left(Double), right(Double), up, down, click }
@@ -321,10 +345,22 @@ private struct Timeline: View {
 private struct SubtitleLines: View {
     let text: String
     let lifted: Bool
+    let look: SubtitleLook
+
     var body: some View {
-        Text(text).font(.system(size: 48, weight: .semibold)).foregroundStyle(.white).multilineTextAlignment(.center).lineSpacing(6)
-            .shadow(color: .black, radius: 1, x: 2, y: 2).shadow(color: .black, radius: 1, x: -2, y: -1).shadow(color: .black.opacity(0.8), radius: 6)
-            .padding(.horizontal, Look.sideEdge).padding(.bottom, lifted ? 132.dp : 24.dp).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+        let color = Color(red: Double(look.color >> 16 & 255) / 255, green: Double(look.color >> 8 & 255) / 255, blue: Double(look.color & 255) / 255), back = Color.black.opacity(look.backgroundOpacity)
+        let outline = look.edge == .outline ? Color.black : .clear
+        Text(line(back)).font(.system(size: 48 * look.size, weight: .semibold)).foregroundStyle(color.opacity(look.textOpacity)).multilineTextAlignment(.center).lineSpacing(6)
+            .shadow(color: look.edge == .shadow ? .black : .clear, radius: 1, x: 3, y: 3).shadow(color: look.edge == .shadow ? .black.opacity(0.8) : .clear, radius: 6)
+            .shadow(color: outline, radius: 1, x: 2, y: 2).shadow(color: outline, radius: 1, x: -2, y: -2)
+            .padding(.horizontal, look.background == .box ? 14 : 0).background(look.background == .box ? back : .clear)
+            .padding(.horizontal, Look.sideEdge).padding(.bottom, max(lifted ? 132.dp : 0, 24.dp + 1080 * look.lift)).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+    }
+
+    private func line(_ back: Color) -> AttributedString {
+        var said = AttributedString(text)
+        if look.background == .line { said.backgroundColor = back }
+        return said
     }
 }
 
@@ -336,28 +372,110 @@ private struct FocusHint: View {
     }
 }
 
-private struct TracksPanel: View {
-    let player: PlayerModel
-    @Environment(Session.self) private var session
-    @FocusState private var focus: PlayerModel.Track.Kind?
+/// Rows of a panel that opens with the focus on `start`.
+struct PanelList<Place: Hashable, Inside: View>: View {
+    let start: Place
+    var gap = 4.0
+    @ViewBuilder let inside: (FocusState<Place?>.Binding) -> Inside
+    @FocusState private var focus: Place?
 
     var body: some View {
-        let texts = session.texts
+        ScrollViewReader { reader in
+            ScrollView(.vertical) { VStack(alignment: .leading, spacing: gap.dp) { inside($focus) }.padding(.bottom, 40.dp) }
+                .scrollIndicators(.hidden).scrollClipDisabled()
+                .onAppear {
+                    reader.scrollTo(start, anchor: .center)
+                    Task { focus = start }
+                }
+        }
+    }
+}
+
+private struct TracksPanel: View {
+    enum Place: Hashable { case track(PlayerModel.Track.Kind), more, timing, delay }
+    let player: PlayerModel
+    @Environment(Session.self) private var session
+    @State private var all = false
+
+    var body: some View {
+        let texts = session.texts, short = player.shortSubtitles, shown = all ? player.subtitles : short.tracks
         SidePanel(title: texts("tv_tracks_title")) {
-            ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: 8.dp) {
-                    Text(texts("tv_audio_section")).type(12, .bold, .muted)
-                    ForEach(player.sounds) { one in option(one, one.id == .sound(player.sound)) }
-                    if player.sounds.isEmpty { Text("—").type(13, .regular, .muted) }
-                    Text(texts("player_subtitles")).type(12, .bold, .muted).padding(.top, 6.dp)
-                    ForEach(player.subtitles) { one in option(one, one.id == player.subtitle) }
-                }.padding(.bottom, 40.dp)
-            }.scrollIndicators(.hidden).scrollClipDisabled()
-        }.onAppear { focus = player.sounds.isEmpty ? player.subtitle : .sound(player.sound) }
+            PanelList(start: Place.track(player.sounds.isEmpty ? player.subtitle : .sound(player.sound)), gap: 8) { focus in
+                Text(texts("tv_audio_section")).type(12, .bold, .muted)
+                ForEach(player.sounds) { option($0, $0.id == .sound(player.sound), focus) }
+                if player.sounds.isEmpty { Text("—").type(13, .regular, .muted) }
+                Text(texts("player_subtitles")).type(12, .bold, .muted).padding(.top, 6.dp)
+                ForEach(shown) { one in
+                    option(one, one.id == player.subtitle, focus)
+                    if player.subtitleFailed, one.id == player.subtitle { Text(texts("player_subtitle_load_failed")).type(13, .semibold, .red).padding(.horizontal, 12.dp) }
+                }
+                if short.more, !all {
+                    PanelOption(texts("player_subtitles_more_languages")) {
+                        let first = player.subtitles.first { one in !short.tracks.contains { $0.id == one.id } }
+                        all = true
+                        if let first { Task { focus.wrappedValue = .track(first.id) } }
+                    }.focused(focus, equals: .more)
+                }
+                if let line = player.timingLine {
+                    if case .shifted = player.timing {
+                        PanelOption(line, under: texts("player_subtitle_sync_undo")) { focus.wrappedValue = .delay; player.undoTiming() }.focused(focus, equals: .timing)
+                    } else { Text(line).type(13, .semibold, .muted).padding(.horizontal, 12.dp) }
+                }
+                StepOption(texts("player_subtitle_delay"), value: player.delayLabel) { player.step(delay: $0) }.focused(focus, equals: .delay)
+            }
+        }
     }
 
-    private func option(_ one: PlayerModel.Track, _ selected: Bool) -> some View {
-        PanelOption(one.label, selected: selected) { Task { await player.choose(one.id) } }.focused($focus, equals: one.id)
+    private func option(_ one: PlayerModel.Track, _ selected: Bool, _ focus: FocusState<Place?>.Binding) -> some View {
+        PanelOption(one.label, selected: selected) { Task { await player.choose(one.id) } }.focused(focus, equals: .track(one.id)).id(Place.track(one.id))
+    }
+}
+
+/// A row whose value Left and Right change.
+private struct StepOption: View {
+    let text: String
+    let value: String
+    var selected = false
+    let step: (Int) -> Void
+    var press: (() -> Void)?
+
+    init(_ text: String, value: String, selected: Bool = false, press: (() -> Void)? = nil, step: @escaping (Int) -> Void) { (self.text, self.value, self.selected, self.press, self.step) = (text, value, selected, press, step) }
+
+    var body: some View {
+        PanelOption(text, under: value, selected: selected) { press?() }
+            .onMoveCommand { if $0 == .left { step(-1) } else if $0 == .right { step(1) } }
+    }
+}
+
+private struct QualityPanel: View {
+    enum Place: Hashable { case speed, fill, zoom, sleep, quality(PlayerModel.Quality) }
+    let player: PlayerModel
+    @Binding var fills: Bool
+    @Binding var zoom: Int
+    let done: () -> Void
+    @Environment(Session.self) private var session
+
+    var body: some View {
+        let texts = session.texts, zoomed = (Double(zoom) / 100).formatted(.percent.locale(texts.locale))
+        SidePanel(title: texts("player_quality")) {
+            PanelList(start: Place.quality(player.quality)) { focus in
+                StepOption(texts("player_speed"), value: player.speedLabel, press: { player.speed == PlayerModel.speeds.last ? player.setSpeed(PlayerModel.speeds[0]) : player.step(speed: 1) }) { player.step(speed: $0) }
+                    .focused(focus, equals: .speed)
+                PanelOption(texts("player_fill_screen"), under: "\(texts(fills ? "tv_on" : "tv_off")) · \(texts("tv_fill_screen_note"))", selected: fills) { fills.toggle() }.focused(focus, equals: .fill)
+                StepOption(texts("player_zoom"), value: "\(zoom == 100 ? texts("player_zoom_off") : zoomed) · \(texts("player_zoom_note"))", selected: zoom > 100, press: { zoom = zoom == 150 ? 100 : zoom + 5 }) { zoom = min(150, max(100, zoom + 5 * $0)) }
+                    .focused(focus, equals: .zoom)
+                StepOption(texts("player_sleep"), value: "\(player.sleepLine ?? texts("player_sleep_off")) · \(texts("player_sleep_note"))", selected: player.sleep != .off, press: { player.cycleSleep() }) { player.step(sleep: $0) }
+                    .focused(focus, equals: .sleep)
+                row(.original, focus)
+                ForEach(PlayerModel.heights, id: \.self) { row(.height($0), focus, under: $0 > player.qualityLimit ?? 9999 ? texts("player_quality_above_limit") : "") }
+                row(.forced, focus)
+                Text(texts("tv_force_conversion_note")).type(10.5, .regular, .muted, line: 15).padding(.horizontal, 12.dp)
+            }
+        }
+    }
+
+    private func row(_ one: PlayerModel.Quality, _ focus: FocusState<Place?>.Binding, under: String = "") -> some View {
+        PanelOption(player.label(one), under: under, selected: one == player.quality) { done(); Task { await player.choose(one) } }.focused(focus, equals: .quality(one)).id(Place.quality(one))
     }
 }
 

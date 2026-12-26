@@ -69,7 +69,7 @@ public final class PlayerModel {
 
     private let client: Client
     private let engine: Engine
-    private let texts: Texts
+    let texts: Texts
     private let preferences: Preferences
     private let capabilities: JSON
     private let clock: @Sendable () -> Double
@@ -79,6 +79,19 @@ public final class PlayerModel {
     private var addonTracks: [JSON] = []
     private var addonIds: JSON = .null
     private var cues = Cues()
+    /// Seconds the subtitles come later than written.
+    public private(set) var delay = 0.0
+    public private(set) var timing = SubtitleTiming.none
+    private var timings: [String: SubtitleTiming] = [:]
+    /// The addon subtitle on screen could not be read.
+    public private(set) var subtitleFailed = false
+    /// The person asked for the conversion, not the player.
+    private var forced = false
+    public private(set) var sleep = Sleep.off
+    /// The timer stopped the film and nobody has pressed anything since.
+    public private(set) var slept = false
+    private var dozing: Task<Void, Never>?
+    private let day: @Sendable () -> Date
     private var turn = 0
     private var converted = false
     private var repacked = false
@@ -100,11 +113,13 @@ public final class PlayerModel {
     private var hasEnded = false
     private var closed = false
 
-    public init(_ client: Client, _ engine: Engine, _ order: PlayOrder, preferences: Preferences, _ texts: Texts, capabilities: JSON,
+    public init(_ client: Client, _ engine: Engine, _ order: PlayOrder, preferences: Preferences, _ texts: Texts, capabilities: JSON, day: @escaping @Sendable () -> Date = { Date() },
                 clock: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }) {
-        (self.client, self.engine, self.order, self.preferences, self.texts, self.capabilities, self.clock) = (client, engine, order, preferences, texts, capabilities, clock)
+        (self.client, self.engine, self.order, self.preferences, self.texts, self.capabilities, self.clock, self.day) = (client, engine, order, preferences, texts, capabilities, clock, day)
         position = order.start
         engine.happened = { [weak self] in self?.take($0) }
+        speed = Self.speeds.first { String($0) == client.device[.playerSpeed] } ?? 1
+        if speed != 1 { engine.setSpeed(speed) }
     }
 
     private var id: String { descriptor["id"].words }
@@ -150,7 +165,7 @@ public final class PlayerModel {
     /// Once more from the place it stopped at.
     public func retry() async {
         wanted = true
-        (converted, repacked, restarted, refills) = (false, false, false, 0)
+        (converted, repacked, restarted, forced, refills) = (false, false, false, false, 0)
         await order.keeper.drop()
         await begin(at: position)
     }
@@ -165,7 +180,7 @@ public final class PlayerModel {
         guard !closed else { return }
         closed = true
         turn += 1
-        [moves, reading, beat].forEach { $0?.cancel() }
+        [moves, reading, beat, dozing].forEach { $0?.cancel() }
         engine.close()
         await order.keeper.finish(last)
     }
@@ -193,13 +208,13 @@ public final class PlayerModel {
     }
 
     private func passed() {
-        cue = cues.at(position)
+        cue = cues.at((position - delay - timing.shift) / timing.stretch)
         report()
         if preferences.skipsSegments, playing, let now = segments.at(position), !skipped.contains(now.kind), now.kind != .outro || next == nil {
             skipped.insert(now.kind)
             seek(min(now.range.end, duration > 0 ? duration - 1 : now.range.end))
         }
-        if trigger.crossed(position, point: next == nil ? nil : segments.upNext(preferences.upNextAt, duration: duration), playing: playing) { offerNext() }
+        if trigger.crossed(position, point: next == nil ? nil : segments.upNext(preferences.upNextAt, duration: duration), playing: playing), sleep != .atEnd { offerNext() }
     }
 
     private func report() {
@@ -258,6 +273,11 @@ public final class PlayerModel {
         }
         hasEnded = true
         playing = false
+        if sleep == .atEnd {
+            sleep = .off
+            leave()
+            return
+        }
         if next != nil, !offersNext, !asksStillWatching { offerNext() } else if next == nil { leave() }
     }
 
@@ -267,6 +287,7 @@ public final class PlayerModel {
 
     public func resume() {
         touched()
+        slept = false
         wanted = true
         engine.play()
     }
@@ -279,9 +300,96 @@ public final class PlayerModel {
     /// Any press says that somebody is watching.
     public func touched() { followed = 0 }
 
+    public static let speeds = [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+
+    /// One step faster or slower; it stops at the ends.
+    public func step(speed by: Int) { setSpeed(Self.speeds[min(max(0, (Self.speeds.firstIndex(of: speed) ?? 2) + by), Self.speeds.count - 1)]) }
+
     public func setSpeed(_ speed: Double) {
         self.speed = speed
+        client.device[.playerSpeed] = String(speed)
         engine.setSpeed(speed)
+    }
+
+    public var speedLabel: String { speed == 1 ? texts("player_speed_normal") : Self.multiple(speed, texts) }
+    static func multiple(_ speed: Double, _ texts: Texts) -> String { speed.formatted(.number.precision(.fractionLength(0...2)).locale(texts.locale)) + "×" }
+
+    // The sleep timer
+
+    /// The next choice or the one before; it stops at both ends.
+    public func step(sleep by: Int) { set(sleep: sleep.step(by, now: day())) }
+    /// The next choice, and off again after the last one.
+    public func cycleSleep() { sleep == .atEnd ? set(sleep: .off) : step(sleep: 1) }
+
+    private func set(sleep: Sleep) {
+        self.sleep = sleep
+        dozing?.cancel()
+        guard case .after(_, let end) = sleep else { return }
+        dozing = Task { [weak self] in
+            while let self, !Task.isCancelled {
+                let left = end.timeIntervalSince(day())
+                if left <= 0 {
+                    self.sleep = .off
+                    if asksStillWatching { return }
+                    (slept, offersNext) = (playing, false)
+                    pause()
+                    return
+                }
+                try? await Task.sleep(for: .seconds(min(left, 1)))
+            }
+        }
+    }
+
+    /// "Stops at 23:40"; nothing without a timer.
+    public var sleepLine: String? {
+        switch sleep {
+        case .off: nil
+        case .atEnd: texts("player_sleeps_at_end")
+        case .after(_, let end): texts("player_sleeps_at", end.formatted(.dateTime.hour().minute().locale(texts.locale)))
+        }
+    }
+
+    // Quality
+
+    public enum Quality: Hashable, Sendable { case original, height(Int), forced }
+    public static let heights = [1080, 720, 480]
+    public var quality: Quality { descriptor["quality"].int.map { .height($0) } ?? (forced ? .forced : .original) }
+    /// The height the server does not exceed outside the home network.
+    public var qualityLimit: Int? { descriptor["limit"].int }
+
+    public func label(_ quality: Quality) -> String {
+        switch quality {
+        case .original: qualityLimit.map { texts("player_quality_auto_limited", $0) } ?? texts("player_quality_original")
+        case .height(let height): "\(height)p"
+        case .forced: texts("tv_force_conversion")
+        }
+    }
+
+    public func choose(_ wanted: Quality) async {
+        guard wanted != quality, trouble == nil, descriptor.isObject else { return }
+        switch wanted {
+        case .forced:
+            (forced, converted) = (true, true)
+            let place = position, mine = turn
+            loading = true
+            do {
+                let made = try await client.escalate(id, place)
+                if mine == turn, !closed { apply(made, at: place) }
+            } catch { if mine == turn { await recover() } }
+        case .original where converted:
+            // The server does not go back to copying within one playback.
+            (forced, converted, repacked) = (false, false, false)
+            await order.keeper.drop()
+            await begin(at: position)
+        case .original: await change(["quality": nil])
+        case .height(let height):
+            var body: [String: JSON] = ["quality": .number(Double(height))]
+            if !isStream {
+                body["audio"] = .number(Double(sound))
+                if case .embedded(let index) = subtitle { body["subtitle"] = .number(Double(index)) } else { body["subtitle"] = .null }
+            }
+            await change(.object(body))
+        }
     }
 
     /// Moves to a place in the film. The server has to prepare a converted one, so presses that follow one another make one move.
@@ -368,7 +476,8 @@ public final class PlayerModel {
         await before.finish(last)
         self.order = order
         (wanted, refills) = (true, 0)
-        (converted, repacked, restarted, hasEnded, skipped, trigger, segments) = (false, false, false, false, [], UpNextTrigger(), Segments())
+        (converted, repacked, restarted, forced, hasEnded, skipped, trigger, segments) = (false, false, false, false, false, [], UpNextTrigger(), Segments())
+        (delay, timing, timings) = (0, .none, [:])
         (addonTracks, subtitle, cues, cue, descriptor, duration) = ([], .off, Cues(), "", .null, 0)
         await begin(at: order.start)
     }
@@ -379,7 +488,8 @@ public final class PlayerModel {
         descriptor["audioTracks"].items.enumerated().map { index, one in
             let channels = one["channels"].int ?? 0
             let shape = [1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"][channels] ?? (channels > 0 ? "\(channels)ch" : "")
-            return Track(id: .sound(index), label: [language(one["language"].string), one["title"].text ?? "", one["codec"].text ?? "", shape].joinedBy(" · "))
+            return Track(id: .sound(index), label: [language(one["language"].string), one["title"].text ?? "", one["codec"].text ?? "", shape,
+                                                          texts(capabilities["audioDecode"].items.contains(one["codec"]) ? "tv_audio_decoded" : "tv_audio_converted")].joinedBy(" · "))
         }
     }
     /// The language of what is heard, short enough for a button.
@@ -408,7 +518,7 @@ public final class PlayerModel {
             let count = facts["audioChannels"].int, shape = count.map { [1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"][$0] ?? "\($0)ch" }
             out.append([codecs[codec.lowercased()] ?? codec.uppercased(), shape ?? ""].joinedBy(" "))
         }
-        if speed != 1 { out.append(Extras.score(speed, texts) + "×") }
+        if speed != 1 { out.append(Self.multiple(speed, texts)) }
         return out
     }
 
@@ -425,6 +535,54 @@ public final class PlayerModel {
             return Track(id: .addon(one["subtitleId"].words), label: names.filter { $0 == name }.count > 1 ? "\(name) · \(seen[name]!)" : name)
         }
         return [Track(id: .off, label: texts("player_subtitles_off"))] + embedded + addons
+    }
+
+    /// The subtitles worth showing first; `more` when others are left out.
+    public var shortSubtitles: (tracks: [Track], more: Bool) {
+        let all = subtitles, wanted = preferences.subtitleLanguages
+        guard preferences.raw["subtitleMenuPreferredOnly"].isTrue, !wanted.isEmpty else { return (all, false) }
+        let kept = all.filter { track in
+            let code: String? = switch track.id {
+            case .embedded(let index): descriptor["subtitleTracks"].items[index]["language"].text
+            case .addon(let id): addonTracks.first { $0["subtitleId"].string == id }?["lang"].text
+            default: nil
+            }
+            guard let short = Words.code(code) else { return true }
+            return wanted.contains(short) || track.id == subtitle
+        }
+        return (kept, kept.count < all.count)
+    }
+
+    /// Moves the subtitles by a quarter of a second, half a minute at most.
+    public func step(delay by: Int) { delay = min(30, max(-30, ((delay + Double(by) * 0.25) * 100).rounded() / 100)) }
+    public var delayLabel: String { delay == 0 ? texts("player_subtitle_in_step") : Self.shift(delay) }
+    static func shift(_ seconds: Double) -> String { String(format: "%+.2f s", seconds) }
+
+    public var timingLine: String? {
+        switch timing {
+        case .none: nil
+        case .measuring: texts("player_subtitle_sync_measuring")
+        case .shifted(let shift, _): texts("player_subtitle_sync_shifted", Self.shift(shift))
+        case .inStep: texts("player_subtitle_sync_in_step")
+        case .unsure: texts("player_subtitle_sync_unsure")
+        }
+    }
+    public func undoTiming() {
+        if case .shifted = timing, case .addon(let id) = subtitle { (timing, timings["\(id)|\(sound)"]) = (.none, SubtitleTiming.none) }
+    }
+
+    /// Asks the server whether this subtitle fits the film.
+    private func measure(_ own: String, _ track: JSON) {
+        guard preferences.raw["subtitleAutoSync"].isTrue, order.source.path != nil, case .addon(let id) = subtitle else { return timing = .none }
+        let key = "\(id)|\(sound)", playback = self.id
+        if let known = timings[key] { return timing = known }
+        timing = .measuring
+        Task {
+            let said = try? await client.timing(playback, subtitle: own, language: track["lang"].text, sound: sound, label: [track["lang"].text ?? "", track["addonName"].text ?? ""].joinedBy(" "))
+            let found = SubtitleTiming(said ?? .null)
+            if said != nil { timings[key] = found }
+            if case .addon(id) = subtitle, key == "\(id)|\(sound)" { timing = found }
+        }
     }
 
     private func language(_ code: String?) -> String {
@@ -472,6 +630,7 @@ public final class PlayerModel {
 
     private func readSubtitles() {
         reading?.cancel()
+        (subtitleFailed, timing) = (false, .none)
         let offset = serverOffset
         switch subtitle {
         case .off, .sound: (cues, cue) = (Cues(), "")
@@ -482,9 +641,11 @@ public final class PlayerModel {
                 guard let self else { return }
                 do {
                     let text = try await client.subtitle(own, language: language)
-                    if !Task.isCancelled { cues = Cues(text) }
+                    if Task.isCancelled { return }
+                    cues = Cues(text)
+                    measure(own, addonTracks.first { $0["subtitleId"].string == id } ?? .null)
                 } catch {
-                    if !Task.isCancelled { say(texts("player_subtitle_load_failed")) }
+                    if !Task.isCancelled { subtitleFailed = true }
                 }
             }
         case .embedded:

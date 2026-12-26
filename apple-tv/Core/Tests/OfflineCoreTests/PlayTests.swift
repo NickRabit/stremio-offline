@@ -23,12 +23,14 @@ import XCTest
         direct.with("mode", "transcode").with("playlist", true).with("url", .string(url)).with("offset", .number(from)).with("streamStart", .number(from))
     }
 
-    private func player(_ made: JSON = direct, start: Double = 0, preferences: JSON = [:], place: PlayKeeper.Place = .title("movie:tt1234567", stableKey: "s", mediaSource: nil)) async -> PlayerModel {
+    private func player(_ made: JSON = direct, start: Double = 0, preferences: JSON = [:], place: PlayKeeper.Place = .title("movie:tt1234567", stableKey: "s", mediaSource: nil),
+                        subtitles: [JSON] = [], path: String? = nil) async -> PlayerModel {
         for line in ["POST /api/progress", "POST /api/playback/p1/ping", "DELETE /api/playback/p1"] { server.on(line, ["ok": true]) }
         server.on("POST /api/playback", made)
+        server.on("GET /api/subtitles/movie/tt1234567", .array(subtitles))
         let one = client(server)
-        let source = Source(OfflineCoreTests.stream("s1", ["addonName": "One"]))!
-        let order = PlayOrder(source: source, start: start, name: "Film", line: "", poster: nil, key: "movie:tt1234567", kind: "movie", videoId: nil, keeper: PlayKeeper(one, place, server: nil), episode: nil)
+        let source = Source(OfflineCoreTests.stream("s1", ["addonName": "One", "localPath": path.map { .string($0) } ?? nil]))!
+        let order = PlayOrder(source: source, start: start, name: "Film", line: "", poster: nil, key: "movie:tt1234567", kind: "movie", videoId: subtitles.isEmpty ? nil : "tt1234567", keeper: PlayKeeper(one, place, server: nil), episode: nil)
         let model = PlayerModel(one, engine, order, preferences: Preferences(preferences), english, capabilities: ["h264": true])
         await model.start()
         return model
@@ -213,6 +215,71 @@ import XCTest
         await player.choose(.off)
         XCTAssertEqual(player.cue, "")
         XCTAssertTrue(server.bodies("POST /api/playback/p1/track").last?["subtitle"].isNull ?? false)
+    }
+
+    func testTheSleepTimerStopsTheFilmOrWaitsForItsEnd() async {
+        let now = Date(timeIntervalSince1970: 0)
+        XCTAssertEqual(Sleep.off.step(-1, now: now), .off)
+        XCTAssertEqual(Sleep.off.step(1, now: now), .after(15, Date(timeIntervalSince1970: 900)))
+        XCTAssertEqual(Sleep.after(120, now).step(1, now: now), .atEnd)
+        XCTAssertEqual(Sleep.atEnd.step(1, now: now), .atEnd)
+
+        let player = await player(preferences: ["upNextAt": "sec60"])
+        var left = false
+        player.next = next
+        player.leave = { left = true }
+        for _ in 0..<7 { player.cycleSleep() }
+        XCTAssertEqual(player.sleep, .atEnd)
+        engine.happened(.playing(true))
+        engine.happened(.time(5990))
+        XCTAssertFalse(player.offersNext, "nothing follows once the timer waits for the end")
+        engine.happened(.ended)
+        await until("left") { left }
+        for _ in 0..<8 { player.cycleSleep() }
+        XCTAssertEqual(player.sleep, .off, "after the last choice comes none")
+    }
+
+    func testAsksForAHeightAndForTheConversion() async {
+        let player = await player()
+        engine.happened(.time(100))
+        server.on("POST /api/playback/p1/track", Self.stream(100).with("quality", 720))
+        await player.choose(.height(720))
+        XCTAssertEqual(server.bodies("POST /api/playback/p1/track"), [["quality": 720, "audio": 0, "subtitle": nil, "time": 100]])
+        XCTAssertEqual(player.quality, .height(720))
+        server.on("POST /api/playback/p1/escalate", Self.stream(100))
+        await player.choose(.forced)
+        XCTAssertEqual(player.quality, .forced)
+        await player.choose(.original)
+        XCTAssertEqual(player.quality, .original)
+        XCTAssertEqual(server.lines.filter { $0 == "POST /api/playback" }.count, 2, "a forced conversion is left only by a new start")
+    }
+
+    func testSubtitlesOfAnAddonMoveAndAreMeasured() async {
+        let player = await player(preferences: ["subtitleAutoSync": true, "subtitleMenuPreferredOnly": true, "subtitleLanguage": "de"], subtitles: [["subtitleId": "a1", "lang": "ger"], ["subtitleId": "a2", "lang": "fr"]], path: "A.mkv")
+        server.on("GET /api/subtitle/b1", { _ in Reply(body: Data("WEBVTT\n\n00:10.000 --> 00:12.000\nHallo".utf8)) })
+        server.on("POST /api/playback/p1/subtitle-sync", ["outcome": "shifted", "shift": 2, "stretch": 1])
+        XCTAssertEqual(player.shortSubtitles.tracks.map(\.id), [.off, .addon("a1")])
+        XCTAssertTrue(player.shortSubtitles.more)
+        await player.choose(.addon("a1"))
+        await until("measured") { player.timing == .shifted(2, stretch: 1) }
+        engine.happened(.time(13))
+        XCTAssertEqual(player.cue, "Hallo")
+        player.step(delay: 1)
+        XCTAssertEqual(player.delayLabel, "+0.25 s")
+        player.undoTiming()
+        engine.happened(.time(11))
+        XCTAssertEqual(player.cue, "Hallo")
+        XCTAssertNil(player.timingLine)
+        for _ in 0..<200 { player.step(delay: -1) }
+        XCTAssertEqual(player.delay, -30)
+    }
+
+    func testThePlayerRemembersItsSpeed() async {
+        let player = await player()
+        for _ in 0..<9 { player.step(speed: 1) }
+        XCTAssertEqual(player.speed, 2)
+        XCTAssertEqual(player.badges.last, "2×")
+        XCTAssertEqual(engine.log.last, "speed 2.0")
     }
 
     func testAPlaybackTheServerForgotIsNoticed() async {

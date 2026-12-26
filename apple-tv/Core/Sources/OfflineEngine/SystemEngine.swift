@@ -181,3 +181,13 @@ public final class SystemEngine: Engine {
         player.replaceCurrentItem(with: nil)
     }
 }
+
+extension SystemEngine {
+    /// What the player itself knows, for the diagnostics panel.
+    public var facts: [PlayerModel.Fact] {
+        let item = player.currentItem, log = item?.accessLog()?.events.last, ahead = item.map { item in item.loadedTimeRanges.map(\.timeRangeValue).filter { $0.containsTime(item.currentTime()) }.map { $0.end.seconds - item.currentTime().seconds }.max() ?? 0 }
+        let rate = log.map { $0.indicatedBitrate > 0 ? $0.indicatedBitrate : $0.observedBitrate } ?? 0
+        return [PlayerModel.Fact(id: "bitrate", value: rate > 0 ? String(format: "%.1f Mb/s", rate / 1e6) : "—"),
+                PlayerModel.Fact(id: "buffer", value: ahead.map { String(format: "%.0f s", $0) } ?? "—")]
+    }
+}
