@@ -1,4 +1,4 @@
-const DEVICE_DOWNLOAD_PATH = /^\/api\/device-download\/[A-Za-z0-9_-]+$/;
+const DEVICE_DOWNLOAD_PATH = /^\/api\/(?:device-download|backups\/files)\/[A-Za-z0-9_-]+$/;
 
 /** Only a ticket the active server handed to its own page is a desktop media download. */
 export function isDeviceTicketDownload(downloadUrl: string, initiatorOrigin: string, serverOrigin: string): boolean {

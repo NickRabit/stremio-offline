@@ -10,6 +10,13 @@ const SHUTDOWN_DRAIN_MS = 3_000;
 /** How long a step that can hang is given before the sequence moves on without it. */
 const SHUTDOWN_STEP_MS = 1_000;
 
+/** A signal, or the server ending itself to start again on other data. */
+export type ShutdownReason = NodeJS.Signals | "restart";
+/** Not zero, so a supervisor that restarts only after a failure brings the server back too. */
+export const RESTART_EXIT_CODE = 75;
+/** Nobody kills a server that ends itself, so a step that hangs must not keep it here. */
+const RESTART_LIMIT_MS = 20_000;
+
 /** Everything the shutdown sequence touches, so the sequence can run against fakes in a test. */
 export interface ShutdownDeps {
   inFlight: Pick<InFlight, "active" | "drained">;
@@ -44,7 +51,7 @@ const bounded = (deps: ShutdownDeps, ms: number): Promise<void> =>
  * their way are answered, the background work stops, the media is killed, the stores and the
  * log are written, and only then does the caller exit.
  */
-export function createShutdown(deps: ShutdownDeps): (signal: NodeJS.Signals) => Promise<void> {
+export function createShutdown(deps: ShutdownDeps): (signal: ShutdownReason) => Promise<void> {
   return async (signal) => {
     deps.log("INFO", "Shutting down", { signal });
     const deadline = deps.now() + SHUTDOWN_DRAIN_MS;
@@ -93,19 +100,24 @@ export function createShutdown(deps: ShutdownDeps): (signal: NodeJS.Signals) => 
 /**
  * Binds `SIGTERM` and `SIGINT` to the shutdown. The first signal runs it and exits 0; a second
  * signal is ignored rather than falling back to the default action and killing the process in
- * the middle of the drain.
+ * the middle of the drain. Returns the same way out for a restart the server asks for itself.
  */
 export function installSignalHandlers(
-  shutdown: (signal: NodeJS.Signals) => Promise<void>,
+  shutdown: (signal: ShutdownReason) => Promise<void>,
   exit: (code?: number) => void = (code) => process.exit(code),
   on: (signal: NodeJS.Signals, handler: () => void) => unknown = (signal, handler) => process.on(signal, handler),
-): void {
+): { restart(): void } {
   let shuttingDown = false;
-  for (const signal of ["SIGTERM", "SIGINT"] as const) {
-    on(signal, () => {
-      if (shuttingDown) return;
-      shuttingDown = true;
-      void shutdown(signal).finally(() => exit(0));
-    });
-  }
+  const end = (reason: ShutdownReason, code: number) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    void shutdown(reason).finally(() => exit(code));
+  };
+  for (const signal of ["SIGTERM", "SIGINT"] as const) on(signal, () => end(signal, 0));
+  return {
+    restart: () => {
+      setTimeout(() => exit(RESTART_EXIT_CODE), RESTART_LIMIT_MS).unref();
+      end("restart", RESTART_EXIT_CODE);
+    },
+  };
 }

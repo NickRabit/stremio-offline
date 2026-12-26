@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createShutdown, installSignalHandlers, type ShutdownDeps } from "./server-shutdown.js";
+import { createShutdown, installSignalHandlers, RESTART_EXIT_CODE, type ShutdownDeps } from "./server-shutdown.js";
 
 const tick = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -158,6 +158,31 @@ test("installSignalHandlers runs the shutdown on the first signal, ignores the r
   release();
   await tick();
   assert.deepEqual(exits, [0]);
+});
+
+test("a restart runs the same shutdown once and exits with its own code", async () => {
+  const handlers = new Map<string, () => void>();
+  const exits: number[] = [];
+  const reasons: string[] = [];
+  const { restart } = installSignalHandlers(
+    async (reason) => { reasons.push(reason); },
+    (code) => { exits.push(code ?? -1); },
+    (signal, handler) => { handlers.set(signal, handler); },
+  );
+  restart();
+  handlers.get("SIGTERM")!();
+  await tick();
+  assert.deepEqual(reasons, ["restart"]);
+  assert.deepEqual(exits, [RESTART_EXIT_CODE]);
+});
+
+test("a restart does not wait forever for a shutdown that hangs", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const exits: number[] = [];
+  const { restart } = installSignalHandlers(() => new Promise(() => undefined), (code) => { exits.push(code ?? -1); }, () => undefined);
+  restart();
+  t.mock.timers.tick(60_000);
+  assert.deepEqual(exits, [RESTART_EXIT_CODE]);
 });
 
 test("running playback is handed over while its sessions still stand, before the media is killed", async () => {

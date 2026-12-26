@@ -1030,7 +1030,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
         </section>
       </>}
       {section === "backup" && !restricted && <>
-        <ServerBackupSettings onError={onError}/>
+        <ServerBackupSettings session={session} onError={onError}/>
         <SettingsBackupSection onImported={onImported} onNotify={onNotify} onError={onError}/>
       </>}
       {section === "diagnostics" && !restricted && <>

@@ -3,7 +3,7 @@ import type { MediaServerKindCapabilities } from "./media-server-kinds";
 import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
-import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AccountRole, RoleRights, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileSelection, ProfilesAnswer, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteDeletion, RemoteChangeRights, RemoteDeletionOutcome, RemoteMatches, RemoteMatchResult, RemotePlacement, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, TitleStatus, TitleStatusAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, LiveAction, LiveResult, LiveTelevision, LiveTitle, PartyCommand, PartyListed, PartyPreview, PartyStatus, PartyTimeline, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsImportPreview, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TvUpdateRequest, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, BackupSchedule, InstanceBackupStatus, Unavailable, RemoteQualitySetting } from "./types";
+import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AccountRole, RoleRights, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileSelection, ProfilesAnswer, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteDeletion, RemoteChangeRights, RemoteDeletionOutcome, RemoteMatches, RemoteMatchResult, RemotePlacement, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, TitleStatus, TitleStatusAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, LiveAction, LiveResult, LiveTelevision, LiveTitle, PartyCommand, PartyListed, PartyPreview, PartyStatus, PartyTimeline, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsImportPreview, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TvUpdateRequest, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, BackupSchedule, InstanceBackupStatus, RestorePreview, Unavailable, RemoteQualitySetting } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
@@ -567,9 +567,34 @@ export const api = {
   exportSettings: () => request<SettingsBackup>("/api/settings/export"),
   exportRedactedSettings: () => request<unknown>("/api/settings/export?redacted=1"),
   exportEncryptedSettings: (password: string) => request<unknown>("/api/settings/export", { method: "POST", body: JSON.stringify({ password }) }),
-  backups: () => request<InstanceBackupStatus>("/api/backups"),
+  backups: (timeoutMs?: number) => request<InstanceBackupStatus>("/api/backups", timeoutMs ? { timeoutMs } : undefined),
   setBackupSchedule: (schedule: BackupSchedule) => request<InstanceBackupStatus>("/api/backups", { method: "PATCH", body: JSON.stringify({ schedule }) }),
   createBackup: () => request<InstanceBackupStatus>("/api/backups", { method: "POST", body: "{}" }),
+  /** Reads the whole backup, which takes minutes for a big one on a slow disk. */
+  /** A long check is answered with "still running" every few seconds, so no proxy cuts it off. */
+  checkBackup: async (name: string, signal?: AbortSignal): Promise<RestorePreview> => {
+    for (;;) {
+      const answer = await request<RestorePreview | { pending: true }>(`/api/backups/${encodeURIComponent(name)}/check`, { method: "POST", body: "{}", timeoutMs: 60_000, signal });
+      if (!("pending" in answer)) return answer;
+    }
+  },
+  restoreBackup: (name: string, body: { currentPassword: string; code?: string; recoveryCode?: string }) =>
+    request<InstanceBackupStatus>(`/api/backups/${encodeURIComponent(name)}/restore`, { method: "POST", body: JSON.stringify(body) }),
+  downloadBackup: async (name: string, body: { currentPassword: string; code?: string; recoveryCode?: string; filePassword: string }, signal?: AbortSignal) => {
+    openTicket(await request<{ url: string; filename: string }>(`/api/backups/${encodeURIComponent(name)}/download`, { method: "POST", body: JSON.stringify(body), signal }));
+  },
+  /** The password goes in front of the file, with its length: an address or a header may end up in a log. */
+  uploadBackup: async (file: File, password: string, signal?: AbortSignal) => {
+    const secret = new TextEncoder().encode(password);
+    const body = new Blob([new Uint8Array([secret.length >> 8, secret.length & 255]), secret, file]);
+    try {
+      return await request<InstanceBackupStatus>("/api/backups/upload", { method: "POST", body, headers: { "content-type": "application/octet-stream" }, timeoutMs: 60 * 60_000, signal });
+    } catch (error) {
+      // This server has no limit of its own, so it is something on the way.
+      if (error instanceof ApiError && error.status === 413) throw new ApiError(t("backupFile.tooBig"), 413);
+      throw error;
+    }
+  },
   previewSettingsImport: (backup: unknown) => request<SettingsImportPreview>("/api/settings/import/preview", { method: "POST", body: JSON.stringify(backup), timeoutMs: 120_000 }),
   /** `skipMissing` restores without the addons that do not answer; otherwise they stop it. */
   importSettings: (backup: unknown, skipMissing = false) => request<{ settings: Settings; addons: Addon[]; remapped: number }>(`/api/settings/import${skipMissing ? "?skipMissing=1" : ""}`, { method: "POST", body: JSON.stringify(backup), timeoutMs: 120_000 }),
@@ -1031,14 +1056,18 @@ export const api = {
 export async function saveToDevice(payload: { title?: string; stream?: Stream; media?: Record<string, unknown>; path?: string }) {
   const stream = payload.stream ?? (payload.path ? await api.librarySource(payload.path) : undefined);
   const prepared = await api.prepareDeviceDownload({ ...payload, stream });
+  openTicket(prepared);
+  return prepared.filename;
+}
+
+function openTicket({ url, filename }: { url: string; filename: string }): void {
   const link = document.createElement("a");
-  link.href = prepared.url;
-  link.download = prepared.filename;
+  link.href = url;
+  link.download = filename;
   link.hidden = true;
   document.body.appendChild(link);
   link.click();
   link.remove();
-  return prepared.filename;
 }
 
 /** The download has to be the log the viewer is looking at, filters and all. */
