@@ -91,12 +91,13 @@ def _icon_button(own, icon, icon_on, on, caption, offered):
         if not name:
             continue
         for ink, focus in ((TEXT, "!" + here), ("FFFFFFFF", here)):
-            pictures += image(42, 26, 36, 36, "icon-%s.png" % name, "<visible>%s</visible>" % " + ".join(part for part in (when, focus) if part), tint(ink))
-    return ('<control type="group" id="%d"><width>120</width><height>%d</height><visible>%s</visible>'
-            '<control type="button" id="%d"><left>16</left><top>0</top><width>%d</width><height>%d</height><label></label>'
+            pictures += image(53, 26, 36, 36, "icon-%s.png" % name, "<visible>%s</visible>" % " + ".join(part for part in (when, focus) if part), tint(ink))
+    return ('<control type="group" id="%d"><width>142</width><height>%d</height><visible>%s</visible>'
+            '<control type="button" id="%d"><left>27</left><top>0</top><width>%d</width><height>%d</height><label></label>'
             '<texturefocus%s>round.png</texturefocus><texturenofocus%s>round.png</texturenofocus>%s</control>%s%s</control>') % (
         own + 10, HEIGHT + 40, offered, own, HEIGHT, HEIGHT, tint(ACCENT, 16), tint(PANEL, 16), _sideways(own), pictures,
-        label(-12, HEIGHT + 4, 140, 34, "font10", MUTED, caption, "<align>center</align>"))
+        "".join(label(-9, HEIGHT + 4, 160, 34, "font10", ink, caption, "<align>center</align><visible>%s</visible>" % focus)
+                for ink, focus in ((MUTED, "!" + here), (TEXT, here))))
 
 
 def _actions():

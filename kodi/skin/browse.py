@@ -6,6 +6,7 @@ from .base import ACCENT, GAP, MARGIN_X, MUTED, SIZES, TEXT, TILE, WIDTH, backdr
 
 LIST, LEFT = 100, 184
 WIDE_COLUMNS, TILE_COLUMNS = 4, 2
+ACROSS = max(COLUMNS * (SIZES["poster"][0] + GAP), WIDE_COLUMNS * (SIZES["wide"][0] + GAP), TILE_COLUMNS * (TILE[0] + GAP))
 EMPTY = "Integer.IsEqual(Container(%d).NumItems,0)" % LIST
 
 
@@ -20,10 +21,9 @@ def xml():
     chips = {20: prop_chip(23, "lead") + prop_chip(21, "first") + prop_chip(22, "second"), 19: "".join(prop_chip(FILTER + at, "filter%d" % at, at) for at in range(3))}
     bar = "".join(('<control type="grouplist" id="%d"><left>%d</left><top>172</top><width>1660</width><height>62</height>'
            '<orientation>horizontal</orientation><itemgap>14</itemgap><ondown>%d</ondown>%s%s%s</control>') % (own, LEFT, LIST, to_rail(), STAY, inside) for own, inside in chips.items())
-    across = max(COLUMNS * (SIZES["poster"][0] + GAP), WIDE_COLUMNS * (SIZES["wide"][0] + GAP), TILE_COLUMNS * (TILE[0] + GAP))
     panel = ('<control type="panel" id="%d"><left>%d</left><top>248</top><width>%d</width><height>832</height>'
              '<orientation>vertical</orientation>%s%s%s<scrolltime tween="quadratic">180</scrolltime><preloaditems>2</preloaditems>%s</control>') % (
-        LIST, LEFT - MARGIN_X, across, "".join('<onup condition="%s">%d</onup>' % (shown, own) for own, shown in BARS), to_rail(), STAY_BELOW, grid_layouts(LIST))
+        LIST, LEFT - MARGIN_X, ACROSS, "".join('<onup condition="%s">%d</onup>' % (shown, own) for own, shown in BARS), to_rail(), STAY_BELOW, grid_layouts(LIST))
     note = "$INFO[Window.Property(note)]"
     notes = label(LEFT, 480, 1660, 120, "font13", MUTED, note, "<align>center</align><wrapmultiline>true</wrapmultiline><visible>%s</visible>" % EMPTY) + label(
         1000, 54, 844, 30, "font10", MUTED, note, "<align>right</align><visible>!%s</visible>" % EMPTY)

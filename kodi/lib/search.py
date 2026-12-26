@@ -9,7 +9,7 @@ import xbmcgui
 from . import search_model
 from .api import ApiError
 from .browse import GridPage
-from .browse_model import near_end
+from .browse_model import COLUMNS, near_end
 from .page import RETRY
 from .sections import SEARCH
 from .shell import MENU, explain, monitor, say, text, tv, tv_count
@@ -19,14 +19,12 @@ FIELD, RESET, STRIP, UNIDENTIFIED, REMOVE_RECENT = 21, 22, 23, 24, 25
 ALL_SOURCE, CATALOG_SOURCE, LIBRARY_SOURCE = 31, 32, 33
 KIND, SCOPE, LIBRARY_CHIP = 34, 35, 36
 RECENT, PEOPLE, LIST = 38, 75, 100
-COLUMNS = 6
 
 
 class SearchPage(GridPage):
     HERE = SEARCH
     SKIN = "stremio-search.xml"
     PEOPLE = PEOPLE
-    COLUMNS = COLUMNS
     SHAPE = "poster"
 
     def __init__(self, *args, **about):

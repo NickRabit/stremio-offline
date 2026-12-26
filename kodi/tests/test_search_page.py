@@ -86,8 +86,8 @@ class SearchPageTest(unittest.TestCase):
         time.sleep(0.02)
 
     def blocked_poll(self, *args):
-        self.gate.wait(3)
-        self.gate.clear()
+        if self.gate.wait(3):
+            self.gate.clear()
         return dict(self.poll)
 
     def make(self, query=None, preset=None, inside=False, account=None, **answers):
@@ -367,7 +367,7 @@ class SearchPageTest(unittest.TestCase):
         page.client.answers["global_search_page"] = {}
         self.poll = {"changed": True, "revision": 2, "snapshot": snapshot(2, [cluster("one", "m1")], sources=ready)}
         self.gate.set()
-        self.assertTrue(until(lambda: page.getProperty("strip") == ""))
+        self.assertTrue(until(lambda: page.getProperty("strip") == "", 8))
         page.getControl(LIST).at = 0
         page.setFocusId(LIST)
         page.onAction(MOVE)

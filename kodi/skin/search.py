@@ -2,8 +2,9 @@
 
 from .base import (ACCENT, ACCENT2, LINE, MARGIN_X, MUTED, PANEL, TEXT, backdrop, button, chip, grid_layouts, image, label,
                    person, rail, states, steps, tint, to_rail, window, words, STAY, STAY_BELOW)
+from .browse import ACROSS, LEFT
 
-LEFT, WIDTH, TOP = 160, 1660, 262
+WIDTH, TOP = 1660, 262
 FIELD, RESET, STRIP, UNIDENTIFIED, REMOVE = 21, 22, 23, 24, 25
 ALL_SOURCE, CATALOG_SOURCE, LIBRARY_SOURCE = 31, 32, 33
 KIND, SCOPE, LIBRARY, RECENT, PEOPLE, LIST = 34, 35, 36, 38, 75, 100
@@ -77,7 +78,7 @@ def _results():
     listing = ('<control type="panel" id="%d"><left>%d</left><top>56</top><width>%d</width><height>650</height>'
                '<orientation>vertical</orientation>%s%s%s<scrolltime tween="quadratic">180</scrolltime>'
                '<preloaditems>2</preloaditems>%s%s</control>') % (
-        LIST, LEFT - MARGIN_X, WIDTH + MARGIN_X, up, to_rail(), STAY_BELOW, closer, grid_layouts(LIST))
+        LIST, LEFT - MARGIN_X, ACROSS, up, to_rail(), STAY_BELOW, closer, grid_layouts(LIST))
     loose = button(UNIDENTIFIED, LEFT, 0, 340, 52, "$INFO[Window.Property(unidentified)]",
                    "<visible>%s</visible><onup>30</onup><ondown>%d</ondown>" % (_shown("unidentified"), LIST))
     limit = label(LEFT + 360, 8, WIDTH - 360, 38, "font12", MUTED, "$INFO[Window.Property(limit)]",
