@@ -5,6 +5,9 @@ export type AppMessage = {
   type: "session";
   account: string | null;
 } | {
+  type: "language";
+  language: string;
+} | {
   type: "frame";
 } & AppFrame | {
   type: "fold";

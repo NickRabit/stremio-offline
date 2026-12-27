@@ -2983,7 +2983,7 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
 .profile-switcher:focus{outline:none}
 .profile-switcher.profile-switcher-full .profile-card{width:min(600px,100%)}
 .profile-switcher .profile-list{display:grid;gap:8px}
-.profile-switcher.profile-switcher-full .profile-list{grid-template-columns:minmax(0,1fr);justify-self:center;width:100%;max-width:520px}
+.profile-switcher.profile-switcher-full .profile-list{grid-template-columns:minmax(0,1fr);width:100%}
 .profile-switcher .profile-row-wrap{display:flex;align-items:center;gap:8px;min-width:0}
 .profile-switcher .profile-row-wrap>.profile-row{flex:1 1 0;width:auto;min-width:0}
 .profile-switcher .profile-row{display:flex;align-items:center;justify-content:flex-start;gap:14px;width:100%;min-height:60px;padding:8px 14px 8px 10px;text-align:left}
@@ -3002,11 +3002,11 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
 .profile-switcher .profile-field>.password-field:has(>.profile-pin){width:min(320px,100%)}
 .profile-switcher .profile-pin{width:100%;padding:12px 42px 12px calc(8px + .5em);text-align:center;font-size:28px;font-weight:800;letter-spacing:.5em;font-variant-numeric:tabular-nums}
 .profile-switcher .profile-password{width:100%}
-.profile-switcher .profile-link{padding:6px;border:0;background:transparent;color:var(--accent2);font-size:12px}
+.profile-switcher .profile-link{padding:6px;border:0;background:transparent;color:var(--accent2);font-size:13px}
 .profile-switcher .profile-link.profile-add{justify-self:stretch;justify-content:center;width:100%;min-height:44px;padding:9px 14px;border:1px dashed var(--line);background:transparent;color:var(--accent2);white-space:normal;text-align:center}
 .profile-switcher .profile-link.profile-add:hover:not(:disabled){border-color:var(--accent2);background:var(--panel2)}
 .profile-switcher .profile-signout{justify-self:start;margin-top:4px;color:var(--muted);font-weight:500}
-.profile-switcher .profile-signout-device{flex:1 1 100%;width:100%;min-width:0;min-height:44px;padding:8px 12px;border-color:transparent;background:transparent;color:var(--muted);font-weight:500;white-space:normal;overflow-wrap:anywhere;text-align:center}
+.profile-switcher .profile-signout-device{flex:1 1 100%;font-size:13px;width:100%;min-width:0;min-height:44px;padding:8px 12px;border-color:transparent;background:transparent;color:var(--muted);font-weight:500;white-space:normal;overflow-wrap:anywhere;text-align:center}
 .profile-switcher .dialog-foot .profile-signout-device:hover:not(:disabled){border-color:transparent;background:transparent;color:var(--text)}
 .profile-switcher .profile-empty{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .profile-switcher .profile-empty .identify-hint{flex:1 1 210px;margin:0}

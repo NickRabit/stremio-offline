@@ -5,7 +5,6 @@ import SwiftUI
 struct ProfilesPage: View {
     @Bindable var model: ProfilesModel
     let texts: Texts
-    let base: String
     let fullPage: Bool
     var preselect: String?
     var closed: (() -> Void)?
@@ -15,6 +14,9 @@ struct ProfilesPage: View {
     private enum Spot: Hashable { case pin, password, code }
     @FocusState private var focus: Spot?
     @State private var recovery = false
+    /// The keyboard leaves too little for the face above the field.
+    @State private var cramped = false
+    @State private var bodyHeight: CGFloat = 0
     @State private var sentCode = ""
     @State private var opened = false
 
@@ -28,7 +30,8 @@ struct ProfilesPage: View {
                 } else {
                     Color(rgb: 0x030507, alpha: 0.95).ignoresSafeArea()
                 }
-                card(radius: fill ? 0 : fullPage ? 14 : 16)
+                if fill { Look.panel.ignoresSafeArea() }
+                card(radius: fill ? 0 : fullPage ? 14 : 16, fill: fill)
                     .frame(maxWidth: fill ? .infinity : fullPage ? 600 : 440)
                     .frame(maxHeight: fill ? .infinity : geometry.size.height - (fullPage ? 48 : 0))
                     .padding(fill ? 0 : fullPage ? 24 : 0)
@@ -55,32 +58,41 @@ struct ProfilesPage: View {
         .onChange(of: model.code) { _, _ in updateCode() }
     }
 
-    private func card(radius: CGFloat) -> some View {
+    private var removing: Bool {
+        switch model.step {
+        case .pin(_, let removing), .password(_, _, _, let removing): removing
+        default: false
+        }
+    }
+
+    private var choosing: Bool {
+        if case .choose = model.step { true } else { false }
+    }
+
+    private func card(radius: CGFloat, fill: Bool) -> some View {
         VStack(spacing: 0) {
             header
-                .padding(.horizontal, 22)
+                .padding(.horizontal, fill ? 17 : 22)
                 .padding(.top, 22)
-                .padding(.bottom, 12)
+                .padding(.bottom, choosing ? 24 : 12)
             ScrollView {
                 bodyContent
-                    .padding(.horizontal, 22)
-                    .padding(.bottom, 16)
+                    .padding(.horizontal, fill ? 17 : 22)
+                    .padding(.bottom, choosing ? 28 : 16)
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
             }
+            .scrollBounceBehavior(.basedOnSize)
+            .frame(maxHeight: fill ? .infinity : bodyHeight)
             .scrollDismissesKeyboard(.interactively)
+            .onGeometryChange(for: Bool.self) { $0.size.height < 250 } action: { cramped = $0 }
             footer
-                .padding(.horizontal, 22)
+                .padding(.horizontal, fill ? 17 : 22)
                 .padding(.top, 14)
                 .padding(.bottom, 22)
-                .background(Color(rgb: 0x121721, alpha: 0.96))
+                .background(Color(rgb: 0x121721, alpha: 0.96), ignoresSafeAreaEdges: .bottom)
                 .overlay(alignment: .top) { Shade.line.color.frame(height: 1) }
         }
-        .background { Look.panel }
-        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: radius, style: .continuous)
-                .strokeBorder(Shade.line.color, lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.45), radius: 30, y: 18)
+        .modifier(CardEdge(radius: radius, whole: fill))
     }
 
     private var header: some View {
@@ -160,7 +172,7 @@ struct ProfilesPage: View {
                     }
                 }
                 if fullPage, model.canAdd, let addAccount {
-                    LookButton(title: texts("profiles_add_account"), icon: .plus, kind: .link,
+                    LookButton(title: texts("profiles_add_account"), icon: .plus, kind: .quiet,
                                action: addAccount)
                         .overlay {
                             RoundedRectangle(cornerRadius: 8)
@@ -170,7 +182,7 @@ struct ProfilesPage: View {
                 }
                 if !fullPage, model.canSignOut, let signOut,
                    model.profiles.contains(where: { !$0.isCurrent }) {
-                    LookButton(title: texts("app_sign_out"), kind: .link, action: signOut)
+                    LookButton(title: texts("app_sign_out"), kind: .muted, action: signOut)
                         .disabled(!model.canSend)
                 }
                 if let error = model.error { LookNotice(text: error, kind: .error) }
@@ -178,14 +190,14 @@ struct ProfilesPage: View {
                     LookButton(title: texts("common_retry"), action: { Task { await model.load() } })
                 }
             }
-            .frame(maxWidth: fullPage ? 520 : .infinity)
+            .frame(maxWidth: .infinity)
             .frame(maxWidth: .infinity)
         }
     }
 
     private func current(_ profile: Profile) -> some View {
         HStack(spacing: 14) {
-            Face(name: profile.name, avatar: profile.avatar, base: base, size: 42)
+            Face(name: profile.name, avatar: profile.avatar, client: model.client, size: 42)
             Text(profile.name)
                 .font(Look.font(15, .bold))
                 .foregroundStyle(Shade.text.color)
@@ -207,7 +219,7 @@ struct ProfilesPage: View {
             model.choose(profile)
         } label: {
             HStack(spacing: 14) {
-                Face(name: profile.name, avatar: profile.avatar, base: base, size: 42)
+                Face(name: profile.name, avatar: profile.avatar, client: model.client, size: 42)
                 Text(profile.name)
                     .font(Look.font(15, .bold))
                     .foregroundStyle(Shade.text.color)
@@ -221,8 +233,7 @@ struct ProfilesPage: View {
                             .lineLimit(1)
                     }
                     if let glyph = badge.glyph {
-                        BadgeGlyph(glyph: glyph, label: badge.text)
-                            .frame(width: 18, height: 18)
+                        BadgeGlyph(glyph: glyph, label: badge.text, size: 18)
                     }
                 }
             }
@@ -243,7 +254,7 @@ struct ProfilesPage: View {
 
     private func pin(_ profile: Profile) -> some View {
         VStack(spacing: 12) {
-            Face(name: profile.name, avatar: profile.avatar, base: base, size: 64)
+            if !cramped { Face(name: profile.name, avatar: profile.avatar, client: model.client, size: 64) }
             Text(texts("profiles_needs_pin"))
                 .font(Look.font(13))
                 .foregroundStyle(Shade.muted.color)
@@ -254,7 +265,7 @@ struct ProfilesPage: View {
                               labelForToggle: { texts($0 ? "common_hide_password" : "common_show_password") },
                               submit: { model.confirm() })
                 .frame(maxWidth: 320)
-            LookButton(title: texts("profiles_use_password"), kind: .link, action: { model.usePassword() })
+            LookButton(title: texts("profiles_use_password"), kind: .quiet, action: { model.usePassword() })
             if let hint = model.hint { hintText(hint) }
         }
         .frame(maxWidth: 520)
@@ -279,7 +290,7 @@ struct ProfilesPage: View {
 
     private func unlock(_ profile: Profile, mode: UnlockMode) -> some View {
         VStack(spacing: 12) {
-            Face(name: profile.name, avatar: profile.avatar, base: base, size: 64)
+            if !cramped { Face(name: profile.name, avatar: profile.avatar, client: model.client, size: 64) }
             Text(texts(mode == .code ? "profiles_code_hint" : "profiles_needs_password"))
                 .font(Look.font(13))
                 .foregroundStyle(Shade.muted.color)
@@ -328,7 +339,7 @@ struct ProfilesPage: View {
         switch model.step {
         case .choose:
             if fullPage, model.canSignOut, let signOutDevice {
-                LookButton(title: texts("profiles_sign_out_device"), kind: .link,
+                LookButton(title: texts("profiles_sign_out_device"), kind: .muted,
                            action: signOutDevice)
             } else if !fullPage, let closed {
                 LookButton(title: texts("common_close"), action: closed)
@@ -349,7 +360,7 @@ struct ProfilesPage: View {
             HStack(spacing: 10) {
                 LookButton(title: texts("common_cancel"),
                            action: { if !fullPage, let closed { closed() } else { _ = model.back() } })
-                LookButton(title: model.step.profile.map { _ in texts("profiles_submit") } ?? "",
+                LookButton(title: texts(removing ? "profiles_remove" : "profiles_submit"),
                            kind: .primary,
                            action: { model.confirm() })
                     .disabled(!model.canConfirm)
@@ -376,17 +387,36 @@ struct ProfilesPage: View {
     }
 }
 
+/// A panel that fills the window has no edge of its own.
+private struct CardEdge: ViewModifier {
+    let radius: CGFloat
+    let whole: Bool
+
+    func body(content: Content) -> some View {
+        if whole {
+            content
+        } else {
+            content
+                .background { Look.panel }
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: radius, style: .continuous)
+                        .strokeBorder(Shade.line.color, lineWidth: 1)
+                }
+                .shadow(color: .black.opacity(0.45), radius: 30, y: 18)
+        }
+    }
+}
+
+/// How an account opens. The shared badge names a picture of the television; the web's own is drawn here.
 struct BadgeGlyph: View {
     let glyph: Glyph
     let label: String
+    let size: CGFloat
 
     var body: some View {
-        Canvas { context, size in
-            let box = CGRect(origin: .zero, size: size)
-            context.stroke(SVGPath.draw(glyph.rawValue, in: box),
-                           with: .color(Shade.muted.color),
-                           style: StrokeStyle(lineWidth: size.width * 2 / 24, lineCap: .round, lineJoin: .round))
-        }
-        .accessibilityLabel(label)
+        IconView(icon: glyph == .profileLock ? .lock : .keyRound, size: size)
+            .accessibilityHidden(false)
+            .accessibilityLabel(label)
     }
 }

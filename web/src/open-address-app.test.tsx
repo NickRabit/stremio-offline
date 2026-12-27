@@ -125,7 +125,9 @@ vi.mock("./LocalLibraryDetail", () => ({
 }));
 
 vi.mock("./AvatarPicker", () => ({
-  AvatarPicker: () => <div data-testid="avatar-picker">Avatar</div>,
+  AvatarPicker: ({ onPreset }: { onPreset: (preset: string) => void }) => <div data-testid="avatar-picker">
+    <button type="button" onClick={() => onPreset("tiger")}>Avatar</button>
+  </div>,
 }));
 
 import { App } from "./App";
@@ -208,6 +210,7 @@ beforeEach(() => {
     if (url.pathname === "/api/search/state") return json({ saveHistory: false, liveSearch: false, defaultOrder: "source", recent: [] });
     if (url.pathname === "/api/search/preferences") return json({ liveSearch: false });
     if (url.pathname === "/api/settings") return json(settings);
+    if (url.pathname === "/api/auth/avatar") return json({ avatar: { kind: "preset", value: "tiger" } });
     if (url.pathname === "/api/libraries") return json([]);
     if (url.pathname === "/api/views") return json(emptyViews());
     if (url.pathname === "/api/languages") return json([]);
@@ -688,6 +691,12 @@ describe("the native app shell", () => {
     await act(async () => { home!.click(); });
     await until(() => views().at(-1) === "home", "home as the lit destination");
 
+    expect(messages().filter((message) => message.type === "language")).toEqual([{ type: "language", language: "en" }]);
+    act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-open", { detail: "?open=avatar" })); });
+    await until(() => host.querySelector("[data-testid=avatar-picker] button") !== null, "avatar picker");
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-testid=avatar-picker] button")!.click(); });
+    await until(() => messages().filter((message) => message.type === "session").length === 2, "a word about the new picture");
+
     act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-sidebar")); });
     expect(messages().at(-1)).toMatchObject({ type: "frame", collapsed: true });
     act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-sidebar")); });
@@ -698,6 +707,7 @@ describe("the native app shell", () => {
     await act(async () => { favorites!.click(); });
     await until(() => postMessage.mock.calls.some(([message]) => message.account === null), "sign-out message");
     expect(messages().filter((message) => message.type === "session")).toEqual([
+      { type: "session", account: "alice" },
       { type: "session", account: "alice" },
       { type: "session", account: null },
     ]);

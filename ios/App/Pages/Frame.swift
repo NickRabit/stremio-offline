@@ -196,7 +196,7 @@ struct InsideFrame: View {
                     toggleAccount(geometry: geometry)
                 } label: {
                     Face(name: session.account.name, avatar: session.account.avatar,
-                         base: session.client.address.base, size: 36)
+                         client: session.client, size: 36)
                         .frame(width: 44, height: 44)
                         .background(accountOpen ? Shade.panel2.color : Color.clear)
                         .clipShape(Circle())
@@ -616,7 +616,7 @@ struct InsideFrame: View {
     private var accountHead: some View {
         HStack(spacing: 11) {
             Face(name: session.account.name, avatar: session.account.avatar,
-                 base: session.client.address.base, size: 44)
+                 client: session.client, size: 44)
             VStack(alignment: .leading, spacing: 4) {
                 Text(session.account.name)
                     .font(Look.font(13, .bold))
@@ -655,9 +655,9 @@ struct InsideFrame: View {
                     } label: {
                         menuRow {
                             Face(name: profile.name, avatar: profile.avatar,
-                                 base: session.client.address.base, size: 32)
+                                 client: session.client, size: 32)
                             Text(profile.name)
-                                .font(Look.font(14))
+                                .font(Look.font(16, .bold))
                                 .foregroundStyle(Shade.text.color)
                                 .lineLimit(1)
                             if let badge = profile.badge(session.texts) {
@@ -667,8 +667,7 @@ struct InsideFrame: View {
                                         .foregroundStyle(Shade.muted.color)
                                 }
                                 if let glyph = badge.glyph {
-                                    BadgeGlyph(glyph: glyph, label: badge.text)
-                                        .frame(width: 16, height: 16)
+                                    BadgeGlyph(glyph: glyph, label: badge.text, size: 16)
                                 }
                             }
                         }
@@ -712,7 +711,7 @@ struct InsideFrame: View {
             menuRow {
                 IconView(icon: icon, size: 17, color: Shade.muted.color)
                 Text(texts)
-                    .font(Look.font(14, .semibold))
+                    .font(Look.font(16, .bold))
                     .foregroundStyle(Shade.text.color)
                     .lineLimit(1)
             }
@@ -880,7 +879,7 @@ private struct ProfileSheet: View {
     }
 
     var body: some View {
-        ProfilesPage(model: model, texts: texts, base: session.client.address.base, fullPage: false,
+        ProfilesPage(model: model, texts: texts, fullPage: false,
                      preselect: request.target, closed: closed,
                      signOut: signOut)
             .interactiveDismissDisabled(!model.canSend)

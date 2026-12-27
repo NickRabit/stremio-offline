@@ -239,6 +239,7 @@ final class WebBrowser: NSObject, ObservableObject {
         switch type {
         case "session":
             let account = body["account"] as? String
+            let again = reported
             Task { @MainActor in
                 let now = await allCookies()
                 let current = webView.url ?? url
@@ -253,8 +254,11 @@ final class WebBrowser: NSObject, ObservableObject {
                     await clearStore()
                     await putCookies()
                 }
-                await session.webSaid(account)
+                await session.webSaid(account, again: again)
             }
+        case "language":
+            guard let language = body["language"] as? String else { return }
+            Task { await session.webSpeaks(language) }
         case "frame":
             let page = (body["view"] as? String).flatMap(Page.init)
             if let page { activePage = page }

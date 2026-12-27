@@ -501,12 +501,16 @@ export function App() {
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const reportedAccount = session === undefined ? undefined : session?.username ?? null;
+  // Said again when the picture or a right changes, for the app's own bars show them.
+  const accountDetails = session ? JSON.stringify([session.username, session.role, session.avatar, session.child, session.catalogue, session.canSwitch]) : session;
   const lastReportedAccount = useRef<string | null | undefined>(undefined);
   useEffect(() => {
-    if (reportedAccount === undefined || reportedAccount === lastReportedAccount.current) return;
-    lastReportedAccount.current = reportedAccount;
+    if (reportedAccount === undefined || accountDetails === lastReportedAccount.current) return;
+    lastReportedAccount.current = accountDetails;
     tellApp({ type: "session", account: reportedAccount });
-  }, [reportedAccount]);
+  }, [accountDetails]);
+  const savedLanguage = settingsArrived.current ? settings.uiLanguage : null;
+  useEffect(() => { if (savedLanguage) tellApp({ type: "language", language: savedLanguage }); }, [savedLanguage]);
   const away = useNetworkAway();
   const [rememberedAccounts, setRememberedAccounts] = useState<ProfilesAnswer | null>(null);
   const [addAccount, setAddAccount] = useState<{ username?: string } | null>(null);

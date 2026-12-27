@@ -86,7 +86,7 @@ private struct EntranceView: View {
                                  signOut: { Task { await entrance.signOut() } })
             case .chooser(let model):
                 ProfilesPage(model: model, texts: entrance.texts,
-                             base: choices["server"] ?? "", fullPage: true,
+                             fullPage: true,
                              signOutDevice: { Task { await entrance.signOutDevice() } },
                              addAccount: { entrance.addAccount() })
             case .inside(let session):

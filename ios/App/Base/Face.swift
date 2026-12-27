@@ -1,44 +1,36 @@
 import OfflineCore
 import OfflinePhone
 import SwiftUI
+import UIKit
 
 struct Face: View {
     let name: String
     let avatar: JSON
-    let base: String
+    let client: Client
     var size: CGFloat = 32
-    @State private var preset: SvgPicture?
-    @State private var failed = false
+    @State private var loaded: FacePicture?
 
     var body: some View {
+        let path = Profile.picture(avatar)?.path
         ZStack {
-            switch kind {
-            case .custom(let url):
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFill()
-                    } else {
-                        initial
-                    }
-                }
-            case .preset(let path):
-                Group {
-                    if let preset {
-                        Picture(picture: preset)
-                            .padding(size * 0.06)
-                    } else {
-                        Color.clear
-                    }
-                }
-                .task(id: path) { await load(path) }
-            case .initial:
+            switch path.flatMap({ FacePictures.kept[client.address.base + $0] }) ?? (path == nil ? nil : loaded) {
+            case .photo(let image):
+                Image(uiImage: image).resizable().scaledToFill()
+            case .drawing(let picture):
+                Shade.panel2.color
+                Picture(picture: picture).padding(size * 0.06)
+            case nil:
                 initial
             }
         }
         .frame(width: size, height: size)
-        .background(kind.isInitial ? Color.clear : Shade.panel2.color)
         .clipShape(Circle())
         .accessibilityHidden(true)
+        .task(id: path) {
+            loaded = nil
+            guard let picture = Profile.picture(avatar) else { return }
+            loaded = await FacePictures.load(picture.path, drawn: picture.drawn, client)
+        }
     }
 
     private var initial: some View {
@@ -49,33 +41,24 @@ struct Face: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(rgb: UInt32(Profile.color(name))))
     }
+}
 
-    private enum Kind {
-        case custom(URL?)
-        case preset(String)
-        case initial
+private enum FacePicture {
+    case photo(UIImage)
+    case drawing(SvgPicture)
+}
 
-        var isInitial: Bool {
-            if case .initial = self { true } else { false }
-        }
-    }
+/// Kept while the app runs, so that a menu opens with its faces. An uploaded picture has its version in its address.
+@MainActor private enum FacePictures {
+    static var kept: [String: FacePicture] = [:]
 
-    private var kind: Kind {
-        if failed { return .initial }
-        guard let picture = Profile.picture(avatar) else { return .initial }
-        if picture.drawn { return .preset(picture.path) }
-        return .custom(URL(string: picture.path) ??
-                       URL(string: picture.path, relativeTo: URL(string: base))?.absoluteURL)
-    }
-
-    @MainActor private func load(_ path: String) async {
-        guard let url = URL(string: path, relativeTo: URL(string: base))?.absoluteURL,
-              let (data, _) = try? await URLSession.shared.data(from: url),
-              let picture = SvgPicture(data) else {
-            failed = true
-            return
-        }
-        preset = picture
+    static func load(_ path: String, drawn: Bool, _ client: Client) async -> FacePicture? {
+        let key = client.address.base + path
+        if let picture = kept[key] { return picture }
+        guard let data = try? await client.data(path) else { return nil }
+        let picture = drawn ? SvgPicture(data).map(FacePicture.drawing) : UIImage(data: data).map(FacePicture.photo)
+        if let picture { kept[key] = picture }
+        return picture
     }
 }
 

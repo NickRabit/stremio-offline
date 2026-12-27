@@ -4,7 +4,12 @@ import SwiftUI
 import UIKit
 
 enum LookButtonKind {
-    case plain, primary, link, danger
+    case plain, primary, danger
+    /// Without a frame: underlined, only coloured, or grey.
+    case link, quiet, muted
+
+    var framed: Bool { self == .plain || self == .danger }
+    var bare: Bool { [.link, .quiet, .muted].contains(self) }
 }
 
 struct LookButton: View {
@@ -23,16 +28,17 @@ struct LookButton: View {
                     IconView(icon: icon, size: 17, color: foreground)
                 }
                 Text(title)
-                    .font(Look.font(14, .bold, relativeTo: .callout))
+                    .font(Look.font(kind == .quiet || kind == .muted ? 13 : 14, kind == .muted ? .medium : .bold,
+                                    relativeTo: .callout))
                     .underline(kind == .link, color: foreground)
             }
             .foregroundStyle(foreground)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.horizontal, kind == .link ? 0 : 15)
+            .padding(.horizontal, kind.bare ? 0 : 15)
             .background { background }
             .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             .overlay {
-                if kind != .primary && kind != .link {
+                if kind.framed {
                     RoundedRectangle(cornerRadius: 8).strokeBorder(Shade.line.color, lineWidth: 1)
                 }
             }
@@ -44,7 +50,8 @@ struct LookButton: View {
 
     private var foreground: Color {
         switch kind {
-        case .link: Shade.accent2.color
+        case .link, .quiet: Shade.accent2.color
+        case .muted: Shade.muted.color
         case .danger: Shade.red.color
         default: Shade.text.color
         }
@@ -55,7 +62,7 @@ struct LookButton: View {
         case .primary:
             LinearGradient(colors: [Shade.accent.color, Shade.accent2.color],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-        case .link: Color.clear
+        case .link, .quiet, .muted: Color.clear
         case .danger: Look.errorFill
         default: Shade.panel2.color
         }

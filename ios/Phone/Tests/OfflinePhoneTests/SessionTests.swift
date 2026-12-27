@@ -95,6 +95,24 @@ import XCTest
         XCTAssertNil(ended)
     }
 
+    func testANewPictureOrLanguageChosenOnThePageReachesTheBars() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "ada"]), phoneTexts())
+        var restarted = 0
+        session.again = { _ in restarted += 1 }
+        server.on("GET /api/auth/me", ["username": "ada", "avatar": ["kind": "icon", "value": "tiger"]])
+        await session.webSaid("ada", again: true)
+        XCTAssertEqual(session.account.avatar["value"].string, "tiger")
+
+        let spoken = session.texts.language, other = spoken == "de" ? "cs" : "de"
+        await session.webSpeaks(spoken)
+        XCTAssertEqual(server.lines, ["GET /api/auth/me"], "the same language asks nothing")
+        server.on("GET /api/settings", ["uiLanguage": .string(other)])
+        await session.webSpeaks(other)
+        XCTAssertEqual(session.texts.language, other)
+        XCTAssertEqual(restarted, 0, "the page stays as it is")
+    }
+
     func testAPagesSwitchSaidDuringAReadIsNotLost() async {
         store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
         let session = Session(makeClient(server, store: store), Account(["username": "Ada"]), phoneTexts())

@@ -53,7 +53,12 @@ struct SecondFactorPage: View {
         .onChange(of: model.step) { _, step in focus = step == .scan ? .code : nil }
         .onChange(of: model.code) { _, code in
             let digits = String(code.filter { $0.isASCII && $0.isNumber }.prefix(6))
-            if digits != code { model.code = digits }
+            if digits != code {
+                model.code = digits
+            } else if digits.count == 6 {
+                // The keyboard of digits has no key to send with and lies over the button.
+                Task { await model.submit() }
+            }
         }
         .fileExporter(isPresented: $exporting, document: RecoveryDocument(model.codesFile),
                       contentType: .plainText, defaultFilename: "stremio-offline-recovery-codes") { _ in }

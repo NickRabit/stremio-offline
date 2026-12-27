@@ -72,7 +72,7 @@ public final class ProfilesModel {
     private var said: String?
     private var answer: JSON = .null
     @ObservationIgnored private var countdown: Task<Void, Never>?
-    @ObservationIgnored private let client: Client
+    @ObservationIgnored public let client: Client
     @ObservationIgnored private let texts: Texts
     @ObservationIgnored private let child: Bool
     @ObservationIgnored private let asksCode: Bool

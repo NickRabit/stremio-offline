@@ -1,0 +1,136 @@
+{
+  "sourceLanguage": "en",
+  "strings": {
+    "NSCameraUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotoaparát se použije, jen když si vyfotíte profilový obrázek."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Die Kamera wird nur verwendet, wenn du ein Profilbild aufnimmst."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The camera is used only when you take a profile picture."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La cámara solo se usa cuando haces una foto de perfil."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "L’appareil photo ne sert que lorsque vous prenez une photo de profil."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "La fotocamera viene usata solo quando scatti una foto del profilo."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aparat jest używany tylko wtedy, gdy robisz zdjęcie profilowe."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A câmera só é usada quando você tira uma foto de perfil."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Камера используется, только когда вы снимаете фото профиля."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fotoaparát sa použije, len keď si odfotíte profilový obrázok."
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "cs": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stremio Offline potřebuje přístup k místní síti, aby se připojil k vašemu serveru a přehrával z něj."
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stremio Offline braucht Zugriff auf das lokale Netzwerk, um deinen Server zu erreichen und von ihm abzuspielen."
+          }
+        },
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stremio Offline needs local network access to connect to your server and play media."
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stremio Offline necesita acceso a la red local para conectarse a tu servidor y reproducir desde él."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stremio Offline a besoin d’accéder au réseau local pour se connecter à votre serveur et lire ses vidéos."
+          }
+        },
+        "it": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stremio Offline ha bisogno di accedere alla rete locale per collegarsi al tuo server e riprodurne i video."
+          }
+        },
+        "pl": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stremio Offline potrzebuje dostępu do sieci lokalnej, aby połączyć się z Twoim serwerem i odtwarzać z niego."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "O Stremio Offline precisa de acesso à rede local para se conectar ao seu servidor e reproduzir a partir dele."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stremio Offline нужен доступ к локальной сети, чтобы подключаться к вашему серверу и воспроизводить с него."
+          }
+        },
+        "sk": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stremio Offline potrebuje prístup k miestnej sieti, aby sa pripojil k vášmu serveru a prehrával z neho."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

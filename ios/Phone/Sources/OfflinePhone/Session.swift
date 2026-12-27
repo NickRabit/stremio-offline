@@ -94,14 +94,23 @@ public struct ServerInfo: Equatable, Sendable {
     }
 
     /// What the web page inside the app says about its session.
-    public func webSaid(_ said: String?) async {
+    /// The first word about the same account tells nothing new; a later one means that something about it changed.
+    public func webSaid(_ said: String?, again: Bool = false) async {
         guard let said else { await readAccount(); return }
-        guard said != account.name else { return }
+        guard said != account.name else {
+            if again { await readAccount() }
+            return
+        }
         if reading {
             (pendingRead, pendingRestart) = (true, true)
             return
         }
         await drain(restart: true)
+    }
+
+    /// The page inside the app shows this language now.
+    public func webSpeaks(_ language: String) async {
+        if language != texts.language { await readPreferences() }
     }
 
     private func drain(restart: Bool) async {
