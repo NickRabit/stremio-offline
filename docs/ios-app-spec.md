@@ -32,7 +32,7 @@ item in the settings opens the web page inside the app, already signed in. No fu
 missing on the way, and the first version is finished only when no such page is left. The
 owner also decided that the offline part waits for that: the whole administration comes first.
 
-The rules for watching exist. `apple-tv/Core` (sources, resume, episodes, saving, search, party, phone
+The rules for watching exist. `apple-core` (sources, resume, episodes, saving, search, party, phone
 control) is a Swift package without any page, tested on a Mac. It gains iOS as a platform
 and moves to a folder both apps share. The pages are new: the television has a rail and
 focus, the phone has touch. Their model is **the web on a phone and a tablet**, not the TV app.

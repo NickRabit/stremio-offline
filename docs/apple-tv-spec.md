@@ -264,11 +264,11 @@ page behaves.
 apple-tv/
   sync_tv.py        colours, icons and texts from the Android sources
   parity.py         texts of Android TV this app does not use; left-out.txt names those it need not
-  Core/             Swift package: server calls, data, rules; tests run on a Mac
   App/              the tvOS app: pages, player, focus
   Walk/             tests that press the keys of the remote in a simulator
   Support/          Info.plist
   StremioOffline.xcodeproj
+apple-core/          Swift package: server calls, data, rules; tests run on a Mac. The iPhone app uses it too
 ```
 
 No outside package. AVKit is linked by force: the only thing the app takes from it is a property
@@ -276,7 +276,7 @@ of the window, which the linker does not see, and without the library the first 
 
 | What | How |
 | --- | --- |
-| Rules | `swift test` in `apple-tv/Core`, on a Mac without a simulator. Also says when the generated files are out of date |
+| Rules | `swift test` in `apple-core`, on a Mac without a simulator. Also says when the generated files are out of date |
 | Playing | The same with `--filter LiveTests` and `ATV_SERVER` and `ATV_COOKIES` (a file with the session) set. Plays files of a running server with the system player |
 | Pages and focus | The `Walk` tests of the Xcode project in a tvOS simulator, with `TEST_RUNNER_ATV_SERVER` and `TEST_RUNNER_ATV_COOKIES`. Those about late answers need `TEST_RUNNER_ATV_SLOW`, an address where the lists and the search answer after some seconds, and are skipped without it |
 | Pictures | `testTour` presses the keys in `TEST_RUNNER_ATV_TOUR` and keeps a picture for every `=name` |

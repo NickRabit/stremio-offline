@@ -4,7 +4,7 @@ import XCTest
 /// Keeping one picture on the time line. The same cases as on Android TV and on the web.
 @MainActor final class PartySyncTests: XCTestCase {
     func testAnswersTheSameCasesAsTheWebPlayer() throws {
-        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../../web/src/party-drift-cases.json")
+        let file = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../../../web/src/party-drift-cases.json")
         let cases = try JSON(data: Data(contentsOf: file)).items
         XCTAssertGreaterThan(cases.count, 10)
         for one in cases {

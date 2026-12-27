@@ -2,7 +2,7 @@ import XCTest
 @testable import OfflineCore
 
 final class BaseTests: XCTestCase {
-    private var root: URL { URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() }
+    private var root: URL { URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent() }
 
     /// Colours, icons and texts come from the Android TV app. This fails when they were changed there and not carried over.
     func testLookAndTextsAreThoseOfTheTelevision() throws {
@@ -19,7 +19,7 @@ final class BaseTests: XCTestCase {
 
     /// Every text the code asks for by name exists.
     func testEveryNamedTextExists() throws {
-        let folders = ["apple-tv/Core/Sources/OfflineCore", "apple-tv/App"].map { root.appending(path: $0) }
+        let folders = ["apple-core/Sources/OfflineCore", "apple-tv/App"].map { root.appending(path: $0) }
         var names = Set<String>()
         for folder in folders {
             for case let file as URL in FileManager.default.enumerator(at: folder, includingPropertiesForKeys: nil) ?? .init() where file.pathExtension == "swift" {

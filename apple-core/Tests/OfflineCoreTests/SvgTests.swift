@@ -24,7 +24,7 @@ final class SvgTests: XCTestCase {
     }
 
     func testEveryPictureOfAnAccountCanBeDrawn() throws {
-        let folder = URL(filePath: #filePath).appending(path: "../../../../../web/public/avatars").standardized
+        let folder = URL(filePath: #filePath).appending(path: "../../../../web/public/avatars").standardized
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil).filter { $0.pathExtension == "svg" }
         XCTAssertGreaterThan(files.count, 90)
         for file in files {
