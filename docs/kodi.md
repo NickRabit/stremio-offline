@@ -117,5 +117,5 @@ reach the server and lets you change the address; then you sign in again.
 Kodi has no sign-in for its repositories, so `/kodi/` answers to anybody who can reach
 your server. It gives out the program only, never your library or accounts.
 
-How it is built and tested is in the [developer's readme](../kodi/README.md), the
+[What each client can do](tv-clients.md) compares it with the other apps. How it is built and tested is in the [developer's readme](../kodi/README.md), the
 design is in the [specification](kodi-client-spec.md).

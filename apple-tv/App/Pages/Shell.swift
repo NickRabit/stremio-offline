@@ -11,10 +11,11 @@ struct Opening: Identifiable {
     let target: Target
     var card: Card?
     var autoplay = false
+    var asked: Asked?
     var notice: String?
 
-    init(way: Way, card: Card? = nil, autoplay: Bool = false, random: Shuffle.Place? = nil, notice: String? = nil) {
-        (target, self.card, self.autoplay, self.notice) = (random.map(Target.random) ?? .way(way), card, autoplay, notice)
+    init(way: Way, card: Card? = nil, autoplay: Bool = false, random: Shuffle.Place? = nil, notice: String? = nil, asked: Asked? = nil) {
+        (target, self.card, self.autoplay, self.notice, self.asked) = (random.map(Target.random) ?? .way(way), card, autoplay, notice, asked)
     }
     init(search preset: SearchPreset) { target = .search(preset) }
     /// Somebody without an id of their own is searched by name.
@@ -34,7 +35,7 @@ struct PageOf: View {
         case .way(.shelf(let shelf)): ShelfPage(session, shelf)
         case .way(.list(let id, let name)): ListPage(session, id, name)
         case .way(let way):
-            TitlePage(session, way, card: opening.card, autoplay: opening.autoplay)
+            TitlePage(session, way, card: opening.card, autoplay: opening.autoplay, asked: opening.asked)
                 .overlay(alignment: .bottom) { if let notice = opening.notice { Hint(notice) } }
         case .search(let preset): SearchPage(session, preset)
         case .person(let person, let title): PersonPage(session, person, from: title)
@@ -73,6 +74,9 @@ struct Shell: View {
     @Environment(\.scenePhase) private var phase
     @State private var left: Date?
     @State private var downloading = false
+    @State private var titles = SentTitles()
+    /// The title the pictures of the idle screen led to.
+    @State private var chosen: Opening?
 
     enum Item: Hashable { case section(Account.Section), account }
 
@@ -107,7 +111,20 @@ struct Shell: View {
             case .profiles: ProfilesPage(session.client, session.texts, child: session.account.isChild, actions: actions, add: { leave { entrance.addAccount() } }, close: { cover = nil }) { leave { entrance.switched() } }
             }
         }
-        .onAppear { if section != .home { entries += 1 } }
+        .over($titles.sent, closed: { titles.closed() }) { PageOf(Opening(way: $0.way, asked: $0.asked)).environment(session).environment(entrance) }
+        .over($chosen, closed: { session.changes += 1 }) { PageOf($0).environment(session) }
+        .modifier(Announces())
+        .modifier(ShowsIdle(session) { card in
+            guard let way = card.way else { return }
+            leave { chosen = Opening(way: way, card: card) }
+        })
+        .task { await tellCrash() }
+        .onAppear { titles.take(session); if section != .home { entries += 1 } }
+        .task(id: phase != .background && session.playsFromPhone) {
+            if phase != .background, session.playsFromPhone { await session.live.run() } else { session.live.away(stopped: phase == .background) }
+        }
+        .task(id: phase != .background) { if phase != .background { await session.room.run() } else { session.live.away() } }
+        .onChange(of: session.room.notice) { _, now in if let now { Curtain.say(now.text(session.texts), for: 5) } }
         .task(id: phase == .active && !session.isPlaying && !session.account.isChild) {
             guard phase == .active, !session.isPlaying, !session.account.isChild else { return }
             repeat { if let now = try? await session.client.isDownloading() { downloading = now } } while (try? await Task.sleep(for: .seconds(15))) != nil
@@ -122,6 +139,15 @@ struct Shell: View {
                 if Date().timeIntervalSince(gone) > 60 { session.changes += 1 }
             }
         }
+    }
+
+    /// A crash of the previous run is worth one line, and one for the server's log.
+    private func tellCrash() async {
+        guard let crash = CrashNote.take() else { return }
+        session.client.journal.note("ERROR", "App crashed in the previous run", crash.context)
+        Curtain.say(session.texts("tv_crash_hint"), for: 4)
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        try? await session.client.tell("ERROR", "App crashed in the previous run", crash.context.merging(["app": version]) { $1 })
     }
 
     /// What stands under the accounts: a child has no settings, only its picture.

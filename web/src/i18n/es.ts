@@ -2012,6 +2012,7 @@ export const es: Catalog = {
   "devices.home": "red de casa",
   "devices.away": "fuera de casa",
   "devices.tvApp": "App de Android TV",
+  "devices.appleTvApp": "App de Apple TV",
   "devices.addon": "Enlace del complemento de TV",
   "devices.desktopApp": "App de escritorio",
   "devices.unknown": "Dispositivo desconocido",

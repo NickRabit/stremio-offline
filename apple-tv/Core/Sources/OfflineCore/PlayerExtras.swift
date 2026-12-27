@@ -96,13 +96,18 @@ extension PlayerModel {
 
     public var facts: [Fact] {
         let playing = descriptor["playing"]
+        let written = switch subtitle {
+        case .off: texts("player_subtitles_off")
+        case .addon(let id): addonTracks.first { $0["subtitleId"].string == id }?["addonName"].text ?? texts("player_from_addon")
+        default: texts("tv_subtitle_embedded")
+        }
         func dash(_ text: String) -> String { text.isEmpty ? "—" : text }
         return [Fact(id: "path", value: dash(pathLine), good: path == "direct"),
                 Fact(id: "container", value: "—"),
                 Fact(id: "video", value: dash([playing["videoCodec"].words.uppercased(), playing["resolution"].int.map { "\($0)p" } ?? ""].joinedBy(" · "))),
                 Fact(id: "hdr", value: dash(playing["hdr"].words)),
                 Fact(id: "audio", value: dash(sounds.first { $0.id == .sound(sound) }?.label ?? "")),
-                Fact(id: "subtitles", value: dash(subtitle == .off ? texts("player_subtitles_off") : subtitles.first { $0.id == subtitle }?.label ?? ""))]
+                Fact(id: "subtitles", value: written)]
     }
     public var isConverted: Bool { descriptor["mode"].string != "direct" }
 }

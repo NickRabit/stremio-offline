@@ -90,7 +90,7 @@ public final class SystemEngine: Engine {
         guard mine == turn else { return }
         opened = true
         // Somebody moved on before the film was there.
-        if let aim { return seek(aim) }
+        if let aim { return seek(aim, exact: false) }
         ready = true
         happened(.time(item.currentTime().seconds))
         if wanted { play() }
@@ -176,7 +176,16 @@ public final class SystemEngine: Engine {
         player.pause()
     }
 
-    public func seek(_ at: Double) {
+    public var place: Double? { ready ? player.currentTime().seconds : nil }
+    public var realSpeed: Double { Double(player.rate) }
+    public var isReady: Bool {
+        guard ready, let item = player.currentItem else { return false }
+        if player.timeControlStatus != .paused { return player.timeControlStatus == .playing }
+        let now = item.currentTime()
+        return item.isPlaybackLikelyToKeepUp || item.isPlaybackBufferFull || item.loadedTimeRanges.contains { $0.timeRangeValue.containsTime(now) && $0.timeRangeValue.end.seconds - now.seconds > 2 }
+    }
+
+    public func seek(_ at: Double, exact: Bool) {
         guard let item = player.currentItem else { return }
         aim = at
         seeks += 1
@@ -184,7 +193,8 @@ public final class SystemEngine: Engine {
         let mine = turn, which = seeks
         ready = false
         Task {
-            await player.seek(to: Self.time(at), toleranceBefore: Self.time(0.5), toleranceAfter: Self.time(0.5))
+            let slack = exact ? CMTime.zero : Self.time(0.5)
+            await player.seek(to: Self.time(at), toleranceBefore: slack, toleranceAfter: slack)
             // A newer move took over; it reports instead.
             guard mine == turn, which == seeks, item === player.currentItem else { return }
             ready = true

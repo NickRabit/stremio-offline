@@ -6,7 +6,7 @@ import Observation
 public struct PlayOrder {
     public let source: Source
     /// Seconds from the beginning.
-    public let start: Double
+    public private(set) var start: Double
     public let name: String
     /// "S01E02 · Name" for an episode.
     public let line: String
@@ -17,11 +17,35 @@ public struct PlayOrder {
     public let videoId: String?
     public let keeper: PlayKeeper
     public let episode: Episode?
+    /// Languages the film starts with instead of those of the account.
+    public private(set) var tracks: [String: JSON] = [:]
+
+    init(source: Source, start: Double, name: String, line: String, poster: String?, key: String, kind: String, videoId: String?, keeper: PlayKeeper, episode: Episode?) {
+        (self.source, self.start, self.name, self.line, self.poster, self.key, self.kind, self.videoId, self.keeper, self.episode) = (source, start, name, line, poster, key, kind, videoId, keeper, episode)
+    }
+
+    /// The same play from another place and with other languages; nothing leaves the place as it is.
+    func with(start: Double?, tracks: [String: JSON]) -> PlayOrder {
+        var other = self
+        (other.start, other.tracks) = (start ?? self.start, tracks)
+        return other
+    }
 
     /// The same play under a new id of its source.
     func with(_ source: Source) -> PlayOrder {
-        PlayOrder(source: source, start: start, name: name, line: line, poster: poster, key: key, kind: kind, videoId: videoId, keeper: keeper, episode: episode)
+        PlayOrder(source: source, start: start, name: name, line: line, poster: poster, key: key, kind: kind, videoId: videoId, keeper: keeper, episode: episode).with(start: nil, tracks: tracks)
     }
+}
+
+/// A play a phone or a party asked for.
+public struct Asked: Equatable, Sendable {
+    /// Names the play for whoever asked.
+    public let play: String
+    /// The stable key of the version to play, when it is among the sources here.
+    public let source: String?
+    /// The place comes with it, so the stored one does not matter.
+    public let placed: Bool
+    public init(play: String, source: String?, placed: Bool) { (self.play, self.source, self.placed) = (play, source, placed) }
 }
 
 /// The page of one title, wherever it came from.
@@ -101,8 +125,13 @@ public final class TitleModel {
     public var panelOpen = false
     /// Called when a play may begin.
     @ObservationIgnored public var begin: (PlayOrder) -> Void = { _ in }
-    /// Called when a play that waited has nothing to begin with; the page says why.
-    @ObservationIgnored public var refused: () -> Void = {}
+    /// Called when a play that waited has nothing to begin with; the page says why. False when the person cannot help it by choosing.
+    @ObservationIgnored public var refused: (_ possible: Bool) -> Void = { _ in }
+    private var request: Asked?
+    /// The episode the request was for.
+    private var requested: Episode?
+    /// The play somebody asked for from elsewhere, as long as Play is about it.
+    public var asked: Asked? { phase == .ready && episode != requested ? nil : request }
 
     public let texts: Texts
     public let account: Account
@@ -120,8 +149,8 @@ public final class TitleModel {
     private let own: Bool
     private let now: @Sendable () -> Date
 
-    public init(_ client: Client, _ way: Way, card: Card? = nil, account: Account, preferences: Preferences, _ texts: Texts, autoplay: Bool = false, own: Bool = false, now: @escaping @Sendable () -> Date = { Date() }) {
-        (self.client, self.way, self.card, self.account, self.preferences, self.texts, self.autoplay, self.own, self.now) = (client, way, card, account, preferences, texts, autoplay, own, now)
+    public init(_ client: Client, _ way: Way, card: Card? = nil, account: Account, preferences: Preferences, _ texts: Texts, autoplay: Bool = false, own: Bool = false, asked: Asked? = nil, now: @escaping @Sendable () -> Date = { Date() }) {
+        (self.client, self.way, self.card, self.account, self.preferences, self.texts, self.autoplay, self.own, self.request, self.now) = (client, way, card, account, preferences, texts, autoplay || asked != nil, own, asked, now)
         extraRows = ExtraRowsModel(client, texts)
     }
 
@@ -232,6 +261,7 @@ public final class TitleModel {
         if backend.title.isSeries {
             episode = opened.wanted == nil && opened.season != nil ? series.next(in: opened.season!, watched) : series.nextUp(watched, positions: positions, id: backend.title.id, wanted: opened.wanted, asked: card?.updated)
             season = episode?.season ?? series.seasons.first
+            requested = episode
         }
         if mine == reads { try await take(placeOf: episode, mine) }
         phase = .ready
@@ -424,6 +454,10 @@ public final class TitleModel {
     /// The one Play starts when nobody chooses.
     public var preferred: Source? {
         let all = everySource, shown = filter.apply(all).filter(\.plays)
+        if let asked {
+            if let named = asked.source, let found = all.first(where: { $0.plays && $0.stableKey == named }) { return found }
+            if let own = Sources.from(origin, all.filter(\.plays)) { return own }
+        }
         return Sources.choose(shown.isEmpty ? all.filter(\.plays) : shown, rule, position: position, origin: origin, before: before, language: before?.languages.first ?? preferences.raw["audioLanguage"].text ?? "en",
                               home: filter.sort == nil ? homeOrder.map { order in { Sources.pick(self.filter.apply(Sources.arrange(self.raws, order, titleLanguage: self.titleLanguage)), order.rule) } } : nil)
     }
@@ -502,22 +536,23 @@ public final class TitleModel {
         guard chosen != nil || search.done || current != nil && now().timeIntervalSince(pressed) >= SourceSearch.patience else { return }
         if let source = current, !source.plays, chosen != nil || search.done {
             cancelPlay()
-            refused()
+            refused(true)
             return say(texts("err_torrent_not_playable"))
         }
         guard let source = current, source.plays, let keeper = backend.keeper(episode, source) else {
             if search.done {
                 cancelPlay()
-                refused()
+                refused(Sources.needsChoice(all, current))
                 if Sources.needsChoice(all, current) { panelOpen = true } else { say(texts(sourcesFailed ? "player_sources_failed" : "sources_none")) }
             }
             return
         }
-        if !beginning, readVersion() { return }
+        let placed = asked?.placed == true
+        if !beginning, !placed, readVersion() { return }
         cancelPlay()
-        if placeUnread || source.item.map(unreadVersions.contains) == true, !beginning, !saidUnread {
+        if !placed, !beginning, placeUnread || source.item.map(unreadVersions.contains) == true, !saidUnread {
             saidUnread = true
-            refused()
+            refused(true)
             return say(texts("media_server_state_error"))
         }
         played.insert(episode)
@@ -526,6 +561,7 @@ public final class TitleModel {
         begin(PlayOrder(source: source, start: !beginning && resumable(at, stored["duration"].double ?? 0) ? at : 0, name: name, line: episodeLine, poster: poster,
                         key: backend.key(episode, source), kind: backend.title.kind, videoId: subtitleId,
                         keeper: keeper, episode: episode))
+        request = nil
     }
 
     /// The same film or episode from another source.
@@ -533,6 +569,13 @@ public final class TitleModel {
         guard let backend, let keeper = backend.keeper(episode, source) else { return nil }
         return PlayOrder(source: source, start: start, name: name, line: episodeLine, poster: poster, key: backend.key(episode, source), kind: backend.title.kind,
                          videoId: subtitleId, keeper: keeper, episode: episode)
+    }
+
+    /// What the server can be asked to name for others who watch along, the best name first.
+    public func titles(of order: PlayOrder) -> [LiveTitle] {
+        guard let backend else { return [] }
+        return [backend.inCatalogue ? .title(TitleRef(backend.title.kind, backend.title.id), order.episode) : nil, order.source.path.map { .file($0) },
+                order.source.item.map { .remote(library: $0.library, item: $0.item) }].compactMap { $0 }
     }
 
     /// The player plays this one now.
@@ -614,7 +657,7 @@ public final class TitleModel {
             if readingPosition { readPlace() } else { reads += 1 }
             await refresh()
         } catch {
-            say(texts("tv_err_generic"))
+            say(texts("episodes_mark_failed"))
         }
     }
 }

@@ -1,0 +1,129 @@
+# What each client can do
+
+The one list of functions across the clients: the web (also in the desktop apps and on a
+phone), Android TV, Apple TV and Kodi. The Android TV app is the model for the other two, so
+a difference from it needs a reason, and the reason is here.
+
+- **Yes**: it is there.
+- **System**: the platform or Kodi itself does it, so the app has nothing of its own.
+- **Not yet**: it could be there and is not.
+- **No**: left out on purpose, or impossible. The number leads to the reason below.
+
+## Finding something to watch
+
+| Function | Web | Android TV | Apple TV | Kodi |
+| --- | --- | --- | --- | --- |
+| Home with the account's rows, moved and hidden | Yes | Yes | Yes | Yes |
+| Adding rows to Home and editing their filters | Yes | No [1] | No [1] | No [1] |
+| Catalogues of addons with genres | Yes | Yes | Yes | Yes |
+| Libraries of own files, Jellyfin, Emby and Plex | Yes | Yes | Yes | Yes |
+| Folders with the covers of what is inside | Yes | Yes | Yes | Yes |
+| One search in catalogues, libraries and servers, with its history | Yes | Yes | Yes | Yes |
+| Searching by voice | No [2] | Yes | System [3] | Not yet |
+| People and everything they made | Yes | Yes | Yes | Yes |
+| Play random from a library or a folder | Yes | Yes | Yes | Yes |
+| Continue watching, Favourites, Lists | Yes | Yes | Yes | Yes |
+| Continue watching on the home screen of the television | – | Yes | Not yet [4] | No [5] |
+
+## A title
+
+| Function | Web | Android TV | Apple TV | Kodi |
+| --- | --- | --- | --- | --- |
+| One page for a title from anywhere | In progress | Yes | Yes | Yes |
+| Ratings, age rating, people, related titles, film series | Yes | Yes | Yes | Yes |
+| Seasons with posters, ratings of episodes | Yes | Yes | Yes | Yes |
+| Hiding pictures of episodes not seen yet | Yes | Yes | Yes | Yes |
+| Trailers | Yes | Yes | YouTube app only [6] | Yes |
+| Sources with sorting and filters, and why one breaks the rules | Yes | Yes | Yes | Yes |
+| Resume, from the beginning | Yes | Yes | Yes | Yes |
+| Watched marks for an episode, a season and a series | Yes | Yes | Yes | Yes |
+| Favourite, add to a list, status | Yes | Yes | Yes | Yes |
+| Follow a series, with downloads by itself | Yes | Yes | Yes | Yes |
+| Save to the library or a media server, a whole season too | Yes | Yes | Yes | Yes |
+| Queue of downloads | Yes | Yes | Yes | Yes |
+| Managing files: identify, rename, move, delete | Yes | No [1] | No [1] | No [1] |
+
+## The player
+
+| Function | Web | Android TV | Apple TV | Kodi |
+| --- | --- | --- | --- | --- |
+| Plays the original file | What the browser can | Yes | MP4; MKV is repacked by the server [7] | Yes |
+| Sound handed to an amplifier unchanged | No | Yes | No [8] | System |
+| DTS and TrueHD | Converted | Yes | Converted to 5.1 [7] | Yes |
+| HDR | Yes | Yes | Yes; Dolby Vision as HDR10 [7] | System |
+| Screen at the frame rate of the film | No [2] | Yes, off at first | System, *Match Content* | System |
+| Audio, subtitles, their look, size and position | Yes | Yes | Yes | System |
+| Moving subtitles by hand | Yes | Yes | Yes, except those inside the file [9] | System |
+| Timing of subtitles by itself | Yes | Yes | Yes | Not yet |
+| Subtitles for the seconds replayed after a skip back | Yes | Yes | Yes | Not yet |
+| ASS subtitles with their own look | Yes, off at first | Not yet [10] | Not yet [10] | System |
+| Chapters | Yes | Yes | Yes | System |
+| Speed | Yes | Yes | Yes | System |
+| Fill screen and zoom | Yes | Yes | Yes | System |
+| Another source or quality during the film | Yes | Yes | Yes | Not yet |
+| Back to the source before, when the new one fails | Yes | Yes | Yes | Not yet |
+| A similar source when the one played is gone | Yes | Yes | Yes | Not yet |
+| Louder dialogue, evened out loudness | Yes | Yes | No [8] | Not yet |
+| Skip intro, recap and credits, also by itself | Yes | Yes | Yes | Yes |
+| Next episode, *Still watching?* | Yes | Yes | Yes | Yes |
+| Sleep timer | Yes | Yes | Yes | System |
+| What is playing: picture, sound, buffer | Yes | Yes | Yes | System |
+| Keys and controls of the system | Yes | Yes | Yes | System |
+| Picture in picture | Yes | No [11] | No [11] | No [11] |
+
+## Together with other devices
+
+| Function | Web | Android TV | Apple TV | Kodi |
+| --- | --- | --- | --- | --- |
+| One position everywhere | Yes | Yes | Yes | Yes |
+| Being the television a phone plays on | – | Yes | Yes | Not yet |
+| Being the remote for a television | Yes | No [1] | No [1] | No [1] |
+| Watching together: join, invite, host | Yes | Yes | Yes | Not yet |
+
+## Account and device
+
+| Function | Web | Android TV | Apple TV | Kodi |
+| --- | --- | --- | --- | --- |
+| Signing in with a code from the phone | Yes | Yes | Yes | Yes |
+| Signing in with a name, a password and a second factor | Yes | Yes | Yes | Yes |
+| Several accounts on one device, a PIN, a picture | Yes | Yes | Yes | Yes |
+| Child accounts | Yes | Yes | Yes | Yes |
+| Languages, start page, next episode, source order at home and away | Yes | Yes | Yes | Yes |
+| Trakt | Yes | Yes | Yes | Yes |
+| Name of the device, order of sources only for it | Yes | Yes | Yes | Yes |
+| Preferring conversion on the server | – | Yes | Yes | Not yet |
+| Idle screen with pictures from the libraries | No [2] | Yes | Yes | System |
+| Sending the log to the server, a word about a crash | – | Yes | Yes | Not yet |
+| Updating itself | With the server | Yes | No [12] | System |
+| Ten languages | Yes | Yes | Yes | Yes |
+| Administration: accounts, addons, servers, rules | Yes | No [1] | No [1] | No [1] |
+
+## Reasons
+
+1. It needs a keyboard and a larger table than a remote can handle. The web is the place for it.
+2. The browser or the phone has its own way, or does not allow it.
+3. tvOS dictates into every text field with the button on the remote.
+4. Top Shelf needs an extension with its own identifier in an Apple developer account.
+5. Kodi's own home screen belongs to its skin.
+6. tvOS has no web page view, so a trailer is offered only when the YouTube app is there.
+7. The player of tvOS opens neither MKV nor DTS and TrueHD. See the
+   [Apple TV specification](apple-tv-spec.md#the-player) for the engine that could.
+8. The player of tvOS decodes the sound itself and lets nobody change it.
+9. The player of tvOS draws subtitles inside the file itself.
+10. Waits for a stable library on Android, and for the engine from [7] on Apple TV.
+11. A film on a television is watched on the whole screen.
+12. Apple allows it only through the App Store or TestFlight. The app is built from the source.
+
+## Keeping it true
+
+- Whoever adds, changes or removes a function changes its row in the same pull request. A
+  row that would say **Not yet** or **No** for a client gets a reason, and the pull request
+  says so.
+- The Android TV app has a new text whenever it learns something new. `python3
+  apple-tv/parity.py` finds the texts the Apple TV app does not use; each has to be either
+  used or named with a reason in `apple-tv/left-out.txt`. GitHub runs it with every pull
+  request. It finds a missing function, not one that behaves differently.
+- Nothing checks the columns of the web and Kodi by itself.
+- How the pages of Apple TV and Kodi differ in detail is in the
+  [Apple TV](apple-tv-spec.md#differences-from-the-android-tv-app) and
+  [Kodi](kodi-client-spec.md#compared-with-the-tv-app) specifications.

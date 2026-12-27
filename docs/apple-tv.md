@@ -39,7 +39,7 @@ Open **Xcode → Settings → Accounts**, choose the plus and sign in. Xcode mak
 ### 3. Get the source
 
 ```bash
-git clone --branch v0.9.14 https://github.com/NickRabit/stremio-offline.git
+git clone --branch v0.9.16 https://github.com/NickRabit/stremio-offline.git
 ```
 
 Use the tag of the version your server runs.
@@ -87,9 +87,28 @@ During a film a click shows the controls. Go up to the time bar and press left o
 to move through the film, or down to the buttons for audio, subtitles, sources, quality,
 picture size and the sleep timer.
 
+The controls of the system work too: the player in Control Centre and the remote in an
+iPhone pause and move the film.
+
 To have the television switch to the frame rate and dynamic range of the film, turn on
 **Match Content** on the Apple TV, in **Settings → Video and Audio**. It is a setting of
 tvOS, so the app has none of its own.
+
+## With a phone and with others
+
+The Apple TV can be the television a [phone plays on](playback.md#playing-on-a-television),
+with the phone as its remote. The app has to be open on it. **Settings → This television →
+Play from the phone** turns it off. Both the app and the server have to be 0.9.16 or newer.
+
+It can also join others in [watching together](playback.md#watching-together), or invite them
+with a code on the screen.
+
+## Idle screen
+
+When nobody touches the remote, the app shows pictures from your libraries. A click opens the
+title on the screen, anything else returns. **Settings → This television → Idle screen** sets
+the delay to 5, 10, 15 or 30 minutes, or turns it off; it starts after 10. If the screen saver
+of tvOS is set to come sooner, you see that one instead.
 
 ## Picture and sound
 
@@ -110,9 +129,9 @@ the Android TV app suits them better, because it plays the original file.
 
 ## What it does not do
 
-- Being the target of [Play on TV](playback.md#playing-on-a-television) and
-  [watching together](playback.md#watching-together).
-- Louder dialogue, a limit of loudness, and an idle screen.
+- Louder dialogue and evened out loudness.
+- Moving subtitles that are inside the file. Those from an addon or beside the file can be moved.
+- Continue watching on the home screen of the Apple TV.
 - Voice search of its own. The keyboard of tvOS has dictation.
 - A trailer opens in the YouTube app and is not offered without it.
 
@@ -126,5 +145,6 @@ the Android TV app suits them better, because it plays the original file.
 | A film does not start or stutters | Choose another source, or **Convert on the server** in the quality panel |
 | Something else | **Settings → This television → Send diagnostics** sends the app's log to your server, without the names of titles |
 
+[What each client can do](tv-clients.md) compares it with the other apps function by function.
 How it is built and tested, and every difference from the Android TV app, is in the
 [specification](apple-tv-spec.md).

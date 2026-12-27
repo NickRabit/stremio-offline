@@ -69,7 +69,7 @@ struct GridPage<Buttons: View, Empty: View>: View {
             ZStack(alignment: .topLeading) {
                 switch phase {
                 case .loading: ShimmerCards()
-                case .failed: LoadFailed(text: session.texts(failure), outage: outage, focus: $focus) { retry.map { $0() } ?? grid.retry() }
+                case .failed: LoadFailed(text: session.texts(failure == "media_server_error" && grid.unanswered ? "media_server_offline" : failure), outage: outage, focus: $focus) { retry.map { $0() } ?? grid.retry() }
                 case .ready:
                     if grid.cards.isEmpty, !(grid.loadMoreCard && grid.hasMore) {
                         empty().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

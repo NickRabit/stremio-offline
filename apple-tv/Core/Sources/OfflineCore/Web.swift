@@ -5,7 +5,8 @@ import Foundation
 public final class Web: NSObject, Transport, URLSessionTaskDelegate, @unchecked Sendable {
     private var session: URLSession!
 
-    public override init() {
+    /// The server knows a television by this name. A phone finds only televisions to play on.
+    public init(agent: String = "StremioOfflineAppleTV/" + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0")) {
         super.init()
         let settings = URLSessionConfiguration.ephemeral
         settings.httpShouldSetCookies = false
@@ -13,6 +14,7 @@ public final class Web: NSObject, Transport, URLSessionTaskDelegate, @unchecked 
         settings.httpCookieStorage = nil
         settings.urlCache = nil
         settings.httpMaximumConnectionsPerHost = 12
+        settings.httpAdditionalHeaders = ["User-Agent": agent]
         session = URLSession(configuration: settings, delegate: self, delegateQueue: nil)
     }
 
@@ -31,6 +33,31 @@ public final class Web: NSObject, Transport, URLSessionTaskDelegate, @unchecked 
         var body = Data()
         for try await byte in bytes { body.append(byte) }
         return try reply(answer, body)
+    }
+
+    public func open(_ request: URLRequest) async throws -> (reply: Reply, lines: AsyncThrowingStream<String, Error>) {
+        let (bytes, answer) = try await session.bytes(for: request)
+        guard let http = answer as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            var body = Data()
+            for try await byte in bytes { body.append(byte) }
+            return (try reply(answer, body), AsyncThrowingStream { $0.finish() })
+        }
+        return (try reply(answer, Data()), AsyncThrowingStream { lines in
+            let reading = Task {
+                do {
+                    // `bytes.lines` leaves out the empty ones, which end an event.
+                    var line = Data()
+                    for try await byte in bytes {
+                        if byte != UInt8(ascii: "\n") { line.append(byte); continue }
+                        if line.last == UInt8(ascii: "\r") { line.removeLast() }
+                        lines.yield(String(decoding: line, as: UTF8.self))
+                        line.removeAll(keepingCapacity: true)
+                    }
+                    lines.finish()
+                } catch { lines.finish(throwing: error) }
+            }
+            lines.onTermination = { _ in reading.cancel(); bytes.task.cancel() }
+        })
     }
 
     private func reply(_ response: URLResponse, _ body: Data) throws -> Reply {

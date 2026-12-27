@@ -540,8 +540,8 @@ selected source also shows the real languages found by probing the file.
 ## Playing on a television
 
 A title can be sent from the web app, on a phone or a computer, to a television
-that runs the [Android TV app](install-android-tv.md) **signed in to the same
-account**. The television plays it through its own session; the phone becomes a
+that runs the [Android TV app](install-android-tv.md) or the
+[Apple TV app](apple-tv.md) **signed in to the same account**. The television plays it through its own session; the phone becomes a
 remote.
 
 - **Play on TV** is in a title's details (**On TV**), in the menu of a library
@@ -579,7 +579,7 @@ for that path. Nothing about it is written to disk.
 
 Up to eight devices signed in to this server can play the same title in step, on
 one account or several: browsers, phones and televisions with the
-[Android TV app](install-android-tv.md).
+[Android TV app](install-android-tv.md) or the [Apple TV app](apple-tv.md).
 
 - **Watch together** is in a title's details, in the menu of a library file and
   among the player's controls, on the television too. It shows a code and a QR

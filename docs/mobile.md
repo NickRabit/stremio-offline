@@ -44,7 +44,7 @@ See [Google's instructions for Android](https://support.google.com/chrome/answer
 
 ## Playing on a television
 
-The web app can send a title to a television with the Android TV app and act as
+The web app can send a title to a television with the Android TV or Apple TV app and act as
 its remote: see [Playing on a television](playback.md#playing-on-a-television).
 
 ## Notifications

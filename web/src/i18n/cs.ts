@@ -2088,6 +2088,7 @@ export const cs: Catalog = {
   "devices.home": "domácí síť",
   "devices.away": "mimo domov",
   "devices.tvApp": "Aplikace pro Android TV",
+  "devices.appleTvApp": "Aplikace pro Apple TV",
   "devices.addon": "Odkaz na TV addon",
   "devices.desktopApp": "Aplikace pro počítač",
   "devices.unknown": "Neznámé zařízení",
