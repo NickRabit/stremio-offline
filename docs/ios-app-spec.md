@@ -37,18 +37,28 @@ Minimum: iOS and iPadOS 17, which the package already needs in its tvOS form.
 
 ### Parity with the web
 
+**The first version is a copy, as close to 1:1 as the platform allows** (the owner, 2026-12-27).
+Only then is a missing thing easy to spot: whatever differs from the web is a mistake or is
+written down here with its reason. The same pages, order, words, icons, colours, dialogs, empty
+and failed states. Nothing is redesigned or added on the way; ideas go to the list below.
+
+Before a page is built, its elements, states and actions are listed from the web's code. When it
+is done, both are walked side by side on an iPhone and an iPad, with pictures, for an
+administrator, an ordinary account and a child. The app gets its own column in
+[What each client can do](tv-clients.md).
+
 Every row of the web in [What each client can do](tv-clients.md) has to end as one of these:
 
 | Kind | What |
 | --- | --- |
 | Native, the same | Home and its layout, catalogues, libraries, search with history, people, title page, sources and filters, resume, marks, favourites, lists, status, follow, save to the library, queue of downloads, Trakt, profiles and PIN, child accounts, Play on TV as the remote, watching together, ten languages |
-| Native, better than the web | Player (full screen in every orientation, picture in picture, AirPlay, lock screen, HDR, sound in the background), Back by a swipe, sharing a title, opening a link to a title in the app |
+| The same function, done by the system | Playing the picture and sound, full screen, picture in picture, AirPlay, Back by a swipe. The player's buttons and menus stay those of the web |
+| Only after the copy is finished | Lock screen controls beyond the web's, sharing a title, opening a link to a title in the app, a second screen, everything offline |
 | Native, laid out for a phone | Administration: accounts and rights, addons, media servers, libraries, download and source rules, backup, statistics, diagnostics, identifying, renaming, moving and deleting files |
 | Changed | Notifications: Web Push belongs to the web app. ntfy keeps working; push of our own needs a paid developer account |
 | To decide in the trial | Styled ASS subtitles: the web draws them itself, the system player does not |
 
-The iPad has the web's wide layout, a keyboard (space, arrows, Escape), two apps side by side
-and a second screen.
+The iPad has the web's wide layout and its keyboard shortcuts.
 
 ## What others do offline
 
@@ -234,9 +244,10 @@ The App Store is a question of its own and is not planned here.
 0. **Trials on a real iPhone, nothing kept:** a 10 GB file fetched at night with the phone locked and
    the Wi-Fi cut; the MKV engine with the battery watched; the look of one page beside the web.
    They decide the engine, the default quality and the server part.
-1. **The app as the web:** shared package, sign-in, Home, title, player; then the remaining
+1. **The app as the web, 1:1:** shared package, sign-in, Home, title, player; then the remaining
    pages; then administration, the sections used most on a phone first. Done when no web page is
-   left inside and the owner deletes the Home Screen icon.
+   left inside, the comparison with the web has no unexplained gap and the owner deletes the
+   Home Screen icon.
 2. **The device library:** download by hand, start without a server, playing, events sent after
    the return. The smallest offline that is already better than the others.
 3. **It fills itself:** Keep offline, space, Send to iPhone.
