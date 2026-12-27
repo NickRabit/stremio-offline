@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { ApiError, api } from "./api";
 import { FilmSeriesDownloadDialog } from "./FilmSeriesDownloadDialog";
 import { setLocale } from "./i18n";
+import { listenToPocket } from "./pocket";
 import type { FilmSeries, SourceProfile } from "./types";
 
 const profile: SourceProfile = {
@@ -19,6 +20,7 @@ const profile: SourceProfile = {
     existingLocalCopy: "meetsRequirements",
   },
 };
+const deviceProfile: SourceProfile = { ...profile, id: "device", operations: ["downloadToDevice"] };
 
 const series: FilmSeries = {
   tmdbId: 100, name: "The Series",
@@ -37,11 +39,14 @@ let root: Root;
 let host: HTMLDivElement;
 const onQueued = vi.fn();
 const onClose = vi.fn();
+const onKept = vi.fn();
+const pocketPost = vi.fn();
+let stopPocket = () => undefined as void;
 
 const flush = () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
 const open = async () => {
   await act(async () => {
-    root.render(<FilmSeriesDownloadDialog request={{ id: "tt1", series }} libraries={[]} onQueued={onQueued} onClose={onClose}/>);
+    root.render(<FilmSeriesDownloadDialog request={{ id: "tt1", series }} libraries={[]} onQueued={onQueued} onKept={onKept} onClose={onClose}/>);
   });
   await flush();
 };
@@ -54,6 +59,8 @@ beforeEach(() => {
   window.localStorage.clear();
   onQueued.mockReset();
   onClose.mockReset();
+  onKept.mockReset();
+  pocketPost.mockReset();
   vi.spyOn(api, "sourceProfiles").mockResolvedValue([profile]);
   vi.spyOn(api, "downloadFilmSeries").mockResolvedValue({ added: 2, skipped: 0, results: [] });
   host = document.createElement("div");
@@ -62,10 +69,20 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  stopPocket(); stopPocket = () => undefined;
   act(() => root.unmount());
   host.remove();
+  Reflect.deleteProperty(window, "webkit");
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
+
+const usePocket = (titles: unknown[] = []) => {
+  vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+  Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage: pocketPost } } } });
+  stopPocket = listenToPocket();
+  act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles })); });
+};
 
 describe("FilmSeriesDownloadDialog", () => {
   it("lists the films before anything is sent and says why the others are left out", async () => {
@@ -90,6 +107,31 @@ describe("FilmSeriesDownloadDialog", () => {
     expect(api.downloadFilmSeries).toHaveBeenCalledWith("tt1", [2, 3], { profile: { profileId: "balanced", revision: 3 } }, undefined);
     expect(onQueued).toHaveBeenCalledWith(2, 0);
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("saves only missing films to this device with the device rules", async () => {
+    vi.mocked(api.sourceProfiles).mockResolvedValue([profile, deviceProfile]);
+    usePocket([{
+      id: "pocket-two", path: "Films/Second.mkv", name: "Second", titleType: "movie", titleId: "tt2",
+      state: "ready", received: 0, size: 2_000_000,
+    }]);
+    await open();
+    expect(host.querySelector<HTMLInputElement>('input[name="save-place"][value="device"]')?.checked).toBe(true);
+    expect(host.querySelector(".save-target-preview")).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('input[name="film-series-rules"]:checked')?.value).toBe("device");
+    expect(add().textContent).toBe("Save");
+    act(() => add().click());
+    await flush();
+    expect(pocketPost).toHaveBeenLastCalledWith({
+      type: "keep",
+      titles: [{
+        kind: "catalogue", type: "movie", id: "tt3", videoId: "tt3", title: "Third", year: 2003,
+        profile: { profileId: "device", revision: 3 },
+      }],
+    });
+    expect(api.downloadFilmSeries).not.toHaveBeenCalled();
+    expect(onKept).toHaveBeenCalledWith(1);
+    expect(onClose).toHaveBeenCalledOnce();
   });
 
   it("queues a single film when the rest is unticked, and nothing when none is left", async () => {

@@ -40,7 +40,7 @@ import { libraryOfPath, libraryRightsOf } from "./library-rights";
 import { SaveTargetDialog } from "./SaveTargetDialog";
 import { offeredLibraries, sourceTargetRule, type SaveTarget } from "./save-target";
 import { SuggestionsDialog } from "./SuggestionsDialog";
-import { SeriesDownloadDialog, usableProfile } from "./SeriesDownloadDialog";
+import { SeriesDownloadDialog, usableDeviceProfile, usableProfile } from "./SeriesDownloadDialog";
 import { SeriesBulkDialog } from "./SeriesBulkDialog";
 import { FollowDialog, toEpisodes } from "./FollowDialog";
 import { FollowChip, followKey, TitleFollows, type FollowTitle } from "./title-follow";
@@ -52,7 +52,7 @@ import { mergeUnfinished, sameJobs } from "./downloads-poll";
 import { report } from "./diagnostics";
 import { label, titleLanguage } from "./languages";
 import { askConfirm } from "./confirm-dialog";
-import { listenToPocket, usePocket } from "./pocket";
+import { isComing, keepInPocket, listenToPocket, pocketSaveAction, runPocketAction, usePocket, type PocketTarget, type PocketTitle } from "./pocket";
 import { locale, localeTag, setLocale, t, useI18n, type Key, serverText } from "./i18n";
 import { changeViewer, reconcileViewer } from "./push-viewer";
 import { linkPushAfterSignIn } from "./DeviceList";
@@ -515,15 +515,23 @@ export function App() {
   const kept = usePocket();
   useEffect(() => session ? listenToPocket() : undefined, [session?.username]);
   const keptStates = useRef(new Map<string, string>());
+  const settled = useRef(new Map<string, PocketTitle>());
   useEffect(() => {
     for (const title of kept ?? []) {
       const before = keptStates.current.get(title.id);
       if (before && before !== title.state) {
-        if (title.state === "ready") notify(t("downloads.pocket.readyNotice", { title: title.name }), true);
-        if (title.state === "failed") notify(`${title.name}: ${serverText(title.reason, t("err.downloadIncomplete"))}`, true, true);
+        if (title.state === "ready" || title.state === "failed") settled.current.set(title.id, title);
+        else settled.current.delete(title.id);
       }
     }
     keptStates.current = new Map((kept ?? []).map((title) => [title.id, title.state]));
+    if (!settled.current.size || kept?.some(isComing)) return;
+    const done = [...settled.current.values()];
+    settled.current.clear();
+    const ready = done.filter((title) => title.state === "ready").length;
+    if (done.length > 1) notify(t("downloads.pocket.batchNotice", { ready, count: done.length }), true, ready < done.length);
+    else if (ready) notify(t("downloads.pocket.readyNotice", { title: done[0]!.name }), true);
+    else notify(`${done[0]!.name}: ${serverText(done[0]!.reason, t("err.downloadIncomplete"))}`, true, true);
   }, [kept]);
   const away = useNetworkAway();
   const [rememberedAccounts, setRememberedAccounts] = useState<ProfilesAnswer | null>(null);
@@ -776,6 +784,10 @@ export function App() {
     return next;
   });
   const leaveSelection = () => { setSelectionMode(false); setPickedPaths(new Set()); };
+  const saveSelectionToDevice = () => {
+    keepLibraryFiles([...selectedPaths]);
+    leaveSelection();
+  };
   const refreshLibraryOps = async () => {
     const snapshot = await api.libraryOps();
     setLibraryOps((previous) => sameJson(previous, snapshot.jobs) ? previous : snapshot.jobs);
@@ -3957,6 +3969,18 @@ export function App() {
   const canSaveToDevice = Boolean(selectedStream?.playable);
   /** When the picked source is a library copy, its path drives Play, To device and Show in library. */
   const selectedLocalPath = selectedStream && isLocalStream(selectedStream) ? selectedStream.localPath : undefined;
+  const selectedPocketTarget: PocketTarget | undefined = selectedLocalPath ? { path: selectedLocalPath }
+    : selected && (selected.type === "movie" || selected.type === "series")
+      ? {
+        type: selected.type, id: selected.id,
+        ...(selectedVideo?.season != null ? { season: selectedVideo.season } : {}),
+        ...(selectedVideo?.episode != null ? { episode: selectedVideo.episode } : {}),
+      }
+      : undefined;
+  const selectedPocketAction = kept && selectedPocketTarget ? pocketSaveAction(kept, selectedPocketTarget) : { kind: "save" as const };
+  const canOpenCatalogueSave = Boolean(selectedStream && selectedStream.playable
+    && (canQueue(selectedStream, settings.realDebridConfigured)
+      || (kept !== null && !child && Boolean(sourceProfiles?.some(usableDeviceProfile)))));
   /** A local row plays the library file the way the Library view plays it; every other row
    *  hands its source to the player exactly as before. */
   const startCatalogPlayback = () => {
@@ -4039,8 +4063,12 @@ export function App() {
   const downloadStreamToDevice = async () => {
     if (!selectedStream?.playable) return false;
     try {
-      const filename = await saveToDevice({ title: videoTitle, stream: selectedStream, media: selectedMedia() });
-      notify(t("save.startedViaServer", { filename }));
+      const filename = await saveToDevice({
+        title: videoTitle, stream: selectedStream, media: selectedMedia(),
+        ...(videoId ? { videoId: String(videoId) } : {}),
+        ...(selectedVideo?.title || selectedVideo?.name ? { episodeTitle: selectedVideo.title || selectedVideo.name } : {}),
+      });
+      notify(savedText(filename, true));
       return true;
     } catch (e) { fail(e); return false; }
   };
@@ -4058,7 +4086,7 @@ export function App() {
     if (!stream.playable) return false;
     try {
       const filename = await saveToDevice({ title: localDetail?.item.kind === "file" ? localDetail.item.label : localDetail?.item.name ?? "", stream });
-      notify(t("save.startedViaServer", { filename }));
+      notify(savedText(filename, true));
       return true;
     } catch (e) { fail(e); return false; }
   };
@@ -4097,6 +4125,15 @@ export function App() {
     await loadDownloads();
   };
   const bulkDownloadAllowed = sourceProfiles?.some(usableProfile) ?? false;
+  const bulkDialogAllowed = !child && (bulkDownloadAllowed || (kept !== null && Boolean(sourceProfiles?.some(usableDeviceProfile))));
+  const pocketDevice = kept !== null && !child;
+  const keepLibraryFiles = (paths: readonly string[]) => {
+    if (!paths.length) return;
+    keepInPocket(paths.map((path) => ({ kind: "library" as const, path })));
+    notify(t("save.startedCount", { count: paths.length }));
+  };
+  const pocketLabel = (action: ReturnType<typeof pocketSaveAction>, fallback: Key) =>
+    t(action.kind === "saving" ? "downloads.pocket.saving" : action.kind === "remove" ? "downloads.pocket.remove" : fallback);
   const seriesBulkQueued = (added: number, skipped: number) => {
     setScanEpoch((value) => value + 1);
     notify(t("episodes.bulkAdded", { count: added }) + (skipped ? ` ${t("episodes.bulkSkipped", { count: skipped })}` : ""));
@@ -4947,8 +4984,12 @@ export function App() {
         notify(savedText(filename));
         return true;
       }
-      const filename = await saveToDevice({ title: detail.name, stream, media: catalogueMedia(detail) });
-      notify(t("save.startedViaServer", { filename }));
+      const filename = await saveToDevice({
+        title: detail.name, stream, media: catalogueMedia(detail),
+        ...(detail.videoId ? { videoId: detail.videoId } : {}),
+        ...(detail.episodeTitle ? { episodeTitle: detail.episodeTitle } : {}),
+      });
+      notify(savedText(filename, true));
       return true;
     } catch (error) { fail(error); return false; }
   };
@@ -5197,7 +5238,18 @@ export function App() {
 
   const localLibraryDetailProps = (
     item: TreeItem,
-    options: { live?: TreeItem | null; show?: { path: string; title: string; episodes: number }; episodes?: (catalogue: CatalogueEpisodes | null) => ReactNode; seriesPoster?: string; seriesKey?: string; favorite?: boolean; favoritePath?: string; onBulkDownload?: (request: CatalogueBulkRequest) => void; onOpenFolder?: () => void; watchState?: { watched: boolean; onToggle: () => Promise<void> } } = {},
+    options: {
+      live?: TreeItem | null;
+      show?: { path: string; title: string; episodes: number };
+      episodes?: (catalogue: CatalogueEpisodes | null) => ReactNode;
+      seriesPoster?: string;
+      seriesKey?: string;
+      favorite?: boolean;
+      favoritePath?: string;
+      onBulkDownload?: (request: CatalogueBulkRequest) => void;
+      onOpenFolder?: () => void;
+      watchState?: { watched: boolean; onToggle: () => Promise<void> };
+    } = {},
   ) => {
     const progress = options.live?.kind === "file" ? options.live.progress : item.kind === "file" ? item.progress : undefined;
     const favoritePath = options.favoritePath ?? item.path;
@@ -5344,7 +5396,7 @@ export function App() {
   <PartyProvider account={session!.username} child={child} enabled={!restricted && !pocket} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
   <PartyAddressBridge action={partyAddressRef}/>
   <TitleFollows.Provider value={{ known: titleFollows, learn: learnFollow, start: setFollowStart, manage: setFollowManaged }}>
-  <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow, ...(bulkDownloadAllowed && !child ? { downloadFilmSeries: setFilmSeriesDownload } : {}) }}>
+  <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow, ...(bulkDialogAllowed ? { downloadFilmSeries: setFilmSeriesDownload } : {}) }}>
   <div className={`app-shell${embedded ? " inside-app" : ""}${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
         ? <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
@@ -5483,7 +5535,7 @@ export function App() {
             {...(detailResumePosition !== undefined ? { resumePosition: detailResumePosition } : {})}
             onSaveToLibrary={(stream, effective) => void queueCatalogueStream(effective, stream)}
             onSaveElsewhere={(stream, effective) => openCatalogueDownload(effective, stream, detailSourcePicked)}
-            {...(bulkDownloadAllowed ? { onBulkDownload: setSeriesBulk } : {})}
+            {...(bulkDialogAllowed ? { onBulkDownload: setSeriesBulk } : {})}
             saveSupported={(stream) => canQueue(stream, settings.realDebridConfigured)}
             onDownloadToDevice={(stream, effective) => void downloadCatalogueStream(effective, stream)}/>
           </ViewBoundary>
@@ -5681,7 +5733,15 @@ export function App() {
               <div className="source-footer"><div className="source-info"><Subtitles/> {t("sources.subtitleCount", { count: selectedLocalPath ? 0 : subtitles.length + (selectedStream?.subtitles?.length || 0) })}
                 {inspection && <> · <b>{t("sources.audioInFile")}</b> {inspection.audioTracks.length ? inspection.audioTracks.map((track, index) => <em className="lang-badge" key={index}>{label(track.language)}</em>) : "—"}
                 · <b>{t("sources.subtitlesInFile")}</b> {inspection.subtitleTracks.length ? inspection.subtitleTracks.map((track, index) => <em className="lang-badge" key={index}>{label(track.language)}</em>) : "—"}</>}
-              {selectedStream?.playable && !inspection && <> · {t("sources.probing")}</>}</div><div className="action-slot"><div className="actions"><button className="primary" disabled={!canPlay} onClick={startCatalogPlayback}><CirclePlay/> {t("player.play")}</button>{selectedLocalPath ? <button onClick={() => revealLibraryCopy(selectedLocalPath)}><FolderOpen/> {t("library.showInLibrary")}</button> : !child && <div className="split-button"><button disabled={!selectedStream || !canQueue(selectedStream, settings.realDebridConfigured)} onClick={primarySave}><HardDrive/> {t("save.toLibrary")}</button><button className="split-button-toggle" disabled={!selectedStream || !canQueue(selectedStream, settings.realDebridConfigured)} aria-haspopup="dialog" aria-label={t("save.toLibraryElsewhere")} title={t("save.toLibraryElsewhere")} onClick={() => openSingleDownload()}><ChevronDown/></button></div>}{!child && <button disabled={!canSaveToDevice || Boolean(selectedStream && isRemoteStream(selectedStream))} onClick={() => { if (selectedLocalPath) void downloadLibraryFile(selectedLocalPath); else void downloadStreamToDevice(); }}><Download/> {t("save.toDevice")}</button>}</div></div></div>
+              {selectedStream?.playable && !inspection && <> · {t("sources.probing")}</>}</div><div className="action-slot"><div className="actions"><button className="primary" disabled={!canPlay} onClick={startCatalogPlayback}><CirclePlay/> {t("player.play")}</button>{selectedLocalPath ? <button onClick={() => revealLibraryCopy(selectedLocalPath)}><FolderOpen/> {t("library.showInLibrary")}</button> : !child && <div className="split-button"><button disabled={!selectedStream || !canQueue(selectedStream, settings.realDebridConfigured)} onClick={primarySave}><HardDrive/> {t("save.toLibrary")}</button><button className="split-button-toggle" disabled={!canOpenCatalogueSave} aria-haspopup="dialog" aria-label={t("save.toLibraryElsewhere")} title={t("save.toLibraryElsewhere")} onClick={() => openSingleDownload()}><ChevronDown/></button></div>}{!child && (() => {
+                const action = selectedPocketAction;
+                const disabled = action.kind === "saving" || (action.kind === "save"
+                  && (!canSaveToDevice || (!kept && Boolean(selectedStream && isRemoteStream(selectedStream)))));
+                return <button disabled={disabled} onClick={() => {
+                  const save = () => selectedLocalPath ? downloadLibraryFile(selectedLocalPath) : downloadStreamToDevice();
+                  void (selectedPocketTarget ? runPocketAction(kept, selectedPocketTarget, save) : save());
+                }}>{action.kind === "remove" ? <Trash2/> : <Download/>} {pocketLabel(action, "save.toDevice")}</button>;
+              })()}</div></div></div>
             </div>}
             </div>
           </> : <Empty icon={<Film/>} title={t("catalog.pickTitle")} text={t("catalog.pickText")}/>}</section></div>
@@ -5794,7 +5854,7 @@ export function App() {
             {!libraryList && !localDetail && !openLocalSeries && <button title={t(browseView === "grid" ? "library.viewRows" : "library.viewTiles")} onClick={() => { setBrowseView((value) => value === "grid" ? "list" : "grid"); persistLibraryPrefs({ view: browseView === "grid" ? "list" : "grid" }); }}>
               {browseView === "grid" ? <List/> : <LayoutGrid/>}
             </button>}
-            {mayChangeHere && !libraryList && !localDetail && !openLocalSeries && <button className={selectionMode ? "active-filter" : ""} title={t("library.selectMode")} aria-pressed={selectionMode}
+            {(mayChangeHere || pocketDevice) && !libraryList && !localDetail && !openLocalSeries && <button className={selectionMode ? "active-filter" : ""} title={t("library.selectMode")} aria-pressed={selectionMode}
               onClick={() => { setMenuFor(null); if (selectionMode) leaveSelection(); else setSelectionMode(true); }}><Check/></button>}
             </div></div>
             {/* What a folded header keeps: where the tiles stand, the tools, and the way back. */}
@@ -5859,6 +5919,7 @@ export function App() {
         </div>}
         {selectionMode && <div className="library-bulk-bar" role="toolbar" aria-label={t("library.bulkActions")}>
           <strong>{t("library.selectedCount", { count: selectedPaths.size })}</strong>
+          {pocketDevice && <button disabled={!selectedPaths.size} onClick={saveSelectionToDevice}><Download/> {t("library.downloadToDevice")}</button>}
           {mayManagePicked && <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(false)}><FolderInput/> {t("library.move")}</button>}
           {(mayManagePicked || copyTargets(currentLibrary)) && <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(true)}><Copy/> {t("library.copy")}</button>}
           {mayManagePicked && <button disabled={!selectedPaths.size} onClick={() => setRenamePaths([...selectedPaths])}><PenLine/> {t("library.renamePattern")}</button>}
@@ -5895,6 +5956,7 @@ export function App() {
               show: { path: openLocalSeries.path, title: openLocalSeries.catalogName || openLocalSeries.name, episodes: localSeriesState.episodes.length },
               episodes: (catalogue) => <LocalEpisodePicker
                 files={localSeriesState.episodes}
+                {...(pocketDevice ? { onKeep: (paths: string[]) => { keepLibraryFiles(paths); } } : {})}
                 catalogue={catalogue}
                 selectedPath={seriesEpisode.path}
                 isWatched={(file) => episodeWatched(localWatched.answer, file.season ?? undefined, file.episode ?? undefined)}
@@ -5924,7 +5986,7 @@ export function App() {
               favorite: liveLocalSeries?.favorite ?? openLocalSeries.favorite ?? false,
               favoritePath: openLocalSeries.path,
               watchState: localEpisodeWatchState,
-              ...(bulkDownloadAllowed ? {
+              ...(bulkDialogAllowed ? {
                 onBulkDownload: (request: CatalogueBulkRequest) => {
                   const library = libraryOfPath(libraries, openLocalSeries.path);
                   const prefix = library ? `${library.id}/` : "";
@@ -6011,6 +6073,14 @@ export function App() {
                       {libraryRights.at("editMetadata", item.path) && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
                       {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
+                      {pocketDevice && (() => {
+                        const target: PocketTarget = { path: item.path, files: item.fileCount };
+                        const action = pocketSaveAction(kept, target);
+                        return <button disabled={action.kind === "saving"} onClick={() => {
+                          setMenuFor(null);
+                          void runPocketAction(kept, target, () => downloadLibraryFile(item.path));
+                        }}>{action.kind === "remove" ? <Trash2/> : <Download/>} {pocketLabel(action, "library.downloadToDevice")}</button>;
+                      })()}
                       {fileActions(item, item.name)}
                     </LibraryItemMenu>}
                   </LibraryItem>
@@ -6044,7 +6114,13 @@ export function App() {
                       <PlayOnTvMenuItem title={{ kind: "file", path: item.path }} onSelect={() => setMenuFor(null)}/>
                       <PartyMenuItem title={{ kind: "file", path: item.path }} position={item.progress?.position ?? 0} onSelect={() => setMenuFor(null)}
                         onStarted={() => void playLocal(item.label, item.path, item.poster, item.season != null)}/>
-                      {!child && <button onClick={() => { setMenuFor(null); void downloadLibraryFile(item.path); }}><Download/> {t("library.downloadToDevice")}</button>}
+                      {!child && (() => {
+                        const action = pocketSaveAction(kept, { path: item.path });
+                        return <button disabled={action.kind === "saving"} onClick={() => {
+                          setMenuFor(null);
+                          void runPocketAction(kept, { path: item.path }, () => downloadLibraryFile(item.path));
+                        }}>{action.kind === "remove" ? <Trash2/> : <Download/>} {pocketLabel(action, "library.downloadToDevice")}</button>;
+                      })()}
                       {fileActions(item, item.label)}
                     </LibraryItemMenu>}
                   </LibraryItem>)}
@@ -6106,6 +6182,19 @@ export function App() {
     <ViewBoundary resetKey={playerOpen ? `open:${playerStreamKey}` : "closed"} {...(playerOpen ? { onClose: stopPlayback } : {})}>
     <Player nextTitle={playerNextTitle} nextBusy={nextBusy} onNext={playerOnNext} autoNext={playerAutoNext} previousTitle={playerPreviousTitle} onPrevious={playerOnPrevious} open={playerOpen} title={localStream ? localTitle : detailPlaying ? detailPlaying.title : playerSubject?.title || localTitle} stream={localStream ?? detailPlaying?.stream ?? selectedStream} subtitles={localStream ? fileSubtitles : detailPlaying ? detailPlaying.subtitles : subtitles} subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} subtitleAutoSync={settings.subtitleAutoSync === true} styledSubtitles={settings.styledSubtitles === true} audioLanguage={settings.audioLanguage} subtitleStyle={settings.subtitleStyle} subtitleStyleHdr={settings.subtitleStyleHdr} upNextAt={settings.upNextAt} skipSegmentsAuto={settings.skipSegmentsAuto} skipBackSubtitles={settings.skipBackSubtitles !== false} stillWatching={settings.stillWatching} shuffle={shuffleActive} onPreferences={setPlaybackPreferences}
       catalogueKey={localStream && playingCatalogue ? `${playingCatalogue.type}:${playingCatalogue.id}` : undefined}
+      pocketTarget={localStream?.localPath ? { path: localStream.localPath }
+        : detailPlaying ? {
+          type: detailPlaying.target.type,
+          ...(detailPlaying.target.id ? { id: detailPlaying.target.id } : {}),
+          ...(detailPlaying.target.season != null ? { season: detailPlaying.target.season } : {}),
+          ...(detailPlaying.target.episode != null ? { episode: detailPlaying.target.episode } : {}),
+        }
+          : playerSubject?.panel && selected ? {
+            type: selected.type,
+            id: selected.id,
+            ...(selectedVideo?.season != null ? { season: selectedVideo.season } : {}),
+            ...(selectedVideo?.episode != null ? { episode: selectedVideo.episode } : {}),
+          } : undefined}
       progressKey={localStream?.localPath ? `file:${localStream.localPath}` : detailPlaying ? `${detailPlaying.target.type}:${catalogueStreamId(detailPlaying.target)}` : playerSubject?.key ?? (playingCatalogue ? `${playingCatalogue.type}:${playingCatalogue.id}` : undefined)}
       progressPoster={localStream ? localPoster : detailPlaying ? detailPlaying.target.poster : playerSubject?.poster ?? localPoster}
       progressAddonKey={localStream ? undefined : detailPlaying ? detailPlaying.stream.addonKey : playerSubject?.panel ? panelAddonKey(selectedStream?.addonKey) : selectedStream?.addonKey}
@@ -6142,6 +6231,13 @@ export function App() {
       {...(alternative.stream.localPath ? { progressKey: `file:${alternative.stream.localPath}` } : alternative.owner.kind === "remote" ? {} : { progressKey: alternative.owner.progressKey })}
       progressPoster={alternative.poster}
       tvTitle={namedTitle(alternative.catalogue)}
+      pocketTarget={alternative.stream.localPath ? { path: alternative.stream.localPath }
+        : alternative.catalogue ? {
+          type: alternative.catalogue.type,
+          id: alternative.catalogue.id,
+          ...(typeof alternative.media.season === "number" ? { season: alternative.media.season } : {}),
+          ...(typeof alternative.media.episode === "number" ? { episode: alternative.media.episode } : {}),
+        } : undefined}
       {...(alternative.fromBeginning ? { fromBeginning: true } : {})} nextBusy={false}
       // The row this play started on leads, and the title's other groups follow once the panel
       // asks for them -- the same state the library detail behind the player offers.
@@ -6171,7 +6267,7 @@ export function App() {
         // transport -- so the handler takes whatever row the player is showing.
         try {
           const filename = await saveToDevice({ title: alternative.title, stream: alternative.stream, media: alternative.media });
-          notify(t("save.startedViaServer", { filename }));
+          notify(savedText(filename, true));
           return true;
         } catch (error) { fail(error); return false; }
       }}
@@ -6233,14 +6329,14 @@ export function App() {
     {identifyFrom && <IdentifyDialog path={identifyFrom}
       onClose={() => setIdentifyFrom(null)}
       onApplied={() => { setAppliedSuggestion(identifyFrom); setIdentifyFrom(null); void loadBrowse(browsePath); }}/>}
-    {bulkDownload && <SeriesDownloadDialog type={bulkDownload.type} label={bulkDownload.label} title={bulkDownload.title} episodes={bulkDownload.episodes} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} {...(bulkDownload.exactSource ? { exactSource: bulkDownload.exactSource } : {})} onExactSave={async (target) => {
+    {bulkDownload && <SeriesDownloadDialog type={bulkDownload.type} label={bulkDownload.label} title={bulkDownload.title} episodes={bulkDownload.episodes} media={bulkDownload.media} onKept={(count) => notify(t("save.startedCount", { count }))} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} {...(bulkDownload.exactSource ? { exactSource: bulkDownload.exactSource } : {})} onExactSave={async (target) => {
       if (!bulkDownload.exactSource || !bulkDownload.detail) return false;
       return queueCatalogueStream(bulkDownload.detail, bulkDownload.exactSource.stream, target);
     }} onClose={() => setBulkDownload(null)} onSubmit={submitBulkDownload}/>}
     {seriesBulk && <SeriesBulkDialog request={seriesBulk} libraries={libraries} {...(settings.downloadSourceProfile ? { downloadSourceProfileId: settings.downloadSourceProfile } : {})}
-      onQueued={seriesBulkQueued} onClose={() => setSeriesBulk(null)}/>}
+      onQueued={seriesBulkQueued} onKept={(count) => notify(t("save.startedCount", { count }))} onClose={() => setSeriesBulk(null)}/>}
     {filmSeriesDownload && <FilmSeriesDownloadDialog request={filmSeriesDownload} libraries={libraries} {...(settings.downloadSourceProfile ? { downloadSourceProfileId: settings.downloadSourceProfile } : {})}
-      onQueued={filmSeriesQueued} onClose={() => setFilmSeriesDownload(null)}/>}
+      onQueued={filmSeriesQueued} onKept={(count) => notify(t("save.startedCount", { count }))} onClose={() => setFilmSeriesDownload(null)}/>}
     {followManaged && managedFollow && <FollowDialog follow={managedFollow} videos={followManaged.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(managedFollow.id, updated)} onClose={() => setFollowManaged(null)} onNotify={notify}/>}
     {followStart && <SeriesDownloadDialog type={followStart.type} label={followStart.name} title={followStart.name} episodes={followStart.type === "movie" ? [{ id: followStart.id }] : toEpisodes(followStart.videos)} libraries={libraries}
       canRetain={session!.role === "admin"}

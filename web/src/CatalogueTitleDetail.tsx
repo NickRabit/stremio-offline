@@ -726,6 +726,15 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       } : {})}
       saveSupported={saveSupported}
       tvRequest={(stream) => tvRequest(stream, targetTitle(effective))}
+      pocketTarget={(stream) => {
+        if (stream.localPath) return { path: stream.localPath };
+        return {
+          type: effective.type,
+          ...(effective.id ? { id: effective.id } : {}),
+          ...(effective.season != null ? { season: effective.season } : {}),
+          ...(effective.episode != null ? { episode: effective.episode } : {}),
+        };
+      }}
       {...(!child ? { onDownloadToDevice: (stream: Stream) => onDownloadToDevice(stream, effective) } : {})}
     />
   </div>;

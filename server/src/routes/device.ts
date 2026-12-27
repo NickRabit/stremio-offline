@@ -480,7 +480,8 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
           "-c", "copy",
           // ADTS frames out of a transport stream need this to be legal inside MP4.
           "-bsf:a", "aac_adtstoasc",
-          "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+          // Sound out of a transport stream describes itself only once it flows: a header written before it has none.
+          "-movflags", "frag_keyframe+empty_moov+delay_moov+default_base_moof",
           "-f", "mp4", "pipe:1",
         ],
         filename: ticket.filename,

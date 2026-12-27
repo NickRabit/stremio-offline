@@ -9,7 +9,9 @@ import { galleryPayload, gridArt } from "./meta";
 import { catalogueGalleryImages } from "./gallery-images";
 import { SaveTargetFields } from "./SaveTargetFields";
 import { readRememberedTarget, rememberTarget, type SaveTarget } from "./save-target";
-import { resolveSourceProfile, usableProfile } from "./SeriesDownloadDialog";
+import { catalogueKeepRequest, isKept, keepInPocket, readSavePlace, rememberSavePlace, usePocket, type SavePlace } from "./pocket";
+import type { KeepRequest } from "./embedded";
+import { resolveSourceProfile, SavePlaceChoice, usableDeviceProfile, usableProfile, usableProfileFor } from "./SeriesDownloadDialog";
 import { profileSummary, sourceProfileName } from "./source-profile-copy";
 import type {
   BulkDownloadOrigin,
@@ -25,6 +27,8 @@ import type {
 } from "./types";
 
 const pad = (value: number) => String(Math.max(0, Math.trunc(value))).padStart(2, "0");
+const catalogueText = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() ? value : undefined;
 const episodeCode = (episode: PreparedBulkEpisode) =>
   episode.season === undefined || episode.episode === undefined ? "" : `S${pad(episode.season)}E${pad(episode.episode)}`;
 const inScope = (episode: PreparedBulkEpisode, scope: "season" | "series", season: number | undefined, specials: boolean) =>
@@ -37,23 +41,27 @@ const episodeOrder = (left: PreparedBulkEpisode, right: PreparedBulkEpisode) =>
 const sameTarget = (left: SaveTarget | null, right: SaveTarget) => left !== null
   && left.libraryId === right.libraryId && left.subfolder === right.subfolder && left.layout === right.layout;
 
-export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, onQueued, onClose }: {
+export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, onQueued, onKept, onClose }: {
   request: SeriesBulkRequest;
   libraries: LibraryView[];
   downloadSourceProfileId?: string;
   onQueued: (added: number, skipped: number) => void;
+  onKept?: (count: number) => void;
   onClose: () => void;
 }) {
   useI18n();
   const dialog = useRef<HTMLDivElement>(null);
   useDialogFocus(dialog);
   useDialogViewport(dialog);
+  const pocket = usePocket();
   const remote = !("media" in request);
   const own = remote ? undefined : request.own;
   const [profiles, setProfiles] = useState<SourceProfile[] | null>(null);
   const [profilesError, setProfilesError] = useState("");
   const [profilesTry, setProfilesTry] = useState(0);
   const [profileId, setProfileId] = useState("");
+  const [place, setPlace] = useState<SavePlace>(() => pocket ? "device" : "server");
+  const userChosePlace = useRef(false);
   const [scope, setScope] = useState<"season" | "series">(request.scope);
   const [season, setSeason] = useState<number | undefined>(request.scope === "season" ? request.season : undefined);
   const [includeSpecials, setIncludeSpecials] = useState(false);
@@ -81,7 +89,13 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   // What earlier attempts of the same request already queued, so a retry goes on from there.
   const queued = useRef(new Map<string, { ids: Set<string>; added: number; skipped: number }>());
   const catalogueAttempt = useRef<string | null>(null);
-  const profile = profiles?.find((candidate) => candidate.id === profileId);
+  const serverOnly = remote && sourceMode === "library";
+  const deviceProfiles = pocket ? (profiles ?? []).filter(usableDeviceProfile) : [];
+  const libraryProfiles = (profiles ?? []).filter(usableProfile);
+  const deviceOffered = !serverOnly && Boolean(pocket) && (deviceProfiles.length > 0 || (!remote && Boolean(request.held?.length)));
+  const usingDevice = deviceOffered && place === "device";
+  const offeredProfiles = profiles?.filter((candidate) => usableProfileFor(candidate, usingDevice ? "downloadToDevice" : "downloadToLibrary")) ?? null;
+  const profile = offeredProfiles?.find((candidate) => candidate.id === profileId);
   const catalogueId = remote ? resolvedCatalogueId : undefined;
 
   useEffect(() => {
@@ -97,14 +111,25 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
     void api.sourceProfiles()
       .then((items) => {
         if (!live) return;
-        const offered = items.filter(usableProfile);
-        setProfiles(offered);
-        const preferred = resolveSourceProfile(offered, downloadSourceProfileId, false);
-        if (preferred) setProfileId(preferred.id);
+        setProfiles(items);
       })
       .catch((error) => { if (live) setProfilesError(describeError(error)); });
     return () => { live = false; };
   }, [downloadSourceProfileId, profilesTry]);
+
+  useEffect(() => {
+    if (!profiles) return;
+    if (!userChosePlace.current) {
+      setPlace(readSavePlace(deviceOffered, libraryProfiles.length > 0));
+    }
+  }, [profiles, deviceOffered, libraryProfiles.length]);
+
+  useEffect(() => {
+    const offered = profiles?.filter((candidate) => usableProfileFor(candidate, usingDevice ? "downloadToDevice" : "downloadToLibrary")) ?? [];
+    const preferred = resolveSourceProfile(offered, downloadSourceProfileId, false, usingDevice ? "downloadToDevice" : "downloadToLibrary");
+    if (offered.some((candidate) => candidate.id === profileId)) return;
+    setProfileId(preferred?.id ?? "");
+  }, [profiles, usingDevice, downloadSourceProfileId, profileId]);
 
   useEffect(() => {
     if (!remote || sourceMode !== "catalogue" || !catalogueId || catalogueMeta) return;
@@ -162,6 +187,14 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   }), [preparedOrigin, destinationTitle, profile, target]);
 
   useEffect(() => {
+    if (usingDevice && !remote) {
+      prepareAbort.current?.abort();
+      setAnswer(null);
+      setPreparedKey("");
+      setPrepareError("");
+      setPreparing(false);
+      return;
+    }
     if (!profile || !preparedOrigin) {
       setPreparing(Boolean(remote && sourceMode === "catalogue" && catalogueId && !catalogueMeta && !sourceError));
       return;
@@ -210,7 +243,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [prepareKey, profile, preparedOrigin, destinationTitle, target, nonce, remote, sourceMode, catalogueId, catalogueMeta, sourceError]);
+  }, [prepareKey, profile, preparedOrigin, destinationTitle, target, nonce, remote, sourceMode, catalogueId, catalogueMeta, sourceError, usingDevice]);
 
   useEffect(() => () => prepareAbort.current?.abort(), []);
   useEffect(() => {
@@ -224,41 +257,68 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
     return () => window.removeEventListener("keydown", onKey);
   }, [committing, onClose]);
 
-  const seasons = useMemo(() => [...new Set((answer?.episodes ?? []).map((episode) => episode.season)
+  const listEpisodes = useMemo<PreparedBulkEpisode[]>(() => {
+    if (!usingDevice) return answer?.episodes ?? [];
+    const origin = preparedOrigin?.origin;
+    return origin?.kind === "catalogue" ? origin.episodes.map((episode) => ({
+      ...episode,
+      status: episode.season === undefined || episode.episode === undefined ? "unnumbered"
+        : episode.released && Date.parse(episode.released) > Date.now() ? "unreleased" : "ready",
+    })) : [];
+  }, [answer, preparedOrigin, usingDevice]);
+  const seasons = useMemo(() => [...new Set(listEpisodes.map((episode) => episode.season)
     .filter((value): value is number => value !== undefined))]
-    .sort((left, right) => (left === 0 ? 1 : right === 0 ? -1 : left - right)), [answer]);
+    .sort((left, right) => (left === 0 ? 1 : right === 0 ? -1 : left - right)), [listEpisodes]);
   const hasSpecials = seasons.includes(0);
 
   useEffect(() => {
-    if (scope !== "season" || !answer) return;
+    if (scope !== "season" || !listEpisodes.length) return;
     if (season !== undefined && seasons.includes(season)) return;
     setSeason(seasons.find((value) => value >= 1) ?? seasons[0]);
-  }, [scope, answer, seasons, season]);
+  }, [scope, listEpisodes.length, seasons, season]);
 
-  const filtered = useMemo(() => (answer?.episodes ?? [])
+  const filtered = useMemo(() => listEpisodes
     .filter((episode) => inScope(episode, scope, season, includeSpecials))
-    .sort(episodeOrder), [answer, scope, season, includeSpecials]);
-  const held = new Set((remote ? [] : request.held ?? []).map((episode) => `${episode.season}:${episode.episode}`));
+    .sort(episodeOrder), [listEpisodes, scope, season, includeSpecials]);
+  const held = new Map((remote ? [] : request.held ?? []).map((episode) => [`${episode.season}:${episode.episode}`, episode.path]));
   const statusOf = (episode: PreparedBulkEpisode): PreparedBulkEpisode["status"] =>
-    episode.status === "ready" && episode.season !== undefined && episode.episode !== undefined
+    !usingDevice && episode.status === "ready" && episode.season !== undefined && episode.episode !== undefined
       && held.has(`${episode.season}:${episode.episode}`) ? "inTarget" : episode.status;
   const sent = queued.current.get(prepareKey)?.ids;
-  const ready = filtered.filter((episode) => statusOf(episode) === "ready" && !sent?.has(episode.id));
+  const deviceMedia = preparedOrigin?.origin.kind === "catalogue" ? preparedOrigin.origin.media : {};
+  const deviceCatalogueId = catalogueText(deviceMedia.id);
+  const heldPath = (episode: PreparedBulkEpisode) => held.get(`${episode.season}:${episode.episode}`);
+  const inDevice = (episode: PreparedBulkEpisode) => {
+    const path = heldPath(episode);
+    return isKept(pocket, {
+      type: "series",
+      ...(deviceCatalogueId ? { id: deviceCatalogueId } : {}),
+      ...(episode.season !== undefined ? { season: episode.season } : {}),
+      ...(episode.episode !== undefined ? { episode: episode.episode } : {}),
+    }) || (path !== undefined && isKept(pocket, { path }));
+  };
+  const ready = usingDevice
+    ? filtered.filter((episode) => episode.status === "ready" && !inDevice(episode) && (profile || heldPath(episode)))
+    : filtered.filter((episode) => statusOf(episode) === "ready" && !sent?.has(episode.id));
   const skipped = filtered.filter((episode) => statusOf(episode) !== "ready");
   const counts = {
     ready: ready.length,
+    inDevice: usingDevice ? filtered.filter(inDevice).length : 0,
+    fromLibrary: usingDevice ? ready.filter(heldPath).length : 0,
     inTarget: filtered.filter((episode) => statusOf(episode) === "inTarget").length,
-    queued: filtered.filter((episode) => statusOf(episode) === "queued" || (statusOf(episode) === "ready" && sent?.has(episode.id))).length,
+    queued: usingDevice ? 0 : filtered.filter((episode) => statusOf(episode) === "queued" || (statusOf(episode) === "ready" && sent?.has(episode.id))).length,
     unreleased: filtered.filter((episode) => statusOf(episode) === "unreleased").length,
     unnumbered: filtered.filter((episode) => statusOf(episode) === "unnumbered" || statusOf(episode) === "invalid").length,
   };
-  const matches = answer !== null && preparedKey === prepareKey;
-  const complete = matches && answer.listing.complete;
+  const matches = usingDevice ? preparedOrigin?.origin.kind === "catalogue" : answer !== null && preparedKey === prepareKey;
+  const complete = usingDevice ? Boolean(matches) : matches && answer !== null && answer.listing.complete;
   const canQueue = complete && counts.ready > 0 && !committing && !preparing;
   const summary = counts.ready === 0
     ? t("seriesBulk.nothing")
     : [
       t("seriesBulk.ready", { count: counts.ready }),
+      counts.fromLibrary ? t("seriesBulk.heldFiles", { count: counts.fromLibrary }) : "",
+      counts.inDevice ? t("seriesBulk.inDevice", { count: counts.inDevice }) : "",
       counts.inTarget ? t("seriesBulk.inTarget", { count: counts.inTarget }) : "",
       counts.queued ? t("seriesBulk.queued", { count: counts.queued }) : "",
       counts.unreleased ? t("seriesBulk.unreleased", { count: counts.unreleased }) : "",
@@ -271,9 +331,32 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       : statusOf(episode) === "unreleased"
         ? t("seriesBulk.reasonUnreleased")
         : t("seriesBulk.reasonUnnumbered");
-  const targetName = matches ? answer.target.libraryName : "";
+  const targetName = !usingDevice && answer && preparedKey === prepareKey ? answer.target.libraryName : "";
+  const deviceRequests = usingDevice ? ready.flatMap((episode, at): KeepRequest[] => {
+    const path = heldPath(episode);
+    if (path) return ready.findIndex((other) => heldPath(other) === path) < at ? [] : [{ kind: "library", path }];
+    return profile ? [catalogueKeepRequest({
+    type: "series",
+    ...(deviceCatalogueId ? { id: deviceCatalogueId } : {}),
+    videoId: episode.id,
+    title: catalogueText(deviceMedia.title) ?? preparedOrigin?.title ?? request.title,
+    ...(episode.season !== undefined ? { season: episode.season } : {}),
+    ...(episode.episode !== undefined ? { episode: episode.episode } : {}),
+    ...(episode.title ? { episodeTitle: episode.title } : {}),
+    ...(catalogueText(deviceMedia.poster) ? { poster: catalogueText(deviceMedia.poster) } : {}),
+    ...(catalogueText(deviceMedia.background) ? { background: catalogueText(deviceMedia.background) } : {}),
+  }, { profile: { profileId: profile.id, revision: profile.revision } })] : [];
+  }) : [];
   const commit = async () => {
-    if (!profile || !canQueue) return;
+    if (!canQueue) return;
+    if (usingDevice) {
+      keepInPocket(deviceRequests);
+      if (libraryProfiles.length) rememberSavePlace("device");
+      onKept?.(deviceRequests.length);
+      onClose();
+      return;
+    }
+    if (!profile) return;
     const selection: ProfileSelection = { profile: { profileId: profile.id, revision: profile.revision } };
     const librarySource = remote && sourceMode === "library";
     const origin: BulkDownloadOrigin | undefined = librarySource
@@ -304,6 +387,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       }
       if (!own) rememberTarget("series", target);
       else if (target && targetTouched.current && !sameTarget(target, own.target)) rememberTarget("series", target);
+      if (deviceOffered) rememberSavePlace("server");
       onQueued(kept.added, kept.skipped);
       onClose();
     } catch (error) {
@@ -368,32 +452,38 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
           {sourceError && <p className="login-error" role="alert">{sourceError}</p>}
         </section>}
 
-        <section className="bulk-section">
+        {deviceOffered && profiles !== null &&
+          <SavePlaceChoice place={usingDevice ? "device" : "server"} onChange={(next) => {
+            userChosePlace.current = true;
+            setPlace(next);
+          }} serverAvailable={libraryProfiles.length > 0}/>}
+
+        {(!usingDevice || filtered.some((episode) => !heldPath(episode))) && <section className="bulk-section">
           <div className="bulk-section-head"><ListFilter/><div><h3>{t("rules.title")}</h3></div></div>
-          {profiles === null && <p className="identify-hint">{t("common.loading")}</p>}
+          {offeredProfiles === null && <p className="identify-hint">{t("common.loading")}</p>}
           {profilesError && <><p className="login-error" role="alert">{profilesError}</p><button type="button" className="secondary" onClick={() => setProfilesTry((count) => count + 1)}>{t("common.retry")}</button></>}
-          {profiles?.length === 0 && <p className="identify-hint follow-warning">{t("rules.unavailable")}</p>}
-          {profiles && profiles.length > 0 && <div className="bulk-strategy rules-choice" role="radiogroup" aria-label={t("rules.title")}>
-            {profiles.map((candidate) => <label key={candidate.id} className={profileId === candidate.id ? "selected" : ""}>
+          {offeredProfiles?.length === 0 && <p className="identify-hint follow-warning">{t("rules.unavailable")}</p>}
+          {offeredProfiles && offeredProfiles.length > 0 && <div className="bulk-strategy rules-choice" role="radiogroup" aria-label={t("rules.title")}>
+            {offeredProfiles.map((candidate) => <label key={candidate.id} className={profileId === candidate.id ? "selected" : ""}>
               <input type="radio" name="series-bulk-rules" value={candidate.id} checked={profileId === candidate.id} onChange={() => setProfileId(candidate.id)}/>
               <span><strong>{sourceProfileName(candidate.nameKey, candidate.name)}</strong><small>{profileSummary(candidate, "episode")}</small></span>
             </label>)}
           </div>}
           {remote && sourceMode === "library" && <p className="identify-hint">{t("seriesBulk.remoteRulesHint")}</p>}
-        </section>
+        </section>}
 
-        <section className="bulk-section">
+        {!usingDevice && <section className="bulk-section">
           <div className="bulk-section-head"><FolderOpen/><div><h3>{t("saveTarget.where")}</h3><p>{t("saveTarget.whereHint")}</p></div></div>
           <SaveTargetFields kind="series" title={destinationTitle} libraries={libraries} rule={undefined} value={target}
             onChange={(next) => { targetTouched.current = true; setTarget(next); }}/>
           {targetName && <p className="identify-hint">{t("seriesBulk.savesTo", { library: targetName })}</p>}
-        </section>
+        </section>}
 
         <section className="bulk-section series-bulk-summary" aria-live="polite">
           {preparing
             ? <p className="identify-hint"><span className="loading-spinner"/>{t("seriesBulk.preparing")}</p>
             : matches && <p className="identify-hint series-bulk-count">{summary}</p>}
-          <p className="identify-hint">{t("seriesBulk.sourcesLater")}</p>
+          <p className="identify-hint">{usingDevice ? t("save.toDeviceHint") : t("seriesBulk.sourcesLater")}</p>
           {skipped.length > 0 && <>
             <button type="button" className="link-button" aria-expanded={skippedOpen} onClick={() => setSkippedOpen((value) => !value)}>
               {skippedOpen ? t("seriesBulk.hideSkipped") : t("seriesBulk.showSkipped", { count: skipped.length })}
@@ -416,10 +506,10 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       <footer className="dialog-foot">
         {commitError
           ? <p className="login-error" role="alert">{commitError}{addedBeforeError > 0 && ` ${t("seriesBulk.partlyAdded", { count: addedBeforeError })}`}</p>
-          : <p className="identify-hint">{committing ? t("seriesBulk.adding", { done, total }) : t("seriesBulk.skipHint")}</p>}
+          : <p className="identify-hint">{usingDevice ? t("save.toDeviceHint") : committing ? t("seriesBulk.adding", { done, total }) : t("seriesBulk.skipHint")}</p>}
         <button type="button" disabled={committing} onClick={close}>{t("common.cancel")}</button>
         <button type="button" className="primary" disabled={!canQueue} onClick={() => void commit()}>
-          {t("seriesBulk.add", { count: counts.ready })}
+          {usingDevice ? t("common.save") : t("seriesBulk.add", { count: counts.ready })}
         </button>
       </footer>
     </div>

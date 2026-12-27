@@ -163,9 +163,11 @@ const copiedAudio = (track: Track): boolean =>
   track.codec === "aac"
   && track.channels !== undefined && track.channels >= 1 && track.channels <= 6;
 
+const inTransportStream = (container: Container): boolean => container === "mpegts" || container === "hls";
+
 const audioArgs = (track: Track, copied: boolean, container: Container): string[] => {
   if (copied) {
-    return container === "mpegts" || container === "hls"
+    return inTransportStream(container)
       ? ["-c:a", "copy", "-bsf:a", "aac_adtstoasc"]
       : ["-c:a", "copy"];
   }
@@ -195,10 +197,13 @@ const conversionArgs = (
     if (text.lang) args.push(`-metadata:s:s:${output}`, `language=${text.lang}`);
     if (text.forced) args.push(`-disposition:s:${output}`, "forced");
   }
+  // Sound copied out of a transport stream describes itself only once it flows: a header written before it
+  // has none. Elsewhere the header goes first, as FFmpeg would put a box into it that Apple's player refuses.
+  const late = track !== undefined && copiedAudio(track) && inTransportStream(container);
   args.push(
     "-map_metadata", "-1", "-map_chapters", "-1", "-dn",
     "-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096",
-    "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+    "-movflags", `frag_keyframe+empty_moov+${late ? "delay_moov+" : ""}default_base_moof`,
     "-f", "mp4", "pipe:1",
   );
   return args;

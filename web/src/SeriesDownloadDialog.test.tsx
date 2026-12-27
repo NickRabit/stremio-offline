@@ -5,6 +5,7 @@ import { api } from "./api";
 import { resolveSourceProfile, SeriesDownloadDialog } from "./SeriesDownloadDialog";
 import { ChildModeProvider } from "./child-mode";
 import { setLocale, t } from "./i18n";
+import { listenToPocket } from "./pocket";
 import type { FollowAutoDownload, LibraryView, SourceProfile, Stream } from "./types";
 
 const json = (body: unknown, status = 200) =>
@@ -15,8 +16,9 @@ const profile = (
   audio: "preferred" | "strict" = "preferred",
   preferred: { preference: "audio" } | { code: string } = { preference: "audio" },
   audioTier = true,
+  operations: SourceProfile["operations"] = ["downloadToLibrary"],
 ): SourceProfile => ({
-  id, nameKey, template: "rules", revision: 3, operations: ["downloadToLibrary"],
+  id, nameKey, template: "rules", revision: 3, operations,
   sizeLimits: { episodeBytes: 4_000_000_000, movieBytes: 15_000_000_000 },
   policy: {
     schemaVersion: 1, scope: { mode: "allAvailable" },
@@ -38,6 +40,7 @@ const best = profile("best", "rules.preset.best");
 const myLanguage = profile("my-language", "rules.preset.myLanguage", "strict");
 const anyLanguage = profile("any-language", "rules.preset.smaller", "preferred", { preference: "audio" }, false);
 const english = profile("english", "rules.preset.best", "preferred", { code: "en" });
+const deviceProfile = profile("device", "rules.preset.balanced", "preferred", { preference: "audio" }, true, ["downloadToDevice"]);
 const selectedStream: Stream = { sourceId: "selected-source", kind: "unsupported", playable: true, name: "1080p · English" };
 const movieLibrary: LibraryView = {
   id: "lib_films", name: "Films", type: "movie", enabled: true, order: 0, addedAt: "2026-01-01T00:00:00.000Z",
@@ -49,6 +52,8 @@ const archiveLibrary: LibraryView = {
 };
 
 let fetchMock: ReturnType<typeof vi.fn>;
+let pocketPost: ReturnType<typeof vi.fn>;
+let stopPocket = () => undefined as void;
 let root: Root;
 let host: HTMLDivElement;
 
@@ -60,11 +65,18 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
+  pocketPost = vi.fn();
   window.localStorage.clear();
 });
-afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); });
+afterEach(() => { stopPocket(); stopPocket = () => undefined; act(() => root.unmount()); host.remove(); Reflect.deleteProperty(window, "webkit"); vi.unstubAllGlobals(); });
 
 const flush = async () => { await act(async () => { await new Promise((done) => setTimeout(done, 0)); }); };
+const usePocket = (titles: unknown[] = []) => {
+  vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+  Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage: pocketPost } } } });
+  stopPocket = listenToPocket();
+  act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles })); });
+};
 const setupFetch = (profiles: SourceProfile[] | Error) => {
   fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
     if (String(url) === "/api/source-profiles") {
@@ -133,6 +145,76 @@ describe("SeriesDownloadDialog", () => {
     await renderDialog();
     expect(host.textContent).toContain("Download rules are unavailable. Ask an administrator.");
     expect(primary().disabled).toBe(true);
+  });
+
+  it("defaults a manual download to this device, uses device rules, and leaves pocket episodes out", async () => {
+    usePocket([{
+      id: "pocket-one", path: "Show/S01E01.mkv", name: "Pilot", show: "Show", season: 1, episode: 1,
+      titleType: "series", titleId: "tt1", state: "ready", received: 0, size: 1_000_000,
+    }]);
+    setupFetch([balanced, deviceProfile]);
+    const onKept = vi.fn();
+    await renderDialog({
+      media: { kind: "episode", title: "Show", id: "tt1", poster: "/show.jpg", background: "/wide.jpg" },
+      episodes: [
+        { id: "tt1:1:1", season: 1, episode: 1, title: "Pilot" },
+        { id: "tt1:1:2", season: 1, episode: 2, title: "Second" },
+      ],
+      onKept,
+    });
+    expect(host.querySelector<HTMLInputElement>('input[name="save-place"][value="device"]')?.checked).toBe(true);
+    expect(host.querySelector<HTMLInputElement>('input[name="save-place"][value="server"]')).not.toBeNull();
+    expect(host.querySelector('[role="radiogroup"][aria-label="Where to"]')?.textContent).toContain("In this device");
+    expect(host.querySelector('[role="radiogroup"][aria-label="Where to"]')?.textContent).toContain("Server library");
+    expect(host.querySelector(".save-target-preview")).toBeNull();
+    expect(selectedProfile()).toBe("device");
+    expect(primary().textContent).toBe("Save");
+    await act(async () => { primary().click(); await Promise.resolve(); });
+    expect(pocketPost).toHaveBeenLastCalledWith({
+      type: "keep",
+      titles: [{
+        kind: "catalogue", type: "series", id: "tt1", videoId: "tt1:1:2", title: "Show",
+        season: 1, episode: 2, episodeTitle: "Second", poster: "/show.jpg", background: "/wide.jpg",
+        profile: { profileId: "device", revision: 3 },
+      }],
+    });
+    expect(onKept).toHaveBeenCalledWith(1);
+  });
+
+  it("sends the selected source id when the exact source is kept on this device", async () => {
+    usePocket();
+    setupFetch([deviceProfile]);
+    await renderDialog({
+      type: "movie",
+      media: { kind: "movie", title: "Film", id: "tt-film", year: 1999 },
+      episodes: [{ id: "tt-film" }],
+      exactSource: { stream: selectedStream, label: "1080p · English", preferred: true },
+    });
+    await act(async () => { primary().click(); await Promise.resolve(); });
+    expect(pocketPost).toHaveBeenLastCalledWith({
+      type: "keep",
+      titles: [{
+        kind: "catalogue", type: "movie", id: "tt-film", videoId: "tt-film", title: "Film", year: 1999,
+        sourceId: "selected-source",
+      }],
+    });
+  });
+
+  it("remembers the save place for the next dialog and hides server rules without the library right", async () => {
+    usePocket();
+    setupFetch([balanced, deviceProfile]);
+    await renderDialog();
+    await act(async () => { host.querySelector<HTMLInputElement>('input[name="save-place"][value="server"]')!.click(); });
+    await act(async () => { primary().click(); await Promise.resolve(); });
+    expect(window.localStorage.getItem("stremio-offline-save-place")).toBe("server");
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    setupFetch([deviceProfile]);
+    await renderDialog();
+    expect(host.querySelector('input[name="save-place"][value="server"]')).toBeNull();
+    expect(host.textContent).not.toContain("Server library");
+    expect(host.querySelector<HTMLInputElement>('input[name="save-place"][value="device"]')?.checked).toBe(true);
   });
 
   it("uses the bulk default, otherwise Balanced", async () => {

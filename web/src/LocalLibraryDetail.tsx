@@ -30,6 +30,7 @@ import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 import { titleActions, type StatusControl } from "./title-actions";
 import { useTitleStatus } from "./title-status";
+import type { PocketTarget } from "./pocket";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import type { LibraryDeleteTarget } from "./library-delete";
 import type { BrowseFile, BrowseFolder, CatalogueBulkRequest, IdentityPreview, SourceProfile, Stream, Trailer, Video } from "./types";
@@ -197,6 +198,18 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   }, [item.path, galleryWanted]);
   const storedGallery = stored.path === item.path ? stored.images : undefined;
   const catalogue = identity ? sourceRef(identity, item) : null;
+  const pocketTarget = (stream: Stream): PocketTarget | undefined => {
+    if (stream.localPath) return { path: stream.localPath };
+    if (!bound) return undefined;
+    const season = isFile ? item.season ?? identity?.parsed?.season : identity?.parsed?.season;
+    const episode = isFile ? item.episode ?? identity?.parsed?.episode : identity?.parsed?.episode;
+    return {
+      type: bound.type,
+      id: bound.id,
+      ...(bound.type === "series" && season !== undefined ? { season } : {}),
+      ...(bound.type === "series" && episode !== undefined ? { episode } : {}),
+    };
+  };
   const folderSource = !isFile && sources?.length
     ? orderSources(sources.filter((stream) => stream.localPath?.startsWith(`${item.path}/`)))[0]
     : undefined;
@@ -632,6 +645,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     // decides, so a detail standing for a title offers it for the copy the viewer has chosen exactly
     // as a detail standing for one file does.
     {...(!child && downloadToDevice ? { onDownloadToDevice: (stream: Stream) => downloadToDevice(stream) } : {})}
+    pocketTarget={pocketTarget}
     {...(preferredLanguage ? { preferredLanguage } : {})}
     tvRequest={(stream) => tvRequest(stream, namedTitle(catalogue))}
     onPlay={(stream, fromBeginning) => {

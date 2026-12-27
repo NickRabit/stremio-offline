@@ -24,6 +24,7 @@ import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
 import { initialPlaybackPosition, progressToSave } from "./player-progress";
 import { remoteVersionKey, versionSavedRow } from "./source-progress";
 import { SourceChooser } from "./SourceChooser";
+import { pocketSaveAction, runPocketAction, usePocket, type PocketTarget } from "./pocket";
 import type { StreamOrder } from "./streams";
 import type { LibrarySourceGroup, LibrarySourcePanel } from "./library-sources";
 import { detectCapabilities } from "./capabilities";
@@ -95,7 +96,7 @@ export interface PlayerSources {
 }
 
 interface Props { /** The title a television is asked for; a library file or a media-server version names itself. */
-  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
+  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; pocketTarget?: PocketTarget; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -255,8 +256,9 @@ const addonSubtitleLabels = (subtitles: Subtitle[]) => {
 const addonSubtitleLabel = (subtitle: Subtitle) =>
   `${t("player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
 
-export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, styledSubtitles = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, styledSubtitles = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, pocketTarget, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child } = useChildMode();
+  const pocket = usePocket();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
   const partyAccount = useParty();
@@ -805,9 +807,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   // exact source; everything else keeps its own policy, where only an explicit refusal hides it.
   const libraryRight = stream?.capabilities?.downloadToLibrary;
   const canSaveToLibrary = !child && (remoteSource ? libraryRight === true : libraryRight !== false);
+  const canOpenSaveElsewhere = !child && Boolean(onSaveElsewhere)
+    && (canSaveToLibrary || Boolean(pocket && pocketTarget && stream?.playable));
   // The device is the same kind of copy: a media server's own original is offered it wherever the
   // projection says the account's right is there, and only an explicit refusal hides it.
   const canSaveToDevice = !child && (remoteSource ? stream?.capabilities?.downloadToDevice === true : stream?.capabilities?.downloadToDevice !== false);
+  const devicePocketAction = pocket && pocketTarget ? pocketSaveAction(pocket, pocketTarget) : { kind: "save" as const };
+  const showsDeviceDownload = canSaveToDevice || devicePocketAction.kind === "remove"
+    || (devicePocketAction.kind === "saving" && !child);
   const addonSubtitles = [...(stream?.subtitles ?? []), ...subtitles];
   const preferredSubtitleCode = languageCode(subtitleLanguage);
   const secondSubtitleCode = secondSubtitleLanguage === "none"
@@ -2792,7 +2799,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const downloadToDevice = async () => {
     if (deviceDownloadBusy) return;
     setDeviceDownloadBusy(true);
-    try { await onDeviceDownload(); }
+    try {
+      if (pocket && pocketTarget) await runPocketAction(pocket, pocketTarget, onDeviceDownload);
+      else await onDeviceDownload();
+    }
     finally { setDeviceDownloadBusy(false); }
   };
 
@@ -3102,7 +3112,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const waitingFor = party?.waitingFor ?? [];
   const partySays = !party ? "" : !partyAccount.connected ? t("party.reconnecting")
     : partyNotice || partyAccount.notice || (party.timeline.state === "waiting" && waitingFor.length ? t("party.waitingFor", { names: waitingFor.join(", ") }) : "");
-  const toLibraryAction = <button className="player-action" disabled={downloadState === "busy"} onClick={() => void download()} title={t("save.toLibraryHint")} aria-label={t("save.toLibraryHint")}>
+  const toLibraryAction = <button className="player-action" disabled={downloadState === "busy" || !canSaveToLibrary} onClick={() => { if (canSaveToLibrary) void download(); }} title={t("save.toLibraryHint")} aria-label={t("save.toLibraryHint")}>
     {downloadState === "done" ? <><Check /> <span>{t("save.queued")}</span></> : <><HardDrive /> <span>{downloadState === "busy" ? t("save.adding") : t("save.toLibrary")}</span></>}
   </button>;
   const position = scrub ?? time;
@@ -3507,7 +3517,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           </div>}
         </section>}
       </div>
-      {(session?.video || (!isLocal && canSaveToLibrary) || canSaveToDevice) && <div className="player-settings-foot">
+      {(session?.video || (!isLocal && (canSaveToLibrary || canOpenSaveElsewhere)) || showsDeviceDownload) && <div className="player-settings-foot">
         {session?.video && <span className="codec-badge"><Gauge /> {session.video}{session.audio ? ` · ${session.audio}` : ""}</span>}
         {!isLocal && canSaveToLibrary && (onSaveElsewhere ? <div className="split-button player-save-split">
           {toLibraryAction}
@@ -3516,8 +3526,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             onSaveElsewhere();
           }}><ChevronDown /></button>
         </div> : toLibraryAction)}
-        {canSaveToDevice && <button className="player-action" disabled={deviceDownloadBusy} onClick={() => void downloadToDevice()} title={t("save.toDeviceHint")} aria-label={t("save.toDeviceHint")}>
-          <Download /> <span>{deviceDownloadBusy ? t("save.preparing") : t("save.toDevice")}</span>
+        {!isLocal && !canSaveToLibrary && canOpenSaveElsewhere && <button type="button" className="player-action" disabled={downloadState === "busy"} aria-haspopup="dialog"
+          title={t("save.toLibraryElsewhere")} aria-label={t("save.toLibraryElsewhere")} onClick={async () => {
+            if (playerIsFullscreen(overlayRef.current)) await exitPlayerFullscreen();
+            onSaveElsewhere?.();
+          }}><ChevronDown /> <span>{t("save.toLibraryElsewhere")}</span></button>}
+        {showsDeviceDownload && <button className="player-action" disabled={deviceDownloadBusy || devicePocketAction.kind === "saving"} onClick={() => void downloadToDevice()}
+          title={devicePocketAction.kind === "remove" ? t("downloads.pocket.remove") : devicePocketAction.kind === "saving" ? t("downloads.pocket.saving") : t("save.toDeviceHint")}
+          aria-label={devicePocketAction.kind === "remove" ? t("downloads.pocket.remove") : devicePocketAction.kind === "saving" ? t("downloads.pocket.saving") : t("save.toDeviceHint")}>
+          <Download /> <span>{devicePocketAction.kind === "saving" ? t("downloads.pocket.saving") : devicePocketAction.kind === "remove" ? t("downloads.pocket.remove") : deviceDownloadBusy ? t("save.preparing") : t("save.toDevice")}</span>
         </button>}
       </div>}
       </>}

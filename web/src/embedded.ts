@@ -1,6 +1,22 @@
 import { useEffect, useRef } from "react";
 import type { View } from "./App";
 
+export type KeepProfile = { profileId: string; revision: number };
+export type CatalogueKeepRequest = {
+  kind: "catalogue";
+  type: "movie" | "series";
+  id?: string;
+  videoId?: string;
+  title: string;
+  year?: number;
+  season?: number;
+  episode?: number;
+  episodeTitle?: string;
+  poster?: string;
+  background?: string;
+} & ({ sourceId: string; profile?: never } | { profile: KeepProfile; sourceId?: never });
+export type KeepRequest = { kind: "library"; path: string } | CatalogueKeepRequest;
+
 export type AppMessage = {
   type: "session";
   account: string | null;
@@ -20,10 +36,10 @@ export type AppMessage = {
   type: "pocket";
 } | {
   type: "keep";
-  path: string;
+  titles: KeepRequest[];
 } | {
   type: "drop";
-  id: string;
+  ids: string[];
 };
 
 /** What the app's own bars show, all of it decided here. */

@@ -205,7 +205,7 @@ test("an HLS master uses the probed rendition and text subtitles keep their orde
   assert.deepEqual(plan.args.slice(-14), [
     "-map_metadata", "-1", "-map_chapters", "-1", "-dn",
     "-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096",
-    "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1",
+    "-movflags", "frag_keyframe+empty_moov+delay_moov+default_base_moof", "-f", "mp4", "pipe:1",
   ]);
 });
 

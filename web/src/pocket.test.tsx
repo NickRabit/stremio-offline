@@ -3,7 +3,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { savedText, saveToDevice } from "./api";
 import { PocketSection } from "./PocketSection";
-import { listenToPocket, pocketTitles, type PocketTitle } from "./pocket";
+import { dropFromPocket, isKept, keepInPocket, listenToPocket, pocketSaveAction, pocketTitleOf, pocketTitles, runPocketAction, type PocketTitle } from "./pocket";
 import { viewAllowed } from "./view-allowed";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -16,6 +16,10 @@ const postMessage = vi.fn();
 let stop = () => undefined as void;
 const say = (titles: unknown) => act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles })); });
 const film = (over: Partial<PocketTitle> = {}): PocketTitle => ({ id: "1", path: "Films/Sintel.mp4", name: "Sintel", state: "ready", received: 0, size: 2_000_000, ...over });
+const episode = (over: Partial<PocketTitle> = {}): PocketTitle => ({
+  id: "e1", path: "Show/S01E01.mkv", name: "Pilot", show: "Show", season: 1, episode: 1,
+  titleType: "series", titleId: "tt-show", state: "ready", received: 0, size: 1_000_000, ...over,
+});
 
 beforeEach(() => {
   host = document.body.appendChild(document.createElement("div"));
@@ -31,9 +35,64 @@ it("hands a library file to the app and says where it will be found", async () =
   stop = listenToPocket();
   say([]);
   expect(await saveToDevice({ path: "Films/Sintel.mp4" })).toBe("Sintel.mp4");
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", path: "Films/Sintel.mp4" });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Sintel.mp4" }] });
   expect(fetching).not.toHaveBeenCalled();
   expect(savedText("Sintel.mp4")).toContain("In this device");
+});
+
+it("hands a stream without its catalogue identity to the app as the title it knows", async () => {
+  stop = listenToPocket();
+  say([]);
+  const stream = { sourceId: "chosen-source", kind: "remote" as const, playable: true, name: "1080p" };
+  expect(await saveToDevice({ title: "Loose film", stream })).toBe("Loose film");
+  expect(postMessage).toHaveBeenLastCalledWith({
+    type: "keep",
+    titles: [{ kind: "catalogue", type: "movie", title: "Loose film", sourceId: "chosen-source" }],
+  });
+});
+
+it("maps a catalogue film and one episode into the same keep request the dialogs send", async () => {
+  stop = listenToPocket();
+  say([]);
+  const stream = { sourceId: "chosen-source", kind: "remote" as const, playable: true, name: "1080p" };
+  await saveToDevice({
+    title: "Fallback",
+    stream,
+    media: { kind: "movie", title: "Film", year: "1999", id: "tt-film", poster: "/film.jpg", background: "/wide.jpg" },
+  });
+  expect(postMessage).toHaveBeenLastCalledWith({
+    type: "keep",
+    titles: [{
+      kind: "catalogue", type: "movie", id: "tt-film", videoId: "tt-film", title: "Film", year: 1999,
+      poster: "/film.jpg", background: "/wide.jpg", sourceId: "chosen-source",
+    }],
+  });
+  await saveToDevice({
+    title: "Fallback",
+    stream,
+    media: {
+      kind: "episode", title: "Show", id: "tt-show", season: 2, episode: 3, episodeTitle: "Return",
+      poster: "/show.jpg", background: "/show-wide.jpg",
+    },
+  });
+  expect(postMessage).toHaveBeenLastCalledWith({
+    type: "keep",
+    titles: [{
+      kind: "catalogue", type: "series", id: "tt-show", videoId: "tt-show:2:3", title: "Show",
+      season: 2, episode: 3, episodeTitle: "Return", poster: "/show.jpg", background: "/show-wide.jpg",
+      sourceId: "chosen-source",
+    }],
+  });
+});
+
+it("saves a stream that already names a library path by that path", async () => {
+  stop = listenToPocket();
+  say([]);
+  await saveToDevice({
+    title: "Heat",
+    stream: { sourceId: "lib:Films/Heat.mkv", kind: "library", playable: true, localPath: "Films/Heat.mkv" },
+  });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Heat.mkv" }] });
 });
 
 it("leaves a browser its own way of saving", () => {
@@ -42,6 +101,61 @@ it("leaves a browser its own way of saving", () => {
   say([film()]);
   expect(pocketTitles()).toBeNull();
   expect(savedText("Sintel.mp4")).toBe("Sintel.mp4 is downloading.");
+  expect(savedText("Sintel.mp4", true)).toBe("Sintel.mp4 is downloading through the server.");
+});
+
+it("finds a kept title by its library path or its catalogue identity", () => {
+  const titles = [
+    film(),
+    episode(),
+    episode({ id: "e2", path: "Show/S01E02.mkv", name: "Second", season: 1, episode: 2, state: "loading" }),
+  ];
+  expect(pocketTitleOf(titles, { path: "Films/Sintel.mp4" })?.id).toBe("1");
+  expect(pocketTitleOf(titles, { type: "series", id: "tt-show", season: 1, episode: 2 })?.id).toBe("e2");
+  expect(pocketTitleOf(titles, { type: "series", id: "tt-other", season: 1, episode: 2 })).toBeUndefined();
+});
+
+it("reads the state of a folder from the films that lie in it", () => {
+  const first = episode(), second = episode({ id: "e2", path: "Show/S01E02.mkv", episode: 2 });
+  const other = episode({ id: "o", path: "Show 2/S01E01.mkv" });
+  const target = { path: "Show", files: 2 };
+  expect(pocketSaveAction([first, other], target).kind).toBe("save");
+  expect(pocketSaveAction([first, second, other], target)).toEqual({ kind: "remove", titles: [first, second] });
+  expect(pocketSaveAction([first, { ...second, state: "waiting" }], target).kind).toBe("saving");
+  expect(pocketSaveAction([film({ path: "Show", state: "waiting" })], target).kind).toBe("saving");
+});
+
+it("lets a failed title be asked for again", () => {
+  expect(isKept([film()], { path: "Films/Sintel.mp4" })).toBe(true);
+  expect(isKept([film({ state: "failed" })], { path: "Films/Sintel.mp4" })).toBe(false);
+});
+
+it("turns one shared decision into save, disabled saving, or confirmed removal", async () => {
+  const loading = [episode({ state: "loading" })];
+  const ready = [episode()];
+  const target = { type: "series", id: "tt-show", season: 1, episode: 1 };
+  expect(pocketSaveAction(null, target).kind).toBe("save");
+  expect(pocketSaveAction(loading, target)).toEqual({ kind: "saving", titles: loading });
+  expect(pocketSaveAction(ready, target)).toEqual({ kind: "remove", titles: ready });
+  expect(pocketSaveAction([episode({ state: "failed" })], target).kind).toBe("save");
+  const save = vi.fn().mockResolvedValue(true);
+  const sure = vi.spyOn(window, "confirm").mockReturnValue(false);
+  expect(await runPocketAction(ready, target, save)).toBe(false);
+  expect(postMessage).not.toHaveBeenCalledWith({ type: "drop", ids: ["e1"] });
+  sure.mockReturnValue(true);
+  expect(await runPocketAction(ready, target, save)).toBe(true);
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["e1"] });
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("sends more than one title in one keep message", () => {
+  keepInPocket([{ kind: "library", path: "Films/One.mkv" }, { kind: "library", path: "Shows" }]);
+  expect(postMessage).toHaveBeenLastCalledWith({
+    type: "keep",
+    titles: [{ kind: "library", path: "Films/One.mkv" }, { kind: "library", path: "Shows" }],
+  });
+  dropFromPocket(["1", "2"]);
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1", "2"] });
 });
 
 it("shows how much of a film has come and why another one failed", async () => {
@@ -50,7 +164,7 @@ it("shows how much of a film has come and why another one failed", async () => {
   expect(host.textContent).toContain("Downloading");
   expect(host.textContent).toContain("This device cannot play this file.");
   await press("Try again");
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", path: "Films/Sintel.mp4" });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Sintel.mp4" }] });
   await act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent === "Tears")!.click(); });
   expect(onReveal).toHaveBeenCalledWith("Films/Sintel.mp4");
 });
@@ -63,12 +177,49 @@ it("asks before a ready film leaves the device, and drops an unfinished one at o
   expect(postMessage).not.toHaveBeenCalled();
   sure.mockReturnValue(true);
   await remove();
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", id: "1" });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1"] });
   sure.mockClear();
   await render(<PocketSection onReveal={() => undefined} titles={[film({ id: "3", state: "loading" })]}/>);
   await remove();
   expect(sure).not.toHaveBeenCalled();
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", id: "3" });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["3"] });
+});
+
+it("groups one show's episodes, opens them, and removes the group at once", async () => {
+  const sure = vi.spyOn(window, "confirm").mockReturnValue(true);
+  const titles = [
+    episode({ state: "ready", size: 2_000_000 }),
+    episode({ id: "e2", path: "Show/S01E02.mkv", name: "Second", season: 1, episode: 2, state: "loading", received: 500_000, size: 2_000_000 }),
+    film({ id: "film", path: "Films/Other.mkv", name: "Other" }),
+  ];
+  await render(<PocketSection onReveal={() => undefined} titles={titles}/>);
+  const group = host.querySelector<HTMLElement>(".dl-pocket-group")!;
+  expect(group.textContent).toContain("Show");
+  expect(group.textContent).toContain("1 of 2 ready");
+  expect(group.textContent).toContain("4.0\u00a0MB");
+  expect(group.querySelector<HTMLElement>(".dl-bar i")!.style.width).toBe("62.5%");
+  expect([...host.querySelectorAll(".dl-section-body > *")].map((node) => node.getAttribute("data-id") ?? node.querySelector(".dl-row")?.getAttribute("data-id")))
+    .toEqual(["show:series:tt-show", "film"]);
+  const disclose = group.querySelector<HTMLButtonElement>(".dl-disclose")!;
+  expect(disclose.getAttribute("aria-expanded")).toBe("false");
+  expect(host.textContent).not.toContain("Second");
+  await act(async () => { disclose.click(); });
+  expect(group.querySelector(".dl-disclose")!.getAttribute("aria-expanded")).toBe("true");
+  expect(host.textContent).toContain("Second");
+  await act(async () => { group.querySelector<HTMLButtonElement>(".dl-stop")!.click(); });
+  await act(async () => { await Promise.resolve(); });
+  expect(sure).toHaveBeenCalledTimes(1);
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["e1", "e2"] });
+});
+
+it("removes every pocket title after one confirmation", async () => {
+  const sure = vi.spyOn(window, "confirm").mockReturnValue(true);
+  await render(<PocketSection onReveal={() => undefined} titles={[film(), episode()]}/>);
+  const removeAll = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove all")!;
+  await act(async () => { removeAll.click(); });
+  await act(async () => { await Promise.resolve(); });
+  expect(sure).toHaveBeenCalledTimes(1);
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1", "e1"] });
 });
 
 it("opens Downloads without a server, and nothing else that needs one", () => {

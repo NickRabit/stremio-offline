@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { ApiError, api } from "./api";
 import { setLocale } from "./i18n";
+import { listenToPocket } from "./pocket";
 import { SeriesBulkDialog } from "./SeriesBulkDialog";
 import type {
   BulkPrepareResponse,
@@ -31,6 +32,11 @@ const profile: SourceProfile = {
     nextEpisode: "profile",
     existingLocalCopy: "meetsRequirements",
   },
+};
+const deviceProfile: SourceProfile = {
+  ...profile,
+  id: "device",
+  operations: ["downloadToDevice"],
 };
 const catalogueRequest = (scope: "season" | "series" = "series", season?: number): CatalogueBulkRequest => ({
   scope,
@@ -69,6 +75,8 @@ const library = (id: string, name: string): LibraryView => ({
 
 let root: Root;
 let host: HTMLDivElement;
+let pocketPost: ReturnType<typeof vi.fn>;
+let stopPocket = () => undefined as void;
 
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -90,12 +98,16 @@ beforeEach(() => {
   host = document.createElement("div");
   document.body.appendChild(host);
   root = createRoot(host);
+  pocketPost = vi.fn();
 });
 
 afterEach(() => {
+  stopPocket(); stopPocket = () => undefined;
   act(() => root.unmount());
   host.remove();
+  Reflect.deleteProperty(window, "webkit");
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
 });
 
 const flush = () => act(async () => {
@@ -109,12 +121,19 @@ const settlePrepare = async () => {
 };
 const renderDialog = async (request: CatalogueBulkRequest | RemoteBulkRequest = catalogueRequest(), libraries: LibraryView[] = []) => {
   const onQueued = vi.fn();
+  const onKept = vi.fn();
   const onClose = vi.fn();
   await act(async () => {
-    root.render(<SeriesBulkDialog request={request} libraries={libraries} onQueued={onQueued} onClose={onClose}/>);
+    root.render(<SeriesBulkDialog request={request} libraries={libraries} onQueued={onQueued} onKept={onKept} onClose={onClose}/>);
   });
   await settlePrepare();
-  return { onQueued, onClose };
+  return { onQueued, onKept, onClose };
+};
+const usePocket = (titles: unknown[] = []) => {
+  vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+  Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage: pocketPost } } } });
+  stopPocket = listenToPocket();
+  act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles })); });
 };
 const click = async (element: Element | null) => {
   await act(async () => { (element as HTMLElement).click(); });
@@ -312,6 +331,63 @@ describe("SeriesBulkDialog", () => {
     expect(JSON.parse(window.localStorage.getItem("stremio-offline-save-target-series")!)).toEqual(chosen);
   });
 
+  it("saves a catalogue series to this device with device rules and skips episodes already in the pocket", async () => {
+    usePocket([{
+      id: "pocket-one", path: "Show/S01E01.mkv", name: "Pilot", show: "Show", season: 1, episode: 1,
+      titleType: "series", titleId: "tt-show", state: "ready", received: 0, size: 1_000_000,
+    }]);
+    vi.mocked(api.sourceProfiles).mockResolvedValue([profile, deviceProfile]);
+    const { onKept, onClose } = await renderDialog(catalogueRequest());
+    expect(host.querySelector<HTMLInputElement>('input[name="save-place"][value="device"]')?.checked).toBe(true);
+    expect(host.querySelector<HTMLInputElement>('input[name="series-bulk-rules"]:checked')?.value).toBe("device");
+    expect(host.querySelector(".save-target-preview")).toBeNull();
+    expect(api.prepareBulk).not.toHaveBeenCalled();
+    await click(primary());
+    expect(pocketPost).toHaveBeenLastCalledWith({
+      type: "keep",
+      titles: [{
+        kind: "catalogue", type: "series", id: "tt-show", videoId: "tt-show:2:1", title: "Show",
+        season: 2, episode: 1, episodeTitle: "Return", poster: "/show.jpg",
+        profile: { profileId: "device", revision: 3 },
+      }],
+    });
+    expect(onKept).toHaveBeenCalledWith(1);
+    expect(window.localStorage.getItem("stremio-offline-save-place")).toBe("device");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(primary().textContent).toBe("Save");
+  });
+
+  it("keeps a remote library's own episodes on the server even inside the app", async () => {
+    usePocket();
+    vi.mocked(api.sourceProfiles).mockResolvedValue([profile, deviceProfile]);
+    await renderDialog(remoteRequest());
+    expect(host.querySelector('input[name="save-place"]')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('input[name="series-bulk-rules"]:checked')?.value).toBe("balanced");
+    expect(api.prepareBulk).toHaveBeenCalledOnce();
+    expect(pocketPost).not.toHaveBeenCalledWith(expect.objectContaining({ type: "keep" }));
+  });
+
+  it("saves to this device the show's own files and finds a source only for the missing episodes", async () => {
+    usePocket([]);
+    vi.mocked(api.sourceProfiles).mockResolvedValue([profile, deviceProfile]);
+    const base = catalogueRequest();
+    const { onKept } = await renderDialog({
+      ...base,
+      episodes: [...base.episodes, { id: "tt-show:2:9", season: 2, episode: 9, title: "Later", released: "2999-01-01" }],
+      held: [{ season: 1, episode: 1, path: "Shows/Show/S01E01.mkv" }],
+    });
+    expect(summary().textContent).toContain("2 episodes ready · 1 of them from the library · 1 not released yet");
+    await click(primary());
+    expect(pocketPost).toHaveBeenLastCalledWith({
+      type: "keep",
+      titles: [
+        { kind: "library", path: "Shows/Show/S01E01.mkv" },
+        expect.objectContaining({ kind: "catalogue", videoId: "tt-show:2:1" }),
+      ],
+    });
+    expect(onKept).toHaveBeenCalledWith(2);
+  });
+
   it("treats an episode already held as in the target without committing it", async () => {
     vi.mocked(api.prepareBulk).mockResolvedValue(response([
       preparedEpisode("tt-show:1:1", 1, 1, "ready", "Pilot"),
@@ -321,7 +397,7 @@ describe("SeriesBulkDialog", () => {
     vi.mocked(api.downloadBulk).mockResolvedValue({ added: 1, skipped: 0, results: [] });
     const request: CatalogueBulkRequest = {
       ...catalogueRequest(),
-      held: [{ season: 1, episode: 1 }, { season: 2, episode: 2 }],
+      held: [{ season: 1, episode: 1, path: "Show/S1E1.mkv" }, { season: 2, episode: 2, path: "Show/S2E2.mkv" }],
     };
     const { onQueued } = await renderDialog(request);
 

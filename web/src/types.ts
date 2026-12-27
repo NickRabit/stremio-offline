@@ -612,7 +612,7 @@ export interface CatalogueBulkRequest {
   media: Record<string, unknown>;
   episodes: Array<{ id: string; season?: number; episode?: number; title?: string; released?: string }>;
   /** Episodes the show in the viewer's library already has, wherever the download goes. */
-  held?: Array<{ season: number; episode: number }>;
+  held?: Array<{ season: number; episode: number; path: string }>;
   /** The show's own folder. `title` is the folder's name: the server puts nothing between the two then. */
   own?: { target: SaveTarget; title: string };
 }

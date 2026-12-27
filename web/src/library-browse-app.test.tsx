@@ -160,6 +160,14 @@ const until = async (ready: () => boolean, message = "condition") => {
   for (let step = 0; step < 80 && !ready(); step += 1) await flush();
   expect(ready(), message).toBe(true);
 };
+const insidePocketApp = () => {
+  const postMessage = vi.fn();
+  vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+  Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage } } } });
+  return postMessage;
+};
+const tellPocket = (titles: unknown[]) =>
+  act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles })); });
 
 const openLibrary = async () => {
   await act(async () => { root.render(<App/>); });
@@ -537,6 +545,77 @@ describe("library browsing", () => {
     await until(() => vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/library/rename-plan")),
       "rename-plan request");
     expect(host.querySelector(".rename-card")).toBeTruthy();
+  });
+
+  it("lets an account with no library edits select files and folders and keep them on this device together", async () => {
+    const postMessage = insidePocketApp();
+    librariesReply = [{ ...library, readOnly: true, writable: false, defaultMovie: false, defaultSeries: false }];
+    browseReply = () => json(page([folder("One"), folder("Two")]));
+    await openLibrary();
+    await until(() => host.querySelectorAll(".browse-item").length === 2, "library items");
+    tellPocket([]);
+    await flush();
+    const selectMode = host.querySelector<HTMLButtonElement>('button[title="Select items"]');
+    expect(selectMode).not.toBeNull();
+    await act(async () => { selectMode!.click(); });
+    await until(() => host.querySelectorAll(".browse-select").length === 2, "selection boxes");
+    for (const box of host.querySelectorAll<HTMLButtonElement>(".browse-select")) await act(async () => { box.click(); });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".library-bulk-bar button")]
+      .find((button) => button.textContent?.trim() === "Save to this device")!;
+    expect(save).toBeTruthy();
+    await act(async () => { save.click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({
+      type: "keep",
+      titles: [{ kind: "library", path: "Films/One" }, { kind: "library", path: "Films/Two" }],
+    });
+    expect(host.querySelector(".library-bulk-bar")).toBeNull();
+    expect(host.textContent).toContain("2 items are being saved to this device");
+  });
+
+  it("saves or removes a library folder from its own menu", async () => {
+    const postMessage = insidePocketApp();
+    await openLibrary();
+    await until(() => host.querySelector(".browse-item .browse-menu") !== null, "library items");
+    tellPocket([]);
+    await flush();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+      .find((button) => button.textContent?.trim() === "Save to this device")!;
+    expect(save).toBeTruthy();
+    await act(async () => { save.click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Films" }] });
+
+    tellPocket([{
+      id: "folder", path: "Films/Films", name: "Films", state: "ready", received: 0, size: 1_000,
+    }]);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    expect([...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+      .some((button) => button.textContent?.trim() === "Remove from this device")).toBe(true);
+  });
+
+  it("saves a whole show or a season from the usual season buttons", async () => {
+    const postMessage = insidePocketApp();
+    const show = { ...folder("Show"), match: "matched", titleType: "series" } as BrowseItem;
+    const episode = (name: string, number: number): BrowseItem => ({
+      kind: "file", path: `Films/Show/Season 1/${name}`, label: name, season: 1, episode: number,
+      size: 1, modified: "2026-01-01",
+    });
+    browseReply = (url) => url.searchParams.get("path") === "Films/Show"
+      ? json(page([episode("Show - S01E01.mkv", 1), episode("Show - S01E02.mkv", 2),
+        { ...episode("Show - S02E01.mkv", 1), path: "Films/Show/Season 2/Show - S02E01.mkv", season: 2 } as BrowseItem]))
+      : json(page([show]));
+    await openLibrary();
+    await until(() => host.querySelector(".browse-item .library-open") !== null, "library items");
+    tellPocket([]);
+    await flush();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .library-open")!.click(); });
+    await until(() => host.querySelector(".episode-tools .episode-bulk") !== null, "save buttons");
+    const button = (title: string) => host.querySelector<HTMLButtonElement>(`.episode-tools .episode-bulk[title="${title}"]`)!;
+    const both = ["S01E01", "S01E02"].map((number) => ({ kind: "library", path: `Films/Show/Season 1/Show - ${number}.mkv` }));
+    await act(async () => { button("Download the whole series").click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [...both, { kind: "library", path: "Films/Show/Season 2/Show - S02E01.mkv" }] });
+    await act(async () => { button("Download all of season 1").click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: both });
   });
 
   it("says how much is being renamed when a later batch cannot be queued", async () => {

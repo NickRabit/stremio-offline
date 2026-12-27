@@ -4498,6 +4498,14 @@ body:has(.player-party-says) .toast{top:calc(132px + env(safe-area-inset-top,0px
 .remote-move-notes{display:grid;gap:8px;overflow-wrap:anywhere}
 .remote-move-notes p{margin:0;line-height:1.5}
 .remote-move-notes .notice{padding:10px 12px;font-size:13px}
+.dl-pocket-group{min-width:0;border-bottom:1px solid #29313e99}
+.dl-pocket-group:last-child{border-bottom:0}
+.dl-pocket-group>.dl-row{border-bottom:0}
+.dl-pocket-group[data-expanded="true"]>.dl-row{background:#1b222d88}
+.dl-pocket-episodes{border-top:1px solid #29313e99}
+.dl-pocket-episodes>.dl-row{padding-left:46px}
+.dl-pocket-episodes>.dl-row:last-child{border-bottom:0}
+@container dl-page (max-width:740px){.dl-pocket-episodes>.dl-row{padding-left:28px}}
 
 /* The iPhone and iPad app lays its own bars over these, in the same places and sizes, so the page
    keeps clear of them exactly as in a browser. */

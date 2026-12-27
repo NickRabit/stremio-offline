@@ -73,7 +73,7 @@ struct InsideFrame: View {
             guard phase == .active else { return }
             #if DEBUG
             if !session.pocket, let paths = ProcessInfo.processInfo.environment["ATV_KEEP"] {
-                for path in paths.components(separatedBy: "|") { await session.keeper?.keep(path) }
+                session.keeper?.keep(paths.components(separatedBy: "|").map { ["kind": "library", "path": .string($0)] })
             }
             #endif
             await session.readAccount()

@@ -8,7 +8,7 @@ import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/s
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
-import { keepInPocket, pocketTitles } from "./pocket";
+import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
 export class ApiError extends Error {
@@ -1053,20 +1053,74 @@ export const api = {
   },
 };
 
+const catalogueNumber = (value: unknown): number | undefined => {
+  const number = typeof value === "number" ? value : typeof value === "string" ? Number(value.slice(0, 4)) : NaN;
+  return Number.isFinite(number) ? number : undefined;
+};
+
+const catalogueText = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() ? value : undefined;
+
 /** Hand the same-origin ticket to the browser so large files never pass through JavaScript memory. */
-export async function saveToDevice(payload: { title?: string; stream?: Stream; media?: Record<string, unknown>; path?: string }) {
-  if (payload.path && pocketTitles()) {
-    keepInPocket(payload.path);
-    return payload.path.split("/").at(-1)!;
+export async function saveToDevice(payload: {
+  title?: string;
+  stream?: Stream;
+  media?: Record<string, unknown>;
+  path?: string;
+  videoId?: string;
+  episodeTitle?: string;
+}) {
+  if (pocketTitles()) {
+    if (payload.path) {
+      keepInPocket([{ kind: "library", path: payload.path }]);
+      return payload.path.split("/").at(-1)!;
+    }
+    if (!payload.stream) throw new Error("A stream or a library path is required.");
+    if (payload.stream.localPath) {
+      keepInPocket([{ kind: "library", path: payload.stream.localPath }]);
+      return payload.stream.localPath.split("/").at(-1)!;
+    }
+    const media = payload.media ?? {};
+    const kind = catalogueText(media.kind);
+    const metaType = catalogueText(media.metaType);
+    const type = kind === "episode" || metaType === "series" ? "series" : "movie";
+    const title = catalogueText(media.title) ?? payload.title ?? payload.stream.title ?? payload.stream.name ?? "Video";
+    const id = catalogueText(media.id);
+    const season = catalogueNumber(media.season);
+    const episode = catalogueNumber(media.episode);
+    const videoId = payload.videoId ?? catalogueText(media.videoId)
+      ?? (type === "series" && id && season !== undefined && episode !== undefined ? `${id}:${season}:${episode}` : id);
+    const catalogue = id || kind || metaType || season !== undefined || episode !== undefined
+      || media.year !== undefined || media.poster || media.background || media.episodeTitle;
+    if (!catalogue) {
+      keepInPocket([catalogueKeepRequest({ type: "movie", title }, { sourceId: payload.stream.sourceId })]);
+      return title;
+    }
+    keepInPocket([catalogueKeepRequest({
+      type,
+      ...(id ? { id } : {}),
+      ...(videoId ? { videoId } : {}),
+      title,
+      ...(catalogueNumber(media.year) !== undefined ? { year: catalogueNumber(media.year) } : {}),
+      ...(season !== undefined ? { season } : {}),
+      ...(episode !== undefined ? { episode } : {}),
+      ...(payload.episodeTitle ?? catalogueText(media.episodeTitle) ? {
+        episodeTitle: payload.episodeTitle ?? catalogueText(media.episodeTitle),
+      } : {}),
+      ...(catalogueText(media.poster) ? { poster: catalogueText(media.poster) } : {}),
+      ...(catalogueText(media.background) ? { background: catalogueText(media.background) } : {}),
+    }, { sourceId: payload.stream.sourceId })]);
+    return title;
   }
   const stream = payload.stream ?? (payload.path ? await api.librarySource(payload.path) : undefined);
-  const prepared = await api.prepareDeviceDownload({ ...payload, stream });
+  const prepared = await api.prepareDeviceDownload({ title: payload.title, stream, media: payload.media, path: payload.path });
   openTicket(prepared);
   return prepared.filename;
 }
 
 /** What to say once `saveToDevice` took a file of the library: the app also says where it will be found. */
-export const savedText = (filename: string) => t(pocketTitles() ? "save.startedInApp" : "save.started", { filename });
+export const savedText = (filename: string, viaServer = false) =>
+  t(pocketTitles() ? "save.startedInApp" : viaServer ? "save.startedViaServer" : "save.started", { filename });
 
 function openTicket({ url, filename }: { url: string; filename: string }): void {
   const link = document.createElement("a");
