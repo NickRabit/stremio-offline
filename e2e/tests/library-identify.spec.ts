@@ -138,8 +138,18 @@ test("find metadata on one item matches just that item", async ({ page }) => {
     await page.getByRole("button", { name: "Zrušit přiřazení" }).click();
     await page.getByRole("button", { name: `Možnosti: ${folderName}` }).click();
   }
+  await expect(fixtureTile(page).locator(".library-desc")).toHaveCount(0);
+  // The search ends within milliseconds here and its summary replaces the first message, so the
+  // page hears of the end only once that message was seen.
+  let seen = () => {};
+  const started = new Promise<void>((resolve) => { seen = resolve; });
+  await page.route("**/api/library/scan", async (route) => {
+    if (route.request().method() === "GET") await started;
+    await route.continue();
+  });
   await page.getByRole("button", { name: "Najít metadata" }).click();
   await expect(page.getByText("Hledám metadata…")).toBeVisible();
+  seen();
   await expect(fixtureTile(page).locator(".library-desc")).toContainText("Film, který existuje jen pro testy.", { timeout: 20_000 });
 });
 
