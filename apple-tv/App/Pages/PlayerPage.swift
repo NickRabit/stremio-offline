@@ -61,6 +61,9 @@ struct PlayerPage: View {
         }
         .ignoresSafeArea()
         .task {
+            let journal = session.client.journal
+            engine.prepares = { format, rate in await Display.match(format, rate, journal) }
+            engine.tells = { journal.note("WARN", $0, $1) }
             player.leave = { close() }
             player.renewed = { [weak player] order, heard, last in guard let player else { return nil }; return await titleOf(player)?.renewed(order, heard, last: last) }
             if let run { follow(run) } else {
@@ -156,6 +159,8 @@ struct PlayerPage: View {
     private func finish() {
         guard !finished else { return }
         finished = true
+        engine.prepares = nil
+        Display.rest()
         session.closing = Task { [player] in await player.close() }
     }
 

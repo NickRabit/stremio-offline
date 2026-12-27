@@ -1,3 +1,4 @@
+import AVFoundation
 import XCTest
 import OfflineCore
 @testable import OfflineEngine
@@ -27,7 +28,7 @@ import OfflineCore
         if !holds() { XCTFail("did not happen: \(what), at \(player.position), \(player.descriptor["mode"].string ?? "?")") }
     }
 
-    private func open(_ client: Client, _ path: String) async throws -> (TitleModel, PlayerModel, SystemEngine) {
+    private func open(_ client: Client, _ path: String, _ prepares: ((CMFormatDescription, Double?) async -> Void)? = nil) async throws -> (TitleModel, PlayerModel, SystemEngine) {
         let page = TitleModel(client, .file(path), account: Account(try await client.me()), preferences: Preferences(), Texts("en"))
         var order: PlayOrder?
         page.begin = { order = $0 }
@@ -36,6 +37,7 @@ import OfflineCore
         for _ in 0..<200 where order == nil { try await Task.sleep(for: .milliseconds(20)) }
         let engine = SystemEngine()
         engine.player.isMuted = true
+        engine.prepares = prepares
         let player = PlayerModel(client, engine, try XCTUnwrap(order, path), preferences: Preferences(), Texts("en"), capabilities: SystemEngine.capabilities())
         await player.start()
         return (page, player, engine)
@@ -73,6 +75,26 @@ import OfflineCore
     func testConvertedFilm() async throws { try await walk("Formats/t-xvid-mp3.avi", "transcode") }
     /// The player shows no picture and refuses the repacked copy as well, so the server has to convert it.
     func testFilmWithoutAPicture() async throws { try await walk("Formats/u-hev1.mp4", "transcode") }
+
+    /// The television learns the kind of picture before the film starts; the frame rate of a repacked film is not known.
+    func testThePictureIsToldBeforeTheFilmStarts() async throws {
+        for (path, hdr, rate) in [("Formats/t-hevc10-eac3.mkv", true, nil), ("Formats/t-h264-ac3-subs.mkv", false, nil), ("Formats/t-hevc10-eac3.mp4", true, 24.0)] as [(String, Bool, Double?)] {
+            var told: [(CMFormatDescription, Double?)] = [], place = 0.0
+            var engine: SystemEngine?
+            let (_, player, made) = try await open(try client(), path) { format, rate in
+                told.append((format, rate))
+                place = engine?.player.rate ?? 0 > 0 ? 1 : 0
+            }
+            engine = made
+            await until("\(path) starts", player) { player.position > 0.5 && !player.loading }
+            XCTAssertEqual(told.count, 1, path)
+            XCTAssertEqual(place, 0, path)
+            let transfer = told.first.flatMap { CMFormatDescriptionGetExtension($0.0, extensionKey: kCMFormatDescriptionExtension_TransferFunction) } as? String
+            XCTAssertEqual(transfer == kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String, hdr, path)
+            XCTAssertEqual(told.first?.1, rate, path)
+            await player.close()
+        }
+    }
 
     func testTwoSounds() async throws {
         let (_, player, engine) = try await open(try client(), "Formats/u-two-audio.mp4")

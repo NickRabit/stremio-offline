@@ -7,8 +7,10 @@ import VideoToolbox
 public final class SystemEngine: Engine {
     public let player = AVPlayer()
     public var happened: (EngineEvent) -> Void = { _ in }
-    /// Called with every film before it starts, so that the television can switch to its picture.
-    public var prepares: (AVAsset) async -> Void = { _ in }
+    /// Called with every film before it starts, so that the television can switch to its picture. The frame rate is known only for a file played as it is.
+    public var prepares: ((CMFormatDescription, Double?) async -> Void)?
+    /// What happened in the player, for the log a person can send.
+    public var tells: (String, [String: String]) -> Void = { _, _ in }
 
     private var turn = 0
     private var ready = false
@@ -81,7 +83,7 @@ public final class SystemEngine: Engine {
             if mine != turn { return }
             if let sound, !takeSound(sound), sound > 0 { happened(.soundMissing(sound)) }
         }
-        await prepares(asset)
+        if prepares != nil, let (format, rate) = await Self.picture(item, while: { mine == self.turn }), mine == turn { await prepares?(format, rate) }
         if mine != turn { return }
         // A list that still grows would start at its newest end, so the place is always said.
         await player.seek(to: Self.time(at), toleranceBefore: .zero, toleranceAfter: Self.time(0.5))
@@ -92,6 +94,19 @@ public final class SystemEngine: Engine {
         ready = true
         happened(.time(item.currentTime().seconds))
         if wanted { play() }
+    }
+
+    /// The tracks of a list come with its first piece, a moment after the item says it is ready.
+    private static func picture(_ item: AVPlayerItem, while wanted: () -> Bool) async -> (CMFormatDescription, Double?)? {
+        for _ in 0..<20 where wanted() {
+            for track in item.tracks {
+                guard let film = track.assetTrack, film.mediaType == .video, let format = try? await film.load(.formatDescriptions).first else { continue }
+                let rate = Double((try? await film.load(.nominalFrameRate)) ?? 0)
+                return (format, rate > 0 ? rate : nil)
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return nil
     }
 
     /// HEVC marked "hev1" plays here as sound without a picture and without an error.
@@ -111,6 +126,8 @@ public final class SystemEngine: Engine {
     private func fail(_ error: Error?) {
         guard player.currentItem != nil else { return }
         (ready, opened) = (false, false)
+        let cause = Self.cause(error)
+        tells("The player gave up", ["domain": cause?.domain ?? "", "code": cause.map { String($0.code) } ?? "", "kind": (player.currentItem?.asset as? AVURLAsset)?.url.pathExtension ?? ""])
         happened(Self.isLoss(Self.cause(error)) ? .lost : .unreadable)
     }
 
