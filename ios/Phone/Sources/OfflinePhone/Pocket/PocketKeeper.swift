@@ -209,6 +209,7 @@ public enum PocketNews: Sendable {
             store.remove(id)
         }
         titles = store.titles
+        schedulePump()
     }
 
     public func remove(_ id: String) { remove([id]) }
@@ -227,11 +228,14 @@ public enum PocketNews: Sendable {
                 if store.title(asked.id)?.state == .waiting { away = true }
                 continue
             }
+            if asked["resume"].isTrue, !active.isEmpty, !fits(asked) { return }
             if await handResumed(asked) != nil { continue }
             guard store.title(asked.id) != nil else { continue }
             do {
                 guard let title = try await prepared(asked), store.title(title.id) != nil else { continue }
                 guard fits(title) else {
+                    // What is on its way may turn out smaller than it was said to be.
+                    if !active.isEmpty { return }
                     fail(title.id, "err.noSpace")
                     continue
                 }

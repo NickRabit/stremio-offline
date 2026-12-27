@@ -824,6 +824,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .bulk-strategy strong,.bulk-strategy small{display:block;overflow-wrap:anywhere}
 .bulk-strategy label>span{min-width:0}
 .bulk-strategy strong{font-size:12px}
+.save-place label{align-items:center}.save-place input{margin-top:0}
 .bulk-strategy small{margin-top:4px;color:var(--muted);font-size:10px;font-weight:400;line-height:1.4}
 .bulk-sources{display:grid;gap:6px;margin:0;padding:0;border:0}
 .bulk-sources legend{padding:0;font-size:11px;font-weight:700}
@@ -3458,6 +3459,8 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-filters{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;align-items:end;margin-bottom:12px;padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
 .dl-filters label{display:grid;gap:5px;min-width:0;color:var(--muted);font-size:12px}
 .dl-filters :is(input,select){width:100%;min-width:0;height:36px;padding:0 9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+/* Safari on the iPhone gives a date its own width and lets nothing narrow it. */
+.dl-filters input[type="date"]{-webkit-appearance:none;appearance:none;color:var(--text)}
 .dl-filters>button{justify-self:start;min-height:36px}
 .dl-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
 .dl-filter-chip{padding-right:4px;color:var(--text);background:var(--panel2)}
@@ -3539,6 +3542,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-cell-menu{grid-area:menu;justify-self:end}
 .dl-pair{display:flex;gap:4px}
 .dl-kept{color:var(--muted);font-size:12px;white-space:nowrap}
+@container dl-page (max-width:740px){.dl-section-device .dl-kept{flex-basis:100%}}
 .dl-menu-btn,.dl-stop{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted)}
 .dl-menu-btn:hover,.dl-menu-btn[aria-expanded="true"]{border-color:var(--line);background:var(--panel2);color:var(--text)}
 .dl-menu-btn svg,.dl-stop svg{width:18px;height:18px}

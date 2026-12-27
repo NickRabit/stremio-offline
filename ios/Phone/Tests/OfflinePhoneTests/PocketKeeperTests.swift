@@ -403,7 +403,7 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(server.bodies("POST /api/device-download").count, 1)
     }
 
-    func testRoomCountsPromisedSizesAndASmallerNextTitleStillGoes() async {
+    func testATitleWaitsForRoomWhileAnotherIsOnItsWayAndFailsOnlyWhenItStillDoesNotFit() async {
         let server = FakeServer()
         let carrier = Carrier()
         let store = store()
@@ -432,11 +432,16 @@ final class PocketKeeperTests: XCTestCase {
 
         await keeper.resume()
         await until("the fitting film is handed over") { carrier.handed.count == 1 }
-        let failed = store.titles.first { $0.state == .failed }
-        let loading = store.titles.first { $0.state == .loading }
-        XCTAssertEqual(failed?.reason, "err.noSpace", "\(store.titles)\n\(server.bodies("POST /api/device-download"))")
-        XCTAssertNotNil(loading)
+        let asked = server.bodies("POST /api/device-download").count
+        await until("the large one was asked about") { asked == 2 || server.bodies("POST /api/device-download").count == 2 }
+        await keeper.pump()
+        XCTAssertEqual(store.titles.first { $0.path == "A/Small.mp4" }?.state, .loading)
+        XCTAssertEqual(store.titles.first { $0.path == "B/Large.mp4" }?.state, .waiting)
         XCTAssertEqual(carrier.handed.count, 1)
+
+        keeper.remove(small.id)
+        await until("the large one does not fit even alone") { store.titles.first?.state == .failed }
+        XCTAssertEqual(store.titles.first?.reason, "err.noSpace")
     }
 
     func testAtMostThirtyFilesAreHandedOverAtOnce() async throws {

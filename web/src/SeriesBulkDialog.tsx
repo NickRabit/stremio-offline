@@ -483,7 +483,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
           {preparing
             ? <p className="identify-hint"><span className="loading-spinner"/>{t("seriesBulk.preparing")}</p>
             : matches && <p className="identify-hint series-bulk-count">{summary}</p>}
-          <p className="identify-hint">{usingDevice ? t("save.toDeviceHint") : t("seriesBulk.sourcesLater")}</p>
+          <p className="identify-hint">{t("seriesBulk.sourcesLater")}</p>
           {skipped.length > 0 && <>
             <button type="button" className="link-button" aria-expanded={skippedOpen} onClick={() => setSkippedOpen((value) => !value)}>
               {skippedOpen ? t("seriesBulk.hideSkipped") : t("seriesBulk.showSkipped", { count: skipped.length })}
@@ -506,7 +506,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       <footer className="dialog-foot">
         {commitError
           ? <p className="login-error" role="alert">{commitError}{addedBeforeError > 0 && ` ${t("seriesBulk.partlyAdded", { count: addedBeforeError })}`}</p>
-          : <p className="identify-hint">{usingDevice ? t("save.toDeviceHint") : committing ? t("seriesBulk.adding", { done, total }) : t("seriesBulk.skipHint")}</p>}
+          : <p className="identify-hint">{committing ? t("seriesBulk.adding", { done, total }) : t("seriesBulk.skipHint")}</p>}
         <button type="button" disabled={committing} onClick={close}>{t("common.cancel")}</button>
         <button type="button" className="primary" disabled={!canQueue} onClick={() => void commit()}>
           {usingDevice ? t("common.save") : t("seriesBulk.add", { count: counts.ready })}

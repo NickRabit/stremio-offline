@@ -72,7 +72,7 @@ export function SavePlaceChoice({ place, onChange, serverAvailable }: {
 }) {
   return <section className="bulk-section">
     <div className="bulk-section-head"><HardDrive/><div><h3>{t("saveTarget.whereTo")}</h3></div></div>
-    <div className="bulk-strategy" role="radiogroup" aria-label={t("saveTarget.whereTo")}>
+    <div className="bulk-strategy save-place" role="radiogroup" aria-label={t("saveTarget.whereTo")}>
       <label className={place === "device" ? "selected" : ""}>
         <input type="radio" name="save-place" value="device" checked={place === "device"} onChange={() => onChange("device")}/>
         <span><strong>{t("downloads.section.pocket")}</strong></span>
@@ -396,7 +396,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
         </>}
         {error && <p className="login-error" role="alert">{error}</p>}
       </div>
-      <footer className="dialog-foot">{(!isMovie || (creating && !downloading)) && <p className="identify-hint">{creating && !downloading ? t(isMovie ? "follow.movieNotifyHint" : "follow.modeNotifyHint") : follow ? t("follow.setupHint") : usingDevice ? t("save.toDeviceHint") : t("bulk.queueHint")}</p>}<button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button><button type="button" className="primary" disabled={busy || (downloading && (startMissing || (usingDevice ? !deviceRequests.length : exactSelected ? !onExactSave : profilesState !== "ready" || !selectedProfile)))} onClick={() => void submit()}>{busy ? t("save.adding") : usingDevice ? t("common.save") : creating ? t(downloading ? "follow.followAndDownload" : "follow.followSave") : follow ? t("follow.setupSave") : t("bulk.add")}</button></footer>
+      <footer className="dialog-foot">{(!isMovie || (creating && !downloading)) && <p className="identify-hint">{creating && !downloading ? t(isMovie ? "follow.movieNotifyHint" : "follow.modeNotifyHint") : follow ? t("follow.setupHint") : t(usingDevice ? "seriesBulk.sourcesLater" : "bulk.queueHint")}</p>}<button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button><button type="button" className="primary" disabled={busy || (downloading && (startMissing || (usingDevice ? !deviceRequests.length : exactSelected ? !onExactSave : profilesState !== "ready" || !selectedProfile)))} onClick={() => void submit()}>{busy ? t("save.adding") : usingDevice ? t("common.save") : creating ? t(downloading ? "follow.followAndDownload" : "follow.followSave") : follow ? t("follow.setupSave") : t("bulk.add")}</button></footer>
     </div>
   </div>;
 }

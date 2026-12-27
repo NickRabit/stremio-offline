@@ -573,6 +573,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers:
     {known && failed && <div className="dl-banner stop" role="status">{t("tv.downloads.loadError")} <button type="button" className="link-button dl-link" onClick={() => void refresh()}>{t("common.retry")}</button></div>}
     {halt && <div className="dl-banner stop" role="status">{serverText(halt.messageKey, halt.message)} {t("downloads.haltResumes")}</div>}
     {queueWindow && !queueWindow.open && <div className="dl-banner info" role="status">{t("downloads.windowClosed", { start: queueWindow.start, end: queueWindow.end, zone: queueWindow.timeZone })} {changeSettings}</div>}
+    {pocket && <PocketSection titles={pocket} onReveal={onReveal}/>}
     {(jobs.length > 0 || deviceTransfers.length > 0) && <>
       <div className="dl-toolbar">
         <label className="dl-search">
@@ -619,8 +620,6 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers:
       </div>}
       {result && <div className="dl-result" role="status"><span>{result.text}</span><button type="button" aria-label={t("common.close")} onClick={() => setResult(null)}><X aria-hidden="true"/></button></div>}
     </>}
-
-    {pocket && <PocketSection titles={pocket} onReveal={onReveal}/>}
     {jobs.length === 0 && deviceTransfers.length === 0
       ? pocket?.length ? null : !known ? failed
         ? <Empty icon={<Download/>} title={t("tv.downloads.loadError")} onRetry={() => void refresh()}/>

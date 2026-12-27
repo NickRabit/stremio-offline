@@ -172,7 +172,7 @@ export function FilmSeriesDownloadDialog({ request, libraries, downloadSourcePro
         </section>}
       </div>
       <footer className="dialog-foot">
-        {error ? <p className="login-error" role="alert">{error}</p> : <p className="identify-hint">{usingDevice ? t("save.toDeviceHint") : t("filmSeries.sourcesLater")}</p>}
+        {error ? <p className="login-error" role="alert">{error}</p> : <p className="identify-hint">{t("filmSeries.sourcesLater")}</p>}
         <button type="button" disabled={busy} onClick={close}>{t("common.cancel")}</button>
         <button type="button" className="primary" disabled={busy || !profile || (usingDevice ? !deviceRequests.length : !wanted.length)} onClick={() => void submit()}>
           {busy ? t("save.adding") : usingDevice ? t("common.save") : t("filmSeries.add", { count: wanted.length })}

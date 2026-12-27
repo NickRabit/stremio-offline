@@ -148,8 +148,9 @@ export function keepInPocket(titles: readonly KeepRequest[]): void {
   tellApp({ type: "keep", titles: [...titles] });
 }
 
-export function retryInPocket(path: string): void {
-  keepInPocket([{ kind: "library", path }]);
+/** Asks again for titles that failed, each the way it was asked for the first time. */
+export function retryInPocket(paths: readonly string[]): void {
+  keepInPocket(paths.map((path) => ({ kind: "library", path })));
 }
 
 export function dropFromPocket(ids: string | readonly string[]): void {

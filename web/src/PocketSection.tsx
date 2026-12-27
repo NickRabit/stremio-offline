@@ -29,8 +29,16 @@ const groupsOf = (titles: readonly PocketTitle[]): PocketGroup[] => {
     }
     group.titles.push(title);
   }
+  for (const group of groups) group.titles.sort((left, right) => (left.season ?? 0) - (right.season ?? 0) || (left.episode ?? 0) - (right.episode ?? 0));
   return groups;
 };
+
+const pad = (value: number) => String(value).padStart(2, "0");
+const nameOf = (title: PocketTitle) => title.show && title.season !== undefined && title.episode !== undefined
+  ? `S${pad(title.season)}E${pad(title.episode)} · ${title.name}` : title.name;
+/** How much of a title is here, 0 to 100. */
+const shareOf = (title: PocketTitle) => title.state === "ready" || title.state === "checking" ? 100
+  : title.size ? Math.min(100, title.received / title.size * 100) : 0;
 
 const groupState = (titles: readonly PocketTitle[]): PocketTitle["state"] => {
   const states = new Set(titles.map((title) => title.state));
@@ -58,13 +66,13 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
     const look = LOOK[title.state], coming = title.state === "loading";
     const size = coming && title.size ? t("downloads.row.ofTotal", { received: bytes(title.received), total: bytes(title.size) })
       : bytes(coming ? title.received : title.size ?? 0);
-    const share = title.state === "ready" || title.state === "checking" ? 100 : title.size ? Math.min(100, title.received / title.size * 100) : 0;
+    const share = shareOf(title);
     const bar = <div className={`dl-bar${coming && !title.size ? " indeterminate" : ""}`}><i style={coming && !title.size ? undefined : { width: `${share}%` }}/></div>;
     const pill = <span className={`dl-pill st-${look}`}>{t(words[title.state])}</span>;
     return <div className="dl-row dl-device-row" data-id={title.id} data-status={look} data-kind="pocket" key={title.id}>
       <div className="dl-title">
         <div className="dl-title-text">
-          <div className="dl-name"><button type="button" className="link-button job-link" title={t("downloads.showInLibrary")} onClick={() => onReveal(title.path)}>{title.name}</button></div>
+          <div className="dl-name"><button type="button" className="link-button job-link" title={t("downloads.showInLibrary")} onClick={() => onReveal(title.path)}>{nameOf(title)}</button></div>
           {title.state === "failed" && <small className="dl-sub err">{serverText(title.reason, t("err.downloadIncomplete"))}</small>}
         </div>
       </div>
@@ -73,7 +81,7 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
       <div className="dl-speed"/>
       <div className="dl-mobile-meta"><div className="dl-mobile-line">{pill}<span className="dl-mobile-text">{size}</span></div>{bar}</div>
       <div className="dl-cell-menu dl-pair">
-        {title.state === "failed" && <button type="button" className="dl-menu-btn" title={t("downloads.retry")} aria-label={t("downloads.retry")} onClick={() => retryInPocket(title.path)}><RefreshCw aria-hidden="true"/></button>}
+        {title.state === "failed" && <button type="button" className="dl-menu-btn" title={t("downloads.retry")} aria-label={t("downloads.retry")} onClick={() => retryInPocket([title.path])}><RefreshCw aria-hidden="true"/></button>}
         <button type="button" className="dl-stop" title={t("downloads.pocket.remove")} aria-label={t("downloads.pocket.remove")} onClick={() => remove(title)}><Trash2 aria-hidden="true"/></button>
       </div>
     </div>;
@@ -86,10 +94,11 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
     const total = group.titles.reduce((sum, title) => sum + (title.size ?? 0), 0);
     const received = group.titles.reduce((sum, title) => sum + (title.state === "ready" ? title.size ?? 0 : title.received), 0);
     const active = group.titles.some(isComing);
-    const share = state === "ready" ? 100 : total ? Math.min(100, received / total * 100) : 0;
-    const size = active && total ? t("downloads.row.ofTotal", { received: bytes(received), total: bytes(total) }) : bytes(total);
+    const share = group.titles.reduce((sum, title) => sum + shareOf(title), 0) / group.titles.length;
+    const failed = group.titles.filter((title) => title.state === "failed");
+    const size = active && group.titles.every((title) => title.size) ? t("downloads.row.ofTotal", { received: bytes(received), total: bytes(total) }) : bytes(active ? received : total);
     const count = t("downloads.pocket.episodes", { ready, count: group.titles.length });
-    const bar = <div className={`dl-bar${active && !total ? " indeterminate" : ""}`}><i style={active && !total ? undefined : { width: `${share}%` }}/></div>;
+    const bar = <div className="dl-bar"><i style={{ width: `${share}%` }}/></div>;
     const pill = <span className={`dl-pill st-${look}`}>{t(words[state])}</span>;
     return <div className="dl-pocket-group" data-expanded={expanded ? "true" : undefined} key={group.key}>
       <div className="dl-row dl-device-row" data-id={group.key} data-status={look} data-kind="pocket-group">
@@ -111,7 +120,8 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
         <div className="dl-mobile-meta">
           <div className="dl-mobile-line">{pill}<span className="dl-mobile-text">{count} · {size}</span></div>{bar}
         </div>
-        <div className="dl-cell-menu">
+        <div className="dl-cell-menu dl-pair">
+          {failed.length > 0 && <button type="button" className="dl-menu-btn" title={t("downloads.retry")} aria-label={t("downloads.retry")} onClick={() => retryInPocket(failed.map((title) => title.path))}><RefreshCw aria-hidden="true"/></button>}
           <button type="button" className="dl-stop" title={t("downloads.pocket.remove")} aria-label={t("downloads.pocket.remove")} onClick={() => void removeGroup(group)}><Trash2 aria-hidden="true"/></button>
         </div>
       </div>
