@@ -46,6 +46,8 @@ struct FirstRunPage: View {
             if let error = model.error { LookNotice(text: error, kind: .error) }
             LookButton(title: model.texts("auth_create_account"), icon: .keyRound, kind: .primary,
                        busy: model.busy, action: { Task { await model.submit() } })
+            LookButton(title: model.texts("tv_change_server"), action: model.changeServer)
+                .disabled(model.busy)
         }
     }
 

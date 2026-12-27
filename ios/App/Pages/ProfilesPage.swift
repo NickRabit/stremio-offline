@@ -103,7 +103,7 @@ struct ProfilesPage: View {
             if model.step.profile != nil {
                 IconButton(icon: .chevronLeft, label: texts("profiles_back"),
                            action: { _ = model.back() })
-                    .disabled(!model.canSend)
+                    .disabled(model.isBusy)
             }
             Text(model.title)
                 .font(Look.font(18, .bold, relativeTo: .title3))
@@ -112,7 +112,7 @@ struct ProfilesPage: View {
             Spacer(minLength: 0)
             if !fullPage, let closed {
                 IconButton(icon: .x, label: texts("common_close"), action: closed)
-                    .disabled(!model.canSend)
+                    .disabled(model.isBusy)
             }
         }
     }
@@ -169,7 +169,7 @@ struct ProfilesPage: View {
                                 IconButton(icon: .trash2, label: texts("profiles_remove_from", profile.name),
                                            color: Shade.muted.color,
                                            action: { model.remove(profile) })
-                                    .disabled(!model.canSend)
+                                    .disabled(model.isBusy)
                             }
                         }
                     }
@@ -181,12 +181,12 @@ struct ProfilesPage: View {
                             RoundedRectangle(cornerRadius: 8)
                                 .strokeBorder(Shade.line.color, style: StrokeStyle(lineWidth: 1, dash: [4]))
                         }
-                        .disabled(!model.canSend)
+                        .disabled(model.isBusy)
                 }
                 if !fullPage, model.canSignOut, let signOut,
                    model.profiles.contains(where: { !$0.isCurrent }) {
                     LookButton(title: texts("app_sign_out"), kind: .muted, action: signOut)
-                        .disabled(!model.canSend)
+                        .disabled(model.isBusy)
                 }
                 if let error = model.error { LookNotice(text: error, kind: .error) }
                 if model.failure != nil {
@@ -249,7 +249,7 @@ struct ProfilesPage: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .disabled(!model.canSend)
+        .disabled(model.isBusy)
         .accessibilityLabel(texts("profiles_switch_to", profile.name))
     }
 
@@ -346,7 +346,7 @@ struct ProfilesPage: View {
                            action: signOutDevice)
             } else if !fullPage, let closed {
                 LookButton(title: texts("common_close"), action: closed)
-                    .disabled(!model.canSend)
+                    .disabled(model.isBusy)
             }
         case .confirm:
             if let error = model.error { LookNotice(text: error, kind: .error) }

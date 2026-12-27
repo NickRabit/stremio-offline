@@ -266,15 +266,86 @@ import XCTest
         XCTAssertTrue(store.kept[base]?.isEmpty ?? true)
     }
 
-    func testASignOutThatDidNotReachTheServerKeepsRememberedAccounts() async throws {
+    func testASignOutThatDidNotReachTheServerIsFinishedBeforeAnybodyGetsInAgain() async throws {
+        let (made, choices) = entrance(server: base)
+        _ = try await prepareInside(made)
+        server.fail("POST /api/auth/logout")
+        await made.signOut()
+        guard case .offline(base) = made.place else { return XCTFail("the sign-out was not reported as waiting") }
+
+        let later = Entrance(store: store, choices: choices, language: "en") { [self] address in
+            Client(address, transport: server, store: store)
+        }
+        await later.open()
+        guard case .offline = later.place else { return XCTFail("let in while the server was away") }
+
+        server.on("POST /api/auth/logout", ["remaining": 1])
+        server.on("GET /api/profiles", ["profiles": [["id": "b", "username": "Ben"]], "canAdd": true, "canSignOut": true, "canRemove": true])
+        server.forgetLog()
+        await later.open()
+        guard case .chooser = later.place else { return XCTFail("no chooser") }
+        XCTAssertEqual(server.lines.first, "POST /api/auth/logout")
+        XCTAssertNil(choices["leaving"])
+        XCTAssertNil(store.kept[base]?[Client.sessionCookie])
+        XCTAssertEqual(store.kept[base]?[Client.deviceCookie], "d1")
+    }
+
+    func testLeavingAnUnfinishedAccountOffersTheChooserWhenTheServerEndedTheOriginalSession() async throws {
+        let (made, _) = entrance(server: base)
+        _ = try await prepareInside(made)
+        made.addAccount()
+        guard case .signIn(let adding) = made.place else { return XCTFail("no add sign in") }
+        server.on("POST /api/auth/login", ["ok": true], cookies: ["stremio_offline_session=b"])
+        let ben = answerAccount("Ben", ["mustChangePassword": true])
+        server.on("GET /api/auth/me") { request in
+            request.value(forHTTPHeaderField: "Cookie")?.contains("stremio_offline_session=b") == true
+                ? Reply(body: ben.data) : Reply(status: 401)
+        }
+        server.on("POST /api/auth/logout", ["remaining": 1])
+        server.on("GET /api/profiles", ["profiles": [["id": "a", "username": "Ada"]], "canAdd": true, "canSignOut": true, "canRemove": true])
+        (adding.username, adding.password) = ("Ben", "secret")
+        await adding.signIn()
+        await until("password form") { if case .password = made.place { return true } else { return false } }
+        guard case .password(let change) = made.place else { return }
+        change.back()
+        await until("chooser") { if case .chooser = made.place { return true } else { return false } }
+        XCTAssertNil(store.kept[base]?[Client.sessionCookie])
+    }
+
+    func testAFirstRunCanBeLeftForAnotherServerOrForTheAccountSomebodyElseMade() async throws {
+        server.on("GET /api/auth/me", ["setup": true])
+        let (made, _) = entrance(server: base)
+        await made.open()
+        guard case .firstRun(let first) = made.place else { return XCTFail("no first run") }
+        first.changeServer()
+        guard case .signIn(let address) = made.place else { return XCTFail("no way to another server") }
+        XCTAssertFalse(address.knowsServer)
+
+        await made.open()
+        guard case .firstRun(let second) = made.place else { return XCTFail("no first run") }
+        (second.username, second.password, second.repeatedPassword) = ("Ada", "a-long-password", "a-long-password")
+        server.on("POST /api/auth/setup", ["messageKey": "err.setupDone"], status: 400)
+        server.on("GET /api/auth/me", ["messageKey": "err.signInRequired"], status: 401)
+        server.on("GET /api/profiles", ["profiles": [], "canAdd": true, "canSignOut": false, "canRemove": false])
+        await second.submit()
+        await until("sign in") { if case .signIn(let page) = made.place { return page.server == self.base } else { return false } }
+    }
+
+    func testTheOldPageNeverHearsOfTheNewAccountsSession() async throws {
         let (made, _) = entrance(server: base)
         let session = try await prepareInside(made)
-        server.fail("POST /api/auth/logout")
-        server.on("GET /api/profiles", ["profiles": [["id": "a", "username": "Ada"]], "canAdd": true, "canSignOut": true, "canRemove": true])
-        await made.signOut()
-        guard case .chooser = made.place else { return XCTFail("remembered account was lost") }
-        XCTAssertFalse(session.client.signedIn)
-        XCTAssertEqual(store.kept[base]?[Client.deviceCookie], "d1")
+        var told = 0
+        session.cookiesChanged = { told += 1 }
+        server.on("GET /api/profiles", ["profiles": [["id": "b", "username": "Ben", "unlock": "none"]]])
+        server.on("POST /api/profiles/switch", [:], status: 204, cookies: ["stremio_offline_session=b"])
+        server.on("GET /api/auth/me", answerAccount("Ben"))
+        let model = ProfilesModel(session.client, phoneTexts(), switched: { made.switched() })
+        await model.load()
+        model.choose(model.profiles[0])
+        XCTAssertTrue(model.isBusy)
+        await until("Ben inside") { if case .inside(let now) = made.place { return now.account.name == "Ben" } else { return false } }
+        XCTAssertEqual(told, 0)
+        XCTAssertEqual(store.kept[base]?[Client.sessionCookie], "b")
     }
 
     func testALateSignInCompletionCannotCoverTheRestoredAccount() async throws {
@@ -294,7 +365,7 @@ import XCTest
         withObservationTracking {
             _ = adding.busy
         } onChange: {
-            MainActor.assumeIsolated { adding.leave?() }
+            MainActor.assumeIsolated { adding.goBack?() }
         }
         server.release("GET /api/auth/me")
         await sending.value
@@ -311,6 +382,7 @@ import XCTest
         made.addAccount()
         guard case .signIn(let signIn) = made.place else { return XCTFail("no add sign in") }
         signIn.leave?()
+        await until("restored") { if case .inside = made.place { return true } else { return false } }
         try await assertRestored(made, original)
 
         made.addAccount()
@@ -324,6 +396,7 @@ import XCTest
         change.back()
         await until("staged password account signed out") { self.server.lines.contains("POST /api/auth/logout") }
         XCTAssertTrue(server.request("POST /api/auth/logout")?.value(forHTTPHeaderField: "Cookie")?.contains("stremio_offline_session=b") ?? false)
+        await until("restored") { if case .inside = made.place { return true } else { return false } }
         try await assertRestored(made, original)
 
         made.addAccount()
@@ -333,6 +406,7 @@ import XCTest
         await codePage.signIn()
         XCTAssertTrue(codePage.asksCode)
         codePage.leave?()
+        await until("restored") { if case .inside = made.place { return true } else { return false } }
         try await assertRestored(made, original)
 
         made.addAccount()
@@ -349,6 +423,7 @@ import XCTest
         XCTAssertEqual(factor.step, .scan)
         factor.back()
         await until("staged second factor account signed out") { self.server.lines.filter { $0 == "POST /api/auth/logout" }.count == 2 }
+        await until("restored") { if case .inside = made.place { return true } else { return false } }
         try await assertRestored(made, original)
 
         made.addAccount()
@@ -368,6 +443,7 @@ import XCTest
         recovery.saved = true
         recovery.back()
         await until("saved staged account signed out") { self.server.lines.filter { $0 == "POST /api/auth/logout" }.count == 3 }
+        await until("restored") { if case .inside = made.place { return true } else { return false } }
         try await assertRestored(made, original)
     }
 

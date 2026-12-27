@@ -49,6 +49,10 @@ public protocol Choices {
         }
         place = .opening
         let client = client(address)
+        if choices["leaving"] == address.base, client.signedIn {
+            await leave(client, mine)
+            return
+        }
         if first, choices["forget"] == "1" {
             client.forgetSession()
             await nobody(client, mine, signedOut: false)
@@ -125,35 +129,37 @@ public protocol Choices {
     public func signOut() async {
         switch place {
         case .inside(let session):
-            let mine = step(), client = session.client
-            place = .opening
-            let remaining = try? await client.signOut()
-            guard mine == turn else { return }
-            client.forgetSession()
-            choices["forget"] = nil
-            if remaining == 0 {
-                client.forgetDevice()
-                ask(server: client.address.base)
-            } else {
-                await nobody(client, mine, signedOut: false)
-            }
+            await leave(session.client, step())
         case .password, .secondFactor:
             guard let pending else { return }
             if origin != nil { restoreOrigin(); return }
-            let mine = step()
-            place = .opening
-            let remaining = try? await pending.client.signOut()
-            guard mine == turn else { return }
-            pending.client.forgetSession()
-            choices["forget"] = nil
-            if remaining == 0 {
-                pending.client.forgetDevice()
-                ask(server: pending.client.address.base)
-            } else {
-                await nobody(pending.client, mine, signedOut: false)
-            }
+            await leave(pending.client, step())
         default:
             break
+        }
+    }
+
+    /// A server that is away hears about it on the next start, before anybody gets in.
+    private func leave(_ client: Client, _ mine: Int) async {
+        place = .opening
+        let base = client.address.base
+        var remaining: Int?
+        do {
+            remaining = try await client.signOut()
+        } catch let error as ApiError where error.isAway {
+            guard mine == turn else { return }
+            choices["leaving"] = base
+            place = .offline(base)
+            return
+        } catch {}
+        guard mine == turn else { return }
+        client.forgetSession()
+        (choices["forget"], choices["leaving"]) = (nil, nil)
+        if remaining == 0 {
+            client.forgetDevice()
+            ask(server: base)
+        } else {
+            await nobody(client, mine, signedOut: false)
         }
     }
 
@@ -250,6 +256,7 @@ public protocol Choices {
         place = .opening
         choices["server"] = staged.address.base
         choices["forget"] = remember ? nil : "1"
+        if choices["leaving"] == staged.address.base { choices["leaving"] = nil }
         let base = client(staged.address)
         if base !== staged { base.adopt(staged) }
         pending = nil
@@ -290,6 +297,14 @@ public protocol Choices {
         let model = FirstRun(client, texts, language: texts.language, restricted: isRestricted, changed: { [weak self] next in
             guard let self, mine == self.turn else { return }
             self.texts = next
+        }, changeServer: { [weak self] in
+            guard let self, mine == self.turn else { return }
+            self.ask(server: "")
+        }, taken: { [weak self] in
+            guard let self, mine == self.turn else { return }
+            _ = self.step()
+            self.choices["server"] = client.address.base
+            Task { await self.open() }
         }) { [weak self] client, account in
             self?.complete(client, account, recoveryLeft: nil, remember: true, after: mine)
         }
@@ -372,12 +387,32 @@ public protocol Choices {
 
     private func restoreOrigin() {
         guard let before = origin else { return }
-        let abandoned = pending
-        _ = step()
+        let abandoned = pending, mine = step()
         origin = nil
         pending = nil
-        place = before
-        if let abandoned { Task { _ = try? await abandoned.client.signOut() } }
+        guard let abandoned else { place = before; return }
+        place = .opening
+        Task { await giveBack(before, abandoned.client, mine) }
+    }
+
+    /// Signing in as somebody else has ended the session that was here, so the server says whether it still holds.
+    private func giveBack(_ before: Place, _ abandoned: Client, _ mine: Int) async {
+        _ = try? await abandoned.signOut()
+        guard mine == turn else { return }
+        guard case .inside(let session) = before else {
+            place = before
+            if case .chooser(let model) = before { await model.load() }
+            return
+        }
+        do {
+            _ = try await session.client.me()
+        } catch let error as ApiError where error.signedOut {
+            guard mine == turn else { return }
+            session.client.forgetSession()
+            await nobody(session.client, mine, signedOut: false)
+            return
+        } catch {}
+        if mine == turn { place = before }
     }
 
     public var words: Texts { texts }

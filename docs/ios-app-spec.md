@@ -88,6 +88,11 @@ The app opens a page with `?open=…` when the web starts and with the event `st
 runs. `web/src/open-address.ts` lists the addresses. An address can only open a page, never do
 anything on it.
 
+Known gap: the app sends its session to the saved address without checking first that the server
+there is still the same one, as the web on the Home Screen does too. In a foreign network another
+device can have that address. The check needs [work on the server](ios-app-analysis.md) and belongs
+before the first version is used away from home over plain HTTP.
+
 ### What is laid down at once
 
 Putting things off must not mean doing them twice. These parts nobody sees are therefore built

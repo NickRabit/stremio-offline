@@ -183,6 +183,22 @@ import XCTest
         XCTAssertNil(signing.error)
     }
 
+    func testLeavingEndsThePairing() async {
+        server.on("POST /api/auth/pair/start", ["code": "ABCD2345", "pollToken": "t"])
+        server.on("POST /api/auth/pair/poll", ["status": "pending"])
+        server.on("POST /api/auth/pair/cancel", ["ok": true])
+        var left = 0
+        let page = SignInModel(server: "http://tv.test:8090", english, leave: { left += 1 }, make: { Client($0, transport: self.server) },
+                               pause: { _ in try await Task.sleep(for: .milliseconds(1)) }) { [weak self] in self?.entered.append($1.name) }
+        page.startPairing()
+        await until("polled") { self.server.lines.contains("POST /api/auth/pair/poll") }
+        page.leave?()
+        XCTAssertEqual(left, 1)
+        XCTAssertEqual(page.pairing, .idle)
+        await until("taken back") { self.server.lines.contains("POST /api/auth/pair/cancel") }
+        XCTAssertEqual(entered, [])
+    }
+
     func testCallsEmptyForSetupWhilePairing() async {
         server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
         server.on("POST /api/auth/pair/start", ["messageKey": "err.noAccount"], status: 404)

@@ -19,13 +19,19 @@ import XCTest
         XCTAssertEqual(sessionCookie?.value, "a")
         XCTAssertEqual(sessionCookie?.isHTTPOnly, true)
         XCTAssertEqual(sessionCookie?.isSecure, false)
+        XCTAssertEqual(sessionCookie?.path, "/")
+        let deviceCookie = session.cookiesForWeb().first { $0.name == Client.deviceCookie }
+        XCTAssertEqual(deviceCookie?.value, "d")
+        XCTAssertEqual(deviceCookie?.isHTTPOnly, true)
+        XCTAssertEqual(deviceCookie?.path, "/api")
+        XCTAssertEqual(deviceCookie?.sameSitePolicy, .sameSiteStrict)
         session.take(webCookies: [])
         XCTAssertTrue(session.client.signedIn)
         XCTAssertEqual(store.kept["http://tv.test:8090"]?["stremio_offline_session"], "a")
 
-        store.kept["https://tv.test:8090"] = ["stremio_offline_session": "b"]
+        store.kept["https://tv.test:8090"] = ["stremio_offline_session": "b", "stremio_offline_device": "d"]
         let secure = Session(makeClient(server, store: store, address: Address("https://tv.test:8090")), Account(["username": "ada"]), phoneTexts())
-        XCTAssertEqual(secure.cookiesForWeb().first { $0.name == Client.sessionCookie }?.isSecure, true)
+        XCTAssertTrue(secure.cookiesForWeb().allSatisfy(\.isSecure))
     }
 
     func testAccountCapabilitiesComeFromTheSessionAndAccount() {

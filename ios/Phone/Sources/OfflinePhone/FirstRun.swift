@@ -23,20 +23,24 @@ import OfflineCore
     public private(set) var busy = false
     public private(set) var error: String?
     public let restricted: Bool
+    public let changeServer: () -> Void
 
     private let client: Client
     private let changed: (Texts) -> Void
+    private let taken: () -> Void
     private let finished: (Client, Account) -> Void
     private var created: Account?
 
+    /// `taken` hears that somebody else has created the first account meanwhile.
     public init(_ client: Client, _ texts: Texts, language: String? = nil, restricted: Bool = false,
-                changed: @escaping (Texts) -> Void = { _ in }, done: @escaping (Client, Account) -> Void) {
+                changed: @escaping (Texts) -> Void = { _ in }, changeServer: @escaping () -> Void = {}, taken: @escaping () -> Void = {}, done: @escaping (Client, Account) -> Void) {
         let chosen = Texts(language ?? texts.language)
         self.client = client
         self.texts = chosen
         self.language = chosen.language
         self.restricted = restricted
         self.changed = changed
+        (self.changeServer, self.taken) = (changeServer, taken)
         finished = done
     }
 
@@ -70,6 +74,8 @@ import OfflineCore
                 created = account
                 step = .tmdb
             }
+        } catch let error as ApiError where error.key == "err.setupDone" {
+            taken()
         } catch {
             self.error = texts.describe(error)
         }

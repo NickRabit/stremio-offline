@@ -2894,9 +2894,12 @@ export function App() {
    *  the snapshot it was opened on. */
   const browseItemAt = (path: string): TreeItem | null =>
     (browse?.items.find((entry) => (entry.kind === "folder" || entry.kind === "file") && entry.path === path) as TreeItem | undefined) ?? null;
+  /** The latest file or folder an address asked for; opening another one by hand voids it. */
+  const addressRow = useRef(0);
   /** The library's own detail: a file, or a folder that stands for exactly one movie. The scroll
    *  position is kept so Back lands on the tile the viewer came from. */
   const openLocalDetail = (item: TreeItem) => {
+    addressRow.current += 1;
     setMenuFor(null);
     const pane = browseScrollRef.current;
     const page = pane?.closest<HTMLElement>(".library-page");
@@ -4460,6 +4463,7 @@ export function App() {
       return true;
     }
     resetLibraryForAddress();
+    const mine = ++addressRow.current;
     if (address.kind === "item") {
       openRemoteCard({ libraryId: address.libraryId, itemId: address.itemId });
       return true;
@@ -4469,7 +4473,7 @@ export function App() {
       setBrowsePath(folder);
       setView("library");
       void libraryRow(address.path).then((row) => {
-        if (row?.kind !== "file" || viewRef.current !== "library" || libraryPlace.current?.browsePath !== folder) return;
+        if (mine !== addressRow.current || row?.kind !== "file" || viewRef.current !== "library" || libraryPlace.current?.browsePath !== folder) return;
         openLocalDetail(row);
       });
       return true;
@@ -4477,7 +4481,7 @@ export function App() {
     setBrowsePath(address.path);
     setView("library");
     void libraryRow(address.path).then((row) => {
-      if (row?.kind !== "folder" || row.match !== "matched" || row.titleType !== "series"
+      if (mine !== addressRow.current || row?.kind !== "folder" || row.match !== "matched" || row.titleType !== "series"
         || viewRef.current !== "library" || libraryPlace.current?.browsePath !== address.path) return;
       openLocalSeriesAt(row.path, row.name, { row });
     });

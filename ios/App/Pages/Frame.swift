@@ -888,6 +888,6 @@ private struct ProfileSheet: View {
         ProfilesPage(model: model, texts: texts, fullPage: false,
                      preselect: request.target, closed: closed,
                      signOut: signOut)
-            .interactiveDismissDisabled(!model.canSend)
+            .interactiveDismissDisabled(model.isBusy)
     }
 }

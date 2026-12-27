@@ -390,6 +390,30 @@ describe("opening web addresses", () => {
     run();
   });
 
+  it("keeps the file asked for last when the answer about the one before comes later", async () => {
+    state.browseRows = ["Slow", "Quick"].map((name) => ({
+      kind: "file", path: `/films/${name}.mkv`, label: name, season: null, episode: null, size: 1, modified: "2026-01-01", match: "matched",
+    }));
+    await render("/?open=library");
+    await until(() => host.querySelector("main.view-library") !== null, "library");
+    const answer = globalThis.fetch;
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input instanceof Request ? input.url : input).includes("query=Slow")) await held;
+      return answer(input, init);
+    }) as typeof fetch;
+    const shown = () => host.querySelector("[data-testid=local-detail]")?.getAttribute("data-path");
+    await sendAddress(`open=file&path=${encodeURIComponent("/films/Slow.mkv")}`);
+    await sendAddress(`open=file&path=${encodeURIComponent("/films/Quick.mkv")}`);
+    await until(() => shown() === "/films/Quick.mkv", "the file asked for last");
+    release();
+    await flush();
+    await flush();
+    expect(shown()).toBe("/films/Quick.mkv");
+    run();
+  });
+
   it("opens only the folder when the requested file is not there", async () => {
     await render(`/?open=file&path=${encodeURIComponent("/films/Missing.mkv")}`);
     await until(() => host.querySelector("main.view-library") !== null, "parent folder");

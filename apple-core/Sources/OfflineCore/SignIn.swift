@@ -30,7 +30,10 @@ public final class SignInModel {
     public private(set) var missing: Field?
 
     /// Goes back to who was here before; there only when another account is being added.
-    public let leave: (() -> Void)?
+    public var leave: (() -> Void)? {
+        goBack.map { back in { [weak self] in self?.cancelPairing(); back() } }
+    }
+    let goBack: (() -> Void)?
     private let make: (Address) -> Client
     private let done: (Client, Account) -> Void
     private let finishes: Bool
@@ -45,7 +48,7 @@ public final class SignInModel {
     public init(server: String, _ texts: Texts, error: String? = nil, leave: (() -> Void)? = nil, finishes: Bool = false, empty: ((Client) -> Void)? = nil,
                 make: @escaping (Address) -> Client, now: @escaping @Sendable () -> Date = { Date() },
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }, done: @escaping (Client, Account) -> Void) {
-        (self.server, self.texts, self.error, self.leave, self.make, self.now, self.pause, self.done, self.finishes, self.empty) =
+        (self.server, self.texts, self.error, goBack, self.make, self.now, self.pause, self.done, self.finishes, self.empty) =
             (server.isEmpty ? "http://" : server, texts, error, leave, make, now, pause, done, finishes, empty)
     }
 
@@ -237,7 +240,7 @@ public final class SignInModel {
                 if wait > 0 { blocked = blocked.map { max(1, $0 - 1) }; continue }
                 do {
                     let answer = try await client.pollPairing(token)
-                    if mine != turn { return }
+                    if mine != turn { throw CancellationError() }
                     (wait, failures, blocked) = (every, 0, nil)
                     if answer["status"].string == "approved" || client.signedIn {
                         if let key = try await finish(client, mine, says: false), mine == turn { pairing = .failed(texts(key)) }
@@ -257,8 +260,10 @@ public final class SignInModel {
                     }
                 }
             }
+            throw CancellationError()
         } catch is CancellationError {
-            if !token.isEmpty { Task { try? await client.cancelPairing(token) } }
+            if client.signedIn { Task { _ = try? await client.signOut() } }
+            else if !token.isEmpty { Task { try? await client.cancelPairing(token) } }
         } catch {
             if mine == turn {
                 if let error = error as? ApiError, error.key == "err.noAccount", let empty { empty(client) }

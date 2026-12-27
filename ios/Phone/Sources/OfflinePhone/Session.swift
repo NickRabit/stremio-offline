@@ -170,13 +170,16 @@ public struct ServerInfo: Equatable, Sendable {
         } catch {}
     }
 
-    /// The session cookie is kept away from scripts in the page.
+    /// Both cookies as the server itself sets them, out of reach of scripts in the page.
     public func cookiesForWeb() -> [HTTPCookie] {
         let secure = URL(string: client.address.base)?.scheme?.lowercased() == "https"
         let cookies = client.playerCookies.map { cookie -> HTTPCookie in
-            guard cookie.name == Client.sessionCookie else { return cookie }
-            var properties: [HTTPCookiePropertyKey: Any] = [.name: cookie.name, .value: cookie.value, .domain: cookie.domain, .path: cookie.path,
-                                                             HTTPCookiePropertyKey("HttpOnly"): "TRUE"]
+            guard tracked(cookie.name) else { return cookie }
+            let device = cookie.name == Client.deviceCookie
+            var properties: [HTTPCookiePropertyKey: Any] = [
+                .name: cookie.name, .value: cookie.value, .domain: cookie.domain, .path: device ? "/api" : cookie.path,
+                .sameSitePolicy: device ? HTTPCookieStringPolicy.sameSiteStrict : .sameSiteLax, HTTPCookiePropertyKey("HttpOnly"): "TRUE",
+            ]
             if secure { properties[.secure] = "TRUE" }
             return HTTPCookie(properties: properties) ?? cookie
         }

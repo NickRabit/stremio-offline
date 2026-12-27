@@ -96,6 +96,7 @@ public final class ProfilesModel {
     public var canRemove: Bool { answer["canRemove"].isTrue && !child }
     private var waits: Bool { wait > 0 }
     public var canSend: Bool { !waits }
+    public var isBusy: Bool { step == .busy }
     public var canConfirm: Bool {
         guard canSend else { return false }
         switch step {
@@ -221,7 +222,10 @@ public final class ProfilesModel {
         Task {
             do {
                 if !removing {
-                    try await client.switchProfile(one.id, secret)
+                    // What is still open belongs to the account before, so the new session waits for `switched`.
+                    let next = client.staged()
+                    try await next.switchProfile(one.id, secret)
+                    client.adopt(next)
                     (password, code) = ("", "")
                     return switched()
                 }
