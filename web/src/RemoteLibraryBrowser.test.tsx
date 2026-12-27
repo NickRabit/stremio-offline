@@ -4167,6 +4167,100 @@ describe("the episode ratings of a media-server show", () => {
     await untilBrowser(() => host.querySelectorAll(".season-tile").length === 12);
   });
 
+  it("gives no rating to an episode the server knows as another one", async () => {
+    // The server numbers the season its own way: its first episode is the catalogue's third.
+    list = [{ ...episode(1, 1), providerIds: { tmdb: "103" } }, { ...episode(1, 2), providerIds: { tmdb: "102" } }, episode(1, 3)];
+    ratingsReply = () => json({
+      episodes: [1, 2, 3].map((number) => ({ episode: number, airDate: `2026-01-0${number * 3}`, tmdbEpisodeId: 100 + number, rating: 7 + number / 10, votes: 50 })),
+      seasonAirDates: [1, 2, 3].map((number) => ({ episode: number, airDate: `2026-01-0${number * 3}` })),
+      episodeNumbers: [1, 2, 3],
+    });
+    await open();
+    expect(rated()).toEqual([["Part s1e1", null], ["Part s1e2", "★ 7.2"], ["Part s1e3", "★ 7.3"]]);
+    expect(card()).toBe("");
+  });
+
+  it("draws no season tiles for a show whose later pages could not be read", async () => {
+    browse = (url) => {
+      if (url.searchParams.get("type") !== "episode") return json(page([opened]));
+      if (url.searchParams.get("cursor")) return json({ error: "The cursor is from another snapshot.", messageKey: "err.mediaServerStale" }, 409);
+      return json(page([episode(1, 1), episode(2, 1)], { cursor: "more", total: 9 }));
+    };
+    await open();
+    await untilBrowser(() => host.querySelector(".remote-error"));
+    expect(host.querySelectorAll(".season-select option")).toHaveLength(2);
+    expect(host.querySelector(".season-tiles")).toBeNull();
+  });
+
+  it("shows the season of the episode the show picks after one was deleted", async () => {
+    const may = { ...capabilities, delete: true };
+    libraries = [library({ capabilities: may })];
+    list = [episode(1, 1), episode(2, 1), episode(2, 2)];
+    item = (url) => json({ item: list.find((one) => url.pathname.endsWith(`/${one.id}`)) ?? opened, capabilities: may });
+    deletion = () => json({ token: "t", name: "Part", type: "episode", server: "Living room", library: "Shows", episodes: 1, versions: 1 });
+    deleteReply = () => { list = list.filter((one) => one.id !== "s2e1"); return json({ outcome: "deleted" }); };
+    await open();
+    await click(host.querySelectorAll(".season-tile")[1]!);
+    const trigger = () => host.querySelector<HTMLButtonElement>('button[aria-label="Delete from the media server"]');
+    await untilBrowser(() => trigger()?.disabled === false);
+    await click(trigger()!);
+    const confirm = () => document.querySelector<HTMLButtonElement>(".remote-delete-card button.primary.danger");
+    for (let step = 0; step < 40 && confirm()?.disabled !== false; step += 1) await flush();
+    await click(confirm()!);
+    await untilBrowser(() => card() !== undefined && !host.textContent!.includes("Part s2e1"));
+    for (let step = 0; step < 6; step += 1) await flush();
+    expect(card()).toBe("★ 7.1");
+    expect(host.querySelector<HTMLSelectElement>(".season-select")!.value).toBe("1");
+    expect(host.querySelector(".season-tile.current")!.textContent).toBe("Season 1");
+    expect(rated()).toEqual([["Part s1e1", "★ 7.1"]]);
+  });
+
+  it("never draws the episodes of one show with the ratings of the show played at random", async () => {
+    const other: RemoteItem = { ...show, id: "ser2", name: "Other", providerIds: { imdb: "tt902" } };
+    const theirs: RemoteItem = { ...episode(1, 1, "b1"), seriesId: "ser2" };
+    list = [episode(1, 1, "a1")];
+    browse = (url) => json(page(url.searchParams.get("type") !== "episode" ? [show, other] : url.searchParams.get("parentId") === "ser2" ? [theirs] : list));
+    item = (url) => json({ item: [show, other, theirs, ...list].find((one) => url.pathname.endsWith(`/${one.id}`)), capabilities });
+    metaReply = (url) => { const id = url.pathname.split("/").at(-1)!; return json({ id, type: "series", name: "Show", videos: [{ id: `${id}:1:1`, season: 1, episode: 1, title: "Name" }] }); };
+    ratingsReply = (url) => json({
+      episodes: [{ episode: 1, airDate: null, tmdbEpisodeId: 1, rating: url.pathname.includes("tt902") ? 8.2 : 7.1, votes: 50 }], seasonAirDates: [], episodeNumbers: [1],
+    });
+    watchedTitle = (url) => json({ enabled: true, type: "series", id: "tt901", episodes: url.search.includes("tt902") || url.pathname.includes("tt902") ? [] : [{ season: 1, episode: 1, watched: true, plays: 1, source: "row" }] });
+    sources = (url) => {
+      const itemId = url.pathname.split("/").at(-2)!;
+      return json({ streams: [{
+        sourceId: `src-${itemId}`, kind: "remote", playable: true, name: itemId, provider: "jellyfin", libraryId: "rlib_a", libraryName: "Films",
+        remoteItem: { libraryId: "rlib_a", itemId, mediaSourceId: itemId, progressKey: `remote:${itemId}` },
+      }] });
+    };
+    state = (url) => json({ key: "k", position: 0, duration: 0, favorite: false, watched: url.pathname.includes("/a1/") });
+    const drawn: string[] = [];
+    const watch = new MutationObserver((records) => {
+      // A row drawn for one frame is only seen as it leaves.
+      for (const node of records.flatMap((record) => [...record.removedNodes])) drawn.push(node.textContent ?? "");
+    });
+    // The other show is read first, so its facts are at hand the moment it is played.
+    await render({ hideSpoilers: true });
+    await click(host.querySelector(".remote-libraries button.library-open")!);
+    const answer = deferred<Response>();
+    shuffleStart = () => answer.promise;
+    await click(tileButtons()[1]!);
+    await untilBrowser(() => calls.ratings.length === 1);
+    await click(host.querySelector(".library-back")!);
+    await click(host.querySelector('button[aria-label="Play random"]')!);
+    await click(tileButtons()[0]!);
+    await untilBrowser(() => rated()[0]?.[1] === "★ 7.1");
+    watch.observe(host, { childList: true, subtree: true });
+    await act(async () => { answer.resolve(json({
+      id: "run", item: { remote: { libraryId: "rlib_a", itemId: "b1" }, title: "Other" }, total: 1, hasNext: false, hasPrevious: false,
+    })); });
+    await untilBrowser(() => rated()[0]?.[0] === "Part b1");
+    watch.disconnect();
+    expect(rated()).toEqual([["Part b1", null]]);
+    expect(drawn.some((row) => row.includes("Part a1"))).toBe(true);
+    expect(drawn.filter((row) => row.includes("8.2"))).toEqual([]);
+  });
+
   it("follows the player into the next season after a season was chosen by hand", async () => {
     list = [episode(1, 1), episode(2, 1)];
     metaReply = () => json({ id: "tt901", type: "series", name: "Show", videos: [1, 2].map((season) => ({ id: `tt901:${season}:1`, season, episode: 1, title: "Name" })) });

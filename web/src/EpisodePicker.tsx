@@ -88,8 +88,10 @@ export function episodePickerSeason(episodes: PickerEpisode[], selectedKey: stri
 /** The row the viewer just pressed. A host that draws the next episode as a new detail gets the
  *  focus back on that row instead of losing it to the page. */
 let pressedKey: string | null = null;
-/** The same for a season tile, by the episode it chose, with how far its strip was scrolled. */
-let pressedTile: { key: string; left: number } | null = null;
+/** The same for a season tile, by the episode it chose, with how far its strip was scrolled. A press
+ *  by touch, or any in Safari, gives the tile no focus to hand back. */
+interface PressedTile { key: string; left: number; focused: boolean }
+let pressedTile: PressedTile | null = null;
 
 export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk, watchedMenu, cards }: Props): JSX.Element {
   const { locale } = useI18n();
@@ -107,17 +109,6 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
     const row = listRef.current?.querySelector<HTMLButtonElement>("button.selected");
     if (row && !row.contains(document.activeElement)) row.focus({ preventScroll: true });
   }, [selectedKey]);
-  const drawn = useRef(false);
-  useEffect(() => {
-    const anew = !drawn.current;
-    drawn.current = true;
-    const tile = pressedTile;
-    pressedTile = null;
-    const strip = seasonStrip.current;
-    if (!anew || !strip || tile?.key !== selectedKey) return;
-    strip.scrollLeft = tile.left;
-    strip.querySelector<HTMLButtonElement>(".season-tile.current")?.focus({ preventScroll: true });
-  }, [selectedKey]);
   const visibleEpisodes = episodes.filter((episode) => seasons.length <= 1 || episode.season === activeSeason);
   const selectedEpisode = selectedKey === null ? undefined : episodes.find((episode) => episode.key === selectedKey);
   const upToLabel = selectedEpisode
@@ -125,6 +116,24 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
     : "--×--";
   const postered = seasons.filter((value) => Boolean(seasonPosters?.get(value))).length;
   const showSeasonTiles = seasons.length > 1 && seasons.length <= SEASON_TILE_LIMIT && postered * 2 >= seasons.length;
+  const drawn = useRef(false);
+  const owedTile = useRef<PressedTile | null>(null);
+  useEffect(() => {
+    owedTile.current = !drawn.current && pressedTile?.key === selectedKey ? pressedTile : null;
+    drawn.current = true;
+    pressedTile = null;
+  }, [selectedKey]);
+  // The posters may come after the list; until then the tile is owed its place.
+  useEffect(() => {
+    const strip = seasonStrip.current;
+    const tile = owedTile.current;
+    if (!strip || !tile) return;
+    owedTile.current = null;
+    strip.scrollLeft = tile.left;
+    if (tile.focused && (!document.activeElement || document.activeElement === document.body)) {
+      strip.querySelector<HTMLButtonElement>(".season-tile.current")?.focus({ preventScroll: true });
+    }
+  }, [selectedKey, showSeasonTiles]);
   const ratingFormat = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const voteFormat = new Intl.NumberFormat(locale);
   // Another season makes its first episode the chosen one, so Play and the source row below never
@@ -166,10 +175,11 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
             const poster = seasonPosters?.get(value);
             const current = value === activeSeason;
             return <button type="button" role="tab" aria-selected={current} className={current ? "season-tile current" : "season-tile"}
-              key={value} onClick={() => {
+              key={value} onClick={(event) => {
                 const left = seasonStrip.current?.scrollLeft ?? 0;
+                const focused = document.activeElement === event.currentTarget;
                 const key = chooseSeason(value);
-                if (key) pressedTile = { key, left };
+                if (key) pressedTile = { key, left, focused };
               }}>
               {poster ? <img src={poster} alt="" loading="lazy" onError={hideBroken}/> : <span className="season-tile-number">{value}</span>}
               <span>{value === 0 ? t("episodes.specials") : t("episodes.seasonNumber", { season: value })}</span>

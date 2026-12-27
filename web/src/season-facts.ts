@@ -27,6 +27,8 @@ export const isOfTitle = (row: BrowseMeta, id: string): boolean =>
 export interface SeasonFacts {
   ratings: Map<string, EpisodeRating> | undefined;
   texts: Map<string, EpisodeText> | undefined;
+  /** TMDB's id of each rated episode by its number, for a library that knows its episodes by id. */
+  tmdbIds?: ReadonlyMap<number, number>;
 }
 
 export const videoKey = (video: Video, index: number): string => String(video.id ?? index);
@@ -34,8 +36,7 @@ export const videoKey = (video: Video, index: number): string => String(video.id
 /** One season's ratings and translated texts by `videoKey`. They are matched against the whole
  *  catalogue season: a library that holds only part of it would match nothing on its own. */
 export function useSeasonFacts(id: string | undefined, videos: Video[], season: number | null, enabled: boolean): SeasonFacts {
-  const listed = useMemo(() => season !== null && videos.some((video) => video.season === season), [videos, season]);
-  const answer = useSeasonRatings(id, season, enabled && listed);
+  const answer = useSeasonRatings(id, season, enabled);
   return useMemo(() => {
     if (!answer) return { ratings: undefined, texts: undefined };
     const candidates = videos.flatMap((video, index): RatingCandidate[] => video.season !== season || typeof video.episode !== "number" ? [] : [{
@@ -43,7 +44,10 @@ export function useSeasonFacts(id: string | undefined, videos: Video[], season: 
       episode: video.episode,
       ...(video.released ? { released: String(video.released) } : {}),
     }]);
-    return { ratings: matchSeasonRatings(candidates, answer), texts: matchSeasonTexts(candidates, answer) };
+    return {
+      ratings: matchSeasonRatings(candidates, answer), texts: matchSeasonTexts(candidates, answer),
+      tmdbIds: new Map(answer.episodes.map((row) => [row.episode, row.tmdbEpisodeId])),
+    };
   }, [answer, videos, season]);
 }
 

@@ -1391,6 +1391,16 @@ describe("the same series from the catalogue, from the library and from a media 
     await settled(() => expect(said(host.querySelector(".library-local-detail")!)).toEqual({ ...catalogue, rows: held }));
   });
 
+  it("shows the season tiles of the library though the catalogue's episodes cannot be read", async () => {
+    ownReply = (url) => url.pathname === "/api/meta/series/tt10" ? json({ error: "down" }, 503) : replies(url);
+    await openCatalog();
+    await clickNav("Library");
+    await settled(() => expect(host.querySelector("[data-path='Harbour'] .library-open")).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-path='Harbour'] .library-open")!.click(); });
+    await settled(() => expect(said(host.querySelector(".library-local-detail")!).seasons)
+      .toEqual([["Season 1", "/season-1.jpg", "true"], ["Season 2", "/season-2.jpg", "false"]]));
+  });
+
   it("rates the episodes of a media server and shows its seasons as the catalogue does", async () => {
     ownReply = replies;
     remoteLibraries = [jellyLibrary];

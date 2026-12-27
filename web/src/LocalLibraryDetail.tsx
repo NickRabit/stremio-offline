@@ -448,7 +448,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const seasonFactsWanted = !child && Boolean(episodes) && bound?.type === "series" && Boolean(titleExtras.extras);
   const seasonFacts = useSeasonFacts(bound?.id, catalogueVideos, episode ? item.season : null, seasonFactsWanted);
   const seasonPosters = useSeasonPosters(titleExtras.extras);
-  const catalogueEpisodes = bound?.type === "series" && enrichment.meta
+  const catalogueEpisodes = bound?.type === "series"
     ? { id: bound.id, videos: catalogueVideos, facts: seasonFactsWanted, chosen: { season: episode ? item.season : null, facts: seasonFacts }, seasonPosters } : null;
   const chosenEpisodeSpoilersVisible = hideSpoilers !== true
     || watchState?.watched === true
