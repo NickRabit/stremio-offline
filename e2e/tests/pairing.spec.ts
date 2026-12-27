@@ -1,12 +1,14 @@
 import { expect, test, type BrowserContext } from "@playwright/test";
 import { appUrl } from "../../playwright.config";
 import { openSettingsSection, reload } from "./nav";
+import { clearLeftovers } from "./leftovers";
+
+clearLeftovers({ accounts: (name) => name.startsWith("pair-") });
 
 test("a signed-in phone approves an independent TV session and a lost poll can replay it", async ({ request, browser, playwright }) => {
   const username = `pair-${Date.now()}`;
   const password = "pair-user-password";
   let phoneContext: BrowserContext | undefined;
-  let accountId: string | undefined;
   let tv = await playwright.request.newContext({ baseURL: appUrl, storageState: { cookies: [], origins: [] } });
   try {
     const created = await request.post("/api/users", {
@@ -19,7 +21,6 @@ test("a signed-in phone approves an independent TV session and a lost poll can r
     });
     expect(created.status()).toBe(201);
     const account = await created.json() as { id: string; username: string };
-    accountId = account.id;
 
     phoneContext = await browser.newContext({ storageState: { cookies: [], origins: [] } });
     const phone = await phoneContext.newPage();
@@ -73,7 +74,6 @@ test("a signed-in phone approves an independent TV session and a lost poll can r
     expect(await phoneMe.json()).toMatchObject({ username });
 
   } finally {
-    if (accountId) await request.delete(`/api/users/${accountId}`).catch(() => undefined);
     await tv.dispose().catch(() => undefined);
     await phoneContext?.close().catch(() => undefined);
   }
