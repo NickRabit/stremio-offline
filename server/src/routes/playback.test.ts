@@ -2962,12 +2962,19 @@ const heldFilm = async (t: TestContext, oneConnection: boolean | "strict") => {
   const ranges: string[] = [];
   const refused: string[] = [];
   let open = 0;
+  // A strict host has not noticed that a connection closed until it has turned a request away for
+  // it. When the system reports the close cannot matter then: Windows may do so at once.
+  let unnoticed = false;
   const host = http.createServer(async (req, res) => {
     const range = String(req.headers.range ?? "");
     for (let waited = 0; oneConnection === true && open > 0 && waited < 300; waited += 20) await new Promise((resolve) => setTimeout(resolve, 20));
-    if (oneConnection && open > 0) { refused.push(range); return void res.writeHead(429).end(); }
+    if (oneConnection && (open > 0 || unnoticed)) {
+      if (!open) unnoticed = false;
+      refused.push(range);
+      return void res.writeHead(429).end();
+    }
     open += 1;
-    res.once("close", () => { setTimeout(() => { open -= 1; }, oneConnection === "strict" ? 100 : 0); });
+    res.once("close", () => { setTimeout(() => { open -= 1; unnoticed = oneConnection === "strict"; }, 0); });
     ranges.push(range);
     const start = Number(/^bytes=(\d+)-/.exec(range)?.[1] ?? 0);
     res.writeHead(206, { "content-type": "video/mp4", etag: '"film"', "content-length": file.length - start, "content-range": `bytes ${start}-${file.length - 1}/${file.length}` });
