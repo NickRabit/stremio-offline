@@ -283,7 +283,7 @@ class PartyPlayerTest {
     focus(TAG_OSD_PARTY)
     key(Key.DirectionCenter)
     until("held") { room.view != null && !player.playWhenReady }
-    compose.onNodeWithTag(TagPartyCode).assertTextContains("ABCD\n2345")
+    compose.onNodeWithTag(TagPartyCode).assertTextContains("ABCD 2345")
     assertEquals(0, api.codes)
     assertEquals(500.0, api.party.timeline.position, 3.0)
     key(Key.Back)

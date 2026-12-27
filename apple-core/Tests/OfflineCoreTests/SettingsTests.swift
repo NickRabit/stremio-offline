@@ -463,7 +463,7 @@ private final class Notes: @unchecked Sendable {
         server.on("GET /api/trackers/trakt/connect", ["status": "pending", "userCode": "AB12", "verificationUrl": "https://trakt.tv/activate"])
         press(model, "connect")
         await until("code") { model.step == "pending" }
-        XCTAssertEqual(model.rows.first { $0.kind == .code }.map { [$0.text, $0.under] }, ["AB12", "https://trakt.tv/activate"])
+        XCTAssertEqual(model.rows.first { $0.kind == .code }.map { [$0.lead, $0.text, $0.under, $0.after] }, [english("trakt_code_lead"), "AB12", "https://trakt.tv/activate", english("trakt_waiting")])
         XCTAssertEqual(model.start, "cancel")
         server.on("GET /api/trackers", overview(["serviceUserName": "ann"]))
         server.on("GET /api/trackers/trakt/connect", ["status": "linked", "serviceUserName": "ann"])

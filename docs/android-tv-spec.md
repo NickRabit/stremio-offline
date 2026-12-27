@@ -200,7 +200,7 @@ text comes from the `AppError` `messageKey`.
   `POST /api/auth/pair/start`. The TV polls every five seconds with the private
   poll token, stops after the five-minute deadline, and treats expiry, denial,
   restricted mode and an older server as terminal states with a clear retry or
-  password fallback. Beside the code a QR code links to `<server>/?pair=<code>`,
+  password fallback. Above the code a QR code links to `<server>/?pair=<code>`,
   which opens the web confirmation with the code looked up (after a sign-in if
   needed). Otherwise the signed-in phone or computer opens Settings → Account →
   Pair a device, inspects the account and device label, then explicitly approves

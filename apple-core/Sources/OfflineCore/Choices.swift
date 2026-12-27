@@ -29,6 +29,9 @@ extension ChoiceModel {
     public let kind: Kind
     public let text: String
     public var under = ""
+    /// What stands above a code and what comes under it.
+    public var lead = ""
+    public var after = ""
     public var on = false
     public var enabled = true
     /// The button the panel is there for.
