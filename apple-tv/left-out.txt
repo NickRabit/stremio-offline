@@ -1,1 +1,36 @@
-# none yet
+# Texts of Android TV that the Apple TV app does without, each with the reason. The functions
+# behind them are written up in docs/tv-clients.md; parity.py checks that nothing else is missing.
+
+# The system does it
+tv_voice_* tvOS dictates into every text field with the button on the remote
+tv_update_* the App Store, TestFlight or Xcode updates the app
+tv_auto_update* the App Store, TestFlight or Xcode updates the app
+android_version there is no package of our own to compare
+tv_match_frame_rate* it is a choice in the settings of the Apple TV, Match Content, and the app follows it
+tv_local_network_* tvOS asks for the local network itself
+tv_back_to_exit Back on the rail leaves the app the way tvOS expects
+
+# The system does not allow it
+tv_passthrough tvOS decodes the sound itself and hands nothing to an amplifier unchanged
+tv_audio_passthrough tvOS decodes the sound itself and hands nothing to an amplifier unchanged
+tv_sound_passthrough tvOS decodes the sound itself and hands nothing to an amplifier unchanged
+tv_speed_held belongs to sound handed over unchanged
+player_dialogue_boost the player of the system lets nobody change the sound of a stream
+tv_dialogue_boost_note the player of the system lets nobody change the sound of a stream
+player_loudness_level the player of the system lets nobody change the sound of a stream
+tv_loudness_level_note the player of the system lets nobody change the sound of a stream
+
+# Older or unused on Android TV too
+tv_search_hint belongs to the search before one search looked everywhere
+media_server_search_* belongs to the search before one search looked everywhere
+media_server_no_matches belongs to the search before one search looked everywhere
+save_target_automatic no page of Android TV offers it
+media_server_versions_available no page of Android TV gives it a number
+
+# The same thing under another name
+lists_add_to lists_add_to_title names the title too
+favorites_title nav_favorites
+resume_title nav_resume
+series_bulk_title the panel starts with the choice of seasons and is named after it
+tv_chapters_button player_chapters
+library_mosaic_alt the pictures of a card are hidden from VoiceOver, which reads its name

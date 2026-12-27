@@ -321,9 +321,10 @@ private actor Waits {
         XCTAssertNil(player.previous)
     }
 
-    func testTheFactsNameTheAddonOfASubtitle() async {
+    func testOnlySubtitlesThatAreReadCanBeMoved() async {
         let player = await player()
-        XCTAssertTrue([english("player_subtitles_off"), english("tv_subtitle_embedded")].contains(player.facts.first { $0.id == "subtitles" }?.value))
+        XCTAssertFalse(player.canDelay)
+        XCTAssertEqual(player.facts.first { $0.id == "subtitles" }?.value, english("player_subtitles_off"))
     }
 
     func testTheAppInTheBackgroundLetsThePlaybackGo() async {

@@ -8,7 +8,8 @@ enum CrashNote {
 
     static func watch() {
         #if DEBUG
-        if ProcessInfo.processInfo.environment["ATV_KEEPS_CRASHES"] == nil, getppid() != 1 { return }
+        // A debugger wants them for itself.
+        if ProcessInfo.processInfo.environment["ATV_KEEPS_CRASHES"] == nil { return }
         #endif
         // Everything the handler needs exists before it: a crashed app may not ask for memory.
         crashPath = file.withUnsafeFileSystemRepresentation { strdup($0!) }

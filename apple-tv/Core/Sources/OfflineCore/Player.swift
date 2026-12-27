@@ -1045,6 +1045,14 @@ public final class PlayerModel {
 
     /// Moves the subtitles by a quarter of a second, half a minute at most.
     public func step(delay by: Int) { delay = min(30, max(-30, ((delay + Double(by) * 0.25) * 100).rounded() / 100)) }
+    /// Subtitles that are a part of the picture cannot be moved.
+    public var canDelay: Bool {
+        switch subtitle {
+        case .addon: true
+        case .embedded: descriptor["sidecarUrl"].text != nil
+        case .off, .sound: false
+        }
+    }
     public var delayLabel: String { delay == 0 ? texts("player_subtitle_in_step") : Self.shift(delay) }
     static func shift(_ seconds: Double) -> String { String(format: "%+.2f s", seconds) }
 

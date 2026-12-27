@@ -27,7 +27,8 @@ def android_texts():
 def apple_words():
     """The names the app writes in full, the shapes of those it puts together, and every word it could fill in."""
     code = "\n".join(file.read_text("utf-8") for folder in APPLE for file in folder.rglob("*.swift") if "Generated" not in file.parts)
-    whole, shapes = set(), set()
+    # A text inside another one that is put together is not seen as a string of its own.
+    whole, shapes = set(re.findall(r'\btexts\("(\w+)"', code)), set()
     for text in re.findall(r'"([^"\n]*)"', code):
         pieces = re.split(r"\\\([^)]*\)", text)
         if len(pieces) == 1 and re.fullmatch(r"\w+_", text):

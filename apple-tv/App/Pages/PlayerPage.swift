@@ -540,7 +540,11 @@ private struct TracksPanel: View {
                         PanelOption(line, under: texts("player_subtitle_sync_undo")) { focus.wrappedValue = .delay; player.undoTiming() }.focused(focus, equals: .timing)
                     } else { Text(line).type(13, .semibold, .muted).padding(.horizontal, 12.dp) }
                 }
-                StepOption(texts("player_subtitle_delay"), value: player.delayLabel) { player.step(delay: $0) }.focused(focus, equals: .delay)
+                if player.canDelay {
+                    StepOption(texts("player_subtitle_delay"), value: player.delayLabel) { player.step(delay: $0) }.focused(focus, equals: .delay)
+                } else {
+                    VStack(alignment: .leading, spacing: 2.dp) { Text(texts("player_subtitle_delay")).type(13, .semibold, .muted); Text(texts("tv_delay_embedded")).type(12, .regular, .muted) }.padding(.horizontal, 12.dp).padding(.vertical, 10.dp)
+                }
             }
         }
     }
