@@ -25,14 +25,24 @@ export function catalogueBulkRequest(input: {
   };
 }
 
-/** The episodes a show's files hold, a file with several ("S01E01E02", "S01E01-E03") included. */
+/** The episodes of a file that holds several, as the server's `joinedEpisodes` reads them. */
+function joinedEpisodes(name: string): Array<{ season: number; episode: number }> {
+  const found = /(?:^|[^a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,3})((?:[ ._]*-[ ._]*(?:s\1[ ._]*)?e\d{1,3}|-\d{2}(?=[ ._)\]]|$)|[ ._]*e\d{1,3})+)(?!\d)/i.exec(name.replace(/\.[^.]+$/, ""));
+  if (!found) return [];
+  const season = Number(found[1]);
+  const numbers = [Number(found[2])];
+  for (const [part, digits] of found[3].matchAll(/[ ._]*-?[ ._]*(?:s\d{1,2}[ ._]*)?e?(\d{1,3})/gi)) {
+    const [last, next] = [numbers.at(-1)!, Number(digits)];
+    if (part.includes("-") && next > last) for (let between = last + 1; between < next; between += 1) numbers.push(between);
+    numbers.push(next);
+  }
+  return numbers.map((episode) => ({ season, episode }));
+}
+
+/** The episodes a show's files hold, each of a file with several included. */
 export function heldEpisodes(files: ReadonlyArray<{ path: string; season?: number | null; episode?: number | null }>): Array<{ season: number; episode: number }> {
-  return files.flatMap((file) => {
-    const joined = /(?:^|[^a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,3})(?:[ ._-]*e\d{1,3})*[ ._-]*e(\d{1,3})(?!\d)/i.exec(file.path.split("/").at(-1)!);
-    const [season, first, last] = joined ? [Number(joined[1]), Number(joined[2]), Number(joined[3])] : [0, 0, 0];
-    return [
-      ...(Number.isInteger(file.season) && Number.isInteger(file.episode) ? [{ season: file.season!, episode: file.episode! }] : []),
-      ...(last > first && last - first < 20 ? Array.from({ length: last - first + 1 }, (_, index) => ({ season, episode: first + index })) : []),
-    ];
-  });
+  return files.flatMap((file) => [
+    ...(Number.isInteger(file.season) && Number.isInteger(file.episode) ? [{ season: file.season!, episode: file.episode! }] : []),
+    ...joinedEpisodes(file.path.split("/").at(-1)!),
+  ]);
 }

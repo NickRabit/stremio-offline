@@ -98,9 +98,9 @@ test("a file with several episodes holds each of them", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "bulk-target-joined-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(path.join(root, "Show", "01 serie"), { recursive: true });
-  for (const file of ["Show S01E01E02.mkv", "Show S01E04-E06.mkv", "Show S01E08 1080p.mkv"]) await writeFile(path.join(root, "Show", "01 serie", file), "");
+  for (const file of ["Show S01E01E02.mkv", "Show S01E04-E06.mkv", "Show S01E08 1080p.mkv", "Show S01E10-11.mkv", "Show S01E13-S01E15.mkv", "Show S01E20-10bit.mkv", "Show S02E01.E14.mkv"]) await writeFile(path.join(root, "Show", "01 serie", file), "");
   assert.deepEqual(
     await episodesInTarget({ root, settings: { subfolder: "", layout: "structured" }, seriesTitle: "Show" }),
-    new Set(["1:1", "1:2", "1:4", "1:5", "1:6", "1:8"]),
+    new Set(["1:1", "1:2", "1:4", "1:5", "1:6", "1:8", "1:10", "1:11", "1:13", "1:14", "1:15", "1:20", "2:1", "2:14"]),
   );
 });

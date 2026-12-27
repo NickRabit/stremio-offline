@@ -45,10 +45,15 @@ describe("heldEpisodes", () => {
   it("counts every episode of a file that holds several", () => {
     expect(numbers("lib/Show/Show S01E01E02.mkv")).toEqual(["1:1", "1:2"]);
     expect(numbers("lib/Show/Show S01E01-E03.mkv", 1, 1)).toEqual(["1:1", "1:2", "1:3"]);
+    expect(numbers("lib/Show/Show.S01E01-S01E03.1080p.mkv")).toEqual(["1:1", "1:2", "1:3"]);
+    expect(numbers("lib/Show/Show S01E01-02.mkv")).toEqual(["1:1", "1:2"]);
+    expect(numbers("lib/Show/Show.S02E01.E14.1080p.mkv")).toEqual(["2:1", "2:14"]);
   });
 
   it("takes one episode from an ordinary name and none from a file without a number", () => {
     expect(numbers("lib/Show/Show S01E04 1080p x264.mkv", 1, 4)).toEqual(["1:4"]);
+    expect(numbers("lib/Show/Show.S01E04-1080p.E-AC-3.mkv", 1, 4)).toEqual(["1:4"]);
+    expect(numbers("lib/Show/Show S01E04-10bit.mkv", 1, 4)).toEqual(["1:4"]);
     expect(numbers("lib/Show/Extras.mkv")).toEqual([]);
   });
 });

@@ -572,6 +572,22 @@ test("a show identified differently today neither shows nor clears the star of i
   }
 });
 
+test("an episode without a record can put off the star of the show's former title", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.personal.patch(harness.admin, libraryId, "te1", { favorite: true });
+      harness.server.detailOf.ts = { ...harness.server.detailOf.ts!, providerIds: { imdb: "tt0090605" } };
+      forgetMetadata(harness);
+      (harness.personal as unknown as { seriesTitles: Map<string, unknown> }).seriesTitles.clear();
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "te2")).favorite, true, provider);
+      await harness.personal.patch(harness.admin, libraryId, "te2", { favorite: false });
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "te2")).favorite, false);
+      assert.deepEqual(Object.keys(harness.store.userData(ADA).watchlist ?? {}), ["series:tt0903747"]);
+    });
+  }
+});
+
 test("clearing a title's star also clears untitled records of the same show", async () => {
   for (const provider of providers) {
     await withHarness(async (harness) => {

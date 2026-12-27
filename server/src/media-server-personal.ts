@@ -722,7 +722,7 @@ export class MediaServerPersonal {
     if (unnamed) this.nameRecord(resolved.userId, record.key, title);
     return record
       ? {
-        ...stateOf(record, watchlist, data.ratings, starredShows),
+        ...stateOf(resolved.showKey === undefined ? record : { ...record, title: title ?? record.title }, watchlist, data.ratings, starredShows),
         watched,
         ...ratingAnswer(data.ratings, ratedAs({ ...record, ...(title ? { title } : {}) })),
       }
@@ -909,8 +909,13 @@ export class MediaServerPersonal {
         return false;
       }
       let map: Record<string, unknown> = { ...beforeMap };
+      // A read without the watch history knows an episode's title only from its record, and would
+      // go on showing the star of a title the show no longer has.
+      const formerStar = written.title !== undefined && resolved.showKey !== undefined
+        && [...starredShowsOf(beforeMap, watchlistOf(held)).get(resolved.showKey) ?? []]
+          .some((titleKey) => titleKey !== "" && titleKey !== titleKeyOf(written.title!));
       const skipCurrent = (centralStar !== undefined && onlyFavorite)
-        || (patch.favorite === false && onlyFavorite && !stored && resolved.showKey !== undefined);
+        || (patch.favorite === false && onlyFavorite && !stored && resolved.showKey !== undefined && !formerStar);
       if (!skipCurrent) map[resolved.key] = built;
       if (centralStar) {
         const show = this.build(
