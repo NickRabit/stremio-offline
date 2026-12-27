@@ -858,6 +858,8 @@
 "tv_local_network_text": "Stremio Offline potřebuje přístup k místní síti, aby se připojilo k vašemu serveru a přehrálo média.",
 "tv_local_network_title": "Přístup k místní síti",
 "tv_loudness_level_note": "Ztiší hlasité scény a zesílí tiché.",
+"tv_match_frame_rate": "Přizpůsobit frekvenci filmu",
+"tv_match_frame_rate_note": "Televize se přepne na snímkovou frekvenci filmu, takže je pohyb plynulý. Na začátku filmu obrazovka na chvíli zčerná.",
 "tv_nav_search": "Hledat",
 "tv_no_library_to_save": "Tento účet nemá knihovnu, do které by mohl ukládat.",
 "tv_now_playing": "Hraje",

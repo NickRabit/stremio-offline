@@ -3021,6 +3021,8 @@ export const de: Catalog = {
   "tv.fillScreenNote": "Schneidet die Ränder ab, damit das Bild den Bildschirm füllt.",
   "tv.preferConversion": "Serverkonvertierung bevorzugen",
   "tv.preferConversionNote": "Jede Wiedergabe startet wie im Browser, daher konvertiert der Server, was der Fernseher nicht abspielt. Langsamerer Start und höhere Serverlast.",
+  "tv.matchFrameRate": "Bildrate des Films übernehmen",
+  "tv.matchFrameRateNote": "Der Fernseher wechselt zur Bildrate des Films, damit Bewegungen flüssig sind. Beim Start eines Films wird der Bildschirm kurz schwarz.",
   "tv.idleScreen": "Ruhebildschirm",
   "tv.idleScreenNote": "Bilder aus Ihren Bibliotheken, wenn der Fernseher unbenutzt bleibt. Die Energiespareinstellungen des Fernsehers gelten weiter.",
   "tv.idleScreenAfter": "Nach {minutes} Min.",

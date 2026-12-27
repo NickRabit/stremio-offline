@@ -816,6 +816,8 @@
 "tv_local_network_text": "Stremio Offline richiede l'accesso alla rete locale per connettersi al server e riprodurre contenuti multimediali.",
 "tv_local_network_title": "Accesso alla rete locale",
 "tv_loudness_level_note": "Abbassa le scene forti e alza quelle tranquille.",
+"tv_match_frame_rate": "Adatta la frequenza al film",
+"tv_match_frame_rate_note": "Il televisore passa alla frequenza dei fotogrammi del film, così i movimenti sono fluidi. All’inizio di un film lo schermo diventa nero per un momento.",
 "tv_nav_search": "Cerca",
 "tv_no_library_to_save": "Non c'è una libreria in cui questo account può salvare.",
 "tv_now_playing": "In riproduzione",

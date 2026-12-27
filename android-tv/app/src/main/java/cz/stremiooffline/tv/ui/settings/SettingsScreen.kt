@@ -149,6 +149,7 @@ const val TagSettingsRowSubtitleMenuPreferredOnly = "settings_row_subtitle_menu_
 const val TagSettingsRowResumeOpen = "settings_row_resume_open"
 const val TagSettingsRowHomeLayout = "settings_row_home_layout"
 const val TagSettingsRowPreferConversion = "settings_row_prefer_conversion"
+const val TagSettingsRowMatchFrameRate = "settings_row_match_frame_rate"
 const val TagSettingsRowIdleScreen = "settings_row_idle_screen"
 const val TagSettingsRowPlayFromPhone = "settings_row_play_from_phone"
 const val TagSettingsRowClearHistory = "settings_row_clear_history"
@@ -306,6 +307,7 @@ fun SettingsRoute(
   // in the account settings the screen patches.
   val preferences = remember(context) { TvPreferences(context) }
   var preferConversion by remember(preferences) { mutableStateOf(preferences.preferConversion) }
+  var matchFrameRate by remember(preferences) { mutableStateOf(preferences.matchFrameRate) }
   var idleScreenMinutes by remember(preferences) { mutableStateOf(preferences.idleScreenMinutes) }
   var playFromPhone by remember(preferences) { mutableStateOf(preferences.playFromPhone) }
   var deviceStreamSort by remember(preferences) { mutableStateOf(preferences.deviceStreamSort) }
@@ -393,6 +395,11 @@ fun SettingsRoute(
     onPreferConversion = {
       preferConversion = !preferConversion
       preferences.preferConversion = preferConversion
+    },
+    matchFrameRate = matchFrameRate,
+    onMatchFrameRate = {
+      matchFrameRate = !matchFrameRate
+      preferences.matchFrameRate = matchFrameRate
     },
     idleScreenMinutes = idleScreenMinutes,
     onIdleScreenMinutes = {
@@ -486,6 +493,8 @@ fun SettingsScreen(
   onOpenHomeLayout: () -> Unit = {},
   preferConversion: Boolean,
   onPreferConversion: () -> Unit,
+  matchFrameRate: Boolean = false,
+  onMatchFrameRate: () -> Unit = {},
   idleScreenMinutes: Int = 10,
   onIdleScreenMinutes: () -> Unit = {},
   playFromPhone: Boolean = true,
@@ -859,6 +868,13 @@ fun SettingsScreen(
               value = stringResource(if (preferConversion) R.string.tv_on else R.string.tv_off),
               onToggle = onPreferConversion,
               modifier = Modifier.testTag(TagSettingsRowPreferConversion),
+            )
+            ToggleRow(
+              label = stringResource(R.string.tv_match_frame_rate),
+              note = stringResource(R.string.tv_match_frame_rate_note),
+              value = stringResource(if (matchFrameRate) R.string.tv_on else R.string.tv_off),
+              onToggle = onMatchFrameRate,
+              modifier = Modifier.testTag(TagSettingsRowMatchFrameRate),
             )
           }
           SettingsSection.Sources -> SectionRows(rowsFocus) {

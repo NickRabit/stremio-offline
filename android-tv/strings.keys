@@ -435,6 +435,8 @@ tv.soundPassthrough
 tv.fillScreenNote
 tv.preferConversion
 tv.preferConversionNote
+tv.matchFrameRate
+tv.matchFrameRateNote
 tv.idleScreen
 tv.idleScreenNote
 tv.idleScreenAfter

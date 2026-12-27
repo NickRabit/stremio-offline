@@ -445,6 +445,8 @@
   <string name="tv_fill_screen_note">Crops the edges so the picture fills the screen.</string>
   <string name="tv_prefer_conversion">Prefer server conversion</string>
   <string name="tv_prefer_conversion_note">Every playback starts like a browser, so the server converts what the TV cannot play. Slower to start and heavier on the server.</string>
+  <string name="tv_match_frame_rate">Match the film\'s frame rate</string>
+  <string name="tv_match_frame_rate_note">The TV switches to the frame rate of the film, so motion is smooth. The screen goes dark for a moment when a film starts.</string>
   <string name="tv_idle_screen">Idle screen</string>
   <string name="tv_idle_screen_note">Pictures from your libraries when the TV is left alone. The TV\'s own sleep settings still apply.</string>
   <string name="tv_idle_screen_after">After %1$s min</string>

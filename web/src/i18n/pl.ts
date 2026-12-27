@@ -3023,6 +3023,8 @@ export const pl: Catalog = {
   "tv.fillScreenNote": "Przycina krawędzie, aby obraz wypełnił ekran.",
   "tv.preferConversion": "Preferuj konwersję na serwerze",
   "tv.preferConversionNote": "Każde odtwarzanie startuje jak w przeglądarce, więc serwer konwertuje to, czego telewizor nie odtworzy. Wolniejszy start i większe obciążenie serwera.",
+  "tv.matchFrameRate": "Dopasuj częstotliwość do filmu",
+  "tv.matchFrameRateNote": "Telewizor przełącza się na liczbę klatek filmu, dzięki czemu ruch jest płynny. Na początku filmu ekran na chwilę gaśnie.",
   "tv.idleScreen": "Wygaszacz ekranu",
   "tv.idleScreenNote": "Obrazy z Twoich bibliotek, gdy telewizor nie jest używany. Ustawienia uśpienia telewizora nadal obowiązują.",
   "tv.idleScreenAfter": "Po {minutes} min",

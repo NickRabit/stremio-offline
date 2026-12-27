@@ -22,6 +22,13 @@ open class TvPreferences(context: Context) {
       prefs.edit().putBoolean(KEY_PREFER_CONVERSION, value).apply()
     }
 
+  /** Off by default: the picture goes dark for a moment when the television changes its mode. */
+  open var matchFrameRate: Boolean
+    get() = prefs.getBoolean(KEY_MATCH_FRAME_RATE, false)
+    set(value) {
+      prefs.edit().putBoolean(KEY_MATCH_FRAME_RATE, value).apply()
+    }
+
   /** The player's speed, kept per device like the web's `player-speed`; 1 when nothing was chosen. */
   open var playbackSpeed: Float
     get() = prefs.getFloat(KEY_PLAYBACK_SPEED, 1f)
@@ -237,6 +244,7 @@ open class TvPreferences(context: Context) {
   companion object {
     const val FILE = "stremio_offline_tv_prefs"
     const val KEY_PREFER_CONVERSION = "prefer_conversion"
+    const val KEY_MATCH_FRAME_RATE = "match_frame_rate"
     const val KEY_PLAYBACK_SPEED = "playback_speed"
     /** Only read, for the two switches that replaced it. */
     const val KEY_NIGHT_AUDIO = "night_audio"

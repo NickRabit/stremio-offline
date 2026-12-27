@@ -3115,6 +3115,8 @@ export const cs: Catalog = {
   "tv.fillScreenNote": "Ořízne okraje, aby obraz vyplnil obrazovku.",
   "tv.preferConversion": "Preferovat převod na serveru",
   "tv.preferConversionNote": "Každé přehrávání začne jako v prohlížeči, takže server převede, co televize nezvládne. Pomalejší start a vyšší zátěž serveru.",
+  "tv.matchFrameRate": "Přizpůsobit frekvenci filmu",
+  "tv.matchFrameRateNote": "Televize se přepne na snímkovou frekvenci filmu, takže je pohyb plynulý. Na začátku filmu obrazovka na chvíli zčerná.",
   "tv.idleScreen": "Spořič obrazovky",
   "tv.idleScreenNote": "Obrázky z vašich knihoven, když televizi necháte být. Vlastní úsporné nastavení televize platí dál.",
   "tv.idleScreenAfter": "Po {minutes} min",

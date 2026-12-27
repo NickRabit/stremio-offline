@@ -128,6 +128,8 @@ data class PlaybackChapterDto(val start: Double = 0.0, val end: Double = 0.0, va
 data class PlaybackFactsDto(
   val resolution: Int? = null,
   val hdr: String? = null,
+  /** Pictures a second; null from a server older than 0.9.13 or for a file with an uneven rate. */
+  val frameRate: Double? = null,
   val videoCodec: String? = null,
   val audioCodec: String? = null,
   val audioChannels: Int? = null,

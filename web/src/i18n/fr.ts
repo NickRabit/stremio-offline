@@ -3021,6 +3021,8 @@ export const fr: Catalog = {
   "tv.fillScreenNote": "Rogne les bords pour que l’image remplisse l’écran.",
   "tv.preferConversion": "Préférer la conversion sur le serveur",
   "tv.preferConversionNote": "Chaque lecture démarre comme dans un navigateur : le serveur convertit ce que la télévision ne peut pas lire. Démarrage plus lent et charge serveur plus élevée.",
+  "tv.matchFrameRate": "Adapter la fréquence au film",
+  "tv.matchFrameRateNote": "Le téléviseur passe à la fréquence d’images du film pour des mouvements fluides. L’écran devient noir un instant au début d’un film.",
   "tv.idleScreen": "Écran de veille",
   "tv.idleScreenNote": "Des images de vos bibliothèques quand la TV reste inutilisée. Les réglages de veille du téléviseur s’appliquent toujours.",
   "tv.idleScreenAfter": "Après {minutes} min",
