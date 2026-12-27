@@ -19,6 +19,7 @@ struct TitlePage: View {
     @FocusState private var focus: Place?
 
     @State private var check = SourceCheck()
+    @State private var outage = ServerReturn()
 
     enum Place: Hashable { case play, action(String), season(Int), episode(Episode), extra(Spot) }
     struct Film: Identifiable {
@@ -46,6 +47,11 @@ struct TitlePage: View {
             listen()
             if model.phase != .ready { await model.load() }
         }
+        .task(id: model.away && !filming) {
+            // Reading again ends this waiting, so it is not a part of it.
+            while model.away, !filming, await session.serverReturns(outage) { await Task { await model.again() }.value }
+        }
+        .onChange(of: model.isWhole) { _, whole in if whole { outage.read() } }
         .task(id: model.current?.id) { await check.look(model.current, session.client) }
         .onChange(of: model.extrasLoaded, initial: true) { _, loaded in
             videosOpen = loaded && model.extras.hasOpenableVideo { UIApplication.shared.canOpenURL($0) }

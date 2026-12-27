@@ -17,6 +17,7 @@ final class Session {
     var isPlaying = false
     /// The last player storing where its film stopped.
     @ObservationIgnored var closing: Task<Void, Never>?
+    @ObservationIgnored private let outage = ServerReturn()
 
     /// The language was just changed in the settings, so they open again at the same row.
     let returnsToLanguage: Bool
@@ -25,6 +26,9 @@ final class Session {
     @ObservationIgnored var ended: (Ending) -> Void = { _ in }
 
     init(_ client: Client, _ account: Account, _ texts: Texts, returnsToLanguage: Bool = false) { (self.client, self.account, self.texts, self.returnsToLanguage) = (client, account, texts, returnsToLanguage) }
+
+    /// Whether the server answers again, once for each outage.
+    func serverReturns(_ outage: ServerReturn? = nil) async -> Bool { await (outage ?? self.outage).comes { (try? await client.status()) != nil } }
 
     func readPreferences() async {
         guard let raw = try? await client.settings() else { return }

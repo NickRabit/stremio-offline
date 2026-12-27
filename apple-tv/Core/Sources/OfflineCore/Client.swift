@@ -14,6 +14,8 @@ public struct ApiError: Error, Equatable, Sendable {
     }
 
     public static let unreachable = ApiError(0, "unreachable")
+    /// The server did not answer at all; a refusal is an answer, and asking again would not change it.
+    public var isAway: Bool { status == 0 && key == Self.unreachable.key }
     public static let foreign = ApiError(0, "foreign")
     public static let notTheApp = ApiError(0, "not-the-app")
     public var signedOut: Bool { status == 401 }

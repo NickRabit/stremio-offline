@@ -64,6 +64,9 @@ public final class TitleModel {
     public private(set) var raws: [JSON] = []
     public private(set) var asking = false
     public private(set) var sourcesFailed = false
+    /// The server did not answer for the title, or for its sources.
+    private var titleAway = false
+    private var sourcesAway = false
     public private(set) var profiles: [JSON] = []
     public private(set) var order = Order.largest
     public private(set) var filter = SourceFilter()
@@ -155,8 +158,20 @@ public final class TitleModel {
 
     // Loading
 
+    /// The server is away, and what it did not say is worth asking for again.
+    public var away: Bool { titleAway || sourcesAway && chosen == nil }
+    /// Everything was read.
+    public var isWhole: Bool { phase == .ready && !titleAway && !sourcesAway && !asking }
+
+    /// The server is back. What the person chose meanwhile stays.
+    public func again() async {
+        if titleAway { await load() } else if sourcesAway { retrySources() }
+    }
+
     public func load() async {
-        phase = .loading
+        // A film that its card was enough for stays on screen.
+        if phase != .ready { phase = .loading }
+        titleAway = false
         do {
             var opened: Opened?
             do {
@@ -170,12 +185,14 @@ public final class TitleModel {
                 meta = try await own.backend.meta()
             } catch let error as ApiError where !error.signedOut && opened?.backend.title.isSeries == false && !(card?.name ?? "").isEmpty {
                 // The card says enough to play the film.
+                titleAway = error.isAway
             }
             guard let opened else { return }
             backend = opened.backend
             try await arrive(opened)
         } catch is CancellationError {
         } catch {
+            titleAway = (error as? ApiError)?.isAway == true
             phase = .failed(texts("tv_load_error"))
         }
     }
@@ -362,6 +379,7 @@ public final class TitleModel {
         raws = search.raws
         asking = !search.done
         silent = search.silent
+        sourcesAway = search.done && search.failure?.isAway == true
         sourcesFailed = search.done && search.raws.isEmpty && (search.failure != nil || !silent.isEmpty)
         proceed()
     }

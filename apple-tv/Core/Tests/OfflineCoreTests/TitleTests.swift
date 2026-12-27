@@ -262,6 +262,46 @@ import XCTest
         XCTAssertEqual(page.phase, .failed(english("tv_load_error")))
     }
 
+    func testAFilmOpenedWithoutTheServerIsReadWhenItReturns() async {
+        for line in ["GET /api/meta/movie/tt1", "GET /api/stream-sources/movie/tt1", "GET /api/local-streams/movie/tt1"] { server.on(line) { _ in throw ApiError.unreachable } }
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()), card: Card(id: "1", kind: "movie", name: "From the card", way: .title(TitleRef("movie", "tt1"), nil, Origin())))
+        await until("asked") { !page.asking }
+        XCTAssertEqual(page.phase, .ready)
+        XCTAssertEqual(page.name, "From the card")
+        XCTAssertTrue(page.away)
+        film([good, other])
+        await page.again()
+        XCTAssertEqual(page.name, "Film")
+        await until("whole") { page.isWhole }
+        XCTAssertFalse(page.away)
+        XCTAssertEqual(page.current?.id, "good")
+    }
+
+    func testATitleThatFailedWithoutTheServerIsReadWhenItReturns() async {
+        server.on("GET /api/meta/movie/tt1") { _ in throw ApiError.unreachable }
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        XCTAssertEqual(page.phase, .failed(english("tv_load_error")))
+        XCTAssertTrue(page.away)
+        film([good])
+        await page.again()
+        XCTAssertEqual(page.phase, .ready)
+        XCTAssertFalse(page.away)
+    }
+
+    /// A refusal is an answer, and a source the person has chosen needs no others.
+    func testOnlyASilentServerIsWaitedFor() async {
+        film([good, stream("own", kind: "library")])
+        server.on("GET /api/streams/movie/tt1?addon=one", [:], status: 502)
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("refused") { !page.asking }
+        XCTAssertFalse(page.away)
+        server.on("GET /api/streams/movie/tt1?addon=one") { _ in throw ApiError.unreachable }
+        page.retrySources()
+        await until("silent") { page.away }
+        page.choose(page.sources[0])
+        XCTAssertFalse(page.away)
+    }
+
     // The square buttons
 
     func testTheStatusIsChosenAtOnceAndTakenBackWhenItFails() async {

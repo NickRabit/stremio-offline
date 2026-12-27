@@ -248,13 +248,7 @@ struct LoadFailed: View {
             FocusButton(session.texts("tv_try_again"), .primary) { focus = .waiting; retry() }.focused($focus, equals: .retry)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task {
-            var away = false, wait = 5
-            while (try? await Task.sleep(for: .seconds(wait))) != nil {
-                if (try? await session.client.status()) == nil { away = true } else if away { return retry() }
-                wait = min(60, wait * 2)
-            }
-        }
+        .task { if await session.serverReturns() { retry() } }
     }
 }
 
