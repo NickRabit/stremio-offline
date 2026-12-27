@@ -27,6 +27,8 @@ export interface ScoredHit {
   partConflict?: boolean;
   /** The best name match came from one half of a spaced split, never from the whole name. */
   sideMatch?: boolean;
+  /** A file inside the folder names another year or installment than the candidate. */
+  fileConflict?: "year" | "part";
 }
 
 /** A scan result for one title unit. An entry without an id is the memory of a
@@ -160,6 +162,8 @@ export const MATCH_RULE_VERSION = 8;
 
 /** The lowest score a single candidate can carry and still be bound without a person's word. */
 export const AUTO_ACCEPT_MIN_SCORE = 85;
+/** Tags that tell two productions apart. Any other one ("CZ") may just as well be a language. */
+const PRODUCTION_COUNTRIES = new Set(["US", "UK", "GB", "AU", "NZ", "CA", "IE", "ZA", "IN"]);
 
 export function levenshtein(a: string, b: string): number {
   if (a === b) return 0;
@@ -220,7 +224,7 @@ function votesOf(item: MetaItem): number {
 }
 
 /** A candidate nobody could have watched yet: the file in front of the user is not it. */
-function releasedInFuture(item: MetaItem, now = Date.now()): boolean {
+export function releasedInFuture(item: MetaItem, now = Date.now()): boolean {
   const released = item.released;
   if (typeof released !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(released)) return false;
   return released > new Date(now).toISOString().slice(0, 10);
@@ -368,6 +372,8 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
       score -= 40;
       autoEligible = false;
     }
+  } else if (parsedYear != null && itemYear == null) {
+    score -= 10;
   }
   if (expectedKind && item.type && item.type !== expectedKind) {
     score -= 25;
@@ -389,6 +395,36 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
     ...(partConflict ? { partConflict: true } : {}),
     ...(bestSide ? { sideMatch: true } : {}),
   };
+}
+
+/** What the folder's own files say against a candidate: another year, or another installment of
+ *  the name they share with the folder. Such a hit is a proposal, never a binding. */
+export function againstFiles(unit: TitleUnit, hit: ScoredHit): ScoredHit {
+  if (unit.kind !== "movie" || isVideo(posixBase(unit.key))) return hit;
+  const folderTitle = parseMediaPath(posixBase(unit.key)).title;
+  const folderWords = folderTitle.split(/\s+/).filter(Boolean);
+  const candidateYear = yearFromMeta(hit.item);
+  const candidateParts = candidateTitles(hit.item).map((title) => partSignature(title, true));
+  for (const sample of unit.sampleFiles) {
+    const base = posixBase(sample);
+    if (isExtraName(base)) continue;
+    const stem = base.replace(/\.[^.]+$/, "");
+    const parsed = parseMediaName(stem);
+    if (!parsed.title) continue;
+    if (parsed.year != null && candidateYear != null
+      && parsed.year !== candidateYear && Math.abs(parsed.year - candidateYear) > 2
+      && !folderWords.includes(String(parsed.year))) {
+      return { ...hit, autoEligible: false, fileConflict: "year" };
+    }
+    // Behind the year come release words, and a lone "v" among them is no Roman five.
+    const fileTitle = parsed.year == null ? parsed.title : parseMediaName(stem.slice(0, stem.lastIndexOf(String(parsed.year)))).title;
+    if (partSignature(fileTitle, true) && stripPartMarkers(normalizeTitle(fileTitle)) === stripPartMarkers(normalizeTitle(folderTitle))
+      && partConflictBetween(fileTitle, candidatePart(hit.item))
+      && candidateParts.every((part) => partConflictBetween(fileTitle, part))) {
+      return { ...hit, autoEligible: false, fileConflict: "part" };
+    }
+  }
+  return hit;
 }
 
 export function parsedFromRemoteItem(item: {
@@ -458,7 +494,7 @@ export function autoAccept(
   nowYear = new Date().getFullYear(),
   options: { country?: string } = {},
 ): ScoredHit | undefined {
-  const ranked = hits.filter((hit) => hit.autoEligible).sort((a, b) =>
+  const ranked = hits.filter((hit) => hit.autoEligible && !wrongCountry(hit.item, options.country)).sort((a, b) =>
     b.score - a.score || Number(Boolean(a.sideMatch)) - Number(Boolean(b.sideMatch)) || votesOf(b.item) - votesOf(a.item));
   const top = ranked[0];
   if (!top || top.score < AUTO_ACCEPT_MIN_SCORE || top.titleSimilarity < 0.90) return undefined;
@@ -466,7 +502,9 @@ export function autoAccept(
   const close = ranked.filter((hit) => top.score - hit.score < 15 && hit.titleSimilarity >= 0.90);
   // A rival that only half of a name explains is weaker evidence than the whole-name match on
   // top, so it does not stand in its way.
-  const rivals = close.filter((hit) => hit.item.id !== top.item.id && !hit.sideMatch && !foreignCountry(hit.item, options.country));
+  const rivals = close.filter((hit) =>
+    hit.item.id !== top.item.id && !hit.sideMatch && !foreignCountry(hit.item, options.country)
+    && !(top.yearDelta === 0 && hit.yearDelta === undefined));
   if (!rivals.length) return top;
   // Two namesakes are told apart by how many people know them, never by which one is newer:
   // the title the file means is the one with an audience, the other ten times smaller.
@@ -488,13 +526,19 @@ function foreignCountry(item: MetaItem, country: string | undefined): boolean {
   });
 }
 
+/** Whether the country a name states speaks against this very title. */
+export function wrongCountry(item: MetaItem, country: string | undefined): boolean {
+  const tag = String(country ?? "").toUpperCase();
+  return PRODUCTION_COUNTRIES.has(tag) && foreignCountry(item, tag);
+}
+
 /** Below this the best hit is noise -- offering it would only teach the user to distrust the list. */
 export const SUGGESTION_MIN_SCORE = 60;
 
 /** The hits a proposal is argued from, most trusted first: the ones worth showing, a whole
  *  name on a tie ahead of a half of it, and among equals the better known one. */
 function rankedHits(hits: ScoredHit[]): ScoredHit[] {
-  return hits.filter((hit) => hit.autoEligible || hit.partConflict || releasedInFuture(hit.item))
+  return hits.filter((hit) => hit.autoEligible || hit.partConflict || hit.fileConflict || releasedInFuture(hit.item))
     .sort((a, b) =>
       b.score - a.score || Number(Boolean(a.sideMatch)) - Number(Boolean(b.sideMatch)) || votesOf(b.item) - votesOf(a.item));
 }
@@ -568,11 +612,11 @@ export function pickSuggestion(hits: ScoredHit[], minScore = SUGGESTION_MIN_SCOR
   // that number gets said out loud instead of hiding behind 100%.
   const reason: SuggestionReason | undefined = competingHits(ranked).length
     ? "ambiguous"
-    : top.partConflict
+    : top.partConflict || top.fileConflict === "part"
       ? "part"
       // Only a year the file actually states can disagree: a missing file year is not a
       // conflict, it is just a title whose release the file never wrote down.
-      : ranked.some((hit) => (hit.yearDelta ?? 0) > 0) ? "year" : undefined;
+      : top.fileConflict === "year" || ranked.some((hit) => (hit.yearDelta ?? 0) > 0) ? "year" : undefined;
   const alternatives = alternativesOf(ranked, top, minScore);
   const poster = typeof top.item.poster === "string" && top.item.poster ? top.item.poster : undefined;
   return {
@@ -731,6 +775,22 @@ export function unmatchAt(records: Record<string, LibraryMetaRecord>, relative: 
     next[relative] = { type: previous.type, id: "", source: previous.source ?? "user", skipLookup: true, unmatched: true };
   }
   return next;
+}
+
+/** Removing a match is a person's answer, as turning a proposal down is: a title left without a
+ *  binding by it is not searched again on its own. */
+export function rememberUnmatch(
+  before: Record<string, LibraryMetaRecord>,
+  records: Record<string, LibraryMetaRecord>,
+  suggestions: Record<string, LibrarySuggestion>,
+  unit: TitleUnit,
+  nfo?: string,
+): Record<string, LibrarySuggestion> {
+  if (!knownTitleForUnit(unit, before)?.id || knownTitleForUnit(unit, records)?.id) return suggestions;
+  return {
+    ...suggestions,
+    [unit.key]: { ...scanMiss(unit.kind, undefined, true), ...(nfo ? { nfo } : {}) },
+  };
 }
 
 /** Turns one path's "keep out of matching" or "keep out of the mosaic" flag on and off. A

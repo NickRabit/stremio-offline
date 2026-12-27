@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  autoAccept, browseMeta, cacheFieldsFromMeta, clipText, dropKeyed, episodeKey, episodeNumberOf, episodesFromMeta, isExtraName,
+  againstFiles, autoAccept, browseMeta, cacheFieldsFromMeta, clipText, dropKeyed, episodeKey, episodeNumberOf, episodesFromMeta, isExtraName,
   folderMosaicUnits, knownEntryForUnit, knownTitleOf, knownTitleForUnit, lookupSkipped, mosaicSkipped, matchKeyFor, mosaicIdentities, needsReevaluation, parseUnit, pendingSuggestionKeys, pinInherited, matchStatus, needsBackfill, needsEpisodes, needsRefresh, pickSuggestion, remapKeyed, scanMiss, unitFor,
-  scannedRecently, scanSkipReason, scoreHit, normalizeTitle, dropAutomaticInside, staleSuggestionKeys, staleScanRecordKeys, suggestionFor, suggestionForUnit, titlePartConflict, titleUnits, unmatchAt, viewMeta, withSkipFlag, parsedFromRemoteItem,
+  scannedRecently, scanSkipReason, scoreHit, normalizeTitle, dropAutomaticInside, staleSuggestionKeys, staleScanRecordKeys, suggestionFor, suggestionForUnit, titlePartConflict, titleUnits, unmatchAt, viewMeta, withSkipFlag, parsedFromRemoteItem, rememberUnmatch, wrongCountry,
   MATCH_RULE_VERSION, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit,
 } from "./library-match.js";
 import { fileMayUseFolderArtwork } from "./artwork.js";
@@ -17,6 +17,7 @@ const keys = (files: string[]) => titleUnits(files.map(file)).map((unit) => `${u
 const meta = (name: string, year: string | number | undefined, type: string, id = name): MetaItem => ({
   id, type, name, ...(year != null ? { releaseInfo: String(year) } : {}),
 });
+const only = (names: string[]) => titleUnits(names.map(file))[0]!;
 
 test("movie folder, season series, and an unrelated collection", () => {
   assert.deepEqual(
@@ -488,6 +489,29 @@ test("a country tag tells two series of the same name apart", () => {
     "without the country the two namesakes stay ambiguous");
 });
 
+test("only a production-country tag may reject the winning candidate", () => {
+  const office = parseMediaPath("The Office (UK)");
+  const us = { id: "tt-us", type: "series", name: "The Office", releaseInfo: "2005", originCountry: ["US"] };
+  assert.equal(wrongCountry(us, office.country), true);
+  assert.equal(autoAccept([scoreHit(office, us, "series")], undefined, { country: office.country }), undefined,
+    "the US series is not the UK one");
+
+  const czech = parseMediaPath("Heat (CZ)");
+  assert.equal(wrongCountry(meta("Heat", 1995, "movie"), czech.country), false,
+    "a language tag is not a country that rejects the film");
+});
+
+test("a year the file states penalises a candidate with no year, but does not make an exact match ambiguous", () => {
+  const parsed = parseMediaPath("Heat (1995)");
+  const withoutYear = scoreHit(parsed, meta("Heat", undefined, "movie", "tt-no-year"), "movie");
+  assert.equal(withoutYear.score, 90);
+  assert.equal(withoutYear.autoEligible, true);
+
+  const exact = scoreHit(parsed, meta("Heat", 1995, "movie", "tt-exact"), "movie");
+  assert.equal(autoAccept([exact, withoutYear])?.item.id, "tt-exact",
+    "a candidate that states no year is not a rival of the one the file states");
+});
+
 test("a candidate's subtitle does not hide a matching head", () => {
   const parsed = parseMediaPath("Borat Subsequent Moviefilm");
   const hit = scoreHit(parsed, {
@@ -762,6 +786,25 @@ test("unmatching a file inside a matched folder leaves a sentinel, not the paren
   // Exclusion from matching survives the unmatch.
   const excluded = unmatchAt({ ...records, [key]: { type: "movie", id: "tt2", skipLookup: true } }, key);
   assert.equal(excluded[key]?.skipLookup, true);
+});
+
+test("unmatching the last binding of a unit remembers a dismissal under its key", () => {
+  const unit: TitleUnit = {
+    key: "Heat", kind: "movie", relative: "Heat", sampleFiles: ["Heat/Heat.mkv"], nfoFiles: ["Heat/movie.nfo"],
+  };
+  const suggestions: Record<string, LibrarySuggestion> = { other: scanMiss("movie") };
+  const bound = { Heat: { type: "movie", id: "tt0113277", source: "user" as const } };
+  const remembered = rememberUnmatch(bound, {}, suggestions, unit, "abc123");
+  assert.equal(suggestions.Heat, undefined, "the input is not changed");
+  assert.equal(remembered.Heat?.dismissed, true);
+  assert.equal(remembered.Heat?.nfo, "abc123");
+  assert.equal(remembered.other, suggestions.other);
+
+  assert.equal(rememberUnmatch(bound, bound, suggestions, unit, "abc123"), suggestions,
+    "a binding left on the unit keeps the old proposal state");
+  const episode = { "Heat/Heat.mkv": bound.Heat };
+  assert.equal(rememberUnmatch(episode, {}, suggestions, unit), suggestions,
+    "a title that had no match of its own was not turned down");
 });
 
 test("a weak hit is no suggestion and a fruitless search is remembered", () => {
@@ -1066,6 +1109,61 @@ test("the whole name is scored, so a localized title meets its own spelling", ()
   assert.ok(hit.titleSimilarity >= 0.95, `expected a near-exact name, got ${hit.titleSimilarity}`);
   assert.ok(hit.score >= 95, `expected a high score, got ${hit.score}`);
   assert.equal(hit.autoEligible, true, "the whole title won the comparison, not a weaker half");
+});
+
+test("the name cut out of a bilingual title is only a half", () => {
+  const parsed = parseUnit(only(["Alita - Bojový Anděl/Alita - Bojový Anděl.mkv"]));
+  const short = scoreHit(parsed, meta("Alita", 2019, "movie", "tt-short"), "movie");
+  assert.equal(short.sideMatch, true);
+  assert.equal(autoAccept([short]), undefined, "the half alone does not bind a film named just Alita");
+
+  const full = scoreHit(parsed, {
+    id: "tt-alita", type: "movie", name: "Alita: Bojový anděl", originalTitle: "Alita: Battle Angel", releaseInfo: "2019",
+  }, "movie");
+  assert.equal(autoAccept([full])?.item.id, "tt-alita", "both halves still name the whole film");
+});
+
+test("files inside a folder can contradict the candidate year or installment", () => {
+  const heat = only(["Heat (1995)/Heat.2021.mkv"]);
+  const heat1995 = againstFiles(heat, scoreHit(parseUnit(heat), meta("Heat", 1995, "movie", "tt-1995"), "movie"));
+  assert.equal(heat1995.fileConflict, "year");
+  assert.equal(heat1995.autoEligible, false);
+  assert.equal(pickSuggestion([heat1995])?.reason, "year");
+  const heat2021 = againstFiles(heat, scoreHit(parseUnit(heat), meta("Heat", 2021, "movie", "tt-2021"), "movie"));
+  assert.equal(autoAccept([heat1995, heat2021]), undefined, "neither year can bind the self-contradicting folder");
+
+  const rocky = only(["Rocky/Rocky.II.mkv"]);
+  const rockyOne = againstFiles(rocky, scoreHit(parseUnit(rocky), meta("Rocky", 1976, "movie", "tt-rocky"), "movie"));
+  assert.equal(rockyOne.fileConflict, "part");
+  assert.equal(autoAccept([rockyOne]), undefined);
+  assert.equal(pickSuggestion([rockyOne])?.reason, "part");
+
+  const dune = only(["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv"]);
+  const oldDune = againstFiles(dune, scoreHit(parseUnit(dune), meta("Dune", 1984, "movie", "tt-dune-old"), "movie"));
+  const newDune = againstFiles(dune, scoreHit(parseUnit(dune), meta("Dune", 2021, "movie", "tt-dune-new"), "movie"));
+  assert.equal(oldDune.fileConflict, "year");
+  assert.equal(newDune.fileConflict, "year");
+  assert.equal(autoAccept([oldDune, newDune]), undefined, "one Dune folder with both films names neither");
+});
+
+test("a lone letter among release words is no installment", () => {
+  const unit: TitleUnit = { key: "Danska divka", kind: "movie", relative: "Danska divka", sampleFiles: ["Danska divka/Danska-divka-2015-tit-cz-v-obraze.avi"] };
+  const hit = scoreHit(parseUnit(unit), { id: "tt0810819", type: "movie", name: "Dánská dívka", releaseInfo: "2015" }, "movie");
+  assert.equal(againstFiles(unit, hit), hit);
+});
+
+test("a file named differently from its folder and CD halves do not create conflicts", () => {
+  const iceAge = only(["Doba ledova 4/Ice.Age.Continental.Drift.mkv"]);
+  const iceAgeHit = scoreHit(parseUnit(iceAge), {
+    id: "tt-ice-age", type: "movie", name: "Ice Age: Continental Drift", originalTitle: "Doba ledova 4", releaseInfo: "2012",
+  }, "movie");
+  assert.equal(againstFiles(iceAge, iceAgeHit), iceAgeHit);
+  assert.equal(autoAccept([againstFiles(iceAge, iceAgeHit)])?.item.id, "tt-ice-age");
+
+  const saw = only(["Saw III/Saw.III.CD1.avi", "Saw III/Saw.III.CD2.avi"]);
+  const sawHit = scoreHit(parseUnit(saw), meta("Saw III", 2006, "movie", "tt-saw-3"), "movie");
+  assert.equal(againstFiles(saw, sawHit), sawHit);
+  assert.equal(autoAccept([againstFiles(saw, sawHit)])?.item.id, "tt-saw-3");
 });
 
 test("a localized name that states the part is agreement, not a conflict", () => {

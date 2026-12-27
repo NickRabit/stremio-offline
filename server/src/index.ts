@@ -53,7 +53,7 @@ import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
 import { furthestWatched, watchedUpTo, type ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
-import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
+import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearchPauseMs, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
 import { tmdbIds } from "./tmdb-ids.js";
 import type { StoredTitleStatus } from "./title-status.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
@@ -89,8 +89,8 @@ import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
 import { saveHandover, takeHandover } from "./playback-handover.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
-import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, matchKeyFor, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type ListedArt, type TitleKind, type TitleUnit } from "./library-match.js";
-import { besideNfo, NfoReader, resolveNfoIds, withNfoFiles, type NfoLocation } from "./library-nfo.js";
+import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, rememberUnmatch, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type ListedArt, type TitleKind, type TitleUnit } from "./library-match.js";
+import { besideNfo, NfoReader, nfoSignature, resolveNfoIds, withNfoFiles, type NfoLocation } from "./library-nfo.js";
 import { NfoWriter } from "./library-nfo-write.js";
 import { LibraryScan, prefixedAddonId } from "./library-scan.js";
 import { probe } from "./probe.js";
@@ -3861,6 +3861,7 @@ const libraryScan = new LibraryScan({
   // libraries the interface touched since the last run pay for it.
   browsed: () => new Set(browsedLibraries),
   metaTtlMs: metaTtlMs(),
+  searchPauseMs: tmdbSearchPauseMs,
   // The run has just rewritten the bindings, so the walks behind the next listing are primed
   // again. It runs in the background: the completion state is already saved and nobody is
   // waiting on the warm-up.
@@ -4074,7 +4075,9 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
   if (!resolved) throw new AppError("Invalid path.", "err.invalidPath");
   const requestKey = resolved.key;
   const files = await libraryFiles();
-  const unitKey = matchKeyFor(requestKey, files);
+  // The units of the scan and of the dialog, each library read by its own type.
+  const titleUnit = unitFor(requestKey, await libraryUnits());
+  const unitKey = titleUnit?.key ?? requestKey;
   const flag = typeof body.skipLookup === "boolean" ? { name: "skipLookup" as const, value: body.skipLookup }
     : typeof body.skipMosaic === "boolean" ? { name: "skipMosaic" as const, value: body.skipMosaic }
     : undefined;
@@ -4123,6 +4126,7 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
     change.stillMay?.();
     const request = relativeKeyIn(target.libraryId, requestKey);
     const unit = relativeKeyIn(target.libraryId, unitKey);
+    const bound = file.meta;
     if (!boundId) file.meta = unmatchAt(file.meta, request ?? target.relative);
     else {
       // A title bound on a folder owns everything inside it: the records and proposals the
@@ -4141,6 +4145,9 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
       if (request && request !== target.relative) delete file.meta[request];
     }
     for (const key of [target.relative, request, unit]) if (key) delete file.suggestions[key];
+    if (!boundId && titleUnit && unit) {
+      file.suggestions = rememberUnmatch(bound, file.meta, file.suggestions, { ...titleUnit, key: unit }, nfoSignature(titleUnit));
+    }
     Object.assign(episodes, episodeRows);
   });
   invalidateLibraryMeta();

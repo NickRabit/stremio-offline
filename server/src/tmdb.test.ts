@@ -6,7 +6,7 @@ import test from "node:test";
 import { AppError } from "./errors.js";
 import { flushLog, initLogger } from "./logger.js";
 import { outbound, OutboundError } from "./outbound.js";
-import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbSeasonRatings, tmdbSeriesFacts, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
+import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSearchPauseMs, tmdbSeasonAirDates, tmdbSeasonRatings, tmdbSeriesFacts, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
 import type { FetchLike } from "./debrid.js";
 
 const json = (body: unknown, status = 200) =>
@@ -690,6 +690,30 @@ test("a 429 with Retry-After stops asking for the next title instead of retrying
   assert.equal(calls, 1, "the wait the provider asked for is honoured, not retried per title");
   clearTmdbSearchPause();
   assert.deepEqual(await tmdbSearch("movie", "Fourth", config, async () => json({ results: [searchRow()] })).then((rows) => rows.length), 1);
+});
+
+test("a rate limit without a deadline pauses searches for ten seconds", async () => {
+  clearTmdbSearchPause();
+  try {
+    const outcome = { failed: false, refused: false };
+    assert.deepEqual(await tmdbSearch("movie", "Heat", config, async () => json({}, 429), { outcome }), []);
+    assert.equal(outcome.failed, true);
+    assert.ok(tmdbSearchPauseMs() > 9_000 && tmdbSearchPauseMs() <= 10_000);
+  } finally { clearTmdbSearchPause(); }
+});
+
+test("a refused search is distinct from a transport or rate-limit failure", async () => {
+  clearTmdbSearchPause();
+  for (const status of [401, 403]) {
+    const outcome: { failed: boolean; refused?: boolean } = { failed: false };
+    assert.deepEqual(await tmdbSearch("movie", "Heat", config, async () => json({}, status), { outcome }), []);
+    assert.equal(outcome.failed, true);
+    assert.equal(outcome.refused, true);
+  }
+
+  const malformed = { failed: false };
+  assert.deepEqual(await tmdbSearch("movie", "Heat", config, async () => json({}), { outcome: malformed }), []);
+  assert.equal(malformed.failed, true);
 });
 
 test("an external id lookup answers the IMDb id, or nothing when there is none", async () => {

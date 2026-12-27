@@ -14,7 +14,7 @@ export interface LibraryCandidate {
 
 export interface CandidateSearchOptions {
   /** Set when a provider failed rather than answered. */
-  outcome?: { failed: boolean };
+  outcome?: { failed: boolean; refused?: boolean };
   /** The query comes from a file's contents, which are kept out of the log. */
   quiet?: boolean;
 }
@@ -40,7 +40,7 @@ export interface LibraryCandidatesDeps {
   tmdb: () => TmdbConfig | undefined;
   /** Every configured addon; only the Cinemeta one is ever searched. */
   addons: () => AddonRecord[];
-  searchTmdb?: (kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean }) => Promise<MetaItem[]>;
+  searchTmdb?: (kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean; refused?: boolean }) => Promise<MetaItem[]>;
   searchCinemeta?: (addons: AddonRecord[], query: string, kind: TitleKind, outcome?: { failed: boolean }) => Promise<MetaItem[]>;
   externalId?: (kind: TitleKind, tmdbId: number, config: TmdbConfig) => Promise<TmdbExternalIdResult>;
   gallery?: (kind: TitleKind, id: string, config: TmdbConfig) => Promise<NonNullable<MediaInfo["gallery"]>>;
@@ -79,7 +79,7 @@ export class LibraryCandidates implements LibraryCandidateSource {
     return configured?.apiKey ? { ...configured, language } : undefined;
   }
 
-  private searchTmdbOf(kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean }): Promise<MetaItem[]> {
+  private searchTmdbOf(kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean; refused?: boolean }): Promise<MetaItem[]> {
     const search = this.deps.searchTmdb ?? ((type, text, cfg, when, result) =>
       tmdbSearch(type, text, cfg, undefined, { ...(when != null ? { year: when } : {}), ...(result ? { outcome: result } : {}) }));
     return search(kind, query, config, year, outcome);
@@ -141,8 +141,14 @@ export class LibraryCandidates implements LibraryCandidateSource {
     const config = this.tmdbConfig(language);
     if (config) {
       const ask = async (text: string, when?: number): Promise<LibraryCandidate[]> => {
+        const result: { failed: boolean; refused?: boolean } = { failed: false };
         try {
-          const items = await this.searchTmdbOf(kind, text, config, when, options.outcome);
+          const items = await this.searchTmdbOf(kind, text, config, when, result);
+          if (result.refused) {
+            if (options.outcome) options.outcome.refused = true;
+          } else if (result.failed) {
+            if (options.outcome) options.outcome.failed = true;
+          }
           return items.map((item) => ({ item, provider: "tmdb" as const }));
         } catch (error) {
           if (options.outcome) options.outcome.failed = true;

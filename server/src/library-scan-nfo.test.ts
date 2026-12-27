@@ -41,7 +41,7 @@ const harness = async (units: TitleUnit[], overrides: Partial<LibraryScanOpts> =
     units, enabled: true, busy: undefined as ScanPauseReason | undefined,
     files: {} as Record<string, string | Error>,
     titles: [INCEPTION, ISLAND, HEAT] as MetaItem[],
-    down: new Set<"title" | "search" | "one search" | "details">(),
+    down: new Set<"title" | "search" | "refused" | "one search" | "details">(),
     meta: {} as Record<string, LibraryMetaRecord>, suggestions: {} as Record<string, LibrarySuggestion>,
     opened: [] as string[], searches: [] as string[], unanswered: [] as string[],
   };
@@ -49,6 +49,7 @@ const harness = async (units: TitleUnit[], overrides: Partial<LibraryScanOpts> =
     searchLibraryCandidates: async (query, kind, _year, _language, _extra, options) => {
       state.searches.push(query);
       if (state.down.has("search")) { if (options?.outcome) options.outcome.failed = true; return []; }
+      if (state.down.has("refused")) { if (options?.outcome) options.outcome.refused = true; return []; }
       if (state.down.has("one search") && options?.outcome) options.outcome.failed = true;
       return state.titles.filter((item) => item.type === kind && query.toLowerCase().includes(item.name.toLowerCase()))
         .map((item) => ({ item: { ...item }, provider: "cinemeta" as const }));
@@ -181,7 +182,7 @@ test("an id nobody knows gives way to the title in the file, then to the name as
 });
 
 test("a provider that does not answer leaves the title for the next run", async () => {
-  for (const down of ["title", "search"] as const) {
+  for (const down of ["title", "search", "refused"] as const) {
     const unit = film("Shelf", "Unknown words.mkv", "movie.nfo");
     await using([unit], async ({ state, run }) => {
       state.files[unit.nfoFiles![0]!] = NFO;
@@ -361,7 +362,12 @@ test("what was dismissed once is never bound by a file, however late or by whom 
       state.suggestions[OPAQUE.key] = { ...scanMiss("movie", scannedAt, true), nfo: nfoSignature(OPAQUE) };
       await run(options);
       assert.equal(state.meta[OPAQUE.key], undefined, JSON.stringify(options));
-      assert.equal(state.suggestions[OPAQUE.key]?.id, "tt1375666");
+      if (!options.force && !("path" in options)) {
+        assert.equal(state.suggestions[OPAQUE.key]?.id, "", "an old dismissal is not reopened by age");
+        assert.equal(state.suggestions[OPAQUE.key]?.dismissed, true);
+      } else {
+        assert.equal(state.suggestions[OPAQUE.key]?.id, "tt1375666");
+      }
       await run({ force: true });
       assert.equal(state.meta[OPAQUE.key], undefined, "and a proposal nobody answered does not bind itself");
       assert.equal(state.suggestions[OPAQUE.key]?.id, "tt1375666");
@@ -386,7 +392,7 @@ test("a dismissal outlives a scan that could not read the file", async () => {
   }
 });
 
-test("a full scan nobody answered is made up for, although the title was dismissed", async () => {
+test("a failed forced scan keeps the title dismissed, so an automatic run does not retry it", async () => {
   await using([OPAQUE], async ({ state, run }) => {
     state.files[OPAQUE_NFO] = NFO;
     state.suggestions[OPAQUE.key] = { ...scanMiss("movie", undefined, true), nfo: nfoSignature(OPAQUE) };
@@ -394,8 +400,9 @@ test("a full scan nobody answered is made up for, although the title was dismiss
     await run({ force: true });
     assert.deepEqual(state.unanswered, [LIB]);
     state.down.clear();
-    assert.equal((await run({ automatic: true, libraryIds: [LIB] })).total, 1);
-    assert.equal(state.suggestions[OPAQUE.key]?.id, "tt1375666");
+    assert.equal((await run({ automatic: true, libraryIds: [LIB] })).total, 0);
+    assert.equal(state.suggestions[OPAQUE.key]?.id, "");
+    assert.equal(state.suggestions[OPAQUE.key]?.dismissed, true);
     assert.equal(state.meta[OPAQUE.key], undefined);
   });
 });

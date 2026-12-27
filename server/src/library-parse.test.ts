@@ -177,7 +177,7 @@ test("a scene name glued with hyphens is read field by field", () => {
 
 test("a name is compared and searched in every form worth trying", () => {
   assert.deepEqual(titleVariants(parseMediaName("Alita - Bojový Anděl")), [
-    { text: "Alita", side: false },
+    { text: "Alita", side: true },
     { text: "Alita - Bojový Anděl", side: false },
     { text: "Bojový Anděl", side: true },
   ]);

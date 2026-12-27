@@ -35,16 +35,24 @@ const service = (options: {
   externalIdFails?: boolean;
   gallery?: Array<{ url: string; kind: "poster" | "background" | "logo" }>;
   throwTmdb?: boolean;
+  refuseTmdb?: boolean;
   throwCinemeta?: boolean;
 } = {}) => {
   const calls: Calls = { tmdb: [], tmdbYears: [], cinemeta: [], external: [], gallery: [], logs: [] };
   const candidates = new LibraryCandidates({
     tmdb: () => options.tmdb,
     addons: () => options.addons ?? [cinemeta, pornhub],
-    searchTmdb: async (_kind, query, _config: TmdbConfig, year?: number) => {
+    searchTmdb: async (_kind, query, _config: TmdbConfig, year?: number, outcome?: { failed: boolean; refused?: boolean }) => {
       calls.tmdb.push(query);
       calls.tmdbYears.push(year);
       if (options.throwTmdb) throw new Error(`TMDB is down for ${query}`);
+      if (options.refuseTmdb) {
+        if (outcome) {
+          outcome.failed = true;
+          outcome.refused = true;
+        }
+        return [];
+      }
       return options.tmdbItems?.(query, year) ?? [];
     },
     searchCinemeta: async (_addons, query, kind) => {
@@ -277,4 +285,17 @@ test("a caller that asks is told which searches failed, and can keep its query o
   for (const options of [{ tmdb: config }, { tmdb: config, throwTmdb: true, throwCinemeta: true }, { addons: [] }]) {
     assert.doesNotMatch((await run(options, true)).logs, /Private/);
   }
+});
+
+test("a refused TMDB key is not a failed search when Cinemeta answers", async () => {
+  const { candidates } = service({
+    tmdb: config,
+    refuseTmdb: true,
+    cinemetaItems: () => [meta({ id: "tt0085549", name: "Flashdance", releaseInfo: "1983" })],
+  });
+  const outcome: { failed: boolean; refused?: boolean } = { failed: false };
+  const found = await candidates.searchLibraryCandidates("Flashdance", "movie", undefined, "en", [], { outcome });
+  assert.deepEqual(found.map((entry) => entry.item.id), ["tt0085549"]);
+  assert.equal(outcome.refused, true);
+  assert.equal(outcome.failed, false);
 });

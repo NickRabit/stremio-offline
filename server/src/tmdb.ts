@@ -73,10 +73,15 @@ export function clearTmdbCache(): void {
  *  asks about hundreds of them, and a 429 answered hundreds of times is what got it
  *  rate-limited in the first place. */
 const SEARCH_PAUSE_MAX_MS = 60_000;
+const SEARCH_PAUSE_DEFAULT_MS = 10_000;
 let searchPausedUntil = 0;
 
 /** Test seam only: forgets the Retry-After wait a 429 asked for. */
 export function clearTmdbSearchPause(): void { searchPausedUntil = 0; }
+
+export function tmdbSearchPauseMs(): number {
+  return Math.max(0, searchPausedUntil - Date.now());
+}
 
 const reasonOf = (error: unknown, secret?: string) => {
   if (error instanceof SyntaxError) return "Response body is not valid JSON.";
@@ -186,15 +191,16 @@ export async function tmdbSearch(
   query: string,
   config: TmdbConfig,
   fetchImpl: FetchLike = guardedFetch,
-  options: { year?: number; outcome?: { failed: boolean } } = {},
+  options: { year?: number; outcome?: { failed: boolean; refused?: boolean } } = {},
 ): Promise<MetaItem[]> {
   const trimmed = query.trim();
   if (!trimmed || (type !== "movie" && type !== "series")) return [];
-  const failed = (): MetaItem[] => {
+  const failed = (refused = false): MetaItem[] => {
     if (options.outcome) options.outcome.failed = true;
+    if (options.outcome && refused) options.outcome.refused = true;
     return [];
   };
-  if (Date.now() < searchPausedUntil) return failed();
+  if (tmdbSearchPauseMs() > 0) return failed();
   const yearParam: Record<string, string> = options.year != null
     ? (mediaType(type) === "movie" ? { year: String(options.year) } : { first_air_date_year: String(options.year) })
     : {};
@@ -213,9 +219,13 @@ export async function tmdbSearch(
     return failed();
   }
   if (!response.ok) {
+    if (response.status === 401 || response.status === 403) {
+      log("WARN", "TMDB search was refused", { operation: "search", type, status: response.status });
+      return failed(true);
+    }
     if (response.status === 429 || response.status === 503) {
-      const asked = tmdbRetryAfterMs(response);
-      if (asked > 0) searchPausedUntil = Date.now() + Math.min(asked, SEARCH_PAUSE_MAX_MS);
+      const asked = tmdbRetryAfterMs(response) || SEARCH_PAUSE_DEFAULT_MS;
+      searchPausedUntil = Date.now() + Math.min(asked, SEARCH_PAUSE_MAX_MS);
     }
     log("WARN", "TMDB search failed", { operation: "search", type, status: response.status, retryAfterMs: tmdbRetryAfterMs(response) });
     return failed();
@@ -226,7 +236,11 @@ export async function tmdbSearch(
     log("WARN", "TMDB answered with malformed JSON", { operation: "search", type, reason: reasonOf(error, config.apiKey) });
     return failed();
   }
-  return (body.results ?? []).flatMap((row) => {
+  if (!Array.isArray(body?.results)) {
+    log("WARN", "TMDB search answered without results", { operation: "search", type });
+    return failed();
+  }
+  return body.results.flatMap((row) => {
     const id = typeof row.id === "number" ? row.id : undefined;
     const name = mediaType(type) === "movie" ? row.title || row.original_title : row.name || row.original_name;
     if (id == null || !name) return [];

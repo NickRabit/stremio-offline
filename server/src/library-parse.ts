@@ -388,7 +388,10 @@ export function titleVariants(parsed: ParsedMedia): TitleVariant[] {
     seen.add(key);
     out.push({ text: value, side });
   };
-  add(parsed.query, false);
+  add(
+    parsed.query,
+    parsed.query !== parsed.title && bilingualQuery(parsed.title) === parsed.query,
+  );
   add(parsed.title, false);
   for (const side of titleSides(parsed.title)) {
     const normalized = variantKey(side);

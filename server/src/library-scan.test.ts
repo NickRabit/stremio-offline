@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { LibraryScan, PROGRESS_SAVE_MS, type LibraryScanOpts, type ScanPauseReason } from "./library-scan.js";
 import type { LibraryCandidate, LibraryCandidateSource } from "./library-candidates.js";
-import { MATCH_RULE_VERSION, type LibraryEpisodeRecord, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "./library-match.js";
+import { dropKeyed, MATCH_RULE_VERSION, rememberUnmatch, scanMiss, unmatchAt, type LibraryEpisodeRecord, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "./library-match.js";
 import type { MetaItem } from "./types.js";
 
 const movie = (key: string): TitleUnit => ({ key, kind: "movie", relative: key, sampleFiles: [`${key}/a.mkv`] });
@@ -28,9 +28,19 @@ const waitFor = async (pred: () => boolean | Promise<boolean>, ms = 2_000) => {
 };
 
 /** The trusted search the scan is handed: only these candidates can ever be bound. */
-type Search = (query: string, kind: "movie" | "series", year: number | undefined, extra?: string[]) => Promise<MetaItem[]>;
+type Search = (
+  query: string,
+  kind: "movie" | "series",
+  year: number | undefined,
+  extra?: string[],
+  outcome?: { failed: boolean; refused?: boolean },
+) => Promise<MetaItem[]>;
 
-const harness = async (overrides: Partial<LibraryScanOpts> & { search?: Search; gallery?: (candidate: LibraryCandidate) => Promise<Array<{ url: string; kind: "poster" | "background" | "logo" }>> } = {}) => {
+const harness = async (overrides: Partial<LibraryScanOpts> & {
+  search?: Search;
+  resolve?: LibraryCandidateSource["resolveSelected"];
+  gallery?: (candidate: LibraryCandidate) => Promise<Array<{ url: string; kind: "poster" | "background" | "logo" }>>;
+} = {}) => {
   const dataDir = await mkdtemp(path.join(tmpdir(), "stremio-scan-"));
   const store: {
     meta: Record<string, LibraryMetaRecord>;
@@ -46,15 +56,16 @@ const harness = async (overrides: Partial<LibraryScanOpts> & { search?: Search; 
   const metas: string[] = [];
   const frames: string[] = [];
   const galleries: Array<{ key: string; pictures: Array<{ url: string; kind: string }> }> = [];
+  const unanswered: string[] = [];
   let busy: ScanPauseReason | undefined;
   const search: Search = overrides.search ?? (async (query) => [hit(query)]);
   const candidates: LibraryCandidateSource = {
-    searchLibraryCandidates: async (query, kind, year, _language, extra) => {
+    searchLibraryCandidates: async (query, kind, year, _language, extra, options) => {
       searches.push(query);
       extraSearches.push(extra ?? []);
-      return (await search(query, kind, year, extra)).map((item) => ({ item, provider: "cinemeta" as const }));
+      return (await search(query, kind, year, extra, options?.outcome)).map((item) => ({ item, provider: "cinemeta" as const }));
     },
-    resolveSelected: async (candidate) => candidate.item,
+    resolveSelected: overrides.resolve ?? (async (candidate) => candidate.item),
     galleryOf: async (candidate) => (overrides.gallery ? overrides.gallery(candidate) : []),
   };
   const opts: LibraryScanOpts = {
@@ -81,10 +92,17 @@ const harness = async (overrides: Partial<LibraryScanOpts> & { search?: Search; 
   // implementation still shows up in `metas`.
   const scan = new LibraryScan({
     ...opts,
-    metadata: async (addons, type, id) => { metas.push(id); return opts.metadata(addons, type, id); },
+    metadata: async (addons, type, id, outcome) => {
+      metas.push(id);
+      return opts.metadata(addons, type, id, outcome);
+    },
+    onUnanswered: (libraryId) => {
+      unanswered.push(libraryId);
+      opts.onUnanswered?.(libraryId);
+    },
   });
   return {
-    dataDir, scan, store, posters, posterBackdrops, backdrops, deleted, searches, extraSearches, metas, frames, galleries,
+    dataDir, scan, store, posters, posterBackdrops, backdrops, deleted, searches, extraSearches, metas, frames, galleries, unanswered,
     setBusy: (value: ScanPauseReason | undefined) => { busy = value; },
     close: async () => { await scan.stop(); await rm(dataDir, { recursive: true, force: true }); },
   };
@@ -439,6 +457,52 @@ test("IMDb in the path is an exact metadata lookup without search", async () => 
   } finally { await h.close(); }
 });
 
+test("an id in a name cannot bind a different id or kind", async () => {
+  const wrongId = await harness({
+    units: async () => [movie("Heat {imdb-tt0113277}")],
+    metadata: async (_addons, _type, id) => ({ id: "tt9999999", type: "movie", name: "Heat" }),
+  });
+  try {
+    await wrongId.scan.start();
+    await waitFor(() => wrongId.scan.snapshot().status === "completed");
+    assert.equal(wrongId.store.meta["Heat {imdb-tt0113277}"], undefined);
+    assert.deepEqual(wrongId.searches, [], "a rejected id does not become a title search");
+  } finally { await wrongId.close(); }
+
+  const wrongKind = await harness({
+    units: async () => [movie("Heat {imdb-tt0113277}")],
+    metadata: async (_addons, type, id) => ({
+      id, type: type === "movie" ? "series" : "movie", name: "Heat",
+    }),
+  });
+  try {
+    await wrongKind.scan.start();
+    await waitFor(() => wrongKind.scan.snapshot().status === "completed");
+    assert.equal(wrongKind.store.meta["Heat {imdb-tt0113277}"], undefined);
+  } finally { await wrongKind.close(); }
+});
+
+test("a prefixed id in a name rejects another id under the same scheme", async () => {
+  const prefix = {
+    key: "tmdb", manifestUrl: "https://tmdb/manifest.json", role: "catalog" as const, enabled: true, globalSearch: false,
+    addedAt: "2024-01-01T00:00:00.000Z",
+    manifest: { id: "tmdb", name: "TMDB", version: "1", resources: ["catalog"], catalogs: [], idPrefixes: ["tmdb:"] },
+    downloadSettings: { movie: { subfolder: "", layout: "structured" as const }, series: { subfolder: "", layout: "structured" as const } },
+  };
+  const h = await harness({
+    units: async () => [movie("Heat {tmdb-42}")],
+    addons: () => [prefix],
+    metadata: async () => ({ id: "tmdb:43", type: "movie", name: "Heat" }),
+    search: async () => [],
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta["Heat {tmdb-42}"], undefined);
+    assert.deepEqual(h.searches, ["Heat"], "the rejected prefixed lookup falls back to the title");
+  } finally { await h.close(); }
+});
+
 test("missing paths skip and persist without an addon call", async () => {
   const h = await harness({ pathExists: async () => false });
   try {
@@ -609,14 +673,116 @@ test("an exact trusted candidate binds, and its gallery is saved beside the two 
   } finally { await h.close(); }
 });
 
-test("a provider that answers nothing leaves the title unbound and does not fail the run", async () => {
+test("a failed provider search leaves the title unanswered without failing the run", async () => {
   const h = await harness({ search: async () => { throw new Error("Cinemeta is down"); } });
   try {
     await h.scan.start();
     await waitFor(() => h.scan.snapshot().status === "completed");
-    assert.equal(h.scan.snapshot().failed, 0);
+    assert.equal(h.scan.snapshot().failed, 1);
+    assert.equal(h.scan.snapshot().error, undefined, "the run still completes");
     assert.equal(h.scan.snapshot().matched, 0);
     assert.equal(h.store.meta.Foo, undefined);
+    assert.equal(h.store.suggestions.Foo, undefined, "an outage is not remembered as a miss");
+    assert.deepEqual(h.unanswered, [""]);
+  } finally { await h.close(); }
+});
+
+test("a failed candidate detail is unanswered even without an NFO file", async () => {
+  const h = await harness({
+    metadata: async (_addons, _type, _id, outcome) => {
+      if (outcome) outcome.failed = true;
+      return null;
+    },
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.scan.snapshot().failed, 1);
+    assert.equal(h.store.meta.Foo, undefined);
+    assert.equal(h.store.suggestions.Foo, undefined);
+    assert.deepEqual(h.unanswered, [""]);
+  } finally { await h.close(); }
+});
+
+test("a failed selected identity is unanswered even when the candidate year agrees", async () => {
+  const h = await harness({
+    units: async () => [movie("Heat (1995)")],
+    search: async () => [{ id: "tt0113277", type: "movie", name: "Heat", releaseInfo: "1995" }],
+    resolve: async (candidate, _kind, _language, outcome) => {
+      assert.ok(outcome, "the selected identity always receives an outcome");
+      outcome.failed = true;
+      return candidate.item;
+    },
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta["Heat (1995)"], undefined);
+    assert.equal(h.store.suggestions["Heat (1995)"], undefined);
+    assert.deepEqual(h.unanswered, [""]);
+  } finally { await h.close(); }
+});
+
+test("a failed search does not discard a candidate whose stated year agrees", async () => {
+  const h = await harness({
+    units: async () => [movie("Heat (1995)")],
+    search: async (_query, _kind, _year, _extra, outcome) => {
+      assert.ok(outcome, "the chosen candidate always receives the search outcome");
+      outcome.failed = true;
+      return [{ id: "tt0113277", type: "movie", name: "Heat", releaseInfo: "1995" }];
+    },
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta["Heat (1995)"]?.id, "tt0113277");
+    assert.equal(h.scan.snapshot().failed, 0);
+  } finally { await h.close(); }
+});
+
+test("a refused TMDB search still uses Cinemeta and remembers a genuine miss", async () => {
+  const h = await harness({
+    units: async () => [movie("Foo"), movie("Bar")],
+    search: async (query, _kind, _year, _extra, outcome) => {
+      assert.ok(outcome, "identify always passes the provider outcome");
+      outcome.refused = true;
+      outcome.failed = false;
+      return query === "Foo" ? [hit("Foo")] : [];
+    },
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta.Foo?.id, "tt1");
+    assert.equal(h.store.suggestions.Bar?.id, "");
+    assert.equal(h.store.suggestions.Bar?.dismissed, undefined);
+    assert.equal(h.scan.snapshot().failed, 0);
+  } finally { await h.close(); }
+});
+
+test("a rate-limit pause waits once for that title and retries with a fresh outcome", async () => {
+  let calls = 0;
+  const times: number[] = [];
+  const h = await harness({
+    searchPauseMs: () => 30,
+    search: async (query, _kind, _year, _extra, outcome) => {
+      calls += 1;
+      times.push(Date.now());
+      if (calls === 1) {
+        assert.ok(outcome, "identify always passes the provider outcome");
+        outcome.failed = true;
+        return [];
+      }
+      if (outcome) assert.equal(outcome.failed, false, "the retry gets a fresh outcome");
+      return [hit(query)];
+    },
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(calls, 2);
+    assert.ok(times[1]! - times[0]! >= 25);
+    assert.equal(h.store.meta.Foo?.id, "tt1");
   } finally { await h.close(); }
 });
 
@@ -768,6 +934,111 @@ test("a series proposal stays a proposal when the episode lists cannot be read",
   } finally { await h.close(); }
 });
 
+test("episodes cannot confirm an unreleased series or one with the wrong part", async () => {
+  const show: TitleUnit = {
+    key: "Blue", kind: "series", relative: "Blue",
+    sampleFiles: [
+      "Blue/Season 1/Blue.S01E01.Magic.Xylophone.mkv",
+      "Blue/Season 1/Blue.S01E02.Hospital.mkv",
+    ],
+  };
+  const episodes = [
+    { season: 1, episode: 1, name: "Magic Xylophone" },
+    { season: 1, episode: 2, name: "Hospital" },
+  ];
+  const noMatch = [
+    { season: 1, episode: 1, name: "Unrelated" },
+    { season: 1, episode: 2, name: "Something Else" },
+  ];
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const unreleased = await harness({
+    units: async () => [show],
+    search: async () => [
+      { id: "tt-future", type: "series", name: "Blue", voteCount: 1000, released: tomorrow },
+      { id: "tt-one", type: "series", name: "Blue", voteCount: 1000 },
+      { id: "tt-two", type: "series", name: "Blue", voteCount: 1000 },
+    ],
+    metadata: async (_addons, _type, id) => ({ id, type: "series", name: "Blue", videos: id === "tt-future" ? episodes : noMatch }),
+  });
+  try {
+    await unreleased.scan.start();
+    await waitFor(() => unreleased.scan.snapshot().status === "completed");
+    assert.equal(unreleased.store.meta.Blue, undefined);
+    assert.equal(unreleased.metas.includes("tt-future"), false, "an unreleased candidate is not asked about at all");
+  } finally { await unreleased.close(); }
+
+  const wrongPart = await harness({
+    units: async () => [show],
+    search: async () => [
+      { id: "tt-one", type: "series", name: "Blue", voteCount: 1000 },
+      { id: "tt-two", type: "series", name: "Blue", voteCount: 1000 },
+      { id: "tt-sequel", type: "series", name: "Blue Part 2", voteCount: 1000 },
+    ],
+    metadata: async (_addons, _type, id) => ({ id, type: "series", name: "Blue", videos: id === "tt-sequel" ? episodes : noMatch }),
+  });
+  try {
+    await wrongPart.scan.start();
+    await waitFor(() => wrongPart.scan.snapshot().status === "completed");
+    assert.equal(wrongPart.store.meta.Blue, undefined);
+    assert.equal(wrongPart.metas.includes("tt-sequel"), false, "a conflicting installment is not evidence");
+  } finally { await wrongPart.close(); }
+});
+
+test("two copies of one episode and an unknown rival's list are not enough to confirm a series", async () => {
+  const copied: TitleUnit = {
+    key: "Blue", kind: "series", relative: "Blue",
+    sampleFiles: [
+      "Blue/Season 1/Blue.S01E01.Magic.Xylophone.mkv",
+      "Blue/Season 1/Blue.S01E01.1080p.Magic.Xylophone.mkv",
+    ],
+  };
+  const h = await harness({
+    units: async () => [copied],
+    search: async () => [
+      { id: "tt-one", type: "series", name: "Blue", voteCount: 1000 },
+      { id: "tt-two", type: "series", name: "Blue", voteCount: 1000 },
+    ],
+    metadata: async (_addons, _type, id) => ({
+      id, type: "series", name: "Blue",
+      videos: [{ season: 1, episode: 1, name: id === "tt-one" ? "Magic Xylophone" : "Unrelated" }],
+    }),
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta.Blue, undefined, "one numbered title copied twice is one proof");
+    assert.equal(h.store.suggestions.Blue?.id, "tt-one");
+  } finally { await h.close(); }
+
+  const unknown = await harness({
+    units: async () => [{
+      key: "Blue", kind: "series", relative: "Blue",
+      sampleFiles: [
+        "Blue/Season 1/Blue.S01E01.Magic.Xylophone.mkv",
+        "Blue/Season 1/Blue.S01E02.Hospital.mkv",
+      ],
+    }],
+    search: async () => [
+      { id: "tt-one", type: "series", name: "Blue", voteCount: 1000 },
+      { id: "tt-unknown", type: "series", name: "Blue", voteCount: 1000 },
+    ],
+    metadata: async (_addons, _type, id) => id === "tt-one"
+      ? {
+        id, type: "series", name: "Blue", videos: [
+          { season: 1, episode: 1, name: "Magic Xylophone" },
+          { season: 1, episode: 2, name: "Hospital" },
+        ],
+      }
+      : { id, type: "series", name: "Blue" },
+  });
+  try {
+    await unknown.scan.start();
+    await waitFor(() => unknown.scan.snapshot().status === "completed");
+    assert.equal(unknown.store.meta.Blue, undefined, "a rival with no episode list can still be the show");
+    assert.equal(unknown.store.suggestions.Blue?.id, "tt-one");
+  } finally { await unknown.close(); }
+});
+
 test("episode evidence is never asked for a movie", async () => {
   const h = await harness({
     units: async () => [movie("Blue")],
@@ -863,6 +1134,31 @@ test("a film in two CD halves is never measured against a namesake", async () =>
     assert.deepEqual(probed, [], "two halves are one identity already, and their length says nothing about it");
     assert.equal(h.store.meta["Lilo & Stitch"], undefined);
     assert.equal(h.store.suggestions["Lilo & Stitch"]?.reason, "ambiguous");
+  } finally { await h.close(); }
+});
+
+test("Rocky 2 stays a proposal even when its running time fits Rocky", async () => {
+  const probed: string[] = [];
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const h = await harness({
+    units: async () => [movie("Rocky 2")],
+    search: async () => [
+      { id: "tt-rocky", type: "movie", name: "Rocky", releaseInfo: "1976", voteCount: 10 },
+      { id: "tt-rocky-2", type: "movie", name: "Rocky II", releaseInfo: "1979", released: tomorrow, voteCount: 100 },
+    ],
+    metadata: async (_addons, _type, id) => ({
+      id, type: "movie", name: id === "tt-rocky" ? "Rocky" : "Rocky II",
+      runtime: id === "tt-rocky" ? 113 : 130,
+    }),
+    durationOf: async (key) => { probed.push(key); return 113 * 60; },
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta["Rocky 2"], undefined);
+    assert.equal(h.store.suggestions["Rocky 2"]?.id, "tt-rocky-2");
+    assert.equal(h.store.suggestions["Rocky 2"]?.reason, "ambiguous");
+    assert.deepEqual(probed, [], "another installment is never settled by the first film's length");
   } finally { await h.close(); }
 });
 
@@ -1068,6 +1364,79 @@ test("a dismissal survives a rule change and is never reconsidered", async () =>
     await h.scan.start();
     await waitFor(() => h.scan.snapshot().status === "completed" && h.scan.snapshot().total === 0);
     assert.deepEqual(h.searches, [], "a person's dismissal outranks a rule change");
+  } finally { await h.close(); }
+});
+
+test("a dismissal forty days ago is not searched by age", async () => {
+  const h = await harness({
+    units: async () => [movie("Foo")],
+    search: async () => [hit("Foo")],
+  });
+  try {
+    h.store.suggestions.Foo = {
+      ...scanMiss("movie", new Date(Date.now() - 40 * 86_400_000).toISOString(), true),
+    };
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.scan.snapshot().total, 0);
+    assert.deepEqual(h.searches, []);
+    assert.equal(h.store.suggestions.Foo?.dismissed, true);
+  } finally { await h.close(); }
+});
+
+test("an unmatched title stays dismissed through plain and automatic scans, but a scoped run may propose", async () => {
+  const unit = movie("lib_aaaaaaaa/Foo");
+  unit.sampleFiles = ["lib_aaaaaaaa/Foo/a.mkv"];
+  const bound: LibraryMetaRecord = {
+    type: "movie", id: "tt-old", source: "user", locked: true, matchedAt: new Date().toISOString(),
+  };
+  const before = { [unit.key]: bound };
+  const records = unmatchAt(before, unit.key);
+  const suggestions = rememberUnmatch(before, records, {}, unit);
+  assert.equal(suggestions[unit.key]?.dismissed, true);
+
+  const h = await harness({ units: async () => [unit] });
+  try {
+    h.store.meta = records;
+    h.store.suggestions = suggestions;
+    await h.scan.start({ libraryId: "lib_aaaaaaaa" });
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    await h.scan.start({ automatic: true, libraryIds: ["lib_aaaaaaaa"] });
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.searches, [], "neither a plain nor an automatic run asks about its dismissal");
+    assert.equal(h.store.meta[unit.key], undefined);
+
+    const scoped = await h.scan.start({ path: unit.key });
+    assert.equal(scoped.total, 1);
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.searches, ["Foo"], "asking for that one title searches it");
+    assert.equal(h.store.meta[unit.key], undefined, "and only proposes it");
+    assert.equal(h.store.suggestions[unit.key]?.reopened, true);
+
+    const withChild = { [unit.key]: h.store.suggestions[unit.key]!, [`${unit.key}/child.mkv`]: scanMiss("movie", undefined, true) };
+    assert.deepEqual(dropKeyed(withChild, unit.key), {}, "binding the unit clears its row");
+    assert.deepEqual(dropKeyed(withChild, "lib_aaaaaaaa"), {}, "binding the folder above clears it too");
+  } finally { await h.close(); }
+});
+
+test("forcing a dismissed search only proposes, and the next plain run binds nothing", async () => {
+  const h = await harness({
+    units: async () => [movie("Foo")],
+    search: async (query) => [{ ...hit(query), released: "2021-01-01" }],
+  });
+  try {
+    h.store.suggestions.Foo = scanMiss("movie", new Date(Date.now() - 40 * 86_400_000).toISOString(), true);
+    await h.scan.start({ force: true });
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta.Foo, undefined);
+    assert.equal(h.store.suggestions.Foo?.id, "tt1");
+    assert.equal(h.store.suggestions.Foo?.reopened, true);
+    assert.deepEqual(h.searches, ["Foo"]);
+
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta.Foo, undefined);
+    assert.deepEqual(h.searches, ["Foo"], "the fresh proposal is not searched again by a plain run");
   } finally { await h.close(); }
 });
 
