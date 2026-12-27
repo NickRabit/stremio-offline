@@ -1027,7 +1027,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
   .player-overlay .player-head{padding-top:max(8px,env(safe-area-inset-top));padding-right:max(8px,env(safe-area-inset-right));padding-left:max(12px,env(safe-area-inset-left))}
   .player-overlay .player-head strong{font-size:13px}
   .player-overlay .player-subtitles{font-size:min(calc(clamp(15px,calc(3vw / var(--ui-scale, 1)),22px) * var(--sub-scale, 1)),30px)}
-  .player-settings{right:max(8px,env(safe-area-inset-right));max-height:calc(100% - var(--player-bottom-height,120px) - 16px)}
+  .player-settings{right:max(8px,env(safe-area-inset-right));max-height:calc(100% - var(--player-bottom-height,120px) - 16px - env(safe-area-inset-top,0px))}
 }
 /* On an upright phone the panel takes the width of the picture instead of leaving a strip beside it. */
 @media(max-width:700px) and (orientation:portrait){

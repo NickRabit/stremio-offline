@@ -98,9 +98,8 @@ struct InsideFrame: View {
         let folded = browser.folded && mode != .tablet
         return VStack(spacing: 0) {
             topBar(geometry: window, mode: mode, navigation: navigation, safe: safe)
-                .modifier(Veil(cover: browser.cover))
+                .modifier(Veil(cover: browser.cover, away: folded))
                 .offset(y: folded ? -mode.top - safe.top : 0)
-                .accessibilityHidden(folded)
                 .zIndex(1)
             switch mode {
             case .tablet:
@@ -782,13 +781,14 @@ private struct AsTall: Layout {
 /// The web lays a dialog or a player over its bars, and a question only darkens them.
 private struct Veil: ViewModifier {
     let cover: Cover?
+    var away = false
 
     func body(content: Content) -> some View {
         content
             .overlay(Color(rgb: 0x030507, alpha: cover == .question ? 0.78 : 0))
             .opacity(cover == nil || cover == .question ? 1 : 0)
             .allowsHitTesting(cover == nil)
-            .accessibilityHidden(cover != nil)
+            .accessibilityHidden(cover != nil || away)
     }
 }
 
