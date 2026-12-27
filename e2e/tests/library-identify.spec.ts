@@ -24,6 +24,23 @@ test.beforeAll(async () => {
 
 const fixtureTile = (page: Page) => page.locator(".browse-item", { hasText: folderName });
 
+/** Binds the fixture film by hand, whatever an earlier test left on it, and takes the match away. */
+async function unmatchFixture(page: Page) {
+  await page.getByRole("button", { name: `Možnosti: ${folderName}` }).click();
+  const identify = page.getByRole("button", { name: "Přiřadit…" });
+  if (await identify.isVisible()) {
+    await identify.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("button", { name: /Zkušební film/ }).click();
+    await dialog.getByRole("button", { name: "Použít tento titul" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(fixtureTile(page).locator(".library-desc")).toContainText("Film, který existuje jen pro testy.");
+    await page.getByRole("button", { name: `Možnosti: ${folderName}` }).click();
+  }
+  await page.getByRole("button", { name: "Zrušit přiřazení" }).click();
+  await expect(fixtureTile(page).locator(".library-desc")).toHaveCount(0);
+}
+
 test("scan library matches the unique fixture folder", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Knihovna", exact: true }).click();
@@ -62,17 +79,13 @@ test("unmatch clears the description and Identify stays available", async ({ pag
   await expect(page.getByRole("button", { name: "Vyloučit z přiřazování" })).toBeVisible();
 });
 
-test("unmatch lets a later scan match again", async ({ page }) => {
+test("unmatch lasts through a later scan", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Knihovna", exact: true }).click();
-  await page.getByRole("button", { name: `Možnosti: ${folderName}` }).click();
-  if (await page.getByRole("button", { name: "Zrušit přiřazení" }).isVisible()) {
-    await page.getByRole("button", { name: "Zrušit přiřazení" }).click();
-  } else {
-    await page.keyboard.press("Escape");
-  }
+  await expect(fixtureTile(page)).toBeVisible();
+  await unmatchFixture(page);
   await scanLibrary(page);
-  await expect(fixtureTile(page).locator(".library-desc")).toContainText("Film, který existuje jen pro testy.");
+  await expect(fixtureTile(page).locator(".library-desc")).toHaveCount(0);
 });
 
 test("skip catalog lookup keeps the title unmatched through a scan", async ({ page }) => {
@@ -129,16 +142,12 @@ test("each episode of a matched series shows its own plot", async ({ page }) => 
   }
 });
 
-test("find metadata on one item matches just that item", async ({ page }) => {
+test("find metadata proposes an unmatched title again and leaves the match to a person", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Knihovna", exact: true }).click();
   await expect(fixtureTile(page)).toBeVisible();
+  await unmatchFixture(page);
   await page.getByRole("button", { name: `Možnosti: ${folderName}` }).click();
-  if (await page.getByRole("button", { name: "Zrušit přiřazení" }).isVisible()) {
-    await page.getByRole("button", { name: "Zrušit přiřazení" }).click();
-    await page.getByRole("button", { name: `Možnosti: ${folderName}` }).click();
-  }
-  await expect(fixtureTile(page).locator(".library-desc")).toHaveCount(0);
   // The search ends within milliseconds here and its summary replaces the first message, so the
   // page hears of the end only once that message was seen.
   let seen = () => {};
@@ -150,7 +159,7 @@ test("find metadata on one item matches just that item", async ({ page }) => {
   await page.getByRole("button", { name: "Najít metadata" }).click();
   await expect(page.getByText("Hledám metadata…")).toBeVisible();
   seen();
-  await expect(fixtureTile(page).locator(".library-desc")).toContainText("Film, který existuje jen pro testy.", { timeout: 20_000 });
+  await expect(fixtureTile(page).locator(".library-desc")).toContainText("Návrh Zkušební film", { timeout: 20_000 });
 });
 
 // A tile draws the address of the picture it holds when the listing answers, and the browser keeps
