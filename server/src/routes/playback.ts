@@ -286,6 +286,11 @@ const webkitPlayer = (req: express.Request): boolean => {
   return /AppleWebKit|AppleCoreMedia/.test(agent) && !/Chrome\/|Chromium\/|Edg\//.test(agent);
 };
 
+/** Apple's own player, in an app, an AirPlay receiver or a page. In a page it signs as the browser,
+ *  so what tells it from hls.js there is the header it adds to every HLS request. */
+const appleMediaPlayer = (req: express.Request): boolean =>
+  req.headers["x-playback-session-id"] !== undefined || /AppleCoreMedia/.test(String(req.headers["user-agent"] ?? ""));
+
 /** Writes the reader's bytes through `last` and ends the response; a read that fails or closes
  *  under it cuts the response instead. */
 const pipeShared = async (res: express.Response, read: SharedRead, reader: SharedReader, last: number): Promise<void> => {
@@ -876,7 +881,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     // After a transcode restart the client asks for the old generation for a while; a 404 is fine
     // for that, but repeated 404s on a live session mean playback has fallen apart.
     if (!directory) { log("DEBUG", "Segment from an unknown session or generation", { req: req.id, id: req.params.id, generation: req.params.generation, file: req.params.file }); return res.status(404).end(); }
-    const file = String(req.params.file);
+    const asked = String(req.params.file);
+    // AVPlayer refuses a PQ picture its master playlist does not announce (-12927), and announced it
+    // refuses it on a screen without HDR (-11868). The one media playlist behind it plays on both.
+    const file = asked === "master.m3u8" && appleMediaPlayer(req) && playback.pqPicture(sessionId) ? "index-0.m3u8" : asked;
     playback.fetched(sessionId, String(req.params.generation), file);
     const grant = airplayRequest(req);
     const receiverPlaylist = (text: string) => grant ? rewritePlaylist(text, (uri) => {

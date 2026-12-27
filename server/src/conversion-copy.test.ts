@@ -1,0 +1,137 @@
+import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { once } from "node:events";
+import { createReadStream } from "node:fs";
+import { chmod, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+import os from "node:os";
+import path from "node:path";
+import test, { type TestContext } from "node:test";
+import { promisify } from "node:util";
+import { hideEmptySampleTables } from "./init-segment.js";
+import { ffmpegPath } from "./media-tools.js";
+import { PlaybackManager, SerialOperations } from "./playback.js";
+
+const run = promisify(execFile);
+const encoders = await run(ffmpegPath(), ["-hide_banner", "-encoders"]).then(({ stdout }) => stdout, () => "");
+const needs = (encoder: string) => ({ skip: encoders.includes(encoder) ? false : `real FFmpeg with ${encoder} is not available` });
+
+const workDir = async (t: TestContext) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "conversion-copy-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+};
+
+const picture = ["-v", "error", "-f", "lavfi", "-i", "testsrc=size=320x180:rate=24", "-f", "lavfi", "-i", "sine=sample_rate=48000", "-t", "6", "-pix_fmt", "yuv420p"];
+
+/** Runs the server's own conversion of `file` to its end and returns the folder it wrote. */
+const convert = async (t: TestContext, dir: string, file: string, container: string, video: string) => {
+  const { size } = await stat(file);
+  const server = createServer((req, res) => {
+    const from = Number(/bytes=(\d+)-/.exec(req.headers.range ?? "")?.[1] ?? 0);
+    res.writeHead(req.headers.range ? 206 : 200, {
+      "accept-ranges": "bytes", "content-length": size - from,
+      ...(req.headers.range ? { "content-range": `bytes ${from}-${size - 1}/${size}` } : {}),
+    });
+    createReadStream(file, { start: from }).on("error", () => res.destroy()).pipe(res);
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const manager = new PlaybackManager(path.join(dir, "data")) as any;
+  manager.capabilitiesProbe = Promise.resolve();
+  manager.capabilityState = "ready";
+  manager.initialBurst = false;
+  manager.localUrl = () => `http://127.0.0.1:${(server.address() as AddressInfo).port}/film`;
+  const session: Record<string, any> = {
+    id: "copied", stream: { url: "https://cdn.example/film" },
+    capabilities: { h264: true, hevc: true, aac: true },
+    info: { container, duration: 6, video: { codec: video, pixelFormat: "yuv420p" }, audio: { codec: "aac" },
+      audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [] },
+    mode: "remux", generation: 0, offset: 0, hardware: false, audioTrack: 0, subtitleTrack: null,
+    requestedQuality: null, limit: null, quality: null, startedAt: Date.now(), lastAccess: Date.now(),
+    operations: new SerialOperations(), stopped: false, claimed: true,
+  };
+  manager.sessions.set(session.id, session);
+  t.after(() => manager.stop(session.id));
+  await manager.spawnAt(session, 0);
+  const child = session.process;
+  if (child && child.exitCode === null && child.signalCode === null) await once(child, "exit");
+  return { directory: session.directory as string, exitCode: child?.exitCode };
+};
+
+test("a transport stream with AAC in ADTS is copied to its end", needs("libx264"), async (t) => {
+  const dir = await workDir(t);
+  const file = path.join(dir, "film.ts");
+  await run(ffmpegPath(), [...picture, "-c:v", "libx264", "-preset", "ultrafast", "-g", "48", "-c:a", "aac", "-f", "mpegts", file]);
+  const { directory, exitCode } = await convert(t, dir, file, "mpegts", "h264");
+  assert.equal(exitCode, 0);
+  const playlist = await readFile(path.join(directory, "index-0.m3u8"), "utf8");
+  const seconds = [...playlist.matchAll(/#EXTINF:([\d.]+)/g)].reduce((sum, match) => sum + Number(match[1]), 0);
+  assert.ok(seconds > 5.5, `only ${seconds} s were written`);
+});
+
+test("an MP4 that marks its disposable pictures is handed over without an empty table of them", needs("libx265"), async (t) => {
+  const dir = await workDir(t);
+  const file = path.join(dir, "film.mp4");
+  await run(ffmpegPath(), [...picture, "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "log-level=error:keyint=48", "-tag:v", "hev1", "-c:a", "aac", file]);
+  assert.ok((await readFile(file)).includes("sdtp"), "the source has to carry the table");
+  const { directory, exitCode } = await convert(t, dir, file, "mov,mp4,m4a,3gp,3g2,mj2", "hevc");
+  assert.equal(exitCode, 0);
+  const init = await readFile(path.join(directory, "init.mp4"));
+  assert.ok(init.includes("hvc1"));
+  assert.equal(init.includes("sdtp"), false);
+});
+
+const box = (type: string, ...content: Buffer[]) => {
+  const body = Buffer.concat(content);
+  const head = Buffer.alloc(8);
+  head.writeUInt32BE(body.length + 8);
+  head.write(type, 4, "latin1");
+  return Buffer.concat([head, body]);
+};
+const initWith = (table: Buffer) => Buffer.concat([
+  box("ftyp", Buffer.from("iso5")),
+  box("moov", box("mvhd", Buffer.alloc(100)), box("trak", box("tkhd", Buffer.alloc(84)),
+    box("mdia", box("mdhd", Buffer.alloc(24)), box("minf", box("stbl", box("stsd", Buffer.from("sdtp")), table, box("stco", Buffer.alloc(8))))))),
+]);
+
+test("only an empty sample table is hidden, and nothing else in the file moves", async (t) => {
+  const file = path.join(await workDir(t), "init.mp4");
+  const empty = box("sdtp", Buffer.alloc(4));
+  await writeFile(file, initWith(empty));
+  await hideEmptySampleTables(file);
+  assert.deepEqual(await readFile(file), initWith(box("free", Buffer.alloc(4))));
+
+  const filled = initWith(box("sdtp", Buffer.alloc(9)));
+  await writeFile(file, filled);
+  await hideEmptySampleTables(file);
+  assert.deepEqual(await readFile(file), filled);
+
+  for (const broken of [Buffer.from("init"), initWith(empty).subarray(0, 150), Buffer.alloc(64)]) {
+    await writeFile(file, broken);
+    await hideEmptySampleTables(file);
+    assert.deepEqual(await readFile(file), broken);
+  }
+  await assert.rejects(hideEmptySampleTables(path.join(path.dirname(file), "missing.mp4")), { code: "ENOENT" });
+});
+
+test("a conversion hides the empty table before its address is handed over", { skip: process.platform === "win32" ? "Windows cannot run a script as the FFmpeg binary" : false }, async (t) => {
+  const dir = await workDir(t);
+  const fake = path.join(dir, "ffmpeg");
+  const file = path.join(dir, "film.mp4");
+  await writeFile(file, "film");
+  await writeFile(fake, `#!/usr/bin/env node
+const fs = require("fs"), path = require("path");
+const write = (name, data) => fs.writeFileSync(path.join(path.dirname(process.argv.at(-1)), name), data);
+write("init.mp4", Buffer.from("${initWith(box("sdtp", Buffer.alloc(4))).toString("base64")}", "base64"));
+write("seg-0-000000.m4s", "segment");
+write("index-0.m3u8", '#EXTM3U\\n#EXT-X-MAP:URI="init.mp4"\\n#EXTINF:6,\\nseg-0-000000.m4s\\n#EXT-X-ENDLIST\\n');
+`);
+  await chmod(fake, 0o755);
+  const before = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = fake;
+  t.after(() => { if (before === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = before; });
+  const { directory } = await convert(t, dir, file, "mov,mp4,m4a,3gp,3g2,mj2", "hevc");
+  assert.deepEqual(await readFile(path.join(directory, "init.mp4")), initWith(box("free", Buffer.alloc(4))));
+});

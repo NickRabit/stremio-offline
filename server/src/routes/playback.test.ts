@@ -108,6 +108,7 @@ const mount = async (remoteReadAhead = new RemoteReadAhead(), over: Partial<Play
       return { sidecarUrl: `/api/playback/${id}/sidecar.vtt?revision=r${seekId}&offset=0.000`, seekId };
     },
     directory: () => "/tmp/session-generation",
+    pqPicture: () => false,
     preview: async () => undefined,
     sidecar: async () => undefined,
     status: () => ({ generation: 1, conversion: "short", reached: 60 }),
@@ -936,6 +937,47 @@ test("a growing playlist is gzipped only when the request accepts it", async (t)
     assert.equal(refused.status, 200);
     assert.equal(refused.headers["content-encoding"], undefined);
     assert.equal(refused.body.toString(), playlist);
+  }
+});
+
+test("Apple's player is given the media playlist of a PQ picture in place of the master", async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "routes-playback-pq-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const media = '#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:2\n#EXT-X-MAP:URI="init.mp4"\n#EXTINF:2.000000,\nseg-0-000000.m4s\n';
+  await writeFile(path.join(directory, "index-0.m3u8"), media);
+  const harness = await mount(undefined, {
+    airplayAccess: { create: () => undefined, remove: () => undefined, url: (_id: string, url: string) => `${url}?airplay=${TOKEN}` } as unknown as AirPlayAccess,
+  });
+  t.after(harness.close);
+  harness.playback.directory = () => directory;
+  let pq = true;
+  harness.playback.pqPicture = (id: string) => id === ID && pq;
+  const master = async (headers: Record<string, string>, query = "") => {
+    const response = await fetch(`${harness.base}/api/playback/${ID}/3/master.m3u8${query}`, { headers: { "x-user": "ada", ...headers } });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("content-type") ?? "", /mpegurl/);
+    return response.text();
+  };
+  const safari = "Mozilla/5.0 (iPhone; CPU iPhone OS 16_6 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1";
+  const apple: Array<Record<string, string>> = [
+    { "user-agent": "AppleCoreMedia/1.0.0.22F76 (Apple TV; U; CPU OS 26_5 like Mac OS X; en_us)" },
+    { "user-agent": safari, "x-playback-session-id": "9C1B1C3E-0000-4000-8000-000000000000" },
+  ];
+  const others: Array<Record<string, string>> = [
+    { "user-agent": "okhttp/5.1.0" },
+    { "user-agent": safari },
+    { "user-agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36" },
+  ];
+  // FFmpeg fills the master in only when it exits; both states are answered alike.
+  for (const written of ["#EXTM3U\n", '#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=211200,RESOLUTION=1280x720,CODECS="hvc1.2.4.L93.B01,ec-3"\nindex-0.m3u8\n']) {
+    await writeFile(path.join(directory, "master.m3u8"), written);
+    pq = true;
+    for (const headers of apple) assert.equal(await master(headers), media);
+    assert.equal(await master(apple[0]!, `?airplay=${TOKEN}`),
+      media.replace("init.mp4", `init.mp4?airplay=${TOKEN}`).replace(".m4s", `.m4s?airplay=${TOKEN}`));
+    for (const headers of others) assert.match(await master(headers), /#EXT-X-STREAM-INF:[^\n]*\nindex-0\.m3u8/);
+    pq = false;
+    for (const headers of apple) assert.match(await master(headers), /#EXT-X-STREAM-INF:[^\n]*\nindex-0\.m3u8/);
   }
 });
 

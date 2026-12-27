@@ -246,7 +246,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.9.14;
+				MARKETING_VERSION = 0.9.15;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-Wl,-needed_framework,AVKit",
@@ -271,7 +271,7 @@
 					"$(inherited)",
 					"@executable_path/Frameworks",
 				);
-				MARKETING_VERSION = 0.9.14;
+				MARKETING_VERSION = 0.9.15;
 				OTHER_LDFLAGS = (
 					"$(inherited)",
 					"-Wl,-needed_framework,AVKit",
