@@ -269,7 +269,7 @@ test("a cancel while an approval is in flight leaves no session, and the next si
     expect(lateCookie).toContain(`${SESSION}=`);
     const lateToken = /stremio_offline_session=([^;]+)/.exec(lateCookie)![1]!;
 
-    await panel.locator("button:not(.primary)").click();
+    await panel.getByRole("button", { name: "Cancel" }).click();
     held.release();
     await expect(page.locator("form.login-card input[autocomplete='username']")).toBeVisible();
 
