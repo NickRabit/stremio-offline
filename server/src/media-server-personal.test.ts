@@ -43,10 +43,13 @@ class FakeServer {
     ts: { id: "ts", name: "Show", type: "series", providerIds: { imdb: "tt0903747" } },
     te1: { id: "te1", name: "Show · One", type: "episode", seriesId: "ts", season: 1, episode: 1, providerIds: {} },
     te2: { id: "te2", name: "Show · Two", type: "episode", seriesId: "ts", season: 1, episode: 2, providerIds: {} },
+    ue1: { id: "ue1", name: "Show · One", type: "episode", seriesId: "s1", season: 1, episode: 1, providerIds: {} },
+    ue2: { id: "ue2", name: "Show · Two", type: "episode", seriesId: "s1", season: 1, episode: 2, providerIds: {} },
   };
   ancestorsOf: Record<string, string[]> = {
     m1: ["remote-1"], s1: ["remote-1"], tm: ["remote-1"], tm2: ["remote-1"], ts: ["remote-1"],
     te1: ["remote-1", "ts"], te2: ["remote-1", "ts"],
+    ue1: ["remote-1", "s1"], ue2: ["remote-1", "s1"],
   };
   versionsOf: Record<string, Array<{ id: string; name?: string }>> = { m1: [{ id: "v1", name: "1080p" }, { id: "v2", name: "720p" }] };
   /** Every provider operation that ran, for the assertions about the shared window. */
@@ -362,6 +365,207 @@ test("an episode whose own flag is off can still remove the star it shows throug
       assert.equal(state.favorite, false, provider);
       assert.deepEqual(Object.keys(harness.store.userData(ADA).watchlist!), [], "the show's star is gone");
       assert.equal((await harness.personal.read(harness.admin, libraryId, "te1")).favorite, false);
+    });
+  }
+});
+
+test("an untitled show keeps one star on the show across its episodes", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.personal.patch(harness.admin, libraryId, "ue1", { favorite: true });
+
+      assert.equal(recordOf(harness, "s1")?.favorite, true, provider);
+      assert.equal(recordOf(harness, "ue1"), undefined);
+      assert.equal(recordOf(harness, "ue2"), undefined);
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "ue2")).favorite, true);
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "s1")).favorite, true);
+      assert.deepEqual(Object.keys(harness.store.userData(ADA).watchlist ?? {}), []);
+      const cards = await harness.personal.cards(harness.admin, { filter: "favorites" });
+      assert.deepEqual(cards.items.map(({ itemId, itemType }) => ({ itemId, itemType })), [{ itemId: "s1", itemType: "series" }]);
+
+      await harness.personal.patch(harness.admin, libraryId, "ue2", { favorite: false });
+      assert.equal(recordOf(harness, "s1")?.favorite, false);
+      assert.equal(recordOf(harness, "ue1"), undefined);
+      assert.equal(recordOf(harness, "ue2"), undefined);
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "ue1")).favorite, false);
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "s1")).favorite, false);
+    });
+  }
+});
+
+test("an old episode star is shared, removable from another episode, and replaced by one show star", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.personal.patch(harness.admin, libraryId, "ue1", { position: 10, duration: 100, final: true });
+      await harness.personal.patch(harness.admin, libraryId, "ue2", { position: 20, duration: 100, final: true });
+      await harness.store.update((state) => {
+        const map = state.userData![ADA]!.remoteMedia as Record<string, Record<string, unknown>>;
+        const first = Object.values(map).find((row) => row.itemId === "ue1")!;
+        first.favorite = true;
+      });
+
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "ue2")).favorite, true, provider);
+      const listed = await harness.personal.list(harness.admin);
+      const secondKey = recordOf(harness, "ue2")!.key;
+      assert.equal(listed.find((state) => state.key === secondKey)?.favorite, true);
+      assert.equal((await harness.personal.patch(harness.admin, libraryId, "ue2", { position: 30, duration: 100 })).favorite, true);
+
+      await harness.personal.patch(harness.admin, libraryId, "ue2", { favorite: false });
+      assert.equal(recordOf(harness, "ue1")?.favorite, false);
+      assert.equal(recordOf(harness, "ue2")?.favorite, false);
+      assert.equal(recordOf(harness, "s1"), undefined);
+
+      await harness.personal.patch(harness.admin, libraryId, "ue2", { favorite: true });
+      assert.equal(recordOf(harness, "s1")?.favorite, true);
+      assert.equal(recordOf(harness, "ue1")?.favorite, false);
+      assert.equal(recordOf(harness, "ue2")?.favorite, false);
+      const cards = await harness.personal.cards(harness.admin, { filter: "favorites" });
+      assert.deepEqual(cards.items.map(({ itemId, itemType }) => ({ itemId, itemType })), [{ itemId: "s1", itemType: "series" }]);
+    });
+  }
+});
+
+test("a favourite with playback fields keeps the fields on the episode and the star on an untitled show", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.personal.patch(harness.admin, libraryId, "ue1", { favorite: true, position: 42, duration: 120 });
+      assert.equal(recordOf(harness, "s1")?.favorite, true, provider);
+      assert.equal(recordOf(harness, "ue1")?.favorite, false);
+      assert.deepEqual(
+        { position: recordOf(harness, "ue1")?.position, duration: recordOf(harness, "ue1")?.duration },
+        { position: 42, duration: 120 },
+      );
+    });
+  }
+});
+
+test("a failed show read leaves an untitled show's star on the episode and shared with its siblings", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      delete harness.server.detailOf.s1;
+      forgetMetadata(harness);
+      await harness.personal.patch(harness.admin, libraryId, "ue1", { favorite: true });
+      assert.equal(recordOf(harness, "ue1")?.favorite, true, provider);
+      assert.equal(recordOf(harness, "s1"), undefined);
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "ue2")).favorite, true);
+    });
+  }
+});
+
+test("an untitled show's star stays within its own connection and account", async () => {
+  await withHarness(async (harness) => {
+    await harness.manager.patchLibrary(harness.admin, harness.libraryId, { allowedUsers: [BOB] });
+    await harness.personal.patch(harness.admin, harness.libraryId, "ue1", { favorite: true });
+    assert.equal((await harness.personal.read(harness.bob, harness.libraryId, "ue2")).favorite, false);
+
+    await harness.personal.patch(harness.admin, harness.embyLibraryId, "ue1", { favorite: true });
+    await harness.personal.patch(harness.bob, harness.libraryId, "ue1", { favorite: true });
+    await harness.personal.patch(harness.admin, harness.libraryId, "ue2", { favorite: false });
+
+    assert.equal(recordOf(harness, "s1")?.favorite, false);
+    assert.equal(recordOf(harness, "s1", BOB)?.favorite, true);
+    assert.equal((await harness.personal.read(harness.admin, harness.libraryId, "ue2")).favorite, false);
+    assert.equal((await harness.personal.read(harness.admin, harness.embyLibraryId, "ue2")).favorite, true);
+    assert.equal((await harness.personal.read(harness.bob, harness.libraryId, "ue2")).favorite, true);
+  });
+});
+
+test("a titled show keeps its existing episode star and its untitled sibling records read starred", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.personal.patch(harness.admin, libraryId, "te1", { favorite: true });
+      assert.equal(recordOf(harness, "te1")?.favorite, true, provider);
+      assert.equal(recordOf(harness, "ts"), undefined);
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "te2")).favorite, true);
+      assert.deepEqual(Object.keys(harness.store.userData(ADA).watchlist ?? {}), ["series:tt0903747"]);
+    });
+  }
+});
+
+test("an untitled show's shared star waits once as one favourite and its withdrawal replaces it", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      const connectionId = harness.store.remoteLibraries().find((library) => library.id === libraryId)!.connectionId;
+      await harness.store.update((state) => {
+        state.mediaConnections!.find((connection) => connection.id === connectionId)!.marksFrom = ADA;
+      });
+      const waiting = () => harness.personal.unsent(ADA, harness.store.mediaConnections().find((connection) => connection.id === connectionId)!);
+      await harness.personal.patch(harness.admin, libraryId, "ue1", { favorite: true });
+      assert.deepEqual(waiting().map(({ mark, itemId, on }) => ({ mark, itemId, on })), [{ mark: "favorite", itemId: "s1", on: true }], provider);
+
+      await harness.personal.patch(harness.admin, libraryId, "ue2", { favorite: false });
+      assert.deepEqual(waiting().map(({ mark, itemId, on }) => ({ mark, itemId, on })), [{ mark: "favorite", itemId: "s1", on: false }]);
+    });
+  }
+});
+
+test("an untitled show's star becomes the title's star when the show gains an id", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.personal.patch(harness.admin, libraryId, "ue1", { favorite: true });
+      assert.equal(recordOf(harness, "s1")?.favorite, true, provider);
+      harness.server.detailOf.s1 = { ...harness.server.detailOf.s1!, providerIds: { imdb: "tt0090605" } };
+      forgetMetadata(harness);
+
+      await harness.personal.cards(harness.admin, { filter: "favorites" });
+      await harness.personal.titleBackfill;
+      assert.deepEqual(recordOf(harness, "s1")?.title, { type: "series", id: "tt0090605" });
+      assert.deepEqual(Object.keys(harness.store.userData(ADA).watchlist ?? {}), ["series:tt0090605"]);
+    });
+  }
+});
+
+test("a retitled show keeps its star as the title's star", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.personal.patch(harness.admin, libraryId, "ue1", { favorite: true });
+      const item = { ...harness.server.detailOf.s1!, providerIds: { imdb: "tt0090605" } };
+      await harness.personal.retitle({ provider, serverId: harness.server.serverId, item });
+      assert.deepEqual(recordOf(harness, "s1")?.title, { type: "series", id: "tt0090605" });
+
+      await harness.personal.cards(harness.admin, { filter: "favorites" });
+      await harness.personal.titleBackfill;
+      assert.deepEqual(Object.keys(harness.store.userData(ADA).watchlist ?? {}), ["series:tt0090605"]);
+    });
+  }
+});
+
+test("a known title in the watchlist stars an otherwise unknown remote item", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.store.update((state) => {
+        state.userData![ADA]!.watchlist = {
+          "movie:tt0078748": { type: "movie", id: "tt0078748", name: "Alien", addedAt: "2026-01-01T00:00:00.000Z" },
+        };
+      });
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "tm")).favorite, true, provider);
+    });
+  }
+});
+
+test("clearing a title's star also clears untitled records of the same show", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.personal.patch(harness.admin, libraryId, "ue1", { position: 10, duration: 100 });
+      await harness.personal.patch(harness.admin, libraryId, "ue2", { position: 20, duration: 100 });
+      await harness.store.update((state) => {
+        const map = state.userData![ADA]!.remoteMedia as Record<string, Record<string, unknown>>;
+        Object.values(map).find((row) => row.itemId === "ue1")!.title = { type: "series", id: "tt0090605" };
+        Object.values(map).find((row) => row.itemId === "ue2")!.favorite = true;
+      });
+
+      await harness.store.update((state) => harness.personal.clearTitleFavorites(state.userData![ADA]!, "series:tt0090605"));
+      assert.equal(recordOf(harness, "ue2")?.favorite, false, provider);
     });
   }
 });
@@ -716,6 +920,26 @@ test("a favourite row of an item gone upstream can still be unstarred", async ()
     assert.deepEqual(Object.keys(harness.store.userData(ADA).watchlist!), []);
     assert.deepEqual((await harness.personal.cards(harness.admin, { filter: "favorites" })).items, []);
   });
+});
+
+test("unstarring a gone-upstream episode clears every untitled record of its show", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.personal.patch(harness.admin, libraryId, "ue1", { position: 10, duration: 100, final: true });
+      await harness.personal.patch(harness.admin, libraryId, "ue2", { position: 20, duration: 100, final: true });
+      await harness.store.update((state) => {
+        const map = state.userData![ADA]!.remoteMedia as Record<string, Record<string, unknown>>;
+        for (const row of Object.values(map)) row.favorite = true;
+      });
+      failItemDetail(harness, "ue2");
+
+      await harness.personal.patch(harness.admin, libraryId, "ue2", { favorite: false });
+      assert.equal(recordOf(harness, "ue1")?.favorite, false, provider);
+      assert.equal(recordOf(harness, "ue2")?.favorite, false);
+      assert.equal(recordOf(harness, "s1"), undefined);
+    });
+  }
 });
 
 test("a gone-upstream clear that sets anything else still fails and writes nothing", async () => {
