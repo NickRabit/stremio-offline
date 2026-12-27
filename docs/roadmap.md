@@ -25,7 +25,7 @@ Simkl was declined on 2026-12-19.
 
 | State | Item | What remains |
 | --- | --- | --- |
-| **Next** | iPhone and iPad app | The next feature, chosen by the owner on 2026-12-27. First a 1:1 copy of the web app, administration included. Then a library in the device that works without the server. It starts with trials on a real iPhone. [Specification](ios-app-spec.md). |
+| **Next** | iPhone and iPad app | The next feature, chosen by the owner on 2026-12-27. First a 1:1 copy of the web app, administration included. Then a library in the device that works without the server. It starts with trials on a real iPhone. [Specification](ios-app-spec.md), [analysis and order of work](ios-app-analysis.md). |
 | In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2, titles of Jellyfin, Emby and Plex have a status since 0.9.3, shared watched marks since 0.9.10 and episode ratings since 0.9.12. Matching and deleting in the own-library detail came in 0.9.17. |
 | In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. The threat model is written and the clients and the release path were attacked against it. Left: the same for the server, a scan of the Kotlin code (waits for CodeQL), signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
@@ -36,6 +36,7 @@ Simkl was declined on 2026-12-19.
 | Proposed | [Home rows](#smarter-home-rows) | Jellyfin, Emby and Plex libraries in filter rows, automatic MDBList rows, a one-tap action for a missing next episode. |
 | Proposed | [Subtitles](#subtitles) | Automatic timing for addon and media-server sources; own fonts, outline width and subtitles on trailers. |
 | Proposed | Sources and library | A [source filter by description text](#rechecked-on-2026-11-29), a [bulk rename](#library) that swaps names, and the open [media-server follow-ups](#next-media-server-work). |
+| Later | Films in a TV box for travelling | After the library in the iPhone, on the same server part. Android TV first, in its memory or on a USB disk. Apple TV only if a trial on a real box shows that the system does not delete the files; until then AirPlay from the phone. [Analysis](ios-app-analysis.md#boxes-that-travel). |
 | Later | [Access and multi-instance](#access-and-multi-instance), [*arr](#external-automation), [desktop](#desktop) | Age filter, locking a device to a child, a home-network address, one instance using another, the *arr bridge, signed packages. |
 
 Much of what shipped since 0.8.0 was tried only in browsers, emulators and
