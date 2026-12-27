@@ -293,8 +293,11 @@ The App Store is a question of its own and is not planned here.
    the return. Start with compatible local files. Enforce space and access limits from the first save.
 3. **It fills itself:** Keep offline, cleanup rules, Send to iPhone for eligible accounts.
 4. **Trips** and preparation on the server ahead of time.
-5. **Later, if wanted:** films from the Files app or a USB disk as part of the device library,
-   sending a film from one device to another without a server, widgets, Android.
+5. **Boxes for travelling:** the same library in Android TV, inside or on a USB disk, then in Apple TV if a
+   trial shows that the system leaves the files alone. Until then a film goes from the phone to Apple
+   TV by AirPlay. See [Boxes that travel](ios-app-analysis.md#boxes-that-travel).
+6. **Later, if wanted:** films from the Files app or a USB disk as part of the device library,
+   sending a film from one device to another without a server, widgets, Android phones and tablets.
 
 ## How offline is proven
 

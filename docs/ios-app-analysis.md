@@ -53,9 +53,9 @@ Baseline for this review is main at `55b0263fe`. Recheck the web inventory befor
 
 | Layer | Holds | Rule |
 | --- | --- | --- |
-| Shared package, moved to a folder both apps use | Server calls, accounts, titles, sources, resume, search, party, player rules | No page, no platform check. A change has to pass the TV app's tests |
+| Shared package, moved to a folder both apps use | Server calls, accounts, titles, sources, resume, search, party, player rules, and the local store with its queue | No page, no platform check. The store asks the app where files may lie. A change has to pass the TV app's tests |
 | Shared engine | The player behind one interface, AVPlayer first | The page never learns which engine plays |
-| Phone model, a new target tested on a Mac | State of each page, administration, drafts, the local store and its queue | No SwiftUI. This is where the cases of `Page.test.tsx` go |
+| Phone model, a new target tested on a Mac | State of each page, administration, drafts | No SwiftUI. This is where the cases of `Page.test.tsx` go |
 | Pages | SwiftUI for iPhone and iPad | Draws the model and passes on touches |
 
 `HeldArrow`, `Idle`, `LiveReceiver` and `CardGrid` are for a television. They can stay in the shared
@@ -336,6 +336,74 @@ a 40 GB trip with 12 GB already verified and 35 GB of new selections needs 7 GB 
 from the selection even when the phone has ample free space. Count shared bytes once.
 Show estimates until preparation yields exact lengths. Recheck build validity, grants,
 tracks and files before departure. A missed overnight run must leave an actionable list.
+
+## Boxes that travel
+
+The owner takes a box to hotels and would like films with them on Apple TV and Android TV as well
+(2026-12-27). It comes after the iPhone. Nothing here was tried on a box; it is what the documentation
+and other people say.
+
+| | Android TV | Apple TV |
+| --- | --- | --- |
+| Where | Internal storage, or the app's folder on a USB disk. [No permission is needed](https://developer.android.com/training/data-storage/app-specific) | Only internal storage, and there [only the folder for caches](https://github.com/OpenTubeX/OpenTubeX/pull/3964): on a real box the system refuses the usual folder for an app's data. The simulator allows it, so it proves nothing |
+| Does it stay? | Until the app is uninstalled or the disk is taken out | Not promised, see below |
+| What plays | Originals, MKV included | What AVPlayer opens, or MKV with the embedded engine |
+| Who else does it | Common | We found nobody. [Apple's own TV app](https://support.apple.com/en-ca/118239) cannot download on a box, and in Infuse people have [asked for it](https://community.firecore.com/t/download-support-on-apple-tv/39314) since 2022 |
+| To watch for | FAT32 ends at 4 GB a file. exFAT and NTFS depend on the box: [Google TV Streamer](https://aftvnews.com/google-tv-streamer-supports-external-exfat-usb-drives-and-app-storage-but-not-ntfs-drives) reads exFAT and not NTFS. A disk pulled out during a film | The iOS question for *how much space can I have* does not exist on tvOS |
+
+### Will Apple TV keep the files?
+
+Apple's [guide for tvOS](https://developer.apple.com/library/archive/documentation/General/Conceptual/AppleTV_PG/index.html),
+last updated in 2017, promises an app 500 KB. Everything else may be deleted when space is low and
+the app is not running, never while it runs. The release notes of tvOS 26 and 27 name no change.
+
+A box with 64 GB makes that less likely and does not rule it out. The reports disagree:
+
+- The owner of a 64 GB model saw Infuse lose its data [almost every day](https://community.firecore.com/t/frequently-getting-metadata-cache-cleared-message/17669)
+  in 2019, with 40 to 50 GB shown as free. Its makers answered that this is how the box works. Nobody
+  explained why free space did not help.
+- Another in 2022 lost it on [a 64 GB model](https://community.firecore.com/t/infuse-deleted-its-cache-due-to-low-space-apple-tv-4k-64gb-2021-tvos16/39475)
+  shown as full, although the apps took less than 1 GB. The system uses space of its own.
+- Someone with 32 GB models says their small downloads [were never deleted](https://community.firecore.com/t/download-support-on-apple-tv/39314).
+
+These are about small files of one app, not about 20 GB of films. So measure it on the owner's box:
+a small app keeps 1, 5 and 15 GB in separate files, and on every start writes down what is left, the
+free space and the time. Let it lie for two weeks of ordinary use, with other apps streaming, a night
+unplugged and a restart. **If everything is there, offer downloads with a warning. If anything is lost, do
+not offer them**, and leave the box to play what the phone has.
+
+Even when it passes, the app checks its files on start and before a trip, never calls a film safe, and keeps
+positions waiting to be sent among the 500 KB that stay, not beside the films.
+
+### The way through the phone
+
+A film in the iPhone can reach a hotel's television without any storage in the box:
+
+1. **AirPlay.** iPhone and Apple TV [find each other without a common network](https://support.apple.com/guide/deployment/dep9151c4ace/web).
+   It should work as soon as the phone has films. Try it with our player, with subtitles and 5.1.
+2. **The phone as the source.** The app on Apple TV plays straight from the app in the phone. The picture is the
+   original and the phone is only a remote, but its app has to stay open. Worth doing only if AirPlay
+   disappoints.
+
+### What can be shared
+
+| Part | iPhone and iPad with Apple TV | Android TV |
+| --- | --- | --- |
+| Server: orders, copies, events, access | The same | The same |
+| Store of copies, queue, checking, cleanup, sending events | The same Swift code | Written again in Kotlin |
+| Cases that prove it: two devices, lost answers, a changed clock, a revoked right | The same files of inputs and expected results, read by the tests of both | The same |
+| Pages | The TV's own | The TV's own |
+
+Three things to keep now, so that nothing has to be redone:
+
+- The server's records speak of a device and its kind, never of an iPhone.
+- The store is in the shared package and learns from the app where files may lie and whether the
+  system may delete them.
+- A copy can be *missing* at any time, with a way to get it again. A phone needs it too, a disk that was
+  pulled out and Apple TV need it all the time.
+
+Android TV comes first: the storage is dependable, it plays originals, and the app already brings
+the player. A television box is always on power, so it can download whenever it is at home.
 
 ## Trial matrix and release evidence
 
