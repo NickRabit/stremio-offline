@@ -520,10 +520,10 @@ struct InsideFrame: View {
                                 select(page)
                             } label: {
                                 HStack(spacing: 12) {
-                                    IconView(icon: page.icon, size: 20,
+                                    IconView(icon: page.icon, size: 17,
                                              color: selected == page ? Shade.accent.color : Shade.text.color)
                                     Text(session.texts(page.title))
-                                        .font(Look.font(15, .semibold))
+                                        .font(Look.font(16, .semibold))
                                         .foregroundStyle(Shade.text.color)
                                         .multilineTextAlignment(.leading)
                                         .lineLimit(2)
@@ -617,19 +617,9 @@ struct InsideFrame: View {
         HStack(spacing: 11) {
             Face(name: session.account.name, avatar: session.account.avatar,
                  client: session.client, size: 44)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(session.account.name)
-                    .font(Look.font(13, .bold))
-                    .foregroundStyle(Shade.text.color)
-                    .lineLimit(1)
-                if session.account.isAdmin {
-                    Text(session.texts("users_administrator"))
-                        .font(Look.font(10, .bold, relativeTo: .caption))
-                        .foregroundStyle(Shade.muted.color)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 2)
-                        .overlay { Capsule().strokeBorder(Shade.line.color) }
-                }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 7) { accountName }
+                VStack(alignment: .leading, spacing: 4) { accountName }
             }
             Spacer(minLength: 0)
         }
@@ -638,6 +628,22 @@ struct InsideFrame: View {
         .padding(.bottom, 10)
         .overlay(alignment: .bottom) { Shade.line.color.frame(height: 1) }
         .padding(.bottom, 4)
+    }
+
+    @ViewBuilder
+    private var accountName: some View {
+        Text(session.account.name)
+            .font(Look.font(13, .bold))
+            .foregroundStyle(Shade.text.color)
+            .lineLimit(1)
+        if session.account.isAdmin {
+            Text(session.texts("users_administrator"))
+                .font(Look.font(10, .bold, relativeTo: .caption))
+                .foregroundStyle(Shade.muted.color)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .overlay { Capsule().strokeBorder(Shade.line.color) }
+        }
     }
 
     @ViewBuilder
