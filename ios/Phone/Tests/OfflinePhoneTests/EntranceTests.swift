@@ -290,6 +290,30 @@ import XCTest
         XCTAssertEqual(store.kept[base]?[Client.deviceCookie], "d1")
     }
 
+    func testAnUnfinishedAccountLeftWhileTheServerIsAwayIsSignedOutLater() async throws {
+        let (made, choices) = entrance()
+        await made.open()
+        guard case .signIn(let page) = made.place else { return XCTFail("no sign in") }
+        page.server = base
+        server.on("POST /api/auth/login", ["ok": true], cookies: ["stremio_offline_session=b"])
+        server.on("GET /api/auth/me", answerAccount("Ben", ["mustChangePassword": true]))
+        (page.username, page.password) = ("Ben", "secret")
+        await page.signIn()
+        await until("password form") { if case .password = made.place { return true } else { return false } }
+        server.fail("POST /api/auth/logout")
+        await made.signOut()
+        guard case .offline = made.place else { return XCTFail("the sign-out was not reported as waiting") }
+
+        server.on("POST /api/auth/logout", ["remaining": 0])
+        server.forgetLog()
+        await made.open()
+        XCTAssertEqual(server.lines.first, "POST /api/auth/logout")
+        XCTAssertEqual(server.request("POST /api/auth/logout")?.value(forHTTPHeaderField: "Cookie"), "stremio_offline_session=b")
+        guard case .signIn = made.place else { return XCTFail("no sign in") }
+        XCTAssertNil(choices["leaving"])
+        XCTAssertTrue(store.kept[base]?.isEmpty ?? true)
+    }
+
     func testLeavingAnUnfinishedAccountOffersTheChooserWhenTheServerEndedTheOriginalSession() async throws {
         let (made, _) = entrance(server: base)
         _ = try await prepareInside(made)

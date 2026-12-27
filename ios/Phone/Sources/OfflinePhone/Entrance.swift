@@ -148,7 +148,9 @@ public protocol Choices {
             remaining = try await client.signOut()
         } catch let error as ApiError where error.isAway {
             guard mine == turn else { return }
-            choices["leaving"] = base
+            let kept = self.client(client.address)
+            if kept !== client { kept.adopt(client) }
+            (choices["server"], choices["leaving"]) = (base, base)
             place = .offline(base)
             return
         } catch {}
