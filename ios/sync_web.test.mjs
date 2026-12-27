@@ -8,6 +8,7 @@ import {
   iconDrawing,
   importedIcons,
   parseShades,
+  renderPlaceholders,
   renderLook,
   syncOutputs,
 } from "./sync_web.mjs";
@@ -41,6 +42,16 @@ test("keeps English placeholder positions when a translation reorders them", () 
   const english = { "pair.instructions": "Open {folder} for {user}" };
   const czech = { "pair.instructions": "{user} otevře {folder}" };
   assert.equal(buildTextCatalogue(english, czech, "cs").pair_instructions, "%2$s otevře %1$s");
+});
+
+test("writes the ordered names of error placeholders as generated Swift", () => {
+  const swift = renderPlaceholders({
+    "err.hostUnavailable": "{host} did not answer in {seconds} seconds",
+    "err.plain": "No placeholder",
+    "settings.other": "{ignored}",
+  });
+  assert.match(swift, /"err_host_unavailable": \["host", "seconds"\]/);
+  assert.doesNotMatch(swift, /err_plain|settings_other/);
 });
 
 test("doubles a literal percent but keeps positional placeholders", () => {

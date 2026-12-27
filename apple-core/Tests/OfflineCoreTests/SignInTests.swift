@@ -135,4 +135,85 @@ import XCTest
         server.release("POST /api/auth/login/code")
         await sent
     }
+
+    func testFinishesAnUnfinishedAccountOnlyWhenTheCallerAsks() async {
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        server.on("POST /api/auth/login", ["mustChangePassword": true], cookies: ["stremio_offline_session=a"])
+        server.on("GET /api/auth/me", ["username": "ada", "mustChangePassword": true])
+        var finished: Account?
+        let page = SignInModel(server: "http://tv.test:8090", english, finishes: true, make: { Client($0, transport: self.server) }) { _, account in finished = account }
+        (page.username, page.password) = ("ada", "secret")
+        await page.signIn()
+        XCTAssertEqual(finished?.unfinished, "password")
+        XCTAssertEqual(page.password, "")
+        XCTAssertFalse(server.lines.contains("POST /api/auth/logout"))
+
+        server.forgetLog()
+        finished = nil
+        server.on("POST /api/auth/login", ["mustChangePassword": true], cookies: ["stremio_offline_session=a"])
+        let television = SignInModel(server: "http://tv.test:8090", english, make: { Client($0, transport: self.server) }) { _, account in finished = account }
+        (television.username, television.password) = ("ada", "secret")
+        await television.signIn()
+        XCTAssertNil(finished)
+        XCTAssertEqual(television.error, english("tv_err_must_change_password"))
+        XCTAssertEqual(television.password, "secret")
+        XCTAssertTrue(server.lines.contains("POST /api/auth/logout"))
+    }
+
+    func testCallsEmptyForSetupWhenLookedUpOrWhenSigningIn() async {
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        server.on("GET /api/auth/me", ["setup": true])
+        var emptied = 0
+        let looked = SignInModel(server: "http://tv.test:8090", english, empty: { _ in emptied += 1 }, make: { Client($0, transport: self.server) }) { _, _ in }
+        await looked.look()
+        XCTAssertEqual(emptied, 1)
+
+        server.on("GET /api/auth/me", [:], status: 503)
+        let stillOurs = SignInModel(server: "http://tv.test:8090", english, empty: { _ in emptied += 1 }, make: { Client($0, transport: self.server) }) { _, _ in }
+        await stillOurs.look()
+        XCTAssertEqual(stillOurs.check, .found("0.9.2"), "a failed setup probe does not hide a server that answered")
+        XCTAssertEqual(emptied, 1)
+
+        server.on("POST /api/auth/login", ["messageKey": "err.noAccount"], status: 401)
+        let signing = SignInModel(server: "http://tv.test:8090", english, empty: { _ in emptied += 1 }, make: { Client($0, transport: self.server) }) { _, _ in }
+        signing.username = "ada"
+        signing.password = "secret"
+        await signing.signIn()
+        XCTAssertEqual(emptied, 2)
+        XCTAssertNil(signing.error)
+    }
+
+    func testCallsEmptyForSetupWhilePairing() async {
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        server.on("POST /api/auth/pair/start", ["messageKey": "err.noAccount"], status: 404)
+        var emptied = 0
+        let page = SignInModel(server: "http://tv.test:8090", english, empty: { _ in emptied += 1 }, make: { Client($0, transport: self.server) }) { _, _ in }
+        page.startPairing()
+        await until("empty") { emptied == 1 }
+        XCTAssertEqual(page.error, nil)
+
+        server.on("GET /api/auth/me", ["setup": true])
+        server.on("POST /api/auth/pair/start", ["code": "ABCD2345", "pollToken": "t"])
+        server.on("POST /api/auth/pair/poll", ["status": "approved"], cookies: ["stremio_offline_session=a"])
+        let approved = SignInModel(server: "http://tv.test:8090", english, finishes: true, empty: { _ in emptied += 1 },
+                                   make: { Client($0, transport: self.server) }, pause: { _ in try await Task.sleep(for: .milliseconds(1)) }) { _, _ in }
+        approved.startPairing()
+        await until("approved setup") { emptied == 2 }
+        XCTAssertNotEqual(approved.pairing, .failed(english("tv_err_needs_setup")))
+    }
+
+    func testRememberAndTheRecoveryCodeCount() async {
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        server.on("POST /api/auth/login", ["messageKey": "err.secondFactorRequired", "challenge": "c"], status: 401)
+        server.on("POST /api/auth/login/code", ["recoveryCodesLeft": 2], cookies: ["stremio_offline_session=a"])
+        server.on("GET /api/auth/me", ["username": "ada"])
+        let page = SignInModel(server: "http://tv.test:8090", english, make: { Client($0, transport: self.server) }) { _, _ in }
+        page.remember = false
+        (page.username, page.password) = ("ada", "secret")
+        await page.signIn()
+        page.code = "123456"
+        await page.sendCode()
+        XCTAssertEqual(server.bodies("POST /api/auth/login").first?["remember"], false)
+        XCTAssertEqual(page.recoveryLeft, 2)
+    }
 }

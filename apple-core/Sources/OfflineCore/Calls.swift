@@ -8,9 +8,14 @@ extension Client {
 
     /// The version of the server, or an error when it is not ours.
     public func status() async throws -> String {
+        try await serverInfo()["version"].words.trimmed
+    }
+
+    /// The whole answer of this server's status endpoint.
+    public func serverInfo() async throws -> JSON {
         let said = try await json("/api/status", timeout: 8)
         guard said["status"].string == "ok" else { throw ApiError.notTheApp }
-        return said["version"].words.trimmed
+        return said
     }
 
     public func me() async throws -> JSON { try await json("/api/auth/me") }
@@ -18,21 +23,47 @@ extension Client {
     public func pollPairing(_ token: String) async throws -> JSON { try await json("/api/auth/pair/poll", ["pollToken": .string(token)]) }
     public func cancelPairing(_ token: String) async throws { _ = try await json("/api/auth/pair/cancel", ["pollToken": .string(token)]) }
 
-    public func signIn(_ name: String, _ password: String) async throws -> JSON {
-        try await json("/api/auth/login", ["username": .string(name), "password": .string(password), "remember": true, "deviceName": .string(String(device.name.prefix(80)))])
+    public func setup(_ username: String, _ password: String, _ language: String) async throws -> JSON {
+        try await json("/api/auth/setup", ["username": .string(username), "password": .string(password), "language": .string(language)])
+    }
+
+    public func signIn(_ name: String, _ password: String, remember: Bool = true) async throws -> JSON {
+        try await json("/api/auth/login", ["username": .string(name), "password": .string(password), "remember": .bool(remember), "deviceName": .string(String(device.name.prefix(80)))])
     }
 
     /// Finishes a sign-in with a code from an app or a recovery code.
     public func signIn(challenge: String, code: String) async throws -> JSON {
-        let compact = code.replacingOccurrences(of: " ", with: "")
-        let field = compact.count == 6 && Int(compact) != nil ? "code" : "recoveryCode"
-        return try await json("/api/auth/login/code", .object(["challenge": .string(challenge), field: .string(compact), "deviceName": .string(String(device.name.prefix(80)))]))
+        try await json("/api/auth/login/code", .object(["challenge": .string(challenge)].merging(Self.secondFactor(code)) { $1 }
+            .merging(["deviceName": .string(String(device.name.prefix(80)))]) { $1 }))
+    }
+
+    static func secondFactor(_ value: String) -> [String: JSON] {
+        let compact = value.replacingOccurrences(of: " ", with: "")
+        let field = compact.count == 6 && compact.allSatisfy { $0.isASCII && $0.isNumber } ? "code" : "recoveryCode"
+        return [field: .string(compact)]
     }
 
     /// How many accounts the device still remembers.
     @discardableResult public func signOut(device all: Bool = false) async throws -> Int { try await json("/api/auth/logout", all ? ["device": true] : [:])["remaining"].int ?? 0 }
     public func settings() async throws -> JSON { try await json("/api/settings") }
     public func change(_ settings: JSON, turn: Int? = nil) async throws -> JSON { try await json("/api/settings", settings, method: "PATCH", turn: turn) }
+    public func changeCredentials(_ body: JSON) async throws -> JSON { try await json("/api/auth/password", body, method: "PATCH") }
+    public func changeCredentials(username: String? = nil, currentPassword: String? = nil, newPassword: String, code: String? = nil, recoveryCode: String? = nil) async throws -> JSON {
+        var body: [String: JSON] = ["newPassword": .string(newPassword)]
+        body["username"] = username.map(JSON.string)
+        body["currentPassword"] = currentPassword.map(JSON.string)
+        body["code"] = code.map(JSON.string)
+        body["recoveryCode"] = recoveryCode.map(JSON.string)
+        return try await changeCredentials(.object(body))
+    }
+
+    public func twoFactorSetup(_ currentPassword: String) async throws -> JSON {
+        try await json("/api/auth/two-factor/setup", ["currentPassword": .string(currentPassword)])
+    }
+
+    public func twoFactorEnable(_ code: String, name: String? = nil) async throws -> JSON {
+        try await json("/api/auth/two-factor/enable", .object(["code": .string(code)].merging(name.map { ["name": .string($0)] } ?? [:]) { $1 }))
+    }
 
     public func languages() async throws -> [String] { try await json("/api/languages").items.compactMap { $0["code"].text } }
     public func clearSearches() async throws -> JSON { try await json("/api/search/history", method: "DELETE") }

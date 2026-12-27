@@ -44,11 +44,12 @@ public final class ProfilesModel {
         case confirm(Profile)
         case pin(Profile, removing: Bool)
         case password(Profile, locked: Bool, expired: Bool, removing: Bool)
+        case code(Profile)
 
         public var profile: Profile? {
             switch self {
             case .choose, .busy: nil
-            case .confirm(let one), .pin(let one, _), .password(let one, _, _, _): one
+            case .confirm(let one), .pin(let one, _), .password(let one, _, _, _), .code(let one): one
             }
         }
     }
@@ -60,6 +61,7 @@ public final class ProfilesModel {
     public private(set) var step = Step.choose
     public private(set) var pin = ""
     public var password = "" { didSet { if !password.isEmpty, !waits { said = nil } } }
+    public var code = "" { didSet { if !code.isEmpty, !waits { said = nil } } }
     /// Why the accounts could not be read.
     public private(set) var failure: String?
     public private(set) var nobody = false
@@ -72,14 +74,17 @@ public final class ProfilesModel {
     @ObservationIgnored private let client: Client
     @ObservationIgnored private let texts: Texts
     @ObservationIgnored private let child: Bool
+    @ObservationIgnored private let asksCode: Bool
     @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
     @ObservationIgnored private let switched: () -> Void
     @ObservationIgnored private let empty: () -> Void
 
     /// `empty` hears that a chooser has nobody to offer.
-    public init(_ client: Client, _ texts: Texts, child: Bool = false, chooser: Bool = false, pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+    public init(_ client: Client, _ texts: Texts, child: Bool = false, chooser: Bool = false, asksCode: Bool = false,
+                pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
                 empty: @escaping () -> Void = {}, switched: @escaping () -> Void) {
-        (self.client, self.texts, self.child, self.chooser, self.pause, self.empty, self.switched) = (client, texts, child, chooser, pause, empty, switched)
+        (self.client, self.texts, self.child, self.chooser, self.asksCode, self.pause, self.empty, self.switched) =
+            (client, texts, child, chooser, asksCode, pause, empty, switched)
     }
 
     /// Nothing is known about the accounts yet.
@@ -104,12 +109,17 @@ public final class ProfilesModel {
         case .confirm(let one), .pin(let one, true), .password(let one, _, _, true): texts("profiles_remove_title", one.name)
         case .pin(let one, false): texts("profiles_pin_for", one.name)
         case .password(let one, _, _, false): texts("profiles_password_for", one.name)
+        case .code: texts("auth_code_title")
         }
     }
 
     public var hint: String? {
-        guard case .password(let one, let locked, let expired, let removing) = step else { return nil }
-        return expired ? texts("profiles_expired_hint") : locked ? texts("profiles_pin_locked") : !removing && one.unlock == "password" ? texts("profiles_set_pin_to_switch") : nil
+        switch step {
+        case .password(let one, let locked, let expired, let removing):
+            return expired ? texts("profiles_expired_hint") : locked ? texts("profiles_pin_locked") : !removing && one.unlock == "password" ? texts("profiles_set_pin_to_switch") : nil
+        case .code: return nil
+        default: return nil
+        }
     }
 
     public func load() async { await read(gone: nil) }
@@ -152,7 +162,7 @@ public final class ProfilesModel {
 
     private func clear() {
         countdown?.cancel()
-        (said, pin, password, wait) = (nil, "", "", 0)
+        (said, pin, password, code, wait) = (nil, "", "", "", 0)
     }
 
     public func press(_ digit: Int) {
@@ -176,6 +186,11 @@ public final class ProfilesModel {
         case .confirm(let one): send(one, true, [:])
         case .pin(let one, let removing): send(one, removing, pin.isEmpty ? [:] : ["pin": .string(pin)])
         case .password(let one, _, _, let removing): send(one, removing, password.isEmpty ? [:] : ["password": .string(password)])
+        case .code(let one):
+            guard !code.trimmed.isEmpty, !password.isEmpty else { return }
+            var secret: [String: JSON] = ["password": .string(password)]
+            secret.merge(Client.secondFactor(code)) { $1 }
+            send(one, false, secret)
         }
     }
 
@@ -194,6 +209,7 @@ public final class ProfilesModel {
             do {
                 if !removing {
                     try await client.switchProfile(one.id, secret)
+                    (password, code) = ("", "")
                     return switched()
                 }
                 try await client.forgetProfile(one.id, secret)
@@ -211,6 +227,10 @@ public final class ProfilesModel {
         case (401, "err.badPin"): (step, said) = (before, texts("err_bad_pin"))
         case (401, "err.badCredentials"): (password, step) = ("", before); said = texts("err_bad_credentials")
         case (403, "err.pinLocked"): (password, said, step) = ("", nil, .password(one, locked: true, expired: false, removing: removing))
+        case (_, "err.secondFactorRequired") where asksCode && !removing && isPassword(before):
+            (code, said, step) = ("", nil, .code(one))
+        case (_, "err.badCode") where isCode(before):
+            (code, step, said) = ("", before, texts("err_bad_code"))
         case (403, "err.secondFactorRequired"): (password, step) = ("", .choose); said = texts("tv_switch_second_factor")
         case (404, _): (step, said) = (.choose, texts("err_profile_unavailable"))
         case (429, _):
@@ -218,6 +238,17 @@ public final class ProfilesModel {
             count(from: error?.vars["seconds"].int ?? error?.retryAfter ?? 60)
         default: (step, said) = (before, texts(error?.key == "unreachable" ? "tv_err_unreachable" : "tv_err_generic"))
         }
+        if isCode(before), !isCode(step) { (password, code) = ("", "") }
+    }
+
+    private func isPassword(_ step: Step) -> Bool {
+        if case .password(_, _, _, false) = step { return true }
+        return false
+    }
+
+    private func isCode(_ step: Step) -> Bool {
+        if case .code = step { return true }
+        return false
     }
 
     private func count(from seconds: Int) {

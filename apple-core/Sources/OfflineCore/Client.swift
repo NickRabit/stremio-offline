@@ -70,6 +70,7 @@ public final class Client: @unchecked Sendable {
     private var epoch = 0
     private var outside = false
     private var left: (@Sendable () -> Void)?
+    private var changedCookies: (@Sendable () -> Void)?
     /// The party what is watched from now on belongs to: the server records it from one device of an account.
     private var party: String?
     private var partyReports = 0
@@ -80,10 +81,13 @@ public final class Client: @unchecked Sendable {
     }
 
     /// Grows with every change of account.
-    var turn: Int { lock.withLock { epoch } }
+    var turn: Int { cookiesTurn }
+    public var cookiesTurn: Int { lock.withLock { epoch } }
     public var signedIn: Bool { lock.withLock { cookies[Self.sessionCookie] != nil } }
     /// Called when the server no longer knows this session.
     public func onSignedOut(_ call: @escaping @Sendable () -> Void) { lock.withLock { left = call } }
+    /// Called after an answer of ours changes the session or device cookie.
+    public func onCookiesChanged(_ call: @escaping @Sendable () -> Void) { lock.withLock { changedCookies = call } }
     /// Whether the server sees this device outside the home network.
     public var away: Bool { lock.withLock { outside } }
 
@@ -105,6 +109,26 @@ public final class Client: @unchecked Sendable {
     public func adopt(_ other: Client) {
         let fresh = other.lock.withLock { other.cookies }
         change { $0 = fresh }
+    }
+
+    /// Takes the session and device cookies the page still has for this server.
+    @discardableResult public func adopt(webCookies: [HTTPCookie]) -> Bool {
+        guard let host = URL(string: address.base)?.host?.lowercased() else { return false }
+        let allowed = [Self.sessionCookie, Self.deviceCookie]
+        let fresh = webCookies.compactMap { cookie -> (String, String)? in
+            let domain = cookie.domain.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            let belongs = domain.isEmpty || domain == host || host.hasSuffix("." + domain)
+            guard allowed.contains(cookie.name), belongs, !cookie.value.isEmpty else { return nil }
+            return (cookie.name, cookie.value)
+        }
+        return lock.withLock {
+            let before = cookies
+            for (name, value) in fresh { cookies[name] = value }
+            guard cookies != before else { return false }
+            epoch += 1
+            store?.save(address.base, cookies)
+            return true
+        }
     }
 
     /// Forgets the session. The device stays known, so its accounts can still be switched.
@@ -209,10 +233,12 @@ public final class Client: @unchecked Sendable {
 
     /// Keeps what came with an answer, and throws when it is a refusal.
     private func settle(_ reply: Reply, _ request: URLRequest, _ path: String, _ asked: Int, _ allowed: Set<Int> = []) throws -> Reply {
-        lock.withLock {
-            if asked == epoch { keep(reply.cookies) }
+        let changed = lock.withLock { () -> Bool in
+            let changed = asked == epoch ? keep(reply.cookies) : false
             if let place = reply.headers["x-network"], ["home", "away"].contains(place) { outside = place == "away" }
+            return changed
         }
+        if changed { lock.withLock { changedCookies }?() }
         if (200..<300).contains(reply.status) || allowed.contains(reply.status) { return reply }
         let said = (try? JSON(data: reply.body)) ?? .null
         note(request, path, "answered \(reply.status)", ["key": said["messageKey"].text ?? ""])
@@ -223,7 +249,7 @@ public final class Client: @unchecked Sendable {
                        retryAfter: reply.headers["retry-after"].flatMap(Int.init), challenge: said["challenge"].string ?? said["vars"]["challenge"].string)
     }
 
-    private func keep(_ lines: [String]) {
+    private func keep(_ lines: [String]) -> Bool {
         let before = cookies
         for line in lines {
             let parts = line.split(separator: ";", maxSplits: 1).map(String.init)
@@ -235,6 +261,7 @@ public final class Client: @unchecked Sendable {
         // What waits to be sent must not go out under a session that came with this answer.
         if cookies[Self.sessionCookie] != before[Self.sessionCookie] { epoch += 1 }
         if cookies != before { store?.save(address.base, cookies) }
+        return cookies[Self.sessionCookie] != before[Self.sessionCookie] || cookies[Self.deviceCookie] != before[Self.deviceCookie]
     }
 
     /// The sources of one addon. When the addon fails, the server sends an empty list and says so beside it.
@@ -266,10 +293,10 @@ public final class Client: @unchecked Sendable {
         account addons api at auth avatar browse by-meta bulk bundle cancel catalog catalogs client client-log clock code command
         connect containing delay device downloads episodes escalate everywhere extras favorites film-series filter fit follows forget history
         home inspect intro-segments items join key languages layout libraries library limit list lists live local-streams login logout me
-        member members meta movie next page pair parties person personal pin ping playback playing poll position prepare presets
+        member members meta movie next page pair parties password person personal pin ping playback playing poll position prepare presets
         preview profiles progress ratings receiver remote-libraries reply resume retry rows run search searchable season seasons seek series settings
         shuffle sidecar source source-profiles sources start state status stream-sources streams subtitle subtitle-sync subtitles switch sync timing title
-        title-status track trackers trakt watched watchlist
+        title-status track trackers trakt two-factor setup enable watched watchlist
         """.split { $0.isWhitespace })
 }
 

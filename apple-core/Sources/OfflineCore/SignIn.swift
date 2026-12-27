@@ -16,6 +16,8 @@ public final class SignInModel {
     public var username = "" { didSet { error = nil } }
     public var password = "" { didSet { error = nil } }
     public var code = "" { didSet { if !code.isEmpty { error = nil } } }
+    public var remember = true
+    public private(set) var recoveryLeft: Int?
     public private(set) var check = Check.idle
     public private(set) var busy = false
     public private(set) var error: String?
@@ -28,6 +30,8 @@ public final class SignInModel {
     public let leave: (() -> Void)?
     private let make: (Address) -> Client
     private let done: (Client, Account) -> Void
+    private let finishes: Bool
+    private let empty: ((Client) -> Void)?
     private let texts: Texts
     private let now: @Sendable () -> Date
     private let pause: @Sendable (Duration) async throws -> Void
@@ -35,9 +39,11 @@ public final class SignInModel {
     private var turn = 0
     private var polling: Task<Void, Never>?
 
-    public init(server: String, _ texts: Texts, error: String? = nil, leave: (() -> Void)? = nil, make: @escaping (Address) -> Client, now: @escaping @Sendable () -> Date = { Date() },
+    public init(server: String, _ texts: Texts, error: String? = nil, leave: (() -> Void)? = nil, finishes: Bool = false, empty: ((Client) -> Void)? = nil,
+                make: @escaping (Address) -> Client, now: @escaping @Sendable () -> Date = { Date() },
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }, done: @escaping (Client, Account) -> Void) {
-        (self.server, self.texts, self.error, self.leave, self.make, self.now, self.pause, self.done) = (server.isEmpty ? "http://" : server, texts, error, leave, make, now, pause, done)
+        (self.server, self.texts, self.error, self.leave, self.make, self.now, self.pause, self.done, self.finishes, self.empty) =
+            (server.isEmpty ? "http://" : server, texts, error, leave, make, now, pause, done, finishes, empty)
     }
 
     /// The code in groups a person can read out.
@@ -50,7 +56,7 @@ public final class SignInModel {
     /// A new address voids every attempt still out against the old one.
     private func moved() {
         cancelPairing()
-        (check, error, asksCode, challenge, code) = (.idle, nil, false, nil, "")
+        (check, error, asksCode, challenge, code, recoveryLeft) = (.idle, nil, false, nil, "", nil)
     }
 
     private func address() -> Address? {
@@ -69,8 +75,15 @@ public final class SignInModel {
         let mine = turn
         check = .checking
         do {
-            let version = try await make(address).status()
+            let client = make(address)
+            let version = try await client.status()
             if mine == turn { check = .found(version) }
+            if let empty {
+                do {
+                    let answer = try await client.me()
+                    if mine == turn, answer["setup"].isTrue { empty(client) }
+                } catch {}
+            }
         } catch {
             if mine == turn { check = .failed(message(error)) }
         }
@@ -81,6 +94,7 @@ public final class SignInModel {
     public func signIn() async {
         guard !busy else { return }
         cancelPairing()
+        recoveryLeft = nil
         guard let address = address() else { error = texts("tv_err_unreachable"); return }
         missing = nil
         let mine = turn, client = make(address).staged(includeSession: leave == nil)
@@ -92,10 +106,11 @@ public final class SignInModel {
             if self.leave == nil, client.signedIn, let answer = try? await client.me() {
                 guard mine == self.turn else { return }
                 let account = Account(answer)
-                if let key = self.unfinishedKey(account.unfinished) {
-                    self.error = self.texts(key)
+                if account.unfinished == "setup", let empty = self.empty {
+                    empty(client)
                     return
                 }
+                if self.refusal(account.unfinished, client, mine) != nil { return }
                 if !account.name.isEmpty {
                     self.done(client, account)
                     return
@@ -104,7 +119,12 @@ public final class SignInModel {
             self.missing = self.username.trimmed.isEmpty ? .username : self.password.isEmpty ? .password : nil
             if self.missing != nil { return }
             do {
-                try await self.enter(client, try await client.signIn(self.username.trimmed, self.password), mine)
+                let answer = try await client.signIn(self.username.trimmed, self.password, remember: self.remember)
+                if self.finishes, mine == self.turn { self.password = "" }
+                try await self.enter(client, answer, mine)
+            } catch let error as ApiError where error.key == "err.noAccount" && self.empty != nil {
+                guard mine == self.turn else { return }
+                self.empty?(client)
             } catch let error as ApiError where error.challenge != nil {
                 guard mine == self.turn else { return }
                 (self.challenge, self.asksCode, self.password, self.code) = ((client, error.challenge!), true, "", "")
@@ -142,8 +162,9 @@ public final class SignInModel {
     }
 
     private func enter(_ client: Client, _ answer: JSON, _ mine: Int) async throws {
+        if let left = answer["recoveryCodesLeft"].int, mine == turn { recoveryLeft = left }
         let key = answer["mustChangePassword"].isTrue ? "tv_err_must_change_password" : answer["twoFactorSetupRequired"].isTrue ? "tv_err_two_factor_setup" : nil
-        if let key {
+        if let key, !finishes {
             _ = try? await client.signOut()
             if mine == turn { error = texts(key) }
             return
@@ -154,11 +175,22 @@ public final class SignInModel {
     private func finish(_ client: Client, _ mine: Int, says: Bool = true) async throws -> String? {
         let account = Account(try await client.me())
         guard mine == turn else { return nil }
-        if let key = unfinishedKey(account.unfinished) {
+        if account.unfinished == "setup", let empty {
+            empty(client)
+            return nil
+        }
+        if let key = refusal(account.unfinished, client, mine, says: says) { return key }
+        done(client, account)
+        return nil
+    }
+
+    private func refusal(_ unfinished: String?, _ client: Client, _ mine: Int, says: Bool = true) -> String? {
+        guard let unfinished else { return nil }
+        if finishes, unfinished != "setup" { return nil }
+        if let key = unfinishedKey(unfinished) {
             if says { error = texts(key) }
             return key
         }
-        done(client, account)
         return nil
     }
 
@@ -224,7 +256,10 @@ public final class SignInModel {
         } catch is CancellationError {
             if !token.isEmpty { Task { try? await client.cancelPairing(token) } }
         } catch {
-            if mine == turn { pairing = .failed(pairingMessage(error)) }
+            if mine == turn {
+                if let error = error as? ApiError, error.key == "err.noAccount", let empty { empty(client) }
+                else { pairing = .failed(pairingMessage(error)) }
+            }
         }
     }
 

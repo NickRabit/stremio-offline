@@ -1,0 +1,223 @@
+import Foundation
+import XCTest
+@testable import OfflinePhone
+@testable import OfflineCore
+
+@MainActor final class SessionTests: XCTestCase {
+    private let server = FakeServer()
+    private let store = MemoryStore()
+
+    override func setUp() {
+        super.setUp()
+        Words.use()
+    }
+
+    func testWebCookiesProtectTheSessionCookieAndAnEmptyJarDoesNotSignOut() {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a", "stremio_offline_device": "d"]
+        let session = Session(makeClient(server, store: store), Account(["username": "ada"]), phoneTexts())
+        let sessionCookie = session.cookiesForWeb().first { $0.name == Client.sessionCookie }
+        XCTAssertEqual(sessionCookie?.value, "a")
+        XCTAssertEqual(sessionCookie?.isHTTPOnly, true)
+        XCTAssertEqual(sessionCookie?.isSecure, false)
+        session.take(webCookies: [])
+        XCTAssertTrue(session.client.signedIn)
+        XCTAssertEqual(store.kept["http://tv.test:8090"]?["stremio_offline_session"], "a")
+
+        store.kept["https://tv.test:8090"] = ["stremio_offline_session": "b"]
+        let secure = Session(makeClient(server, store: store, address: Address("https://tv.test:8090")), Account(["username": "ada"]), phoneTexts())
+        XCTAssertEqual(secure.cookiesForWeb().first { $0.name == Client.sessionCookie }?.isSecure, true)
+    }
+
+    func testPageCookiesReplaceOnlyMatchingHostsAndOutdateAnAnswerAlreadyOnItsWay() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "old", "stremio_offline_device": "d"]
+        let client = makeClient(server, store: store)
+        let session = Session(client, Account(["username": "ada"]), phoneTexts())
+        server.on("GET /api/settings", [:], cookies: ["stremio_offline_session=answer"])
+        server.hold("GET /api/settings")
+        let request = Task { try? await client.settings() }
+        await until("sent") { self.server.lines.contains("GET /api/settings") }
+
+        let foreign = HTTPCookie(properties: [.name: Client.sessionCookie, .value: "elsewhere", .domain: "elsewhere.test", .path: "/"])!
+        let page = HTTPCookie(properties: [.name: Client.sessionCookie, .value: "page", .domain: "tv.test", .path: "/"])!
+        let device = HTTPCookie(properties: [.name: Client.deviceCookie, .value: "page-device", .domain: "tv.test", .path: "/"])!
+        let epoch = client.turn
+        session.take(webCookies: [foreign, page, device])
+        XCTAssertEqual(client.turn, epoch + 1)
+        XCTAssertEqual(store.kept["http://tv.test:8090"]?[Client.sessionCookie], "page")
+        XCTAssertEqual(store.kept["http://tv.test:8090"]?[Client.deviceCookie], "page-device")
+
+        let same = connection("page")
+        session.take(webCookies: [same])
+        XCTAssertEqual(client.turn, epoch + 1, "the same value changes nothing")
+        server.release("GET /api/settings")
+        _ = await request.value
+        XCTAssertEqual(store.kept["http://tv.test:8090"]?[Client.sessionCookie], "page")
+        XCTAssertEqual(session.cookiesForWeb().first { $0.name == Client.sessionCookie }?.value, "page")
+    }
+
+    func testThePageSayingTheSameNameDoesNothingButAnotherNameStartsOverFromTheServer() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let client = makeClient(server, store: store)
+        let session = Session(client, Account(["username": "ada"]), phoneTexts())
+        server.on("GET /api/auth/me", ["username": "ada"])
+        var restarted = 0, ended: Session.Ending?
+        session.again = { _ in restarted += 1 }
+        session.ended = { ended = $0 }
+        await session.webSaid("ada")
+        XCTAssertTrue(server.lines.isEmpty)
+
+        await session.webSaid("ben")
+        XCTAssertEqual(server.lines, ["GET /api/auth/me"])
+        XCTAssertEqual(restarted, 1, "the server, not the page, decides who is signed in")
+        XCTAssertEqual(session.account.name, "ada")
+
+        server.on("GET /api/auth/me", ["username": "ben"])
+        await session.webSaid("ben")
+        XCTAssertEqual(session.account.name, "ben")
+        XCTAssertEqual(restarted, 2)
+        XCTAssertNil(ended)
+    }
+
+    func testAPagesSwitchSaidDuringAReadIsNotLost() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada"]), phoneTexts())
+        server.on("GET /api/auth/me", ["username": "Ada"])
+        server.hold("GET /api/auth/me")
+        let reading = Task { await session.readAccount() }
+        await until("reading") { self.server.lines.contains("GET /api/auth/me") }
+        server.on("GET /api/auth/me", ["username": "Ben"])
+        let said = Task { await session.webSaid("Ben") }
+        server.release("GET /api/auth/me")
+        await reading.value
+        await said.value
+        await until("second read") { self.server.lines.filter { $0 == "GET /api/auth/me" }.count == 2 && session.account.name == "Ben" }
+    }
+
+    func testA401WithReplacedCookiesIsAskedAgainBeforeEndingTheSession() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada"]), phoneTexts())
+        var ended: Session.Ending?
+        session.ended = { ended = $0 }
+        server.on("GET /api/auth/me", ["messageKey": "err.notSignedIn"], status: 401)
+        server.hold("GET /api/auth/me")
+        let reading = Task { await session.readAccount() }
+        await until("reading") { self.server.lines.contains("GET /api/auth/me") }
+        let replacement = HTTPCookie(properties: [.name: Client.sessionCookie, .value: "new", .domain: "tv.test", .path: "/"])!
+        session.take(webCookies: [replacement])
+        server.on("GET /api/auth/me", ["username": "Ada"])
+        server.release("GET /api/auth/me")
+        await reading.value
+        await until("asked again") { self.server.lines.filter { $0 == "GET /api/auth/me" }.count == 2 }
+        XCTAssertNil(ended)
+        XCTAssertEqual(session.account.name, "Ada")
+    }
+
+    func testThePageCannotBringBackAValueItWasAlreadyGivenOrSentUs() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a", "stremio_offline_device": "d1"]
+        let client = makeClient(server, store: store)
+        let session = Session(client, Account(["username": "Ada"]), phoneTexts())
+        var changed = 0
+        session.cookiesChanged = { changed += 1 }
+        XCTAssertEqual(session.cookiesForWeb().first { $0.name == Client.sessionCookie }?.value, "a")
+
+        server.on("GET /api/settings", [:], cookies: ["stremio_offline_session=b", "stremio_offline_device=d2"])
+        _ = try? await client.settings()
+        await until("our change told") { changed == 1 }
+        XCTAssertEqual(session.cookiesForWeb().first { $0.name == Client.sessionCookie }?.value, "b")
+        XCTAssertEqual(session.cookiesForWeb().first { $0.name == Client.deviceCookie }?.value, "d2")
+
+        session.take(webCookies: [connection("a")])
+        XCTAssertEqual(session.cookiesForWeb().first { $0.name == Client.sessionCookie }?.value, "b")
+        XCTAssertEqual(changed, 1, "taking from the page does not call our change hook")
+
+        let fromPage = connection("page")
+        session.take(webCookies: [fromPage])
+        XCTAssertEqual(session.cookiesForWeb().first { $0.name == Client.sessionCookie }?.value, "page")
+        session.take(webCookies: [fromPage])
+        XCTAssertEqual(changed, 1)
+
+        server.on("GET /api/settings", [:], cookies: ["stremio_offline_session=after"])
+        _ = try? await client.settings()
+        await until("second own change") { changed == 2 }
+        XCTAssertEqual(session.cookiesForWeb().first { $0.name == Client.sessionCookie }?.value, "after")
+        session.take(webCookies: [fromPage])
+        XCTAssertEqual(session.cookiesForWeb().first { $0.name == Client.sessionCookie }?.value, "after")
+
+        let otherHost = HTTPCookie(properties: [.name: Client.sessionCookie, .value: "elsewhere", .domain: "elsewhere.test", .path: "/"])!
+        session.take(webCookies: [otherHost])
+        session.take(webCookies: [])
+        XCTAssertEqual(session.cookiesForWeb().first { $0.name == Client.sessionCookie }?.value, "after")
+        XCTAssertEqual(changed, 2)
+    }
+
+    func testServerStateTurnsLikeTheTopbarAndARestrictionChangeStartsOver() async {
+        XCTAssertEqual(Session.serverEvery, .seconds(30))
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada"]), phoneTexts())
+        var restarted = 0
+        session.again = { _ in restarted += 1 }
+        server.on("GET /api/status", ["status": "ok", "version": "2", "restricted": false, "searchEverywhere": true, "internet": "offline"])
+        await session.readServer()
+        XCTAssertEqual(session.server.version, "2")
+        XCTAssertFalse(session.server.restricted)
+        XCTAssertTrue(session.server.searchesEverywhere)
+        XCTAssertFalse(session.server.internet)
+        XCTAssertFalse(session.server.away)
+
+        server.on("GET /api/status", ["status": "ok", "version": "3", "restricted": true, "searchEverywhere": false, "internet": "online"])
+        await session.readServer()
+        XCTAssertEqual(session.server.version, "3")
+        XCTAssertTrue(session.server.restricted)
+        XCTAssertTrue(session.restricted)
+        XCTAssertFalse(session.server.searchesEverywhere)
+        XCTAssertTrue(session.server.internet)
+        XCTAssertEqual(restarted, 1)
+
+        server.fail("GET /api/status")
+        await session.readServer()
+        XCTAssertFalse(session.server.away, "one lost request alone is no outage")
+        await session.readServer()
+        XCTAssertTrue(session.server.away)
+        XCTAssertEqual(session.server.version, "3", "a miss keeps the last known server")
+        XCTAssertTrue(session.server.internet)
+    }
+
+    func testOnlyTheServersAnswerEndsASessionThePageSaysItSignedOut() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "ada"]), phoneTexts())
+        var ended: Session.Ending?
+        session.ended = { ended = $0 }
+        server.on("GET /api/auth/me", ["username": "ada"])
+        await session.webSaid(nil)
+        XCTAssertNil(ended)
+        XCTAssertEqual(session.account.name, "ada")
+
+        server.on("GET /api/auth/me", ["messageKey": "err.notSignedIn"], status: 401)
+        await session.webSaid(nil)
+        XCTAssertEqual(ended, .expired)
+    }
+
+    func testAnUnfinishedAccountIsReportedWithItsNameAndRightsChangesStartOver() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let client = makeClient(server, store: store)
+        let session = Session(client, Account(["username": "ada"]), phoneTexts())
+        var ended: Session.Ending?, restarted = 0
+        session.ended = { ended = $0 }
+        session.again = { _ in restarted += 1 }
+        server.on("GET /api/auth/me", ["username": "ada", "mustChangePassword": true])
+        await session.readAccount()
+        XCTAssertEqual(ended, .unfinished("password"))
+        XCTAssertEqual(session.account.unfinished, "password")
+
+        ended = nil
+        server.on("GET /api/auth/me", ["username": "ada", "child": true])
+        await session.readAccount()
+        XCTAssertNil(ended)
+        XCTAssertTrue(session.account.isChild)
+        XCTAssertEqual(restarted, 1)
+    }
+
+    private func connection(_ value: String) -> HTTPCookie {
+        HTTPCookie(properties: [.name: Client.sessionCookie, .value: value, .domain: "tv.test", .path: "/"])!
+    }
+}

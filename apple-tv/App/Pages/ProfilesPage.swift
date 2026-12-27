@@ -27,6 +27,7 @@ struct ProfilesPage: View {
             case .confirm(let one): asking(one)
             case .pin(let one, _): pin(one)
             case .password(let one, _, _, _): password(one)
+            case .code(let one): password(one)
             }
         }
         .page()
@@ -42,7 +43,7 @@ struct ProfilesPage: View {
         case .busy: .waiting
         case .confirm: .back
         case .pin: .key("5")
-        case .password: .field
+        case .password, .code: .field
         }
     }
 

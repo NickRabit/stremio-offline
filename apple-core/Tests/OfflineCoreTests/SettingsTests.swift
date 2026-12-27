@@ -528,9 +528,9 @@ private final class Notes: @unchecked Sendable {
 
     private func one(_ id: String, _ unlock: String = "none", _ more: JSON = [:]) -> JSON { .object(["id": .string(id), "username": .string(id.capitalized), "unlock": .string(unlock)].merging(more.fields ?? [:]) { $1 }) }
     private func answer(_ all: [JSON]) { server.on("GET /api/profiles", ["profiles": .array(all), "canAdd": true, "canSignOut": true, "canRemove": true]) }
-    private func model(_ all: [JSON], child: Bool = false, chooser: Bool = false) async -> ProfilesModel {
+    private func model(_ all: [JSON], child: Bool = false, chooser: Bool = false, asksCode: Bool = false) async -> ProfilesModel {
         answer(all)
-        let made = ProfilesModel(client(server), english, child: child, chooser: chooser, pause: quick, empty: { [weak self] in self?.emptied += 1 }) { [weak self] in self?.switched += 1 }
+        let made = ProfilesModel(client(server), english, child: child, chooser: chooser, asksCode: asksCode, pause: quick, empty: { [weak self] in self?.emptied += 1 }) { [weak self] in self?.switched += 1 }
         await made.load()
         return made
     }
@@ -642,6 +642,77 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(Profile.picture(["kind": "custom", "url": "/api/avatar/1"])?.drawn, false)
         XCTAssertNil(Profile.picture(.null))
         XCTAssertEqual(["probe", " Ondřej ", "someone with a long name"].map { String(Profile.color($0), radix: 16).uppercased() }, ["8A5A2B", "9B3F36", "704C9B"])
+    }
+
+    func testAnAskedSecondFactorKeepsThePasswordUntilTheCodeStepIsLeft() async {
+        let profiles = await model([one("ben", "password")], asksCode: true)
+        profiles.choose(profiles.profiles[0])
+        refuse("switch", 401, "err.secondFactorRequired")
+        profiles.password = "secret"
+        profiles.confirm()
+        await until("code") { profiles.step == .code(profiles.profiles[0]) }
+        XCTAssertEqual(profiles.password, "secret")
+        XCTAssertNil(profiles.hint)
+
+        profiles.code = "123 456"
+        server.on("POST /api/profiles/switch", ["username": "Ben"])
+        profiles.confirm()
+        await until("switched") { self.switched == 1 }
+        XCTAssertEqual(server.bodies("POST /api/profiles/switch").last, ["id": "ben", "password": "secret", "code": "123456"])
+    }
+
+    func testAnAskedRecoveryCodeAndABadCode() async {
+        let profiles = await model([one("ben", "password")], asksCode: true)
+        profiles.choose(profiles.profiles[0])
+        refuse("switch", 401, "err.secondFactorRequired")
+        profiles.password = "secret"
+        profiles.confirm()
+        await until("code") { if case .code = profiles.step { return true } else { return false } }
+        profiles.code = "ABCD-EFGH"
+        refuse("switch", 401, "err.badCode")
+        profiles.confirm()
+        await until("bad code") { profiles.error == english("err_bad_code") }
+        XCTAssertEqual(profiles.password, "secret")
+        XCTAssertEqual(profiles.code, "")
+        server.on("POST /api/profiles/switch", ["username": "Ben"])
+        profiles.code = "ABCD-EFGH"
+        profiles.confirm()
+        await until("switched") { self.switched == 1 }
+        XCTAssertEqual(server.bodies("POST /api/profiles/switch").last?["recoveryCode"], "ABCD-EFGH")
+        XCTAssertEqual(server.bodies("POST /api/profiles/switch").last?["password"], "secret")
+    }
+
+    func testLeavingTheCodeStepClearsTheKeptPassword() async {
+        let profiles = await model([one("ben", "password")], asksCode: true)
+        profiles.choose(profiles.profiles[0])
+        refuse("switch", 401, "err.secondFactorRequired")
+        profiles.password = "secret"
+        profiles.confirm()
+        await until("code") { if case .code = profiles.step { return true } else { return false } }
+        profiles.code = "123456"
+        XCTAssertTrue(profiles.back())
+        XCTAssertEqual(profiles.step, .choose)
+        XCTAssertEqual(profiles.password, "")
+        XCTAssertEqual(profiles.code, "")
+    }
+
+    func testRemovingNeverSendsACodeAndTheDefaultStillRefuses() async {
+        let asking = await model([one("ben", "password")], asksCode: true)
+        asking.remove(asking.profiles[0])
+        asking.password = "secret"
+        refuse("forget", 403, "err.secondFactorRequired")
+        asking.confirm()
+        await until("refused") { asking.error != nil }
+        XCTAssertEqual(asking.step, .choose)
+        XCTAssertEqual(server.bodies("POST /api/profiles/forget").last?["code"], .null)
+
+        let plain = await model([one("cid", "password")])
+        plain.choose(plain.profiles[0])
+        plain.password = "secret"
+        refuse("switch", 403, "err.secondFactorRequired")
+        plain.confirm()
+        await until("old refusal") { plain.error == english("tv_switch_second_factor") }
+        XCTAssertEqual(plain.step, .choose)
     }
 
     func testCancellingAnAvatarChoiceDoesNotApplyIt() async {

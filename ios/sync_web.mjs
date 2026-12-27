@@ -92,6 +92,26 @@ export function renderTexts(texts) {
   return `{\n${entries.join(",\n")}\n}\n`;
 }
 
+export function placeholderTable(english) {
+  const table = new Map();
+  for (const [key, value] of Object.entries(english)) {
+    if (!key.startsWith("err.")) continue;
+    const names = [...placeholderPositions(value).keys()];
+    if (names.length > 0) table.set(resourceName(key), names);
+  }
+  return table;
+}
+
+export function renderPlaceholders(english) {
+  const table = placeholderTable(english);
+  const lines = [HEADER, "", "public enum Placeholders {", "  public static let names: [String: [String]] = ["];
+  for (const [key, names] of [...table].sort(([left], [right]) => compare(left, right))) {
+    lines.push(`    ${JSON.stringify(key)}: [${names.map(JSON.stringify).join(", ")}],`);
+  }
+  lines.push("  ]", "}", "");
+  return lines.join("\n");
+}
+
 export function sharedTextConflicts(generated, existing) {
   return Object.keys(existing)
     .filter((key) => key in generated && existing[key] !== generated[key])
@@ -503,6 +523,7 @@ export async function buildOutputs() {
 
   const css = readFileSync(path.join(WEB_SRC, "style.css"), "utf8");
   files.set("Generated/Look.swift", renderLook(parseShades(css), await iconDrawings(webIcons())));
+  files.set("Generated/Placeholders.swift", renderPlaceholders(english));
   return files;
 }
 

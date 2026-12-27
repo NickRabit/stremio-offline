@@ -96,6 +96,61 @@ final class ClientTests: XCTestCase {
         _ = try await one.settings()
         XCTAssertTrue(one.away)
     }
+
+    func testTheWizardCallsKeepTheirPathsAndBodies() async throws {
+        let server = FakeServer()
+        server.on("GET /api/status", ["status": "ok", "version": "1", "restricted": true])
+        server.on("POST /api/auth/setup", ["username": "ada"])
+        server.on("PATCH /api/auth/password", ["username": "ada"])
+        server.on("POST /api/auth/two-factor/setup", ["secret": "ABCD"])
+        server.on("POST /api/auth/two-factor/enable", ["recoveryCodes": ["ONE"]])
+        let one = client(server)
+        let info = try await one.serverInfo()
+        XCTAssertEqual(info["restricted"], true)
+        _ = try await one.setup("ada", "long-secret", "cs")
+        _ = try await one.changeCredentials(currentPassword: "old", newPassword: "new", code: "123456")
+        _ = try await one.twoFactorSetup("old")
+        _ = try await one.twoFactorEnable("123456", name: "App 1")
+        XCTAssertEqual(server.bodies("POST /api/auth/setup").last, ["username": "ada", "password": "long-secret", "language": "cs"])
+        XCTAssertEqual(server.bodies("PATCH /api/auth/password").last, ["currentPassword": "old", "newPassword": "new", "code": "123456"])
+        XCTAssertEqual(server.bodies("POST /api/auth/two-factor/setup").last, ["currentPassword": "old"])
+        XCTAssertEqual(server.bodies("POST /api/auth/two-factor/enable").last, ["code": "123456", "name": "App 1"])
+        XCTAssertEqual(Client.route("/api/auth/two-factor/enable"), "/api/auth/two-factor/enable")
+        XCTAssertEqual(Client.route("/api/auth/password"), "/api/auth/password")
+    }
+
+    func testPageCookiesChangeTheEpochOnlyForThisHost() throws {
+        let server = FakeServer(), one = client(server)
+        XCTAssertFalse(one.adopt(webCookies: [HTTPCookie(properties: [.name: "stremio_offline_session", .value: "other", .domain: "elsewhere.test", .path: "/"])!]))
+        XCTAssertFalse(one.signedIn)
+        XCTAssertTrue(one.adopt(webCookies: [HTTPCookie(properties: [.name: "stremio_offline_session", .value: "page", .domain: "tv.test", .path: "/"])!]))
+        XCTAssertTrue(one.signedIn)
+        XCTAssertEqual(one.turn, 1)
+        XCTAssertFalse(one.adopt(webCookies: [HTTPCookie(properties: [.name: "stremio_offline_session", .value: "page", .domain: "tv.test", .path: "/"])!]))
+        XCTAssertEqual(one.turn, 1)
+
+        XCTAssertTrue(one.adopt(webCookies: [HTTPCookie(properties: [.name: Client.sessionCookie, .value: "parent", .domain: "test", .path: "/"])!]))
+        XCTAssertEqual(one.playerCookies.first { $0.name == Client.sessionCookie }?.value, "parent")
+    }
+
+    func testAnAnswerThatChangesOurCookiesTellsTheOwnerButTakingDoesNot() async throws {
+        let server = FakeServer(), one = client(server), changes = Counter()
+        one.onCookiesChanged { changes.add() }
+        _ = one.adopt(webCookies: [HTTPCookie(properties: [.name: Client.sessionCookie, .value: "page", .domain: "tv.test", .path: "/"])!])
+        XCTAssertEqual(changes.value, 0)
+        server.on("GET /api/settings", [:], cookies: ["stremio_offline_session=ours", "stremio_offline_device=d2"])
+        _ = try await one.settings()
+        XCTAssertEqual(changes.value, 1)
+        one.forgetSession()
+        XCTAssertEqual(changes.value, 1)
+    }
+}
+
+private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func add() { lock.withLock { count += 1 } }
 }
 
 private final class NoBodyTransport: Transport, @unchecked Sendable {
