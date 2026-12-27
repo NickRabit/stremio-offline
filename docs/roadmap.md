@@ -30,6 +30,7 @@ Simkl was declined on 2026-12-19.
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
 | Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
 | In progress | Apple TV app | Shipped as source in 0.9.13. Left: a player that opens MKV itself (tried on a Mac and promising), HDR and frame-rate switching seen on a real television, a way to install it without Xcode. [Specification](apple-tv-spec.md). |
+| Proposed | iPhone and iPad app | First everything the web app on the Home Screen does, then a library in the device that works without the server. [Proposal](ios-app-spec.md). |
 | Proposed | [Quality gates](#platform-enforced-quality-gates-and-test-effectiveness), [architecture checks](#architecture-fitness-checks) | Not started. `main` has no required checks and the repository no rulesets. |
 | Proposed | Title detail | An unwatched count on series posters, quality chips, and the poster beside the title on Android TV ([specification](title-detail-poster-spec.md)). |
 | Proposed | [Home rows](#smarter-home-rows) | Jellyfin, Emby and Plex libraries in filter rows, automatic MDBList rows, a one-tap action for a missing next episode. |
