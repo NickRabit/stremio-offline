@@ -164,8 +164,10 @@ xcrun devicectl device install app --device "<Apple TV>" \
   apple-tv/build/device/Build/Products/Release-appletvos/StremioOffline.app
 ```
 
-The team is given on the command line so that nobody's id gets into the project file. This route
-has not been tried on a device yet; only the unsigned build for one has.
+The team is given on the command line so that nobody's id gets into the project file. Tried on
+2026-12-27: Xcode 26.6 installed and started the app on an Apple TV 4K (2nd generation) with
+tvOS 27.2.1. The profile Apple issued to that free team says 365 days, not 7; whether the app
+really keeps starting after a week is still to be seen.
 
 The app supports tvOS 17 and newer. tvOS 26 still runs on every Apple TV HD and 4K; tvOS 27 left
 out the Apple TV HD and the first 4K model.
