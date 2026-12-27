@@ -95,8 +95,8 @@ Its price, for the most common file (an MKV):
 
 ### An embedded engine
 
-An engine inside the app opens MKV itself, so the server would only send bytes. Compared from
-documentation only; none has been built or run here.
+An engine inside the app opens MKV itself, so the server would only send bytes. AetherEngine was
+tried on a Mac; the others are compared from documentation only.
 
 | | Licence | Remarks |
 | --- | --- | --- |
@@ -104,6 +104,22 @@ documentation only; none has been built or run here.
 | [MPVKit](https://github.com/mpvkit/MPVKit) | LGPL or GPL build | mpv with a Metal output its authors do not call ready for production |
 | [KSPlayer](https://github.com/kingslay/KSPlayer) | GPL-3.0 | The licence does not fit this project |
 | [VLCKit](https://code.videolan.org/videolan/VLCKit) 4 | LGPL | Still an alpha |
+
+AetherEngine 7.87.0 on macOS, playing straight from the server with the session cookie in the
+headers (2026-12-27). Every file started within 1.5 s and went on from a seek to 60 s within 1.5 s:
+
+| File | Picture | Sound |
+| --- | --- | --- |
+| MKV, HEVC HDR10 + TrueHD 5.1 | Native, HDR10 | Re-encoded on the device, 6 channels |
+| MKV, HEVC HDR10 + DTS 5.1 | Native, HDR10 | Re-encoded on the device, 6 channels |
+| MKV, H.264 + AC-3 5.1 | Native | Untouched, 6 channels |
+| MP4, HEVC HDR10 + E-AC-3 5.1 | Native, HDR10 | Untouched, 6 channels |
+| MKV, AV1 + Opus | Native on the Mac | Re-encoded |
+| WebM VP9 and AVI Xvid | Decoded by the engine | Decoded by the engine |
+
+What speaks against adding it now: it asks for Xcode 27, and with Xcode 26.6 one of its files has to
+be patched. It needs tvOS 17.4 where the app needs 17.0, and its frameworks add about 27 MB. Real
+Dolby Vision, ASS and PGS files, long films and a real Apple TV have not been tried.
 
 AetherEngine is the candidate for the second engine. Adding it is a decision of the owner, and it
 needs a trial on a real Apple TV plus an entry in [licensing.md](licensing.md). The engine

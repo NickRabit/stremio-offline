@@ -113,10 +113,14 @@ import OfflineCore
         }
     }
 
+    /// AVPlayer tells the format of a stream's sound a moment after it starts to play it.
     private func speakers(_ engine: SystemEngine) async -> UInt32? {
-        for track in engine.player.currentItem?.tracks ?? [] {
-            guard let sound = track.assetTrack, sound.mediaType == .audio, let format = try? await sound.load(.formatDescriptions).first else { continue }
-            return CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mChannelsPerFrame
+        for _ in 0..<100 {
+            for track in engine.player.currentItem?.tracks ?? [] {
+                guard let sound = track.assetTrack, sound.mediaType == .audio, let format = try? await sound.load(.formatDescriptions).first else { continue }
+                return CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mChannelsPerFrame
+            }
+            try? await Task.sleep(for: .milliseconds(30))
         }
         return nil
     }

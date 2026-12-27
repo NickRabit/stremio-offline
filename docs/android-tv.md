@@ -64,7 +64,7 @@ Films are usually shot at 24 pictures a second, and a television left at 60 show
 with a slight jerk. **Settings → Playback → Match the film's frame rate** has the
 television switch to the rate of the film and back when you leave it. It is off at
 first, because the screen goes dark for a second or two at each switch. A television
-with only one rate stays as it is. The option needs a server from the same version or newer.
+with only one rate stays as it is. The option needs server 0.9.13 or newer.
 
 Audio and subtitle settings, **Boost dialogue**, **Even out loudness** and speed are described in
 [Playback](playback.md#speed-subtitle-appearance-and-sound).
