@@ -64,6 +64,9 @@ jobs:
       - run: npm ci
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+      # The iPhone and iPad app carries the texts, colours and icons of the web.
+      - run: node ios/sync_web.mjs --check
+      - run: node --test ios/sync_web.test.mjs
       - run: node scripts/check-pinned-actions.mjs
       - run: node --test scripts/check-pinned-actions.test.mjs
       # The threat model points at code and tests; a renamed one must not leave it behind.

@@ -1,8 +1,10 @@
 import Foundation
+import os
 
 /// The words of the app in one language, generated from the Android TV app.
 public struct Texts: Sendable {
     public static let languages = ["en", "cs", "de", "es", "fr", "it", "pl", "pt-BR", "ru", "sk"]
+    private static let source = OSAllocatedUnfairLock(initialState: Bundle.module)
 
     public let language: String
     private let known: [String: String]
@@ -10,8 +12,13 @@ public struct Texts: Sendable {
 
     public init(_ wanted: String) {
         language = Self.closest(wanted)
-        english = Self.read("en")
-        known = language == "en" ? english : Self.read(language)
+        let bundle = Self.source.withLock { $0 }
+        english = Self.read("en", from: bundle)
+        known = language == "en" ? english : Self.read(language, from: bundle)
+    }
+
+    public static func read(from bundle: Bundle) {
+        source.withLock { $0 = bundle }
     }
 
     /// The language of the app nearest to `wanted`, a code such as "cs-CZ".
@@ -21,8 +28,8 @@ public struct Texts: Sendable {
         return languages.first { $0.lowercased().prefix { $0 != "-" } == short } ?? "en"
     }
 
-    private static func read(_ language: String) -> [String: String] {
-        guard let url = Bundle.module.url(forResource: "texts-\(language)", withExtension: "json"),
+    private static func read(_ language: String, from bundle: Bundle) -> [String: String] {
+        guard let url = bundle.url(forResource: "texts-\(language)", withExtension: "json"),
               let data = try? Data(contentsOf: url) else { return [:] }
         return (try? JSONDecoder().decode([String: String].self, from: data)) ?? [:]
     }
