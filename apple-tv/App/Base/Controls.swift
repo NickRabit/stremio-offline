@@ -237,10 +237,45 @@ extension View {
     func over<Item: Identifiable, Page: View>(_ item: Binding<Item?>, clear: Bool = false, closed: (() -> Void)? = nil, @ViewBuilder page: @escaping (Item) -> Page) -> some View {
         fullScreenCover(item: item, onDismiss: closed) { one in page(one).modifier(Covers()).presentationBackground(clear ? AnyShapeStyle(.clear) : AnyShapeStyle(Tone.bg.color)) }
             .transaction(value: item.wrappedValue?.id) { $0.disablesAnimations = true }
+            .modifier(Clears { item.wrappedValue = nil })
     }
 
     func panel<Inside: View>(_ open: Binding<Bool>, closed: (() -> Void)? = nil, @ViewBuilder inside: @escaping () -> Inside) -> some View {
         fullScreenCover(isPresented: open, onDismiss: closed) { inside().modifier(Covers()).presentationBackground(.clear) }.transaction(value: open.wrappedValue) { $0.disablesAnimations = true }
+            .modifier(Clears { open.wrappedValue = false })
+    }
+}
+
+/// What lies over the pages, for those who have to act on all of it.
+@MainActor enum Curtain {
+    /// Nothing lies over the pages.
+    static var isOpen: Bool { Layers.shared.top == 0 }
+    /// Takes every page and panel over the rail and its sections away.
+    static func clear() { Layers.shared.clears += 1 }
+    /// Says something at the top of the screen, over whatever is there.
+    static func say(_ text: String, for seconds: Double = 4) {
+        let mine = Layers.Said(text: text)
+        Layers.shared.said = mine
+        Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            if Layers.shared.said == mine { Layers.shared.said = nil }
+        }
+    }
+}
+
+private struct Clears: ViewModifier {
+    let act: () -> Void
+    @Environment(\.layer) private var layer
+    func body(content: Content) -> some View { content.onChange(of: Layers.shared.clears) { if layer == 0 { act() } } }
+}
+
+/// Shows what `Curtain` says, on the topmost layer only.
+struct Announces: ViewModifier {
+    @Environment(\.layer) private var layer
+    func body(content: Content) -> some View {
+        content.overlay(alignment: .top) {
+            if Layers.shared.top == layer, let said = Layers.shared.said { Hint(said.text).padding(.top, 32.dp).allowsHitTesting(false) }
+        }
     }
 }
 
@@ -250,6 +285,9 @@ extension View {
     /// What lies over the pages now.
     var open: [UUID: Int] = [:]
     var top: Int { open.values.max() ?? 0 }
+    var clears = 0
+    struct Said: Equatable { let id = UUID(), text: String }
+    var said: Said?
     /// Those who would hear it, by their place: everything around them and themselves at the end.
     @ObservationIgnored var listening: [UUID: (place: [UUID], act: () -> Void)] = [:]
     /// When Escape was last heard. The system may report the same press as the remote's Back too.
@@ -279,7 +317,7 @@ private struct Covers: ViewModifier {
     @Environment(\.layer) private var layer
     @State private var id = UUID()
     func body(content: Content) -> some View {
-        content.environment(\.layer, layer + 1).onAppear { Layers.shared.open[id] = layer + 1 }.onDisappear { Layers.shared.open[id] = nil }
+        content.modifier(Announces()).environment(\.layer, layer + 1).onAppear { Layers.shared.open[id] = layer + 1 }.onDisappear { Layers.shared.open[id] = nil }
     }
 }
 

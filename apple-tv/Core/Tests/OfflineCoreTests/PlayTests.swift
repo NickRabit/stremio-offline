@@ -54,6 +54,70 @@ private actor Waits {
         XCTAssertTrue(server.lines.contains("DELETE /api/playback/p1"))
     }
 
+    // A phone holds the remote
+
+    func testAPhoneSeesWhatPlays() async {
+        let player = await player(start: 600, subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]])
+        XCTAssertEqual(player.live.phase, .buffering)
+        engine.happened(.playing(true))
+        engine.happened(.time(605))
+        await until("subtitles") { player.live.subtitles.count == 2 }
+        let live = player.live
+        XCTAssertEqual(live.phase, .playing)
+        XCTAssertEqual([live.position, live.duration, live.speed], [605, 6000, 1])
+        XCTAssertEqual(live.title, "Film")
+        XCTAssertEqual(live.audio.map(\.id), ["0", "1"])
+        XCTAssertEqual(live.audio[0].label, "Czech · stereo")
+        XCTAssertEqual(live.audioTrack, "0")
+        XCTAssertEqual(live.subtitles.map(\.id), ["e0", "aa1"])
+        XCTAssertFalse(live.moving)
+        player.pause()
+        XCTAssertEqual(player.live.phase, .paused)
+        XCTAssertNil(live.next)
+    }
+
+    func testAPhoneSteersThePlayer() async {
+        let player = await player(Self.stream(0))
+        engine.happened(.playing(true))
+        engine.happened(.time(100))
+        XCTAssertTrue(player.run(live: .pause))
+        XCTAssertFalse(player.wants)
+        XCTAssertTrue(player.run(live: .resume))
+        XCTAssertTrue(player.wants)
+        XCTAssertTrue(player.run(live: .seek(300)))
+        XCTAssertEqual(player.position, 300)
+        XCTAssertTrue(player.live.moving, "the server prepares the place")
+        XCTAssertTrue(player.run(live: .skip(-10)))
+        XCTAssertEqual(player.position, 290)
+        XCTAssertFalse(player.run(live: .next), "nothing follows")
+        XCTAssertFalse(player.run(live: .audio("7")))
+        XCTAssertFalse(player.run(live: .subtitle("nonsense")))
+        XCTAssertTrue(player.run(live: .subtitle(nil)))
+        var left = false, moved = false
+        (player.leave, player.goOn) = ({ left = true }, { moved = true })
+        player.next = next
+        XCTAssertEqual(player.live.next, next.line)
+        XCTAssertTrue(player.run(live: .next))
+        XCTAssertTrue(moved)
+        XCTAssertFalse(player.run(live: .next), "the next one is on its way")
+        XCTAssertTrue(player.run(live: .stop))
+        XCTAssertTrue(left)
+    }
+
+    func testStartsWithTheTracksThePhoneHad() async {
+        for line in ["POST /api/progress", "DELETE /api/playback/p1"] { server.on(line, ["ok": true]) }
+        server.on("POST /api/playback", Self.direct)
+        let one = client(server)
+        let order = PlayOrder(source: Source(OfflineCoreTests.stream("s1"))!, start: 5, name: "Film", line: "", poster: nil, key: "movie:tt1", kind: "movie", videoId: nil, keeper: PlayKeeper(one, .item, server: nil), episode: nil)
+            .with(start: 42, tracks: ["audioLanguage": "en", "subtitleLanguage": .null])
+        let player = PlayerModel(one, engine, order, preferences: Preferences([:]), english, capabilities: [:])
+        await player.start()
+        let asked = server.bodies("POST /api/playback").first
+        XCTAssertEqual(asked?["time"], 42)
+        XCTAssertEqual(asked?["audioLanguage"], "en")
+        XCTAssertEqual(asked?.fields?["subtitleLanguage"], .null)
+    }
+
     func testStoresWhereItStopped() async {
         let player = await player(start: 600)
         engine.happened(.playing(true))

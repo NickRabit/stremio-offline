@@ -63,7 +63,7 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(model.rows(.languages).map(\.id), ["audioLanguage", "secondAudioLanguage", "subtitleLanguage", "secondSubtitleLanguage", "subtitleMenuPreferredOnly", "subtitleStyle", "subtitleAutoSync", "skipBackSubtitles"])
         XCTAssertEqual(model.rows(.playback).map(\.id), ["upNextAt", "stillWatching", "skipSegmentsAuto", "conversion"])
         XCTAssertEqual(model.rows(.sources).map(\.id), ["streamSort", "deviceSort", "streamSortAway", "deviceSortAway", "network"])
-        XCTAssertEqual(model.rows(.device).map(\.id), ["deviceName", "version", "device", "journal"])
+        XCTAssertEqual(model.rows(.device).map(\.id), ["deviceName", "phone", "version", "device", "journal"])
     }
 
     func testWhatIsNotSetShowsWhatTheServerUses() async {
@@ -226,6 +226,16 @@ private final class Notes: @unchecked Sendable {
         await until("back") { model.rows(.browsing).contains { $0.id == "searches" } && model.error != nil }
     }
 
+    func testAPhoneMayPlayHereUntilSomebodySaysNo() async {
+        let model = await model()
+        XCTAssertTrue(model.playsFromPhone)
+        XCTAssertEqual(value(model, .device, "phone"), english("tv_on"))
+        press(model, .device, "phone")
+        XCTAssertFalse(model.playsFromPhone)
+        press(model, .device, "phone")
+        XCTAssertTrue(model.playsFromPhone)
+    }
+
     func testTheDeviceIsNamed() async {
         let model = await model()
         XCTAssertEqual(value(model, .device, "deviceName"), english("settings_device_name_placeholder"))
@@ -242,10 +252,10 @@ private final class Notes: @unchecked Sendable {
 
     func testVersionsThatDoNotMatchAreSaid() async {
         let same = await model()
-        XCTAssertFalse(same.rows(.device)[1].warns)
-        XCTAssertEqual(same.rows(.device)[1].value, english("tv_version_row", "0.9.2", "0.9.8"))
+        XCTAssertFalse(same.rows(.device)[2].warns)
+        XCTAssertEqual(same.rows(.device)[2].value, english("tv_version_row", "0.9.2", "0.9.8"))
         let older = await model(version: "0.8.40")
-        XCTAssertEqual(older.rows(.device)[1].note, english("tv_version_mismatch", "0.9.8", "0.8.40"))
+        XCTAssertEqual(older.rows(.device)[2].note, english("tv_version_mismatch", "0.9.8", "0.8.40"))
     }
 
     func testTheJournalIsSentWithoutAddresses() async {

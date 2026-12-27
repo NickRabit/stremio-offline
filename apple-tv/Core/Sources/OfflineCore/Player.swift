@@ -176,7 +176,7 @@ public final class PlayerModel {
     public init(_ client: Client, _ engine: Engine, _ order: PlayOrder, preferences: Preferences, _ texts: Texts, capabilities: JSON, day: @escaping @Sendable () -> Date = { Date() },
                 clock: @escaping @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }) {
         (self.client, self.engine, self.order, self.preferences, self.texts, self.capabilities, self.clock, self.day) = (client, engine, order, preferences, texts, capabilities, clock, day)
-        position = order.start
+        (position, carried) = (order.start, order.tracks)
         engine.happened = { [weak self] in self?.take($0) }
         speed = Self.speeds.first { String($0) == client.device[.playerSpeed] } ?? 1
         if speed != 1 { engine.setSpeed(speed) }
@@ -890,7 +890,7 @@ public final class PlayerModel {
         (timing, timings, again, spare, cues, cue) = (.none, [:], nil, (nil, Cues()), Cues(), "")
         if !keeping {
             (advancing, next) = (false, nil)
-            (wants, automatic, carried, skipped, segments, delay) = (!held && !parked, true, [:], [], Segments(), 0)
+            (wants, automatic, carried, skipped, segments, delay) = (!held && !parked, true, order.tracks, [], Segments(), 0)
             if held { slept = true }
             (subtitle, descriptor, duration) = (.off, .null, 0)
         }
@@ -1194,5 +1194,63 @@ public final class PlayerModel {
                 }
             }
         }
+    }
+}
+
+extension PlayerModel {
+    /// The film as a phone draws it.
+    var live: LiveState {
+        var said = LiveState(livePhase, [order.name, order.line].joinedBy(" · "), poster: order.poster)
+        (said.position, said.duration, said.moving, said.speed, said.next) = (position, duration, moves != nil, speed, next?.line)
+        said.audio = descriptor["audioTracks"].items.enumerated().map { index, one in
+            let shape = one["channels"].int.flatMap { [1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"][$0] ?? ($0 > 0 ? "\($0)ch" : nil) }
+            return .init(String(index), [language(one["language"].string), one["title"].text ?? "", shape ?? ""].joinedBy(" · "))
+        }
+        said.audioTrack = said.audio.indices.contains(sound) ? String(sound) : nil
+        said.subtitles = subtitles.compactMap { track in Self.liveId(track.id).map { .init($0, track.label) } }
+        said.subtitleTrack = Self.liveId(subtitle)
+        return said
+    }
+
+    private var livePhase: LivePhase {
+        if trouble != nil { return .failed }
+        if !descriptor.isObject { return .opening }
+        if advancing || starting { return .buffering }
+        // The countdown or the question before the next episode: the play goes on after it.
+        if hasEnded { return next == nil ? .ended : .paused }
+        if !wants { return .paused }
+        return loading || moves != nil || !playing ? .buffering : .playing
+    }
+
+    private static func liveId(_ track: Track.Kind) -> String? {
+        switch track {
+        case .embedded(let index): "e\(index)"
+        case .addon(let id): "a" + id
+        case .off, .sound: nil
+        }
+    }
+
+    /// Does what a phone asks for; false when it cannot be done now. Another source is up to the page.
+    func run(live action: LiveAction) -> Bool {
+        if action == .stop { leave(); return true }
+        guard descriptor.isObject, trouble == nil, !closed else { return false }
+        touched()
+        switch action {
+        case .pause: pause()
+        case .resume: if hasEnded, next != nil, !asksStillWatching { takeNext() } else if !wants { resume() }
+        case .next:
+            guard next != nil, !advancing else { return false }
+            takeNext()
+        case .seek(let to): step(by: to - position)
+        case .skip(let by): step(by: by)
+        case .audio(let track):
+            guard let index = Int(track), descriptor["audioTracks"].items.indices.contains(index) else { return false }
+            if index != sound { Task { await choose(.sound(index)) } }
+        case .subtitle(let wanted):
+            guard let track = wanted == nil ? .off : subtitles.first(where: { Self.liveId($0.id) == wanted })?.id else { return false }
+            if track != subtitle { Task { await choose(track) } }
+        case .stop, .source: return false
+        }
+        return true
     }
 }

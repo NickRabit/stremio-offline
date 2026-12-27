@@ -3,7 +3,7 @@ import XCTest
 
 @MainActor final class TitleTests: XCTestCase {
     private let server = FakeServer()
-    private var orders: [PlayOrder] = []
+    private var orders: [PlayOrder] = [], asked: [String?] = []
     private func page(_ way: Way, card: Card? = nil, account: JSON = [:], autoplay: Bool = false) async -> TitleModel {
         let page = TitleModel(client(server), way, card: card, account: Account(account), preferences: Preferences(["streamSort": "rule:r1"]), english, autoplay: autoplay)
         page.begin = { [weak self] in self?.orders.append($0) }
@@ -58,11 +58,65 @@ import XCTest
         XCTAssertEqual(page.play, .idle)
     }
 
+    // A play a phone or a party asked for
+
+    private func sent(_ way: Way, source: String? = nil, placed: Bool = true) async -> TitleModel {
+        let page = TitleModel(client(server), way, account: Account([:]), preferences: Preferences(["streamSort": "rule:r1"]), english, asked: Asked(play: "id-1", source: source, placed: placed))
+        page.begin = { [weak self, weak page] in self?.orders.append($0); self?.asked.append(page?.asked?.play) }
+        await page.load()
+        return page
+    }
+
+    func testASentTitleStartsItselfFromTheSourceThePhonePlayed() async {
+        film([good, other], position: ["position": 600, "duration": 6000, "stableKey": "s-good"])
+        let page = await sent(.title(TitleRef("movie", "tt1"), nil, Origin()), source: "s-other")
+        await until("play") { self.orders.count == 1 }
+        XCTAssertEqual(orders[0].source.id, "other")
+        XCTAssertEqual(asked, ["id-1"])
+        XCTAssertNil(page.asked, "the next play here is the viewer's own")
+    }
+
+    func testASentTitleWithoutThatSourceGoesByTheRule() async {
+        film([other, good])
+        _ = await sent(.title(TitleRef("movie", "tt1"), nil, Origin()), source: "s-elsewhere")
+        await until("play") { self.orders.count == 1 }
+        XCTAssertEqual(orders[0].source.id, "good")
+    }
+
+    /// The phone says where to start, so the stored place that could not be read does not matter.
+    func testASentTitleWithAPlaceDoesNotWaitForTheStoredOne() async {
+        film([good])
+        server.on("GET /api/progress/movie:tt1", [:], status: 500)
+        _ = await sent(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("play") { self.orders.count == 1 }
+        orders = []
+        var refused: Bool?
+        let page = await sent(.title(TitleRef("movie", "tt1"), nil, Origin()), placed: false)
+        page.refused = { refused = $0 }
+        await until("told") { refused != nil || page.notice != nil }
+        XCTAssertEqual(orders.count, 0)
+    }
+
+    func testSaysWhetherTheViewerCanHelpASentTitle() async {
+        film([bad])
+        var said: [Bool] = []
+        let page = await sent(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        page.refused = { said.append($0) }
+        page.start()
+        await until("a choice") { !said.isEmpty }
+        film([])
+        let empty = await sent(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        empty.refused = { said.append($0) }
+        empty.start()
+        await until("nothing") { said.count > 1 }
+        XCTAssertEqual([said.first, said.last], [true, false])
+    }
+
     func testPlayOpensThePanelWhenEverySourceBreaksTheRule() async {
         film([bad])
         let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
         var open: Bool?
-        page.refused = { open = page.panelOpen }
+        page.refused = { _ in open = page.panelOpen }
         page.start()
         await until("panel") { page.panelOpen }
         XCTAssertEqual(open, false)

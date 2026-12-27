@@ -16,6 +16,7 @@ struct PlayerPage: View {
     @State private var panel: Panel?
     @State private var touched = 0
     @State private var finished = false
+    @State private var port: LivePort?
     @State private var fills: Bool
     @State private var zoom: Int
     @FocusState private var focus: Control?
@@ -70,13 +71,18 @@ struct PlayerPage: View {
             if let run { follow(run) } else {
                 player.next = title.next
                 player.goOn = { [title] in title.goOn() }
-                title.refused = { close() }
+                title.refused = { _ in close() }
                 title.begin = { [player, title] order in
                     Task {
                         await player.take(order)
                         player.next = title.next
                     }
                 }
+            }
+            // An earlier start of this task has connected it already.
+            if port == nil, !finished {
+                port = LivePort(session.live, player, title: { [player] in titleOf(player) }, texts, seen: { show() }, take: { change(to: $0) })
+                port?.attach()
             }
             await player.start()
         }
@@ -160,6 +166,8 @@ struct PlayerPage: View {
     private func finish() {
         guard !finished else { return }
         finished = true
+        port?.detach()
+        port = nil
         engine.prepares = nil
         Display.rest()
         session.closing = Task { [player] in await player.close() }
@@ -179,6 +187,12 @@ struct PlayerPage: View {
         player.step(by: step)
         if !controls { strip = true }
         touched += 1
+    }
+
+    /// The same film from another source.
+    private func change(to source: Source) {
+        guard source.id != player.order.source.id, let title = titleOf(player), let order = title.order(source, from: player.position) else { return }
+        Task { if await player.change(to: order) { title.took(source) } }
     }
 
     // Controls
@@ -264,8 +278,7 @@ struct PlayerPage: View {
         case .sources:
             SourcesPanel(model: title, playing: player.order.source) { source in
                 panel = nil
-                guard source.id != player.order.source.id, let order = title.order(source, from: player.position) else { return }
-                Task { if await player.change(to: order) { title.took(source) } }
+                change(to: source)
             }
         case .chapters:
             SidePanel(title: texts("player_chapters")) {

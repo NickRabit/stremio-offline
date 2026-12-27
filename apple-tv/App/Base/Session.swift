@@ -17,6 +17,9 @@ final class Session {
     var isPlaying = false
     /// The last player storing where its film stopped.
     @ObservationIgnored var closing: Task<Void, Never>?
+    /// What a phone of the same account asks of this television.
+    let live: LiveReceiver
+    var playsFromPhone: Bool
 
     /// The language was just changed in the settings, so they open again at the same row.
     let returnsToLanguage: Bool
@@ -24,7 +27,10 @@ final class Session {
     @ObservationIgnored var again: (_ toLanguage: Bool) -> Void = { _ in }
     @ObservationIgnored var ended: (Ending) -> Void = { _ in }
 
-    init(_ client: Client, _ account: Account, _ texts: Texts, returnsToLanguage: Bool = false) { (self.client, self.account, self.texts, self.returnsToLanguage) = (client, account, texts, returnsToLanguage) }
+    init(_ client: Client, _ account: Account, _ texts: Texts, returnsToLanguage: Bool = false) {
+        (self.client, self.account, self.texts, self.returnsToLanguage) = (client, account, texts, returnsToLanguage)
+        (live, playsFromPhone) = (LiveReceiver(client), client.device.playsFromPhone)
+    }
 
     /// Whether the server answers again, once for each outage of a page.
     func serverReturns(_ outage: ServerReturn) async -> Bool { await outage.comes { (try? await client.status()) != nil } }
