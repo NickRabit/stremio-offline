@@ -144,6 +144,29 @@ Recommended: a developer account with TestFlight. Until there is one, the app ru
 simulator, and on a device after signing with a free account. The app cannot offer an update of
 its own, so the update panel of the TV app has no counterpart.
 
+### With a free Apple ID
+
+Once per Mac and Apple TV:
+
+1. Xcode, Settings, Accounts: add the Apple ID. Xcode makes a "Personal Team" for it.
+2. On the Apple TV open Settings, Remotes and Devices, Remote App and Devices, and stay there.
+3. Xcode, Window, Devices and Simulators: choose the Apple TV, Pair, and type the code it shows.
+   Both have to be in the same network.
+4. When the Apple TV asks for it, turn on Settings, Privacy & Security, Developer Mode. It restarts.
+
+Each time, at the latest after 7 days, with the Apple TV awake:
+
+```bash
+xcodebuild -project apple-tv/StremioOffline.xcodeproj -scheme StremioOffline -configuration Release \
+  -destination "platform=tvOS,name=<Apple TV>" -derivedDataPath apple-tv/build/device \
+  -allowProvisioningUpdates DEVELOPMENT_TEAM=<team id> build
+xcrun devicectl device install app --device "<Apple TV>" \
+  apple-tv/build/device/Build/Products/Release-appletvos/StremioOffline.app
+```
+
+The team is given on the command line so that nobody's id gets into the project file. This route
+has not been tried on a device yet; only the unsigned build for one has.
+
 The app supports tvOS 17 and newer. tvOS 26 still runs on every Apple TV HD and 4K; tvOS 27 left
 out the Apple TV HD and the first 4K model.
 
