@@ -1055,6 +1055,42 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(calls.sources.at(-1)!.pathname).toBe("/api/remote-libraries/rlib_a/items/e2/sources");
   });
 
+  it("reads a show again from its first page when Forward returns to one left half read", async () => {
+    const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
+    const at = (number: number): RemoteItem => ({ id: `e${number}`, name: `Part ${number}`, type: "episode", season: 1, episode: number, seriesId: "ser1", providerIds: {} });
+    let returned = false;
+    const waiting: Array<() => void> = [];
+    browse = (url) => {
+      if (url.searchParams.get("type") !== "episode") return json(page([show]));
+      const cursor = url.searchParams.get("cursor");
+      const number = cursor ? Number(cursor.slice(1)) : 1;
+      const answer = () => json(page([at(number)], number < 4 ? { cursor: `c${number + 1}`, total: 4 } : { total: 4 }));
+      // Page three is on its way when the show is left; after the return page one comes late, and four after it.
+      if (!returned && number === 3 || returned && (number === 1 || number === 4)) return new Promise<Response>((done) => { waiting.push(() => done(answer())); });
+      return answer();
+    };
+    item = (url) => json({ item: at(Number(url.pathname.split("/").at(-1)!.slice(1)) || 1), capabilities });
+    sources = () => json({ streams: [] });
+    await openRootLibrary();
+    await click(tileButtons()[0]!);
+    await flush(); await flush();
+    const parts = () => [...host.querySelectorAll(".episode-list button")].flatMap((button) => /Part \d/.exec(button.textContent ?? "") ?? []);
+    expect(parts()).toEqual(["Part 1", "Part 2"]);
+
+    const place = readPlace();
+    await click(host.querySelector(".library-back")!);
+    await flush();
+    returned = true;
+    waiting.length = 0;
+    await act(async () => { showPlace(place); });
+    await flush(); await flush();
+    for (let round = 0; round < 6; round += 1) {
+      await act(async () => { waiting.shift()?.(); });
+      await flush();
+    }
+    expect(parts()).toEqual(["Part 1", "Part 2", "Part 3", "Part 4"]);
+  });
+
   it("skips the first episode when itemStates marks it watched", async () => {
     const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
     const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "ser1", providerIds: {} };

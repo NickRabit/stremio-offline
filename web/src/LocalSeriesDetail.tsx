@@ -42,9 +42,12 @@ export function nextEpisode(episodes: BrowseFile[], resume?: SeriesResume | null
   return finished(last) ? episodes[touched + 1] ?? last : last;
 }
 
+/** The episode the viewer asked for. `instead` is the one to open when it is no longer there. */
+export interface WantedEpisode { path?: string; season?: number; episode?: number; instead?: string }
+
 export function chosenEpisode(
   episodes: BrowseFile[],
-  wanted: { path?: string; season?: number; episode?: number } | null,
+  wanted: WantedEpisode | null,
   resume: SeriesResume | null,
 ): BrowseFile | undefined {
   const byPath = wanted?.path ? episodes.find((file) => file.path === wanted.path) : undefined;
@@ -52,7 +55,9 @@ export function chosenEpisode(
   const byNumber = wanted?.season != null && wanted.episode != null
     ? episodes.find((file) => file.season === wanted.season && file.episode === wanted.episode)
     : undefined;
-  return byNumber ?? nextEpisode(episodes, resume);
+  return byNumber
+    ?? (wanted?.instead ? episodes.find((file) => file.path === wanted.instead) : undefined)
+    ?? nextEpisode(episodes, resume);
 }
 
 /** The episode's title: the one the library stored for it, else the one read out of a file name

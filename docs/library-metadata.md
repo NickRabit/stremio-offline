@@ -246,6 +246,12 @@ choice is locked: a later scan leaves it alone. **Unmatch** records that the
 title has no catalogue identity and stops the scan from suggesting one again;
 **Identify** reverses it.
 
+An open title offers the same in its detail, as **Identify** in the row of
+actions beside **Play**, to an account with **Edit titles** in that library. The detail
+shows the new title as soon as it is chosen. At a show the dialog asks what the
+choice is for: **Whole title** is the show's folder, **This file only** the
+episode that is open.
+
 ### Artwork
 
 Binding a title asks TMDB for its detail with artwork on, and saves its
