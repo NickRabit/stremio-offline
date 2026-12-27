@@ -3828,18 +3828,20 @@ const libraryCandidates = createLibraryCandidates({
   tmdb: () => tmdbConfigOf(prefsOf().uiLanguage),
   addons: () => store.addons(),
 });
+const librariesReadWhole = async (): Promise<Set<string>> => {
+  const complete = walkComplete.get(await videoCache.get()) ?? new Set<string>();
+  return new Set(store.libraries()
+    .filter((library) => library.enabled && !libraryHealth.get(library.id)?.unreachable && complete.has(library.id))
+    .map((library) => library.id));
+};
 /** A finished scan of a library that is here now is the moment its proposals can be
  *  reconciled: a suggestion whose title unit is gone describes nothing, and leaving it
  *  would keep a count alive for a file nobody has. A library that is away keeps its rows
  *  untouched -- an unplugged disk must never read as a library that lost everything. */
 const pruneStaleSuggestions = async () => {
   await refreshLibraryHealth();
-  const files = await videoCache.get();
   const units = await libraryUnits();
-  const complete = walkComplete.get(files) ?? new Set<string>();
-  const here = new Set(store.libraries()
-    .filter((library) => library.enabled && !libraryHealth.get(library.id)?.unreachable && complete.has(library.id))
-    .map((library) => library.id));
+  const here = await librariesReadWhole();
   await metaStore.updateQualified((meta, suggestions) => {
     for (const key of staleSuggestionKeys(suggestions, units, here)) delete suggestions[key];
     for (const key of staleScanRecordKeys(meta, units, here)) delete meta[key];
@@ -3863,6 +3865,7 @@ const libraryScan = new LibraryScan({
   pathExists: async (key: string) => { try { await access(mediaPath(key)); return true; } catch { return false; } },
   durationOf: durationOfKey,
   units: async () => { await refreshLibraryHealth(); return libraryUnits(); },
+  readWhole: librariesReadWhole,
   // The freshness pass is a courtesy to what the user actually looks at: only the
   // libraries the interface touched since the last run pay for it.
   browsed: () => new Set(browsedLibraries),

@@ -176,7 +176,9 @@ function extractHints(input: string): { rest: string; hints: NonNullable<ParsedM
 
 const STRONG = /^(?:(?:2160|1440|1080|720|576|480)[pi]|uhd|fhd|fullhd|web-?dl|web-?rip|blu-?ray|bdrip|brrip|dvdrip|hdrip|hdtv|remux|[xh]\.?26[45]|hevc|xvid|divx|dvdscr|amzn|dsnp|hmax|atvp|(?:ddp?|aac|e?ac3|dts)\d?)(?:-.*)?$/i;
 const WEAK = /^(?:4k|multi|hybrid)(?:-.*)?$/i;
-const RESOLUTION = /^(?:2160|1440|1080|720|576|480)[pi]$/i;
+/** Picture words a bare number may follow; behind a sound format it is a channel count. */
+const PICTURE = /^(?:(?:2160|1440|1080|720|576|480)[pi]|[xh]\.?26[45]|hevc|xvid|divx)$/i;
+const BARE_PART = /^(?:\d{1,2}|II|III|IV|VI{0,3}|IX)$/;
 const RELEASE_TOKEN = /[^\s._[\](),]+/g;
 
 const plausibleYear = (value: string | number) => YEAR_TOKEN.test(String(value)) && Number(value) <= new Date().getFullYear() + 1;
@@ -204,10 +206,11 @@ function cutReleaseTail(source: string): string {
     const year = tokens.slice(1, index).filter((earlier) => plausibleYear(earlier.text)).at(-1);
     if (!year && tokens.slice(index + 1).some((later) => plausibleYear(later.text))) return source;
     const last = tokens.at(-1)!;
-    if (RESOLUTION.test(tokens.at(-2)!.text) && /^\d{1,2}$/.test(last.text)) return source;
+    if (PICTURE.test(tokens.at(-2)!.text) && /^\d{1,2}$/.test(last.text)) return source;
     const saysWhatItIs = (from: number) => {
       const dropped = source.slice(from);
-      return explicitMarker(dropped) || episodeTag(dropped)?.season != null
+      return (from === year?.end && BARE_PART.test(tokens[tokens.indexOf(year) + 1]!.text))
+        || explicitMarker(dropped) || episodeTag(dropped)?.season != null
         || tokens.some((other) => other.start >= from && EXTRA_TOKENS.has(other.text.toLowerCase()));
     };
     // What stands between the year and the release words is dropped with them, unless it says

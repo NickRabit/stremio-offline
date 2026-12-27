@@ -137,6 +137,8 @@ export interface LibraryScanOpts {
   /** The walk is the host's: it spans libraries and knows each one's type, so the
    *  scan asks for units instead of building them from a single root. */
   units: () => Promise<TitleUnit[]>;
+  /** The libraries the walk behind `units` could read without a gap; all of them when absent. */
+  readWhole?: () => Promise<ReadonlySet<string>>;
   /** The trusted providers only: TMDB when it is configured, then the installed Cinemeta. */
   candidates: LibraryCandidateSource;
   metadata: (addons: AddonRecord[], type: string, id: string, outcome?: { failed: boolean }) => Promise<MetaItem | null>;
@@ -369,21 +371,13 @@ export class LibraryScan {
     }
     if (this.state.status === "running" || this.state.status === "paused") return { ...this.snapshot(), joined: true };
     const units = await this.opts.units();
-    if (reconcileUnits(this.opts.libraryMeta(), this.opts.librarySuggestions(), units).changed) {
-      // Worked out again inside: something may have been written in between.
-      await this.opts.updateMeta((meta, suggestions) => {
-        const moved = reconcileUnits(meta, suggestions, units);
-        for (const [rows, next] of [[meta, moved.meta], [suggestions, moved.suggestions]] as const) {
-          for (const [key, row] of Object.entries(next)) if (row) Object.assign(rows, { [key]: row }); else delete rows[key];
-        }
-      });
-    }
     this.units = new Map(units.map((unit) => [unit.key, unit]));
     this.refreshing.clear();
     this.rechecking.clear();
     this.artworkDue.clear();
     this.cancelled = false;
     const run: RunScope = { force, scope, libraryId, automatic, libraryIds, recheck };
+    await this.settleFolders(units, run);
     const { wanted, queued, refreshing } = this.listRun(units, run);
     const pending = this.claim(queued, refreshing, recheck);
     // Only fill wide art for titles this run will actually search or refresh. A rule upgrade
@@ -424,19 +418,37 @@ export class LibraryScan {
     return this.snapshot();
   }
 
+  private covered(units: TitleUnit[], run: RunScope): TitleUnit[] {
+    const automaticIds = new Set(run.libraryIds);
+    return units.filter((unit) => {
+      if (run.automatic && !automaticIds.has(parseLibraryPath(unit.key)?.libraryId ?? "")) return false;
+      if (run.libraryId && !isPathWithin(unit.key, run.libraryId)) return false;
+      if (!run.scope) return true;
+      return isPathWithin(unit.key, run.scope) || isPathWithin(run.scope, unit.key);
+    });
+  }
+
+  /** Carries decisions over where the files of a folder changed what its titles are. A folder the
+   *  walk could not read whole only looks changed, so its library waits for a walk that could. */
+  private async settleFolders(units: TitleUnit[], run: RunScope) {
+    const whole = await this.opts.readWhole?.();
+    const read = this.covered(units, run).filter((unit) => !whole || whole.has(parseLibraryPath(unit.key)?.libraryId ?? ""));
+    if (!reconcileUnits(this.opts.libraryMeta(), this.opts.librarySuggestions(), read).changed) return;
+    // Worked out again inside: something may have been written in between.
+    await this.opts.updateMeta((meta, suggestions) => {
+      const moved = reconcileUnits(meta, suggestions, read);
+      for (const [rows, next] of [[meta, moved.meta], [suggestions, moved.suggestions]] as const) {
+        for (const [key, row] of Object.entries(next)) if (row) Object.assign(rows, { [key]: row }); else delete rows[key];
+      }
+    });
+  }
+
   /** Which titles a run covers, which of them it searches and which it refreshes. */
   private listRun(units: TitleUnit[], run: RunScope) {
     const browsed = this.opts.browsed?.() ?? new Set<string>();
     const records = this.opts.libraryMeta();
     const suggestions = this.opts.librarySuggestions();
-    const automaticIds = new Set(run.libraryIds);
-    const inRun = (unit: TitleUnit) => {
-      if (run.automatic && !automaticIds.has(parseLibraryPath(unit.key)?.libraryId ?? "")) return false;
-      if (run.libraryId && !isPathWithin(unit.key, run.libraryId)) return false;
-      if (!run.scope) return true;
-      return isPathWithin(unit.key, run.scope) || isPathWithin(run.scope, unit.key);
-    };
-    const wanted = units.filter(inRun);
+    const wanted = this.covered(units, run);
     const again = run.force || Boolean(run.scope);
     const queued = wanted.filter((unit) => {
       if (lookupSkipped(unit.key, records)) return false;
@@ -490,6 +502,7 @@ export class LibraryScan {
       force: this.state.force, scope: this.state.scope, libraryId: this.state.libraryId,
       automatic: this.state.automatic, libraryIds: this.state.libraryIds ?? [], recheck: this.state.recheck,
     };
+    await this.settleFolders(units, run);
     const { queued, refreshing } = this.listRun(units, run);
     const arrived = (unit: TitleUnit) => !before.has(unit.key);
     const added = this.claim(queued.filter(arrived), refreshing.filter(arrived), run.recheck);
@@ -957,7 +970,7 @@ export class LibraryScan {
 
   /** Writes down what a recheck came to: nothing when the match holds, a correction otherwise. */
   private async settleRecheck(key: string, bound: LibraryMetaRecord, chosen: MetaItem, accepted: ScoredHit, nfo?: string) {
-    if (chosen.id === bound.id) {
+    if (chosen.id === bound.id || chosen.id === bound.tmdbId || chosen.tmdbId === bound.id) {
       await this.opts.updateMeta((metaMap, suggestions) => {
         if (metaMap[key]?.id === bound.id && suggestions[key]?.replacesId === bound.id) delete suggestions[key];
       });
@@ -1267,15 +1280,21 @@ export class LibraryScan {
       const item = await ask(kind, hints.imdb) ?? await ask(kind === "movie" ? "series" : "movie", hints.imdb);
       return { query: hints.imdb, item, failed: !item && outcome.failed };
     }
-    const provider = hints.tmdb ? "tmdb" as const : "tvdb" as const;
-    const id = hints[provider];
-    if (!id) return { query: "", failed: false };
-    const prefixed = idForPrefix(id, addonPrefixes(addons), provider);
-    const query = prefixed ?? `${provider}:${id}`;
-    const item = prefixed ? await ask(kind, prefixed) : undefined;
-    if (item || !this.opts.nfo) return { query, item, failed: !item && outcome.failed };
-    const resolved = await this.opts.nfo.resolve(kind, { [provider]: id });
-    return { query, ...(resolved.status === "found" ? { item: resolved.item } : {}), failed: resolved.status === "failed" };
+    let query = "";
+    for (const provider of ["tmdb", "tvdb"] as const) {
+      const id = hints[provider];
+      if (!id) continue;
+      const prefixed = idForPrefix(id, addonPrefixes(addons), provider);
+      query = prefixed ?? `${provider}:${id}`;
+      const item = prefixed ? await ask(kind, prefixed) : undefined;
+      if (item) return { query, item, failed: false };
+      if (!this.opts.nfo) continue;
+      const resolved = await this.opts.nfo.resolve(kind, { [provider]: id });
+      if (resolved.status === "found") return { query, item: resolved.item, failed: false };
+      outcome.failed = resolved.status === "failed";
+      if (outcome.failed) break;
+    }
+    return { query, failed: outcome.failed };
   }
 
   private async identify(unit: TitleUnit, parsed: ParsedMedia, nfo: boolean, cautious: boolean): Promise<Identified> {

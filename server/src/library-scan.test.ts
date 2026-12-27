@@ -2097,3 +2097,63 @@ test("a damaged scan state that cannot be copied aside is never written over", a
     assert.equal(await readFile(file, "utf8"), "{broken", "the only copy of the bytes is still there");
   } finally { await h.close(); }
 });
+
+const splitFolder = (folder: string): TitleUnit[] => ["Dune.1984.mkv", "Dune.2021.mkv"].map((name) => {
+  const key = `${folder}/${name}`;
+  return { key, kind: "movie", relative: key, sampleFiles: [key], splitFolder: true };
+});
+
+test("only the folders a run covers lose the match they had before they were split", async () => {
+  const units = [movie("lib_aaaaaaaa/Heat"), ...splitFolder("lib_aaaaaaaa/Dune")];
+  const h = await harness({ units: async () => units });
+  try {
+    h.store.meta["lib_aaaaaaaa/Dune"] = { type: "movie", id: "tt-dune", source: "scan", locked: false };
+    await h.scan.start({ path: "lib_aaaaaaaa/Heat" });
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta["lib_aaaaaaaa/Dune"]?.id, "tt-dune");
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta["lib_aaaaaaaa/Dune"], undefined);
+  } finally { await h.close(); }
+});
+
+test("a walk that could not read everything moves no decision", async () => {
+  const whole = new Set<string>();
+  const h = await harness({
+    units: async () => splitFolder("lib_aaaaaaaa/Dune"),
+    readWhole: async () => whole,
+    search: async () => [],
+  });
+  try {
+    const dismissed = scanMiss("movie", "2026-01-01T00:00:00.000Z", true);
+    h.store.suggestions["lib_aaaaaaaa/Dune"] = dismissed;
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.store.suggestions["lib_aaaaaaaa/Dune"], dismissed);
+    whole.add("lib_aaaaaaaa");
+    await h.scan.start({ force: true });
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.suggestions["lib_aaaaaaaa/Dune"], undefined);
+    assert.equal(h.store.suggestions["lib_aaaaaaaa/Dune/Dune.1984.mkv"]?.reopened, true);
+  } finally { await h.close(); }
+});
+
+test("a correction that names the bound title by its TMDB id is no correction", async () => {
+  const key = "lib_aaaaaaaa/Heat";
+  const file = `${key}/Heat {tmdb-42}.mkv`;
+  const h = await harness({
+    units: async () => [{ key, kind: "movie", relative: key, sampleFiles: [file] }],
+    addons: () => [],
+    metadata: async () => null,
+    nfo: {
+      read: async () => undefined,
+      resolve: async () => ({ status: "found", item: hit("Heat", "tmdb:42") }),
+    } as unknown as LibraryScanOpts["nfo"],
+  });
+  try {
+    h.store.meta[key] = { type: "movie", id: "tt1234567", tmdbId: "tmdb:42", source: "scan", locked: false, name: "Heat" };
+    await h.scan.start({ libraryId: "lib_aaaaaaaa", recheckScanBindings: true });
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.suggestions[key], undefined);
+  } finally { await h.close(); }
+});

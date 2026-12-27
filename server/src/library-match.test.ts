@@ -760,7 +760,8 @@ test("a dismissed folder proposal becomes a cautious row for each file unit", ()
   };
   const next = reconcileUnits({}, suggestions, units);
   assert.ok("Dune" in next.suggestions && next.suggestions.Dune === undefined);
-  assert.equal("Dune/Dune.1984.mkv" in next.suggestions, false, "a file's own row is left alone");
+  assert.equal(next.suggestions["Dune/Dune.1984.mkv"]?.id, "tt-one", "a file's own proposal stays one");
+  assert.equal(next.suggestions["Dune/Dune.1984.mkv"]?.reopened, true, "and is not bound by itself either");
   assert.deepEqual(next.suggestions["Dune/Dune.2021.mkv"], {
     type: "movie", id: "", name: "", score: 0, rule: MATCH_RULE_VERSION,
     reopened: true, nfo: "abc123",
@@ -2153,8 +2154,42 @@ test("the stale rows of a finished scan are the same from the units' keys as fro
     staleSuggestionKeys(suggestions, units, here),
     keys.filter((key) => reachable(key) && (insideSeries(key) || !units.some((item) => isPathWithin(key, item.key)))),
   );
-  const meta = Object.fromEntries(keys.map((key) => [key, { type: "movie", id: "tt1", source: "scan" } as LibraryMetaRecord]));
+  const meta = Object.fromEntries(keys.map((key) => [key, { type: "series", id: "tt1", source: "scan" } as LibraryMetaRecord]));
   const bound = units.filter((item) => item.kind === "series" && knownTitleOf(item.key, meta)?.id);
   assert.deepEqual(staleScanRecordKeys(meta, units, here), keys.filter((key) =>
     reachable(key) && bound.some((item) => item.key !== key && isPathWithin(key, item.key))));
+});
+
+test("a dismissed loose episode leaves the show of its folder a proposal", () => {
+  const units = titleUnits(["Blue/Blue.S01E01.mkv", "Blue/Blue.S01E02.mkv"].map(file));
+  const rows = { "Blue/Blue.S01E01.mkv": scanMiss("series", undefined, true) };
+  assert.equal(reconcileUnits({}, rows, units).suggestions.Blue?.reopened, true);
+  const bound: Record<string, LibraryMetaRecord> = { Blue: { type: "series", id: "tt1", source: "scan" } };
+  assert.equal(reconcileUnits(bound, rows, units).changed, false);
+});
+
+test("the automatic match of a folder that was split does not cover its episodes", () => {
+  const units = titleUnits(["Drop/Blue.S01E01.mkv", "Drop/Blue.S01E02.mkv", "Drop/Heat.1995.mkv"].map(file));
+  const records: Record<string, LibraryMetaRecord> = { Drop: { type: "series", id: "tt-red", source: "scan", locked: false } };
+  assert.equal(knownTitleForUnit(unitFor("Drop/Blue.S01E01.mkv", units), records, "Drop/Blue.S01E01.mkv"), undefined);
+});
+
+test("one episode in a folder called Extras is a show beside the film", () => {
+  const units = titleUnits(["Heat/Heat.1995.mkv", "Heat/Extras/Extras.S01E01.mkv"].map(file));
+  assert.deepEqual(units.map((unit) => unit.kind).sort(), ["movie", "series"]);
+  assert.equal(unitFor("Heat/Heat.1995.mkv", units)?.kind, "movie");
+});
+
+test("an automatic episode row stays below a show folder bound as a film", () => {
+  const units: TitleUnit[] = [{ key: "lib_aaaaaaaa/Heat", kind: "series", relative: "lib_aaaaaaaa/Heat", sampleFiles: ["lib_aaaaaaaa/Heat/a.S01E01.mkv"] }];
+  const records: Record<string, LibraryMetaRecord> = {
+    "lib_aaaaaaaa/Heat": { type: "movie", id: "tt1", source: "scan" },
+    "lib_aaaaaaaa/Heat/a.S01E01.mkv": { type: "series", id: "tt2", source: "scan" },
+  };
+  assert.deepEqual(staleScanRecordKeys(records, units, new Set(["lib_aaaaaaaa"])), []);
+});
+
+test("an id behind the episode number is read", () => {
+  const name = "Blue.S01E02.Pilot.{imdb-tt1234567}.mkv";
+  assert.equal(parseUnit({ key: name, kind: "series", relative: name, sampleFiles: [name] }).providerHints?.imdb, "tt1234567");
 });

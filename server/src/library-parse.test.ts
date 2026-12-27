@@ -421,3 +421,9 @@ test("an episode behind the year keeps its number and still loses the release wo
   assert.deepEqual({ title, year, season, episode }, { title: "Hawaii Five-0", year: 2010, season: 1, episode: 4 });
   assert.equal(partSignature(parseMediaName("Rocky.1976.Part.2.1080p.x264-GRP").title), "part:2");
 });
+
+test("a bare number between the year and the release words, or behind the picture, is a part", () => {
+  assert.equal(partSignature(parseMediaName("Rocky.1976.II.1080p").title), "part:2");
+  assert.equal(parseMediaName("Rocky.1080p.x264.2").title, "Rocky 2");
+  assert.equal(parseMediaName("Heat.1995.1080p.DDP5.1").title, "Heat");
+});

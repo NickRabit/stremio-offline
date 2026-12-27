@@ -799,7 +799,8 @@ export function knownEntryForUnit(
   }
   const bound = knownTitleEntry(unitKey, records);
   // The files of a mixed bag keep the show a person chose for the folder.
-  if (titleUnit?.splitFolder && titleUnit.kind === "series" && bound?.record.type === "series") return bound;
+  if (titleUnit?.splitFolder && titleUnit.kind === "series" && bound?.record.type === "series"
+    && !isAutomaticRecord(bound.record)) return bound;
   if (bound && bound.key !== unitKey && isVideo(posixBase(unitKey))
     && normalizeTitle(parseMediaPath(posixBase(unitKey)).title) !== normalizeTitle(parseMediaPath(posixBase(bound.key)).title)) return undefined;
   return bound;
@@ -998,19 +999,31 @@ export function reconcileUnits(
     next.meta[folder] = kept[folder];
     next.changed = true;
   }
-  const turnedDown = Object.entries(suggestions).filter(([, row]) => row.dismissed || row.reopened);
-  if (!turnedDown.length) return next;
+  const turnedDown = (row: LibrarySuggestion | undefined) => Boolean(row?.dismissed || row?.reopened);
+  const reopen = (unit: TitleUnit, from: LibrarySuggestion) => {
+    if (turnedDown(suggestions[unit.key]) || next.suggestions[unit.key]) return;
+    const { scannedAt: _scannedAt, ...row } = suggestions[unit.key] ?? scanMiss(unit.kind);
+    next.suggestions[unit.key] = { ...row, reopened: true, ...(from.nfo ? { nfo: from.nfo } : {}) };
+    next.changed = true;
+  };
+  const decided = Object.entries(suggestions).filter(([, row]) => turnedDown(row));
+  if (!decided.length) return next;
   const { covered } = unitCover(units);
-  for (const [folder, row] of turnedDown) {
-    if (covered(folder)) continue;
-    const files = units.filter((unit) => isVideo(posixBase(unit.key)) && posixDir(unit.key) === folder);
-    if (!files.length) continue;
-    for (const unit of files) {
-      if (suggestions[unit.key]) continue;
-      const { scannedAt: _scannedAt, ...miss } = scanMiss(unit.kind);
-      next.suggestions[unit.key] = { ...miss, reopened: true, ...(row.nfo ? { nfo: row.nfo } : {}) };
-    }
-    next.suggestions[folder] = undefined;
+  const byKey = new Map(units.map((unit) => [unit.key, unit]));
+  const inFolder = new Map<string, TitleUnit[]>();
+  for (const unit of units) {
+    if (!isVideo(posixBase(unit.key))) continue;
+    const folder = posixDir(unit.key);
+    (inFolder.get(folder) ?? inFolder.set(folder, []).get(folder)!).push(unit);
+  }
+  for (const [key, row] of decided) {
+    // Loose episodes that became the show of their folder.
+    const show = isVideo(posixBase(key)) ? byKey.get(posixDir(key)) : undefined;
+    if (show?.kind === "series" && show.sampleFiles.includes(key) && !knownTitleEntry(show.key, meta)) reopen(show, row);
+    const files = inFolder.get(key);
+    if (!files || covered(key)) continue;
+    for (const unit of files) reopen(unit, row);
+    next.suggestions[key] = undefined;
     next.changed = true;
   }
   return next;
@@ -1059,7 +1072,7 @@ export function staleScanRecordKeys(
   units: TitleUnit[],
   reachableLibraryIds: ReadonlySet<string>,
 ): string[] {
-  const cover = unitCover(units.filter((unit) => unit.kind === "series" && Boolean(knownTitleEntry(unit.key, meta))));
+  const cover = unitCover(units.filter((unit) => unit.kind === "series" && knownTitleEntry(unit.key, meta)?.record.type === "series"));
   return Object.entries(meta).filter(([key, record]) => {
     const libraryId = parseLibraryPath(key)?.libraryId;
     if (!libraryId || !reachableLibraryIds.has(libraryId)) return false;
@@ -1674,7 +1687,8 @@ function classifyFolder(index: DirIndex, dir: string, out: TitleUnit[]) {
   }
   // A show that keeps every episode in a folder of its own is the folder above them, exactly
   // as one with season folders is: the episode folders are what its unit holds, not units.
-  const episodeFolders = children.filter((child) => isEpisodeFolder(index, child));
+  const episodeFolders = children.filter((child) =>
+    isEpisodeFolder(index, child) && !(hasOwnFilm && EXTRAS_FOLDERS.has(normalizeTitle(posixBase(child)))));
   if (episodeFolders.length * 2 > children.length) {
     emit(out, dir, "series", unitFiles());
     return;
@@ -1811,7 +1825,7 @@ export function parseUnit(unit: TitleUnit): ParsedMedia {
     if (named.title.trim().length < 2) return parsed;
     const {
       title: _title, query: _query, year: _year, yearTitle: _yearTitle,
-      country: _country, providerHints: _providerHints, ...rest
+      country: _country, ...rest
     } = parsed;
     return { ...rest, ...named };
   }
