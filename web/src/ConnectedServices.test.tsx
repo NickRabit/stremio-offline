@@ -107,11 +107,11 @@ describe("TraktAccountCard", () => {
     statusReads = 0; // the read on mount, which finds no code in progress
 
     await click(en["trakt.connect"]);
-    expect(host.querySelector(".trakt-code")?.textContent).toBe("ABCD1234");
+    expect(host.querySelector(".scan-code")?.textContent).toBe("ABCD1234");
     const verification = host.querySelector<HTMLAnchorElement>(`a[href="${pending.verificationUrl}"]`)!;
     expect(verification.target).toBe("_blank");
     expect(verification.rel).toBe("noreferrer");
-    expect(host.querySelector<HTMLImageElement>("img.phone-sign-in-qr")?.dataset.link).toBe(pending.verificationUrl);
+    expect(host.querySelector<HTMLImageElement>("img.scan-qr")?.dataset.link).toBe(pending.verificationUrl);
     expect(statusReads).toBe(0);
 
     await advance(2_999);
@@ -154,7 +154,7 @@ describe("TraktAccountCard", () => {
       throw new Error(`unexpected ${url}`);
     }));
     await render();
-    expect(host.querySelector(".trakt-code")?.textContent).toBe("ABCD1234");
+    expect(host.querySelector(".scan-code")?.textContent).toBe("ABCD1234");
     expect(button(en["trakt.connect"])).toBeUndefined();
   });
 

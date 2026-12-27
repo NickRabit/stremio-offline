@@ -38,7 +38,7 @@ export const cs: Catalog = {
   "auth.username": "Uživatelské jméno",
   "auth.password": "Heslo",
   "auth.passwordRepeat": "Heslo znovu",
-  "auth.mustChangeLead": "Heslo, kterým se {username} přihlásil, nastavil administrátor — zná ho tedy dvojice lidí. Zvol nové a pokračuj.",
+  "auth.mustChangeLead": "Heslo k účtu {username} nastavil administrátor, takže ho znají dva lidé. Než budete pokračovat, zvolte si nové.",
   "auth.remember": "Zůstat přihlášen na tomto zařízení",
   "auth.createAccount": "Založit účet",
   "auth.signIn": "Přihlásit se",
@@ -2494,11 +2494,11 @@ export const cs: Catalog = {
 
   // Chyby ze serveru.
   "err.restricted": "Tato instance běží v omezeném režimu.",
-  "err.mediaServerBusy": "Mediální server je zaneprázdněný. Zkus to za chvíli.",
+  "err.mediaServerBusy": "Mediální server je zaneprázdněný. Zkuste to za chvíli.",
   "err.mediaServerUnavailable": "Mediální server není dostupný.",
   "err.mediaServerLogin": "Připojení k mediálnímu serveru vyžaduje nové přihlášení správce.",
   "err.mediaServerKey": "Klíč k přihlašovacím údajům mediálního serveru není dostupný.",
-  "err.mediaServerStale": "Nastavení mediálního serveru se změnilo. Zkus to znovu.",
+  "err.mediaServerStale": "Nastavení mediálního serveru se změnilo. Zkuste to znovu.",
   "err.mediaServerIdentity": "Identita mediálního serveru se změnila. Vytvoř připojení znovu.",
   "err.mediaServerFormatUnknown": "Server neposkytl podporovaný formát původního souboru.",
   "err.mediaServerRestricted": "Tento účet mediálního serveru má nepodporovaná omezení.",

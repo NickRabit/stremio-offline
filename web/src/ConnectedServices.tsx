@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { Link2 } from "lucide-react";
-import { renderSVG } from "uqr";
 import { api, ApiError } from "./api";
 import { askConfirm } from "./confirm-dialog";
 import { localeTag, useI18n } from "./i18n";
+import { ScanCode } from "./ScanCode";
 import { SettingsLoad, SettingsSectionHead } from "./settings-ui";
 import type { TrackerConnectStatus, TrackerOverview } from "./types";
 
@@ -214,9 +214,6 @@ export function TraktAccountCard(props: {
   };
 
   const pending = connectStatus?.status === "pending" ? connectStatus : null;
-  const qr = useMemo(() => pending
-    ? renderSVG(pending.verificationUrl, { ecc: "M", border: 1 })
-    : "", [pending]);
   const link = overview?.links?.find((candidate) => candidate.provider === "trakt");
   const linkedName = link?.serviceUserName
     ?? (connectStatus?.status === "linked" ? connectStatus.serviceUserName : undefined);
@@ -236,12 +233,11 @@ export function TraktAccountCard(props: {
         ? <SettingsLoad failed={failed} onRetry={() => void loadOverview()}/>
         : pending
           ? <>
-            <p>{t("trakt.codeLead")}</p>
-            <code className="trakt-code">{pending.userCode}</code>
-            <p><a href={pending.verificationUrl} target="_blank" rel="noreferrer">{pending.verificationUrl}</a></p>
-            {qr && <img className="two-factor-qr phone-sign-in-qr" src={"data:image/svg+xml;utf8," + encodeURIComponent(qr)}
-              alt="" data-link={pending.verificationUrl}/>}
-            <p className="credentials-status" role="status">{t("trakt.waiting")}</p>
+            <ScanCode link={pending.verificationUrl} alt="" code={pending.userCode} copyLabel={t("common.copy")} onError={onError}
+              lead={<p className="identify-hint">{t("trakt.codeLead")}</p>}>
+              <p className="identify-hint"><a href={pending.verificationUrl} target="_blank" rel="noreferrer">{pending.verificationUrl}</a></p>
+              <p className="credentials-status" role="status">{t("trakt.waiting")}</p>
+            </ScanCode>
             {!restricted && <div className="setting-actions">
               <button type="button" disabled={busy} onClick={() => void cancel()}>{t("common.cancel")}</button>
             </div>}

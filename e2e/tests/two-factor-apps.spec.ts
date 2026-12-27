@@ -81,8 +81,8 @@ test("an account signs in with either app and rejects a removed app", async ({ p
   const first = page.getByRole("dialog");
   await first.locator('input[autocomplete="current-password"]').fill(owner.password);
   await first.getByRole("button", { name: "Další" }).click();
-  await expect(first.locator("img.two-factor-qr")).toBeVisible();
-  const secretA = (await first.locator(".two-factor-key code").innerText()).replace(/\s/g, "");
+  await expect(first.locator("img.scan-qr")).toBeVisible();
+  const secretA = (await first.locator(".scan-code").innerText()).replace(/\s/g, "");
   await first.locator('input[maxlength="40"]').fill("app A");
   const enabledStep = stepNow();
   await first.locator('input[autocomplete="one-time-code"]').fill(totp(secretA, enabledStep));
@@ -98,8 +98,8 @@ test("an account signs in with either app and rejects a removed app", async ({ p
   const addFactorStep = await nextStep(page, enabledStep);
   await add.locator('input[autocomplete="one-time-code"]').fill(totp(secretA, addFactorStep));
   await add.getByRole("button", { name: "Další" }).click();
-  await expect(add.locator("img.two-factor-qr")).toBeVisible();
-  const secretB = (await add.locator(".two-factor-key code").innerText()).replace(/\s/g, "");
+  await expect(add.locator("img.scan-qr")).toBeVisible();
+  const secretB = (await add.locator(".scan-code").innerText()).replace(/\s/g, "");
   await add.locator('input[maxlength="40"]').fill("app B");
   const addedStep = stepNow();
   await add.locator('input[autocomplete="one-time-code"]').fill(totp(secretB, addedStep));

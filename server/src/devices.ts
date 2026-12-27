@@ -156,6 +156,7 @@ export const deviceKeyOf = (info: Pick<SessionInfo, "sid" | "device">): string =
 const updatesFromServer = (row: DeviceRow): boolean => row.description === "Android TV app";
 
 export function deviceKind(description: string): DeviceKind {
+  if (description === "iPhone app" || description === "iPad app") return "phone";
   if (description === "Android TV app" || description === "Apple TV app") return "tv";
   if (description.startsWith("Desktop app")) return "desktop";
   if (/· (iOS|Android)$/.test(description)) return "phone";

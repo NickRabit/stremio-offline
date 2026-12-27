@@ -146,7 +146,7 @@
 			mainGroup = A10000000000000000000002;
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
-				A10000000000000000000020 /* XCLocalSwiftPackageReference "Core" */,
+				A10000000000000000000020 /* XCLocalSwiftPackageReference "../apple-core" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = A10000000000000000000003 /* Products */;
@@ -342,9 +342,9 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
-		A10000000000000000000020 /* XCLocalSwiftPackageReference "Core" */ = {
+		A10000000000000000000020 /* XCLocalSwiftPackageReference "../apple-core" */ = {
 			isa = XCLocalSwiftPackageReference;
-			relativePath = Core;
+			relativePath = "../apple-core";
 		};
 /* End XCLocalSwiftPackageReference section */
 

@@ -4,7 +4,7 @@ import { useCrumbsAtEnd } from "./crumbs";
 import { ArrowDown, BarChart3, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListPlus, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X, WifiOff } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
-import { addonsSectionFor, openSettingsSection } from "./settings-sections";
+import { addonsSectionFor, openSettingsSection, visibleSettingsSections } from "./settings-sections";
 import { announceAccountChange, api, ApiError, ChildRefusedError, describeError, onAccountChange, saveToDevice } from "./api";
 import { childViewAllowed, setChildSession } from "./child-policy";
 import { ChildModeProvider } from "./child-mode";
@@ -111,7 +111,7 @@ import type { HomeCard } from "../../server/src/home";
 import { homeListRowId, parseHomeCatalogRowId } from "../../server/src/home";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
 import { LiveTvProvider, PlayOnTvMenuItem } from "./LiveTv";
-import { PartyMenuItem, PartyProvider } from "./Party";
+import { PartyMenuItem, PartyProvider, useParty } from "./Party";
 import { sameTitle } from "./party-sync";
 import { namedTitle, targetTitle } from "./live-tv";
 import { MediaGallery } from "./MediaGallery";
@@ -133,6 +133,8 @@ import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
+import { insideApp, tellApp, useAppFrame } from "./embedded";
+import { readOpenAddress, withoutOpenAddress, type OpenAddress } from "./open-address";
 import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, CatalogueBulkRequest, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
@@ -315,9 +317,16 @@ const namedControl = (control: Element | null) => {
   return () => alike()[place];
 };
 
+function PartyAddressBridge({ action }: { action: { current: (() => void) | null } }) {
+  const party = useParty();
+  action.current = party.canJoin ? party.askToJoin : null;
+  return null;
+}
+
 export function App() {
-  useUiScale();
+  const uiScale = useUiScale();
   const { t } = useI18n();
+  const embedded = insideApp();
   const updateResumeRef = useRef<ReturnType<typeof takeUpdateResume> | null>(null);
   if (updateResumeRef.current === null) updateResumeRef.current = takeFirstRenderResume();
   const updateResume = updateResumeRef.current;
@@ -491,6 +500,17 @@ export function App() {
   const [languages, setLanguages] = useState<Array<{ code: string; name: string }>>([]);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const reportedAccount = session === undefined ? undefined : session?.username ?? null;
+  // Said again when the picture or a right changes, for the app's own bars show them.
+  const accountDetails = session ? JSON.stringify([session.username, session.role, session.avatar, session.child, session.catalogue, session.canSwitch]) : session;
+  const lastReportedAccount = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (reportedAccount === undefined || accountDetails === lastReportedAccount.current) return;
+    lastReportedAccount.current = accountDetails;
+    tellApp({ type: "session", account: reportedAccount });
+  }, [accountDetails]);
+  const savedLanguage = settingsArrived.current ? settings.uiLanguage : null;
+  useEffect(() => { if (savedLanguage) tellApp({ type: "language", language: savedLanguage }); }, [savedLanguage]);
   const away = useNetworkAway();
   const [rememberedAccounts, setRememberedAccounts] = useState<ProfilesAnswer | null>(null);
   const [addAccount, setAddAccount] = useState<{ username?: string } | null>(null);
@@ -521,6 +541,9 @@ export function App() {
     });
   }, []);
   const requestViewRef = useRef<(target: View) => void>(() => undefined);
+  const openAddressRef = useRef<(address: OpenAddress) => boolean>(() => false);
+  const pendingOpenAddress = useRef<OpenAddress | null>(null);
+  const partyAddressRef = useRef<(() => void) | null>(null);
   const rememberedLibraryRootCount = useMemo(() => view === "library" ? rememberedRootCount(session?.username ?? "") : 0, [view, session?.username]);
   const remoteRootsFallback = rememberedLibraryRootCount > 0 ? <RemoteRootsPlaceholder count={rememberedLibraryRootCount}/> : null;
   useLayoutEffect(() => {
@@ -620,6 +643,7 @@ export function App() {
   /** The shared title detail, hosted over whichever page opened it, with the rows the catalogue
    *  panel already read for the selection it was opened on. */
   const [catalogueDetail, setCatalogueDetail] = useState<CatalogueDetailState | null>(null);
+  const [addressTitle, setAddressTitle] = useState<{ type: string; id: string } | null>(null);
   const [addToListTitle, setAddToListTitle] = useState<AddToListTitle | null>(null);
   const catalogueDetailScroll = useRef<HTMLDivElement | null>(null);
   const detailStack = useRef<DetailStackEntry[]>([]);
@@ -2029,7 +2053,8 @@ export function App() {
   };
   requestViewRef.current = requestView;
   useEffect(() => {
-    if (!("serviceWorker" in navigator)) return;
+    const serviceWorker = navigator.serviceWorker;
+    if (!serviceWorker || embedded) return;
     const onMessage = (event: MessageEvent) => {
       const message: unknown = event.data;
       if (typeof message !== "object" || message === null) return;
@@ -2038,8 +2063,8 @@ export function App() {
         || (target !== "home" && target !== "following" && target !== "downloads")) return;
       requestViewRef.current(target);
     };
-    navigator.serviceWorker.addEventListener("message", onMessage);
-    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+    serviceWorker.addEventListener("message", onMessage);
+    return () => serviceWorker.removeEventListener("message", onMessage);
   }, []);
   const toggleSidebar = () => setSidebarCollapsed((current) => {
     const next = !current;
@@ -2313,12 +2338,15 @@ export function App() {
         });
         if ("setup" in status) { setSetupNeeded(true); setRememberedAccounts(null); setSession(null); }
         else { setRememberedAccounts(null); setSession(status); }
-        const requested = new URLSearchParams(location.search).get("open");
-        if (requested === "following" || requested === "downloads") {
-          const url = new URL(location.href);
-          url.searchParams.delete("open");
-          history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
-          window.setTimeout(() => requestViewRef.current(requested), 0);
+        const requested = readOpenAddress(location.search);
+        const requestedView = requested?.kind === "view" ? requested.view : undefined;
+        const cleaned = withoutOpenAddress(location.href);
+        if (requestedView === "following" || requestedView === "downloads") {
+          if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
+          window.setTimeout(() => requestViewRef.current(requestedView), 0);
+        } else if (!("setup" in status) && (requested || cleaned !== location.href)) {
+          if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
+          pendingOpenAddress.current = requested;
         }
         if (!("setup" in status) && !status.child && pushSupport() === "supported") {
           try {
@@ -2866,9 +2894,12 @@ export function App() {
    *  the snapshot it was opened on. */
   const browseItemAt = (path: string): TreeItem | null =>
     (browse?.items.find((entry) => (entry.kind === "folder" || entry.kind === "file") && entry.path === path) as TreeItem | undefined) ?? null;
+  /** The latest file or folder an address asked for; opening another one by hand voids it. */
+  const addressRow = useRef(0);
   /** The library's own detail: a file, or a folder that stands for exactly one movie. The scroll
    *  position is kept so Back lands on the tile the viewer came from. */
   const openLocalDetail = (item: TreeItem) => {
+    addressRow.current += 1;
     setMenuFor(null);
     const pane = browseScrollRef.current;
     const page = pane?.closest<HTMLElement>(".library-page");
@@ -4288,8 +4319,8 @@ export function App() {
     initialSources?: Stream[],
     options?: { libraryFirst?: boolean; remoteFirst?: boolean; keepStack?: boolean },
   ) => {
-    if (target.type !== "movie" && target.type !== "series") return;
-    if (child && !childCatalogue) return;
+    if (target.type !== "movie" && target.type !== "series") return false;
+    if (child && !childCatalogue) return false;
     navigated.current = true;
     if (!catalogueDetail) {
       detailReturn.current = sectionPlace();
@@ -4307,6 +4338,7 @@ export function App() {
       ...(options?.libraryFirst ? { libraryFirst: true } : {}),
       ...(options?.remoteFirst ? { remoteFirst: true } : {}),
     });
+    return true;
   };
   /** Where Search stood when a card took the reader to the Library. Search's own scroll listener
    *  can still hear the offset the browser clamps to as the shorter Library page replaces it, so
@@ -4366,6 +4398,145 @@ export function App() {
     setCatalogueDetail(null);
     setDetailSource(null); setFollowManaged(null);
   };
+  const resetLibraryForAddress = () => {
+    navigated.current = true;
+    dropPersonLayer();
+    dropRowLayer();
+    if (catalogueDetail) closeCatalogueDetail();
+    setAddressTitle(null);
+    setSearchReturn(null);
+    scrollByView.current.library = 0;
+    folderScroll.forget();
+    resetLibrary();
+    setRemoteOpen(false);
+  };
+  const applyOpenAddress = (address: OpenAddress): boolean => {
+    if (!session || playerOpen) return false;
+    if (address.kind !== "avatar") setAvatarPickerOpen(false);
+    if (address.kind === "view") {
+      if (address.view === "home" && !buildKnown) return false;
+      if (viewAllowed(address.view, {
+        role: session.role,
+        child,
+        childCatalogue,
+        restricted: buildKnown ? restricted : undefined,
+      })) requestViewRef.current(address.view);
+      return true;
+    }
+    if (address.kind === "settings") {
+      if (address.section && !buildKnown) return false;
+      if (address.section && !child && visibleSettingsSections({
+        admin: session.role === "admin",
+        restricted,
+      }).some((section) => section.id === address.section)) openSettingsSection(address.section);
+      requestViewRef.current("settings");
+      return true;
+    }
+    if (address.kind === "title") {
+      dropPersonLayer();
+      dropRowLayer();
+      if (view === "library") {
+        scrollByView.current.library = 0;
+        folderScroll.forget();
+        resetLibrary();
+        setRemoteOpen(false);
+      }
+      setAddressTitle(null);
+      const opened = openCatalogueDetail({
+        type: address.type,
+        id: address.id,
+        name: address.id,
+        ...(address.season !== undefined ? { season: address.season } : {}),
+        ...(address.episode !== undefined ? { episode: address.episode } : {}),
+      });
+      if (opened) setAddressTitle({ type: address.type, id: address.id });
+      return true;
+    }
+    if (address.kind === "party") {
+      if (!buildKnown) return false;
+      partyAddressRef.current?.();
+      return true;
+    }
+    if (address.kind === "avatar") {
+      if (!buildKnown) return false;
+      if (!restricted) setAvatarPickerOpen(true);
+      return true;
+    }
+    resetLibraryForAddress();
+    const mine = ++addressRow.current;
+    if (address.kind === "item") {
+      openRemoteCard({ libraryId: address.libraryId, itemId: address.itemId });
+      return true;
+    }
+    if (address.kind === "file") {
+      const folder = parentFolder(address.path);
+      setBrowsePath(folder);
+      setView("library");
+      void libraryRow(address.path).then((row) => {
+        if (mine !== addressRow.current || row?.kind !== "file" || viewRef.current !== "library" || libraryPlace.current?.browsePath !== folder) return;
+        openLocalDetail(row);
+      });
+      return true;
+    }
+    setBrowsePath(address.path);
+    setView("library");
+    void libraryRow(address.path).then((row) => {
+      if (mine !== addressRow.current || row?.kind !== "folder" || row.match !== "matched" || row.titleType !== "series"
+        || viewRef.current !== "library" || libraryPlace.current?.browsePath !== address.path) return;
+      openLocalSeriesAt(row.path, row.name, { row });
+    });
+    return true;
+  };
+  openAddressRef.current = applyOpenAddress;
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (typeof detail !== "string") return;
+      const address = readOpenAddress(detail);
+      if (!address) return;
+      pendingOpenAddress.current = address;
+      if (!sessionRef.current || !openAddressRef.current(address)) return;
+      pendingOpenAddress.current = null;
+      const cleaned = withoutOpenAddress(location.href);
+      if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
+    };
+    window.addEventListener("stremio-offline-open", onOpen);
+    window.addEventListener("stremio-offline-sidebar", toggleSidebar);
+    return () => {
+      window.removeEventListener("stremio-offline-open", onOpen);
+      window.removeEventListener("stremio-offline-sidebar", toggleSidebar);
+    };
+  }, []);
+  useEffect(() => {
+    if (!session) return;
+    const queued = pendingOpenAddress.current;
+    if (queued) {
+      if (!openAddressRef.current(queued)) return;
+      pendingOpenAddress.current = null;
+      const cleaned = withoutOpenAddress(location.href);
+      if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
+      return;
+    }
+    const cleaned = withoutOpenAddress(location.href);
+    if (cleaned === location.href) return;
+    const address = readOpenAddress(location.search);
+    if (address?.kind === "view" && (address.view === "following" || address.view === "downloads")) return;
+    if (address && !openAddressRef.current(address)) return;
+    history.replaceState(history.state, "", cleaned);
+  }, [session?.username, buildKnown, playerOpen]);
+  useEffect(() => {
+    if (!addressTitle) return;
+    if (!catalogueDetail || catalogueDetail.type !== addressTitle.type || catalogueDetail.id !== addressTitle.id) {
+      setAddressTitle(null);
+      return;
+    }
+    if (!detailRead || detailRead.target.type !== addressTitle.type || detailRead.target.id !== addressTitle.id) return;
+    const name = detailRead.meta?.name.trim();
+    if (!name) return;
+    setCatalogueDetail((current) => current && current.type === addressTitle.type && current.id === addressTitle.id
+      ? { ...current, name } : current);
+    setAddressTitle(null);
+  }, [addressTitle, catalogueDetail?.type, catalogueDetail?.id, detailRead]);
   /** The title on screen, with the episode the detail last reported written over the one it was
    *  opened on. Back restores that episode; a film has none, so its target is stored as it is. */
   const detailOnScreen = () => {
@@ -5062,6 +5233,18 @@ export function App() {
     };
   };
 
+  // `badge` on Following and on More: new episodes plus attention.
+  const followingBadge = (newEpisodes.length + follows.reduce((sum, follow) => sum + follow.downloads.attention, 0)) || undefined;
+  const downloadsBadge = downloads.filter((job) => job.status === "checking" || job.status === "downloading" || job.status === "queued" || job.status === "waiting").length;
+  // The person layer is drawn like Search: no sidebar or bottom-bar entry stays lit for the page underneath.
+  const personCoversNav = personLayer !== null || rowLayer !== null;
+  const addonsShown = !child || childCatalogue;
+  const addonsEnabled = catalogsKnown ? addons.filter((addon) => addon.enabled).length : null;
+  useAppFrame(ready && !addAccount && !session?.mustChangePassword && !session?.twoFactorSetupRequired ? {
+    view: personCoversNav ? null : view, downloads: child ? 0 : downloadsBadge, following: child ? 0 : followingBadge ?? 0,
+    ...(addonsShown ? { addons: addonsEnabled } : {}), collapsed: sidebarCollapsed, scale: uiScale.effective,
+  } : null);
+
   if (session === undefined && unreachable) return <div className="login-screen"><div role="status"><Empty icon={<WifiOff/>} title={t("tv.offlineTitle")} onRetry={() => startRef.current()}/></div></div>;
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
   const signedIn = (next: Session) => {
@@ -5103,11 +5286,7 @@ export function App() {
   const panelAge = TitleExtraFacts({ extras: panelExtras.extras, language: settings.uiLanguage, name: selected?.name }).ageBadge;
 
   // Favourites, Following, Settings and Statistics are the destinations the compact
-  // chrome folds into More, which is what keeps the bar at exactly five slots. `badge` on More
-  // is the Following indicator: new episodes plus attention.
-  const followingBadge = (newEpisodes.length + follows.reduce((sum, follow) => sum + follow.downloads.attention, 0)) || undefined;
-  // The person layer is drawn like Search: no sidebar or bottom-bar entry stays lit for the page underneath.
-  const personCoversNav = personLayer !== null || rowLayer !== null;
+  // chrome folds into More, which is what keeps the bar at exactly five slots.
   const moreItems: MoreItem[] = [
     { key: "favorites", icon: <Star/>, label: t("nav.favorites"), active: !personCoversNav && view === "favorites", onSelect: () => requestView("favorites") },
     { key: "lists", icon: <ListVideo/>, label: t("nav.lists"), active: !personCoversNav && view === "lists", onSelect: () => requestView("lists") },
@@ -5142,9 +5321,10 @@ export function App() {
   return <ChildModeProvider child={child} catalogue={childCatalogue}>
   <LiveTvProvider account={session!.username} enabled={!restricted}>
   <PartyProvider account={session!.username} child={child} enabled={!restricted} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
+  <PartyAddressBridge action={partyAddressRef}/>
   <TitleFollows.Provider value={{ known: titleFollows, learn: learnFollow, start: setFollowStart, manage: setFollowManaged }}>
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow, ...(bulkDownloadAllowed && !child ? { downloadFilmSeries: setFilmSeriesDownload } : {}) }}>
-  <div className={`app-shell${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
+  <div className={`app-shell${embedded ? " inside-app" : ""}${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
         ? <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
         : internet.status === "offline"
@@ -5167,14 +5347,14 @@ export function App() {
       <Nav secondary icon={<ListVideo/>} label={t("nav.lists")} active={!personCoversNav && view === "lists"} onClick={() => requestView("lists")}/>
       <Nav secondary icon={<History/>} label={t("nav.resume")} active={!personCoversNav && view === "resume"} onClick={() => requestView("resume")}/>
       <Nav secondary icon={<BellRing/>} label={t("nav.following")} active={!personCoversNav && view === "following"} badge={followingBadge} onClick={() => requestView("following")}/>
-      <Nav icon={<Download/>} label={t("nav.downloads")} active={!personCoversNav && view === "downloads"} badge={downloads.filter((job) => job.status === "checking" || job.status === "downloading" || job.status === "queued" || job.status === "waiting").length} onClick={() => requestView("downloads")}/>
+      <Nav icon={<Download/>} label={t("nav.downloads")} active={!personCoversNav && view === "downloads"} badge={downloadsBadge} onClick={() => requestView("downloads")}/>
       <Nav secondary icon={<Settings/>} label={t("nav.settings")} active={!personCoversNav && view === "settings"} onClick={() => requestView("settings")}/>
       {/* `/api/stats` is administrator-only, so for anybody else this is a tab that loads an
           error. */}
       {session!.role === "admin" && <Nav secondary icon={<BarChart3/>} label={t("nav.stats")} active={!personCoversNav && view === "stats"} onClick={() => requestView("stats")}/>}
       <MoreMenu items={moreItems} badge={followingBadge} active={moreActive}/>
       </>}
-    </nav><div className="sidebar-bottom"><button className="sidebar-toggle" onClick={toggleSidebar} title={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")} aria-label={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}>{sidebarCollapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}<span>{t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}</span></button>{(!child || childCatalogue) && <div className="addon-status"><small>{t("app.activeAddons")}</small><strong>{catalogsKnown ? addons.filter((a) => a.enabled).length : "–"}</strong><span>{t("app.catalogsAndSources")}</span></div>}</div></aside>
+    </nav><div className="sidebar-bottom"><button className="sidebar-toggle" onClick={toggleSidebar} title={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")} aria-label={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}>{sidebarCollapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}<span>{t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}</span></button>{addonsShown && <div className="addon-status"><small>{t("app.activeAddons")}</small><strong>{addonsEnabled ?? "–"}</strong><span>{t("app.catalogsAndSources")}</span></div>}</div></aside>
     <main className={`view-${view}${catalogueDetail ? " view-title-detail" : ""}${personLayer ? " person-open" : ""}${rowLayer ? " row-open" : ""}`}>
       {personLayer && <ViewBoundary resetKey={String(personLayer.id)} fallbackClassName="person-view"><PersonView key={personLayer.id} person={personLayer} language={settings.uiLanguage} shape={settings.searchTileShape}
         onToggleShape={() => void toggleShape("searchTileShape")} onSearchText={searchTypedText}

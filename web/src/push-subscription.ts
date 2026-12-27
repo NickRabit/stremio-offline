@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { insideApp } from "./embedded";
 import type { ViewerIdentity } from "./push-viewer";
 import type { AuthStatus, NotificationSettingsView, PushSaveBody } from "./types";
 
@@ -30,12 +31,14 @@ const standalone = (): boolean => {
 };
 
 export function pushSupport(): PushSupport {
+  // The native app owns notifications; the desktop value already hides browser-push controls.
+  if (insideApp()) return "desktopApp";
   if (navigator.userAgent.includes("Electron")) return "desktopApp";
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
     || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
   if (
     !window.isSecureContext
-    || !("serviceWorker" in navigator)
+    || !navigator.serviceWorker
     || !("PushManager" in window)
     || typeof Notification === "undefined"
   ) {
@@ -50,7 +53,7 @@ export async function endpointId(endpoint: string): Promise<string> {
 }
 
 export async function currentSubscription(): Promise<PushSubscription | null> {
-  if (!("serviceWorker" in navigator)) return null;
+  if (insideApp() || !navigator.serviceWorker) return null;
   const registration = await navigator.serviceWorker.getRegistration();
   return await registration?.pushManager.getSubscription() ?? null;
 }

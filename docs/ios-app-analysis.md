@@ -42,9 +42,9 @@ Baseline for this review is main at `55b0263fe`. Recheck the web inventory befor
 
 | Existing implementation | Consequence for iOS |
 | --- | --- |
-| [Swift package](../apple-tv/Core/Package.swift) and [TV project](../apple-tv/StremioOffline.xcodeproj/project.pbxproj) | The package declares macOS 14 and tvOS 17. Add iOS 17 and compile both targets before moving it. Update the relative package reference, resource generation and test commands in the same move. Run the existing TV tests after each extraction |
-| [Client](../apple-tv/Core/Sources/OfflineCore/Client.swift) and [Address](../apple-tv/Core/Sources/OfflineCore/Address.swift) | Reuse cookie handling, account changes and proxy paths. A base URL keys cookie storage today. Keep that boundary when home and away share content |
-| [PlayKeeper](../apple-tv/Core/Sources/OfflineCore/PlayKeeper.swift) | Preserve the distinction between a known title and a server item. Keep live heartbeats online. Record durable viewing events separately so replay cannot manufacture an active viewer |
+| [Swift package](../apple-core/Package.swift) and [TV project](../apple-tv/StremioOffline.xcodeproj/project.pbxproj) | Moved to `apple-core` with iOS 17 added, so that both apps use it. Run the TV app's tests after each change to it |
+| [Client](../apple-core/Sources/OfflineCore/Client.swift) and [Address](../apple-core/Sources/OfflineCore/Address.swift) | Reuse cookie handling, account changes and proxy paths. A base URL keys cookie storage today. Keep that boundary when home and away share content |
+| [PlayKeeper](../apple-core/Sources/OfflineCore/PlayKeeper.swift) | Preserve the distinction between a known title and a server item. Keep live heartbeats online. Record durable viewing events separately so replay cannot manufacture an active viewer |
 | [Device routes](../server/src/routes/device.ts) and [ticket store](../server/src/index.ts) | The in-memory map has a 24-hour lifetime and a 500-ticket cap. GET checks the session. A season cannot depend on minting all its tickets days ahead |
 | [Progress writes](../server/src/routes/personal.ts) and [Trakt history](../server/src/trackers/trakt-client.ts) | Progress uses server receipt time and can trigger a live scrobble. The history writer already accepts watched_at. Feed accepted offline completions to history once |
 | [Account roles](../server/src/account-roles.ts), [child policy](../web/src/child-policy.ts) and [account guide](users.md) | Child mode overrides download rights. A remote order must pass the receiving account's policy even when an administrator sent it |
@@ -183,10 +183,10 @@ an item of a library. An unknown value opens the start page. Links from notifica
 
 | Slice | Contents | Done when |
 | --- | --- | --- |
-| 1. Ground | Package moved, texts, colours and icons generated, the local store and its queue, the bottom bar with *More* and the wide layout, first start of a new server, sign-in, second factor, profiles, PIN, child accounts, addresses inside the web and the web page inside the app | Three accounts switch without a trace of each other. The TV app's tests still pass. GitHub checks that the generated files are current |
-| 2. Watching | Home, title page, episodes, sources, a player with every menu of the web. Favourite, list, status, follow and save on both, because the shared package can do them. Actions with files open the web until slice 9 | A series can be watched for a week without the web app |
+| 1. Ground | Package moved, texts, colours and icons generated, the bottom bar with *More* and the wide layout, first start of a new server, sign-in, second factor, profiles, PIN, child accounts, addresses inside the web and the web page inside the app | Three accounts switch without a trace of each other. The TV app's tests still pass. GitHub checks that the generated files are current |
+| 2. Watching | The local store and its queue, Home, title page, episodes, sources, a player with every menu of the web. Favourite, list, status, follow and save on both, because the shared package can do them. Actions with files open the web until slice 9 | A series can be watched for a week without the web app |
 | 3. Finding | Catalogues, libraries, search with history, people. Actions with files open the web until slice 9 | Back returns to the same place with the same filters, as the web's tests describe |
-| 4. My things | Favourites, continue watching, lists, following with its calendar, the page of downloads with what an administrator may do there | Every action of those pages works for an administrator and an ordinary account, also on many items at once |
+| 4. My things | The numbers at Following and Downloads in the bar, favourites, continue watching, lists, following with its calendar, the page of downloads with what an administrator may do there | Every action of those pages works for an administrator and an ordinary account, also on many items at once |
 | 5. With others | Phone as a remote, watching together | Tried against a real television and against the web as the other side |
 | 6. My settings | The eight personal sections. Own addons under *Sources* open the web until slice 8 | A change shows on the web and the other way round |
 | 7. Administration: downloads and rules | Settings of downloads, rules, network at home and away | Read back on the web after each saved change |
@@ -195,6 +195,9 @@ an item of a library. An unknown value opens the start page. Links from notifica
 | 10. Administration: people | Accounts, roles, access, devices, sign-in rules and attempts | An administrator with fewer rights sees what the web shows them |
 | 11. Administration: the rest | Backup and restore, statistics, diagnostics and logs | A backup made and restored on the demo server |
 | 12. Proof | Both walked side by side, the list of differences closed, the web page inside the app removed | The owner deletes the Home Screen icon |
+
+The store and its queue wait for slice 2, because nothing in the first one writes to them. The numbers in
+the bar come with the pages that know them.
 
 Until slice 12 the queue on the device only holds what waits to be shown or tried again while the app
 runs. `POST /api/progress` stamps the time of arrival, so a position left over from yesterday must not be

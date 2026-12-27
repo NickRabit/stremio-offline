@@ -1715,6 +1715,19 @@ describe("Player source switching", () => {
     expect(sourceRows()[0]!.textContent).toContain("1080p");
   });
 
+  it("shows either the settings or the sources, never one over the other", async () => {
+    const playing = ownFile({ sourceId: "local-1" });
+    await render({ stream: playing, sources: sourcesOf(playing) });
+    const settings = () => host.querySelector<HTMLButtonElement>(".player-settings-toggle")!;
+    await click(settings());
+    await click(sourceButton()!);
+    expect(host.querySelector("#player-settings")).toBeNull();
+    expect(host.querySelector("#player-sources")).not.toBeNull();
+    await click(settings());
+    expect(host.querySelector("#player-settings")).not.toBeNull();
+    expect(host.querySelector("#player-sources")).toBeNull();
+  });
+
   it("closes the open Sources panel on Escape before it closes the player", async () => {
     const playing = ownFile({ sourceId: "local-1" });
     const onClose = vi.fn();

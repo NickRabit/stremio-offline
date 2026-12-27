@@ -5,6 +5,7 @@ import { api, ApiError, describeError } from "./api";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { t, useI18n } from "./i18n";
+import { TypedCode } from "./ScanCode";
 import type { PairingInspection, Session } from "./types";
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -207,7 +208,7 @@ export function PairDeviceDialog({ session, onClose, onNotify, initialCode }: {
             />
           </label>
         </> : <>
-          <code className="pair-device-code">{`${preview.code.slice(0, 4)} ${preview.code.slice(4)}`}</code>
+          <TypedCode code={`${preview.code.slice(0, 4)} ${preview.code.slice(4)}`}/>
           <dl className="pair-facts">
             <dt>{t("pair.device")}</dt><dd>{preview.deviceLabel}</dd>
             <dt>{t("pair.account")}</dt><dd>{preview.username}</dd>

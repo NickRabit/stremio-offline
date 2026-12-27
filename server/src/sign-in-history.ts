@@ -107,7 +107,10 @@ const platformOf = (userAgent: string): string => {
 };
 
 export function deviceDescription(userAgent: string | undefined): string {
-  const value = (userAgent ?? "").slice(0, 512);
+  const raw = userAgent ?? "";
+  if (raw.includes("StremioOfflinePhone/")) return "iPhone app";
+  if (raw.includes("StremioOfflinePad/")) return "iPad app";
+  const value = raw.slice(0, 512);
   if (/^okhttp\//i.test(value)) return "Android TV app";
   if (/^StremioOfflineAppleTV\//.test(value)) return "Apple TV app";
   if (/Electron\//i.test(value)) {

@@ -108,9 +108,9 @@ describe("PhoneSignIn", () => {
     answer("/api/auth/pair/poll", () => json({ status: "pending" }), () => json({ status: "approved", username: "owner", role: "user", language: "en" }));
     answer("/api/auth/me", () => json(me));
     const { onSession } = await mount();
-    expect(host.querySelector(".pair-device-code")?.textContent).toBe("ABCD 2345");
+    expect(host.querySelector(".scan-code")?.textContent).toBe("ABCD 2345");
     // jsdom serves the page from localhost: no QR, the manual route instead.
-    expect(host.querySelector("img.phone-sign-in-qr")).toBeNull();
+    expect(host.querySelector("img.scan-qr")).toBeNull();
     expect(host.querySelector(".phone-sign-in-local")?.textContent).toContain("localhost");
     expect(host.textContent).toContain("5:00");
     expect(calls[0]!.body).toEqual({ deviceLabel: browserDeviceLabel() });
@@ -207,7 +207,7 @@ describe("PhoneSignIn", () => {
 
     await click("Get a new code");
     await advance(0);
-    expect(host.querySelector(".pair-device-code")?.textContent).toBe("WXYZ 6789");
+    expect(host.querySelector(".scan-code")?.textContent).toBe("WXYZ 6789");
     expect(host.textContent).toContain("5:00");
   });
 
@@ -332,7 +332,7 @@ describe("PhoneSignIn", () => {
 
     await advance(5_000);
     expect(host.textContent).toContain("Sign-in from this address is blocked. Try again in 12 s.");
-    expect(host.querySelector(".pair-device-code")?.textContent).toBe("ABCD 2345");
+    expect(host.querySelector(".scan-code")?.textContent).toBe("ABCD 2345");
 
     await advance(11_999);
     expect(paths()).toEqual(["/api/auth/pair/start", "/api/auth/pair/poll"]);
@@ -390,7 +390,7 @@ describe("PhoneSignIn", () => {
     await mount();
 
     expect(host.textContent).toContain("Sign-in from this address is blocked. Try again in 25 s.");
-    expect(host.querySelector(".pair-device-code")).toBeNull();
+    expect(host.querySelector(".scan-code")).toBeNull();
     expect(button("Get a new code")).toBeDefined();
   });
 });

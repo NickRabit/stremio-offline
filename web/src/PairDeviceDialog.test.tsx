@@ -125,7 +125,7 @@ describe("PairDeviceDialog", () => {
     await act(async () => { button("Cancel")!.click(); });
     expect(onClose).toHaveBeenCalled();
     await act(async () => { resolve(json(preview)); await Promise.resolve(); });
-    expect(document.body.querySelector(".pair-device-code")).toBeNull();
+    expect(document.body.querySelector(".scan-code")).toBeNull();
   });
 
   it("renders a translated terminal error and offers a retry", async () => {

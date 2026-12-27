@@ -26,6 +26,15 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root.unmount()); host.remove(); trigger.remove(); vi.restoreAllMocks(); });
 const tab = (shiftKey = false) => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", shiftKey, bubbles: true, cancelable: true }));
+it("tells the phone app while a dialog covers the page", () => {
+  const postMessage = vi.fn();
+  vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1.0" });
+  vi.stubGlobal("webkit", { messageHandlers: { stremioOffline: { postMessage } } });
+  act(() => root.render(null));
+  act(() => root.render(<Dialog/>));
+  expect(postMessage.mock.calls).toEqual([[{ type: "cover", by: null }], [{ type: "cover", by: "dialog" }]]);
+  vi.unstubAllGlobals();
+});
 it("focuses the first control and wraps Tab in both directions", () => {
   const buttons = host.querySelectorAll("button");
   expect(document.activeElement).toBe(buttons[0]);

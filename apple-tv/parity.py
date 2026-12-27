@@ -12,7 +12,7 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "android-tv/app/src/main/java"
-APPLE = [ROOT / "apple-tv/App", ROOT / "apple-tv/Core/Sources"]
+APPLE = [ROOT / "apple-tv/App", ROOT / "apple-core/Sources"]
 LEFT_OUT = ROOT / "apple-tv/left-out.txt"
 
 

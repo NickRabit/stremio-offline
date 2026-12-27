@@ -1,0 +1,113 @@
+import { useEffect, useRef } from "react";
+import type { View } from "./App";
+
+export type AppMessage = {
+  type: "session";
+  account: string | null;
+} | {
+  type: "language";
+  language: string;
+} | {
+  type: "frame";
+} & AppFrame | {
+  type: "fold";
+  folded: boolean;
+} | {
+  type: "cover";
+  by: Cover | null;
+};
+
+/** What the app's own bars show, all of it decided here. */
+export type AppFrame = {
+  /** The destination that is lit, none while a person or a row covers the page. */
+  view: View | null;
+  downloads: number;
+  following: number;
+  /** Enabled addons, null until they are known, absent for an account that is not shown them. */
+  addons?: number | null;
+  collapsed: boolean;
+  scale: number;
+};
+
+/** What lies over the whole page, the strongest first. */
+export type Cover = "player" | "dialog" | "question";
+
+type WebKitWindow = Window & {
+  webkit?: {
+    messageHandlers?: {
+      stremioOffline?: {
+        postMessage(message: AppMessage): void;
+      };
+    };
+  };
+};
+
+export function insideApp(): boolean {
+  const userAgent = typeof navigator === "undefined" ? "" : navigator.userAgent;
+  return userAgent.includes("StremioOfflinePhone/") || userAgent.includes("StremioOfflinePad/");
+}
+
+export function tellApp(message: AppMessage): void {
+  if (!insideApp()) return;
+  (window as WebKitWindow).webkit?.messageHandlers?.stremioOffline?.postMessage(message);
+}
+
+const covers: Cover[] = [];
+let told: Cover | null = null;
+
+const tellCover = () => {
+  const by = (["player", "dialog", "question"] as const).find((kind) => covers.includes(kind)) ?? null;
+  if (by === told) return;
+  told = by;
+  tellApp({ type: "cover", by });
+};
+
+/** The app's own bars give way to what covers the page. Returns what ends it. */
+export function coverInApp(kind: Cover): () => void {
+  covers.push(kind);
+  tellCover();
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    covers.splice(covers.indexOf(kind), 1);
+    tellCover();
+  };
+}
+
+/** Keeps the app's bars showing what the web's own, hidden there, would show. */
+export function useAppFrame(frame: AppFrame | null): void {
+  const said = useRef("");
+  const words = frame && insideApp() ? JSON.stringify(frame) : "";
+  useEffect(() => {
+    if (!words || words === said.current) return;
+    said.current = words;
+    tellApp({ type: "frame", ...JSON.parse(words) as AppFrame });
+  }, [words]);
+  const shown = Boolean(words);
+  useEffect(() => {
+    const bar = shown ? document.querySelector(".topbar") : null;
+    if (!bar || typeof IntersectionObserver === "undefined") return;
+    let share = 1;
+    // The bar slides out of the window as a listing is scrolled, and back; the first step tells which way.
+    const watch = new IntersectionObserver((entries) => {
+      const now = entries.at(-1)!.intersectionRatio;
+      if (now === share) return;
+      tellApp({ type: "fold", folded: now < share });
+      share = now;
+    }, { threshold: [0, 0.02, 0.98, 1] });
+    watch.observe(bar);
+    return () => watch.disconnect();
+  }, [shown]);
+}
+
+/** The part of the window that no bar of the app covers. In a browser a menu may lie over the bars. */
+export function freeWindow(): { top: number; bottom: number } {
+  const free = { top: 0, bottom: window.innerHeight };
+  if (!insideApp()) return free;
+  const bar = document.querySelector(".topbar")?.getBoundingClientRect();
+  const nav = document.querySelector(".sidebar")?.getBoundingClientRect();
+  if (bar) free.top = Math.max(0, bar.bottom);
+  if (nav && nav.top > window.innerHeight / 2) free.bottom = nav.top;
+  return free;
+}

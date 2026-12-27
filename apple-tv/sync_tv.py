@@ -17,7 +17,7 @@ sys.path.pop(0)
 
 UI = ROOT / "android-tv/app/src/main/java/cz/stremiooffline/tv/ui"
 RES = ROOT / "android-tv/app/src/main/res"
-CORE = HERE / "Core/Sources/OfflineCore"
+CORE = ROOT / "apple-core/Sources/OfflineCore"
 LANGUAGES = {"en": "values", "cs": "values-cs", "de": "values-de", "es": "values-es", "fr": "values-fr", "it": "values-it",
              "pl": "values-pl", "pt-BR": "values-pt-rBR", "ru": "values-ru", "sk": "values-sk"}
 # Drawn for something tvOS has no use for.

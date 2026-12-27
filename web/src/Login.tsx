@@ -195,7 +195,7 @@ export function LoginScreen({ setup, onSession, pairCode, phoneSignIn = true, tm
       {signedOut && !firstRun && !adding && !challenge && !error && <p className="login-warning" role="status"><LogOut/> {t("auth.signedOutRemotely")}</p>}
 
       {challenge ? <>
-        <p className="login-lead">{t("auth.codeTitle")}</p>
+        <h2 className="login-title">{t("auth.codeTitle")}</h2>
         <p className="login-lead">{t("auth.codeHint")}</p>
         <TwoFactorCodeField value={factor} onChange={setFactor} recovery={recovery} onRecoveryChange={setRecovery}
           autoFocus onComplete={() => void submitCode()}/>

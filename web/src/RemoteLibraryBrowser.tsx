@@ -294,6 +294,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const onRootPresenceChangeRef = useRef(onRootPresenceChange);
   onRootPresenceChangeRef.current = onRootPresenceChange;
   const [librariesError, setLibrariesError] = useState("");
+  const [librariesMissed, setLibrariesMissed] = useState(0);
   const [selected, setSelected] = useState<RemoteLibrary | null>(null);
   const [stack, setStack] = useState<RemoteItem[]>([]);
   const [listing, setListing] = useState<Status>(emptyStatus);
@@ -598,24 +599,33 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     tile?.querySelector<HTMLButtonElement>(".browse-menu")?.focus();
   };
 
-  const loadLibraries = async () => {
+  const loadLibraries = async (quietly = false) => {
     librariesAbort.current?.abort();
     const controller = new AbortController();
     librariesAbort.current = controller;
     const epoch = ++librariesEpoch.current;
-    setLibrariesError("");
+    if (!quietly) setLibrariesError("");
     try {
       const rows = await api.remoteLibraries({ signal: controller.signal });
       if (epoch !== librariesEpoch.current || controller.signal.aborted) return;
       const ordered = [...rows].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id));
       setLibraries(ordered);
+      setLibrariesError("");
+      setLibrariesMissed(0);
       rememberRoots(accountScope, ordered);
     } catch (error) {
       if (epoch !== librariesEpoch.current || controller.signal.aborted || aborted(error)) return;
       setLibrariesError(describeError(error));
+      if (!(error instanceof ApiError) || error.status === 0 || error.status >= 500) setLibrariesMissed((misses) => misses + 1);
     }
   };
   useEffect(() => { void loadLibraries(); }, []);
+  // A server that was away for a while comes back by itself, and so do its libraries.
+  useEffect(() => {
+    if (!librariesMissed) return;
+    const timer = window.setTimeout(() => void loadLibraries(true), Math.min(60_000, 2_000 * 2 ** (librariesMissed - 1)));
+    return () => clearTimeout(timer);
+  }, [librariesMissed]);
   // Remembered roots hold their place until discovery answers; a failure with nothing known
   // falls back to the bare error, as an account that never had roots sees it.
   const holding = libraries === null && placeholders > 0 && !librariesError;

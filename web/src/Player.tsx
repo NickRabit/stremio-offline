@@ -1,3 +1,4 @@
+import { coverInApp } from "./embedded";
 import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, supportsPlayerFullscreen } from "./player-fullscreen";
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
@@ -282,6 +283,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** The panel's own pages: the settings, or the chapter list opened from them. */
   const [settingsView, setSettingsView] = useState<"main" | "chapters">("main");
+  useEffect(() => { if (open) return coverInApp("player"); }, [open]);
   useEffect(() => { if (!settingsOpen) setSettingsView("main"); }, [settingsOpen]);
   const settingsPageRef = useRef<HTMLButtonElement>(null);
   const shownSettingsRef = useRef({ open: settingsOpen, view: settingsView });
@@ -2708,6 +2710,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     setSlowSource(false);
     setSourceFailure("");
     sources.onOpen();
+    setSettingsOpen(false);
     setPartyOpen(false);
     sourceOpeningsRef.current += 1;
     setSourcesOpen(true);
@@ -3345,7 +3348,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             aria-label={t("party.title")} title={t("party.title")} {...(party ? { "aria-expanded": partyOpen, "aria-controls": "player-party" } : {})}
             onClick={() => { if (!party) void startParty(); else { setSettingsOpen(false); setSourcesOpen(false); setPartyOpen(!partyOpen); } }}><Users />{party && party.members.length > 1 && <b>{party.members.length}</b>}</button>}
           {tv.available && onTv && session && !party && <button className="player-tv-toggle" aria-label={t("live.playOnTv")} title={t("live.playOnTv")} onClick={() => void playOnTv()}><Tv /></button>}
-          <button className="player-settings-toggle" aria-label={t("player.settings")} title={t("player.settings")} aria-expanded={settingsOpen} aria-controls="player-settings" onClick={() => setSettingsOpen(!settingsOpen)}><Settings /></button>
+          <button className="player-settings-toggle" aria-label={t("player.settings")} title={t("player.settings")} aria-expanded={settingsOpen} aria-controls="player-settings" onClick={() => { setSourcesOpen(false); setPartyOpen(false); setSettingsOpen(!settingsOpen); }}><Settings /></button>
           {fullscreenSupported && <button className="player-action fullscreen-action" onClick={() => void toggleFullscreen()} title={t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")} aria-label={t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")}>{browserFullscreen ? <Minimize/> : <Maximize/>} <span>{t(browserFullscreen ? "player.exitFullscreen" : "player.fullscreen")}</span></button>}
         </div>
       </div>
