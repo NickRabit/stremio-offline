@@ -304,6 +304,32 @@ import XCTest
         XCTAssertTrue(page.isWhole)
     }
 
+    func testAPlaceThatStaysUnreadIsSaidBeforePlayingFromTheStart() async {
+        film([good])
+        server.on("GET /api/progress/movie:tt1", [:], status: 500)
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        page.start()
+        await until("said") { page.notice == english("media_server_state_error") }
+        XCTAssertEqual(page.play, .idle)
+        XCTAssertEqual(orders.count, 0)
+        page.start()
+        await until("played") { self.orders.count == 1 }
+    }
+
+    func testAChosenSourceStaysWhenThePlaceIsReadAgain() async {
+        film([good, stream("own", kind: "library")])
+        for line in ["GET /api/progress/movie:tt1", "GET /api/remote-libraries"] { server.on(line) { _ in throw ApiError.unreachable } }
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        page.choose(page.sources.first { $0.id == "good" }!)
+        XCTAssertTrue(page.away)
+        film([stream("own", kind: "library")], position: ["position": 2400, "duration": 6000])
+        await page.again()
+        await until("place") { page.resume != nil && !page.asking }
+        XCTAssertEqual(page.current?.id, "good")
+    }
+
     func testAMarkMadeWhileAFilmIsReadAgainStays() async {
         film([good], position: ["position": 2400, "duration": 6000])
         server.on("GET /api/meta/movie/tt1") { _ in throw ApiError.unreachable }

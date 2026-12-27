@@ -70,6 +70,8 @@ public final class TitleModel {
     /// Where the film stopped could not be read, which is not the same as nowhere: playing from the start would write over it.
     private var placeUnread = false
     private var placeAway = false
+    /// The person was told, so the next press plays from the start.
+    private var saidUnread = false
     public private(set) var profiles: [JSON] = []
     public private(set) var order = Order.largest
     public private(set) var filter = SourceFilter()
@@ -170,7 +172,7 @@ public final class TitleModel {
     public func again() async {
         if titleAway { return await load() }
         if placeUnread { readPlace() }
-        if sourcesAway { retrySources() }
+        if sourcesAway, chosen == nil { retrySources() }
     }
 
     public func load() async {
@@ -231,7 +233,7 @@ public final class TitleModel {
         guard let backend else { return }
         do {
             let known = try await backend.position(at)
-            if mine == reads { (position, placeUnread, placeAway) = (known, false, false) }
+            if mine == reads { (position, placeUnread, placeAway, saidUnread) = (known, false, false, false) }
         } catch let error as ApiError {
             if error.signedOut { throw error }
             if mine == reads { (placeUnread, placeAway) = (error.status != 404, error.isAway) }
@@ -357,6 +359,7 @@ public final class TitleModel {
         filter = SourceFilter()
         search()
         picks += 1
+        saidUnread = false
         readPlace()
     }
 
@@ -454,6 +457,11 @@ public final class TitleModel {
             return
         }
         cancelPlay()
+        if placeUnread, !beginning, !saidUnread {
+            saidUnread = true
+            refused()
+            return say(texts("media_server_state_error"))
+        }
         played.insert(episode)
         picked = chosen ?? (before.map { $0.addonKey == source.addonKey } == true ? source : nil)
         let stored = Sources.position(position, for: source), at = stored["position"].double ?? 0

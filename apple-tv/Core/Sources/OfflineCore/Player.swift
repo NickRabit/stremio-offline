@@ -155,6 +155,8 @@ public final class PlayerModel {
     private var reached = 0.0
     private var moves: Task<Void, Never>?
     private var reading: Task<Void, Never>?
+    /// The subtitles on screen are there to their end.
+    private var isRead = false
     private var beat: Task<Void, Never>?
     private var question: Task<Void, Never>?
     private var fading: Task<Void, Never>?
@@ -980,9 +982,9 @@ public final class PlayerModel {
             // What is playing is known only after the choices before this one.
             await change(["audio": .number(Double(index))]) { [self] in index != sound }
         case .off, .embedded:
-            let before = (subtitle, cues, automatic)
+            let before = (subtitle, cues, automatic), whole = isRead, tuned = timing
             (subtitle, automatic) = (track, false)
-            (cues, cue, again) = (Cues(), "", nil)
+            (cues, cue, again, isRead) = (Cues(), "", nil, false)
             reading?.cancel()
             var body: JSON = ["subtitle": nil]
             if case .embedded(let index) = track { body = ["subtitle": .number(Double(index))] }
@@ -1000,8 +1002,7 @@ public final class PlayerModel {
             }
             automatic = before.2
             if subtitle == before.0 { cues = before.1 }
-            // They may not have been read to their end.
-            readSubtitles()
+            if subtitle == before.0, whole, tuned != .measuring { (isRead, timing) = (true, tuned) } else { readSubtitles() }
         case .addon(let id):
             automatic = false
             await take(subtitle: id)
@@ -1012,7 +1013,7 @@ public final class PlayerModel {
     private func take(subtitle id: String) async {
         let pending = coming != nil
         (subtitle, coming) = (.addon(id), nil)
-        (cues, cue, again) = (Cues(), "", nil)
+        (cues, cue, again, isRead) = (Cues(), "", nil, false)
         chosen += 1
         guard pending || descriptor["subtitleTrack"].int != nil else { return readSubtitles() }
         let mine = turn, ask = chosen
@@ -1097,7 +1098,7 @@ public final class PlayerModel {
 
     private func readSubtitles() {
         reading?.cancel()
-        (subtitleFailed, timing, rereading) = (false, .none, false)
+        (subtitleFailed, timing, rereading, isRead) = (false, .none, false, false)
         let offset = serverOffset
         switch subtitle {
         case .off, .sound: (cues, cue) = (Cues(), "")
@@ -1110,6 +1111,7 @@ public final class PlayerModel {
                     let text = try await client.subtitle(own, language: language)
                     if Task.isCancelled { return }
                     cues = Cues(text)
+                    isRead = true
                     measure(own, addonTracks.first { $0["subtitleId"].string == id } ?? .null)
                 } catch {
                     if !Task.isCancelled { subtitleFailed = true }
@@ -1126,7 +1128,7 @@ public final class PlayerModel {
                         if let moved = found.moved { url = moved; continue }
                         cues = Cues(found.text, offset: offset)
                         written.to = found.complete ? .infinity : found.coverage
-                        if found.complete { return }
+                        if found.complete { return isRead = true }
                     }
                     try? await Task.sleep(for: .seconds(2))
                 }

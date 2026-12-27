@@ -777,6 +777,22 @@ private actor Waits {
         }
     }
 
+    func testARefusedChoiceKeepsTheMeasuredTiming() async {
+        let player = await player(preferences: ["subtitleAutoSync": true], subtitles: [["subtitleId": "a1", "lang": "ger"]], path: "A.mkv")
+        server.on("GET /api/subtitle/b1") { _ in Reply(body: Data("WEBVTT\n\n00:10.000 --> 00:12.000\nHallo".utf8)) }
+        server.on("POST /api/playback/p1/subtitle-sync", ["outcome": "shifted", "shift": 2, "stretch": 1])
+        await player.choose(.addon("a1"))
+        await until("measured") { player.timing == .shifted(2, stretch: 1) }
+        for line in ["GET /api/subtitle/b1", "POST /api/playback/p1/track"] { server.on(line, [:], status: 500) }
+        await player.choose(.embedded(0))
+        await settle()
+        XCTAssertEqual(player.subtitle, .addon("a1"))
+        XCTAssertEqual(player.timing, .shifted(2, stretch: 1))
+        XCTAssertFalse(player.subtitleFailed)
+        engine.happened(.time(13))
+        XCTAssertEqual(player.cue, "Hallo")
+    }
+
     func testAnAddonsSubtitlesComeBackAfterARefusedChoice() async {
         let player = await player(Self.stream(0), subtitles: [["subtitleId": "a1", "lang": "de"]]), line = "POST /api/playback/p1/track"
         server.on("GET /api/subtitle/b1") { _ in Reply(body: Data("WEBVTT\n\n01:30.000 --> 02:00.000\nHallo".utf8)) }
