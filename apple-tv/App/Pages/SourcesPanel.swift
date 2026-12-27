@@ -11,7 +11,7 @@ struct SourcesPanel: View {
     @FocusState private var focus: String?
 
     var body: some View {
-        let texts = session.texts, all = model.everySource, shown = model.sources
+        let texts = session.texts, all = model.everySource.filter(offers), shown = model.sources.filter(offers), notices = model.notices
         SidePanel(title: texts("sources_heading")) {
             if all.count > 1 {
                 HStack(spacing: 6.dp) { ForEach(model.menus) { one in chip(one) } }.focusSection()
@@ -22,6 +22,7 @@ struct SourcesPanel: View {
                 LazyVStack(alignment: .leading, spacing: 4.dp) {
                     ForEach(shown) { one in row(one).focused($focus, equals: one.id) }
                     if model.asking { HStack(spacing: 8.dp) { Spinner(size: 14); Text(texts("tv_finding_sources")).type(11, .regular, .muted) }.padding(12.dp) }
+                    ForEach(notices, id: \.self) { Text($0).type(10.5, .regular, .muted, line: 15).padding(.horizontal, 12.dp).padding(.vertical, 4.dp) }
                     if !model.silent.isEmpty { Text(silence).type(11, .regular, .muted).padding(12.dp) }
                     if !model.asking, shown.isEmpty || !model.silent.isEmpty {
                         if model.sourcesFailed, model.silent.isEmpty { Text(texts("player_sources_failed")).type(12, .regular, .red).padding(12.dp) }
@@ -31,7 +32,7 @@ struct SourcesPanel: View {
                     // Something has to hold the remote until there are rows.
                     if shown.isEmpty, !model.sourcesFailed, model.silent.isEmpty { Color.clear.frame(height: 1).focusable().focused($focus, equals: "waiting") }
                 }.padding(.bottom, 40.dp)
-            }.scrollIndicators(.hidden).scrollClipDisabled()
+            }.scrollIndicators(.hidden).scrollClipDisabled().cutAbove()
         }
         .onAppear { enter() }
         .onChange(of: shown.isEmpty) { _, _ in enter() }
@@ -39,10 +40,13 @@ struct SourcesPanel: View {
         .over($menu, clear: true) { one in FilterPanel(model: model, menu: one).environment(session) }
     }
 
+    /// While a film plays, only what can play in its place.
+    private func offers(_ one: Source) -> Bool { playing == nil || one.plays }
+
     private var silence: String { session.texts("media_server_group_failed", model.silent.joined(separator: ", ")) }
 
     private func enter() {
-        let shown = model.sources, start = playing.flatMap { one in shown.first { $0.id == one.id } } ?? model.current ?? shown.first
+        let shown = model.sources.filter(offers), start = playing.flatMap { one in shown.first { $0.id == one.id } } ?? model.current ?? shown.first
         Task { focus = start?.id ?? (!model.asking && (model.sourcesFailed || !model.silent.isEmpty) ? "retry" : "waiting") }
     }
 
@@ -61,12 +65,14 @@ struct SourcesPanel: View {
 
     private func row(_ one: Source) -> some View {
         let texts = session.texts, isPlaying = one.id == playing?.id, isChosen = one.id == model.chosen?.id, isPreferred = one.id == model.preferred?.id
-        let mark = isPlaying ? texts("tv_now_playing") : isPreferred ? "✓ " + texts("tv_default") : isChosen ? "✓" : ""
+        // One tick only: at what plays, else at what was chosen, else at what Play would start.
+        let ticks = isChosen || isPreferred && model.chosen == nil
+        let mark = isPlaying ? texts("tv_now_playing") : [ticks ? "✓" : "", isPreferred ? texts("tv_default") : ""].filter { !$0.isEmpty }.joined(separator: " ")
         return Button { choose.map { $0(one) } ?? model.choose(one) } label: { Color.clear }
             .drawn { _, focused in
                 PanelRow(focused: focused, selected: isChosen || isPlaying) {
                     HStack(spacing: 10.dp) {
-                        Text(one.badge(texts)).type(10, .bold, one.kind == .addon ? .green : .accent2).lineLimit(1).minimumScaleFactor(0.7).frame(width: 56.dp, alignment: .leading)
+                        Text(one.badge(texts)).type(10, .bold, one.kind != .addon ? .accent2 : one.plays ? .green : .accent).lineLimit(1).minimumScaleFactor(0.7).frame(width: 56.dp, alignment: .leading)
                         VStack(alignment: .leading, spacing: 2.dp) {
                             Text(one.place(texts)).type(9.5, .regular, .muted).lineLimit(1)
                             Text(one.label).type(12.5, .semibold).lineLimit(2)
@@ -74,7 +80,7 @@ struct SourcesPanel: View {
                             let broken = one.breaks(model.rule, texts)
                             if !broken.isEmpty { Text(broken).type(10, .regular, .muted).lineLimit(2) }
                         }.frame(maxWidth: .infinity, alignment: .leading)
-                        if !mark.isEmpty { Text(mark).type(10, .bold, .accent2).fixedSize() }
+                        if !mark.isEmpty { Text(mark).type(10, .bold, isPlaying ? .accent : ticks ? .green : .muted).fixedSize() }
                     }
                 }
                 .overlay(alignment: .leading) { if isPlaying { Capsule().fill(Tone.accent.color).frame(width: 3.dp).padding(.vertical, 6.dp) } }
@@ -100,7 +106,7 @@ private struct FilterPanel: View {
                         }.focused($focus, equals: one.id)
                     }
                 }
-            }.scrollIndicators(.hidden).scrollClipDisabled()
+            }.scrollIndicators(.hidden).scrollClipDisabled().cutAbove()
         }.onAppear { focus = menu.chosen }
     }
 }

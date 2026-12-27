@@ -84,6 +84,9 @@ public final class TitleModel {
     /// The stored position of the episode is still being read.
     private var readingPosition = false
     private var reads = 0
+    /// Where the media servers say that their versions were left; null is nowhere.
+    private var places: [ServerItem: JSON] = [:]
+    private var readingVersion: ServerItem?
     /// Grows when another episode is chosen.
     private var picks = 0
     /// The last player storing where it stopped, and how many returns from one still wait for that.
@@ -147,7 +150,12 @@ public final class TitleModel {
     /// A film that is only marked goes back at once, without the question.
     public var forgetsSilently: Bool { (known["position"].double ?? 0) <= 0 }
     /// The stored position, when it belongs to the version Play is about.
-    private var known: JSON { current.map { Sources.position(position, for: $0) } ?? position }
+    private var known: JSON { current.map(place(for:)) ?? position }
+    /// The place of the title goes first, then the one a media server keeps for this version.
+    private func place(for source: Source) -> JSON {
+        let own = Sources.position(position, for: source)
+        return own.isObject ? own : source.item.flatMap { places[$0] } ?? .null
+    }
 
     public var inCatalogue: Bool { backend?.inCatalogue ?? false }
     /// Watched already and with nothing to go on from.
@@ -233,11 +241,33 @@ public final class TitleModel {
         guard let backend else { return }
         do {
             let known = try await backend.position(at)
-            if mine == reads { (position, placeUnread, placeAway, saidUnread) = (known, false, false, false) }
+            if mine == reads {
+                (position, placeUnread, placeAway, saidUnread, places) = (known, false, false, false, [:])
+                readVersion()
+            }
         } catch let error as ApiError {
             if error.signedOut { throw error }
             if mine == reads { (placeUnread, placeAway) = (error.status != 404, error.isAway) }
         }
+    }
+
+    /// Reads the place of the version Play is about, when the title has none; says whether there is one to wait for.
+    @discardableResult private func readVersion() -> Bool {
+        guard let backend, backend.inCatalogue, !placeUnread, let source = current, let item = source.item, !item.library.isEmpty, !item.item.isEmpty,
+              !Sources.position(position, for: source).isObject, places[item] == nil else { return false }
+        guard readingVersion != item else { return true }
+        readingVersion = item
+        Task { [reads] in
+            let place = (try? await client.serverPlace(item)) ?? .null
+            if readingVersion == item { readingVersion = nil }
+            guard reads == self.reads else {
+                if !readingPosition { readVersion() }
+                return
+            }
+            places[item] = place
+            proceed()
+        }
+        return true
     }
 
     private func readOrder() async {
@@ -272,6 +302,13 @@ public final class TitleModel {
     private func rate() async {
         guard let backend, let season, account.seesExtras, extras.raw.isObject, ratedSeasons.insert(season).inserted, let answer = try? await backend.seasonRatings(season) else { return }
         ratings.merge(EpisodeRatings.match(series.episodes(season), answer)) { $1 }
+    }
+
+    /// The app was away, and the title may have been played elsewhere meanwhile. Play waits for the place.
+    public func returned() {
+        guard phase == .ready else { return }
+        readPlace()
+        Task { await readMarks() }
     }
 
     /// Reads again what a play may have changed.
@@ -347,7 +384,9 @@ public final class TitleModel {
         self.season = season
         Task {
             await rate()
-            if let backend, !backend.inCatalogue, let known = try? await backend.positions(season), self.season == season { positions = known }
+            guard let backend, !backend.inCatalogue, let known = try? await backend.positions(season) else { return }
+            let seen = try? await backend.watched()
+            if self.season == season { (positions, watched) = (known, seen ?? watched) }
         }
     }
 
@@ -365,9 +404,12 @@ public final class TitleModel {
 
     // Sources
 
-    /// Every playable source in the order in force, narrowed by the filters.
+    /// Every source in the order in force, narrowed by the filters.
     public var sources: [Source] { filter.apply(everySource) }
-    public var everySource: [Source] { Sources.arrange(raws, filter.sort ?? order, titleLanguage: titleLanguage) }
+    public var everySource: [Source] { Sources.arrange(raws, filter.sort ?? order, titleLanguage: titleLanguage, torrents: torrents) }
+    /// The server can turn a torrent into a file of the library, so those who may save see them too.
+    private var torrents: Bool { inCatalogue && account.savesToLibrary && preferences.raw["realDebridConfigured"].isTrue }
+    public var notices: [String] { Sources.notices(raws) }
     public var rule: String? { (filter.sort ?? order).rule }
     public var menus: [SourceFilter.Menu] { filter.menus(everySource, order: order, profiles: profiles, texts) }
 
@@ -375,12 +417,12 @@ public final class TitleModel {
     public var chosen: Source? { chosenId.flatMap { id in sources.first { $0.id == id } } }
     /// The one Play starts when nobody chooses.
     public var preferred: Source? {
-        let shown = sources
-        return Sources.choose(shown.isEmpty ? everySource : shown, rule, position: position, origin: origin, before: before, language: before?.languages.first ?? preferences.raw["audioLanguage"].text ?? "en",
+        let all = everySource, shown = filter.apply(all).filter(\.plays)
+        return Sources.choose(shown.isEmpty ? all.filter(\.plays) : shown, rule, position: position, origin: origin, before: before, language: before?.languages.first ?? preferences.raw["audioLanguage"].text ?? "en",
                               home: filter.sort == nil ? homeOrder.map { order in { Sources.pick(self.filter.apply(Sources.arrange(self.raws, order, titleLanguage: self.titleLanguage)), order.rule) } } : nil)
     }
     /// What Play, From the beginning and the line under the buttons are about.
-    public var current: Source? { chosen ?? preferred }
+    public var current: Source? { chosen ?? preferred ?? (torrents && !everySource.contains(where: \.plays) ? sources.first : nil) }
     private var before: Source?
     /// The episodes played since they were read last.
     private var played: Set<Episode?> = []
@@ -405,6 +447,7 @@ public final class TitleModel {
         silent = search.silent
         sourcesAway = search.done && search.isAway
         sourcesFailed = search.done && search.raws.isEmpty && (search.failure != nil || !silent.isEmpty)
+        if phase == .ready, !readingPosition { readVersion() }
         proceed()
     }
 
@@ -419,6 +462,7 @@ public final class TitleModel {
     public func choose(_ source: Source) {
         chosenId = source.id
         panelOpen = false
+        if !readingPosition { readVersion() }
     }
 
     // Playing
@@ -448,7 +492,12 @@ public final class TitleModel {
         guard play == .waiting, !readingPosition, returning == 0, let backend, let search = searches[episode?.code ?? ""] else { return }
         let all = everySource
         guard chosen != nil || search.done || current != nil && now().timeIntervalSince(pressed) >= SourceSearch.patience else { return }
-        guard let source = current, let keeper = backend.keeper(episode, source) else {
+        if let source = current, !source.plays, chosen != nil || search.done {
+            cancelPlay()
+            refused()
+            return say(texts("err_torrent_not_playable"))
+        }
+        guard let source = current, source.plays, let keeper = backend.keeper(episode, source) else {
             if search.done {
                 cancelPlay()
                 refused()
@@ -456,6 +505,7 @@ public final class TitleModel {
             }
             return
         }
+        if !beginning, readVersion() { return }
         cancelPlay()
         if placeUnread, !beginning, !saidUnread {
             saidUnread = true
@@ -464,7 +514,7 @@ public final class TitleModel {
         }
         played.insert(episode)
         picked = chosen ?? (before.map { $0.addonKey == source.addonKey } == true ? source : nil)
-        let stored = Sources.position(position, for: source), at = stored["position"].double ?? 0
+        let stored = place(for: source), at = stored["position"].double ?? 0
         begin(PlayOrder(source: source, start: !beginning && resumable(at, stored["duration"].double ?? 0) ? at : 0, name: name, line: episodeLine, poster: poster,
                         key: backend.key(episode, source), kind: backend.title.kind, videoId: subtitleId,
                         keeper: keeper, episode: episode))
@@ -529,8 +579,14 @@ public final class TitleModel {
         }
     }
 
-    public func finish() async { await change { try await $0.finish(self.episode, self.current, name: self.name, poster: self.poster) } }
-    public func forget() async { await change { try await $0.forget(self.episode, self.current, also: self.isSeries ? [] : self.card?.forgetKeys ?? []) } }
+    public func finish() async {
+        let (at, source) = (episode, current)
+        await change { try await $0.finish(at, source, name: self.name, poster: self.poster) }
+    }
+    public func forget() async {
+        let (at, source) = (episode, current)
+        await change { try await $0.forget(at, source, also: self.isSeries ? [] : self.card?.forgetKeys ?? []) }
+    }
 
     /// Marks one episode, or a whole season.
     public func mark(_ seen: Bool, _ at: Episode?, season: Int? = nil) async {
@@ -541,6 +597,8 @@ public final class TitleModel {
 
     private func change(_ work: (any TitleBackend) async throws -> Void) async {
         guard let backend else { return }
+        // What the player still stores would take the change back.
+        await closing?.value
         do {
             try await work(backend)
             say(nil)

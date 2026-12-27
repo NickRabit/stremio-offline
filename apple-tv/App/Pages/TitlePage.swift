@@ -27,6 +27,9 @@ struct TitlePage: View {
         let order: PlayOrder
     }
 
+    @Environment(\.scenePhase) private var scene
+    @State private var left = false
+
     init(_ session: Session, _ way: Way, card: Card?, autoplay: Bool = false) {
         _model = State(initialValue: TitleModel(session.client, way, card: card, account: session.account, preferences: session.preferences, session.texts, autoplay: autoplay))
     }
@@ -52,7 +55,7 @@ struct TitlePage: View {
             while model.away, !filming, await session.serverReturns(outage) { await Task { await model.again() }.value }
         }
         .onChange(of: model.isWhole) { _, whole in if whole { outage.read() } }
-        .task(id: model.current?.id) { await check.look(model.current, session.client) }
+        .task(id: model.current?.id) { await check.look(model.current.flatMap { $0.plays ? $0 : nil }, session.client) }
         .onChange(of: model.extrasLoaded, initial: true) { _, loaded in
             videosOpen = loaded && model.extras.hasOpenableVideo { UIApplication.shared.canOpenURL($0) }
         }
@@ -72,7 +75,14 @@ struct TitlePage: View {
         .over($film, closed: { filming = false; listen(); let back = model.returned(after: session.closing); Task { await back.value; session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
         .over($opened, closed: { Task { await model.refresh() } }) { PageOf($0).environment(session) }
         .over($extraGrid) { ExtraGridPage(model: $0).environment(session) }
-        .onPlayPauseCommand { model.start() }
+        .onPlayPauseCommand {
+            // The episode in focus is the one the person means.
+            if case .episode(let at) = focus { model.pick(at) }
+            model.start()
+        }
+        .onChange(of: scene) { _, now in
+            if now == .background { left = true } else if now == .active, left { left = false; if !filming { model.returned() } }
+        }
         .onBack(perform: model.play == .waiting ? { model.cancelPlay() } : nil)
     }
 
@@ -133,18 +143,23 @@ struct TitlePage: View {
     @ViewBuilder private var facts: some View {
         Text(eyebrow.uppercased()).type(10, .bold, .accent, tracking: 1.8)
         Text(model.name).type(42, .heavy, tracking: -1.2).lineLimit(2).minimumScaleFactor(0.7).frame(maxWidth: 760.dp, alignment: .leading)
-        let original = model.extras.original(model.name, texts), line = model.facts, announced = model.isSeries ? model.extras.announced(texts) : ""
+        let original = model.extras.original(model.name, texts), line = model.facts
         if !original.isEmpty { Text(original).type(10.5, .regular, .muted) }
         if !line.isEmpty { Text(line).type(11.5, .medium, .muted) }
         if !model.pills.isEmpty { HStack(spacing: 6.dp) { ForEach(model.pills, id: \.self) { ScorePill(pill: $0) } } }
-        if !announced.isEmpty { Text(announced).type(10.5, .semibold).padding(.horizontal, 10.dp).padding(.vertical, 5.dp).background(Tone.panel2.color, in: Capsule()) }
+        if model.isSeries, !model.extras.announced(texts).isEmpty {
+            TimelineView(.periodic(from: .now, by: 60)) { time in
+                let announced = model.extras.announced(texts, now: time.date)
+                if !announced.isEmpty { Text(announced).type(10.5, .semibold).padding(.horizontal, 10.dp).padding(.vertical, 5.dp).background(Tone.panel2.color, in: Capsule()) }
+            }
+        }
         if !model.episodeLine.isEmpty { Text(model.episodeLine).type(11.5, .medium, .muted) }
         if let about = model.meta["description"].text { Text(about).type(12.5, .regular, .text, line: 18).opacity(0.82).lineLimit(3).frame(maxWidth: 700.dp, alignment: .leading) }
         if let at = model.resume, at.duration <= 0 { Text(Labels.clock(at.position)).type(10, .regular, .muted) }
         if let at = model.resume, at.duration > 0 {
             VStack(alignment: .leading, spacing: 5.dp) {
                 ProgressLine(share: at.position / at.duration, height: 5).frame(width: 140.dp)
-                Text(texts("tv_detail_watched", Int(min(1, at.position / at.duration) * 100))).type(10, .regular, .muted)
+                Text(texts("tv_detail_watched", Int((min(1, at.position / at.duration) * 100).rounded()))).type(10, .regular, .muted)
             }
         }
     }

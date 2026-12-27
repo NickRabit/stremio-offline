@@ -5,6 +5,18 @@ import XCTest
 @MainActor final class ExtrasTests: XCTestCase {
     private let server = FakeServer()
 
+    func testAnEpisodeIsAnnouncedUntilItsHour() {
+        func said(_ released: String, _ now: String) -> Bool {
+            !Extras(["nextEpisode": ["season": 2, "episode": 3, "released": .string(released)]]).announced(english, now: ISO8601DateFormatter().date(from: now)!).isEmpty
+        }
+        XCTAssertTrue(said("2026-12-27T20:00:00.000Z", "2026-12-27T08:00:00Z"), "later the same day")
+        XCTAssertTrue(said("2026-12-27T20:00:00Z", "2026-12-27T19:59:00Z"))
+        XCTAssertFalse(said("2026-12-27T20:00:00.000Z", "2026-12-27T20:00:01Z"))
+        XCTAssertTrue(said("2026-12-29", "2026-12-27T08:00:00Z"))
+        XCTAssertFalse(said("2026-12-27", "2026-12-28T12:00:00Z"))
+        XCTAssertFalse(said("soon", "2026-12-28T12:00:00Z"))
+    }
+
     private func title(_ id: Int, _ name: String = "Film") -> JSON {
         ["type": "movie", "id": .string("tt\(id)"), "name": .string("\(name) \(id)"), "year": "2024"]
     }

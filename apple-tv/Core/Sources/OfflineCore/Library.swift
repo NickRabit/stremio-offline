@@ -339,8 +339,15 @@ extension Card {
         isFolder = kind != "file"
     }
 
-    /// A file held in a folder stands for the folder, which is what plays at random.
-    public func standing(for folder: Folder) -> Card { Card(id: id, kind: "folder", name: folder.name, way: .folder(folder)) }
+    /// What plays at random when this one is held: a folder its own films, even when OK opens the title it was matched to,
+    /// and a file those around it.
+    public func random(in folder: Folder) -> Card {
+        if isFolder, Shuffle.Place(way) != nil { return self }
+        guard kind == "folder" else { return standing(for: folder) }
+        return Card(id: id, kind: kind, name: name, way: .folder(Folder(id, trail: folder.trail + [name], library: folder.library)))
+    }
+
+    private func standing(for folder: Folder) -> Card { Card(id: id, kind: "folder", name: folder.name, way: .folder(folder)) }
 
     /// Something from a library of a media server.
     init?(shelved raw: JSON, on shelf: Shelf) {

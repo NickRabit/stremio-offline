@@ -120,7 +120,7 @@ actor ServerTitle {
     }
 
     func mark(_ seen: Bool, _ at: Episode?, season: Int?) async throws -> Watched {
-        let wanted: [String] = at == nil && season != nil ? ids.filter { $0.key.season == season }.map(\.value) : [id(at)].compactMap { $0 }
+        let wanted: [String] = at == nil && isSeries ? ids.filter { season == nil || $0.key.season == season }.sorted { $0.key < $1.key }.map(\.value) : [id(at)].compactMap { $0 }
         if wanted.isEmpty { throw ApiError(404, "missing") }
         for id in wanted {
             // The place goes as well: near the end it alone would count as watched.

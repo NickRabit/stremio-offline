@@ -21,7 +21,7 @@ struct ChoicePanel: View {
                         if model.reachable.isEmpty { Spinner(size: 20).opacity(rows.isEmpty ? 1 : 0).focusable().focused($focus, equals: Self.waiting) }
                     }.padding(.bottom, 40.dp)
                 }
-                .scrollIndicators(.hidden).scrollClipDisabled()
+                .scrollIndicators(.hidden).scrollClipDisabled().cutAbove()
                 .task(id: model.step) {
                     let first = model.start ?? Self.waiting
                     reader.scrollTo(first)

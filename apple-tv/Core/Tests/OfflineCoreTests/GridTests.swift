@@ -397,6 +397,8 @@ import XCTest
         XCTAssertTrue(cards[2].seen)
         XCTAssertEqual(cards[3].way, .file("lib_1/Home video.MKV"))
         XCTAssertEqual(cards[4].way, .folder(Folder("lib_1", trail: ["Films", "Trilogy"], group: "c1", library: "lib_1")))
+        let films = Folder("lib_1", trail: ["Films"], library: "lib_1")
+        XCTAssertEqual(cards.map { Shuffle.Place($0.random(in: films).way) }, [.folder("lib_1/Show"), .folder("lib_1/Other"), .folder("lib_1"), .folder("lib_1"), .folder("lib_1")], "a held folder plays its own films, a file those around it")
 
         server.on("GET /api/library/title?path=lib_1/Show", ["type": "series", "id": "tt5"])
         server.on("GET /api/library/browse?path=lib_1/Show&skip=0&limit=60&groupSeries=1", ["total": 1, "items": [["kind": "folder", "path": "lib_1/Show/Season 1", "name": "Season 1", "titleType": "series", "titleId": "tt5"]]])

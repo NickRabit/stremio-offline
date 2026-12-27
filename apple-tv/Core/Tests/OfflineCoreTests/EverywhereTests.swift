@@ -112,6 +112,20 @@ import XCTest
         XCTAssertEqual(page.hits.count, 1, "the results stay")
     }
 
+    func testASearchTheServerHasNoRoomForIsNotAskedForever() async {
+        starts(snapshot(1, [cluster("a")]))
+        let page = page()
+        page.submit("x")
+        await until("results") { page.hits.count == 1 }
+        server.on("POST /api/search/everywhere", ["error": "x", "messageKey": "err.searchCapacityLimit"], status: 503)
+        server.on("POST /api/search/everywhere/s/poll", ["error": "x"], status: 410)
+        await until("gives up") { page.failure != nil }
+        let count = server.lines.count
+        try? await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(server.lines.count, count)
+        XCTAssertEqual(page.hits.count, 1, "the results stay")
+    }
+
     func testAServerThatIsAwayKeepsTheResults() async {
         starts(snapshot(1, [cluster("a")]))
         server.on("POST /api/search/everywhere/s/poll", ["error": "x"], status: 503)

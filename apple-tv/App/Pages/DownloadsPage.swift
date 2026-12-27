@@ -47,7 +47,7 @@ struct DownloadsPage: View {
             LazyVStack(spacing: 10.dp) {
                 ForEach(model.rows) { row in DownloadRow(row: row, detail: model.detail(row)).focused($focus, equals: row.id) }
             }.padding(.horizontal, 10.dp).padding(.vertical, 4.dp)
-        }.scrollIndicators(.hidden).scrollClipDisabled().focusSection()
+        }.scrollIndicators(.hidden).scrollClipDisabled().cutAbove().focusSection()
     }
 
     private var empty: some View {

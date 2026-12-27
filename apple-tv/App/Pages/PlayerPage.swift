@@ -222,7 +222,7 @@ struct PlayerPage: View {
                         .focused($focus, equals: .play).accessibilityLabel(texts(player.wants ? "tv_pause" : "tv_play"))
                     round(.forward, "10", texts("tv_forward10"), mark: SeekMark(forward: true)) { seek(10) }
                     round(.tracks, player.soundLanguage.isEmpty ? "CC" : player.soundLanguage, texts("tv_tracks_title")) { panel = .tracks }
-                    if title.everySource.count > 1 { round(.sources, texts("sources_heading"), texts("sources_heading"), mark: SourcesMark()) { panel = .sources } }
+                    if title.everySource.filter(\.plays).count > 1 { round(.sources, texts("sources_heading"), texts("sources_heading"), mark: SourcesMark()) { panel = .sources } }
                     round(.quality, player.label(player.quality), texts("player_quality")) { panel = .quality }
                     if player.chapters.count >= 2 { round(.chapters, "☰", texts("player_chapters")) { panel = .chapters } }
                     if player.next != nil { round(.next, "»", texts("player_next_episode")) { player.takeNext() } }
@@ -460,7 +460,7 @@ struct PanelList<Place: Hashable, Inside: View>: View {
     var body: some View {
         ScrollViewReader { reader in
             ScrollView(.vertical) { VStack(alignment: .leading, spacing: gap.dp) { inside($focus) }.padding(.bottom, 40.dp) }
-                .scrollIndicators(.hidden).scrollClipDisabled()
+                .scrollIndicators(.hidden).scrollClipDisabled().cutAbove()
                 .onAppear {
                     reader.scrollTo(start, anchor: .center)
                     Task { focus = start }

@@ -121,10 +121,13 @@ public final class SettingsModel {
             presses[field] = row.presses
         }
         error = nil
+        let turn = client.turn
         let batch = Task {
             for prior in before.values { await prior?.value }
             var failure: Error?
             do {
+                // A choice that waited belongs to the account that made it.
+                guard client.turn == turn else { throw CancellationError() }
                 let answer = Preferences(answer: try await client.change(.object(values))).raw
                 for (field, value) in values {
                     guard let row = writes[field] else { continue }
@@ -141,7 +144,12 @@ public final class SettingsModel {
                 row.waiting -= 1
                 if presses[field] == row.presses { shown = shown.with(field, row.confirmed) }
             }
-            if let failure { error = texts.failed(failure) }
+            if let failure {
+                guard !(failure is CancellationError) else { return }
+                error = texts.failed(failure)
+                // Another choice may have been told together with this one before it was refused.
+                saved(Preferences(shown), "")
+            }
             else if presses.allSatisfy({ writes[$0.key]?.presses == $0.value }) {
                 saved(Preferences(shown), values.keys.sorted().first ?? "")
             }

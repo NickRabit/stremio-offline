@@ -265,6 +265,12 @@ public final class SearchModel {
         }
     }
 
+    /// Whether asking again may help. A server that has no room for a search says so with a 503.
+    private static func passes(_ error: ApiError) -> Bool {
+        if ["err.searchSessionLimit", "err.searchCapacityLimit"].contains(error.key) { return false }
+        return error.status == 0 ? error.key == "unreachable" : error.status == 408 || error.status >= 500
+    }
+
     /// One question to the server; says how long to wait before the next one, nothing when there is none.
     private func step(_ mine: Int) async -> Duration? {
         do {
@@ -299,8 +305,9 @@ public final class SearchModel {
                 return nil
             }
             loading = false
-            let passes = error.status == 0 || error.status == 408 || error.status >= 500
+            let passes = Self.passes(error)
             if fresh || hits.isEmpty && strangers.isEmpty { failure = texts("detail_row_failed") }
+            if !passes, session == nil { failure = texts("tv_global_search_restart_failed") }
             if fresh || !passes { return nil }
             failures += 1
             return .seconds(min(15, 1 << min(failures - 1, 4)))
@@ -408,9 +415,7 @@ public final class SearchModel {
                     return
                 } catch let error as ApiError {
                     if error.status == 410 || error.status == 404 && self.session != nil { break }
-                    let capped = ["err.searchSessionLimit", "err.searchCapacityLimit"].contains(error.key)
-                    let passes = !capped && (error.status == 0 ? error.key == "unreachable" : error.status == 408 || error.status >= 500)
-                    if !passes { break }
+                    if !Self.passes(error) { break }
                     self.moreAsked = nil
                     do { try await self.pause(.seconds(min(15, 1 << min(attempt, 4)))) } catch { return }
                     attempt += 1

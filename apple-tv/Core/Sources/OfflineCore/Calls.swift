@@ -215,7 +215,7 @@ extension Client {
     public func localSources(_ kind: String, _ id: String) async throws -> [JSON] { try await json("/api/local-streams" + at(kind, id), timeout: 60).items }
     public func addonsWith(_ kind: String, _ id: String) async throws -> [JSON] { try await json("/api/stream-sources" + at(kind, id), timeout: 30).items }
     public func addonSources(_ kind: String, _ id: String, addon: String) async throws -> [JSON] {
-        try await json("/api/streams" + at(kind, id) + query(["addon": addon]), timeout: 60).items
+        try await addonList("/api/streams" + at(kind, id) + query(["addon": addon]), timeout: 60).items
     }
     public func sourceProfiles() async throws -> [JSON] {
         do { return try await json("/api/source-profiles")["profiles"].items } catch let error as ApiError where error.status == 403 { return [] }

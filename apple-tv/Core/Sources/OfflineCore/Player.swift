@@ -912,8 +912,13 @@ public final class PlayerModel {
             let channels = one["channels"].int ?? 0
             let shape = [1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"][channels] ?? (channels > 0 ? "\(channels)ch" : "")
             return Track(id: .sound(index), label: [language(one["language"].string), one["title"].text ?? "", one["codec"].text ?? "", shape,
-                                                          texts(capabilities["audioDecode"].items.contains(one["codec"]) ? "tv_audio_decoded" : "tv_audio_converted")].joinedBy(" · "))
+                                                          texts(isDecoded(index, one["codec"]) ? "tv_audio_decoded" : "tv_audio_converted")].joinedBy(" · "))
         }
+    }
+    /// The track that is heard may be converted even when the television knows its codec; the server says what it sends.
+    private func isDecoded(_ index: Int, _ codec: JSON) -> Bool {
+        if index == sound, path != "direct", let sent = descriptor["playing"]["audioCodec"].text { return sent == codec.string }
+        return capabilities["audioDecode"].items.contains(codec)
     }
     /// The language of what is heard, short enough for a button.
     public var soundLanguage: String { heard.flatMap { $0 == "und" ? nil : Words.label(String($0.prefix(2)).lowercased()) } ?? "" }
@@ -932,7 +937,11 @@ public final class PlayerModel {
 
     /// Resolution, HDR and sound of what is playing.
     public var badges: [String] {
-        let facts = descriptor["playing"]
+        var facts = descriptor["playing"]
+        // The television changes the sound of a film it plays as it is by itself, without the server.
+        if path == "direct", let one = descriptor["audioTracks"].items.dropFirst(sound).first, !one["codec"].isNull {
+            facts = facts.with("audioCodec", one["codec"]).with("audioChannels", one["channels"])
+        }
         let codecs = ["eac3": "E-AC-3", "ac3": "AC-3", "truehd": "TrueHD", "dts": "DTS", "aac": "AAC", "opus": "Opus", "flac": "FLAC", "mp3": "MP3", "vorbis": "Vorbis"]
         var out: [String] = []
         if let height = facts["resolution"].int { out.append(height == 2160 ? "4K" : "\(height)p") }

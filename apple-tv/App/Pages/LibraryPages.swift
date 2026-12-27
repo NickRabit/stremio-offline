@@ -48,7 +48,7 @@ struct LibraryPage: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .onBack(perform: currentLevels.isEmpty ? nil : pop)
+            .onBack(perform: !currentLevels.isEmpty ? pop : model.filter == .servers ? { model.choose(.files); Task { await claim($focus, .button(model.label(.files))) } } : nil)
         }
         .padding(.top, Look.topEdge).padding(.horizontal, Look.sideEdge)
         .task {
@@ -145,7 +145,7 @@ struct LibraryPage: View {
                     LibraryTile(card: card) { open(card) }.holding { random = card }.focused($focus, equals: .card(card.id))
                 }
             }.padding(.horizontal, 24.dp).padding(.top, 10.dp).padding(.bottom, 40.dp)
-        }.scrollIndicators(.hidden).scrollClipDisabled().focusSection()
+        }.scrollIndicators(.hidden).scrollClipDisabled().cutAbove().focusSection()
     }
 }
 
@@ -205,7 +205,7 @@ struct FolderPage: View {
         .onChange(of: model.grid.isEmpty) { _, now in if now { Task { focus = .button("search") } } }
         .over($opened, closed: { model.grid.refresh() }) { PageOf($0).environment(session).environment(\.deeper, nil) }
         .over($random, clear: true) { card in
-            RandomPanel(card: card.isFolder && Shuffle.Place(card.way) != nil ? card : card.standing(for: folder)) { opened = $0 }.environment(session)
+            RandomPanel(card: card.random(in: folder)) { opened = $0 }.environment(session)
         }
     }
 }

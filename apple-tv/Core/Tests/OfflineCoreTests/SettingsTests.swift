@@ -105,7 +105,7 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(value(model, .browsing, "hideSpoilers"), english("tv_off"))
         await until("back") { self.value(model, .browsing, "hideSpoilers") == english("tv_on") }
         XCTAssertEqual(model.error, english("tv_err_generic"))
-        XCTAssertEqual(saved, [])
+        XCTAssertEqual(saved, [""], "the pages hear what stayed, and of no change")
     }
 
     func testQuickPressesAreSentInOrderAndTheLastOneStays() async {
@@ -116,6 +116,40 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(server.bodies("PATCH /api/settings").map { $0["hideSpoilers"].bool }, [true, false, true])
         await until("saved") { self.saved == ["hideSpoilers"] }
         XCTAssertEqual(value(model, .browsing, "hideSpoilers"), english("tv_on"))
+    }
+
+    func testAChoiceThatWaitedDoesNotGoToTheNextProfile() async throws {
+        answers(["hideSpoilers": false])
+        let switcher = client(server)
+        let model = SettingsModel(switcher, Account(["username": "Ann"]), Preferences(["hideSpoilers": false]), english, about: .init(version: "1", device: "x", plays: "x"), pause: quick)
+        server.on("POST /api/profiles/switch", ["ok": true], cookies: ["stremio_offline_session=next; Path=/"])
+        server.hold("PATCH /api/settings")
+        press(model, .browsing, "hideSpoilers")
+        press(model, .browsing, "hideSpoilers")
+        await until("sent") { self.server.lines.contains("PATCH /api/settings") }
+        try await switcher.switchProfile("u2", [:])
+        server.release("PATCH /api/settings")
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(server.lines.filter { $0 == "PATCH /api/settings" }.count, 1)
+    }
+
+    /// The pages follow what `saved` hears, so it has to hear of a choice that went back too.
+    func testAChoiceThatWentBackIsToldToThePages() async {
+        var told: [JSON] = []
+        answers(["hideSpoilers": true, "resumeOpen": "detail"])
+        let model = SettingsModel(client(server), Account(["username": "Ann"]), Preferences(["hideSpoilers": true]), english, about: .init(version: "1", device: "x", plays: "x"), pause: quick,
+                                  saved: { preferences, _ in told.append(preferences.raw["hideSpoilers"]) })
+        server.on("PATCH /api/settings") { request in
+            if try JSON(data: request.httpBody!)["hideSpoilers"].isNull { return Reply(status: 200, body: request.httpBody!) }
+            Thread.sleep(forTimeInterval: 0.1)
+            return Reply(status: 500, body: Data("{}".utf8))
+        }
+        model.set("skipSegmentsAuto", true)
+        model.set("hideSpoilers", false)
+        await until("the other one is kept") { !told.isEmpty }
+        await until("refused") { model.error != nil }
+        XCTAssertEqual(model.shown["hideSpoilers"], true)
+        XCTAssertEqual(told.last, true)
     }
 
     func testAChoiceMadeWhileTheSettingsAreBeingReadWins() async {

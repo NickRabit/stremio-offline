@@ -76,7 +76,7 @@ struct ListsPage: View {
                                 row(texts("lists_own"), model.own)
                                 row(texts("lists_shared"), model.shared)
                             }.padding(.top, 8.dp).padding(.bottom, 40.dp)
-                        }.scrollIndicators(.hidden).scrollClipDisabled()
+                        }.scrollIndicators(.hidden).scrollClipDisabled().cutAbove()
                     }
                 }
                 Spacer(minLength: 0)

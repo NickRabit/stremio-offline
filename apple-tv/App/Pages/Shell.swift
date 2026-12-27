@@ -82,7 +82,7 @@ struct Shell: View {
         #else
         let asked: Account.Section? = nil
         #endif
-        let first = session.returnsToLanguage ? .account : asked != nil ? asked! : session.account.sections.contains(session.preferences.start) ? session.preferences.start : Account.Section.home
+        let first = session.returnsToLanguage ? .account : asked != nil ? asked! : !session.account.isChild && session.account.sections.contains(session.preferences.start) ? session.preferences.start : Account.Section.home
         _section = State(initialValue: first)
         _visited = State(initialValue: [first])
     }

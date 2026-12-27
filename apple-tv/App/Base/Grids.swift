@@ -173,6 +173,9 @@ extension View {
         }
     }
 
+    /// Rows that scroll away go behind what stands above and below them; the glow at the sides stays.
+    func cutAbove() -> some View { mask { Rectangle().padding(.horizontal, -24.dp).padding(.vertical, -4.dp) } }
+
     /// A long press, where there is something for it.
     @ViewBuilder func holding(_ act: (() -> Void)?) -> some View {
         if let act { highPriorityGesture(LongPressGesture(minimumDuration: 0.5).onEnded { _ in act() }) } else { self }
@@ -204,7 +207,11 @@ private struct Arrival: ViewModifier {
                 // Stays until the focus is elsewhere, or the system would send it to the rail.
                 if phase == .loading || focus.wrappedValue == .waiting { Color.clear.frame(width: 600, height: 300).focusable().focused(focus, equals: .waiting) }
             }
-            .onChange(of: focus.wrappedValue) { _, now in if let now, now != .waiting, now != .retry { last = now } }
+            .onChange(of: focus.wrappedValue) { before, now in
+                if let now, now != .waiting, now != .retry { last = now }
+                // Left for the rail while the cards were still coming.
+                if before == .waiting, now == nil, phase == .loading { asking?.cancel(); arriving = false }
+            }
             .onChange(of: entered, initial: true) { _, now in
                 arriving = now > 0
                 if now > 0 { go(phase == .loading ? .waiting : phase == .failed ? .retry : last ?? first()) }

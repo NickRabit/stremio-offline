@@ -49,6 +49,22 @@ final class ClientTests: XCTestCase {
         await fulfillment(of: [left], timeout: 1)
     }
 
+    func testTheJournalSaysWhatFailedAndNamesNoFile() async throws {
+        let server = FakeServer(), client = client(server)
+        server.on("GET /api/progress/file:lib_1/Private film.mkv", ["error": "x"], status: 500)
+        server.on("GET /api/status") { _ in Reply(status: 200, body: Data("<html>".utf8)) }
+        server.on("GET /api/settings") { _ in throw ApiError(0, "redirect", message: "https://elsewhere.test/secret") }
+        _ = try? await client.position("file:lib_1/Private film.mkv")
+        _ = try? await client.json("/api/status")
+        _ = try? await client.settings()
+        let lines = client.journal.lines.map { $0["message"].words + " " + $0["context"]["key"].words }
+        XCTAssertEqual(lines.count, 3)
+        XCTAssertTrue(lines[0].hasPrefix("GET /api/progress/* "), lines[0])
+        XCTAssertTrue(lines[1].contains("/api/status"), lines[1])
+        XCTAssertTrue(lines[2].hasSuffix("redirect"), lines[2])
+        XCTAssertFalse(lines.joined().contains("Private") || lines.joined().contains("secret"))
+    }
+
     func testKnowsWhetherItIsAwayFromHome() async throws {
         let server = FakeServer()
         server.on("GET /api/settings", [:], headers: ["x-network": "away"])

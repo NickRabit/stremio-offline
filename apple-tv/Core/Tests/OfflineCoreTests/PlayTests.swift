@@ -29,14 +29,14 @@ private actor Waits {
     }
 
     private func player(_ made: JSON = direct, start: Double = 0, preferences: JSON = [:], place: PlayKeeper.Place = .title("movie:tt1234567", stableKey: "s", mediaSource: nil),
-                        subtitles: [JSON] = [], path: String? = nil) async -> PlayerModel {
+                        subtitles: [JSON] = [], path: String? = nil, capabilities: JSON = ["h264": true]) async -> PlayerModel {
         for line in ["POST /api/progress", "POST /api/playback/p1/ping", "DELETE /api/playback/p1"] { server.on(line, ["ok": true]) }
         server.on("POST /api/playback", made)
         server.on("GET /api/subtitles/movie/tt1234567", .array(subtitles))
         let one = client(server)
         let source = Source(OfflineCoreTests.stream("s1", ["addonName": "One", "localPath": path.map { .string($0) } ?? nil]))!
         let order = PlayOrder(source: source, start: start, name: "Film", line: "", poster: nil, key: "movie:tt1234567", kind: "movie", videoId: subtitles.isEmpty ? nil : "tt1234567", keeper: PlayKeeper(one, place, server: nil), episode: nil)
-        let model = PlayerModel(one, engine, order, preferences: Preferences(preferences), english, capabilities: ["h264": true])
+        let model = PlayerModel(one, engine, order, preferences: Preferences(preferences), english, capabilities: capabilities)
         await model.start()
         return model
     }
@@ -541,6 +541,23 @@ private actor Waits {
         let said = server.bodies(playing)
         XCTAssertEqual(said.map { $0["event"].words }, ["start", "progress", "progress", "progress", "stop", "start", "stop"])
         XCTAssertNotEqual(said[0]["playId"], said[5]["playId"], "a play after the background is a new one")
+    }
+
+    func testTheBadgeOfTheSoundFollowsTheTrackThePlayerTook() async {
+        let tracks: JSON = [["language": "cs", "codec": "aac", "channels": 2], ["language": "en", "codec": "ac3", "channels": 6]]
+        let player = await player(Self.direct.with("audioTracks", tracks).with("playing", ["audioCodec": "aac", "audioChannels": 2]))
+        XCTAssertEqual(player.badges, ["AAC stereo"])
+        engine.takesSound = true
+        await player.choose(.sound(1))
+        XCTAssertEqual(player.badges, ["AC-3 5.1"])
+    }
+
+    func testASoundTheServerConvertsIsNotCalledDecoded() async {
+        let tracks: JSON = [["language": "cs", "codec": "eac3", "channels": 6], ["language": "en", "codec": "eac3", "channels": 6]]
+        let made = Self.stream(0).with("mode", "remux").with("audioTracks", tracks).with("copy", ["video": true, "audio": false]).with("playing", ["audioCodec": "aac", "audioChannels": 2])
+        let player = await player(made, capabilities: ["audioDecode": ["aac", "eac3"]])
+        XCTAssertEqual(player.sounds.map { $0.label.hasSuffix(english("tv_audio_converted")) }, [true, false])
+        XCTAssertEqual(player.badges, ["AAC stereo"])
     }
 
     func testThePlayerRemembersItsSpeed() async {

@@ -10,6 +10,8 @@ struct SearchPage: View {
     @Environment(\.scenePhase) private var scene
     @State private var model: SearchModel
     @State private var typed: String
+    /// The focus is in the line about the sources, or was when the line went.
+    @State private var stripHeld = false
     @State private var expanded = false
     @State private var showsStrangers = false
     @State private var picksKind = false
@@ -50,6 +52,14 @@ struct SearchPage: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .padding(.top, Look.topEdge).padding(.horizontal, Look.sideEdge)
         .covering(preset != nil)
+        .onChange(of: focus) { _, now in
+            switch now {
+            case .strip, .source, .retry: stripHeld = true
+            // Lost because the line has gone, which is not the same as left for the rail.
+            case nil: if model.status != nil { stripHeld = false }
+            default: stripHeld = false
+            }
+        }
         .task {
             async let recent: Void = model.readRecent()
             async let scopes: Void = model.readSearchable()
@@ -132,7 +142,7 @@ struct SearchPage: View {
         .onDisappear {
             // The line leaves once every source has answered, and takes the focus with it.
             expanded = false
-            if focus == nil || focus == .strip { Task { await claim($focus, model.hits.first.map { .hit($0.id) } ?? .field) } }
+            if stripHeld, focus == nil || focus == .strip { Task { await claim($focus, model.hits.first.map { .hit($0.id) } ?? .field) } }
         }
     }
 
@@ -278,7 +288,7 @@ private struct MembersPanel: View {
                     if let title = model.canonical { FocusButton(texts("tv_global_search_open_title_page"), .primary) { open(title) } }
                     if model.hasMore { FocusButton(texts("tv_global_search_load_more"), busy: model.loading) { Task { await model.load() } } }
                 }.padding(.bottom, 40.dp)
-            }.scrollIndicators(.hidden).scrollClipDisabled()
+            }.scrollIndicators(.hidden).scrollClipDisabled().cutAbove()
         }
         .task {
             await model.load()

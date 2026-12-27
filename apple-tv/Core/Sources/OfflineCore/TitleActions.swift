@@ -88,8 +88,9 @@ final class ListChoice: ChoiceModel {
         do {
             async let all = client.lists()
             async let holding = client.lists(with: of)
-            lists = try await all["lists"].items.filter { $0["own"].isTrue && $0["id"].text != nil && ($0["editable"].bool ?? $0["source"].isNull) }
-            inside = Set(try await holding)
+            let (known, within) = (try await all, try await holding)
+            lists = known["lists"].items.filter { $0["own"].isTrue && $0["id"].text != nil && ($0["editable"].bool ?? $0["source"].isNull) }
+            inside = Set(within)
         } catch { failure = texts.why(error) }
     }
 

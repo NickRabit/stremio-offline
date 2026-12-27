@@ -71,6 +71,8 @@ public final class Client: @unchecked Sendable {
         cookies = store?.load(address.base) ?? [:]
     }
 
+    /// Grows with every change of account.
+    var turn: Int { lock.withLock { epoch } }
     public var signedIn: Bool { lock.withLock { cookies[Self.sessionCookie] != nil } }
     /// Called when the server no longer knows this session.
     public func onSignedOut(_ call: @escaping @Sendable () -> Void) { lock.withLock { left = call } }
@@ -152,10 +154,11 @@ public final class Client: @unchecked Sendable {
         do {
             reply = try await transport.send(request, readingBody: readingBody)
         } catch let error as ApiError {
+            note(request, path, "was turned away", ["key": error.key])
             throw error
         } catch {
             if Task.isCancelled || (error as? URLError)?.code == .cancelled { throw CancellationError() }
-            journal.note("WARN", "\(request.httpMethod ?? "GET") \(path.prefix { $0 != "?" }) did not reach the server", ["code": "\((error as? URLError)?.code.rawValue ?? 0)"])
+            note(request, path, "did not reach the server", ["code": "\((error as? URLError)?.code.rawValue ?? 0)"])
             throw ApiError.unreachable
         }
         lock.withLock {
@@ -164,7 +167,7 @@ public final class Client: @unchecked Sendable {
         }
         if (200..<300).contains(reply.status) || allowed.contains(reply.status) { return reply }
         let said = (try? JSON(data: reply.body)) ?? .null
-        journal.note("WARN", "\(request.httpMethod ?? "GET") \(path.prefix { $0 != "?" }) answered \(reply.status)", ["key": said["messageKey"].text ?? ""])
+        note(request, path, "answered \(reply.status)", ["key": said["messageKey"].text ?? ""])
         if reply.status == 401, !path.hasPrefix("/api/auth/login"), !path.hasPrefix("/api/auth/pair"), !path.hasPrefix("/api/profiles") {
             lock.withLock { asked == epoch ? left : nil }?()
         }
@@ -184,10 +187,29 @@ public final class Client: @unchecked Sendable {
         if cookies != before { store?.save(address.base, cookies) }
     }
 
+    /// The sources of one addon. When the addon fails, the server sends an empty list and says so beside it.
+    func addonList(_ path: String, timeout: TimeInterval) async throws -> JSON {
+        let reply = try await reply(path, timeout: timeout)
+        if reply.headers["x-source-failed"] != nil { throw ApiError(502, "source-failed") }
+        do { return try JSON(data: reply.body) } catch { throw ApiError.notTheApp }
+    }
+
     public func json(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20) async throws -> JSON {
         let data = try await data(path, body, method: method, timeout: timeout)
         if data.isEmpty { return .null }
-        do { return try JSON(data: data) } catch { throw ApiError.notTheApp }
+        do { return try JSON(data: data) } catch {
+            journal.note("WARN", "\(method ?? (body == nil ? "GET" : "POST")) \(Self.route(path)) answered something else", ["key": ApiError.notTheApp.key])
+            throw ApiError.notTheApp
+        }
+    }
+
+    private func note(_ request: URLRequest, _ path: String, _ what: String, _ context: [String: String]) {
+        journal.note("WARN", "\(request.httpMethod ?? "GET") \(Self.route(path)) \(what)", context)
+    }
+
+    /// The path without what names a title, a file or an account.
+    static func route(_ path: String) -> String {
+        path.prefix { $0 != "?" }.split(separator: "/").map { part in "/" + (part.allSatisfy { $0.isASCII && $0.isLowercase || $0 == "-" } ? String(part) : "*") }.joined()
     }
 }
 

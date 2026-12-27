@@ -257,6 +257,144 @@ import XCTest
         XCTAssertNil(page.notice)
     }
 
+    func testAMarkWaitsForThePlayerToStoreWhereItStopped() async {
+        film([good], position: ["position": 600, "duration": 6000])
+        server.on("POST /api/progress", ["ok": true])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        let (stopped, stores) = AsyncStream.makeStream(of: Void.self)
+        let closing = Task { for await _ in stopped {} }
+        page.returned(after: closing)
+        let mark = Task { await page.finish() }
+        try? await Task.sleep(for: .milliseconds(60))
+        XCTAssertFalse(server.lines.contains("POST /api/progress"), "the place the player stores later would take the mark back")
+        stores.finish()
+        await mark.value
+        XCTAssertTrue(server.lines.contains("POST /api/progress"))
+    }
+
+    private func version(_ id: String, _ item: String, library: String = "s") -> JSON {
+        stream(id, rule: "meets", rank: id == "far" ? 3 : 1, ["remoteItem": ["libraryId": .string(library), "itemId": .string(item), "mediaSourceId": .string("v-" + item)]])
+    }
+
+    func testAVersionOfAMediaServerGoesOnFromItsOwnPlace() async {
+        film([good, version("far", "i1")])
+        server.on("GET /api/remote-libraries/s/items/i1/state", ["watched": false, "position": 900, "duration": 6000, "mediaSourceId": "v-i1"])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        XCTAssertNil(page.resume)
+        page.choose(page.sources.first { $0.id == "far" }!)
+        page.start()
+        await until("plays") { self.orders.count == 1 }
+        XCTAssertEqual(orders[0].start, 900)
+        XCTAssertEqual(page.resume?.position, 900)
+        page.choose(page.sources.first { $0.id == "good" }!)
+        XCTAssertNil(page.resume, "the place belongs to the other version")
+    }
+
+    func testThePlaceOfTheTitleGoesBeforeTheOneOfItsVersion() async {
+        film([version("far", "i1")], position: ["position": 600, "duration": 6000])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        page.start()
+        XCTAssertEqual(orders.map(\.start), [600])
+        XCTAssertFalse(server.lines.contains { $0.hasSuffix("/state") })
+    }
+
+    private func show(_ states: [String: JSON]) {
+        let at = "/api/remote-libraries/s/items/"
+        server.on("GET " + at + "show", ["item": ["id": "show", "type": "series", "name": "Show"]])
+        server.on("GET " + at + "show/state", [:])
+        server.on("GET " + at + "show/episodes", ["items": .array([(1, 1), (1, 2), (2, 1)].map { ["id": .string("e\($0)\($1)"), "type": "episode", "season": .number(Double($0)), "episode": .number(Double($1)), "name": "x"] })])
+        server.on("GET /api/remote-libraries/personal", ["items": []])
+        for (id, state) in states {
+            server.on("GET " + at + id + "/state", state)
+            server.on("GET " + at + id + "/sources", ["streams": []])
+            server.on("PATCH " + at + id + "/state", ["watched": true])
+        }
+    }
+
+    func testASeasonOfAMediaServerShowsWhatWasSeenInIt() async {
+        show(["e11": ["watched": false], "e12": ["watched": false], "e21": ["watched": true]])
+        let page = await page(.server(ServerItem("s", "show")))
+        page.show(season: 2)
+        await until("the season is read") { page.watched[Episode(2, 1)] }
+    }
+
+    func testAWholeShowOfAMediaServerIsMarked() async {
+        show(["e11": ["watched": false], "e12": ["watched": false], "e21": ["watched": false]])
+        let page = await page(.server(ServerItem("s", "show")))
+        await page.mark(true, nil)
+        XCTAssertNil(page.notice)
+        XCTAssertEqual(server.lines.filter { $0.hasPrefix("PATCH") }.count, 3)
+        XCTAssertTrue(page.watched[Episode(2, 1)])
+    }
+
+    func testListsAreShownOnceItIsKnownWhichHoldTheTitle() async {
+        server.on("GET /api/lists", ["lists": [["id": "l1", "name": "Mine", "own": true, "editable": true]]])
+        server.on("GET /api/lists/containing", ["lists": ["l1"]])
+        server.hold("GET /api/lists/containing")
+        let choice = ListChoice(client(server), TitleRef("movie", "tt1"), name: "Film", poster: nil, year: nil, english)
+        let load = Task { await choice.load() }
+        await until("asked") { self.server.lines.count == 2 }
+        try? await Task.sleep(for: .milliseconds(40))
+        XCTAssertEqual(choice.rows.map(\.text), [""])
+        server.release("GET /api/lists/containing")
+        await load.value
+        XCTAssertEqual(choice.rows.map(\.on), [true])
+    }
+
+    func testAnAddonThatFailedIsNotAnAddonWithoutSources() async {
+        film([])
+        server.on("GET /api/streams/movie/tt1?addon=one", [], headers: ["x-source-failed": "1"])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("answers") { !page.asking }
+        XCTAssertTrue(page.sourcesFailed)
+        server.on("GET /api/streams/movie/tt1?addon=one", [good])
+        page.retrySources()
+        await until("asked again") { page.sources.count == 1 }
+        XCTAssertFalse(page.sourcesFailed)
+    }
+
+    func testWhatAnAddonSaysIsShownOnceAndASourceListedTwiceToo() async {
+        let said = stream("a", kind: "unsupported", ["playable": false, "title": "Set up  your\naccount"])
+        film([good, good, other, said, said])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        XCTAssertEqual(page.sources.map(\.id), ["good", "other"])
+        XCTAssertEqual(page.notices, ["Set up your account"])
+    }
+
+    private func torrents(_ settings: JSON, account: JSON = ["role": "admin"]) async -> TitleModel {
+        let page = TitleModel(client(server), .title(TitleRef("movie", "tt1"), nil, Origin()), account: Account(account), preferences: Preferences(settings), english)
+        page.begin = { [weak self] in self?.orders.append($0) }
+        await page.load()
+        await until("sources") { !page.asking }
+        return page
+    }
+
+    func testATorrentIsOfferedForSavingAndNeverPlayed() async {
+        let torrent = stream("magnet", kind: "torrent", ["playable": false])
+        film([torrent, good])
+        let page = await torrents(["realDebridConfigured": true])
+        XCTAssertEqual(Set(page.sources.map(\.id)), ["magnet", "good"])
+        XCTAssertEqual(page.preferred?.id, "good")
+        page.choose(page.sources.first { $0.id == "magnet" }!)
+        XCTAssertEqual(page.current?.badge(english), "RD")
+        XCTAssertTrue(page.canSave)
+        page.start()
+        XCTAssertEqual(orders.count, 0)
+        XCTAssertEqual(page.notice, english("err_torrent_not_playable"))
+        XCTAssertEqual(page.play, .idle)
+
+        film([torrent])
+        let alone = await torrents(["realDebridConfigured": true])
+        XCTAssertTrue(alone.canSave)
+        let plain = await torrents([:])
+        XCTAssertTrue(plain.sources.isEmpty)
+        XCTAssertFalse(plain.canSave)
+    }
+
     func testTellsWhenATitleCannotBeRead() async {
         let page = await page(.title(TitleRef("movie", "tt9"), nil, Origin()))
         XCTAssertEqual(page.phase, .failed(english("tv_load_error")))

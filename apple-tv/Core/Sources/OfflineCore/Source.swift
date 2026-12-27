@@ -23,13 +23,17 @@ public struct Source: Identifiable, Hashable, Sendable {
     public let languages: [String]
     public let addonOrder: Int
     public let raw: JSON
+    /// A torrent does not; the server can only save it to the library.
+    public let plays: Bool
 
     public static func == (one: Self, other: Self) -> Bool { one.id == other.id && one.raw == other.raw }
     public func hash(into hasher: inout Hasher) { hasher.combine(id) }
 
-    /// Nothing for a source that cannot be played here.
-    public init?(_ raw: JSON, titleLanguage: String? = nil) {
-        guard raw["playable"].isTrue, let id = raw["sourceId"].text, let kind = raw["kind"].string, ["library", "remote"].contains(kind) else { return nil }
+    /// Nothing for a source that cannot be played here, or saved when `torrents` are wanted as well.
+    public init?(_ raw: JSON, titleLanguage: String? = nil, torrents: Bool = false) {
+        guard let id = raw["sourceId"].text, let kind = raw["kind"].string else { return nil }
+        plays = raw["playable"].isTrue && ["library", "remote"].contains(kind)
+        guard plays || torrents && kind == "torrent" else { return nil }
         self.id = id
         self.raw = raw
         let hints = raw["behaviorHints"]
@@ -67,7 +71,7 @@ public struct Source: Identifiable, Hashable, Sendable {
         switch kind {
         case .local: texts("sources_local_badge")
         case .server: texts("media_server_source_badge")
-        case .addon: "HTTP"
+        case .addon: plays ? "HTTP" : "RD"
         }
     }
 
@@ -202,9 +206,20 @@ public enum Order: Hashable, Sendable {
 }
 
 public enum Sources {
-    /// Playable sources in `order`. What it leaves equal goes our library first, then media servers, then addons.
-    public static func arrange(_ raws: [JSON], _ order: Order, titleLanguage: String? = nil) -> [Source] {
-        let made = raws.compactMap { Source($0, titleLanguage: titleLanguage) }
+    /// What addons have to say in place of a source, each message once.
+    public static func notices(_ raws: [JSON]) -> [String] {
+        var said = Set<String>()
+        return raws.compactMap { one in
+            guard one["kind"].string == "unsupported", let text = [one["title"], one["description"], one["name"]].compactMap(\.text).first else { return nil }
+            let line = text.replacing(#"\s+"#, with: " ").trimmed
+            return !line.isEmpty && said.insert(line).inserted ? line : nil
+        }
+    }
+
+    /// Sources in `order`, each once even when an addon lists it twice. What it leaves equal goes our library first, then media servers, then addons.
+    public static func arrange(_ raws: [JSON], _ order: Order, titleLanguage: String? = nil, torrents: Bool = false) -> [Source] {
+        var seen = Set<String>()
+        let made = raws.compactMap { Source($0, titleLanguage: titleLanguage, torrents: torrents) }.filter { seen.insert($0.id).inserted }
         func kind(_ one: Source) -> Double { one.kind == .local ? 0 : one.kind == .server ? 1 : 2 }
         func rank(_ one: Source) -> [Double] {
             switch order {

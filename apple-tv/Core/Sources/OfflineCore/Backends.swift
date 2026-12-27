@@ -48,6 +48,16 @@ extension TitleBackend {
     }
 }
 
+extension Client {
+    /// Where a media server itself says that its version was left.
+    func serverPlace(_ item: ServerItem) async throws -> JSON {
+        let state = try await serverState(item.library, item.item)
+        guard !state["watched"].isTrue, let position = state["position"].double, position > 0 else { return .null }
+        if let version = item.version, let said = state["mediaSourceId"].text, said != version { return .null }
+        return ["position": .number(position), "duration": state["duration"], "updatedAt": state["updatedAt"], "mediaSourceId": state["mediaSourceId"]]
+    }
+}
+
 /// The answer, or nothing when it failed. A lost sign-in still counts.
 func quiet<Value>(_ ask: () async throws -> Value) async throws -> Value? {
     do { return try await ask() } catch let error as ApiError where !error.signedOut { return nil }
@@ -79,10 +89,8 @@ public struct CatalogueBackend: TitleBackend {
     public func position(_ at: Episode?) async throws -> JSON {
         let known = try await client.position(key(at))
         guard !known.isObject, isOwn(at), let own = origin.server, !own.item.isEmpty,
-              let state = try await quiet({ try await client.serverState(own.library, own.item) }),
-              !state["watched"].isTrue, let position = state["position"].double, position > 0 else { return known }
-        if let version = own.version, let said = state["mediaSourceId"].text, said != version { return known }
-        return ["position": .number(position), "duration": state["duration"], "updatedAt": state["updatedAt"], "mediaSourceId": state["mediaSourceId"]]
+              let place = try await quiet({ try await client.serverPlace(own) }) else { return known }
+        return place.isObject ? place : known
     }
 
     public func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched {

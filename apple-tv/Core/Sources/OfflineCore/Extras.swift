@@ -126,13 +126,18 @@ public struct Extras: Equatable, Sendable {
         return named.isEmpty ? "" : texts("detail_original_language", named)
     }
 
+    private static func moment(_ text: String) -> Date? {
+        (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(text, strategy: .iso8601))
+    }
+
     /// The next episode with its date, while it is still to come.
-    public func announced(_ texts: Texts, today: String = Day.today()) -> String {
-        let coming = raw["nextEpisode"]
-        guard let day = Day.of(coming["released"].string ?? ""), day > today, let date = Day.date(day) else { return "" }
+    public func announced(_ texts: Texts, now: Date = Date()) -> String {
+        let coming = raw["nextEpisode"], released = coming["released"].string?.trimmed ?? "", moment = Self.moment(released)
+        guard let date = moment ?? Day.of(released).flatMap(Day.date), moment.map({ $0 > now }) ?? (Day.of(released)! > Day.today(now)) else { return "" }
         let said = DateFormatter()
         said.locale = texts.locale
-        said.timeZone = TimeZone(identifier: "UTC")
+        // A date without a time is the same day everywhere.
+        if moment == nil { said.timeZone = TimeZone(identifier: "UTC") }
         said.dateStyle = .medium
         return texts("detail_next_episode", [Episode(coming)?.code ?? "", coming["name"].string?.trimmed ?? ""].joinedBy(" · "), said.string(from: date))
     }

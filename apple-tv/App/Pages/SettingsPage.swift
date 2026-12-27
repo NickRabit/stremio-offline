@@ -41,8 +41,8 @@ struct SettingsPage: View {
         .onChange(of: entered, initial: true) { _, now in
             guard now > 0 else { return }
             model.load()
+            Task { await session.readAccount() }
             Task {
-                await session.readAccount()
                 await claim($focus, returning.map { .row($0) } ?? .section(section))
                 returning = nil
             }

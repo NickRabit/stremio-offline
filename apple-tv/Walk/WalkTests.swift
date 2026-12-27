@@ -8,9 +8,9 @@ import XCTest
 
     override func setUp() async throws { continueAfterFailure = false }
 
-    private func open(_ place: String, cookies other: String? = nil) throws {
+    private func open(_ place: String, cookies other: String? = nil, server wanted: String? = nil) throws {
         let given = ProcessInfo.processInfo.environment
-        guard let server = given["ATV_SERVER"], let cookies = given["ATV_COOKIES"] else { throw XCTSkip("no server given") }
+        guard let server = wanted ?? given["ATV_SERVER"], let cookies = given["ATV_COOKIES"] else { throw XCTSkip("no server given") }
         app.launchEnvironment.merge(["ATV_SERVER": server, "ATV_COOKIES": other ?? cookies, "ATV_OPEN": place]) { $1 }
         app.launch()
     }
@@ -300,6 +300,60 @@ import XCTest
         press(.down)
         press(.menu)
         see("20 files")
+    }
+
+    func testBackFromTheMediaServersGoesToTheFiles() throws {
+        try open("library")
+        see("20 files")
+        press(.up)
+        for _ in 0..<3 where !focused("Media servers").exists { press(.right) }
+        stands(on: "Media servers")
+        press(.select)
+        press(.menu)
+        stands(on: "Files")
+    }
+
+    func testPlayStartsTheEpisodeInFocus() throws {
+        try open("series/tt7777100")
+        see("To library")
+        press(.down, .down)
+        let episode = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true AND label MATCHES 'S[0-9]+E[0-9]+.*'")).firstMatch
+        XCTAssertTrue(episode.waitForExistence(timeout: 5), "not on an episode among \(shown)")
+        let chosen = String(episode.label.prefix(6))
+        for _ in 0..<2 where String(episode.label.prefix(6)) == chosen { press(.right) }
+        if String(episode.label.prefix(6)) == chosen { press(.left) }
+        let other = String(episode.label.prefix(6))
+        XCTAssertNotEqual(other, chosen)
+        press(.playPause)
+        XCTAssertTrue(says(other + " · ").waitForExistence(timeout: 10), "\(other) does not play among \(shown)")
+    }
+
+    /// TEST_RUNNER_ATV_SLOW is a server that answers late.
+    private func openSlow(_ place: String) throws {
+        guard let slow = ProcessInfo.processInfo.environment["ATV_SLOW"] else { throw XCTSkip("no slow server given") }
+        try open(place, server: slow)
+    }
+
+    func testCardsThatComeLateLeaveTheFocusOnTheRail() throws {
+        try openSlow("favorites")
+        Thread.sleep(forTimeInterval: 1.5)
+        press(.menu)
+        stands(on: "Favourites")
+        see("A Trip to the Moon")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch.frame.maxX < 200, "the cards took the focus from the rail among \(shown)")
+    }
+
+    func testASearchThatEndsLateLeavesTheFocusOnTheRail() throws {
+        app.launchEnvironment["ATV_TYPED"] = "sintel"
+        try openSlow("search")
+        press(.select)
+        Thread.sleep(forTimeInterval: 1)
+        press(.menu)
+        stands(on: "Search")
+        see("2010")
+        Thread.sleep(forTimeInterval: 2)
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch.frame.maxX < 200, "the results took the focus from the rail among \(shown)")
     }
 
     /// Presses the keys TEST_RUNNER_ATV_TOUR lists after the place to open and keeps a picture for every "=name":

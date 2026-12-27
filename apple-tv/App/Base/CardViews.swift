@@ -67,7 +67,9 @@ struct PosterCard: View {
                         if let lines { ForEach(Array(lines.enumerated()), id: \.offset) { at, line in Text(line).type(at == 0 ? 10 : 9, .regular, .muted) } } else if roomy || !caption.isEmpty {
                             Text(caption.isEmpty ? " " : caption).type(9.5, .regular, .muted)
                         }
-                    }.opacity(focused ? 1 : 0.7)
+                    }
+                    // The name makes room for the picture that grows.
+                    .offset(y: focused ? 5.dp : 0).opacity(focused ? 1 : 0.7)
                 }
                 .lineLimit(1).frame(width: 110.dp, alignment: .leading)
             }
