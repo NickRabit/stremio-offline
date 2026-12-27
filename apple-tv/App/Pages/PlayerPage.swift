@@ -222,12 +222,13 @@ struct PlayerPage: View {
                     if player.next != nil { round(.next, "»", texts("player_next_episode")) { player.takeNext() } }
                     if let skip = player.skip { round(.skip, skip.label, skip.label) { player.takeSkip(); focus = .play; touched += 1 } }
                     round(.facts, "i", texts("diag_title")) { panel = .facts }
-                }.focusSection()
+                }
+                .focusSection()
+                // A press that moves nothing keeps the controls too. Around the seek bar as well, this would take its arrows.
+                .onMoveCommand { _ in touched += 1; player.touched() }
             }
             .padding(.horizontal, Look.sideEdge).padding(.vertical, Look.topEdge).background(LinearGradient(colors: [.clear, .black.opacity(0.82)], startPoint: .top, endPoint: .bottom))
         }
-        // A press that moves nothing keeps the controls too.
-        .onMoveCommand { _ in touched += 1; player.touched() }
         // Only what is on screen can take the focus.
         .defaultFocus($focus, .play, priority: .userInitiated).onAppear { Task { focus = .play } }
     }

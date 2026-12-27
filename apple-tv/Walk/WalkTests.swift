@@ -155,6 +155,35 @@ import XCTest
         see("To library")
     }
 
+    func testTheSeekBarMovesTheFilm() throws {
+        try open("movie/tt1727587")
+        see("Cast and crew")
+        press(.select)
+        if says("Does not meet the rules").waitForExistence(timeout: 3) {
+            press(.select)
+            stands(on: "Play")
+            press(.select)
+        }
+        stands(on: "Pause")
+        // Paused, the controls stay and only the remote moves the film.
+        press(.select)
+        stands(on: "Play")
+        press(.up)
+        let start = place()
+        press(.right, .right, .right)
+        XCTAssertEqual(place(), start + 30, accuracy: 2, "three steps forward")
+        press(.left)
+        XCTAssertEqual(place(), start + 20, accuracy: 2, "one step back")
+        press(.down)
+        XCTAssertTrue(app.descendants(matching: .button).matching(NSPredicate(format: "hasFocus == true")).firstMatch.waitForExistence(timeout: 5), "Down leaves the bar among \(shown)")
+    }
+
+    /// Where the film stands, in seconds, from the time before the seek bar.
+    private func place() -> Double {
+        let clock = app.staticTexts.matching(NSPredicate(format: "label MATCHES '[0-9:]+' AND NOT label MATCHES '.*M'")).allElementsBoundByIndex.filter { $0.frame.minY > 700 }.min { $0.frame.minX < $1.frame.minX }
+        return (clock?.label ?? "").split(separator: ":").reduce(0) { $0 * 60 + (Double($1) ?? 0) }
+    }
+
     func testSearchKeepsItsPlaceUnderATitle() throws {
         try open("search")
         see("Search everywhere")
