@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject } from "react";
+import { coverInApp } from "./embedded";
 
 // Where the keyboard last stood outside a dialog, from the control up to the body. A dialog opened
 // from a menu outlives its opener, and then the nearest thing still there takes the focus back.
@@ -27,6 +28,7 @@ const survivor = (path: Element[]) => {
 export function useDialogFocus(ref: RefObject<HTMLElement | null>, onEscape?: () => void) {
   const escape = useRef(onEscape);
   escape.current = onEscape;
+  useEffect(() => ref.current ? coverInApp(ref.current.classList.contains("confirm-overlay") ? "question" : "dialog") : undefined, [ref]);
   useEffect(() => {
     const dialog = ref.current;
     if (!dialog) return;

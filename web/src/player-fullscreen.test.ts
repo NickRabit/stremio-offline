@@ -45,3 +45,9 @@ test("prefixed Safari API enters and exits only the custom overlay", async () =>
   await exitPlayerFullscreen();
   expect(exit).toHaveBeenCalledOnce();
 });
+
+test("the phone app offers no fullscreen of its own", () => {
+  vi.stubGlobal("document", { fullscreenEnabled: true });
+  vi.stubGlobal("navigator", { userAgent: "Mobile/15E148 StremioOfflinePhone/1.0" });
+  expect(supportsPlayerFullscreen({ requestFullscreen: vi.fn() } as unknown as HTMLElement)).toBe(false);
+});

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { useDialogViewport } from "./dialog-viewport";
@@ -50,5 +50,24 @@ describe("useDialogViewport", () => {
     Object.defineProperty(body, "clientHeight", { value: 40 });
     expect(drag(document.querySelector('[data-testid="text"]')!)).toBe(true);
     expect(drag(body.firstElementChild!)).toBe(false);
+  });
+
+  it("scrolls as one piece and back to the field when the keyboard leaves it little room", async () => {
+    const viewport = Object.assign(new EventTarget(), { height: 390, offsetTop: 0 });
+    vi.stubGlobal("visualViewport", viewport);
+    await act(async () => root.render(<Dialog/>));
+    const overlay = document.querySelector<HTMLElement>('[data-testid="overlay"]')!;
+    const field = document.createElement("input");
+    overlay.append(field);
+    field.scrollIntoView = vi.fn();
+    field.focus();
+    expect(overlay.hasAttribute("data-cramped")).toBe(false);
+    viewport.height = 130;
+    act(() => { viewport.dispatchEvent(new Event("resize")); });
+    expect(overlay.hasAttribute("data-cramped")).toBe(true);
+    expect(field.scrollIntoView).toHaveBeenCalledTimes(1);
+    act(() => { viewport.dispatchEvent(new Event("scroll")); });
+    expect(field.scrollIntoView).toHaveBeenCalledTimes(1);
+    vi.unstubAllGlobals();
   });
 });

@@ -673,20 +673,24 @@ describe("the native app shell", () => {
     await render();
     expect(host.querySelector(".app-shell")?.classList.contains("inside-app")).toBe(true);
     const messages = () => postMessage.mock.calls.map(([message]) => message);
+    const views = () => messages().filter((message) => message.type === "frame").map((message) => message.view)
+      .filter((view, index, all) => view !== all[index - 1]);
     await until(() => messages().some((message) => message.type === "session")
-      && messages().some((message) => message.type === "view"), "initial session and view messages");
-    expect(messages()).toEqual([
-      { type: "session", account: "alice" },
-      { type: "view", view: "home" },
-      { type: "view", view: "catalog" },
-    ]);
+      && messages().some((message) => message.type === "frame"), "initial session and frame messages");
+    expect(messages()[0]).toEqual({ type: "session", account: "alice" });
+    expect(views()).toEqual(["home", "catalog"]);
+    expect(messages().at(-1)).toEqual({ type: "frame", view: "catalog", downloads: 0, following: 0, addons: expect.any(Number), collapsed: false, scale: 1 });
     expect(vi.mocked(console.error)).not.toHaveBeenCalled();
     expect(state.requests.filter((request) => request.path.startsWith("/api/notifications"))).toEqual([]);
 
     const home = [...host.querySelectorAll<HTMLButtonElement>("nav button")]
       .find((button) => button.getAttribute("aria-label") === en["nav.home"]);
     await act(async () => { home!.click(); });
-    await until(() => messages().some((message) => message.type === "view" && message.view === "home"), "home view message");
+    await until(() => views().at(-1) === "home", "home as the lit destination");
+
+    act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-sidebar")); });
+    expect(messages().at(-1)).toMatchObject({ type: "frame", collapsed: true });
+    act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-sidebar")); });
 
     state.expired = true;
     const favorites = [...host.querySelectorAll<HTMLButtonElement>("nav button")]
@@ -697,8 +701,7 @@ describe("the native app shell", () => {
       { type: "session", account: "alice" },
       { type: "session", account: null },
     ]);
-    expect(messages().filter((message) => message.type === "view").map((message) => message.view).slice(0, 3))
-      .toEqual(["home", "catalog", "home"]);
+    expect(views().slice(0, 3)).toEqual(["home", "catalog", "home"]);
   });
 
   it("changes neither the shell nor the message bridge in another browser", async () => {

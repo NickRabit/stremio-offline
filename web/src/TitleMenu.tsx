@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { freeWindow } from "./embedded";
 import { toCssPx } from "./ui-scale";
 
 /** One of the title's own actions that opens a list of choices, of which at most one holds. */
@@ -34,9 +35,10 @@ export function TitleMenu<T extends string | number | null>({ icon, label, title
     if (!triggerBox || !menuBox) return;
     const left = Math.max(8, Math.min(window.innerWidth - menuBox.width - 8, triggerBox.right - menuBox.width));
     const below = triggerBox.bottom + 4;
-    const top = below + menuBox.height <= window.innerHeight - 8
+    const free = freeWindow();
+    const top = below + menuBox.height <= free.bottom - 8
       ? below
-      : Math.max(8, triggerBox.top - menuBox.height - 4);
+      : Math.max(free.top + 8, triggerBox.top - menuBox.height - 4);
     setPosition((current) => {
       const next = { left: toCssPx(left), top: toCssPx(top) };
       return current && current.left === next.left && current.top === next.top ? current : next;

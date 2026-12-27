@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { insideApp, tellApp, type AppMessage } from "./embedded";
+import { insideApp, coverInApp, tellApp, type AppMessage } from "./embedded";
 
 const message: AppMessage = { type: "session", account: "alice" };
-const viewMessage: AppMessage = { type: "view", view: "library" };
+const viewMessage: AppMessage = { type: "frame", view: "library", downloads: 1, following: 0, collapsed: false, scale: 1 };
 
 afterEach(() => {
   Reflect.deleteProperty(window, "webkit");
@@ -38,5 +38,21 @@ describe("embedded app bridge", () => {
     tellApp(viewMessage);
     expect(postMessage).toHaveBeenCalledWith(message);
     expect(postMessage).toHaveBeenCalledWith(viewMessage);
+  });
+
+  it("names the strongest thing over the page, and says it only when it changes", () => {
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/0.9.18" });
+    const postMessage = vi.fn();
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage } } } });
+    const said = () => postMessage.mock.calls.map(([{ by }]) => by);
+    const question = coverInApp("question"), player = coverInApp("player"), dialog = coverInApp("dialog"), second = coverInApp("player");
+    expect(said()).toEqual(["question", "player"]);
+    player();
+    player();
+    expect(said()).toEqual(["question", "player"]);
+    second();
+    dialog();
+    question();
+    expect(said()).toEqual(["question", "player", "dialog", "question", null]);
   });
 });

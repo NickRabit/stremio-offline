@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { X } from "lucide-react";
+import { coverInApp } from "./embedded";
 import { t, useI18n } from "./i18n";
 import { isYouTubeId, trailerEmbedUrl } from "./trailers";
 import type { Trailer } from "./types";
@@ -12,6 +13,8 @@ export function TrailerPlayer({ trailer, onClose }: { trailer: Trailer | null; o
     window.addEventListener("keydown", close);
     return () => window.removeEventListener("keydown", close);
   }, [trailer, onClose]);
+  const open = Boolean(trailer && isYouTubeId(trailer.youtubeId));
+  useEffect(() => { if (open) return coverInApp("player"); }, [open]);
   if (!trailer || !isYouTubeId(trailer.youtubeId)) return null;
   return <section className="trailer-overlay" role="dialog" aria-modal="true" aria-label={translate("trailers.playerTitle")}>
     <header className="trailer-head"><strong>{trailer.title || t("trailers.playerTitle")}</strong><button onClick={onClose} title={translate("trailers.close")}><X/> {translate("trailers.close")}</button></header>

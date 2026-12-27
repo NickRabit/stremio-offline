@@ -6,13 +6,38 @@ import SwiftUI
 import UIKit
 import WebKit
 
+/// What the web wants its bars to show. The app draws them, the web decides.
+struct BarState: Equatable {
+    /// None while a person or a row covers the page.
+    var selected: Page?
+    var downloads = 0
+    var following = 0
+    var showsAddons = false
+    /// None until they are known.
+    var addons: Int?
+    var collapsed: Bool
+    /// The size of the interface chosen in the web's settings.
+    var scale: CGFloat = 1
+
+    func badge(_ page: Page) -> Int { page == .downloads ? downloads : page == .following ? following : 0 }
+}
+
+/// What of the web can lie over the whole page. A question is a small box in the middle of it.
+enum Cover: String { case player, dialog, question }
+
 @MainActor
 final class WebBrowser: NSObject, ObservableObject {
     let webView: WKWebView
     @Published var offline = false
     @Published var downloadError: String?
-    @Published var activePage: Page
+    @Published private(set) var bars: BarState
+    /// The top bar steps aside while a listing is scrolled.
+    @Published private(set) var folded = false
+    /// Where the web is, or was before a person or a row covered it.
+    private(set) var activePage: Page
     @Published private(set) var shown = false
+    /// What of the web lies over the whole page.
+    @Published private(set) var cover: Cover?
 
     private let session: Session
     private let start: Page
@@ -26,10 +51,11 @@ final class WebBrowser: NSObject, ObservableObject {
     private var lastRequested: URL?
     private var downloads: [ObjectIdentifier: (file: URL, folder: URL)] = [:]
 
-    init(_ session: Session, start: Page, initialQuery: String? = nil) {
+    init(_ session: Session, start: Page, collapsed: Bool, initialQuery: String? = nil) {
         self.session = session
         self.start = start
         activePage = start
+        bars = BarState(selected: start, collapsed: collapsed)
         let identifier = Self.identifier(session.client.address.base)
         let dataStore = WKWebsiteDataStore(forIdentifier: identifier)
         store = dataStore
@@ -71,7 +97,7 @@ final class WebBrowser: NSObject, ObservableObject {
     func open(_ target: WebAddress.Target) {
         guard let url = WebAddress.url(session.client.address.base, target) else { return }
         lastRequested = url
-        if case .page(let page) = target { activePage = page }
+        if case .page(let page) = target { (activePage, bars.selected) = (page, page) }
         if !prepared {
             pending = url
             return
@@ -91,6 +117,10 @@ final class WebBrowser: NSObject, ObservableObject {
         } else {
             load(url)
         }
+    }
+
+    func toggleSidebar() {
+        webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent(\"stremio-offline-sidebar\"))")
     }
 
     func retry() async {
@@ -139,6 +169,8 @@ final class WebBrowser: NSObject, ObservableObject {
         lastRequested = url
         offline = false
         reported = false
+        cover = nil
+        folded = false
         processEnded = false
         webView.load(URLRequest(url: url))
     }
@@ -206,10 +238,18 @@ final class WebBrowser: NSObject, ObservableObject {
                 }
                 await session.webSaid(account)
             }
-        case "view":
-            if let raw = body["view"] as? String, let page = Page(rawValue: raw) {
-                activePage = page
-            }
+        case "frame":
+            let page = (body["view"] as? String).flatMap(Page.init)
+            if let page { activePage = page }
+            bars = BarState(selected: page, downloads: body["downloads"] as? Int ?? 0,
+                            following: body["following"] as? Int ?? 0,
+                            showsAddons: body["addons"] != nil, addons: body["addons"] as? Int,
+                            collapsed: body["collapsed"] as? Bool ?? bars.collapsed,
+                            scale: body["scale"] as? Double ?? 1)
+        case "fold":
+            folded = body["folded"] as? Bool == true
+        case "cover":
+            cover = (body["by"] as? String).flatMap(Cover.init)
         default:
             break
         }

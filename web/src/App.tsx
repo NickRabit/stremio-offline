@@ -133,7 +133,7 @@ import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
-import { insideApp, tellApp } from "./embedded";
+import { insideApp, tellApp, useAppFrame } from "./embedded";
 import { readOpenAddress, withoutOpenAddress, type OpenAddress } from "./open-address";
 import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, CatalogueBulkRequest, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
@@ -324,7 +324,7 @@ function PartyAddressBridge({ action }: { action: { current: (() => void) | null
 }
 
 export function App() {
-  useUiScale();
+  const uiScale = useUiScale();
   const { t } = useI18n();
   const embedded = insideApp();
   const updateResumeRef = useRef<ReturnType<typeof takeUpdateResume> | null>(null);
@@ -507,17 +507,6 @@ export function App() {
     lastReportedAccount.current = reportedAccount;
     tellApp({ type: "session", account: reportedAccount });
   }, [reportedAccount]);
-  const lastReportedView = useRef<{ account: string; view: View } | null>(null);
-  useEffect(() => {
-    if (!session) {
-      lastReportedView.current = null;
-      return;
-    }
-    const reported = lastReportedView.current;
-    if (reported?.account === session.username && reported.view === view) return;
-    lastReportedView.current = { account: session.username, view };
-    tellApp({ type: "view", view });
-  }, [reportedAccount, view]);
   const away = useNetworkAway();
   const [rememberedAccounts, setRememberedAccounts] = useState<ProfilesAnswer | null>(null);
   const [addAccount, setAddAccount] = useState<{ username?: string } | null>(null);
@@ -4504,7 +4493,11 @@ export function App() {
       if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
     };
     window.addEventListener("stremio-offline-open", onOpen);
-    return () => window.removeEventListener("stremio-offline-open", onOpen);
+    window.addEventListener("stremio-offline-sidebar", toggleSidebar);
+    return () => {
+      window.removeEventListener("stremio-offline-open", onOpen);
+      window.removeEventListener("stremio-offline-sidebar", toggleSidebar);
+    };
   }, []);
   useEffect(() => {
     if (!session) return;
@@ -5232,6 +5225,18 @@ export function App() {
     };
   };
 
+  // `badge` on Following and on More: new episodes plus attention.
+  const followingBadge = (newEpisodes.length + follows.reduce((sum, follow) => sum + follow.downloads.attention, 0)) || undefined;
+  const downloadsBadge = downloads.filter((job) => job.status === "checking" || job.status === "downloading" || job.status === "queued" || job.status === "waiting").length;
+  // The person layer is drawn like Search: no sidebar or bottom-bar entry stays lit for the page underneath.
+  const personCoversNav = personLayer !== null || rowLayer !== null;
+  const addonsShown = !child || childCatalogue;
+  const addonsEnabled = catalogsKnown ? addons.filter((addon) => addon.enabled).length : null;
+  useAppFrame(ready && !addAccount && !session?.mustChangePassword && !session?.twoFactorSetupRequired ? {
+    view: personCoversNav ? null : view, downloads: child ? 0 : downloadsBadge, following: child ? 0 : followingBadge ?? 0,
+    ...(addonsShown ? { addons: addonsEnabled } : {}), collapsed: sidebarCollapsed, scale: uiScale.effective,
+  } : null);
+
   if (session === undefined && unreachable) return <div className="login-screen"><div role="status"><Empty icon={<WifiOff/>} title={t("tv.offlineTitle")} onRetry={() => startRef.current()}/></div></div>;
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
   const signedIn = (next: Session) => {
@@ -5273,11 +5278,7 @@ export function App() {
   const panelAge = TitleExtraFacts({ extras: panelExtras.extras, language: settings.uiLanguage, name: selected?.name }).ageBadge;
 
   // Favourites, Following, Settings and Statistics are the destinations the compact
-  // chrome folds into More, which is what keeps the bar at exactly five slots. `badge` on More
-  // is the Following indicator: new episodes plus attention.
-  const followingBadge = (newEpisodes.length + follows.reduce((sum, follow) => sum + follow.downloads.attention, 0)) || undefined;
-  // The person layer is drawn like Search: no sidebar or bottom-bar entry stays lit for the page underneath.
-  const personCoversNav = personLayer !== null || rowLayer !== null;
+  // chrome folds into More, which is what keeps the bar at exactly five slots.
   const moreItems: MoreItem[] = [
     { key: "favorites", icon: <Star/>, label: t("nav.favorites"), active: !personCoversNav && view === "favorites", onSelect: () => requestView("favorites") },
     { key: "lists", icon: <ListVideo/>, label: t("nav.lists"), active: !personCoversNav && view === "lists", onSelect: () => requestView("lists") },
@@ -5338,14 +5339,14 @@ export function App() {
       <Nav secondary icon={<ListVideo/>} label={t("nav.lists")} active={!personCoversNav && view === "lists"} onClick={() => requestView("lists")}/>
       <Nav secondary icon={<History/>} label={t("nav.resume")} active={!personCoversNav && view === "resume"} onClick={() => requestView("resume")}/>
       <Nav secondary icon={<BellRing/>} label={t("nav.following")} active={!personCoversNav && view === "following"} badge={followingBadge} onClick={() => requestView("following")}/>
-      <Nav icon={<Download/>} label={t("nav.downloads")} active={!personCoversNav && view === "downloads"} badge={downloads.filter((job) => job.status === "checking" || job.status === "downloading" || job.status === "queued" || job.status === "waiting").length} onClick={() => requestView("downloads")}/>
+      <Nav icon={<Download/>} label={t("nav.downloads")} active={!personCoversNav && view === "downloads"} badge={downloadsBadge} onClick={() => requestView("downloads")}/>
       <Nav secondary icon={<Settings/>} label={t("nav.settings")} active={!personCoversNav && view === "settings"} onClick={() => requestView("settings")}/>
       {/* `/api/stats` is administrator-only, so for anybody else this is a tab that loads an
           error. */}
       {session!.role === "admin" && <Nav secondary icon={<BarChart3/>} label={t("nav.stats")} active={!personCoversNav && view === "stats"} onClick={() => requestView("stats")}/>}
       <MoreMenu items={moreItems} badge={followingBadge} active={moreActive}/>
       </>}
-    </nav><div className="sidebar-bottom"><button className="sidebar-toggle" onClick={toggleSidebar} title={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")} aria-label={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}>{sidebarCollapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}<span>{t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}</span></button>{(!child || childCatalogue) && <div className="addon-status"><small>{t("app.activeAddons")}</small><strong>{catalogsKnown ? addons.filter((a) => a.enabled).length : "–"}</strong><span>{t("app.catalogsAndSources")}</span></div>}</div></aside>
+    </nav><div className="sidebar-bottom"><button className="sidebar-toggle" onClick={toggleSidebar} title={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")} aria-label={t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}>{sidebarCollapsed ? <PanelLeftOpen/> : <PanelLeftClose/>}<span>{t(sidebarCollapsed ? "app.expandMenu" : "app.collapseMenu")}</span></button>{addonsShown && <div className="addon-status"><small>{t("app.activeAddons")}</small><strong>{addonsEnabled ?? "–"}</strong><span>{t("app.catalogsAndSources")}</span></div>}</div></aside>
     <main className={`view-${view}${catalogueDetail ? " view-title-detail" : ""}${personLayer ? " person-open" : ""}${rowLayer ? " row-open" : ""}`}>
       {personLayer && <ViewBoundary resetKey={String(personLayer.id)} fallbackClassName="person-view"><PersonView key={personLayer.id} person={personLayer} language={settings.uiLanguage} shape={settings.searchTileShape}
         onToggleShape={() => void toggleShape("searchTileShape")} onSearchText={searchTypedText}

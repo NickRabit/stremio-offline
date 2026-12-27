@@ -8,13 +8,13 @@ struct InsideFrame: View {
     let session: Session
     let choices: Choices
     @Environment(\.scenePhase) private var phase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var browser: WebBrowser
     @State private var moreOpen = false
     @State private var accountOpen = false
     @State private var accountModel: ProfilesModel?
     @State private var accountLoaded = false
     @State private var profileRequest: ProfileRequest?
-    @State private var collapsed: Bool
 
     init(entrance: Entrance, session: Session, choices: Choices) {
         self.entrance = entrance
@@ -29,45 +29,49 @@ struct InsideFrame: View {
         #else
         query = nil
         #endif
-        _browser = StateObject(wrappedValue: WebBrowser(session, start: start, initialQuery: query))
-        _collapsed = State(initialValue: choices["sidebar-collapsed"] == "1")
+        _browser = StateObject(wrappedValue: WebBrowser(session, start: start,
+                                                        collapsed: choices["sidebar-collapsed"] == "1",
+                                                        initialQuery: query))
     }
 
     var body: some View {
         GeometryReader { geometry in
-            let mode = LayoutMode(width: geometry.size.width, height: geometry.size.height)
+            let safe = geometry.safeAreaInsets
+            // The web measures the whole window, so the same width must choose the same layout here.
+            let window = CGSize(width: geometry.size.width + safe.leading + safe.trailing,
+                                height: geometry.size.height + safe.top + safe.bottom)
+            let mode = LayoutMode(window), scale = browser.bars.scale
+            let size = CGSize(width: geometry.size.width / scale, height: geometry.size.height / scale)
             let navigation = Navigation(account: session.account, preferences: session.preferences,
                                         restricted: session.server.restricted)
-            ZStack {
-                VStack(spacing: 0) {
-                    topBar(geometry: geometry.size, mode: mode, navigation: navigation)
-                    if mode == .tablet {
-                        HStack(spacing: 0) {
-                            sidebar(geometry: geometry.size, navigation: navigation)
-                            page
-                        }
-                    } else if mode == .landscape {
-                        HStack(spacing: 0) {
-                            rail(navigation: navigation)
-                            page
-                        }
-                    } else {
-                        page
-                        bottomBar(navigation: navigation)
-                    }
+            ZStack(alignment: .topLeading) {
+                WebSurface(browser: browser)
+                    .opacity(browser.offline ? 0 : 1)
+                    .allowsHitTesting(!browser.offline)
+                    .accessibilityHidden(browser.offline)
+                    .ignoresSafeArea()
+                ZStack(alignment: .topLeading) {
+                    besideWeb.padding(mode.bars(sidebar(window)))
+                    navigationBars(window: window, mode: mode, navigation: navigation, above: safe.top)
+                    if moreOpen { moreOverlay(geometry: size, mode: mode, navigation: navigation) }
+                    if accountOpen { accountOverlay(geometry: size, mode: mode) }
                 }
-                if moreOpen {
-                    moreOverlay(geometry: geometry.size, mode: mode, navigation: navigation)
-                }
-                if accountOpen {
-                    accountOverlay(geometry: geometry.size, mode: mode)
-                }
+                .frame(width: size.width, height: size.height)
+                .scaleEffect(scale, anchor: .topLeading)
             }
+            .statusBarHidden(playing && mode != .portrait)
         }
-        .background { Look.pageBackground }
+        .ignoresSafeArea(.keyboard)
+        .background { if playing { Color.black.ignoresSafeArea() } else { Look.pageBackground } }
+        .onChange(of: collapsed) { _, collapsed in choices["sidebar-collapsed"] = collapsed ? "1" : "0" }
+        .onChange(of: browser.cover) { _, cover in
+            if cover != nil { (moreOpen, accountOpen) = (false, false) }
+        }
+        .persistentSystemOverlays(playing ? .hidden : .automatic)
         .task(id: phase) {
             guard phase == .active else { return }
             await session.readAccount()
+            await readProfiles()
             while !Task.isCancelled {
                 await session.readServer()
                 do { try await Task.sleep(for: Session.serverEvery) } catch { return }
@@ -86,17 +90,51 @@ struct InsideFrame: View {
                 .presentationBackground(.clear)
                 .presentationDetents([.large])
         }
-        .statusBarHidden(false)
     }
 
-    private var selected: Page { browser.activePage }
+    private func navigationBars(window: CGSize, mode: LayoutMode, navigation: Navigation,
+                                above: CGFloat) -> some View {
+        let folded = browser.folded && mode != .tablet
+        return VStack(spacing: 0) {
+            topBar(geometry: window, mode: mode, navigation: navigation)
+                .modifier(Veil(cover: browser.cover))
+                .offset(y: folded ? -mode.top - above : 0)
+                .accessibilityHidden(folded)
+                .zIndex(1)
+            switch mode {
+            case .tablet:
+                sidebar(geometry: window, navigation: navigation)
+                    .modifier(Veil(cover: browser.cover))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            case .landscape:
+                rail(navigation: navigation)
+                    .modifier(Veil(cover: browser.cover))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                    .padding(.top, folded ? -mode.top : 0)
+            case .portrait:
+                Spacer(minLength: 0)
+                bottomBar(navigation: navigation)
+                    .modifier(Veil(cover: browser.cover))
+            }
+        }
+        .animation(reduceMotion ? nil : .timingCurve(0.22, 0.7, 0.26, 1, duration: 0.34), value: folded)
+    }
 
-    private var page: some View {
+    private func narrow(_ size: CGSize) -> Bool { size.width <= 980 && size.width < size.height }
+
+    private func sidebar(_ size: CGSize) -> CGFloat { narrow(size) || collapsed ? 76 : 226 }
+
+    private var selected: Page? { browser.bars.selected }
+
+    private var collapsed: Bool { browser.bars.collapsed }
+
+    private func litMore(_ navigation: Navigation) -> Bool { selected.map(navigation.more.contains) ?? false }
+
+    private var playing: Bool { browser.cover == .player }
+
+    /// What the app shows in the page's place, or over it.
+    private var besideWeb: some View {
         ZStack {
-            WebSurface(browser: browser)
-                .opacity(browser.offline ? 0 : 1)
-                .allowsHitTesting(!browser.offline)
-                .accessibilityHidden(browser.offline)
             if !browser.shown, !browser.offline { LookSpinner() }
             if browser.offline {
                 OfflinePage(address: session.client.address.base, texts: session.texts,
@@ -125,7 +163,6 @@ struct InsideFrame: View {
 
     @ViewBuilder
     private func topBar(geometry: CGSize, mode: LayoutMode, navigation: Navigation) -> some View {
-        let height: CGFloat = mode == .tablet ? 82 : mode == .landscape ? 54 : 66
         let inset: CGFloat = mode == .tablet ? 28 : mode == .landscape ? 14 : 15
         HStack(spacing: mode == .tablet ? 14 : 8) {
             Button {
@@ -150,8 +187,7 @@ struct InsideFrame: View {
                         .overlay { Capsule().strokeBorder(Look.warningInk.opacity(0.33)) }
                 }
                 if session.server.searchesEverywhere {
-                    IconButton(icon: .search, label: session.texts("search_all_open"),
-                               action: { select(.search) })
+                    searchButton(words: mode != .portrait)
                 }
                 serverState(mode: mode)
                 Button {
@@ -169,10 +205,10 @@ struct InsideFrame: View {
             }
         }
         .padding(.horizontal, inset)
-        .frame(height: height)
+        .frame(height: mode.top)
         .background(Color(rgb: 0x0b0e13, alpha: 0.91))
         .background(.ultraThinMaterial)
-        .overlay(alignment: .bottom) { Shade.line.color.frame(height: 1) }
+        .overlay(alignment: .bottom) { Shade.line.color.frame(height: 1).ignoresSafeArea(edges: .horizontal) }
     }
 
     @ViewBuilder
@@ -199,13 +235,37 @@ struct InsideFrame: View {
         }
     }
 
+    private func searchButton(words: Bool) -> some View {
+        Button { select(.search) } label: {
+            HStack(spacing: 8) {
+                IconView(icon: .search, size: 16, color: Shade.text.color)
+                if words {
+                    Text(session.texts("search_all_open"))
+                        .font(Look.font(11, .bold, relativeTo: .caption))
+                        .foregroundStyle(Shade.text.color)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.horizontal, words ? 13 : 9)
+            .frame(minHeight: 34)
+            .background(Shade.panel2.color)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Shade.line.color) }
+            // Drawn as on the web, but as easy to hit as any other button.
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(session.texts("search_all_open"))
+    }
+
     private func brandName(size: CGFloat) -> some View {
         let parts = appName.split(separator: " ", maxSplits: 1).map(String.init)
         return HStack(spacing: 4) {
             Text(verbatim: parts.first ?? appName).foregroundStyle(Shade.text.color)
             if parts.count > 1 { Text(verbatim: parts[1]).foregroundStyle(Shade.accent.color) }
         }
-        .font(Look.font(size, .heavy, relativeTo: .title3))
+        .font(Look.font(size, .bold, relativeTo: .title3))
         .lineLimit(1)
     }
 
@@ -249,21 +309,16 @@ struct InsideFrame: View {
                     accountOpen = false
                 } label: {
                     VStack(spacing: 3) {
-                        IconView(icon: .moreHorizontal, size: 20,
-                                 color: navigation.more.contains(selected) ? Shade.text.color : Shade.muted.color)
+                        IconView(icon: .moreHorizontal, size: 19,
+                                 color: litMore(navigation) ? Shade.text.color : Shade.muted.color)
+                            .overlay(alignment: .topLeading) { Badge(count: browser.bars.following, small: true).fixedSize().offset(x: 18, y: -5) }
                         Text(session.texts("nav_more"))
-                            .font(Look.font(10, .semibold, relativeTo: .caption2))
+                            .font(Look.font(10, .bold, relativeTo: .caption2))
                             .lineLimit(2)
                     }
-                    .foregroundStyle(navigation.more.contains(selected) ? Shade.text.color : Shade.muted.color)
-                    .frame(maxWidth: .infinity, minHeight: 56)
-                    .background(navigation.more.contains(selected) ? Shade.panel2.color : Color.clear)
-                    .clipShape(RoundedRectangle(cornerRadius: 9))
-                    .overlay(alignment: .bottom) {
-                        if navigation.more.contains(selected) {
-                            Shade.accent.color.frame(height: 3)
-                        }
-                    }
+                    .foregroundStyle(litMore(navigation) ? Shade.text.color : Shade.muted.color)
+                    .frame(maxWidth: .infinity, minHeight: 43)
+                    .modifier(Lit(on: litMore(navigation), edge: .bottom))
                 }
                 .buttonStyle(PressStyle())
                 .accessibilityLabel(session.texts("nav_more"))
@@ -271,7 +326,7 @@ struct InsideFrame: View {
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
-        .frame(height: 68)
+        .frame(height: LayoutMode.bottom)
         .background(Look.sidebar)
         .overlay(alignment: .top) { Shade.line.color.frame(height: 1) }
     }
@@ -281,19 +336,16 @@ struct InsideFrame: View {
             select(page)
         } label: {
             VStack(spacing: 3) {
-                IconView(icon: page.icon, size: 20, color: active ? Shade.text.color : Shade.muted.color)
+                IconView(icon: page.icon, size: 19, color: active ? Shade.text.color : Shade.muted.color)
+                    .overlay(alignment: .topLeading) { Badge(count: browser.bars.badge(page), small: true).fixedSize().offset(x: 18, y: -5) }
                 Text(session.texts(page.title))
-                    .font(Look.font(10, .semibold, relativeTo: .caption2))
+                    .font(Look.font(10, .bold, relativeTo: .caption2))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
             }
             .foregroundStyle(active ? Shade.text.color : Shade.muted.color)
-            .frame(maxWidth: .infinity, minHeight: 56)
-            .background(active ? Shade.panel2.color : Color.clear)
-            .clipShape(RoundedRectangle(cornerRadius: 9))
-            .overlay(alignment: .bottom) {
-                if active { Shade.accent.color.frame(height: 3) }
-            }
+            .frame(maxWidth: .infinity, minHeight: 43)
+            .modifier(Lit(on: active, edge: .bottom))
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(session.texts(page.title))
@@ -310,17 +362,14 @@ struct InsideFrame: View {
                         VStack(spacing: 1) {
                             IconView(icon: page.icon, size: 18,
                                      color: selected == page ? Shade.text.color : Shade.muted.color)
+                                .overlay(alignment: .topLeading) { Badge(count: browser.bars.badge(page), small: true).fixedSize().offset(x: 18, y: -5) }
                             Text(session.texts(page.title))
-                                .font(Look.font(9.5, .semibold, relativeTo: .caption2))
+                                .font(Look.font(9.5, .bold, relativeTo: .caption2))
                                 .lineLimit(1)
                         }
                         .foregroundStyle(selected == page ? Shade.text.color : Shade.muted.color)
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(selected == page ? Shade.panel2.color : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                        .overlay(alignment: .leading) {
-                            if selected == page { Shade.accent.color.frame(width: 3) }
-                        }
+                        .modifier(Lit(on: selected == page, edge: .leading))
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel(session.texts(page.title))
@@ -332,18 +381,15 @@ struct InsideFrame: View {
                     } label: {
                         VStack(spacing: 1) {
                             IconView(icon: .moreHorizontal, size: 18,
-                                     color: navigation.more.contains(selected) ? Shade.text.color : Shade.muted.color)
+                                     color: litMore(navigation) ? Shade.text.color : Shade.muted.color)
+                                .overlay(alignment: .topLeading) { Badge(count: browser.bars.following, small: true).fixedSize().offset(x: 18, y: -5) }
                             Text(session.texts("nav_more"))
-                                .font(Look.font(9.5, .semibold, relativeTo: .caption2))
+                                .font(Look.font(9.5, .bold, relativeTo: .caption2))
                                 .lineLimit(1)
                         }
-                        .foregroundStyle(navigation.more.contains(selected) ? Shade.text.color : Shade.muted.color)
+                        .foregroundStyle(litMore(navigation) ? Shade.text.color : Shade.muted.color)
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(navigation.more.contains(selected) ? Shade.panel2.color : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                        .overlay(alignment: .leading) {
-                            if navigation.more.contains(selected) { Shade.accent.color.frame(width: 3) }
-                        }
+                        .modifier(Lit(on: litMore(navigation), edge: .leading))
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel(session.texts("nav_more"))
@@ -352,89 +398,118 @@ struct InsideFrame: View {
             .padding(.horizontal, 5)
             .padding(.vertical, 5)
         }
-        .frame(width: 64)
+        .frame(width: LayoutMode.rail)
         .background(Look.sidebar)
-        .overlay(alignment: .trailing) { Shade.line.color.frame(width: 1) }
+        .overlay(alignment: .trailing) { Shade.line.color.frame(width: 1).ignoresSafeArea(edges: .bottom) }
     }
 
     @ViewBuilder
     private func sidebar(geometry: CGSize, navigation: Navigation) -> some View {
-        let narrow = geometry.width <= 980 && geometry.width < geometry.height
-        let hidden = narrow || collapsed
-        let width: CGFloat = narrow ? 76 : collapsed ? 76 : 226
+        let narrow = narrow(geometry)
         VStack(spacing: 0) {
             ScrollView {
-                VStack(spacing: narrow ? 2 : 6) {
+                VStack(spacing: 6) {
                     ForEach(navigation.side, id: \.self) { page in
                         Button {
                             select(page)
                         } label: {
-                            if hidden {
+                            let badge = browser.bars.badge(page)
+                            let icon = IconView(icon: page.icon, size: 19,
+                                                color: selected == page ? Shade.text.color : Shade.muted.color)
+                            if narrow {
                                 VStack(spacing: 2) {
-                                    IconView(icon: page.icon, size: 19,
-                                             color: selected == page ? Shade.text.color : Shade.muted.color)
+                                    icon
                                     Text(session.texts(page.title))
-                                        .font(Look.font(10, .semibold, relativeTo: .caption2))
-                                        .lineLimit(narrow ? 3 : 2)
+                                        .font(Look.font(10, .bold, relativeTo: .caption2))
+                                        .lineLimit(3)
                                         .multilineTextAlignment(.center)
                                 }
-                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .padding(.vertical, 9)
+                                .padding(.horizontal, 2)
+                                .frame(maxWidth: .infinity, minHeight: 49)
+                                .overlay(alignment: .topTrailing) { Badge(count: badge).padding(3) }
+                            } else if collapsed {
+                                icon
+                                    .frame(maxWidth: .infinity, minHeight: 41)
+                                    .overlay(alignment: .topTrailing) { Badge(count: badge).padding(3) }
                             } else {
                                 HStack(spacing: 12) {
-                                    IconView(icon: page.icon, size: 19,
-                                             color: selected == page ? Shade.text.color : Shade.muted.color)
+                                    icon
                                     Text(session.texts(page.title))
-                                        .font(Look.font(14, .semibold))
+                                        .font(Look.font(16, .bold))
                                         .lineLimit(2)
                                         .multilineTextAlignment(.leading)
                                     Spacer(minLength: 0)
+                                    Badge(count: badge)
                                 }
                                 .padding(.horizontal, 14)
-                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .padding(.vertical, 6)
+                                .frame(maxWidth: .infinity, minHeight: 42)
                             }
                         }
                         .foregroundStyle(selected == page ? Shade.text.color : Shade.muted.color)
-                        .background(selected == page ? Shade.panel2.color : Color.clear)
-                        .clipShape(RoundedRectangle(cornerRadius: 9))
-                        .overlay(alignment: .leading) {
-                            if selected == page { Shade.accent.color.frame(width: 3) }
-                        }
+                        .modifier(Lit(on: selected == page, edge: .leading))
                         .buttonStyle(PressStyle())
                         .accessibilityLabel(session.texts(page.title))
                         .accessibilityAddTraits(selected == page ? .isSelected : [])
                     }
                 }
-                .padding(.horizontal, hidden ? 6 : 14)
+                .padding(.horizontal, narrow ? 6 : collapsed ? 10 : 14)
                 .padding(.top, narrow ? 20 : 24)
             }
             if !narrow {
-                Button {
-                    collapsed.toggle()
-                    choices["sidebar-collapsed"] = collapsed ? "1" : "0"
-                } label: {
-                    HStack(spacing: 9) {
-                        if collapsed { Spacer(minLength: 0) }
-                        IconView(icon: collapsed ? .panelLeftOpen : .panelLeftClose, size: 17,
-                                 color: Shade.muted.color)
-                        if !collapsed {
-                            Text(session.texts(collapsed ? "app_expand_menu" : "app_collapse_menu"))
-                                .font(Look.font(12, .semibold, relativeTo: .caption))
-                            Spacer(minLength: 0)
+                VStack(spacing: 10) {
+                    Button {
+                        browser.toggleSidebar()
+                    } label: {
+                        HStack(spacing: 8) {
+                            IconView(icon: collapsed ? .panelLeftOpen : .panelLeftClose, size: 17,
+                                     color: Shade.muted.color)
+                            if !collapsed {
+                                Text(session.texts("app_collapse_menu"))
+                                    .font(Look.font(11, .bold, relativeTo: .caption))
+                                    .foregroundStyle(Shade.muted.color)
+                                Spacer(minLength: 0)
+                            }
                         }
-                        if collapsed { Spacer(minLength: 0) }
+                        .padding(.horizontal, collapsed ? 0 : 15)
+                        .frame(maxWidth: .infinity, minHeight: 39)
+                        .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Shade.line.color) }
+                        .contentShape(Rectangle())
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.horizontal, collapsed ? 0 : 14)
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel(session.texts(collapsed ? "app_expand_menu" : "app_collapse_menu"))
+                    if browser.bars.showsAddons, !collapsed { addonState }
                 }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel(session.texts(collapsed ? "app_expand_menu" : "app_collapse_menu"))
                 .padding(.horizontal, collapsed ? 10 : 14)
                 .padding(.bottom, 24)
             }
         }
-        .frame(width: width)
+        .frame(width: sidebar(geometry))
         .background(Look.sidebar)
-        .overlay(alignment: .trailing) { Shade.line.color.frame(width: 1) }
+        .overlay(alignment: .trailing) { Shade.line.color.frame(width: 1).ignoresSafeArea(edges: .bottom) }
+    }
+
+    private var addonState: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(session.texts("app_active_addons"))
+                .font(Look.font(9, relativeTo: .caption2))
+                .foregroundStyle(Shade.muted.color)
+            HStack(alignment: .lastTextBaseline) {
+                Text(verbatim: browser.bars.addons.map(String.init) ?? "–")
+                    .font(Look.font(22, .bold, relativeTo: .title2))
+                    .foregroundStyle(Shade.text.color)
+                Spacer(minLength: 4)
+                Text(session.texts("app_catalogs_and_sources"))
+                    .font(Look.font(10, relativeTo: .caption2))
+                    .foregroundStyle(Shade.muted.color)
+            }
+        }
+        .padding(15)
+        .background(Shade.panel.color)
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .overlay { RoundedRectangle(cornerRadius: 11).strokeBorder(Shade.line.color) }
+        .accessibilityElement(children: .combine)
     }
 
     private func moreOverlay(geometry: CGSize, mode: LayoutMode, navigation: Navigation) -> some View {
@@ -460,6 +535,7 @@ struct InsideFrame: View {
                                         .multilineTextAlignment(.leading)
                                         .lineLimit(2)
                                     Spacer(minLength: 0)
+                                    Badge(count: browser.bars.badge(page))
                                 }
                                 .frame(maxWidth: .infinity, minHeight: 48)
                                 .padding(.horizontal, 14)
@@ -578,14 +654,6 @@ struct InsideFrame: View {
                 menuButton(texts: session.texts("profiles_switch"), icon: .users) {
                     openProfiles(nil)
                 }
-            } else if !accountLoaded {
-                HStack(spacing: 8) {
-                    LookSpinner()
-                    Text(session.texts("common_loading"))
-                        .font(Look.font(12, relativeTo: .caption))
-                        .foregroundStyle(Shade.muted.color)
-                }
-                .padding(10)
             } else {
                 let others = model.others
                 ForEach(others) { profile in
@@ -630,6 +698,14 @@ struct InsideFrame: View {
                     }
                 }
             }
+        } else {
+            HStack(spacing: 8) {
+                LookSpinner()
+                Text(session.texts("common_loading"))
+                    .font(Look.font(12, relativeTo: .caption))
+                    .foregroundStyle(Shade.muted.color)
+            }
+            .padding(10)
         }
     }
 
@@ -665,15 +741,16 @@ struct InsideFrame: View {
     private func toggleAccount(geometry: CGSize) {
         accountOpen.toggle()
         moreOpen = false
-        guard accountOpen, session.account.canSwitch else { return }
-        accountLoaded = false
+        if accountOpen { Task { await readProfiles() } }
+    }
+
+    /// Read ahead, so that the menu does not grow under a finger.
+    private func readProfiles() async {
+        guard session.account.canSwitch else { return }
         let model = ProfilesModel(session.client, session.texts, child: session.account.isChild,
                                   switched: { entrance.switched() })
-        accountModel = model
-        Task {
-            await model.load()
-            accountLoaded = true
-        }
+        await model.load()
+        if model.failure == nil || !accountLoaded { (accountModel, accountLoaded) = (model, true) }
     }
 
     private func finishAccount() {
@@ -704,13 +781,81 @@ private struct AsTall: Layout {
     }
 }
 
+/// The web lays a dialog or a player over its bars, and a question only darkens them.
+private struct Veil: ViewModifier {
+    let cover: Cover?
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(Color(rgb: 0x030507, alpha: cover == .question ? 0.78 : 0))
+            .opacity(cover == nil || cover == .question ? 1 : 0)
+            .allowsHitTesting(cover == nil)
+            .accessibilityHidden(cover != nil)
+    }
+}
+
 private enum LayoutMode: Equatable {
     case portrait, landscape, tablet
 
-    init(width: CGFloat, height: CGFloat) {
-        if width <= 980 && height <= 500 { self = .landscape }
-        else if width <= 700 { self = .portrait }
+    init(_ window: CGSize) {
+        if window.width <= 980 && window.height <= 500 { self = .landscape }
+        else if window.width <= 700 { self = .portrait }
         else { self = .tablet }
+    }
+
+    static let bottom: CGFloat = 68
+    static let rail: CGFloat = 64
+
+    var top: CGFloat { self == .tablet ? 82 : self == .landscape ? 54 : 66 }
+
+    /// What the bars take from the page.
+    func bars(_ sidebar: CGFloat) -> EdgeInsets {
+        switch self {
+        case .portrait: EdgeInsets(top: top, leading: 0, bottom: Self.bottom, trailing: 0)
+        case .landscape: EdgeInsets(top: top, leading: Self.rail, bottom: 0, trailing: 0)
+        case .tablet: EdgeInsets(top: top, leading: sidebar, bottom: 0, trailing: 0)
+        }
+    }
+}
+
+/// The destination that is open: a panel with the accent along one edge, following its corners.
+private struct Lit: ViewModifier {
+    let on: Bool
+    let edge: Edge
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9)
+        content
+            .background {
+                if on {
+                    shape.fill(Shade.accent.color)
+                        .overlay {
+                            shape.fill(Shade.panel2.color)
+                                .offset(x: edge == .leading ? 3 : 0, y: edge == .bottom ? -3 : 0)
+                        }
+                        .clipShape(shape)
+                }
+            }
+            .contentShape(shape)
+    }
+}
+
+/// Downloads under way, new episodes. The web hides the number from a screen reader, so does this.
+private struct Badge: View {
+    let count: Int
+    var small = false
+
+    var body: some View {
+        if count > 0 {
+            Text(verbatim: String(count))
+                .font(Look.font(small ? 9 : 10, .bold, relativeTo: .caption2))
+                .foregroundStyle(Shade.text.color)
+                .padding(.horizontal, small ? 4 : 7)
+                .padding(.vertical, small ? 1 : 2)
+                .background(Color(rgb: 0x2a3340))
+                .clipShape(Capsule())
+                .accessibilityHidden(true)
+        }
     }
 }
 

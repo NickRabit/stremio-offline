@@ -3,6 +3,10 @@ import { toCssPx } from "./ui-scale";
 
 let locks = 0;
 
+/** Below this many pixels -- a phone on its side with the keyboard up -- a dialog's head and foot
+ *  would leave its body no room, so the whole dialog scrolls instead. */
+const CRAMPED_PX = 260;
+
 /** The element a touch drag at `target` would scroll inside the overlay, if any can still move. */
 const scrollableAncestor = (target: EventTarget | null, overlay: HTMLElement): HTMLElement | null => {
   for (let node = target instanceof Element ? target : null; node && node !== overlay; node = node.parentElement) {
@@ -41,16 +45,31 @@ export function useDialogViewport(ref: RefObject<HTMLElement | null>) {
     const viewport = window.visualViewport;
     const overlay = ref.current;
     if (!viewport || !overlay) return;
+    let height = 0;
     const fit = () => {
-      overlay.style.setProperty("--dialog-viewport-height", `${toCssPx(viewport.height)}px`);
+      const now = toCssPx(viewport.height);
+      const shrank = now < height;
+      height = now;
+      overlay.toggleAttribute("data-cramped", now < CRAMPED_PX);
+      overlay.style.setProperty("--dialog-viewport-height", `${now}px`);
       overlay.style.setProperty("--dialog-viewport-top", `${toCssPx(viewport.offsetTop)}px`);
+      // The browser brought the field into view before the keyboard took this room away.
+      const field = document.activeElement;
+      if (shrank && field && field !== overlay && overlay.contains(field)) field.scrollIntoView({ block: "center" });
     };
     fit();
     viewport.addEventListener("resize", fit);
     viewport.addEventListener("scroll", fit);
+    // After a turn iOS can settle the visual viewport without saying so; the window's own size then tells.
+    let settled = 0;
+    const onWindow = () => { fit(); window.clearTimeout(settled); settled = window.setTimeout(fit, 350); };
+    window.addEventListener("resize", onWindow);
     return () => {
       viewport.removeEventListener("resize", fit);
       viewport.removeEventListener("scroll", fit);
+      window.removeEventListener("resize", onWindow);
+      window.clearTimeout(settled);
+      overlay.removeAttribute("data-cramped");
       overlay.style.removeProperty("--dialog-viewport-height");
       overlay.style.removeProperty("--dialog-viewport-top");
     };
