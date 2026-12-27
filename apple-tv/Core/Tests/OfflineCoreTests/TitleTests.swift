@@ -290,6 +290,59 @@ import XCTest
         XCTAssertFalse(page.away)
     }
 
+    func testAPlaceThatCouldNotBeReadIsReadBeforePlaying() async {
+        film([good], position: ["position": 2400, "duration": 6000])
+        server.on("GET /api/progress/movie:tt1") { _ in throw ApiError.unreachable }
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        XCTAssertTrue(page.away)
+        XCTAssertFalse(page.isWhole)
+        server.on("GET /api/progress/movie:tt1", ["position": 2400, "duration": 6000])
+        page.start()
+        await until("played") { self.orders.count == 1 }
+        XCTAssertEqual(orders.map(\.start), [2400])
+        XCTAssertTrue(page.isWhole)
+    }
+
+    func testAMarkMadeWhileAFilmIsReadAgainStays() async {
+        film([good], position: ["position": 2400, "duration": 6000])
+        server.on("GET /api/meta/movie/tt1") { _ in throw ApiError.unreachable }
+        let way = Way.title(TitleRef("movie", "tt1"), nil, Origin()), page = await page(way, card: Card(id: "1", kind: "movie", name: "Film", way: way))
+        await until("sources") { !page.asking }
+        XCTAssertNotNil(page.resume)
+        server.on("GET /api/meta/movie/tt1", ["name": "Film"])
+        server.forgetLog()
+        server.hold("GET /api/progress/movie:tt1")
+        let again = Task { await page.again() }
+        await until("asked") { self.server.lines.contains("GET /api/progress/movie:tt1") }
+        server.on("GET /api/progress/movie:tt1", .null)
+        server.on("POST /api/progress/forget", [:])
+        let mark = Task { await page.forget() }
+        await until("marked") { self.server.lines.filter { $0 == "GET /api/progress/movie:tt1" }.count > 1 }
+        server.release("GET /api/progress/movie:tt1")
+        await again.value
+        await mark.value
+        XCTAssertNil(page.resume)
+    }
+
+    /// Until the answer comes the title is still not read, or the waiting would begin anew each time.
+    func testATitleThatIsBeingReadAgainIsNotWhole() async {
+        film([good])
+        server.on("GET /api/meta/movie/tt1") { _ in throw ApiError.unreachable }
+        let way = Way.title(TitleRef("movie", "tt1"), nil, Origin()), page = await page(way, card: Card(id: "1", kind: "movie", name: "Film", way: way))
+        await until("sources") { !page.asking }
+        server.forgetLog()
+        server.hold("GET /api/meta/movie/tt1")
+        server.on("GET /api/meta/movie/tt1", ["name": "Film"])
+        let again = Task { await page.again() }
+        await until("asked") { self.server.lines.contains("GET /api/meta/movie/tt1") }
+        XCTAssertFalse(page.isWhole)
+        XCTAssertTrue(page.away)
+        server.release("GET /api/meta/movie/tt1")
+        await again.value
+        await until("whole") { page.isWhole }
+    }
+
     /// A refusal is an answer, and a source the person has chosen needs no others.
     func testOnlyASilentServerIsWaitedFor() async {
         film([good, stream("own", kind: "library")])

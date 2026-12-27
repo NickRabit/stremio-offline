@@ -983,20 +983,25 @@ public final class PlayerModel {
             let before = (subtitle, cues, automatic)
             (subtitle, automatic) = (track, false)
             (cues, cue, again) = (Cues(), "", nil)
+            reading?.cancel()
             var body: JSON = ["subtitle": nil]
             if case .embedded(let index) = track { body = ["subtitle": .number(Double(index))] }
             // The server draws nothing: a subtitle an addon gave is only ours to take away.
-            if case .addon = before.0, track == .off, descriptor["subtitleTrack"].int == nil { reading?.cancel(); return }
+            if case .addon = before.0, track == .off, descriptor["subtitleTrack"].int == nil { return }
             coming = track
             chosen += 1
             let mine = turn, ask = chosen, done = await change(body)
             guard mine == turn, ask == chosen else { return }
             coming = nil
             if done { return }
-            if case .addon = before.0 { return (subtitle, cues, automatic) = before }
-            // Back to what the server draws, which may come from a choice before this one.
-            (subtitle, automatic) = (descriptor["subtitleTrack"].int.map { .embedded($0) } ?? .off, before.2)
-            if subtitle == before.0 { cues = before.1 } else { readSubtitles() }
+            if case .addon = before.0 { subtitle = before.0 } else {
+                // Back to what the server draws, which may come from a choice before this one.
+                subtitle = descriptor["subtitleTrack"].int.map { .embedded($0) } ?? .off
+            }
+            automatic = before.2
+            if subtitle == before.0 { cues = before.1 }
+            // They may not have been read to their end.
+            readSubtitles()
         case .addon(let id):
             automatic = false
             await take(subtitle: id)

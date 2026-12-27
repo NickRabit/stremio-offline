@@ -11,6 +11,7 @@ struct LibraryPage: View {
     @State private var steps = 0
     @State private var reading: Task<Void, Never>?
     @State private var seen = false
+    @State private var outage = ServerReturn()
     /// The half a tile of All opened, and how deep that half was before.
     @State private var fromAll: (half: LibraryModel.Filter, depth: Int)?
     @FocusState private var focus: GridSpot?
@@ -35,7 +36,7 @@ struct LibraryPage: View {
                 Group {
                     switch model.phase {
                     case .loading: ShimmerCards()
-                    case .failed: LoadFailed(text: texts("tv_load_error"), focus: $focus) { Task { await model.load() } }
+                    case .failed: LoadFailed(text: texts("tv_load_error"), outage: outage, focus: $focus) { Task { await model.load() } }
                     case .ready: if model.cards.isEmpty { Text(model.emptyText).type(12, .regular, .muted).padding(.top, 12.dp) } else { tiles }
                     }
                 }.shown(currentLevels.isEmpty)
@@ -56,6 +57,7 @@ struct LibraryPage: View {
             while (try? await Task.sleep(for: .seconds(30))) != nil { if model.away { await model.load() } }
         }
         .onChange(of: session.changes) { Task { await model.load() } }
+        .onChange(of: model.phase) { _, now in if now == .ready { outage.read() } }
         .onChange(of: isOnScreen) { _, now in if !now { reading?.cancel() } }
         .onChange(of: entered, initial: true) { _, now in
             guard now > 0 else { return }

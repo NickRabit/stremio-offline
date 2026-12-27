@@ -67,6 +67,9 @@ public final class TitleModel {
     /// The server did not answer for the title, or for its sources.
     private var titleAway = false
     private var sourcesAway = false
+    /// Where the film stopped could not be read, which is not the same as nowhere: playing from the start would write over it.
+    private var placeUnread = false
+    private var placeAway = false
     public private(set) var profiles: [JSON] = []
     public private(set) var order = Order.largest
     public private(set) var filter = SourceFilter()
@@ -159,19 +162,21 @@ public final class TitleModel {
     // Loading
 
     /// The server is away, and what it did not say is worth asking for again.
-    public var away: Bool { titleAway || sourcesAway && chosen == nil }
+    public var away: Bool { titleAway || placeAway || sourcesAway && chosen == nil }
     /// Everything was read.
-    public var isWhole: Bool { phase == .ready && !titleAway && !sourcesAway && !asking }
+    public var isWhole: Bool { phase == .ready && !titleAway && !placeUnread && !sourcesAway && !asking }
 
     /// The server is back. What the person chose meanwhile stays.
     public func again() async {
-        if titleAway { await load() } else if sourcesAway { retrySources() }
+        if titleAway { return await load() }
+        if placeUnread { readPlace() }
+        if sourcesAway { retrySources() }
     }
 
     public func load() async {
         // A film that its card was enough for stays on screen.
         if phase != .ready { phase = .loading }
-        titleAway = false
+        var isAway = false
         do {
             var opened: Opened?
             do {
@@ -185,9 +190,11 @@ public final class TitleModel {
                 meta = try await own.backend.meta()
             } catch let error as ApiError where !error.signedOut && opened?.backend.title.isSeries == false && !(card?.name ?? "").isEmpty {
                 // The card says enough to play the film.
-                titleAway = error.isAway
+                isAway = error.isAway
             }
             guard let opened else { return }
+            // Said only now: until the answer comes the title is still not read.
+            titleAway = isAway
             backend = opened.backend
             try await arrive(opened)
         } catch is CancellationError {
@@ -200,20 +207,35 @@ public final class TitleModel {
     private func arrive(_ opened: Opened) async throws {
         let backend = opened.backend
         series = backend.title.isSeries ? Series(meta) : Series(.null)
+        let mine = reads
         async let ordering: Void = readOrder()
         async let seen = quiet { try await backend.watched() }
         async let known = quiet { try await backend.positions(opened.wanted?.season ?? opened.season) }
-        (watched, positions) = (try await seen ?? Watched(), try await known ?? [])
+        let (marks, places) = (try await seen, try await known)
+        // A mark made while a film on screen is read again is newer than these answers.
+        if mine == reads { (watched, positions) = (marks ?? watched, places ?? positions) }
         if backend.title.isSeries {
             episode = opened.wanted == nil && opened.season != nil ? series.next(in: opened.season!, watched) : series.nextUp(watched, positions: positions, id: backend.title.id, wanted: opened.wanted, asked: card?.updated)
             season = episode?.season ?? series.seasons.first
         }
-        position = try await quiet { try await backend.position(episode) } ?? .null
+        if mine == reads { try await take(placeOf: episode, mine) }
         phase = .ready
         Task { await readAround() }
         await ordering
         search()
         if autoplay { autoplay = false; start() }
+    }
+
+    /// An answer that something newer has overtaken changes nothing.
+    private func take(placeOf at: Episode?, _ mine: Int) async throws {
+        guard let backend else { return }
+        do {
+            let known = try await backend.position(at)
+            if mine == reads { (position, placeUnread, placeAway) = (known, false, false) }
+        } catch let error as ApiError {
+            if error.signedOut { throw error }
+            if mine == reads { (placeUnread, placeAway) = (error.status != 404, error.isAway) }
+        }
     }
 
     private func readOrder() async {
@@ -264,19 +286,18 @@ public final class TitleModel {
         played = []
         for at in earlier { _ = try? await backend.position(at) }
         // The place of an episode chosen since then is on its way already.
-        if !readingPosition, let known = try? await backend.position(before), mine == reads { position = known }
+        if !readingPosition, mine == reads { try? await take(placeOf: before, mine) }
     }
 
     /// Reads the place of the chosen episode; Play waits for it, and an answer asked for earlier no longer counts.
     private func readPlace() {
-        guard let backend else { return }
+        guard backend != nil else { return }
         reads += 1
         readingPosition = true
         Task { [reads, closing, episode] in
             await closing?.value
-            let known = try? await backend.position(episode)
+            try? await take(placeOf: episode, reads)
             guard reads == self.reads else { return }
-            if let known { position = known }
             readingPosition = false
             proceed()
         }
@@ -404,6 +425,7 @@ public final class TitleModel {
         self.beginning = beginning
         (play, pressed) = (.waiting, now())
         if raws.isEmpty, !asking { retrySources() }
+        if placeUnread, !readingPosition { readPlace() }
         waiting?.cancel()
         waiting = Task { [weak self] in
             while !Task.isCancelled, let self, play == .waiting {

@@ -777,6 +777,23 @@ private actor Waits {
         }
     }
 
+    func testAnAddonsSubtitlesComeBackAfterARefusedChoice() async {
+        let player = await player(Self.stream(0), subtitles: [["subtitleId": "a1", "lang": "de"]]), line = "POST /api/playback/p1/track"
+        server.on("GET /api/subtitle/b1") { _ in Reply(body: Data("WEBVTT\n\n01:30.000 --> 02:00.000\nHallo".utf8)) }
+        answersTracks(refusing: 3)
+        server.hold(line)
+        async let one: Void = player.choose(.embedded(0))
+        await until("asked") { self.server.lines.contains(line) }
+        async let two: Void = player.choose(.addon("a1"))
+        await settle()
+        async let three: Void = player.choose(.embedded(1))
+        await settle()
+        server.release(line)
+        _ = await (one, two, three)
+        XCTAssertEqual(player.subtitle, .addon("a1"))
+        await until("shown") { self.engine.happened(.time(1)); return player.cue == "Hallo" }
+    }
+
     func testARefusalForTheLastFilmLeavesTheSubtitlesOfTheNextOne() async {
         let player = await player(Self.stream(0)), line = "POST /api/playback/p1/track"
         engine.happened(.time(100))

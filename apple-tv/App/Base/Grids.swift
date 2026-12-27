@@ -59,6 +59,7 @@ struct GridPage<Buttons: View, Empty: View>: View {
     @Environment(\.isOnScreen) private var isOnScreen
     @Uncovered private var isUncovered
     @Environment(\.scenePhase) private var scene
+    @State private var outage = ServerReturn()
 
     private var phase: CardGrid.Phase { before.flatMap { $0 == .ready ? nil : $0 } ?? grid.phase }
 
@@ -68,7 +69,7 @@ struct GridPage<Buttons: View, Empty: View>: View {
             ZStack(alignment: .topLeading) {
                 switch phase {
                 case .loading: ShimmerCards()
-                case .failed: LoadFailed(text: session.texts(failure), focus: $focus) { retry.map { $0() } ?? grid.retry() }
+                case .failed: LoadFailed(text: session.texts(failure), outage: outage, focus: $focus) { retry.map { $0() } ?? grid.retry() }
                 case .ready:
                     if grid.cards.isEmpty, !(grid.loadMoreCard && grid.hasMore) {
                         empty().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -82,6 +83,7 @@ struct GridPage<Buttons: View, Empty: View>: View {
         .padding(.top, deeper == nil ? Look.topEdge : 0).padding(.horizontal, deeper == nil ? Look.sideEdge : 0)
         .arrives(phase, $focus) { startsAbove.map { .button($0) } ?? grid.cards.first.map { .card($0.id) } }
         .keepsPlace(grid.cards.map(\.id), $focus)
+        .onChange(of: phase) { _, now in if now == .ready { outage.read() } }
         .task(id: grid.moreFailed && !grid.loadMoreCard && isOnScreen && isUncovered && scene == .active) {
             // The next cards are asked for again by themselves while somebody looks at them.
             guard isOnScreen, isUncovered, scene == .active, !grid.loadMoreCard else { return }
@@ -238,6 +240,8 @@ struct ShimmerCards: View {
 /// What stands there when nothing came. It asks again by itself once the server answers.
 struct LoadFailed: View {
     let text: String
+    /// Kept by the page, which says when it was read.
+    let outage: ServerReturn
     @FocusState.Binding var focus: GridSpot?
     let retry: () -> Void
     @Environment(Session.self) private var session
@@ -248,7 +252,7 @@ struct LoadFailed: View {
             FocusButton(session.texts("tv_try_again"), .primary) { focus = .waiting; retry() }.focused($focus, equals: .retry)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .task { if await session.serverReturns() { retry() } }
+        .task { if await session.serverReturns(outage) { retry() } }
     }
 }
 

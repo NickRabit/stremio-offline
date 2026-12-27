@@ -53,6 +53,7 @@ struct ListsPage: View {
     @State private var levels: [Opening] = []
     @State private var steps = 0
     @State private var seen = false
+    @State private var outage = ServerReturn()
     @FocusState private var focus: GridSpot?
     @Environment(\.entered) private var entered
 
@@ -65,7 +66,7 @@ struct ListsPage: View {
                 PageHead(eyebrow: texts("nav_lists"), title: texts("nav_lists")) { EmptyView() }
                 switch model.phase {
                 case .loading: ShimmerCards()
-                case .failed: LoadFailed(text: texts("detail_row_failed"), focus: $focus) { Task { await model.load() } }
+                case .failed: LoadFailed(text: texts("detail_row_failed"), outage: outage, focus: $focus) { Task { await model.load() } }
                 case .ready:
                     if model.own.isEmpty, model.shared.isEmpty {
                         Text(texts(model.stored ? "lists_empty" : "lists_unavailable")).type(12, .regular, .muted).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -95,6 +96,7 @@ struct ListsPage: View {
         .padding(.top, Look.topEdge).padding(.horizontal, Look.sideEdge)
         .task { await model.load() }
         .onChange(of: session.changes) { Task { await model.load() } }
+        .onChange(of: model.phase) { _, now in if now == .ready { outage.read() } }
         .onChange(of: entered, initial: true) { _, now in
             guard now > 0 else { return }
             if seen {
