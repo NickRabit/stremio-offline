@@ -1,5 +1,5 @@
 import path from "node:path";
-import { beforeEpisode, episodeTag, isPathWithin, isVideo, numberedEpisode, parseSeason, remapPath, type FoundFile } from "./library.js";
+import { beforeEpisode, episodeTag, EXTRA_TOKENS, isPathWithin, isVideo, numberedEpisode, parseSeason, remapPath, type FoundFile } from "./library.js";
 import { LIBRARY_ID, parseLibraryPath, posixBase, posixDir, type LibraryType } from "./libraries.js";
 import { isPackagingFolderName, parseMediaName, parseMediaPath, partSignature, stripPartMarkers, stripSegmentMarkers, titleSides, titleVariants, withYear, type ParsedMedia } from "./library-parse.js";
 import { spread } from "./library-episodes.js";
@@ -18,6 +18,8 @@ export interface TitleUnit {
   /** The folder used to read as one title and holds several, this one among them. What the scan
    *  once bound to the folder would speak for all of them. */
   splitFolder?: true;
+  /** A tagged episode file in a mixed library, not a show folder. */
+  loose?: true;
 }
 
 export interface ScoredHit {
@@ -160,7 +162,6 @@ export interface ViewedMeta {
   locked: boolean;
 }
 
-const EXTRA_TOKENS = new Set(["trailer", "sample", "extra", "bonus", "deleted", "featurette"]);
 const ARTICLES = /^(the|a|an)\s+/;
 const EXTRAS_FOLDERS = new Set([
   "extras", "extra", "featurettes", "featurette", "behind the scenes", "deleted scenes",
@@ -250,6 +251,27 @@ export function candidateTitles(item: MetaItem): string[] {
   ]
     .filter((value): value is string => Boolean(value && value.trim()));
   return titles.length ? titles : [""];
+}
+
+/** The namespace of an id: "tt" for IMDb, else what stands before its last colon. */
+function lookupScheme(id: string): string | undefined {
+  if (/^tt\d+$/i.test(id)) return "tt";
+  const separator = id.lastIndexOf(":");
+  return separator > 0 ? id.slice(0, separator) : undefined;
+}
+
+function sameLookupScheme(wanted: string, answered: string): boolean {
+  if (wanted === answered) return true;
+  const left = lookupScheme(wanted);
+  const right = lookupScheme(answered);
+  if (!left || !right || left !== right) return true;
+  return left === "tt" && wanted.toLowerCase() === answered.toLowerCase();
+}
+
+/** The answer to a lookup by id, unless it is about another title. */
+export function lookupAnswer(meta: MetaItem | null, kind: string, id: string): MetaItem | null {
+  if (!meta || (meta.type != null && meta.type !== kind) || !sameLookupScheme(id, meta.id)) return null;
+  return meta;
 }
 
 /** The candidate title that reads closest to the file's own words. */
@@ -746,6 +768,12 @@ export function knownTitleOf(relative: string, records: Record<string, LibraryMe
   return knownTitleEntry(relative, records)?.record;
 }
 
+/** Whether a folder of extras lies between `folder` and the file. */
+function insideExtras(file: string, folder: string): boolean {
+  if (!isPathWithin(file, folder)) return false;
+  return file.slice(folder.length + 1).split("/").slice(0, -1).some((part) => EXTRAS_FOLDERS.has(normalizeTitle(part)));
+}
+
 /** The binding of a unit, with the key it is stored at. A caller holding a concrete file of
  *  the unit passes it as `file`: what that file says about itself beats what the folder unit
  *  says, and an unmatch on the file keeps the folder's binding away from it. A file kept out
@@ -759,18 +787,36 @@ export function knownEntryForUnit(
   records: Record<string, LibraryMetaRecord>,
   file?: string,
 ): { key: string; record: LibraryMetaRecord } | undefined {
+  const titleUnit = typeof unit === "string" ? undefined : unit;
   const unitKey = typeof unit === "string" ? unit : unit?.key;
   if (!unitKey) return undefined;
   if (file && file !== unitKey) {
     const own = records[file];
     if (own?.id) return { key: file, record: own };
+    if (titleUnit && insideExtras(file, unitKey) && !titleUnit.sampleFiles.includes(file)) return undefined;
     if (own && isUnmatched(own)) return undefined;
     if (!isVideo(posixBase(file))) return knownTitleEntry(file, records);
   }
   const bound = knownTitleEntry(unitKey, records);
+  // The files of a mixed bag keep the show a person chose for the folder.
+  if (titleUnit?.splitFolder && titleUnit.kind === "series" && bound?.record.type === "series") return bound;
   if (bound && bound.key !== unitKey && isVideo(posixBase(unitKey))
     && normalizeTitle(parseMediaPath(posixBase(unitKey)).title) !== normalizeTitle(parseMediaPath(posixBase(bound.key)).title)) return undefined;
   return bound;
+}
+
+/** The binding that covers a stored file. It is the nearest one above it, except for a bonus in an
+ *  extras folder, which is not the film it lies beside. Only such a path asks for the units, so a
+ *  page that lists files does not wait for a walk of the disk. */
+export async function knownEntryForPath(
+  relative: string,
+  records: Record<string, LibraryMetaRecord>,
+  units: () => TitleUnit[] | Promise<TitleUnit[]>,
+): Promise<{ key: string; record: LibraryMetaRecord } | undefined> {
+  const entry = knownTitleEntry(relative, records);
+  if (!entry || entry.key === relative || !insideExtras(relative, entry.key)) return entry;
+  const unit = unitFor(relative, await units());
+  return unit ? knownEntryForUnit(unit, records, relative) : entry;
 }
 
 export function knownTitleForUnit(
@@ -926,17 +972,57 @@ export function isAutomaticRecord(record: LibraryMetaRecord): boolean {
   return record.source === "scan" || (record.source == null && record.locked === false);
 }
 
-/** What the end of a scan asks of every saved row: whether a unit covers the path, whether it is
- *  a folder that was split into several, and whether the path sits strictly below a series unit -- the show folder owns it, so its own binding or
- *  proposal is a relic of the folder that used to be a unit. Both walk up the path's own
- *  folders, so a library's rows are not each compared with every unit. */
+/** The rows to write when the files of a folder changed what its titles are; `undefined` drops one. */
+export interface UnitReconciliation {
+  changed: boolean;
+  meta: Record<string, LibraryMetaRecord | undefined>;
+  suggestions: Record<string, LibrarySuggestion | undefined>;
+}
+
+/** What a scan settles before it lists its work. The automatic match of a folder that was split
+ *  would speak for every title in it, so it goes and only the exclusions stay. A proposal turned
+ *  down for a folder whose files are titles now is no longer about any of them for certain: each
+ *  may be proposed, none is bound without a person. */
+export function reconcileUnits(
+  meta: Record<string, LibraryMetaRecord>,
+  suggestions: Record<string, LibrarySuggestion>,
+  units: TitleUnit[],
+): UnitReconciliation {
+  const next: UnitReconciliation = { changed: false, meta: {}, suggestions: {} };
+  for (const folder of new Set(units.filter((unit) => unit.splitFolder).map((unit) => posixDir(unit.key)))) {
+    const record = meta[folder];
+    if (!record?.id || !isAutomaticRecord(record)) continue;
+    let kept: Record<string, LibraryMetaRecord> = {};
+    if (record.skipLookup) kept = withSkipFlag(kept, folder, "skipLookup", true);
+    if (record.skipMosaic) kept = withSkipFlag(kept, folder, "skipMosaic", true);
+    next.meta[folder] = kept[folder];
+    next.changed = true;
+  }
+  const turnedDown = Object.entries(suggestions).filter(([, row]) => row.dismissed || row.reopened);
+  if (!turnedDown.length) return next;
+  const { covered } = unitCover(units);
+  for (const [folder, row] of turnedDown) {
+    if (covered(folder)) continue;
+    const files = units.filter((unit) => isVideo(posixBase(unit.key)) && posixDir(unit.key) === folder);
+    if (!files.length) continue;
+    for (const unit of files) {
+      if (suggestions[unit.key]) continue;
+      const { scannedAt: _scannedAt, ...miss } = scanMiss(unit.kind);
+      next.suggestions[unit.key] = { ...miss, reopened: true, ...(row.nfo ? { nfo: row.nfo } : {}) };
+    }
+    next.suggestions[folder] = undefined;
+    next.changed = true;
+  }
+  return next;
+}
+
+/** What the end of a scan asks of every saved row: whether a unit covers the path and whether the
+ *  path sits strictly below a series unit. Both walk up the path's own folders. */
 function unitCover(units: TitleUnit[]) {
   const keys = new Set<string>();
   const series = new Set<string>();
-  const split = new Set<string>();
   for (const unit of units) {
     keys.add(unit.key);
-    if (unit.splitFolder) split.add(posixDir(unit.key));
     if (unit.kind === "series") series.add(unit.key);
   }
   const anyAbove = (key: string, within: Set<string>, start: number) => {
@@ -946,7 +1032,6 @@ function unitCover(units: TitleUnit[]) {
   return {
     covered: (key: string) => anyAbove(key, keys, key.length),
     insideSeries: (key: string) => anyAbove(key, series, lastSeparator(key, key.length)),
-    split: (key: string) => split.has(key),
   };
 }
 
@@ -967,19 +1052,18 @@ export function staleSuggestionKeys(
   });
 }
 
-/** The automatic bindings a finished scan drops for the same reason: the rows under a title that
- *  owns its whole folder are what the folders below it used to say, and the row of a folder that
- *  was split would speak for every title in it. A person's rows and a film unit's inner keys stay. */
+/** Automatic rows below a bound series are the folders that used to look like titles. A person's
+ *  rows, film inner keys and an unbound show's episode rows stay. */
 export function staleScanRecordKeys(
   meta: Record<string, LibraryMetaRecord>,
   units: TitleUnit[],
   reachableLibraryIds: ReadonlySet<string>,
 ): string[] {
-  const cover = unitCover(units);
+  const cover = unitCover(units.filter((unit) => unit.kind === "series" && Boolean(knownTitleEntry(unit.key, meta))));
   return Object.entries(meta).filter(([key, record]) => {
     const libraryId = parseLibraryPath(key)?.libraryId;
     if (!libraryId || !reachableLibraryIds.has(libraryId)) return false;
-    return isAutomaticRecord(record) && (cover.insideSeries(key) || cover.split(key));
+    return isAutomaticRecord(record) && cover.insideSeries(key);
   }).map(([key]) => key);
 }
 
@@ -1312,8 +1396,12 @@ function uniqueNonExtraTitles(videos: FoundFile[]): Set<string> {
   return titles;
 }
 
-function emit(out: TitleUnit[], key: string, kind: TitleKind, samples: string[], splitFolder = false) {
-  out.push({ key, kind, relative: key, sampleFiles: samples, ...(splitFolder ? { splitFolder: true as const } : {}) });
+function emit(out: TitleUnit[], key: string, kind: TitleKind, samples: string[], splitFolder = false, loose = false) {
+  out.push({
+    key, kind, relative: key, sampleFiles: samples,
+    ...(splitFolder ? { splitFolder: true as const } : {}),
+    ...(loose ? { loose: true as const } : {}),
+  });
 }
 
 /** A loose episode number stands on its own between separators: "Moonlight - 101",
@@ -1530,15 +1618,22 @@ function classifyVideosOnly(dir: string, videos: FoundFile[], out: TitleUnit[]) 
       return;
     }
     const series = new Set(episodes.map((file) => file.relative));
-    for (const file of episodes) emit(out, file.relative, "series", [file.relative], true);
+    for (const file of episodes) emit(out, file.relative, "series", [file.relative], true, true);
     classifyFilmFiles(dir, videos.filter((file) => !series.has(file.relative)), out, { keyedByFile: true, mixed: true });
     return;
   }
 
   const tagged = nonExtra.filter((file) => isTaggedEpisode(posixBase(file.relative)));
   const series = new Set(tagged.map((file) => file.relative));
-  for (const file of tagged) emit(out, file.relative, "series", [file.relative]);
+  for (const file of tagged) emit(out, file.relative, "series", [file.relative], false, true);
   classifyFilmFiles(dir, videos.filter((file) => !series.has(file.relative)), out, { keyedByFile: tagged.length > 0 });
+}
+
+/** Whether a folder named like extras is a show of that name: it has seasons, or mostly episodes. */
+function looksLikeShowFolder(index: DirIndex, dir: string): boolean {
+  if ([...(index.children.get(dir) ?? [])].some((child) => parseSeason(posixBase(child)) != null)) return true;
+  const videos = index.videos.get(dir) ?? [];
+  return videos.filter((video) => isTaggedEpisode(posixBase(video.relative))).length * 2 > videos.length;
 }
 
 function classifyFolder(index: DirIndex, dir: string, out: TitleUnit[]) {
@@ -1552,7 +1647,7 @@ function classifyFolder(index: DirIndex, dir: string, out: TitleUnit[]) {
   const hasOwnFilm = videos.some((video) => !isExtraName(posixBase(video.relative)));
   const ignoredExtras = new Set<string>();
   const children = [...(index.children.get(dir) ?? [])].filter((child) => {
-    const ignored = hasOwnFilm && EXTRAS_FOLDERS.has(normalizeTitle(posixBase(child)));
+    const ignored = hasOwnFilm && EXTRAS_FOLDERS.has(normalizeTitle(posixBase(child))) && !looksLikeShowFolder(index, child);
     if (ignored) ignoredExtras.add(child);
     return !ignored;
   });
@@ -1593,7 +1688,8 @@ function classifyFolder(index: DirIndex, dir: string, out: TitleUnit[]) {
 
 function walkContainer(index: DirIndex, dir: string, out: TitleUnit[], children = [...(index.children.get(dir) ?? [])]) {
   for (const video of index.videos.get(dir) ?? []) {
-    emit(out, video.relative, isTaggedEpisode(posixBase(video.relative)) ? "series" : "movie", [video.relative]);
+    const tagged = isTaggedEpisode(posixBase(video.relative));
+    emit(out, video.relative, tagged ? "series" : "movie", [video.relative], false, tagged);
   }
   for (const child of children) classifyFolder(index, child, out);
 }
@@ -1713,14 +1809,11 @@ export function parseUnit(unit: TitleUnit): ParsedMedia {
     if (!before) return parsed;
     const named = parseMediaName(before.name);
     if (named.title.trim().length < 2) return parsed;
-    const { year: _year, yearTitle: _yearTitle, ...rest } = parsed;
-    return {
-      ...rest,
-      title: named.title,
-      query: named.query,
-      ...(named.year != null ? { year: named.year } : {}),
-      ...(named.yearTitle ? { yearTitle: named.yearTitle } : {}),
-    };
+    const {
+      title: _title, query: _query, year: _year, yearTitle: _yearTitle,
+      country: _country, providerHints: _providerHints, ...rest
+    } = parsed;
+    return { ...rest, ...named };
   }
   if (unit.kind === "series") {
     const looked = spread(unit.sampleFiles.filter((sample) => !isExtraName(posixBase(sample))), 60);

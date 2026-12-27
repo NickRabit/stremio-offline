@@ -6,7 +6,7 @@ import { SaxesParser } from "saxes";
 import { isInside, posixBase, posixDir } from "./libraries.js";
 import type { LibraryCandidate } from "./library-candidates.js";
 import {
-  AUTO_ACCEPT_MIN_SCORE, candidateTitles, isExtraName, normalizeTitle, scoreHit, titleSimilarity, unitFor, yearFromMeta,
+  AUTO_ACCEPT_MIN_SCORE, candidateTitles, isExtraName, lookupAnswer, normalizeTitle, scoreHit, titleSimilarity, unitFor, yearFromMeta,
   type TitleKind, type TitleUnit,
 } from "./library-match.js";
 import { parseMediaName, parseMediaPath, partSignature, type ParsedMedia } from "./library-parse.js";
@@ -354,9 +354,9 @@ export async function resolveNfoIds(kind: TitleKind, ids: NfoIds, catalogue: Nfo
   const { tmdb } = catalogue;
   const read = async (id: string): Promise<MetaItem | "absent" | "failed"> => {
     const outcome = { failed: false };
-    const item = await catalogue.metadata(kind, id, outcome);
-    if (item?.name && (!item.type || item.type === kind)) return { ...item, id, type: kind };
-    return !item && outcome.failed ? "failed" : "absent";
+    const answer = lookupAnswer(await catalogue.metadata(kind, id, outcome), kind, id);
+    if (answer?.name) return { ...answer, id, type: kind };
+    return !answer && outcome.failed ? "failed" : "absent";
   };
   const byImdb = async (imdb: string) => {
     const item = await read(imdb);

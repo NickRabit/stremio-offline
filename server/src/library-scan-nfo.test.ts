@@ -629,11 +629,17 @@ test("the film left alone in a folder keeps its dismissal, and only gets proposa
       state.suggestions[loose.key] = dismissed ? { ...scanMiss("movie", undefined, true), nfo: nfoSignature(loose) } : scanMiss("movie");
       state.enabled = false;
       await run();
-      assert.ok(state.suggestions[`${LIB}/Mix`], "the folder has a row of its own now");
+      if (dismissed) {
+        assert.equal(state.suggestions[`${LIB}/Mix`], undefined, "the dismissal still belongs to the video");
+        assert.equal(state.suggestions[loose.key]?.dismissed, true);
+      } else {
+        assert.ok(state.suggestions[`${LIB}/Mix`], "the folder has a row of its own now");
+      }
       state.enabled = true;
       await run();
       assert.equal(state.meta[`${LIB}/Mix`], undefined, name);
-      assert.equal(state.suggestions[`${LIB}/Mix`]?.id, dismissed ? "" : INCEPTION.id);
+      if (dismissed) assert.equal(state.suggestions[`${LIB}/Mix`], undefined);
+      else assert.equal(state.suggestions[`${LIB}/Mix`]?.id, INCEPTION.id);
     });
   }
   // Never proposed: the movie.nfo in the folder was about the film that is gone.

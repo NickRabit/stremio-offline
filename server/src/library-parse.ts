@@ -1,4 +1,4 @@
-import { isVideo, parseSeason } from "./library.js";
+import { episodeTag, EXTRA_TOKENS, isVideo, parseSeason } from "./library.js";
 import { LIBRARY_ID } from "./libraries.js";
 
 export const QUALITY_TOKENS = [
@@ -176,6 +176,7 @@ function extractHints(input: string): { rest: string; hints: NonNullable<ParsedM
 
 const STRONG = /^(?:(?:2160|1440|1080|720|576|480)[pi]|uhd|fhd|fullhd|web-?dl|web-?rip|blu-?ray|bdrip|brrip|dvdrip|hdrip|hdtv|remux|[xh]\.?26[45]|hevc|xvid|divx|dvdscr|amzn|dsnp|hmax|atvp|(?:ddp?|aac|e?ac3|dts)\d?)(?:-.*)?$/i;
 const WEAK = /^(?:4k|multi|hybrid)(?:-.*)?$/i;
+const RESOLUTION = /^(?:2160|1440|1080|720|576|480)[pi]$/i;
 const RELEASE_TOKEN = /[^\s._[\](),]+/g;
 
 const plausibleYear = (value: string | number) => YEAR_TOKEN.test(String(value)) && Number(value) <= new Date().getFullYear() + 1;
@@ -200,10 +201,20 @@ function cutReleaseTail(source: string): string {
       && ((tokens[index + 1] && (STRONG.test(tokens[index + 1]!.text) || WEAK.test(tokens[index + 1]!.text)))
         || tokens.slice(1, index).some((earlier) => plausibleYear(earlier.text)));
     if (!strong && !weak) continue;
-    if (explicitMarker(source.slice(token.start))) return source;
     const year = tokens.slice(1, index).filter((earlier) => plausibleYear(earlier.text)).at(-1);
-    let end = year?.end ?? token.start;
-    if (year) {
+    if (!year && tokens.slice(index + 1).some((later) => plausibleYear(later.text))) return source;
+    const last = tokens.at(-1)!;
+    if (RESOLUTION.test(tokens.at(-2)!.text) && /^\d{1,2}$/.test(last.text)) return source;
+    const saysWhatItIs = (from: number) => {
+      const dropped = source.slice(from);
+      return explicitMarker(dropped) || episodeTag(dropped)?.season != null
+        || tokens.some((other) => other.start >= from && EXTRA_TOKENS.has(other.text.toLowerCase()));
+    };
+    // What stands between the year and the release words is dropped with them, unless it says
+    // which part, episode or extra this is.
+    let end = [year?.end, token.start].find((from) => from != null && !saysWhatItIs(from));
+    if (end == null) return source;
+    if (year && end === year.end) {
       const closing = /^\s*[)\]]/.exec(source.slice(end));
       if (closing) end += closing[0].length;
     }
@@ -213,7 +224,10 @@ function cutReleaseTail(source: string): string {
     if (open > Math.max(head.lastIndexOf(")"), head.lastIndexOf("]"))) {
       head = year && open < year.start ? `${head.slice(0, open)} (${year.text})` : head.slice(0, open);
     }
-    return head.replace(/[\s._\-[(/|]+$/u, "") || source;
+    // By index: an unanchored expression starts over at every dot of a long run.
+    let length = head.length;
+    while (length > 0 && /[\s._\-[(/|]/u.test(head[length - 1]!)) length -= 1;
+    return head.slice(0, length) || source;
   }
   return source;
 }

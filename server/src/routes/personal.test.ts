@@ -2860,6 +2860,32 @@ test("GET /api/library/resume drops a row whose library the caller has lost and 
   assert.equal(body.total, 1);
 });
 
+test("loose episodes bound on their own files form one Continue watching tile", async (t) => {
+  const harness = await mount([granted]);
+  t.after(harness.close);
+  const first = "lib_00000002/Drop/Show.S01E01.mkv";
+  const second = "lib_00000002/Drop/Show.S01E02.mkv";
+  harness.units.push(
+    { key: first, kind: "series", relative: "Drop/Show.S01E01.mkv", sampleFiles: [first], loose: true },
+    { key: second, kind: "series", relative: "Drop/Show.S01E02.mkv", sampleFiles: [second], loose: true },
+  );
+  harness.records[first] = { type: "series", id: "tt-show", source: "user" };
+  harness.records[second] = { type: "series", id: "tt-show", source: "user" };
+  harness.data(ALICE).progress = {
+    "series:tt-show:1:1": {
+      position: 60, duration: 600, title: "First", path: first, updatedAt: "2026-01-01T10:00:00.000Z",
+    },
+    "series:tt-show:1:2": {
+      position: 60, duration: 600, title: "Second", path: second, updatedAt: "2026-01-02T10:00:00.000Z",
+    },
+  };
+  const response = await api(harness.base, "/api/library/resume", { user: ALICE });
+  assert.equal(response.status, 200);
+  const body = await response.json() as { items: Array<{ path: string }>; total: number };
+  assert.deepEqual(body.items.map((item) => item.path), [second]);
+  assert.equal(body.total, 1);
+});
+
 test("GET /api/library/favorites drops a row whose library the caller has lost", async (t) => {
   const harness = await mount([lost, granted]);
   t.after(harness.close);

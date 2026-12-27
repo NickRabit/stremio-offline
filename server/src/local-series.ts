@@ -3,7 +3,9 @@ import { unitFor, type TitleUnit } from "./library-match.js";
 /** `local:<series folder key>` for an unbound library episode file. */
 export function localSeriesId(qualifiedFile: string, units: TitleUnit[]): string {
   const unit = unitFor(qualifiedFile, units);
-  const seriesKey = unit?.kind === "series" ? unit.key : qualifiedFile.slice(0, qualifiedFile.lastIndexOf("/"));
+  const seriesKey = unit?.kind === "series"
+    ? unit.loose ? unit.key.slice(0, unit.key.lastIndexOf("/")) : unit.key
+    : qualifiedFile.slice(0, qualifiedFile.lastIndexOf("/"));
   return `local:${seriesKey}`;
 }
 

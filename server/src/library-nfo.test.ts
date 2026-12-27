@@ -357,6 +357,18 @@ test("a record of the other kind is not this title", async () => {
   assert.deepEqual(await resolveNfoIds("series", { imdb: "tt1375666" }, catalogue()), { status: "absent" });
 });
 
+test("an id answer about another identity is absent", async () => {
+  const wrongImdb = await resolveNfoIds("movie", { imdb: "tt0000001" }, catalogue({
+    metadata: async () => RECORDS.tt1375666!,
+  }));
+  assert.deepEqual(wrongImdb, { status: "absent" });
+  const wrongTmdb = await resolveNfoIds("movie", { tmdb: "900" }, catalogue({
+    tmdb: { ...catalogue().tmdb!, imdbOf: async () => ({ status: "none" }) },
+    metadata: async () => ({ id: "tmdb:901", type: "movie", name: "Another film" }),
+  }));
+  assert.deepEqual(wrongTmdb, { status: "absent" });
+});
+
 // ---- Whether to believe it
 
 const record = (over: Partial<MetaItem> = {}): MetaItem => ({ id: "tt1375666", tmdbId: "tmdb:27205", type: "movie", name: "Počátek", originalTitle: "Inception", releaseInfo: "2010", ...over });

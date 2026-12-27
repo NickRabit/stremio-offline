@@ -89,7 +89,7 @@ import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
 import { saveHandover, takeHandover } from "./playback-handover.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
-import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, rememberUnmatch, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type ListedArt, type TitleKind, type TitleUnit } from "./library-match.js";
+import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForPath, knownEntryForUnit, knownTitleForUnit, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, rememberUnmatch, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type ListedArt, type TitleKind, type TitleUnit } from "./library-match.js";
 import { besideNfo, NfoReader, nfoSignature, resolveNfoIds, withNfoFiles, type NfoLocation } from "./library-nfo.js";
 import { NfoWriter } from "./library-nfo-write.js";
 import { LibraryScan, prefixedAddonId } from "./library-scan.js";
@@ -2105,17 +2105,21 @@ type WalkRead = { stale?: boolean };
 const SLOW_WALK_MS = 5_000;
 /** Per walk, the folders its depth cap left unread (as library paths), for `heldTreeOf`. */
 const walkCuts = new WeakMap<FoundFile[], string[]>();
+/** The libraries the same walk read without hitting an unreadable folder. */
+const walkComplete = new WeakMap<FoundFile[], Set<string>>();
 /** The NFO files of the same walk by library, for the libraries that read them. */
 const walkNfo = new WeakMap<FoundFile[], Map<string, string[]>>();
 const videoCache = new WalkCache<FoundFile[]>(async () => {
   const files: FoundFile[] = [];
   const cuts: string[] = [];
+  const complete = new Set<string>();
   const nfo = new Map<string, string[]>();
   const started = performance.now();
   const perLibrary: Record<string, number> = {};
   for (const library of walkableLibraries()) {
     const libraryStarted = performance.now();
     const walk = await walkLibrary(library.root, carveOutsOf(library));
+    if (walk.complete) complete.add(library.id);
     for (const file of walk.files) {
       files.push({ ...file, relative: libraryPath(library.id, file.relative) });
     }
@@ -2127,6 +2131,7 @@ const videoCache = new WalkCache<FoundFile[]>(async () => {
   // Pages wait for this walk whenever it has expired, so a slow disk shows here first.
   if (ms >= SLOW_WALK_MS) log("WARN", "The library walk was slow", { ms, files: files.length, libraries: perLibrary });
   walkCuts.set(files, cuts);
+  walkComplete.set(files, complete);
   walkNfo.set(files, nfo);
   return files;
 }, 30_000);
@@ -2977,9 +2982,6 @@ app.get("/api/library", asyncRoute(async (req, res) => {
   res.json(summaries);
 }));
 
-/** The binding may sit on the file or on any parent folder. An id-less sentinel is ignored. */
-const knownTitle = (key: string) => knownTitleOf(key, metaStore.qualifiedMeta());
-
 /** One item named by a stored key, from the library that owns it. Favourites and the
  *  resume list span libraries, so neither can go through the first library's root. */
 const describeLibraryPath = async (key: string, read?: WalkRead) => {
@@ -3005,7 +3007,7 @@ const describeLibraryPath = async (key: string, read?: WalkRead) => {
   const item = await describePath(library.root, relative, carveOutsOf(library), videosInside, aggregate);
   if (item?.kind !== "file") return item;
   const records = metaStore.qualifiedMeta();
-  const known = knownTitleEntry(key, records);
+  const known = await knownEntryForPath(key, records, () => libraryUnits({ stale: true }));
   const numbers = episodeNumberOf(key, ownRecord(key, records), { loose: known?.record.type === "series" });
   return { ...item, season: numbers?.season ?? null, episode: numbers?.episode ?? null };
 };
@@ -3272,7 +3274,7 @@ const notePicture = (taken: PictureOutcome | undefined): void => {
  *  the same picture on every row, so it is left to the frame grabber instead. */
 async function catalogPosterIfBound(key: string, target: string) {
   const records = metaStore.qualifiedMeta();
-  const known = knownTitleOf(key, records);
+  const known = (await knownEntryForPath(key, records, () => libraryUnits({ stale: true })))?.record;
   if (!known) return false;
   if (known.type === "series" && isVideo(posixBase(key))) {
     const numbers = episodeNumberOf(key, ownRecord(key, records), { loose: true });
@@ -3325,7 +3327,7 @@ const backdropWanted = (queueKey: string) => backdropDue(queueKey) && !playbackB
  *  has nothing the wide slot can use. An episode still is not a backdrop: the still next to the
  *  file is landscape already and was found before this runs. */
 async function catalogBackdropIfBound(key: string, target: string) {
-  const known = knownTitleOf(key, metaStore.qualifiedMeta());
+  const known = (await knownEntryForPath(key, metaStore.qualifiedMeta(), () => libraryUnits({ stale: true })))?.record;
   if (!known) return false;
   const listed = await listedBackdrop(known.listedArt);
   if (listed && await saveBackdropReport(key, target, listed)) {
@@ -3832,9 +3834,11 @@ const libraryCandidates = createLibraryCandidates({
  *  untouched -- an unplugged disk must never read as a library that lost everything. */
 const pruneStaleSuggestions = async () => {
   await refreshLibraryHealth();
+  const files = await videoCache.get();
   const units = await libraryUnits();
+  const complete = walkComplete.get(files) ?? new Set<string>();
   const here = new Set(store.libraries()
-    .filter((library) => library.enabled && !libraryHealth.get(library.id)?.unreachable)
+    .filter((library) => library.enabled && !libraryHealth.get(library.id)?.unreachable && complete.has(library.id))
     .map((library) => library.id));
   await metaStore.updateQualified((meta, suggestions) => {
     for (const key of staleSuggestionKeys(suggestions, units, here)) delete suggestions[key];
@@ -4433,7 +4437,7 @@ registerShuffleRoutes(app, {
 const homeCatalogs = new HomeCatalogCache();
 const becauseCache = new BecauseCache();
 const warmHomeCatalogs = () => { if (!homeCatalogs.idle) homeCatalogs.warm(homeCatalogTargets(store.addons())); };
-const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRights, homeCatalogs, lists: listStore, listSync, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, (metaId) => furthestWatched(seriesIds(metaId), watched), include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
+const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRights, homeCatalogs, lists: listStore, listSync, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, (metaId) => furthestWatched(seriesIds(metaId), watched), include), describeLibraryPath, libraryKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
   because: { cache: becauseCache, config: tmdbConfigOf },
   imdbOfTmdb: (type, tmdbId) => tmdbIds.imdbOf(type, tmdbId),
   learnImdbOfTmdb: (type, tmdbId) => {

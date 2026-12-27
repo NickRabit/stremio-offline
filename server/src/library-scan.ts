@@ -4,9 +4,9 @@ import { renameWithRetry } from "./fs-retry.js";
 import { log } from "./logger.js";
 import { preserveDamaged, readStateFile } from "./state-file.js";
 import {
-  againstFiles, autoAccept, cacheFieldsFromMeta, episodesFromMeta, knownTitleForUnit, lookupSkipped, needsRefresh, pickSuggestion, scanMiss,
+  againstFiles, autoAccept, cacheFieldsFromMeta, episodeKey, episodeNumberOf, episodesFromMeta, knownTitleForUnit, lookupAnswer, lookupSkipped, needsRefresh, pickSuggestion, scanMiss,
   scannedRecently, scanSkipReason, scoreHit, viewMeta, votesOf, yearFromMeta, MATCH_RULE_VERSION, needsReevaluation, parseUnit,
-  runtimeRivals, isAutomaticRecord, isExtraName, wrongCountry, releasedInFuture, AUTO_ACCEPT_MIN_SCORE, SUGGESTION_MIN_SCORE,
+  runtimeRivals, isAutomaticRecord, isExtraName, wrongCountry, releasedInFuture, reconcileUnits, AUTO_ACCEPT_MIN_SCORE, SUGGESTION_MIN_SCORE,
   type LibraryEpisodeRecord, type LibraryMetaRecord, type LibrarySuggestion, type SuggestionReason, type TitleKind, type TitleUnit,
   type ScoredHit,
 } from "./library-match.js";
@@ -19,7 +19,7 @@ import type { ParsedMedia } from "./library-parse.js";
 import { confirmedByEpisodes, diskEpisodes, episodeEvidence, type CatalogueEpisode, type EpisodeEvidence } from "./library-episodes.js";
 import { confirmedByRuntime, runtimeMinutes } from "./library-runtime.js";
 import { parseLibraryPath, posixBase } from "./libraries.js";
-import { isPathWithin, type FoundFile } from "./library.js";
+import { isPathWithin, isVideo, type FoundFile } from "./library.js";
 import type { MediaInfo } from "./naming.js";
 import type { AddonRecord, MetaItem } from "./types.js";
 
@@ -218,25 +218,6 @@ function idForPrefix(raw: string, prefixes: string[], needle: string): string | 
 /** Whether a person turned down a proposal for this title, so its NFO file may not bind it. */
 const turnedDown = (suggestion?: LibrarySuggestion): boolean => Boolean(suggestion?.dismissed || suggestion?.reopened);
 
-function lookupScheme(id: string): string | undefined {
-  if (/^tt\d+$/i.test(id)) return "tt";
-  const separator = id.lastIndexOf(":");
-  return separator > 0 ? id.slice(0, separator) : undefined;
-}
-
-function sameLookupScheme(wanted: string, answered: string): boolean {
-  if (wanted === answered) return true;
-  const left = lookupScheme(wanted);
-  const right = lookupScheme(answered);
-  if (!left || !right || left !== right) return true;
-  return left === "tt" && wanted.toLowerCase() === answered.toLowerCase();
-}
-
-function lookupAnswer(meta: MetaItem | null, kind: string, id: string): MetaItem | null {
-  if (!meta || (meta.type != null && meta.type !== kind) || !sameLookupScheme(id, meta.id)) return null;
-  return meta;
-}
-
 /** What the state file holds besides the state: a refresh has to stay one after a restart. */
 type SavedState = ScanState & { refreshing?: string[] };
 
@@ -388,6 +369,15 @@ export class LibraryScan {
     }
     if (this.state.status === "running" || this.state.status === "paused") return { ...this.snapshot(), joined: true };
     const units = await this.opts.units();
+    if (reconcileUnits(this.opts.libraryMeta(), this.opts.librarySuggestions(), units).changed) {
+      // Worked out again inside: something may have been written in between.
+      await this.opts.updateMeta((meta, suggestions) => {
+        const moved = reconcileUnits(meta, suggestions, units);
+        for (const [rows, next] of [[meta, moved.meta], [suggestions, moved.suggestions]] as const) {
+          for (const [key, row] of Object.entries(next)) if (row) Object.assign(rows, { [key]: row }); else delete rows[key];
+        }
+      });
+    }
     this.units = new Map(units.map((unit) => [unit.key, unit]));
     this.refreshing.clear();
     this.rechecking.clear();
@@ -402,18 +392,15 @@ export class LibraryScan {
     // Asking for one item is a deliberate act, so it ignores the searched-in-vain memory.
     const again = force || Boolean(scope);
     const startedAt = nowIso();
-    // A recheck keeps the binding and the suggestion it already has: what it adds is a
-    // correction beside them, never a proposal that replaced them before anybody looked.
-    // What somebody turned down stays known, only no longer as something searched lately: a run
-    // nobody answered leaves it due for the next one.
-    if (again && !recheck) await this.opts.updateMeta((_meta, current) => {
-      for (const { key } of wanted) {
-        const known = current[key];
-        if (!known) continue;
-        if (turnedDown(known)) current[key] = { ...known, scannedAt: undefined };
-        else delete current[key];
-      }
-    });
+    if (again && !recheck) {
+      // What was remembered stays until this run has something newer: a proposal a failed search
+      // did not replace is still one, and the title is due again.
+      const remembered = this.opts.librarySuggestions();
+      const due = wanted.map((unit) => unit.key).filter((key) => remembered[key]?.scannedAt != null);
+      if (due.length) await this.opts.updateMeta((_meta, current) => {
+        for (const key of due) if (current[key]) current[key] = { ...current[key], scannedAt: undefined };
+      });
+    }
     this.state = {
       status: "running",
       startedAt,
@@ -729,9 +716,16 @@ export class LibraryScan {
           ...(identified.accept.evidence ? { evidence: identified.accept.evidence } : {}),
         });
         this.note("accepted", key, { kind: unit.kind, ...identified.diagnostic, candidateId: item.id });
-        this.artworkDue.set(key, {
-          poster: record.poster, background: record.background, candidate: identified.accept.candidate, kind: unit.kind,
-        });
+        if (unit.kind === "series" && isVideo(posixBase(key))) {
+          // One episode shows its own still; the show's poster would paint every loose file the same.
+          const numbers = episodeNumberOf(key, undefined, { loose: true });
+          const still = numbers ? episodeRows[episodeKey("series", item.id, numbers.season, numbers.episode)]?.thumbnail : undefined;
+          this.artworkDue.set(key, { poster: still, kind: unit.kind });
+        } else {
+          this.artworkDue.set(key, {
+            poster: record.poster, background: record.background, candidate: identified.accept.candidate, kind: unit.kind,
+          });
+        }
         // An operation that started while the catalogue answered may be moving this very title:
         // the pictures wait for it, and the item stays queued until they are saved.
         if (!await this.saveArtwork(key)) { delete this.state.current; return; }
@@ -901,12 +895,28 @@ export class LibraryScan {
     const nfo = this.readsNfo(unit) ? nfoSignature(unit) : undefined;
     const standing = this.opts.librarySuggestions()[key];
     // Neither does one whose file is gone or no longer read: nothing new speaks for it.
-    if (standing?.dismissed && standing.nfo && (!nfo || standing.nfo === nfo)) {
+    if (standing?.dismissed && !(nfo && standing.nfo !== nfo)) {
       log("DEBUG", "A correction somebody dismissed is not proposed again", { key, id: bound.id });
       await this.finishUnit("skipped");
       return;
     }
-    if (nfo && !parsed.providerHints && !videoHints(unit).hints) {
+    const written = videoHints(unit);
+    const hints = parsed.providerHints ?? written.hints;
+    if (hints) {
+      const named = await this.lookUpHints(unit.kind, hints);
+      if (named.item) {
+        const { item } = named;
+        const hit = againstFiles(unit, scoreHit(parsed, item, unit.kind));
+        await this.settleRecheck(key, bound, item.tmdbId === bound.id ? { ...item, id: bound.id } : item, hit, nfo);
+        return;
+      }
+      if (named.failed) {
+        log("DEBUG", "An automatic binding survived its recheck", { key, id: bound.id });
+        await this.finishUnit("skipped");
+        return;
+      }
+    }
+    if (nfo && !parsed.providerHints && !written.hints) {
       const named = await this.identifyByNfo(unit, false);
       if (named.unanswered) {
         log("DEBUG", "An automatic binding survived its recheck", { key, id: bound.id });
@@ -1030,6 +1040,8 @@ export class LibraryScan {
     if (!ranked.length) return undefined;
 
     const disk = diskEpisodes(unit.sampleFiles);
+    // Two named episodes are the least that can confirm a show; the lists need not be fetched for less.
+    if (disk.filter((episode) => episode.title).length < 2) return undefined;
     const candidates: LibraryCandidate[] = [];
     const items: MetaItem[] = [];
     const evidence: EpisodeEvidence[] = [];
@@ -1087,6 +1099,7 @@ export class LibraryScan {
     const candidates: LibraryCandidate[] = [];
     const items: MetaItem[] = [];
     const runtimes: Array<number | undefined> = [];
+    const unreleased: boolean[] = [];
     const details = { failed: false };
     for (const hit of rivals) {
       const candidate = byId.get(hit.item.id);
@@ -1102,6 +1115,7 @@ export class LibraryScan {
       candidates.push(candidate);
       items.push(item);
       runtimes.push(runtimeMinutes(meta));
+      unreleased.push(Boolean(meta && releasedInFuture(meta)));
     }
     if (details.failed) {
       outcome.failed = true;
@@ -1116,7 +1130,7 @@ export class LibraryScan {
     const confirmed = confirmedByRuntime(seconds, runtimes, rivals.map((hit) => votesOf(hit.item)));
     if (confirmed == null) return undefined;
     const winner = rivals[confirmed]!;
-    if (winner.sideMatch || wrongCountry(winner.item, country)
+    if (unreleased[confirmed] || winner.sideMatch || wrongCountry(winner.item, country)
       || winner.titleSimilarity < 0.9 || winner.score < AUTO_ACCEPT_MIN_SCORE) return undefined;
     const returned = new Set(rivals.map((hit) => `${hit.item.type}:${hit.item.id}`));
     const winnerVotes = votesOf(winner.item);
@@ -1129,9 +1143,11 @@ export class LibraryScan {
    *  the title. Alone it is the folder that is, and a dismissal must not get lost on the way. A
    *  row of the folder takes over once it says itself that a file may only propose. */
   private fromSharedFolder(unit: TitleUnit, suggestions: Record<string, LibrarySuggestion>): LibrarySuggestion | undefined {
-    if (unit.kind !== "movie" || !this.readsNfo(unit) || turnedDown(suggestions[unit.key])) return undefined;
+    if (unit.kind !== "movie" || turnedDown(suggestions[unit.key])) return undefined;
     const rows = unit.sampleFiles.flatMap((file) => (file === unit.key ? undefined : suggestions[file]) ?? []);
-    return rows.find(turnedDown) ?? rows[0];
+    const dismissed = rows.find(turnedDown);
+    if (dismissed) return dismissed;
+    return this.readsNfo(unit) ? rows[0] : undefined;
   }
 
   /** Whether this unit has an NFO file its library wants read, as the switch is right now. */
@@ -1241,59 +1257,50 @@ export class LibraryScan {
     return this.identifyByNfo(unit, true);
   }
 
+  /** The title behind an id written in a name: an addon that spells the id first, then TMDB. */
+  private async lookUpHints(kind: TitleKind, hints: NonNullable<ParsedMedia["providerHints"]>): Promise<{ query: string; item?: MetaItem; failed: boolean }> {
+    const addons = this.opts.addons();
+    const outcome: LookupOutcome = { failed: false };
+    const ask = async (type: string, id: string) =>
+      lookupAnswer(await this.opts.metadata(addons, type, id, outcome), type, id) ?? undefined;
+    if (hints.imdb) {
+      const item = await ask(kind, hints.imdb) ?? await ask(kind === "movie" ? "series" : "movie", hints.imdb);
+      return { query: hints.imdb, item, failed: !item && outcome.failed };
+    }
+    const provider = hints.tmdb ? "tmdb" as const : "tvdb" as const;
+    const id = hints[provider];
+    if (!id) return { query: "", failed: false };
+    const prefixed = idForPrefix(id, addonPrefixes(addons), provider);
+    const query = prefixed ?? `${provider}:${id}`;
+    const item = prefixed ? await ask(kind, prefixed) : undefined;
+    if (item || !this.opts.nfo) return { query, item, failed: !item && outcome.failed };
+    const resolved = await this.opts.nfo.resolve(kind, { [provider]: id });
+    return { query, ...(resolved.status === "found" ? { item: resolved.item } : {}), failed: resolved.status === "failed" };
+  }
+
   private async identify(unit: TitleUnit, parsed: ParsedMedia, nfo: boolean, cautious: boolean): Promise<Identified> {
     const addons = this.opts.addons();
-    const written = nfo ? videoHints(unit) : { conflicting: false };
+    const written = videoHints(unit);
     const hints = parsed.providerHints ?? written.hints;
     const outcome: LookupOutcome = { failed: false };
-    const imdb = hints?.imdb;
-    if (imdb) {
-      const ask = async (kind: string) => {
-        const answer = await this.opts.metadata(addons, kind, imdb, outcome);
-        return lookupAnswer(answer, kind, imdb);
-      };
-      const meta = await ask(unit.kind) ?? await ask(unit.kind === "movie" ? "series" : "movie");
-      if (!meta && outcome.failed) {
-        return { called: true, unanswered: true, diagnostic: { query: imdb, querySource: "provider-hint" } };
+    if (hints) {
+      const named = await this.lookUpHints(unit.kind, hints);
+      const diagnostic = { query: named.query, querySource: "provider-hint" as const };
+      if (named.item) {
+        const { item } = named;
+        const identified: Identified = {
+          called: true,
+          accept: { item: { ...item, type: item.type || unit.kind }, meta: item, fromSearch: false },
+          diagnostic: { ...diagnostic, candidateId: item.id, titleSimilarity: 100 },
+        };
+        return cautious ? this.proposeOnly(unit, identified) : identified;
       }
-      if (!meta && nfo) {
-        return { ...await this.identifyByNfo(unit, written.conflicting || cautious), called: true };
-      }
-      const identified: Identified = {
-        called: true,
-        accept: meta ? { item: { ...meta, type: meta.type || unit.kind }, meta, fromSearch: false } : undefined,
-        diagnostic: { query: imdb, querySource: "provider-hint", candidateId: meta?.id ?? imdb, titleSimilarity: 100 },
-      };
-      return cautious ? this.proposeOnly(unit, identified) : identified;
-    }
-    const prefixes = addonPrefixes(addons);
-    const tmdbId = hints?.tmdb ? idForPrefix(hints.tmdb, prefixes, "tmdb") : undefined;
-    const tvdbId = hints?.tvdb ? idForPrefix(hints.tvdb, prefixes, "tvdb") : undefined;
-    const prefixed = tmdbId ?? tvdbId;
-    const hintedProvider = hints?.tmdb ? "tmdb" : hints?.tvdb ? "tvdb" : undefined;
-    const hintId = hints?.tmdb ?? hints?.tvdb;
-    const acceptId = (item: MetaItem, query: string): Identified => {
-      const identified: Identified = {
-        called: true,
-        accept: { item: { ...item, type: item.type || unit.kind }, meta: item, fromSearch: false },
-        diagnostic: { query, querySource: "provider-hint", candidateId: item.id, titleSimilarity: 100 },
-      };
-      return cautious ? this.proposeOnly(unit, identified) : identified;
-    };
-    if (prefixed) {
-      const hintOutcome: LookupOutcome = { failed: false };
-      const answer = await this.opts.metadata(addons, unit.kind, prefixed, hintOutcome);
-      const meta = lookupAnswer(answer, unit.kind, prefixed);
-      if (meta) return acceptId(meta, prefixed);
-      if (!this.opts.nfo && hintOutcome.failed) {
-        return { called: true, unanswered: true, diagnostic: { query: prefixed, querySource: "provider-hint" } };
-      }
-    }
-    if (hintedProvider && hintId && this.opts.nfo) {
-      const resolved = await this.opts.nfo.resolve(unit.kind, { [hintedProvider]: hintId });
-      if (resolved.status === "found") return acceptId(resolved.item, prefixed ?? `${hintedProvider}:${hintId}`);
-      if (resolved.status === "failed") {
-        return { called: true, unanswered: true, diagnostic: { query: prefixed ?? `${hintedProvider}:${hintId}`, querySource: "provider-hint" } };
+      if (named.failed) return { called: true, unanswered: true, diagnostic };
+      // An IMDb id nobody knows is still the title's: a search by name would only guess past it.
+      if (hints.imdb) {
+        return nfo
+          ? { ...await this.identifyByNfo(unit, written.conflicting || cautious), called: true }
+          : { called: true, diagnostic: { ...diagnostic, candidateId: hints.imdb, titleSimilarity: 100 } };
       }
     }
     let byNfo: Identified | undefined;

@@ -40,24 +40,23 @@ Concretely:
   `Dune.2021.mkv` in one folder are two.
 - **A folder of extras** beside a video — `Extras`, `Featurettes`, `Deleted
   Scenes`, `Trailers`, `Bonus` and the like — belongs to that title and is not
-  matched. A show called "Extras" stays a show.
+  matched, and it never plays or counts as watched in the film's place. A folder
+  with episodes or seasons in it stays a show, so one called "Extras" is found.
 - **A loose file** at the root of a library, or next to title folders inside a
   grouping folder, is a title of its own: a series when its name carries
   `S01E07` or `1x07`, a film otherwise. It is not swallowed by the folder it
-  happens to sit beside.
+  happens to sit beside. A `movie` library reads everything as films.
 - **A folder where everything lands** — episodes of a show the folder is not
   named after, beside a film with its year — is read file by file.
-- **A collection** — a folder of unrelated videos with no structure — is left
-  alone and not recursed into. Sending a dump of unrelated names to a metadata
-  provider is noise, and the scan does not do it. Identify still works on any
-  one item inside it.
+- **A collection** — a folder of several films with no structure — is not a title
+  itself; each film in it is looked up by its own file name.
 
 Names are cleaned before the search: quality and release tags come off, a
 year is kept as a search hint (also from brackets, `Title[2007]`), scene names
 joined by hyphens (`Title-2015-HDRip-CZ`) are split, a trailing country tag
 (`The Office (US)`) is read as the production's country, and `SxxExx` is read
 as a season and episode. A year can be the name: "1917" keeps it, and "Wonder
-Woman 1984" is searched both with the year and as a film from that year. A folder
+Woman 1984" counts both as the whole name and as a film from that year. A folder
 holding one film takes the year from its files when the folder has none and they
 agree, and their name is searched too, so a misspelt folder still finds its film.
 A show does the same with the name its episode files carry. A folder whose own name carries an episode number (`Show/06 - Title.mkv`
@@ -175,10 +174,10 @@ Several titles with the same name are told apart in this order, and the first
 rule that decides wins:
 
 1. **The year** in the file or folder name, sent to TMDB with the search.
-2. **Popularity**: a candidate with at least 50 votes and ten times the votes of
+2. **The production country** named in the folder (`(US)`, `(UK)`).
+3. **Popularity**: a candidate with at least 50 votes and ten times the votes of
    every other same-named title is the one people mean. The newest title never
    wins because it is newest, and a title not yet released is never bound.
-3. **The production country** named in the folder (`(US)`, `(UK)`).
 4. **The episodes on disk**, for a series: the episode lists of the leading
    candidates are fetched and the one whose episode names match the file names
    is bound.
@@ -190,7 +189,8 @@ The last two only choose among titles that nothing speaks against. A candidate
 with another sequel number, a year too far off, another country or no release yet
 is not bound because its running time or its episodes fit, and neither is one that
 the files in the folder contradict: a folder called `Rocky` with `Rocky.2.mkv` in
-it waits for a person.
+it waits for a person. Matching episode names do settle a show whose bilingual
+folder name fits by one half only.
 
 Anything still undecided stays a suggestion for a person to confirm.
 
@@ -269,7 +269,8 @@ choice is locked: a later scan leaves it alone. **Unmatch** removes the match an
 stops the scan from looking for another one, for as long as nobody asks.
 **Dismiss** does the same to a suggestion. **Find metadata** on the title, or a new
 NFO file, may suggest a title again but never binds one; **Identify** sets it
-directly.
+directly. Both answers hold when files join or leave the folder: the title may be
+suggested again, but it is not matched on its own.
 
 An open title offers the same in its detail, as **Identify** in the row of
 actions beside **Play**, to an account with **Edit titles** in that library. The detail

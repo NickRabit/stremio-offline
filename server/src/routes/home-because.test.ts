@@ -96,6 +96,7 @@ async function mount(options: {
     newEpisodes: () => [],
     describeLibraryPath: async () => undefined,
     libraryKey: (value: string) => value,
+    libraryUnits: async () => [],
     locateFileArtwork: async () => undefined,
     locateFolderArtworkPair: async () => ({ poster: undefined, wide: undefined }),
     thumbUrl: async () => undefined,

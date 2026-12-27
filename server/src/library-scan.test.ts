@@ -50,6 +50,7 @@ const harness = async (overrides: Partial<LibraryScanOpts> & {
     episodes: Record<string, LibraryEpisodeRecord>;
   } = { meta: {}, suggestions: {}, episodes: {} };
   const posters: string[] = [];
+  const savedPosters: Array<{ key: string; url?: string; backdrop?: string }> = [];
   const posterBackdrops: string[] = [];
   const backdrops: string[] = [];
   const deleted: string[] = [];
@@ -59,6 +60,7 @@ const harness = async (overrides: Partial<LibraryScanOpts> & {
   const frames: string[] = [];
   const galleries: Array<{ key: string; pictures: Array<{ url: string; kind: string }> }> = [];
   const unanswered: string[] = [];
+  const updates = { count: 0 };
   let busy: ScanPauseReason | undefined;
   const search: Search = overrides.search ?? (async (query) => [hit(query)]);
   const candidates: LibraryCandidateSource = {
@@ -102,9 +104,17 @@ const harness = async (overrides: Partial<LibraryScanOpts> & {
       unanswered.push(libraryId);
       opts.onUnanswered?.(libraryId);
     },
+    updateMeta: async (mutator) => {
+      updates.count += 1;
+      return opts.updateMeta(mutator);
+    },
+    savePoster: (key, url, backdrop) => {
+      savedPosters.push({ key, ...(url ? { url } : {}), ...(backdrop ? { backdrop } : {}) });
+      opts.savePoster(key, url, backdrop);
+    },
   });
   return {
-    dataDir, scan, store, posters, posterBackdrops, backdrops, deleted, searches, extraSearches, metas, frames, galleries, unanswered,
+    dataDir, scan, store, updates, posters, savedPosters, posterBackdrops, backdrops, deleted, searches, extraSearches, metas, frames, galleries, unanswered,
     setBusy: (value: ScanPauseReason | undefined) => { busy = value; },
     close: async () => { await scan.stop(); await rm(dataDir, { recursive: true, force: true }); },
   };
@@ -134,6 +144,29 @@ test("the run asks for the wide variant only for entries it will reconsider", as
     await waitFor(() => h.scan.snapshot().status === "completed");
     assert.equal(h.scan.snapshot().matched, 1, "only the unbound title is matched again");
     assert.deepEqual([...h.backdrops].sort(), ["Foo"]);
+  } finally { await h.close(); }
+});
+
+test("an unanswered forced run keeps the proposals it did not replace", async () => {
+  const old = new Date(Date.now() - 60_000).toISOString();
+  const h = await harness({
+    units: async () => [movie("Foo"), movie("Bar")],
+    search: async (_query, _kind, _year, _extra, outcome) => {
+      if (outcome) outcome.failed = true;
+      return [];
+    },
+  });
+  try {
+    h.store.suggestions.Foo = {
+      type: "movie", id: "tt-old", name: "Old film", score: 91, scannedAt: old, rule: MATCH_RULE_VERSION,
+    };
+    h.store.suggestions.Bar = scanMiss("movie", old);
+    await h.scan.start({ force: true });
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.suggestions.Foo?.id, "tt-old");
+    assert.equal(h.store.suggestions.Foo?.scannedAt, undefined);
+    assert.equal(h.store.suggestions.Bar?.id, "");
+    assert.equal(h.store.suggestions.Bar?.scannedAt, undefined);
   } finally { await h.close(); }
 });
 
@@ -609,6 +642,88 @@ test("a written TVDB id uses the resolver, while a usable addon answer stays dir
     assert.equal(direct.store.meta["Heat {tmdb-42}"]?.id, "tt-addon");
     assert.equal(direct.store.meta["Heat {tmdb-42}"]?.tmdbId, "tmdb:42");
   } finally { await direct.close(); }
+});
+
+test("an id written in a film's own video resolves without an NFO file", async () => {
+  const addon = {
+    key: "tmdb", manifestUrl: "https://tmdb/manifest.json", role: "catalog" as const, enabled: true, globalSearch: false,
+    addedAt: "2024-01-01T00:00:00.000Z",
+    manifest: { id: "tmdb", name: "TMDB", version: "1", resources: ["catalog"], catalogs: [], idPrefixes: ["tmdb:"] },
+    downloadSettings: { movie: { subfolder: "", layout: "structured" as const }, series: { subfolder: "", layout: "structured" as const } },
+  };
+  const h = await harness({
+    units: async () => [{
+      key: "Heat", kind: "movie", relative: "Heat", sampleFiles: ["Heat/Heat {tmdb-42}.mkv"],
+    }],
+    addons: () => [addon],
+    search: async () => [],
+    metadata: async (_addons, _type, id) => id === "tmdb:42"
+      ? { id: "tt-video", type: "movie", name: "Heat", tmdbId: id }
+      : null,
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.metas, ["tmdb:42"]);
+    assert.deepEqual(h.searches, []);
+    assert.equal(h.store.meta.Heat?.id, "tt-video");
+  } finally { await h.close(); }
+});
+
+test("conflicting ids on a film's videos use no id at all", async () => {
+  const addon = {
+    key: "tmdb", manifestUrl: "https://tmdb/manifest.json", role: "catalog" as const, enabled: true, globalSearch: false,
+    addedAt: "2024-01-01T00:00:00.000Z",
+    manifest: { id: "tmdb", name: "TMDB", version: "1", resources: ["catalog"], catalogs: [], idPrefixes: ["tmdb:"] },
+    downloadSettings: { movie: { subfolder: "", layout: "structured" as const }, series: { subfolder: "", layout: "structured" as const } },
+  };
+  const h = await harness({
+    units: async () => [{
+      key: "Heat", kind: "movie", relative: "Heat",
+      sampleFiles: ["Heat/Heat {tmdb-42}.mkv", "Heat/Heat {tmdb-43}.mkv"],
+    }],
+    addons: () => [addon],
+    search: async (query) => [hit(query, "tt-title")],
+    metadata: async (_addons, _type, id) => ({ id, type: "movie", name: "Heat" }),
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.searches, ["Heat"]);
+    assert.equal(h.metas.includes("tmdb:42"), false);
+    assert.equal(h.metas.includes("tmdb:43"), false);
+    assert.equal(h.store.meta.Heat?.id, "tt-title");
+  } finally { await h.close(); }
+});
+
+test("a recheck uses the id written in a film's own video", async () => {
+  const addon = {
+    key: "tmdb", manifestUrl: "https://tmdb/manifest.json", role: "catalog" as const, enabled: true, globalSearch: false,
+    addedAt: "2024-01-01T00:00:00.000Z",
+    manifest: { id: "tmdb", name: "TMDB", version: "1", resources: ["catalog"], catalogs: [], idPrefixes: ["tmdb:"] },
+    downloadSettings: { movie: { subfolder: "", layout: "structured" as const }, series: { subfolder: "", layout: "structured" as const } },
+  };
+  const h = await harness({
+    units: async () => [{
+      key: "lib_aaaaaaaa/Heat", kind: "movie", relative: "Heat",
+      sampleFiles: ["lib_aaaaaaaa/Heat/Heat {tmdb-42}.mkv"],
+    }],
+    addons: () => [addon],
+    search: async () => [],
+    metadata: async (_addons, _type, id) => id === "tmdb:42"
+      ? { id: "tt-new", type: "movie", name: "Heat", year: "1995" }
+      : null,
+  });
+  try {
+    h.store.meta["lib_aaaaaaaa/Heat"] = {
+      type: "movie", id: "tt-old", source: "scan", locked: false, name: "Heat", year: "1995",
+    };
+    await h.scan.start({ libraryId: "lib_aaaaaaaa", recheckScanBindings: true });
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.searches, []);
+    assert.equal(h.store.suggestions["lib_aaaaaaaa/Heat"]?.id, "tt-new");
+    assert.equal(h.store.suggestions["lib_aaaaaaaa/Heat"]?.reason, "correction");
+  } finally { await h.close(); }
 });
 
 test("missing paths skip and persist without an addon call", async () => {
@@ -1192,6 +1307,53 @@ test("a nameless namesake is settled by how long the file runs", async () => {
   } finally { await h.close(); }
 });
 
+test("a runtime fitting an unreleased namesake does not bind it", async () => {
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  const h = await harness({
+    units: async () => [{
+      key: "Lilo & Stitch", kind: "movie", relative: "Lilo & Stitch",
+      sampleFiles: ["Lilo & Stitch/Lilo.and.Stitch.mkv"],
+    }],
+    search: async () => [
+      { id: "tt-unreleased", type: "movie", name: "Lilo & Stitch", releaseInfo: "2025", voteCount: 4000 },
+      { id: "tt-animated", type: "movie", name: "Lilo & Stitch", releaseInfo: "2002", voteCount: 4000 },
+    ],
+    metadata: async (_addons, _type, id) => id === "tt-unreleased"
+      ? { id, type: "movie", name: "Lilo & Stitch", released: tomorrow, runtime: 85 }
+      : { id, type: "movie", name: "Lilo & Stitch", runtime: 108 },
+    durationOf: async () => 85 * 60,
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta["Lilo & Stitch"], undefined);
+    assert.equal(h.store.suggestions["Lilo & Stitch"]?.reason, "ambiguous");
+  } finally { await h.close(); }
+});
+
+test("episode confirmation fetches no details when the disk has fewer than two named episodes", async () => {
+  const h = await harness({
+    units: async () => [{
+      key: "Blue", kind: "series", relative: "Blue",
+      sampleFiles: [
+        "Blue/Season 1/Blue.S01E01.Magic.Xylophone.mkv",
+        "Blue/Season 1/Blue.S01E01.1080p.Magic.Xylophone.mkv",
+      ],
+    }],
+    search: async () => [
+      { id: "tt-blue-1", type: "series", name: "Blue", voteCount: 3000 },
+      { id: "tt-blue-2", type: "series", name: "Blue", voteCount: 3000 },
+    ],
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.metas, []);
+    assert.equal(h.store.meta.Blue, undefined);
+    assert.equal(h.store.suggestions.Blue?.id, "tt-blue-1");
+  } finally { await h.close(); }
+});
+
 test("a namesake nobody can measure stays a proposal", async () => {
   const h = await harness({
     units: async () => [{
@@ -1303,6 +1465,25 @@ test("a recheck proposes a correction without touching the binding it would repl
     assert.equal(proposal.replacesId, "tt-old");
     assert.equal(proposal.replacesName, "Flashdance");
     assert.equal(proposal.replacesYear, 1983);
+  } finally { await h.close(); }
+});
+
+test("a dismissed correction stays dismissed without an NFO file", async () => {
+  const key = "lib_aaaaaaaa/Flashdance";
+  const h = await harness({
+    units: async () => [movie(key)],
+    search: async (query) => [hit(query, "tt-new")],
+  });
+  try {
+    h.store.meta[key] = { type: "movie", id: "tt-old", source: "scan", locked: false, name: "Flashdance", year: "1983" };
+    const dismissed = {
+      ...scanMiss("movie", "2026-01-01T00:00:00.000Z", true),
+      replacesId: "tt-old",
+    };
+    h.store.suggestions[key] = dismissed;
+    await h.scan.start({ libraryId: "lib_aaaaaaaa", recheckScanBindings: true });
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.store.suggestions[key], dismissed);
   } finally { await h.close(); }
 });
 
@@ -1489,6 +1670,56 @@ test("a dismissal forty days ago is not searched by age", async () => {
     assert.equal(h.scan.snapshot().total, 0);
     assert.deepEqual(h.searches, []);
     assert.equal(h.store.suggestions.Foo?.dismissed, true);
+  } finally { await h.close(); }
+});
+
+test("a dismissed video proposal holds when its folder becomes the movie unit", async () => {
+  const fileKey = "Heat (1995)/Heat.1995.mkv";
+  const h = await harness({
+    units: async () => [{
+      key: "Heat (1995)", kind: "movie", relative: "Heat (1995)", sampleFiles: [fileKey],
+    }],
+    search: async () => [hit("Heat")],
+  });
+  try {
+    h.store.suggestions[fileKey] = scanMiss("movie", new Date(Date.now() - 40 * 86_400_000).toISOString(), true);
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.searches, []);
+    assert.equal(h.store.meta["Heat (1995)"], undefined);
+  } finally { await h.close(); }
+});
+
+test("an Unmatch on a video holds when its folder becomes the movie unit", async () => {
+  const fileKey = "Dune/Dune.1984.mkv";
+  const h = await harness({
+    units: async () => [{ key: "Dune", kind: "movie", relative: "Dune", sampleFiles: [fileKey] }],
+    search: async () => [hit("Dune")],
+  });
+  try {
+    h.store.suggestions[fileKey] = scanMiss("movie", new Date(Date.now() - 40 * 86_400_000).toISOString(), true);
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.searches, []);
+    assert.equal(h.store.meta.Dune, undefined);
+  } finally { await h.close(); }
+});
+
+test("an ordinary shared video proposal still needs NFO reading to move to the folder", async () => {
+  const fileKey = "Heat (1995)/Heat.1995.mkv";
+  const h = await harness({
+    units: async () => [{
+      key: "Heat (1995)", kind: "movie", relative: "Heat (1995)", sampleFiles: [fileKey],
+    }],
+    search: async () => [],
+  });
+  try {
+    h.store.suggestions[fileKey] = {
+      type: "movie", id: "tt-old", name: "Heat", score: 90, scannedAt: new Date().toISOString(),
+    };
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.searches, ["Heat"], "without an NFO row the folder is searched normally");
   } finally { await h.close(); }
 });
 
@@ -1685,6 +1916,48 @@ test("a Dune folder binds both films on their own files", async () => {
   } finally { await h.close(); }
 });
 
+test("a folder split between two scans is reconciled before either film is queued", async () => {
+  let units: TitleUnit[] = [{
+    key: "Dune", kind: "movie", relative: "Dune", sampleFiles: ["Dune/Dune.1984.mkv"],
+  }];
+  const h = await harness({
+    units: async () => units,
+    search: async (_query, _kind, year) => year === 1984
+      ? [{ id: "tt-dune-1984", type: "movie", name: "Dune", releaseInfo: "1984" }]
+      : [{ id: "tt-dune-2021", type: "movie", name: "Dune", releaseInfo: "2021" }],
+    metadata: async (_addons, _type, id) => id === "tt-dune-1984"
+      ? { id, type: "movie", name: "Dune", releaseInfo: "1984" }
+      : { id, type: "movie", name: "Dune", releaseInfo: "2021" },
+  });
+  try {
+    h.store.meta.Dune = { type: "movie", id: "tt-old", source: "scan", locked: false };
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta.Dune?.id, "tt-old");
+
+    units = [
+      { key: "Dune/Dune.1984.mkv", kind: "movie", relative: "Dune/Dune.1984.mkv", sampleFiles: ["Dune/Dune.1984.mkv"], splitFolder: true },
+      { key: "Dune/Dune.2021.mkv", kind: "movie", relative: "Dune/Dune.2021.mkv", sampleFiles: ["Dune/Dune.2021.mkv"], splitFolder: true },
+    ];
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta.Dune, undefined);
+    assert.equal(h.store.meta["Dune/Dune.1984.mkv"]?.id, "tt-dune-1984");
+    assert.equal(h.store.meta["Dune/Dune.2021.mkv"]?.id, "tt-dune-2021");
+  } finally { await h.close(); }
+});
+
+test("reconciliation performs no meta-store write when the units did not change", async () => {
+  const unit = movie("Dune");
+  const h = await harness({ units: async () => [unit] });
+  try {
+    h.store.meta.Dune = { type: "movie", id: "tt-dune", source: "user", locked: true };
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.updates.count, 0);
+  } finally { await h.close(); }
+});
+
 test("a show is bound through the name its episode files agree on", async () => {
   const show = titleUnits([
     "Malá velká Británie USA/Malá Velká Británie v USA 1.avi",
@@ -1726,7 +1999,41 @@ test("a loose episode in a mixed library is searched by its show and bound as a 
   } finally { await h.close(); }
 });
 
-test("pruning a mixed folder removes its old folder key and keeps the film beside the episodes", () => {
+test("a matched loose episode saves its own still, never the show poster as a fallback", async () => {
+  const key = "Show.S01E01.mkv";
+  const unit: TitleUnit = {
+    key, kind: "series", relative: key, sampleFiles: [key], loose: true,
+  };
+  const h = await harness({
+    units: async () => [unit],
+    search: async () => [{ id: "tt-show", type: "series", name: "Show", poster: "https://art/show.jpg" }],
+    metadata: async (_addons, _type, id) => ({
+      id, type: "series", name: "Show", poster: "https://art/show.jpg",
+      videos: [{ season: 1, episode: 1, name: "Pilot", thumbnail: "https://art/pilot.jpg" }],
+    }),
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.savedPosters.find((entry) => entry.key === key), { key, url: "https://art/pilot.jpg" });
+  } finally { await h.close(); }
+
+  const missing = await harness({
+    units: async () => [unit],
+    search: async () => [{ id: "tt-show", type: "series", name: "Show", poster: "https://art/show.jpg" }],
+    metadata: async (_addons, _type, id) => ({
+      id, type: "series", name: "Show", poster: "https://art/show.jpg",
+      videos: [{ season: 1, episode: 1, name: "Pilot" }],
+    }),
+  });
+  try {
+    await missing.scan.start();
+    await waitFor(() => missing.scan.snapshot().status === "completed");
+    assert.equal(missing.savedPosters.find((entry) => entry.key === key)?.url, undefined);
+  } finally { await missing.close(); }
+});
+
+test("final pruning leaves split-folder reconciliation to the next scan and keeps the film row", () => {
   const units = titleUnits([
     "lib_aaaaaaaa/Stažené/Show.S01E01.mkv",
     "lib_aaaaaaaa/Stažené/Show.S01E02.mkv",
@@ -1737,7 +2044,7 @@ test("pruning a mixed folder removes its old folder key and keeps the film besid
     "lib_aaaaaaaa/Stažené/Show.S01E01.mkv": { type: "series", id: "tt-show", source: "scan", locked: false },
     "lib_aaaaaaaa/Stažené/Heat.1995.mkv": { type: "movie", id: "tt-heat", source: "scan", locked: false },
   };
-  assert.deepEqual(staleScanRecordKeys(meta, units, new Set(["lib_aaaaaaaa"])), ["lib_aaaaaaaa/Stažené"]);
+  assert.deepEqual(staleScanRecordKeys(meta, units, new Set(["lib_aaaaaaaa"])), []);
   assert.ok(meta["lib_aaaaaaaa/Stažené/Heat.1995.mkv"], "the independently matched film keeps its row");
 });
 

@@ -702,6 +702,22 @@ test("a rate limit without a deadline pauses searches for ten seconds", async ()
   } finally { clearTmdbSearchPause(); }
 });
 
+test("the search pause also waits for the outbound guard's TMDB cooldown", async () => {
+  clearTmdbSearchPause();
+  outbound.closeAfterOutage(0);
+  try {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      try { await outbound.run("api.themoviedb.org", async () => json({}, 503)); }
+      catch { break; }
+    }
+    assert.equal(outbound.diagnostics().find((row) => row.host === "api.themoviedb.org")?.state, "open");
+    assert.ok(tmdbSearchPauseMs() > 0, "a retry must not wake into the breaker's remaining cooldown");
+  } finally {
+    outbound.closeAfterOutage(0);
+    clearTmdbSearchPause();
+  }
+});
+
 test("a refused search is distinct from a transport or rate-limit failure", async () => {
   clearTmdbSearchPause();
   for (const status of [401, 403]) {

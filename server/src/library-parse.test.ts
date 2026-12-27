@@ -361,10 +361,63 @@ test("ordinary titles around release-like words do not change", () => {
   }
 });
 
+test("a title statement behind the release words keeps the name intact", () => {
+  assert.deepEqual(
+    (({ title, year }) => ({ title, year }))(parseMediaName("Rocky.1976.Part.2.1080p")),
+    { title: "Rocky Part 2", year: 1976 },
+  );
+  assert.deepEqual(
+    (({ title, year }) => ({ title, year }))(parseMediaName("Dune.1984.1080p.trailer")),
+    { title: "Dune trailer", year: 1984 },
+  );
+  assert.deepEqual(
+    (({ title, year }) => ({ title, year }))(parseMediaName("Dune.1080p.1984")),
+    { title: "Dune", year: 1984 },
+  );
+  assert.deepEqual(
+    (({ title, year }) => ({ title, year }))(parseMediaName("Rocky.1080p.2")),
+    { title: "Rocky 2", year: undefined },
+  );
+  const tagged = parseMediaName("Film.1080p.S01E02");
+  assert.deepEqual(
+    { title: tagged.title, season: tagged.season, episode: tagged.episode },
+    { title: "Film", season: 1, episode: 2 },
+  );
+  const crossed = parseMediaName("Film.1080p.1x02");
+  assert.deepEqual(
+    { title: crossed.title, season: crossed.season, episode: crossed.episode },
+    { title: "Film", season: 1, episode: 2 },
+  );
+});
+
+test("ordinary release tails are still cut", () => {
+  for (const [name, title] of [
+    ["Film.2010.1080p.DDP5.1.H.264-GRP", "Film"],
+    ["Show.S01E01.720p.WEBRip.AAC2.0.h.264-GRP", "Show"],
+  ]) assert.equal(parseMediaName(name).title, title, name);
+});
+
+test("trimming a long separator run stays linear", () => {
+  const name = `Heat${".".repeat(150_000)}1080p`;
+  const started = performance.now();
+  assert.equal(parseMediaName(name).title, "Heat");
+  assert.ok(performance.now() - started < 250, "a long run of separators must not go quadratic");
+});
+
 test("a cut inside a bracket or before a hyphen leaves no loose end", () => {
   const read = (name: string) => { const { title, year } = parseMediaName(name); return { title, year }; };
   assert.deepEqual(read("Osm hrozných (2015, cz+eng, tit. cz, 1080p)"), { title: "Osm hrozných", year: 2015 });
   assert.deepEqual(read("Heat (1080p BluRay)"), { title: "Heat", year: undefined });
   assert.deepEqual(read("Grimm-S03E11.HDTV.XviD-GRP-cz-titulky"), { title: "Grimm", year: undefined });
   assert.deepEqual(read("Kazišuci-cz tit_2018"), { title: "Kazišuci", year: 2018 });
+});
+
+test("a word that marks an extra counts also before the release words", () => {
+  assert.match(parseMediaName("Dune.1984.trailer.1080p.x264").title, /trailer/);
+});
+
+test("an episode behind the year keeps its number and still loses the release words", () => {
+  const { title, year, season, episode } = parseMediaName("Hawaii.Five-0.2010.S01E04.HDTV.XviD-GRP");
+  assert.deepEqual({ title, year, season, episode }, { title: "Hawaii Five-0", year: 2010, season: 1, episode: 4 });
+  assert.equal(partSignature(parseMediaName("Rocky.1976.Part.2.1080p.x264-GRP").title), "part:2");
 });

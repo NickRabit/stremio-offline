@@ -1,5 +1,5 @@
 import { AppError } from "./errors.js";
-import { guardedBody, guardedFetch, OutboundError } from "./outbound.js";
+import { guardedBody, guardedFetch, outbound, OutboundError } from "./outbound.js";
 import { log } from "./logger.js";
 import { normalizeLanguage } from "./language.js";
 import { readLimitedBody } from "./response-body.js";
@@ -82,7 +82,10 @@ let searchPausedUntil = 0;
 export function clearTmdbSearchPause(): void { searchPausedUntil = 0; }
 
 export function tmdbSearchPauseMs(): number {
-  return Math.max(0, searchPausedUntil - Date.now());
+  return Math.min(SEARCH_PAUSE_MAX_MS, Math.max(
+    Math.max(0, searchPausedUntil - Date.now()),
+    outbound.closedFor("api.themoviedb.org"),
+  ));
 }
 
 const reasonOf = (error: unknown, secret?: string) => {
