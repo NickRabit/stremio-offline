@@ -684,6 +684,21 @@ test("downloadCandidates returns canonical owner references and sanitized stream
   }, { contentDownloading: true });
 });
 
+test("device source discovery follows the device right without using the library right", async () => {
+  await withHarness(async (harness) => {
+    harness.server.items["remote-1"] = [{ id: "item-1", name: "Movie One", type: "movie", providerIds: { imdb: "tt1" } }];
+    harness.server.detailOf["item-1"] = { id: "item-1", name: "Movie One", type: "movie", providerIds: { imdb: "tt1" } };
+    const input = {
+      ownerUserId: CAROL,
+      libraryId: harness.libraryId,
+      type: "movie" as const,
+      catalogId: "tt1",
+    };
+    assert.ok((await harness.sources.downloadCandidates({ ...input, operation: "downloadToDevice" })).length > 0);
+    assert.deepEqual(await harness.sources.downloadCandidates(input), []);
+  }, { contentDownloading: true });
+});
+
 test("itemDownloadCandidates returns the exact item's versions when the owner may copy", async () => {
   await withHarness(async (harness) => {
     const candidates = await harness.sources.itemDownloadCandidates({

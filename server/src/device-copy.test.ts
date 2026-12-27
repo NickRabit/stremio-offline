@@ -1,0 +1,294 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  DeviceConversionLimiter,
+  deviceCopyFilename,
+  deviceCopyInput,
+  deviceCopyPlan,
+  deviceCopyPlayback,
+  deviceCopySize,
+  type DeviceCopyPlan,
+} from "./device-copy.js";
+import type { MediaInfo } from "./probe.js";
+
+const info = (overrides: Partial<MediaInfo> = {}): MediaInfo => ({
+  container: "mov,mp4,m4a,3gp,3g2,mj2",
+  duration: 7_200,
+  bitrate: 8_000_000,
+  video: {
+    codec: "h264",
+    codecTag: "avc1",
+    profile: "High",
+    pixelFormat: "yuv420p",
+  },
+  audio: { codec: "aac", channels: 2 },
+  audioTracks: [{ index: 0, codec: "aac", language: "en", channels: 2 }],
+  subtitleTracks: [],
+  ...overrides,
+});
+
+const convert = (plan: DeviceCopyPlan) => {
+  assert.equal(plan.fit, "convert");
+  if (plan.fit !== "convert") throw new Error("expected a conversion");
+  return plan;
+};
+
+const valueAfter = (args: string[], flag: string) => {
+  const index = args.indexOf(flag);
+  return index < 0 ? undefined : args[index + 1];
+};
+
+test("an ordinary MP4 with its wanted sound first is handed over unchanged", () => {
+  const plan = deviceCopyPlan(info(), { audioLanguage: "en", secondAudioLanguage: "cs", layout: "ordinary" });
+  assert.deepEqual(plan, { fit: "original" });
+});
+
+test("an H.264 source must be an eight-bit 4:2:0 picture in a supported profile", () => {
+  for (const profile of ["Baseline", "Constrained Baseline", "Main", "High"]) {
+    assert.equal(deviceCopyPlan(info({ video: { ...info().video!, profile } }), {}).fit, "original", profile);
+  }
+  for (const video of [
+    { ...info().video!, profile: "High 10" },
+    { ...info().video!, profile: "High 4:4:4 Predictive" },
+    { ...info().video!, pixelFormat: "yuv420p10le" },
+    { ...info().video!, pixelFormat: "yuv422p" },
+    { ...info().video!, pixelFormat: "yuv444p" },
+    { ...info().video!, pixelFormat: undefined },
+  ]) {
+    assert.deepEqual(deviceCopyPlan(info({ video }), {}), { fit: "no" });
+  }
+});
+
+test("HEVC accepts eight and ten-bit 4:2:0 but refuses profile 5 Dolby Vision", () => {
+  for (const pixelFormat of ["yuv420p", "yuv420p10le", "yuv420p10be", "p010le"]) {
+    assert.notEqual(
+      deviceCopyPlan(info({ video: { codec: "hevc", profile: "Main 10", pixelFormat } }), {}).fit,
+      "no",
+      pixelFormat,
+    );
+  }
+  for (const video of [
+    { codec: "hevc", profile: "Main 10", pixelFormat: "yuv420p10le", dolbyVision: true, dolbyVisionProfile: 5 },
+    { codec: "hevc", profile: "Main 10", pixelFormat: "yuv422p10le" },
+    { codec: "hevc", profile: "Main 10", pixelFormat: "yuv444p" },
+    { codec: "vp9", profile: "Profile 0", pixelFormat: "yuv420p" },
+    { codec: "av1", profile: "Main", pixelFormat: "yuv420p" },
+  ]) {
+    assert.deepEqual(deviceCopyPlan(info({ video }), {}), { fit: "no" });
+  }
+});
+
+test("only the four phone containers are admitted", () => {
+  for (const container of ["mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm", "mpegts", "hls"]) {
+    assert.notEqual(deviceCopyPlan(info({ container }), {}).fit, "no", container);
+  }
+  for (const container of ["avi", "flv", "ogg", ""]) {
+    assert.deepEqual(deviceCopyPlan(info({ container }), {}), { fit: "no" }, container);
+  }
+});
+
+test("HEVC becomes hvc1, split MP4s convert, and transport or playlist sources never direct play", () => {
+  const hev1 = convert(deviceCopyPlan(info({
+    video: { codec: "hevc", codecTag: "hev1", profile: "Main 10", pixelFormat: "yuv420p10le" },
+  }), {}));
+  assert.equal(valueAfter(hev1.args, "-tag:v"), "hvc1");
+  assert.equal(valueAfter(hev1.args, "-c:v"), "copy");
+  assert.equal(valueAfter(hev1.args, "-bsf:v"), "filter_units=remove_types=62|63");
+
+  assert.equal(deviceCopyPlan(info(), { layout: "split" }).fit, "convert");
+  assert.equal(deviceCopyPlan(info({ container: "matroska,webm" }), {}).fit, "convert");
+  assert.equal(deviceCopyPlan(info({ container: "mpegts" }), {}).fit, "convert");
+  assert.equal(deviceCopyPlan(info({ container: "hls" }), {}).fit, "convert");
+});
+
+test("Dolby Vision and possible enhancement units are copied without their RPUs", () => {
+  const plan = convert(deviceCopyPlan(info({
+    container: "matroska,webm",
+    video: {
+      codec: "hevc",
+      codecTag: "hev1",
+      profile: "Main 10",
+      pixelFormat: "yuv420p10le",
+      dolbyVision: true,
+      dolbyVisionProfile: 8,
+      dolbyVisionEnhancementLayer: true,
+    },
+  }), {}));
+  assert.equal(valueAfter(plan.args, "-bsf:v"), "filter_units=remove_types=62|63");
+});
+
+test("the wanted sound becomes track zero and is copied only when MP4 accepts it", () => {
+  const tracks: MediaInfo["audioTracks"] = [
+    { index: 0, codec: "aac", language: "en", channels: 2 },
+    { index: 1, codec: "ac3", language: "cs", channels: 6 },
+  ];
+  const chosen = convert(deviceCopyPlan(info({
+    container: "matroska,webm",
+    audio: { codec: "ac3", channels: 6 },
+    audioTracks: tracks,
+  }), { audioLanguage: "cs", secondAudioLanguage: "en" }));
+  assert.equal(valueAfter(chosen.args, "-map"), "0:v:0");
+  assert.equal(chosen.args.filter((item, index) => item === "-map" && chosen.args[index + 1]?.startsWith("0:a:")).length, 1);
+  assert.ok(chosen.args.includes("0:a:1"));
+  assert.equal(chosen.audio?.index, 1);
+  assert.equal(chosen.audio?.codec, "aac");
+  assert.deepEqual(chosen.args.slice(-5), [
+    "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1",
+  ]);
+  assert.ok(chosen.args.includes("aformat=channel_layouts=5.1"));
+  assert.equal(valueAfter(chosen.args, "-b:a"), "448k");
+
+  const copied = convert(deviceCopyPlan(info({
+    container: "matroska,webm",
+    audioTracks: [{ index: 0, codec: "aac", language: "cs", channels: 6 }],
+  }), { audioLanguage: "cs" }));
+  assert.equal(valueAfter(copied.args, "-c:a"), "copy");
+  assert.equal(copied.args.includes("-b:a"), false);
+  assert.equal(valueAfter(copied.args, "-bsf:a"), undefined);
+});
+
+test("transported AAC is made ASC-compatible and other sounds become stereo AAC", () => {
+  const transported = convert(deviceCopyPlan(info({
+    container: "mpegts",
+    audioTracks: [{ index: 0, codec: "aac", language: "en", channels: 2 }],
+  }), {}));
+  assert.equal(valueAfter(transported.args, "-c:a"), "copy");
+  assert.equal(valueAfter(transported.args, "-bsf:a"), "aac_adtstoasc");
+
+  const mp3 = convert(deviceCopyPlan(info({
+    container: "matroska,webm",
+    audio: { codec: "mp3", channels: 1 },
+    audioTracks: [{ index: 0, codec: "mp3", language: "en", channels: 1 }],
+  }), {}));
+  assert.equal(valueAfter(mp3.args, "-c:a"), "aac");
+  assert.equal(valueAfter(mp3.args, "-ar"), "48000");
+  assert.equal(valueAfter(mp3.args, "-ac"), "2");
+  assert.equal(valueAfter(mp3.args, "-b:a"), "160k");
+  assert.equal(mp3.audio?.channels, 2);
+});
+
+test("a file with no sound stays silent direct, while a wide AAC track converts to 5.1", () => {
+  const silent = info({ audio: undefined, audioTracks: [] });
+  assert.deepEqual(deviceCopyPlan(silent, {}), { fit: "original" });
+  assert.deepEqual(deviceCopyPlayback(silent, { fit: "original" }).audioTracks, []);
+
+  const wide = convert(deviceCopyPlan(info({
+    container: "matroska,webm",
+    audioTracks: [{ index: 0, codec: "aac", language: "en", channels: 8 }],
+  }), {}));
+  assert.equal(valueAfter(wide.args, "-c:a"), "aac");
+  assert.equal(valueAfter(wide.args, "-af"), "aformat=channel_layouts=5.1");
+  assert.equal(wide.audio?.channels, 6);
+});
+
+test("an HLS master uses the probed rendition and text subtitles keep their order and language", () => {
+  const plan = convert(deviceCopyPlan(info({
+    container: "hls",
+    audioTracks: [{ index: 0, codec: "aac", language: "en", channels: 2 }],
+    subtitleTracks: [
+      { index: 0, codec: "dvd_subtitle", language: "en" },
+      { index: 1, codec: "subrip", language: "cs", title: "Czech", forced: true },
+      { index: 2, codec: "ass", language: "de" },
+    ],
+    variant: { video: 4, audio: 5 },
+  }), {}));
+  assert.deepEqual(plan.args.slice(0, 6), ["-map", "0:4", "-map", "0:5", "-c:v", "copy"]);
+  assert.deepEqual(plan.texts, [
+    { index: 1, lang: "cs", title: "Czech", forced: true },
+    { index: 2, lang: "de" },
+  ]);
+  assert.equal(valueAfter(plan.args, "-c:s"), "mov_text");
+  assert.ok(plan.args.includes("0:s:1"));
+  assert.ok(plan.args.includes("language=cs"));
+  assert.ok(plan.args.includes("forced"));
+  assert.equal(plan.args.some((item) => item.includes("dvd")), false);
+  assert.deepEqual(plan.args.slice(-14), [
+    "-map_metadata", "-1", "-map_chapters", "-1", "-dn",
+    "-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096",
+    "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1",
+  ]);
+});
+
+test("local conversion input is absolute, pinned by demuxer, and has no network protocol", () => {
+  const args = deviceCopyInput(info({ container: "matroska,webm" }), {
+    kind: "local",
+    path: "/library/Show/Episode.mkv",
+  });
+  assert.deepEqual(args, [
+    "-f", "matroska", "-protocol_whitelist", "file,pipe", "-i", "/library/Show/Episode.mkv",
+  ]);
+  assert.deepEqual(deviceCopyInput(info({ container: "hls" }), {
+    kind: "remote",
+    url: "http://127.0.0.1/internal.m3u8",
+    playlist: true,
+    playlistFlags: ["-extension_picky", "0"],
+  }), [
+    "-protocol_whitelist", "http,tcp,crypto", "-extension_picky", "0", "-i", "http://127.0.0.1/internal.m3u8",
+  ]);
+});
+
+test("a conversion takes today's filename with an MP4 extension", () => {
+  assert.equal(deviceCopyFilename("Show.S01E02.mkv", { fit: "convert" }), "Show.S01E02.mp4");
+  assert.equal(deviceCopyFilename("Film.mp4", { fit: "original" }), "Film.mp4");
+});
+
+test("size is exact for an original and an estimate for a conversion", () => {
+  const conversion = convert(deviceCopyPlan(info({ container: "matroska,webm" }), {}));
+  assert.equal(deviceCopySize(info({ container: "matroska,webm" }), { fit: "original" }, 123), 123);
+  assert.equal(deviceCopySize(info({ container: "matroska,webm" }), conversion, 123), 123);
+  assert.equal(deviceCopySize(info({ container: "matroska,webm" }), conversion), 7_200_000_000);
+  assert.equal(deviceCopySize(info({ duration: undefined, bitrate: undefined }), conversion), undefined);
+});
+
+test("the direct playback description contains only the sound track that arrives", () => {
+  const source = info({
+    container: "matroska,webm",
+    video: { codec: "hevc", profile: "Main 10", pixelFormat: "yuv420p10le" },
+    audioTracks: [
+      { index: 0, codec: "ac3", language: "en", channels: 6 },
+      { index: 1, codec: "aac", language: "cs", channels: 2 },
+    ],
+    subtitleTracks: [{ index: 0, codec: "subrip", language: "cs" }],
+  });
+  const plan = convert(deviceCopyPlan(source, { audioLanguage: "cs" }));
+  assert.deepEqual(deviceCopyPlayback(source, plan), {
+    mode: "direct",
+    playlist: false,
+    offset: 0,
+    duration: 7_200,
+    video: "hevc",
+    audio: "aac",
+    hardware: false,
+    acceleration: false,
+    audioTracks: [{ index: 0, codec: "aac", language: "cs", channels: 2 }],
+    subtitleTracks: [],
+    audioTrack: 0,
+    subtitleTrack: null,
+    quality: null,
+  });
+});
+
+test("device conversions wait for one of three slots and a waiting client can leave", async () => {
+  const limiter = new DeviceConversionLimiter(3);
+  const first = await Promise.all([limiter.acquire(), limiter.acquire(), limiter.acquire()]);
+  let fourthStarted = false;
+  const fourth = limiter.acquire().then((release) => {
+    fourthStarted = true;
+    return release;
+  });
+  await Promise.resolve();
+  assert.equal(fourthStarted, false);
+
+  first[0]!();
+  const releaseFourth = await fourth;
+  assert.equal(fourthStarted, true);
+
+  const controller = new AbortController();
+  const waiting = assert.rejects(limiter.acquire(controller.signal), /left/);
+  controller.abort(new Error("left"));
+  await waiting;
+
+  releaseFourth();
+  first[1]!();
+  first[2]!();
+});

@@ -823,6 +823,16 @@ export class PlaybackManager {
     return pending;
   }
 
+  /** The guarded loopback address FFmpeg may open for this source. */
+  deviceInput(stream: StreamItem): string {
+    return this.localUrl(this.proxyPath(stream));
+  }
+
+  /** The MP4 layout a phone download needs to know before promising a direct copy. */
+  async layout(stream: StreamItem, signal?: AbortSignal): Promise<Mp4Layout> {
+    return this.sourceLayout(stream, signal);
+  }
+
   private inspectCancelable(stream: StreamItem, key: string, signal: AbortSignal): Promise<MediaInfo | undefined> {
     let entry = this.cancelableInspecting.get(key);
     if (!entry) {

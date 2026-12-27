@@ -25,6 +25,7 @@ export interface SourceResolverDeps {
     type: "movie" | "series";
     catalogId: string;
     nameHint?: string;
+    operation?: "downloadToLibrary" | "downloadToDevice";
     signal?: AbortSignal;
   }) => Promise<Array<{
     reference: RemoteDownloadReference;
@@ -36,6 +37,7 @@ export interface SourceResolverDeps {
     ownerUserId: string;
     libraryId: string;
     itemId: string;
+    operation?: "downloadToLibrary" | "downloadToDevice";
     signal?: AbortSignal;
   }) => Promise<Array<{
     reference: RemoteDownloadReference;

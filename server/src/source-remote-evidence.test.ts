@@ -48,7 +48,7 @@ test("remote evidence maps provider metadata into the shared evidence contract",
   assert.equal(candidate.providerKey, `remote:${reference.libraryId}`);
   assert.equal(candidate.providerClass, "remote");
   assert.equal(candidate.sourceKind, "mediaServerOriginal");
-  assert.deepEqual(candidate.capabilities, ["downloadToLibrary"]);
+  assert.deepEqual(candidate.capabilities, ["downloadToLibrary", "downloadToDevice"]);
   assert.equal(candidate.available, true);
   assert.equal(candidate.providerResponseIndex, 4);
   assert.deepEqual(candidate.facts.bytes, { evidence: "providerMetadata", value: 4_000_000_000 });

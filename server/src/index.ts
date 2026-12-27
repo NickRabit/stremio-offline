@@ -22,6 +22,7 @@ import { DeviceTransfers } from "./device-transfers.js";
 import { ClientLogStore } from "./client-logs.js";
 import { configureClientAddresses, clientAddress, clientAddressKey, clientAddressLabel, installedClientAddressConfig, parseClientAddressConfig } from "./client-address.js";
 import { createSourceResolver, type SourceResolverDeps } from "./source-resolver.js";
+import { materializeSourceAdmission, parseSourceProfileReference } from "./source-admission.js";
 import {
   createProviderPriorityProfileResolver,
   createRulesProfileResolver,
@@ -879,6 +880,7 @@ queue.setResolver(createSourceResolver(queueResolverDeps));
 queue.setTravelResolver(createTravelProfileResolver(queueResolverDeps));
 queue.setProviderPriorityResolver(createProviderPriorityProfileResolver(queueResolverDeps));
 queue.setRulesResolver(createRulesProfileResolver(queueResolverDeps));
+const deviceSourceResolver = createRulesProfileResolver({ ...queueResolverDeps, hasRealDebrid: () => false });
 await playback.load();
 reportProgress();
 
@@ -2382,6 +2384,11 @@ const localCopiesForViewer = async (type: string, id: string, viewer: Viewer) =>
     key: copy.key, libraryId: copy.libraryId, libraryName: names.get(copy.libraryId) ?? "",
     path: wirePath(copy.key), size: copy.size, modified: copy.modified,
   }));
+};
+const localCopyForDevice = async (type: string, id: string, viewer: Viewer) => {
+  const enabled = new Set(visibleLibraries(store.libraries(), viewer).filter((library) => library.enabled).map((library) => library.id));
+  const copy = (await localCopiesForViewer(type, id, viewer)).find((candidate) => enabled.has(candidate.libraryId));
+  return copy ? { path: copy.path, libraryId: copy.libraryId } : undefined;
 };
 const tvAddonLibraryTitles = async (viewer: Viewer) => {
   const visible = visibleLibraries(store.libraries(), viewer).filter((library) => library.enabled);
@@ -4449,7 +4456,50 @@ const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRi
   },
 });
 
-registerDeviceRoutes(app, { ...routeContext, stats, countBytes, deviceDownloadTickets, deviceTransfers, DEVICE_TICKET_TTL, httpSourceOf, libraryTarget, mediaSource, mediaSources: mediaServerSources, ownerOf, pruneDeviceDownloadTickets, statMeta, trackMedia });
+registerDeviceRoutes(app, {
+  ...routeContext,
+  stats,
+  countBytes,
+  deviceDownloadTickets,
+  deviceTransfers,
+  DEVICE_TICKET_TTL,
+  httpSourceOf,
+  libraryTarget,
+  localCopyForDevice,
+  mediaSource,
+  mediaSources: mediaServerSources,
+  playback,
+  probeMedia: (input, signal) => probe(input, signal),
+  materializeDeviceSource: (owner, reference, mediaKind) => {
+    const preferences = store.prefs(owner.id);
+    return materializeSourceAdmission(parseSourceProfileReference(reference), {
+      viewer: {
+        id: owner.id,
+        role: owner.role,
+        permissions: { ...owner.permissions },
+        ...(owner.disabled === undefined ? {} : { disabled: owner.disabled }),
+      },
+      profiles: store.sourceProfiles(),
+      addons: store.addons(),
+      libraries: store.libraries(),
+      remoteLibraries: store.remoteLibraries(),
+      mediaConnections: store.mediaConnections(),
+      addonOrder: store.userData(owner.id).addonOrder,
+      preferences: {
+        audioLanguage: preferences.audioLanguage,
+        subtitleLanguage: preferences.subtitleLanguage,
+      },
+      operation: "downloadToDevice",
+      mediaKind,
+    });
+  },
+  resolveDeviceSource: deviceSourceResolver,
+  deviceSourceDeadlineMs: 90_000,
+  ownerOf,
+  pruneDeviceDownloadTickets,
+  statMeta,
+  trackMedia,
+});
 registerDownloadRoutes(app, { ...routeContext, queue, mediaSources: mediaServerSources, deviceTransfers, jobView, sourceOf, ownerOf, mediaSource, posterOf, rememberTitle, titleKey, saveCatalogPoster, libraryKey, nestedHidden, cachedMeta, prefsOf, defaultDownloadLibrary: downloadDefaultLibrary });
 const freeSpace = async (target: string) => ({ path: target, ...await volumeSpace(target) });
 registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, playbackUserId: (id) => playbackOwners.get(id)?.owner.userId, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });

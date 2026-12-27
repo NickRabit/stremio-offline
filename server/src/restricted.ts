@@ -119,6 +119,7 @@ export const ALLOWED_MUTATIONS: Rule[] = [
   { method: "DELETE", pattern: /^\/downloads\/[^/]+$/ },
   { method: "DELETE", pattern: /^\/downloads$/ },
   { method: "POST", pattern: /^\/device-download$/ },
+  { method: "POST", pattern: /^\/device-source$/ },
   { method: "DELETE", pattern: /^\/device-transfers$/ },
   { method: "DELETE", pattern: /^\/device-transfers\/[^/]+$/ },
   { method: "POST", pattern: /^\/client-log$/ },

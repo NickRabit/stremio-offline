@@ -1,44 +1,69 @@
-import type express from "express";
+import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
+import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { HLS_STALL_MS, isPlaylist, mayDownloadToDevice, proxiedPlaylistInput } from "../downloads.js";
-import type { DeviceTransfers } from "../device-transfers.js";
+import type express from "express";
+import {
+  DeviceConversionLimiter,
+  deviceCopyFilename,
+  deviceCopyInput,
+  deviceCopyPlan,
+  deviceCopyPlayback,
+  deviceCopySize,
+  deviceCopyTexts,
+  type DeviceCopyPlan,
+} from "../device-copy.js";
+import type { DeviceTransfers, DeviceTransferMeta } from "../device-transfers.js";
+import { HLS_STALL_MS, isPlaylist, mayDownloadToDevice, proxiedPlaylistInput, type RulesProfileResolver } from "../downloads.js";
 import { AppError } from "../errors.js";
 import { internalUrl } from "../internal-url.js";
 import { posixBase, type Viewer } from "../libraries.js";
 import { log } from "../logger.js";
-import { isRemoteMediaStream } from "../media-server-reference.js";
-import { isMediaServerError } from "../media-server-types.js";
-import { mediaResources, ResourceError, type DeviceDownloadTicket, type ResourceOwner } from "../media-resources.js";
+import { remoteDownloadKey } from "../media-server-download.js";
+import { isRemoteMediaStream, remoteSecretStamp, sealRemoteContent } from "../media-server-reference.js";
+import { capabilitiesOf, isMediaServerError } from "../media-server-types.js";
+import { mediaResources, ResourceError, safeSourceText, type DeviceDownloadTicket, type ResourceOwner } from "../media-resources.js";
 import type { MediaServerSources } from "../media-server-sources.js";
-import { defaultDownloadSettings, deviceFilename, type MediaInfo } from "../naming.js";
+import { defaultDownloadSettings, deviceFilename, type MediaInfo as DownloadMediaInfo } from "../naming.js";
+import type { MediaInfo as ProbeMediaInfo } from "../probe.js";
+import type { PlaybackManager } from "../playback.js";
 import { contentOf, type AccessNeed } from "../revocation.js";
 import { safeFetch, validateRemoteUrl } from "../security.js";
+import { SourceAdmissionRejected, SourceAdmissionValidationError, type SourceAdmissionSnapshotV1 } from "../source-admission.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { StreamItem } from "../types.js";
-import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
+import type { UserRecord } from "../users.js";
+import { asyncRoute, routeDisconnectSignal, viewerOf, type RouteContext } from "./context.js";
 import { toHttpError } from "./media-servers.js";
+import { invalidSourceProfileReference, sourceAdmissionError } from "./source-profile-selection.js";
+
+type DevicePlayback = Pick<PlaybackManager, "inspect" | "layout" | "deviceInput">;
 
 /** Saving a stream on the device that asked for it, without handing out the source address. */
 export interface DeviceDeps extends RouteContext {
   stats: StatsLog;
   countBytes(res: express.Response, meta: TrafficMeta, session?: string | (() => string | undefined)): void;
-  deviceDownloadTickets: Map<string, {
-    owner: ResourceOwner;
-    expiresAt: number;
-    filename: string;
-    source: { kind: "local"; path: string } | { kind: "remote"; stream: StreamItem; title: string; media?: MediaInfo };
-  }>;
+  deviceDownloadTickets: Map<string, DeviceDownloadTicket>;
   deviceTransfers: DeviceTransfers;
   DEVICE_TICKET_TTL: number;
   httpSourceOf(req: express.Request): Promise<StreamItem>;
   libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;
-  mediaSource(value: unknown): MediaInfo | undefined;
+  localCopyForDevice(type: string, id: string, viewer: Viewer): Promise<{ path: string; libraryId: string } | undefined>;
+  mediaSource(value: unknown): DownloadMediaInfo | undefined;
   /** The scoped transport a media server's own original leaves through: its sealed address is
    *  resolved there with the provider's own credentials, never as a plain URL. */
   mediaSources: MediaServerSources;
+  playback: DevicePlayback;
+  probeMedia(input: string, signal?: AbortSignal): Promise<ProbeMediaInfo | undefined>;
+  materializeDeviceSource(
+    owner: UserRecord,
+    reference: unknown,
+    mediaKind: "episode" | "movie",
+  ): SourceAdmissionSnapshotV1;
+  resolveDeviceSource: RulesProfileResolver;
+  deviceSourceDeadlineMs: number;
   ownerOf(req: express.Request): ResourceOwner;
   pruneDeviceDownloadTickets(): void;
   requireAccess(req: express.Request, need?: AccessNeed): void;
@@ -46,8 +71,45 @@ export interface DeviceDeps extends RouteContext {
   trackMedia(owner: ResourceOwner, res: express.Response, resourceId?: string, subject?: { device?: boolean; addonKey?: string; libraryId?: string }): void;
 }
 
+const pocketUnplayable = () => new AppError(
+  "This source cannot be played on an iPhone or iPad.",
+  "err.pocketUnplayable",
+  409,
+);
+
+const noMatchingSource = () => new AppError("No matching source was found.", "err.noMatchingSource", 404);
+
+const abortable = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> =>
+  new Promise((resolve, reject) => {
+    const stop = () => reject(signal.reason ?? new Error("The request was stopped."));
+    if (signal.aborted) return stop();
+    signal.addEventListener("abort", stop, { once: true });
+    promise.then(
+      (value) => {
+        signal.removeEventListener("abort", stop);
+        resolve(value);
+      },
+      (error) => {
+        signal.removeEventListener("abort", stop);
+        reject(error);
+      },
+    );
+  });
+
+const setCopyHeaders = (res: express.Response, filename: string) => {
+  res.status(200).attachment(filename).setHeader("content-type", "video/mp4");
+  res.removeHeader("content-length");
+  res.removeHeader("accept-ranges");
+};
+
 export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps): void {
-  const { store, currentUser, stats, countBytes, deviceDownloadTickets, deviceTransfers, DEVICE_TICKET_TTL, httpSourceOf, libraryTarget, mediaSource, mediaSources, ownerOf, pruneDeviceDownloadTickets, requireAccess, statMeta, trackMedia } = deps;
+  const {
+    store, currentUser, stats, countBytes, deviceDownloadTickets, deviceTransfers,
+    DEVICE_TICKET_TTL, httpSourceOf, libraryTarget, localCopyForDevice, mediaSource,
+    mediaSources, playback, probeMedia, materializeDeviceSource, resolveDeviceSource,
+    deviceSourceDeadlineMs, ownerOf, pruneDeviceDownloadTickets, requireAccess, statMeta, trackMedia,
+  } = deps;
+  const conversionSlots = new DeviceConversionLimiter(3);
 
   /** Saving to the device is a right an administrator hands out, and it is read at every use:
    *  taking it away stops a ticket that was minted while it was still there. This governs the
@@ -59,51 +121,251 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     throw new AppError("This account may not save to the device.", "err.downloadDeviceNotAllowed", 403);
   };
 
+  type FfmpegResponse = {
+    res: express.Response;
+    ticketId: string;
+    args: string[];
+    filename: string;
+    local: boolean;
+    transfer: DeviceTransferMeta;
+    countMeta: TrafficMeta;
+    claim?: { path: string; release(): void };
+    /** A conversion for the app waits for its turn; a playlist put together for a browser never did. */
+    queued?: boolean;
+    expired(): boolean;
+    expiredAnswer(): void;
+    record(): void;
+  };
+
+  /** Every child that writes a device file shares this lifecycle: the socket owns the process,
+   *  a broken process cuts the response, and capacity is returned only after the process ends. */
+  const pipeFfmpeg = async (input: FfmpegResponse): Promise<void> => {
+    const { res, ticketId, args, filename, local, transfer, countMeta, expired, expiredAnswer, record } = input;
+    let claim = input.claim;
+    const client = new AbortController();
+    const onClose = () => { if (!res.writableEnded) client.abort(); };
+    res.once("close", onClose);
+    if (res.destroyed && !res.writableEnded) client.abort();
+
+    let releaseSlot: (() => void) | undefined;
+    try {
+      if (input.queued) releaseSlot = await conversionSlots.acquire(client.signal);
+    } catch {
+      res.off("close", onClose);
+      claim?.release();
+      return;
+    }
+    if (client.signal.aborted || expired()) {
+      const gone = expired();
+      res.off("close", onClose);
+      releaseSlot?.();
+      claim?.release();
+      if (gone) expiredAnswer();
+      return;
+    }
+
+    const { spawn } = await import("node:child_process");
+    const { ffmpegPath, trackMedia: trackProcess } = await import("../media-tools.js");
+    if (client.signal.aborted) {
+      res.off("close", onClose);
+      releaseSlot?.();
+      claim?.release();
+      return;
+    }
+    countBytes(res, countMeta);
+    deviceTransfers.attach(ticketId, transfer, res);
+    setCopyHeaders(res, filename);
+
+    let child: ChildProcess;
+    try {
+      child = trackProcess(spawn(ffmpegPath(), args, { stdio: ["ignore", "pipe", "pipe"] }));
+    } catch {
+      res.off("close", onClose);
+      releaseSlot?.();
+      claim?.release();
+      res.removeHeader("content-disposition");
+      res.status(502).json({ error: "The stream could not be assembled.", messageKey: "err.deviceAssemblyFailed" });
+      return;
+    }
+
+    let stderr = "";
+    let lastOutputAt = Date.now();
+    let settled = false;
+    let stall: NodeJS.Timeout | undefined;
+    const killOnAbort = () => { if (!settled && !child.killed) child.kill("SIGKILL"); };
+    const release = () => {
+      if (stall) clearInterval(stall);
+      client.signal.removeEventListener("abort", killOnAbort);
+      res.off("close", onClose);
+      releaseSlot?.();
+      releaseSlot = undefined;
+      claim?.release();
+      claim = undefined;
+    };
+    const answerFailure = (reason: string) => {
+      log("WARN", "Assembling a device file failed", { filename, reason: reason.slice(-400) });
+      if (res.headersSent) return void res.destroy();
+      res.removeHeader("content-disposition");
+      res.status(502).json({ error: "The stream could not be assembled.", messageKey: "err.deviceAssemblyFailed" });
+    };
+    const failed = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      release();
+      if (!child.killed) child.kill("SIGKILL");
+      answerFailure(reason);
+    };
+    client.signal.addEventListener("abort", killOnAbort, { once: true });
+    if (client.signal.aborted) killOnAbort();
+
+    child.stderr?.on("data", (chunk) => { stderr = `${stderr}${String(chunk)}`.slice(-2000); });
+    if (!local) {
+      stall = setInterval(() => {
+        if (res.writableNeedDrain) {
+          lastOutputAt = Date.now();
+          return;
+        }
+        if (Date.now() - lastOutputAt >= HLS_STALL_MS) child.kill("SIGKILL");
+      }, 1000);
+      stall.unref();
+      child.stdout?.on("data", () => { lastOutputAt = Date.now(); });
+      res.on("drain", () => { lastOutputAt = Date.now(); });
+    }
+    child.once("error", () => failed(stderr || "FFmpeg could not be started."));
+    child.once("close", (code) => {
+      if (settled) return;
+      settled = true;
+      release();
+      if (code !== 0) return answerFailure(stderr || `FFmpeg exited with code ${code}.`);
+      if (res.writableFinished) record(); else res.once("finish", record);
+      if (!res.writableEnded) res.end();
+    });
+    child.stdout?.pipe(res, { end: false });
+  };
+
   /** Keep the external address out of the download link by exchanging it for a short-lived ticket. */
   app.post("/api/device-download", asyncRoute(async (req, res) => {
     assertMaySaveToDevice(req);
     pruneDeviceDownloadTickets();
-    let ticket: DeviceDownloadTicket;
     const owner = ownerOf(req);
     const stream = await httpSourceOf(req);
-    // A media server\u2019s own original reaches the device the same way its copy reaches a local
-    // library: the account\u2019s right decides, and the server fetches the sealed source itself.
-    if (stream.url?.startsWith("file://")) {
-      const relative = stream.url.slice(7);
-      const target = relative ? await libraryTarget(relative, currentUser(req)).catch(() => undefined) : undefined;
-      const info = target ? await stat(target).catch(() => undefined) : undefined;
-      if (!target || !info?.isFile()) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
-      ticket = {
-        owner, expiresAt: Math.min(owner.expiresAt, Date.now() + DEVICE_TICKET_TTL),
-        filename: posixBase(relative),
-        source: { kind: "local", path: relative },
-      };
-    } else {
-      if (!stream?.url || stream.url.startsWith("file://")) throw new AppError("Only a direct HTTP stream can be saved to a device.", "err.deviceNeedsHttp");
-      // A media server's own original carries the internal sealed address, which is resolved by the
-      // scoped transport when its bytes are asked for; every other row is a plain address.
-      if (!isRemoteMediaStream(stream)) await validateRemoteUrl(stream.url);
-      // The account's right is what the app grants; whether the media server lets this account
-      // download the item at all is its own answer, and it is asked again here rather than trusted
-      // from the listing that drew the button.
-      if (isRemoteMediaStream(stream)) await mediaSources.authorize(stream, owner, undefined, { download: true });
-      const title = String(req.body.title ?? "video");
-      const media = mediaSource(req.body.media);
-      const addon = store.addons().find((item) => item.key === stream.addonKey);
-      const settings = addon?.downloadSettings ?? defaultDownloadSettings();
-      const targetSettings = media?.kind === "episode" ? settings.series : settings.movie;
-      ticket = {
-        owner, expiresAt: Math.min(owner.expiresAt, Date.now() + DEVICE_TICKET_TTL),
-        filename: deviceFilename(stream, media, title, targetSettings),
-        source: { kind: "remote", stream, title, media },
-      };
+    const fit = req.body.fit === "apple";
+    const disconnect = fit ? routeDisconnectSignal(req, res) : undefined;
+    const preferences = fit ? store.prefs(owner.userId) : undefined;
+    let copyPlan: DeviceCopyPlan | undefined;
+    let copyInfo: ProbeMediaInfo | undefined;
+    let sourceSize: number | undefined;
+    let ticket: DeviceDownloadTicket;
+    try {
+      if (stream.url?.startsWith("file://")) {
+        const relative = stream.url.slice(7);
+        const target = relative ? await libraryTarget(relative, currentUser(req)).catch(() => undefined) : undefined;
+        const info = target ? await stat(target).catch(() => undefined) : undefined;
+        if (!target || !info?.isFile()) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+        let filename = posixBase(relative);
+        sourceSize = info.size;
+        if (fit) {
+          try {
+            copyInfo = await probeMedia(target, disconnect?.signal);
+          } catch (error) {
+            if (disconnect?.signal.aborted) return;
+            copyInfo = undefined;
+          }
+          if (!copyInfo) throw pocketUnplayable();
+          copyPlan = deviceCopyPlan(copyInfo, {
+            audioLanguage: preferences!.audioLanguage,
+            secondAudioLanguage: preferences!.secondAudioLanguage,
+            layout: "ordinary",
+          });
+          filename = deviceCopyFilename(filename, copyPlan);
+          if (copyPlan.fit === "no") throw pocketUnplayable();
+        }
+        ticket = {
+          owner, expiresAt: Math.min(owner.expiresAt, Date.now() + DEVICE_TICKET_TTL), filename,
+          ...(copyPlan ? { copyPlan } : {}),
+          ...(copyInfo ? { copyInfo } : {}),
+          source: { kind: "local", path: relative },
+        };
+      } else {
+        if (!stream?.url || stream.url.startsWith("file://")) throw new AppError("Only a direct HTTP stream can be saved to a device.", "err.deviceNeedsHttp");
+        // A media server's own original carries the internal sealed address, which is resolved by the
+        // scoped transport when its bytes are asked for; every other row is a plain address.
+        if (!isRemoteMediaStream(stream)) await validateRemoteUrl(stream.url);
+        // The account's right is what the app grants; whether the media server lets this account
+        // download the item at all is its own answer, and it is asked again here rather than trusted
+        // from the listing that drew the button.
+        if (isRemoteMediaStream(stream)) await mediaSources.authorize(stream, owner, undefined, { download: true });
+        const title = String(req.body.title ?? "video");
+        const media = mediaSource(req.body.media);
+        const addon = store.addons().find((item) => item.key === stream.addonKey);
+        const settings = addon?.downloadSettings ?? defaultDownloadSettings();
+        const targetSettings = media?.kind === "episode" ? settings.series : settings.movie;
+        let filename = deviceFilename(stream, media, title, targetSettings);
+        const hinted = stream.behaviorHints?.videoSize;
+        sourceSize = typeof hinted === "number" && Number.isFinite(hinted) ? hinted : undefined;
+        if (fit) {
+          try {
+            copyInfo = await playback.inspect(stream, disconnect?.signal);
+          } catch (error) {
+            if (disconnect?.signal.aborted) return;
+            copyInfo = undefined;
+          }
+          if (!copyInfo) throw pocketUnplayable();
+          let layout: "split" | "ordinary" | "unknown" = "unknown";
+          try {
+            layout = await playback.layout(stream, disconnect?.signal);
+          } catch (error) {
+            if (disconnect?.signal.aborted) return;
+          }
+          copyPlan = deviceCopyPlan(copyInfo, {
+            audioLanguage: preferences!.audioLanguage,
+            secondAudioLanguage: preferences!.secondAudioLanguage,
+            layout,
+          });
+          filename = deviceCopyFilename(filename, copyPlan);
+          if (copyPlan.fit === "no") throw pocketUnplayable();
+        }
+        ticket = {
+          owner, expiresAt: Math.min(owner.expiresAt, Date.now() + DEVICE_TICKET_TTL), filename,
+          ...(copyPlan ? { copyPlan } : {}),
+          ...(copyInfo ? { copyInfo } : {}),
+          source: { kind: "remote", stream, title, media },
+        };
+      }
+    } finally {
+      disconnect?.dispose();
     }
+
+    if (disconnect?.signal.aborted) return;
     const id = randomBytes(24).toString("base64url");
     // A ticket is a permission to save this content: it is checked against the account and
     // the content as they stand now, in one step with the write.
     requireAccess(req, { permission: "downloadToDevice", ...contentOf(stream) });
     deviceDownloadTickets.set(id, ticket);
-    res.status(201).json({ url: `/api/device-download/${id}`, filename: ticket.filename });
+    if (!fit || !copyPlan || !copyInfo) return void res.status(201).json({ url: `/api/device-download/${id}`, filename: ticket.filename });
+    if (copyPlan.fit === "no") throw pocketUnplayable();
+
+    const converted = copyPlan.fit === "convert";
+    const texts = (copyPlan.fit === "convert" ? copyPlan.texts : deviceCopyTexts(copyInfo)).map(({ lang, title, forced }) => ({
+      ...(lang ? { lang } : {}),
+      ...(title ? { title: safeSourceText(title, stream) } : {}),
+      ...(forced ? { forced } : {}),
+    }));
+    const playbackView = deviceCopyPlayback(copyInfo, copyPlan);
+    playbackView.audioTracks = playbackView.audioTracks.map((track) => ({
+      ...track,
+      ...(track.title ? { title: safeSourceText(track.title, stream) } : {}),
+    }));
+    const size = deviceCopySize(copyInfo, copyPlan, sourceSize);
+    res.status(201).json({
+      url: `/api/device-download/${id}`,
+      filename: ticket.filename,
+      converted,
+      ...(size === undefined ? {} : { size }),
+      ...(copyInfo.duration === undefined ? {} : { duration: copyInfo.duration }),
+      texts,
+      playback: playbackView,
+    });
   }));
 
   app.get("/api/device-download/:id", asyncRoute(async (req, res) => {
@@ -129,10 +391,61 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     const record = () => {
       if (recorded || req.method === "HEAD" || !res.writableFinished || res.statusCode >= 400) return;
       recorded = true;
-      stats.activity.record({ kind: "device", title: ticket.filename, filename: ticket.filename,
-        userId: user?.id, username: user?.username, partial: res.statusCode === 206,
-        bytes: Number(res.getHeader("content-length")) || undefined });
+      stats.activity.record({
+        kind: "device", title: ticket.filename, filename: ticket.filename,
+        userId: user?.id, username: user?.username,
+        partial: res.statusCode === 206,
+        bytes: Number(res.getHeader("content-length")) || undefined,
+      });
     };
+
+    const copyPlan = ticket.copyPlan;
+    if (copyPlan?.fit === "convert") {
+      if (expired()) return expiredAnswer();
+      if (req.method === "HEAD") {
+        res.status(200).attachment(ticket.filename).setHeader("content-type", "video/mp4");
+        return void res.end();
+      }
+      let args: string[];
+      let claim: { path: string; release(): void } | undefined;
+      let calculateSize: TrafficMeta;
+      let transfer: DeviceTransferMeta;
+      if (ticket.source.kind === "local") {
+        const target = await libraryTarget(ticket.source.path, currentUser(req));
+        if (!target) return res.status(404).json({ error: "The file was not found in the library.", messageKey: "err.libraryFileMissing" });
+        if (expired()) return expiredAnswer();
+        if (!ticket.copyInfo) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+        args = [
+          "-hide_banner", "-loglevel", "error", "-nostdin",
+          ...deviceCopyInput(ticket.copyInfo, { kind: "local", path: target }),
+          ...copyPlan.args,
+        ];
+        calculateSize = { source: "library", provider: "knihovna", title: ticket.filename, kind: "other" };
+        transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, source: "library" };
+      } else {
+        const { stream, title, media } = ticket.source;
+        let input: string[];
+        if (isPlaylist(stream.url!)) {
+          const { playlistArgs } = await import("../probe.js");
+          claim = mediaResources.claimInternal(stream, 24 * 60 * 60_000);
+          input = proxiedPlaylistInput(internalUrl(claim.path), await playlistArgs("ffmpeg"));
+        } else {
+          input = ["-i", playback.deviceInput(stream)];
+        }
+        if (expired()) {
+          claim?.release();
+          return expiredAnswer();
+        }
+        args = ["-hide_banner", "-loglevel", "error", "-nostdin", ...input, ...copyPlan.args];
+        calculateSize = statMeta({ source: "download", url: stream.url, title, addonKey: stream.addonKey, addonName: stream.addonName, kind: media?.kind });
+        transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, source: "addon", addonName: stream.addonName };
+      }
+      return pipeFfmpeg({
+        res, ticketId, args, filename: ticket.filename, local: ticket.source.kind === "local",
+        transfer, countMeta: calculateSize, ...(claim ? { claim } : {}), queued: true, expired, expiredAnswer, record,
+      });
+    }
+
     if (ticket.source.kind === "local") {
       const target = await libraryTarget(ticket.source.path, currentUser(req));
       if (!target) return res.status(404).json({ error: "The file was not found in the library.", messageKey: "err.libraryFileMissing" });
@@ -153,63 +466,32 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     if (req.headers.range) headers.range = req.headers.range;
 
     // A playlist is not the media, it is a list of it. Passed on as-is the browser saves a few
-    // hundred bytes of text named like a film -- which is what an HLS addon's download did. The
-    // queue already assembles these with FFmpeg; so does this, except that the output goes
-    // straight down the response, which cannot be seeked back into. That rules out the index at
-    // the front (+faststart) and calls for a fragmented file instead.
+    // hundred bytes of text named like a film. The output goes straight down the response, which
+    // cannot be seeked back into: no index at the front (+faststart), a fragmented file instead.
     if (isPlaylist(stream.url!)) {
-      const { spawn } = await import("node:child_process");
-      const { ffmpegPath, trackMedia } = await import("../media-tools.js");
       const { playlistArgs } = await import("../probe.js");
-
       if (expired()) return expiredAnswer();
       const claim = mediaResources.claimInternal(stream, 24 * 60 * 60_000);
-      res.once("close", claim.release);
-      const child = trackMedia(spawn(ffmpegPath(), [
-        "-hide_banner", "-loglevel", "error", "-nostdin",
-        ...proxiedPlaylistInput(internalUrl(claim.path), await playlistArgs("ffmpeg")),
-        "-c", "copy",
-        // ADTS frames out of a transport stream need this to be legal inside MP4.
-        "-bsf:a", "aac_adtstoasc",
-        "-movflags", "frag_keyframe+empty_moov+default_base_moof",
-        "-f", "mp4", "pipe:1",
-      ], { stdio: ["ignore", "pipe", "pipe"] }));
-
-      let stderr = "";
-      child.stderr?.on("data", (chunk) => { stderr = `${stderr}${String(chunk)}`.slice(-2000); });
-      let lastOutputAt = Date.now();
-      const stall = setInterval(() => {
-        if (Date.now() - lastOutputAt >= HLS_STALL_MS) child.kill("SIGKILL");
-      }, 1000);
-      stall.unref();
-      child.stdout?.on("data", () => { lastOutputAt = Date.now(); });
-      child.once("close", () => { clearInterval(stall); claim.release(); });
-      res.on("close", () => {
-        clearInterval(stall);
-        if (!res.writableEnded) child.kill("SIGKILL");
+      return pipeFfmpeg({
+        res, ticketId,
+        args: [
+          "-hide_banner", "-loglevel", "error", "-nostdin",
+          ...proxiedPlaylistInput(internalUrl(claim.path), await playlistArgs("ffmpeg")),
+          "-c", "copy",
+          // ADTS frames out of a transport stream need this to be legal inside MP4.
+          "-bsf:a", "aac_adtstoasc",
+          "-movflags", "frag_keyframe+empty_moov+default_base_moof",
+          "-f", "mp4", "pipe:1",
+        ],
+        filename: ticket.filename,
+        local: false,
+        transfer: { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, source: "hls", addonName: stream.addonName },
+        countMeta: statMeta({ source: "download", url: stream.url, title, addonKey: stream.addonKey, addonName: stream.addonName, kind: media?.kind }),
+        claim,
+        expired,
+        expiredAnswer,
+        record,
       });
-
-      countBytes(res, statMeta({ source: "download", url: stream.url, title, addonKey: stream.addonKey, addonName: stream.addonName, kind: media?.kind }));
-      deviceTransfers.attach(ticketId, { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, source: "hls", addonName: stream.addonName }, res);
-      // No length is known ahead of an assembly, so the browser shows no progress bar.
-      res.status(200).attachment(ticket.filename).setHeader("content-type", "video/mp4");
-
-      child.on("error", () => { if (!res.headersSent) res.status(502).end(); else res.destroy(); });
-      child.on("close", (code) => {
-        if (code !== 0) log("WARN", "Assembling a playlist for a device failed", { filename: ticket.filename, code, stderr: stderr.slice(-400) });
-        if (code === 0) {
-          if (res.writableFinished) record(); else res.once("finish", record);
-          if (!res.writableEnded) res.end();
-          return;
-        }
-        // Ending the response normally would hand the browser a cut-off file as a finished
-        // one. Before any byte left it gets an error; after, the connection is cut.
-        if (res.headersSent) return void res.destroy();
-        res.removeHeader("content-disposition");
-        res.status(502).json({ error: "The stream could not be assembled.", messageKey: "err.deviceAssemblyFailed" });
-      });
-      child.stdout!.pipe(res, { end: false });
-      return;
     }
     const controller = new AbortController();
     const headerTimeout = setTimeout(() => controller.abort(), 30_000);
@@ -219,12 +501,11 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     try {
       upstream = isRemoteMediaStream(stream)
         // A media server's own original leaves through the same scoped transport a playback of it
-        // uses: the server resolves the sealed address with the provider's credentials, and the
-        // range the browser asked for travels unchanged.
+        // uses, and the range the browser asked for travels unchanged.
         ? await (async () => {
           try {
-            // Asked again at hand-over, exactly as a playback re-checks its own grant: a permission
-            // that was taken away between minting the ticket and asking for its bytes stops here.
+            // Asked again at hand-over: a permission taken away between minting the ticket and
+            // asking for its bytes stops here.
             await mediaSources.authorize(stream, ticket.owner, controller.signal, { download: true });
             return await mediaSources.open(stream, ticket.owner, init, controller.signal, { download: true });
           } catch (error) {
@@ -235,8 +516,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
           }
         })()
         : await safeFetch(stream.url!, { ...init, headers, signal: controller.signal });
-    }
-    finally { clearTimeout(headerTimeout); }
+    } finally { clearTimeout(headerTimeout); }
     if (!upstream.ok) { await upstream.body?.cancel(); throw new Error("Download source unavailable."); }
     if (expired()) { await upstream.body?.cancel(); return expiredAnswer(); }
 
@@ -247,9 +527,187 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       const value = upstream.headers.get(name); if (value) res.setHeader(name, value);
     }
     if (!upstream.body) return void res.end();
-    const { Readable } = await import("node:stream");
     try { await pipeline(Readable.fromWeb(upstream.body as never), res, { signal: controller.signal }); record(); }
     catch (error) { if (!res.destroyed && !res.writableEnded) throw error; }
+  }));
+
+  app.post("/api/device-source", asyncRoute(async (req, res) => {
+    assertMaySaveToDevice(req);
+    requireAccess(req, { permission: "downloadToDevice" });
+    const owner = ownerOf(req);
+    const user = currentUser(req);
+    if (!user) throw new ResourceError(401, "AUTH_REQUIRED");
+    const type = req.body.type;
+    const videoId = req.body.videoId;
+    if ((type !== "movie" && type !== "series") || typeof videoId !== "string" || !videoId) {
+      throw new AppError("The source request is invalid.", "err.invalidRequest", 400);
+    }
+    const mediaKind = type === "series" ? "episode" : "movie";
+    let snapshot: SourceAdmissionSnapshotV1;
+    try {
+      snapshot = materializeDeviceSource(user, req.body.profile, mediaKind);
+    } catch (error) {
+      if (error instanceof SourceAdmissionValidationError) throw invalidSourceProfileReference();
+      if (error instanceof SourceAdmissionRejected) throw sourceAdmissionError(error.code);
+      throw error;
+    }
+    if (snapshot.profile.template !== "rules") {
+      throw new AppError("This source profile cannot be used for this operation.", "err.sourceProfileOperationUnavailable", 400);
+    }
+    const local = await localCopyForDevice(type, videoId, viewerOf(user));
+    if (local) {
+      requireAccess(req, { permission: "downloadToDevice", libraryId: local.libraryId });
+      return void res.setHeader("cache-control", "private, no-store").status(200).json({ kind: "library", path: local.path });
+    }
+
+    const disconnect = routeDisconnectSignal(req, res);
+    const timeout = new AbortController();
+    const timer = setTimeout(() => timeout.abort(), deviceSourceDeadlineMs);
+    timer.unref();
+    const signal = AbortSignal.any([disconnect.signal, timeout.signal]);
+    const tried: string[] = [];
+    let cursor: Parameters<RulesProfileResolver>[0]["cursor"];
+    let unsuitable = 0;
+    const preferences = store.prefs(owner.userId);
+    try {
+      while (!signal.aborted && unsuitable < 5) {
+        assertMaySaveToDevice(req);
+        let outcome;
+        try {
+          outcome = await abortable(resolveDeviceSource({
+            source: {
+              type,
+              videoId,
+              tried: [...tried],
+              selection: {
+                addonKeys: [],
+                sourceStrategy: "priority",
+                audioLanguage: preferences.audioLanguage,
+                subtitleLanguage: preferences.subtitleLanguage,
+                subtitleMode: "optional",
+                targetSettings: defaultDownloadSettings().movie,
+              },
+            },
+            snapshot,
+            ownerUserId: owner.userId,
+            signal,
+            ...(cursor === undefined ? {} : { cursor }),
+          }), signal);
+        } catch (error) {
+          if (signal.aborted) break;
+          throw error;
+        }
+        if (signal.aborted) break;
+        if (outcome.status === "budgetExhausted") {
+          cursor = outcome.cursor;
+          await new Promise<void>((resolve) => setImmediate(resolve));
+          continue;
+        }
+        if (outcome.status === "accessDenied") {
+          assertMaySaveToDevice(req);
+          break;
+        }
+        if (outcome.status !== "selected") break;
+        cursor = undefined;
+        let stream = outcome.stream;
+        if ("remoteDownload" in outcome) {
+          const ref = outcome.remoteDownload;
+          if (ref.ownerUserId !== owner.userId) {
+            tried.push(`remote:${remoteDownloadKey(ref)}`);
+            unsuitable += 1;
+            continue;
+          }
+          const remoteLibrary = store.remoteLibraries().find((library) => library.id === ref.libraryId);
+          if (capabilitiesOf(ref.provider)?.namespacedItemIds === true && !remoteLibrary?.remoteUuid) {
+            tried.push(`remote:${remoteDownloadKey(ref)}`);
+            unsuitable += 1;
+            continue;
+          }
+          const base = {
+            provider: ref.provider,
+            serverId: ref.serverId,
+            accountId: ref.accountId,
+            itemId: ref.itemId,
+            connectionId: ref.connectionId,
+            libraryId: ref.libraryId,
+            generation: ref.generation,
+            copyKind: type === "series" ? "series" as const : "movie" as const,
+            ...(remoteLibrary?.remoteUuid ? { libraryNamespace: remoteLibrary.remoteUuid } : {}),
+            owner: { ...owner, secretStamp: remoteSecretStamp(user.secret) },
+          };
+          try {
+            const url = sealRemoteContent({ ...base, mediaSourceId: ref.mediaSourceId });
+            stream = {
+              ...stream,
+              url,
+              ...(ref.subtitles?.length ? {
+                subtitles: ref.subtitles.map((subtitle) => ({
+                  url: sealRemoteContent({ ...base, mediaSourceId: ref.mediaSourceId, subtitleIndex: subtitle.index }),
+                  ...(subtitle.language ? { lang: subtitle.language } : {}),
+                })),
+              } : {}),
+            };
+          } catch {
+            tried.push(`remote:${remoteDownloadKey(ref)}`);
+            unsuitable += 1;
+            continue;
+          }
+        }
+
+        let info: ProbeMediaInfo | undefined;
+        try {
+          info = await abortable(playback.inspect(stream, signal), signal);
+        } catch (error) {
+          if (signal.aborted) break;
+          info = undefined;
+        }
+        if (!info) {
+          unsuitable += 1;
+          tried.push("remoteDownload" in outcome ? `remote:${remoteDownloadKey(outcome.remoteDownload)}` : stream.url ?? "");
+          continue;
+        }
+        let layout: "split" | "ordinary" | "unknown" = "unknown";
+        try {
+          layout = await abortable(playback.layout(stream, signal), signal);
+        } catch (error) {
+          if (signal.aborted) break;
+        }
+        const plan = deviceCopyPlan(info, {
+          audioLanguage: preferences.audioLanguage,
+          secondAudioLanguage: preferences.secondAudioLanguage,
+          layout,
+        });
+        if (plan.fit === "no") {
+          unsuitable += 1;
+          tried.push("remoteDownload" in outcome ? `remote:${remoteDownloadKey(outcome.remoteDownload)}` : stream.url ?? "");
+          continue;
+        }
+
+        assertMaySaveToDevice(req);
+        requireAccess(req, { permission: "downloadToDevice", ...contentOf(stream) });
+        const publicStream = mediaResources.publicStream(stream, owner);
+        const subtitles: Array<{ subtitleId: string; lang?: string; addonName?: string }> = [];
+        const chosen = "subtitle" in outcome ? outcome.subtitle : undefined;
+        if (chosen) {
+          requireAccess(req, { ...contentOf(chosen) });
+          const subtitleId = mediaResources.add({ url: chosen.url, addonKey: chosen.addonKey }, owner, "subtitle");
+          subtitles.push({
+            subtitleId,
+            ...(chosen.lang ? { lang: safeSourceText(chosen.lang, chosen) } : {}),
+            ...(chosen.addonName ? { addonName: safeSourceText(chosen.addonName, chosen) } : {}),
+          });
+        }
+        return void res.setHeader("cache-control", "private, no-store").status(200).json({
+          kind: "stream",
+          stream: publicStream,
+          subtitles,
+        });
+      }
+    } finally {
+      clearTimeout(timer);
+      disconnect.dispose();
+    }
+    if (!disconnect.signal.aborted && !res.writableEnded) throw noMatchingSource();
   }));
 
   /** Stopping a device transfer is asked for the running responses and the ticket together:

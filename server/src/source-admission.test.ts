@@ -637,6 +637,32 @@ test("rules downloads without the copy right keep remote providers out", () => {
   );
 });
 
+test("a rules snapshot follows the operation's own right without loosening library downloads", () => {
+  const deviceOnly = account(MEMBER, "user", { downloadToLibrary: false, downloadToDevice: true });
+  const options = {
+    profiles: [storedRules()],
+    addons: [addon("source", { allowedUsers: [MEMBER] })],
+    remoteLibraries: [remoteLibrary(REMOTE_ONE, [MEMBER])],
+    mediaConnections: [connection],
+  } as const;
+
+  const device = materializeSourceAdmission(
+    reference(SOURCE_PROFILE_IDS.balanced),
+    context(deviceOnly, { ...options, operation: "downloadToDevice" }),
+  );
+  assert.equal(device.operation, "downloadToDevice");
+  assert.ok(device.providerKeys.includes("addon:source"));
+  assert.ok(device.providerKeys.includes(`remote:${REMOTE_ONE}`));
+
+  assert.throws(
+    () => materializeSourceAdmission(
+      reference(SOURCE_PROFILE_IDS.balanced),
+      context(deviceOnly, { ...options, operation: "downloadToLibrary" }),
+    ),
+    rejectionCode("operationForbidden"),
+  );
+});
+
 test("Travel snapshot parsing rematerializes only its mutable provider and language fields", () => {
   const materialized = materializeSourceAdmission(
     reference(SOURCE_PROFILE_IDS.travel),
