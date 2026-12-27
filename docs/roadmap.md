@@ -26,7 +26,7 @@ Simkl was declined on 2026-12-19.
 | State | Item | What remains |
 | --- | --- | --- |
 | **Next** | iPhone and iPad app | The next feature, chosen by the owner on 2026-12-27. First a 1:1 copy of the web app, administration included. Then a library in the device that works without the server. It starts with trials on a real iPhone. [Specification](ios-app-spec.md), [analysis and order of work](ios-app-analysis.md). |
-| In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2, titles of Jellyfin, Emby and Plex have a status since 0.9.3, shared watched marks since 0.9.10 and episode ratings since 0.9.12. Matching and deleting in the own-library detail came in 0.9.17. |
+| In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2, titles of Jellyfin, Emby and Plex have a status since 0.9.3, shared watched marks since 0.9.10 and episode ratings since 0.9.12. Matching and deleting in the own-library detail came in 0.9.17, downloading missing episodes in 0.9.18. |
 | In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. The threat model is written and the clients and the release path were attacked against it. Left: the same for the server, a scan of the Kotlin code (waits for CodeQL), signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
 | Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
@@ -120,7 +120,7 @@ metadata store, or scheduler for each platform.
 | In progress | Security assurance and release supply chain | Used by every release since v0.8.45: a scan of the exact published digests on amd64 and arm64 as a release gate, SBOM, provenance, checksums and attestations, and a required certificate pin for the APK. Every workflow action is pinned by commit, and the TV app's libraries are scanned like the image. Still open: a scan of the Kotlin code, signatures on images and desktop packages where credentials exist, and an adversarial review of the server; the [threat model](threat-model.md) is written, and the clients and the release path have been reviewed. No user-facing feature, but it closes the difference between strong application security and a verifiable release. See [Security assurance](#security-assurance-and-release-supply-chain). |
 | Implemented | Roles and library rights | Roles made of four rights (Viewer, Downloader, Library manager and up to 20 custom ones beside the Administrator), given to an account and changeable for one library, so somebody can look after a library without being an administrator (0.8.73). Changes on media servers build on it. See [Accounts](users.md#roles) and the [specification](roles-permissions-spec.md), part A. |
 | Implemented | Changes on media servers | Deleting a title with its files on Jellyfin, Emby and Plex is done (0.8.74), and so is telling the server which film or series a title is and having it look up what is missing (0.8.75). The favourites, watched marks and ratings of one chosen account can be sent to the server, and every account can rate films and series from 1 to 10 (0.8.76). Everything that writes to a server is off by default for each connection (see [Deleting](users.md#deleting-on-a-media-server) and [Identifying](users.md#identifying-on-a-media-server) on a media server and [Sending marks](users.md#sending-marks-to-a-media-server)). Titles whose files are also in a local library can be moved and renamed, and their favourites, positions and ratings follow them (0.8.79, see [Moving](users.md#moving-and-renaming-on-a-media-server)); two later reviews found cases where they did not, fixed in 0.8.80 and 0.9.1. Tried on throwaway servers on 2026-12-25, the later fixes only by tests. Web and desktop only. [Specification](roles-permissions-spec.md), part B. |
-| In progress | One title detail | The library, the catalogue and media servers should show a title the same way and offer the same actions, on every client. The own library shows the catalogue's episode names, pictures, synopses and ratings since 0.9.2, and media-server titles have the title status since 0.9.3 and the catalogue's watched marks since 0.9.10. Episode ratings at media servers and season posters in both libraries came in 0.9.12, matching and deleting in the own-library detail in 0.9.17. See [One title detail](#one-title-detail). |
+| In progress | One title detail | The library, the catalogue and media servers should show a title the same way and offer the same actions, on every client. The own library shows the catalogue's episode names, pictures, synopses and ratings since 0.9.2, and media-server titles have the title status since 0.9.3 and the catalogue's watched marks since 0.9.10. Episode ratings at media servers and season posters in both libraries came in 0.9.12, matching and deleting in the own-library detail in 0.9.17, and downloading missing episodes from it in 0.9.18. See [One title detail](#one-title-detail). |
 | Implemented | Sleep timer | Pauses after 15 minutes to 2 hours, or stops when the title ends: web and desktop since 0.8.16, Android TV since 0.8.24. See [Player controls](playback.md#player-controls). |
 | Implemented | Online backups | The server backs itself up on a schedule while it runs, and the settings export can be locked or made without secrets (0.8.8). Administrators hear about a failed backup, and an import shows what it would change (0.8.39), and a backup can be restored from the app (0.9.7) and downloaded as one encrypted file (0.9.8). See [Backups](#backups). |
 | Proposed | Platform-enforced quality gates | Protect `main` and release tags, require CI and security checks, separate implementation access from release authority, and require the owner to review changes to the gates themselves. Add changed-code coverage and targeted mutation testing. See [Platform-enforced quality gates](#platform-enforced-quality-gates-and-test-effectiveness). |
@@ -605,13 +605,14 @@ time.
   the open episode's file or the whole folder. Renaming and moving stay in the tile's menu.
   Web and desktop only: neither Android TV, Apple TV nor Kodi changes files or matches of the
   own library anywhere, so they have no tile action to bring into the detail.
+- The missing episodes of a series are downloaded from the own-library detail, into the
+  folder of the series (0.9.18). Web and desktop: Android TV, Apple TV and Kodi open such a
+  series in the catalogue detail, which could do it already.
+- The star of a series that a media server knows but nobody has identified belongs to the
+  whole series (0.9.18). Decided on the server, so every client has it.
 
 Proposed next, for the owner to choose:
 
-- The star of a series a media server knows but nobody has identified counts for the open
-  episode only. It could belong to the whole series.
-- Downloading the missing episodes of a series from the own-library detail, as the
-  catalogue's detail can.
 - More sources than the library's own files for a child whose account has the catalogue.
 
 ### Search by cast and crew

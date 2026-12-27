@@ -102,6 +102,22 @@ const NFO_MOVIE = {
   genres: ["Drama"],
 };
 
+// Asked for by its id alone too, so no other journey has its sources read and remembered first.
+export const GAPS_SERIES = {
+  id: "tt-e2e-gaps",
+  type: "series",
+  name: "Seriál s mezerami",
+  poster: `http://127.0.0.1:${port}/poster.svg`,
+  description: "Seriál, kterému v knihovně chybějí díly.",
+  releaseInfo: "2020",
+  genres: ["Komedie"],
+  videos: [
+    { id: "tt-e2e-gaps:1:1", season: 1, episode: 1, title: "První díl", released: "2020-01-01T00:00:00.000Z" },
+    { id: "tt-e2e-gaps:1:2", season: 1, episode: 2, title: "Druhý díl", released: "2020-01-08T00:00:00.000Z" },
+    { id: "tt-e2e-gaps:2:1", season: 2, episode: 1, title: "Nová série", released: "2021-01-01T00:00:00.000Z" },
+  ],
+};
+
 const MANIFEST = {
   // The library may bind a title automatically only from Cinemeta or from TMDB, and the
   // test stack has no TMDB key. The fixture names itself as Cinemeta so the scan and the
@@ -147,7 +163,7 @@ const streamsFor = (id, provider = MANIFEST.id) => id === TRAVEL_VIDEO_ID ? [{
   behaviorHints: { proxyHeaders: { request: { Authorization: "Bearer header-canary" } } },
   subtitles: [{ url: `http://127.0.0.1:${port}/proxy-subtitle?token=subtitle-canary`, lang: "cs" }],
   extra: { url: "https://unknown-canary.test/secret" },
-}] : proxyMode === "episodes-480" && /:\d+:\d+$/.test(id) ? [{
+}] : id.startsWith(`${GAPS_SERIES.id}:`) ? [{
   name: "Episode 480p",
   title: `Czech \u{1F1E8}\u{1F1FF} 480p\n${id}`,
   url: `http://127.0.0.1:${port}/travel-video.mp4?episode=${encodeURIComponent(id)}`,
@@ -328,7 +344,7 @@ const server = createServer(async (req, res) => {
     return json(res, { metas });
   }
   if (resource === "meta") {
-    const meta = [MOVIE, SERIES, NFO_MOVIE].find((item) => item.id === id && item.type === type);
+    const meta = [MOVIE, SERIES, GAPS_SERIES, NFO_MOVIE].find((item) => item.id === id && item.type === type);
     return meta ? json(res, { meta }) : json(res, {});
   }
   if (resource === "stream") {
