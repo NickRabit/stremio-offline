@@ -141,13 +141,18 @@ public final class PocketServer: @unchecked Sendable {
             }
         }
         var items = rows.values.map { row -> JSON in
-            var item = row.item.with("favorite", row.item["favorite"])
-            let size = row.titles.reduce(0) { $0 + $1.size }
+            var seen = Set<String>()
+            let mine = row.titles.filter { seen.insert($0.path).inserted }
+            let known = row.titles.compactMap { title in
+                title.trail.first { $0["path"].string == row.item["path"].string }?["knownCount"].int
+            }.max() ?? 0
+            var item = row.item.with("knownCount", .number(Double(max(known, mine.count))))
+            let size = mine.reduce(0) { $0 + $1.size }
             item = item.with("size", .number(Double(size)))
-            if item["kind"].string == "file", let title = row.titles.first {
-                return item.with("progress", shown(positions[title.progressKey]))
+            if item["kind"].string == "file", let title = mine.first {
+                return item.with("knownCount", .null).with("progress", shown(positions[title.progressKey]))
             }
-            return item.with("fileCount", .number(Double(row.titles.count)))
+            return item.with("fileCount", .number(Double(mine.count)))
         }
         if query["favorites"] == "1" { items = items.filter { $0["favorite"].isTrue } }
         if query["unconfirmed"] == "1" || query["status"] != nil { items = [] }
@@ -205,7 +210,10 @@ public final class PocketServer: @unchecked Sendable {
         var row = title["source"].with("sourceId", .string(title.id)).with("playable", true)
         row = row.with("subtitles", .array(title["subtitles"].items.enumerated().map { at, one in
             let id = "\(title.id)-\(at)"
-            return ["id": .string(id), "url": .string("/api/subtitle/" + id), "lang": one["lang"]]
+            var subtitle: JSON = ["subtitleId": .string(id), "id": .string(id), "url": .string("/api/subtitle/" + id), "lang": one["lang"]]
+            for name in ["addonName", "title"] where !one[name].isNull { subtitle = subtitle.with(name, one[name]) }
+            if one["forced"].isTrue { subtitle = subtitle.with("forced", true) }
+            return subtitle
         }))
         return row
     }

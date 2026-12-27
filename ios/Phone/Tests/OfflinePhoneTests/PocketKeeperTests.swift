@@ -1,0 +1,939 @@
+import Foundation
+import OfflineCore
+import XCTest
+@testable import OfflinePhone
+
+@MainActor
+final class PocketKeeperTests: XCTestCase {
+    private var root: URL!
+
+    private final class Carrier: PocketCarrier {
+        struct Hand {
+            let id: String
+            let request: URLRequest
+            let resume: Bool
+        }
+
+        var told: ((String, PocketNews) -> Void)?
+        var handed: [Hand] = []
+        var stopped: [String] = []
+        var running: Set<String> = []
+
+        func carry(_ id: String, _ request: URLRequest, resume: Bool) {
+            handed.append(Hand(id: id, request: request, resume: resume))
+            running.insert(id)
+        }
+
+        func stop(_ id: String) {
+            stopped.append(id)
+            running.remove(id)
+        }
+
+        func carried() async -> Set<String> { running }
+
+        func arrive(_ id: String, _ bytes: Data, status: Int = 200, length: Int? = nil) {
+            let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            try! bytes.write(to: file)
+            told?(id, .arrived(file, status: status, length: length))
+        }
+    }
+
+    private final class Box<Value>: @unchecked Sendable {
+        var value: Value
+        init(_ value: Value) { self.value = value }
+    }
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+    }
+
+    override func tearDown() async throws {
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func store(_ libraries: [[String: JSON]] = [["id": "lib_1", "name": "Films", "type": "movie"]]) -> PocketStore {
+        let store = PocketStore(root, server: "http://tv.test:8090", account: "ada")
+        store.write("account", ["username": "ada", "role": "admin", "language": "en"])
+        store.write("settings", ["trackProgress": true, "uiLanguage": "en", "subtitleLanguage": "cs", "secondSubtitleLanguage": "en"])
+        store.write("libraries", .array(libraries.map(JSON.object)))
+        return store
+    }
+
+    private func keeper(_ store: PocketStore, _ server: FakeServer, _ carrier: Carrier,
+                        room: (() -> Int)? = nil,
+                        look: @escaping (URL) async -> PocketLook? = { _ in PocketLook(playable: true, duration: 100, texts: []) }) -> PocketKeeper {
+        PocketKeeper(makeClient(server), store, carrier: carrier, look: look, room: room ?? { PocketKeeper.spare + 10_000 })
+    }
+
+    private func json(_ answer: PocketAnswer) -> JSON {
+        guard case .json(let value) = answer.body else { return .null }
+        return value
+    }
+
+    private func libraryVideo(_ path: String) -> JSON {
+        ["kind": "file", "path": .string(path), "label": .string(String(path.split(separator: "/").last!.dropLast(4))),
+         "size": 100, "modified": "2026-01-01T00:00:00.000Z", "season": .null, "episode": .null,
+         "poster": "/api/image/poster", "wide": "/api/image/wide", "titleType": "movie", "titleId": "tt1"]
+    }
+
+    private func libraryFolder(_ path: String, count: Int = 1) -> JSON {
+        ["kind": "folder", "path": .string(path), "name": .string(String(path.split(separator: "/").last!)),
+         "fileCount": .number(Double(count)), "size": 100, "modified": "2026-01-01T00:00:00.000Z"]
+    }
+
+    private func libraryHandlers(_ server: FakeServer, rows: [String: JSON], sourceId: String = "lib-source",
+                                 size: Int = 100, converted: Bool = false) {
+        let table = Box(rows)
+        let browse: FakeServer.Answer = { request in
+            let url = request.url!
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            let path = query.first { $0.name == "path" }?.value ?? ""
+            let skip = Int(query.first { $0.name == "skip" }?.value ?? "") ?? 0
+            let limit = Int(query.first { $0.name == "limit" }?.value ?? "") ?? 60
+            let children = table.value.values.filter { row in
+                let own = row["path"].words
+                let parent = own.lastIndex(of: "/").map { String(own[..<$0]) } ?? ""
+                return parent == path
+            }.sorted { $0["path"].words < $1["path"].words }
+            let picked = Array(children.dropFirst(skip).prefix(limit))
+            return Reply(body: JSON.object(["path": .string(path), "items": .array(picked), "total": .number(Double(children.count)), "pending": false]).data)
+        }
+        server.on("GET /api/library/browse", browse)
+        server.on("POST /api/library/source", ["sourceId": .string(sourceId), "subtitles": [], "behaviorHints": ["filename": "film.mp4"]])
+        server.on("GET /api/library/identity", { _ in Reply(status: 404, body: Data(#"{"error":"missing","messageKey":"err.invalidPath"}"#.utf8)) })
+        server.on("GET /api/library/gallery", ["images": []])
+        server.on("GET /api/image/poster", { _ in Reply(body: Data([1, 2, 3])) })
+        server.on("GET /api/image/wide", { _ in Reply(body: Data([4, 5, 6])) })
+        server.on("POST /api/device-download", [
+            "url": "/ticket", "filename": "film.mp4", "converted": .bool(converted), "size": .number(Double(size)), "duration": 100,
+            "texts": [], "playback": ["mode": "direct", "playlist": false, "offset": 0, "duration": 100, "video": "h264", "audio": "aac",
+                                      "hardware": false, "acceleration": false, "audioTracks": [["index": 0]], "subtitleTracks": [],
+                                      "audioTrack": 0, "subtitleTrack": .null, "quality": .null],
+        ], status: 201)
+    }
+
+    func testKeepStoresEveryRequestWaitingAndRemembersItsWishBeforeThePumpRuns() {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        let keeper = keeper(store, server, carrier)
+        let requests: [JSON] = [
+            ["kind": "library", "path": "Film/Film.mp4"],
+            ["kind": "catalogue", "type": "movie", "id": "tt1", "videoId": "tt1", "title": "Heat", "sourceId": "source-1"],
+        ]
+
+        keeper.keep(requests)
+
+        XCTAssertEqual(keeper.titles.count, 2)
+        XCTAssertTrue(keeper.titles.allSatisfy { $0.state == .waiting })
+        for request in requests { XCTAssertTrue(keeper.titles.contains { $0["wish"] == request }) }
+        XCTAssertTrue(carrier.handed.isEmpty)
+    }
+
+    func testAFolderWalkIsDeepPagesBy120AndSkipsWhatIsHereOrOnItsWayButRetriesFailures() async throws {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        let existing = PocketTitle(path: "Shows/old.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        var ready = existing
+        ready.state = .ready
+        store.put(ready)
+        let failed = PocketTitle(path: "Shows/failed.mp4", addedAt: "2026-01-02T00:00:00.000Z")
+        var failedRow = failed
+        failedRow.state = .failed
+        failedRow.reason = "err.downloadIncomplete"
+        store.put(failedRow)
+
+        var rows: [String: JSON] = [
+            "Shows": libraryFolder("Shows", count: 124),
+            "Shows/Season 1": libraryFolder("Shows/Season 1", count: 121),
+            "Shows/old.mp4": libraryVideo("Shows/old.mp4"),
+            "Shows/failed.mp4": libraryVideo("Shows/failed.mp4"),
+            "Shows/Deep": libraryFolder("Shows/Deep"),
+            "Shows/Deep/deep.mp4": libraryVideo("Shows/Deep/deep.mp4"),
+        ]
+        for number in 1...121 { rows["Shows/Season 1/e\(number).mp4"] = libraryVideo("Shows/Season 1/e\(number).mp4") }
+        libraryHandlers(server, rows: rows)
+        let keeper = keeper(store, server, carrier)
+
+        keeper.keep([["kind": "library", "path": "Shows"]])
+        await until("all folder videos are known") {
+            store.titles.filter { $0.path.hasSuffix(".mp4") && $0.path != "Shows/old.mp4" }.count == 123
+                && carrier.handed.count == 30
+        }
+
+        XCTAssertEqual(store.title(existing.id)?.state, .ready)
+        XCTAssertNotEqual(store.title(failed.id)?.state, .failed)
+        XCTAssertEqual(store.titles.filter { $0.path == "Shows" }.count, 0)
+        XCTAssertEqual(Set(store.titles.map(\.path)).count, 124)
+        XCTAssertTrue(store.titles.allSatisfy { $0.path != "Shows" })
+    }
+
+    func testAWalkFailureStaysAsAFailedFolderAndARetryReplacesIt() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        let broken = Box(true)
+        let episode = libraryVideo("Shows/episode.mp4")
+        server.on("GET /api/library/browse") { _ in
+            if broken.value { return Reply(status: 500, body: Data(#"{"error":"failed","messageKey":"err.libraryUnavailable"}"#.utf8)) }
+            return Reply(body: JSON(["path": "Shows", "items": [episode], "total": 1, "pending": false]).data)
+        }
+        server.on("POST /api/library/source", ["sourceId": "source", "subtitles": []])
+        server.on("GET /api/library/identity", { _ in Reply(status: 404, body: Data()) })
+        server.on("GET /api/library/gallery", ["images": []])
+        server.on("GET /api/image/poster", { _ in Reply(body: Data([1])) })
+        server.on("GET /api/image/wide", { _ in Reply(body: Data([2])) })
+        server.on("POST /api/device-download", [
+            "url": "/ticket", "filename": "episode.mp4", "converted": false, "size": 10, "duration": 10, "texts": [],
+            "playback": ["mode": "direct", "playlist": false, "offset": 0, "duration": 10, "audioTracks": [], "subtitleTracks": [], "audioTrack": 0,
+                         "subtitleTrack": .null, "quality": .null, "hardware": false, "acceleration": false],
+        ], status: 201)
+        let keeper = keeper(store, server, carrier)
+
+        keeper.keep([["kind": "library", "path": "Shows"]])
+        await until("the folder failure is visible") { store.titles.contains { $0.path == "Shows" && $0.state == .failed } }
+
+        let failed = store.titles.first { $0.path == "Shows" }!
+        XCTAssertEqual(failed.reason, "err.libraryUnavailable")
+
+        broken.value = false
+        keeper.keep([["kind": "library", "path": "Shows"]])
+        await until("the retry walks the folder") { store.titles.contains { $0.path == "Shows/episode.mp4" } }
+        XCTAssertNil(store.title(failed.id))
+        XCTAssertEqual(store.titles.filter { $0.path == "Shows" }.count, 0)
+    }
+
+    func testACatalogueTitleUsesTheAppleDownloadAndLooksLikeALibraryTitle() async throws {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store([
+            ["id": "lib_series", "name": "Shows", "kind": "series"],
+            ["id": "lib_films", "name": "Films", "kind": "movie"],
+        ])
+        server.on("GET /api/meta/movie/tt1", [
+            "id": "tt1", "type": "movie", "name": "Heat", "year": "1995", "description": "A description.",
+            "poster": "/api/image/poster", "background": "/api/image/wide",
+        ])
+        server.on("GET /api/subtitles/movie/tt1", [
+            ["subtitleId": "sub-en", "lang": "en", "addonName": "English"], ["subtitleId": "sub-cs", "lang": "cs", "addonName": "Czech"],
+            ["subtitleId": "sub-cs-2", "lang": "cs", "addonName": "Second Czech"],
+        ])
+        server.on("GET /api/subtitle/sub-cs", { _ in Reply(body: Data("1\n00:00:01,000 --> 00:00:02,000\nCzech".utf8)) })
+        server.on("GET /api/subtitle/sub-en", { _ in Reply(body: Data("1\n00:00:01,000 --> 00:00:02,000\nEnglish".utf8)) })
+        server.on("GET /api/image/poster", { _ in Reply(body: Data([1, 2, 3])) })
+        server.on("GET /api/image/wide", { _ in Reply(body: Data([4, 5, 6])) })
+        server.on("POST /api/device-download", [
+            "url": "/ticket", "filename": "Heat.mkv", "converted": false, "size": 123, "duration": 100,
+            "texts": [["lang": "cs", "title": "Forced", "forced": true]],
+            "playback": ["mode": "direct", "playlist": false, "offset": 0, "duration": 100, "video": "h264", "audio": "aac",
+                         "hardware": false, "acceleration": false, "audioTracks": [["index": 0]], "subtitleTracks": [],
+                         "audioTrack": 0, "subtitleTrack": .null, "quality": .null],
+        ], status: 201)
+        let keeper = keeper(store, server, carrier)
+
+        keeper.keep([["kind": "catalogue", "type": "movie", "id": "tt1", "videoId": "tt1", "title": "Heat", "year": "1995", "sourceId": "chosen"]])
+        await until("the film is handed over") { carrier.handed.count == 1 }
+        guard carrier.handed.count == 1 else {
+            XCTFail("no hand: \(String(describing: store.titles))")
+            return
+        }
+
+        let title = store.titles.first { $0.path.hasSuffix(".mp4") }!
+        XCTAssertEqual(title.path, "lib_films/Heat (1995)/Heat (1995).mp4")
+        XCTAssertEqual(title.trail.map { $0["path"].words }, ["lib_films", "lib_films/Heat (1995)", title.path])
+        XCTAssertEqual(title.trail[0]["kind"], "library", "with more libraries the first level lists them")
+        XCTAssertEqual(title.trail[1]["titleType"], "movie")
+        XCTAssertEqual(title.trail[1]["titleId"], "tt1")
+        XCTAssertEqual(title.trail[1]["catalogName"], "Heat")
+        XCTAssertEqual(title.trail[1]["description"], "A description.")
+        XCTAssertTrue(title.trail[1]["poster"].words.hasPrefix("/api/library/thumb?kept="),
+                      "\(title.record)\n\(server.lines)")
+        XCTAssertEqual(title.trail[1]["knownCount"], 1)
+        XCTAssertEqual(title["identity"]["match"], "matched")
+        XCTAssertEqual(title["identity"]["bound"]["type"], "movie")
+        XCTAssertEqual(title["identity"]["bound"]["id"], "tt1")
+        XCTAssertEqual(title["download"]["size"], 123)
+        XCTAssertEqual(title["extension"], "mkv")
+        XCTAssertEqual(carrier.handed[0].request.url?.absoluteString, "http://tv.test:8090/ticket")
+        let ticket = server.bodies("POST /api/device-download").last!
+        XCTAssertEqual(ticket["sourceId"], "chosen")
+        XCTAssertEqual(ticket["fit"], "apple")
+        XCTAssertEqual(server.lines.filter { $0.hasPrefix("POST /api/playback") }.count, 0)
+        XCTAssertEqual(title["subtitles"].items.map { $0["lang"] }, ["cs", "en"])
+        XCTAssertEqual(title["subtitles"].items.map { $0["file"] }, ["subtitle-0.vtt", "subtitle-1.vtt"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.folder(of: title.id).appending(path: "subtitle-0.vtt").path))
+    }
+
+    func testAProfileIsResolvedOnlyWhenTheTitlesTurnComesAndItsSubtitleIsKept() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        let timeout = Box<TimeInterval>(0)
+        server.on("POST /api/device-source") { request in
+            timeout.value = request.timeoutInterval
+            return Reply(body: JSON([
+                "kind": "stream", "stream": ["sourceId": "picked", "name": "Film", "playable": true, "behaviorHints": ["filename": "Film.mp4"]],
+                "subtitles": [["subtitleId": "profile-sub", "lang": "cs", "addonName": "Czech"]],
+            ]).data)
+        }
+        server.on("GET /api/meta/movie/tt2", ["id": "tt2", "type": "movie", "name": "Film"])
+        server.on("GET /api/subtitle/profile-sub", { _ in Reply(body: Data("WEBVTT\n".utf8)) })
+        server.on("POST /api/device-download", [
+            "url": "/ticket", "filename": "Film.mp4", "converted": false, "size": 10, "duration": 10, "texts": [],
+            "playback": ["mode": "direct", "playlist": false, "offset": 0, "duration": 10, "audioTracks": [], "subtitleTracks": [], "audioTrack": 0,
+                         "subtitleTrack": .null, "quality": .null, "hardware": false, "acceleration": false],
+        ], status: 201)
+        let keeper = keeper(store, server, carrier)
+        let profile: JSON = ["profileId": "profile-1", "revision": 7]
+
+        keeper.keep([["kind": "catalogue", "type": "movie", "id": "tt2", "videoId": "tt2", "title": "Film", "profile": profile]])
+
+        XCTAssertTrue(server.bodies("POST /api/device-source").isEmpty)
+        await until("the profile is asked for") { carrier.handed.count == 1 }
+        XCTAssertEqual(timeout.value, 100)
+        XCTAssertEqual(server.bodies("POST /api/device-source").last!["profile"], profile)
+        XCTAssertEqual(server.bodies("POST /api/device-download").last!["sourceId"], "picked")
+        XCTAssertEqual(store.titles.first!["subtitles"].items.map { $0["lang"] }, ["cs"])
+    }
+
+    func testAProfileThatFindsALibraryFileBecomesThatLibraryTitleAndDropsADuplicate() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        let duplicate = await readyLibraryTitle(store, path: "Films/Film.mp4")
+        server.on("POST /api/device-source", ["kind": "library", "path": "Films/Film.mp4"])
+        libraryHandlers(server, rows: ["Films": libraryFolder("Films"), "Films/Film.mp4": libraryVideo("Films/Film.mp4")])
+        let keeper = keeper(store, server, carrier)
+
+        keeper.keep([["kind": "catalogue", "type": "movie", "id": "tt4", "videoId": "tt4", "title": "Film",
+                      "profile": ["profileId": "p", "revision": 1]]])
+        await until("the duplicate is dropped") { store.titles.count == 1 }
+
+        XCTAssertEqual(store.titles.map(\.id), [duplicate.id])
+        XCTAssertTrue(carrier.handed.isEmpty)
+    }
+
+    func testAnEpisodeGetsTheShowsFolderItsSeasonAndItsOwnStill() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store([
+            ["id": "lib_series", "name": "Shows", "kind": "series"],
+            ["id": "lib_films", "name": "Films", "kind": "movie"],
+        ])
+        let still = "/api/image/still"
+        server.on("GET /api/meta/series/tt9", [
+            "id": "tt9", "type": "series", "name": "Show", "description": "A show.", "year": "2020",
+            "poster": "/api/image/poster", "background": "/api/image/wide",
+            "videos": [["id": "tt9:2:3", "season": 2, "episode": 3, "title": "The Third", "thumbnail": .string(still)]],
+        ])
+        server.on("GET /api/subtitles/series/tt9:2:3", [])
+        for name in ["poster", "wide", "still"] { server.on("GET /api/image/" + name, { _ in Reply(body: Data([1])) }) }
+        server.on("POST /api/device-download", [
+            "url": "/ticket", "filename": "episode.mp4", "converted": false, "size": 20, "duration": 50, "texts": [], "playback": [:],
+        ], status: 201)
+        let keeper = keeper(store, server, carrier)
+
+        keeper.keep([["kind": "catalogue", "type": "series", "id": "tt9", "videoId": "tt9:2:3", "title": "Show",
+                      "year": "2020", "season": 2, "episode": 3, "sourceId": "episode-source"]])
+        await until("the episode is handed over") { carrier.handed.count == 1 }
+
+        let title = store.titles.first!
+        XCTAssertEqual(title.path, "lib_series/Show/Season 02/Show S02E03.mp4")
+        XCTAssertEqual(title.trail.map { $0["path"].words }, ["lib_series", "lib_series/Show", "lib_series/Show/Season 02", title.path])
+        XCTAssertEqual(title.trail.last?["label"], "The Third")
+        XCTAssertEqual(title.trail.last?["episodeName"], "The Third")
+        XCTAssertEqual(title.trail.last?["poster"].words.hasPrefix("/api/library/thumb?kept="), true)
+        XCTAssertEqual(title["identity"]["bound"], ["type": "series", "id": "tt9", "name": "Show", "season": 2, "episode": 3])
+        XCTAssertEqual(title["identity"]["key"], "lib_series/Show")
+    }
+
+    func testAStoredWishGoesOnAfterTheAppStartsAgain() async {
+        let firstServer = FakeServer()
+        firstServer.fail("GET /api/library/browse")
+        let firstCarrier = Carrier()
+        let firstStore = store()
+        let first = keeper(firstStore, firstServer, firstCarrier)
+        first.keep([["kind": "library", "path": "Film/Film.mp4"]])
+        await first.pump()
+        let wish = firstStore.titles.first!["wish"]
+        XCTAssertEqual(wish, ["kind": "library", "path": "Film/Film.mp4"])
+
+        let server = FakeServer()
+        let carrier = Carrier()
+        libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")])
+        let store = PocketStore(root, server: "http://tv.test:8090", account: "ada")
+        let restarted = keeper(store, server, carrier)
+
+        await restarted.resume()
+
+        XCTAssertEqual(carrier.handed.count, 1)
+        XCTAssertEqual(store.titles.first?["wish"], wish)
+    }
+
+    func testCatalogueRefusalsKeepTheirReasonAndDoNotRetry() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        server.on("POST /api/device-source", ["error": "No source", "messageKey": "err.noMatchingSource"], status: 404)
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "catalogue", "type": "movie", "id": "tt404", "videoId": "tt404", "title": "Missing",
+                      "profile": ["profileId": "p", "revision": 1]]])
+        await until("no source is reported") { store.titles.first?.state == .failed }
+        XCTAssertEqual(store.titles.first?.reason, "err.noMatchingSource")
+        XCTAssertEqual(server.bodies("POST /api/device-source").count, 1)
+        XCTAssertTrue(carrier.handed.isEmpty)
+    }
+
+    func testAnUnplayableCatalogueSourceFailsWithTheServersReason() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        server.on("POST /api/device-source", [
+            "kind": "stream", "stream": ["sourceId": "source", "name": "Film", "playable": true],
+            "subtitles": [],
+        ])
+        server.on("GET /api/meta/movie/tt409", ["id": "tt409", "type": "movie", "name": "Film"])
+        server.on("POST /api/device-download", ["error": "Cannot play", "messageKey": "err.pocketUnplayable"], status: 409)
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "catalogue", "type": "movie", "id": "tt409", "videoId": "tt409", "title": "Film",
+                      "profile": ["profileId": "p", "revision": 1]]])
+        await until("the source is refused") { store.titles.first?.state == .failed }
+        XCTAssertEqual(store.titles.first?.reason, "err.pocketUnplayable")
+        XCTAssertEqual(server.bodies("POST /api/device-download").count, 1)
+    }
+
+    func testRoomCountsPromisedSizesAndASmallerNextTitleStillGoes() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        let clock = Box(Date(timeIntervalSince1970: 1_800_000_000))
+        var small = PocketTitle(path: "A/Small.mp4", addedAt: PocketServer.stamp(clock.value))
+        small["wish"] = ["kind": "library", "path": "A/Small.mp4"]
+        clock.value.addTimeInterval(1)
+        var large = PocketTitle(path: "B/Large.mp4", addedAt: PocketServer.stamp(clock.value))
+        large["wish"] = ["kind": "library", "path": "B/Large.mp4"]
+        libraryHandlers(server, rows: [
+            "A": libraryFolder("A"), "A/Small.mp4": libraryVideo("A/Small.mp4").with("label", "Small"),
+            "B": libraryFolder("B"), "B/Large.mp4": libraryVideo("B/Large.mp4").with("label", "Large"),
+        ])
+        let ticket = [
+            "url": "/ticket", "filename": "film.mp4", "converted": false, "duration": 100, "texts": [],
+            "playback": ["mode": "direct", "playlist": false, "offset": 0, "duration": 100, "audioTracks": [], "subtitleTracks": [], "audioTrack": 0,
+                         "subtitleTrack": .null, "quality": .null, "hardware": false, "acceleration": false],
+        ] as [String: JSON]
+        server.on("POST /api/device-download") { request in
+            let title = (try? JSON(data: request.httpBody!))?["title"].words ?? ""
+            return Reply(status: 201, body: JSON.object(ticket.merging(["size": .number(title == "Large" ? 60 : 20)]) { $1 }).data)
+        }
+        let keeper = keeper(store, server, carrier, room: { PocketKeeper.spare + 50 })
+        store.put(small)
+        store.put(large)
+
+        await keeper.resume()
+        await until("the fitting film is handed over") { carrier.handed.count == 1 }
+        let failed = store.titles.first { $0.state == .failed }
+        let loading = store.titles.first { $0.state == .loading }
+        XCTAssertEqual(failed?.reason, "err.noSpace", "\(store.titles)\n\(server.bodies("POST /api/device-download"))")
+        XCTAssertNotNil(loading)
+        XCTAssertEqual(carrier.handed.count, 1)
+    }
+
+    func testAtMostThirtyFilesAreHandedOverAtOnce() async throws {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        var rows: [String: JSON] = ["Films": libraryFolder("Films", count: 31)]
+        var requests: [JSON] = []
+        for number in 1...31 {
+            let path = "Films/\(number).mp4"
+            rows[path] = libraryVideo(path)
+            requests.append(["kind": "library", "path": .string(path)])
+        }
+        libraryHandlers(server, rows: rows, size: 10)
+        let keeper = keeper(store, server, carrier)
+
+        keeper.keep(requests)
+        await until("the carrier has thirty files") { carrier.handed.count == 30 }
+        guard carrier.handed.count == 30 else { return XCTFail("only \(carrier.handed.count) were handed over") }
+        XCTAssertEqual(store.titles.filter { $0.state == .loading }.count, 30)
+        XCTAssertEqual(store.titles.filter { $0.state == .waiting }.count, 1)
+
+        carrier.arrive(carrier.handed[0].id, Data(count: 10), length: 10)
+        await until("the waiting file takes the freed place") { carrier.handed.count == 31 }
+    }
+
+    func testOriginalSizeIsExactAndConvertedSizeIsOnlyAnEstimate() async {
+        for converted in [false, true] {
+            try? FileManager.default.removeItem(at: root)
+            let server = FakeServer()
+            let carrier = Carrier()
+            let store = store()
+            libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")],
+                            size: 100, converted: converted)
+            let keeper = keeper(store, server, carrier)
+            var title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+            title["wish"] = ["kind": "library", "path": "Film/Film.mp4"]
+            store.put(title)
+            title["trail"] = [["kind": "folder", "path": "Film", "name": "Film"], ["kind": "file", "path": "Film/Film.mp4", "label": "Film"]]
+            store.put(title)
+
+            await keeper.pump()
+            await until("the transfer starts") { carrier.handed.count == 1 }
+            guard carrier.handed.count == 1 else { return XCTFail("the transfer did not start") }
+            carrier.arrive(carrier.handed[0].id, Data(count: 90), length: nil)
+            if !converted {
+                for expected in 2...3 {
+                    await until("automatic try \(expected) starts") { carrier.handed.count == expected }
+                    guard carrier.handed.count == expected else { return XCTFail("automatic try \(expected) did not start") }
+                    carrier.arrive(carrier.handed[expected - 1].id, Data(count: 90), length: nil)
+                }
+            }
+            await until("the title settles") { store.title(title.id)?.state == .ready || store.title(title.id)?.state == .failed }
+
+            XCTAssertEqual(store.title(title.id)?.state, converted ? .ready : .failed)
+            if !converted { XCTAssertEqual(store.title(title.id)?.reason, "err.downloadIncomplete") }
+        }
+    }
+
+    func testArrivalChecksPlayabilityAndWritesOnlyNonemptyTextTracksAsVTT() async throws {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")], size: 20)
+        server.on("POST /api/device-download", [
+            "url": "/ticket", "filename": "film.mp4", "converted": false, "size": 20, "duration": 100, "texts": [["lang": "cs"], ["lang": "en"], ["lang": "de", "forced": true]],
+            "playback": ["mode": "direct", "playlist": false, "offset": 0, "duration": 100, "audioTracks": [], "subtitleTracks": [], "audioTrack": 0,
+                         "subtitleTrack": .null, "quality": .null, "hardware": false, "acceleration": false],
+        ], status: 201)
+        let cues = [[PocketCue(start: 1, end: 2, text: "A & <B> --> C\n\nnext")], [], [PocketCue(start: 3661.234, end: 3662.5, text: "late")]]
+        let keeper = keeper(store, server, carrier, look: { _ in PocketLook(playable: true, duration: 99, texts: cues) })
+        var title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["wish"] = ["kind": "library", "path": "Film/Film.mp4"]
+        title["trail"] = [["kind": "file", "path": "Film/Film.mp4", "label": "Film"], ["kind": "file", "path": "Film/Film.mp4", "label": "Film"]]
+        store.put(title)
+
+        await keeper.pump()
+        await until("the transfer starts") { carrier.handed.count == 1 }
+        carrier.arrive(carrier.handed[0].id, Data(count: 20), length: 20)
+        await until("the text tracks are written") { store.title(title.id)?.state == .ready }
+
+        guard let ready = store.title(title.id), ready.state == .ready else { return XCTFail("the title did not become ready") }
+        let folder = store.folder(of: ready.id)
+        XCTAssertEqual(ready["subtitles"].items.map { $0["file"] }, ["text-0.vtt", "text-2.vtt"])
+        XCTAssertEqual(ready["subtitles"].items.map { $0["lang"] }, ["cs", "de"])
+        XCTAssertEqual(ready["subtitles"].items[1]["forced"], true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appending(path: "text-1.vtt").path))
+        let first = try String(contentsOf: folder.appending(path: "text-0.vtt"), encoding: .utf8)
+        XCTAssertEqual(first, "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nA &amp; &lt;B&gt; --&gt; C\nnext\n")
+        let second = try String(contentsOf: folder.appending(path: "text-2.vtt"), encoding: .utf8)
+        XCTAssertEqual(second, "WEBVTT\n\n01:01:01.234 --> 01:01:02.500\nlate\n")
+    }
+
+    func testAFileThatCannotBePlayedFailsAtOnceAndOneCutShortIsFetchedAgain() async {
+        for playable in [true, false] {
+            let server = FakeServer()
+            let carrier = Carrier()
+            let store = store()
+            libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")], size: 20)
+            let keeper = keeper(store, server, carrier, look: { _ in PocketLook(playable: playable, duration: 96, texts: []) })
+            var title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+            title["wish"] = ["kind": "library", "path": "Film/Film.mp4"]
+            title["trail"] = [["kind": "file", "path": "Film/Film.mp4", "label": "Film"]]
+            store.put(title)
+            await keeper.pump()
+            for turn in 1...(playable ? 3 : 1) {
+                await until("transfer \(turn) starts") { carrier.handed.count == turn }
+                carrier.arrive(title.id, Data(count: 20), length: 20)
+            }
+            await until("the invalid file fails") { store.title(title.id)?.state == .failed }
+            XCTAssertEqual(store.title(title.id)?.reason, playable ? "err.downloadIncomplete" : "err.pocketUnplayable")
+            XCTAssertFalse(FileManager.default.fileExists(atPath: store.file(title).path))
+        }
+    }
+
+    private func film(_ source: String, title: String = "Heat") -> JSON {
+        ["kind": "catalogue", "type": "movie", "id": "tt1", "videoId": "tt1", "title": .string(title), "year": "1995", "sourceId": .string(source)]
+    }
+
+    func testAFilmIsKeptOnceWhateverSourceItComesFromAndAnotherSourceReplacesAFailedOne() async {
+        let store = store(), carrier = Carrier(), server = FakeServer()
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([film("one")])
+        keeper.keep([film("two"), film("three", title: "Heat, another name")])
+        XCTAssertEqual(store.titles.map { $0["wish"]["sourceId"] }, ["one"])
+
+        var failed = store.titles[0]
+        failed.state = .failed
+        store.put(failed)
+        keeper.keep([film("two")])
+        XCTAssertEqual(store.titles.map { $0["wish"]["sourceId"] }, ["two"])
+        XCTAssertEqual(store.titles[0].state, .waiting)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.folder(of: failed.id).path))
+    }
+
+    func testASeasonGoesFromItsFirstEpisode() async {
+        let store = store(), carrier = Carrier(), server = FakeServer()
+        server.on("GET /api/meta/series/tt9", ["id": "tt9", "type": "series", "name": "Show", "videos": .array((1...8).map { number in
+            ["id": .string("tt9:1:\(number)"), "season": 1, "episode": .number(Double(number)), "released": number > 6 ? "2999-01-01T00:00:00.000Z" : "2020-01-01T00:00:00.000Z"]
+        })])
+        server.on("GET /api/subtitles/series/tt9%3A1%3A1", [])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "e.mp4", "converted": true, "size": 20, "duration": 50, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([10, 2, 1].map { number in
+            ["kind": "catalogue", "type": "series", "id": "tt9", "videoId": .string("tt9:1:\(number)"), "title": "Show", "season": 1,
+             "episode": .number(Double(number)), "sourceId": .string("source-\(number)")]
+        })
+        await until("all go") { carrier.handed.count == 3 }
+        XCTAssertEqual(server.bodies("POST /api/device-download").map { $0["sourceId"] }, ["source-1", "source-2", "source-10"])
+        XCTAssertEqual(store.titles[0].trail.prefix(2).map { $0["knownCount"] }, [6, 6], "episodes still to come do not count")
+    }
+
+    func testSubtitlesThatCameWithTheSourceAreKeptAndOthersAreAskedForWhenThereAreNone() async {
+        for own in [true, false] {
+            try? FileManager.default.removeItem(at: root)
+            let store = store(), carrier = Carrier(), server = FakeServer()
+            let mine: JSON = own ? [["subtitleId": "own", "lang": "cze"], ["subtitleId": "other", "lang": "fr"]] : []
+            server.on("POST /api/device-source", ["kind": "stream", "stream": ["sourceId": "picked", "subtitles": mine], "subtitles": []])
+            server.on("GET /api/meta/movie/tt1", ["id": "tt1", "type": "movie", "name": "Heat"])
+            server.on("GET /api/subtitles/movie/tt1", [["subtitleId": "asked", "lang": "cs"]])
+            for name in ["own", "asked"] { server.on("GET /api/subtitle/\(name)", { _ in Reply(body: Data(name.utf8)) }) }
+            server.on("POST /api/device-download", ["url": "/ticket", "filename": "h.mp4", "converted": true, "duration": 50, "texts": [], "playback": [:]], status: 201)
+            let keeper = keeper(store, server, carrier)
+            keeper.keep([film("").with("sourceId", .null).with("profile", ["profileId": "p", "revision": 1])])
+            await until("the film goes") { carrier.handed.count == 1 }
+            let place = store.folder(of: store.titles[0].id).appending(path: "subtitle-0.vtt")
+            XCTAssertEqual(store.titles[0]["subtitles"].items.count, 1)
+            XCTAssertEqual(try? String(contentsOf: place, encoding: .utf8), own ? "own" : "asked")
+        }
+    }
+
+    func testAPictureTheServerDidNotHaveYetIsFetchedAtTheNextMeeting() async throws {
+        let store = store(), carrier = Carrier(), server = FakeServer()
+        libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")], size: 20)
+        server.on("GET /api/image/poster", { _ in Reply(status: 404, body: Data()) })
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "library", "path": "Film/Film.mp4"]])
+        await until("the film goes") { carrier.handed.count == 1 }
+        let id = carrier.handed[0].id
+        carrier.arrive(id, Data(count: 20), length: 20)
+        await until("the film is ready") { store.title(id)?.isReady == true }
+        XCTAssertEqual(store.title(id)?.item["poster"], .null)
+
+        server.on("GET /api/image/poster", { _ in Reply(body: Data([7])) })
+        server.on("GET /api/auth/me", ["user": ["id": "u1", "username": "ada", "role": "admin"]])
+        server.on("GET /api/settings", ["trackProgress": true])
+        server.on("GET /api/libraries", [["id": "lib_1", "name": "Films", "type": "movie"]])
+        await keeper.meet()
+        guard let poster = store.title(id)?.item["poster"].text else { return XCTFail("still no poster") }
+        let number = try XCTUnwrap(Int(poster.split(separator: "-").last ?? ""))
+        XCTAssertEqual(try Data(contentsOf: store.folder(of: id).appending(path: PocketServer.pictureFile(number))), Data([7]))
+        XCTAssertEqual(store.title(id)?.isReady, true)
+    }
+
+    func testNothingIsSweptWhileTheRecordsCannotBeReadYet() throws {
+        let store = store()
+        let title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        store.put(title)
+        try Data(count: 10).write(to: store.file(title))
+        let record = store.folder(of: title.id).appending(path: "title.json").path
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: record)
+        XCTAssertEqual(PocketStore(root, server: "http://tv.test:8090", account: "ada").sweep(), 0)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: record)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(title).path))
+    }
+
+    func testAnExpiredLinkIsPreparedAgainOnceByItself() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")], size: 20)
+        server.on("POST /api/device-download", [
+            "url": "/ticket", "filename": "film.mp4", "converted": false, "size": 20, "duration": 100, "texts": [],
+            "playback": ["mode": "direct", "playlist": false, "offset": 0, "duration": 100, "audioTracks": [], "subtitleTracks": [], "audioTrack": 0,
+                         "subtitleTrack": .null, "quality": .null, "hardware": false, "acceleration": false],
+        ], status: 201)
+        let keeper = keeper(store, server, carrier)
+        var title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["wish"] = ["kind": "library", "path": "Film/Film.mp4"]
+        title["trail"] = [["kind": "file", "path": "Film/Film.mp4", "label": "Film"]]
+        store.put(title)
+        await keeper.pump()
+        await until("the first transfer starts") { carrier.handed.count == 1 }
+        carrier.arrive(carrier.handed[0].id, Data(), status: 404)
+        await until("the link is prepared again") { carrier.handed.count == 2 }
+        XCTAssertEqual(server.bodies("POST /api/device-download").count, 2)
+        XCTAssertFalse(carrier.handed[1].resume)
+    }
+
+    func testRemovalCancelsTheTransferDeletesItsFolderAndDropsALaterArrival() async throws {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")], size: 10)
+        let keeper = keeper(store, server, carrier)
+        let title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        var stored = title
+        stored["wish"] = ["kind": "library", "path": "Film/Film.mp4"]
+        stored["trail"] = [["kind": "file", "path": "Film/Film.mp4", "label": "Film"]]
+        store.put(stored)
+        await keeper.pump()
+        await until("the transfer starts") { carrier.handed.count == 1 }
+        guard carrier.handed.count == 1 else { return XCTFail("the transfer did not start") }
+        let folder = store.folder(of: title.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.path))
+
+        keeper.remove([title.id])
+        XCTAssertEqual(carrier.stopped, [title.id])
+        XCTAssertNil(store.title(title.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+
+        carrier.arrive(title.id, Data(count: 10), length: 10)
+        XCTAssertNil(store.title(title.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
+    }
+
+    func testRemovalBeingPreparedLeavesNoFolderAndRemovesProgressAfterItsEventIsSent() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")], size: 10)
+        server.on("POST /api/library/source") { _ in
+            Reply(body: JSON(["sourceId": "source", "subtitles": []]).data)
+        }
+        server.hold("POST /api/library/source")
+        let keeper = keeper(store, server, carrier)
+        var title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["wish"] = ["kind": "library", "path": "Film/Film.mp4"]
+        title["trail"] = [["kind": "file", "path": "Film/Film.mp4", "label": "Film", "titleType": "movie", "titleId": "tt1"]]
+        store.put(title)
+        store.write("progress", ["movie:tt1": ["position": 20, "duration": 100, "updatedAt": "2028-01-01T00:00:00.000Z"]])
+        store.write("events", [["id": "event-1", "kind": "progress", "key": "movie:tt1", "at": "2028-01-01T00:00:00.000Z", "body": ["key": "movie:tt1"]]])
+
+        let pumping = Task { await keeper.pump() }
+        await until("preparation is waiting") { !server.bodies("POST /api/library/source").isEmpty }
+        keeper.remove([title.id])
+        server.release("POST /api/library/source")
+        await pumping.value
+
+        XCTAssertNil(store.title(title.id))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.folder(of: title.id).path))
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 20)
+
+        server.on("POST /api/progress/offline", { request in
+            let body = try! JSON(data: request.httpBody!)
+            let outcomes = ["applied", "older", "invalid"]
+            return Reply(body: JSON(["results": body["events"].items.enumerated().map { at, event in
+                JSON.object(["id": event["id"], "outcome": .string(outcomes[at % outcomes.count])])
+            }]).data)
+        })
+        server.on("GET /api/progress/movie:tt1", .null)
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        server.on("GET /api/libraries", [])
+        server.on("GET /api/languages", [])
+        server.on("GET /api/views", [])
+        await keeper.meet()
+        XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
+    }
+
+    func testSweepDeletesEverythingTheRecordDoesNotNameAndCountsBytesFreed() throws {
+        let store = store()
+        let title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        var known = title
+        known["trail"] = JSON([["kind": "folder", "path": "Film", "name": "Film", "poster": PocketServer.pictureAddress(title.id, 0)],
+                               ["kind": "file", "path": "Film/Film.mp4", "label": "Film"]])
+        known["extension"] = "mkv"
+        known["subtitles"] = [["lang": "cs", "file": "text-0.vtt"]]
+        let place = try store.prepare(title.id)
+        try Data(count: 10).write(to: store.file(known))
+        try Data(count: 20).write(to: place.appending(path: "text-0.vtt"))
+        try Data(count: 30).write(to: place.appending(path: PocketServer.pictureFile(0)))
+        try Data(count: 40).write(to: place.appending(path: "junk"))
+        store.put(known)
+        let invalid = store.folder.appending(path: "titles").appending(path: "unreadable", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: invalid, withIntermediateDirectories: true)
+        try Data(count: 50).write(to: invalid.appending(path: "part"))
+        let unknown = store.folder.appending(path: "titles").appending(path: "unknown", directoryHint: .isDirectory)
+        try FileManager.default.createDirectory(at: unknown, withIntermediateDirectories: true)
+        try Data(count: 60).write(to: unknown.appending(path: "film.mp4"))
+
+        let freed = store.sweep()
+
+        XCTAssertEqual(freed, 150)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: store.file(known).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: place.appending(path: "text-0.vtt").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: place.appending(path: PocketServer.pictureFile(0)).path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: place.appending(path: "junk").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: invalid.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: unknown.path))
+    }
+
+    func testRemovingTheLastTitleLeavesOnlyTheSmallAccountFiles() throws {
+        let store = store()
+        let title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        _ = try store.prepare(title.id)
+        try Data(count: 100).write(to: store.file(title))
+        store.put(title)
+        store.write("account", ["username": "ada"])
+
+        store.remove(title.id)
+
+        let files = FileManager.default.enumerator(at: store.folder, includingPropertiesForKeys: [.isRegularFileKey])!
+            .compactMap { $0 as? URL }
+            .filter { (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true }
+        XCTAssertEqual(Set(files.map { $0.lastPathComponent }), ["account.json", "settings.json", "libraries.json"])
+    }
+
+    func testOfflineEventsAreSentInBatchesOf500AndOnesAddedMeanwhileStay() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        var events: [JSON] = []
+        for number in 1...501 {
+            events.append(["id": .string("event-\(number)"), "kind": "progress", "key": "movie:tt1", "at": "2028-01-01T00:00:00.000Z", "body": ["position": .number(Double(number))]])
+        }
+        store.write("events", .array(events))
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        server.on("GET /api/libraries", [])
+        server.on("GET /api/languages", [])
+        server.on("GET /api/views", [])
+        server.on("GET /api/progress/movie:tt1", .null)
+        server.on("POST /api/progress/offline", { request in
+            let body = try! JSON(data: request.httpBody!)
+            let outcomes = ["applied", "older", "invalid"]
+            return Reply(body: JSON(["results": body["events"].items.enumerated().map { at, event in
+                JSON.object(["id": event["id"], "outcome": .string(outcomes[at % outcomes.count])])
+            }]).data)
+        })
+        let sending = server.bodies("POST /api/progress/offline").count
+        server.hold("POST /api/progress/offline")
+        let keeper = keeper(store, server, carrier)
+
+        let work = Task { await keeper.meet() }
+        await until("the first batch is in flight") { server.bodies("POST /api/progress/offline").count > sending }
+        store.change("events") { _ in [["id": "late", "kind": "progress", "key": "movie:tt1", "at": "2028-01-02T00:00:00.000Z", "body": [:]]] }
+        server.release("POST /api/progress/offline")
+        await work.value
+
+        XCTAssertEqual(server.bodies("POST /api/progress/offline").map { $0["events"].items.count }, [500, 1])
+        XCTAssertEqual(store.read("events").items.map { $0["id"] }, ["late"])
+    }
+
+    func testAnOlderServerWithoutTheOfflineRouteKeepsTheEvents() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        store.write("events", [["id": "event-1", "kind": "progress", "key": "movie:tt1", "at": "2028-01-01T00:00:00.000Z", "body": [:]]])
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        server.on("GET /api/libraries", [])
+        server.on("GET /api/languages", [])
+        server.on("GET /api/views", [])
+        server.on("POST /api/progress/offline", ["error": "missing", "messageKey": "err.notFound"], status: 404)
+        let keeper = keeper(store, server, carrier)
+
+        await keeper.meet()
+
+        XCTAssertEqual(store.read("events").items.map { $0["id"] }, ["event-1"])
+    }
+
+    func testMeetRefreshesPositionsButANewerPocketPositionStays() async {
+        let server = FakeServer()
+        let carrier = Carrier()
+        let store = store()
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        server.on("GET /api/libraries", [])
+        server.on("GET /api/languages", [])
+        server.on("GET /api/views", [])
+        server.on("GET /api/progress/movie:newer", ["position": 60, "duration": 100, "updatedAt": "2028-01-02T00:00:00.000Z"])
+        server.on("GET /api/progress/movie:older", ["position": 30, "duration": 100, "updatedAt": "2027-12-31T00:00:00.000Z"])
+        store.write("progress", [
+            "movie:newer": ["position": 20, "duration": 100, "updatedAt": "2028-01-01T00:00:00.000Z"],
+            "movie:older": ["position": 40, "duration": 100, "updatedAt": "2028-01-02T00:00:00.000Z"],
+        ])
+        for (id, path) in [("newer", "A/Film.mp4"), ("older", "B/Film.mp4")] {
+            var title = PocketTitle(path: path, addedAt: "2026-01-01T00:00:00.000Z")
+            title["trail"] = JSON([["kind": "file", "path": path, "label": "Film", "titleType": "movie", "titleId": id]])
+            title.state = .ready
+            store.put(title)
+        }
+        let keeper = keeper(store, server, carrier)
+
+        await keeper.meet()
+
+        XCTAssertEqual(store.read("progress")["movie:newer"]["position"], 60, "\(server.lines)")
+        XCTAssertEqual(store.read("progress")["movie:older"]["position"], 40)
+    }
+
+    func testListedCarriesTheCatalogueAndEpisodeFieldsThePocketPageReads() {
+        let store = store()
+        var title = PocketTitle(path: "Show/Season 1/Show S01E02.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["trail"] = JSON([
+            ["kind": "folder", "path": "Show", "name": "Show", "catalogName": "Show", "titleType": "series", "titleId": "tt9"],
+            ["kind": "folder", "path": "Show/Season 1", "name": "Season 1", "titleType": "series", "titleId": "tt9"],
+            ["kind": "file", "path": title.path, "label": "The Second", "episodeName": "The Second", "season": 1, "episode": 2,
+             "titleType": "series", "titleId": "tt9"],
+        ])
+        title.state = .loading
+        title["size"] = 25
+        store.put(title)
+        let keeper = keeper(store, FakeServer(), Carrier())
+
+        let row = keeper.listed.items[0]
+        XCTAssertEqual(row["show"], "Show")
+        XCTAssertEqual(row["season"], 1)
+        XCTAssertEqual(row["episode"], 2)
+        XCTAssertEqual(row["titleType"], "series")
+        XCTAssertEqual(row["titleId"], "tt9")
+        XCTAssertEqual(row["size"], 25)
+        XCTAssertEqual(row["received"], 0)
+    }
+
+    func testBrowseShowsHowManyEpisodesAreHereAndHowManyTheServerKnew() throws {
+        let store = store()
+        for number in [1, 4] {
+            var title = PocketTitle(path: "Show/Season 1/Show S01E0\(number).mp4", addedAt: "2026-01-01T00:00:0\(number).000Z")
+            title["trail"] = JSON([
+                ["kind": "folder", "path": "Show", "name": "Show", "fileCount": 10, "knownCount": 10],
+                ["kind": "folder", "path": "Show/Season 1", "name": "Season 1", "fileCount": 10, "knownCount": 10],
+                ["kind": "file", "path": title.path, "label": "Episode", "season": 1, "episode": number, "size": 10],
+            ])
+            title.state = .ready
+            _ = try store.prepare(title.id)
+            try Data(count: 10).write(to: store.file(title))
+            store.put(title)
+        }
+        var duplicate = PocketTitle(path: "Show/Season 1/Show S01E01.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        duplicate["trail"] = JSON([
+            ["kind": "folder", "path": "Show", "name": "Show", "fileCount": 1, "knownCount": 1],
+            ["kind": "folder", "path": "Show/Season 1", "name": "Season 1", "fileCount": 1, "knownCount": 1],
+            ["kind": "file", "path": duplicate.path, "label": "Episode", "season": 1, "episode": 1, "size": 10],
+        ])
+        duplicate.state = .ready
+        _ = try store.prepare(duplicate.id)
+        try Data(count: 10).write(to: store.file(duplicate))
+        store.put(duplicate)
+        let server = PocketServer(store, version: "1")
+
+        let show = json(server.answer(PocketRequest("GET", URL(string: "pocket://phone/api/library/browse")!)))
+        let season = json(server.answer(PocketRequest("GET", URL(string: "pocket://phone/api/library/browse?path=Show")!)))
+
+        XCTAssertEqual(show["items"].items[0]["fileCount"], 2)
+        XCTAssertEqual(show["items"].items[0]["knownCount"], 10)
+        XCTAssertEqual(season["items"].items[0]["fileCount"], 2)
+        XCTAssertEqual(season["items"].items[0]["knownCount"], 10)
+    }
+
+    private func readyLibraryTitle(_ store: PocketStore, path: String) async -> PocketTitle {
+        var title = PocketTitle(path: path, addedAt: "2026-01-01T00:00:00.000Z")
+        title["trail"] = [["kind": "file", "path": .string(path), "label": "Film", "titleType": "movie", "titleId": "tt4"]]
+        title.state = .ready
+        _ = try? store.prepare(title.id)
+        try? Data(count: 10).write(to: store.file(title))
+        store.put(title)
+        return title
+    }
+}

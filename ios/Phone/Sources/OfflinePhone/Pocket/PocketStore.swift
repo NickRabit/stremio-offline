@@ -31,18 +31,32 @@ public final class PocketStore: @unchecked Sendable {
     public func title(_ id: String) -> PocketTitle? { titles.first { $0.id == id } }
 
     public func put(_ title: PocketTitle) {
+        put([title])
+    }
+
+    public func put(_ titles: [PocketTitle]) {
         lock.withLock {
-            var now = all().filter { $0.id != title.id }
-            now.append(title)
-            known = now.sorted { $0.addedAt > $1.addedAt }
-            write(title.record, to: folder(of: title.id).appending(path: "title.json"))
+            let titles = Array(Dictionary(titles.map { ($0.id, $0) }, uniquingKeysWith: { $1 }).values)
+            let fresh = Set(titles.map(\.id))
+            var now = all().filter { !fresh.contains($0.id) }
+            now.append(contentsOf: titles)
+            known = now.sorted(by: Self.inOrder)
+            for title in titles {
+                write(title.record, to: folder(of: title.id).appending(path: "title.json"))
+            }
         }
     }
 
     public func remove(_ id: String) {
+        remove([id])
+    }
+
+    public func remove(_ ids: [String]) {
+        let gone = Set(ids)
         lock.withLock {
-            known = all().filter { $0.id != id }
-            try? FileManager.default.removeItem(at: folder(of: id))
+            known = all().filter { !gone.contains($0.id) }
+            for id in ids { try? FileManager.default.removeItem(at: folder(of: id)) }
+            removeEmptyTitlesDirectory()
         }
     }
 
@@ -50,6 +64,52 @@ public final class PocketStore: @unchecked Sendable {
         lock.withLock {
             (known, lists) = ([], [:])
             try? FileManager.default.removeItem(at: folder)
+        }
+    }
+
+    /// Deletes anything the account no longer has a record for. The record itself names every file allowed in its folder.
+    public func sweep() -> Int {
+        lock.withLock {
+            let manager = FileManager.default
+            let titles = folder.appending(path: "titles", directoryHint: .isDirectory)
+            let entries = (try? manager.contentsOfDirectory(at: titles, includingPropertiesForKeys: nil)) ?? []
+            // After a restart the system may start the app before the first unlock, when records are there but cannot be read.
+            guard !entries.contains(where: { entry in
+                let record = entry.appending(path: "title.json")
+                return manager.fileExists(atPath: record.path(percentEncoded: false)) && (try? Data(contentsOf: record)) == nil
+            }) else { return 0 }
+            var found: [PocketTitle] = []
+            var freed = 0
+            for entry in entries {
+                guard (try? entry.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+                    freed += remove(entry)
+                    continue
+                }
+                guard let title = (try? Data(contentsOf: entry.appending(path: "title.json")))
+                    .flatMap({ try? JSON(data: $0) }).flatMap(PocketTitle.init),
+                      folder(of: title.id).lastPathComponent == entry.lastPathComponent else {
+                    freed += remove(entry)
+                    continue
+                }
+                found.append(title)
+                var named: Set<String> = ["title.json"]
+                if !title.fileName.contains("/"), !title.fileName.contains("\\"), title.fileName != ".." {
+                    named.insert(title.fileName)
+                }
+                for row in title["subtitles"].items {
+                    if let file = row["file"].text, !file.contains("/"), !file.contains("\\"), file != ".." {
+                        named.insert(file)
+                    }
+                }
+                named.formUnion(pictureNames(in: title.record, id: title.id))
+                for inside in (try? manager.contentsOfDirectory(at: entry, includingPropertiesForKeys: nil)) ?? []
+                where !named.contains(inside.lastPathComponent) {
+                    freed += remove(inside)
+                }
+            }
+            known = found.sorted(by: Self.inOrder)
+            removeEmptyTitlesDirectory()
+            return freed
         }
     }
 
@@ -98,9 +158,58 @@ public final class PocketStore: @unchecked Sendable {
         let places = (try? FileManager.default.contentsOfDirectory(at: folder.appending(path: "titles"), includingPropertiesForKeys: nil)) ?? []
         let found = places.compactMap { place in
             (try? Data(contentsOf: place.appending(path: "title.json"))).flatMap { try? JSON(data: $0) }.flatMap(PocketTitle.init)
-        }.sorted { $0.addedAt > $1.addedAt }
+        }.sorted(by: Self.inOrder)
         known = found
         return found
+    }
+
+    /// The newest first, what was asked for at once by name.
+    private static func inOrder(_ one: PocketTitle, _ two: PocketTitle) -> Bool {
+        one.addedAt == two.addedAt ? one.path.localizedStandardCompare(two.path) == .orderedAscending : one.addedAt > two.addedAt
+    }
+
+    private func pictureNames(in value: JSON, id: String) -> Set<String> {
+        var names: Set<String> = []
+        let prefix = "/api/library/thumb?kept=\(id)-"
+        func walk(_ value: JSON) {
+            switch value {
+            case .object(let fields):
+                for child in fields.values { walk(child) }
+            case .array(let rows):
+                for child in rows { walk(child) }
+            case .string(let address) where address.hasPrefix(prefix):
+                let suffix = address.dropFirst(prefix.count)
+                if let number = Int(suffix) { names.insert(PocketServer.pictureFile(number)) }
+            default:
+                break
+            }
+        }
+        walk(value)
+        return names
+    }
+
+    private func remove(_ file: URL) -> Int {
+        let manager = FileManager.default
+        let values = try? file.resourceValues(forKeys: [.isDirectoryKey, .isRegularFileKey, .fileSizeKey])
+        var bytes = 0
+        if values?.isDirectory == true {
+            if let rows = manager.enumerator(at: file, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) {
+                for case let child as URL in rows {
+                    let attributes = try? child.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey])
+                    if attributes?.isRegularFile == true { bytes += attributes?.fileSize ?? 0 }
+                }
+            }
+        } else if values?.isRegularFile == true {
+            bytes = values?.fileSize ?? 0
+        }
+        try? manager.removeItem(at: file)
+        return bytes
+    }
+
+    private func removeEmptyTitlesDirectory() {
+        let titles = folder.appending(path: "titles", directoryHint: .isDirectory)
+        guard let entries = try? FileManager.default.contentsOfDirectory(atPath: titles.path), entries.isEmpty else { return }
+        try? FileManager.default.removeItem(at: titles)
     }
 
     private func write(_ value: JSON, to file: URL) {
@@ -156,7 +265,7 @@ public struct PocketTitle: Equatable, Sendable, Identifiable {
     var showFolder: JSON? {
         guard episode != nil, trail.count > 1 else { return nil }
         let folders = trail.dropLast().filter { $0["kind"].string == "folder" }
-        return folders.last { $0["titleType"].string == "series" } ?? folders.first
+        return folders.first { $0["titleType"].string == "series" } ?? folders.first
     }
 
     /// The key a position is kept under: the title's own when the file is known to be one, else the file's.

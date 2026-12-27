@@ -55,7 +55,7 @@ struct StremioOffline: App {
             language: Locale.preferredLanguages.first ?? "en",
             pockets: { client, account in
                 PocketKeeper(client, PocketStore(URL.applicationSupportDirectory.appending(path: "Pocket"), server: client.address.base, account: account),
-                             carrier: BackgroundCarrier.shared, plays: BackgroundCarrier.plays, room: BackgroundCarrier.room)
+                             carrier: BackgroundCarrier.shared, look: BackgroundCarrier.look, room: BackgroundCarrier.room)
             },
             make: { address in
                 Client(address, transport: Web(agent: agent), store: store, device: device)

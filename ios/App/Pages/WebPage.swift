@@ -261,10 +261,11 @@ final class WebBrowser: NSObject, ObservableObject {
         case "pocket":
             tellPocket()
         case "drop":
-            if let id = body["id"] as? String { session.keeper?.remove(id) }
+            let ids = JSON(body["ids"]).items.compactMap(\.text)
+            session.keeper?.remove(ids)
         case "keep":
-            guard let path = body["path"] as? String, let keeper = session.keeper else { return }
-            Task { await keeper.keep(path) }
+            guard let keeper = session.keeper else { return }
+            keeper.keep(JSON(body["titles"]).items)
         case "session":
             let account = body["account"] as? String
             let again = reported
