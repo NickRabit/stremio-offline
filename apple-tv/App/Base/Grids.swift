@@ -202,12 +202,14 @@ private struct Arrival: ViewModifier {
                 // Stays until the focus is elsewhere, or the system would send it to the rail.
                 if phase == .loading || focus.wrappedValue == .waiting { Color.clear.frame(width: 600, height: 300).focusable().focused(focus, equals: .waiting) }
             }
-            .onChange(of: focus.wrappedValue) { _, now in if let now, now != .waiting { last = now } }
+            .onChange(of: focus.wrappedValue) { _, now in if let now, now != .waiting, now != .retry { last = now } }
             .onChange(of: entered, initial: true) { _, now in
                 arriving = now > 0
                 if now > 0 { go(phase == .loading ? .waiting : phase == .failed ? .retry : last ?? first()) }
             }
             .onChange(of: phase) { _, now in
+                // The button goes when a page is asked for again by itself, and the focus would go to the rail.
+                if now == .loading, focus.wrappedValue == .retry { go(.waiting) }
                 if now != .loading, arriving || [.waiting, .retry].contains(focus.wrappedValue) { go(now == .failed ? .retry : first()) }
             }
     }
@@ -218,6 +220,8 @@ private struct Arrival: ViewModifier {
         guard let spot else { return }
         asking = Task {
             await claim(focus, spot)
+            // What had the focus before may be gone by now.
+            if !Task.isCancelled, focus.wrappedValue == nil, spot != .waiting, let other = first(), other != spot { await claim(focus, other) }
             if !Task.isCancelled, spot != .waiting { arriving = false }
         }
     }

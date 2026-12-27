@@ -282,7 +282,10 @@ import XCTest
             else if step == "leave" { remote.press(.home); Thread.sleep(forTimeInterval: 2) }
             else if step == "return" { app.activate(); Thread.sleep(forTimeInterval: 2) }
             else if step.hasPrefix("=") { try XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: "\(shots)/\(step.dropFirst()).png")) }
-            else if let wait = Double(step) { Thread.sleep(forTimeInterval: wait) }
+            else if let wait = Double(step) {
+                // A runner that only sleeps for ten seconds is ended by the system.
+                RunLoop.current.run(until: Date().addingTimeInterval(wait))
+            }
             else { XCTFail("unknown step \(step)") }
         }
     }
