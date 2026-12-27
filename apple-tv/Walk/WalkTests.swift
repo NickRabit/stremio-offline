@@ -29,6 +29,13 @@ import XCTest
         XCTAssertTrue(focused(text).waitForExistence(timeout: 5), "not on \(text) among \(shown)", line: line)
     }
 
+    /// The card in focus; which one comes first depends on what has been watched.
+    private func card(line: UInt = #line) -> String {
+        let card = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true AND label != '' AND label != 'Home'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "not on a card among \(shown)", line: line)
+        return card.label
+    }
+
     private var shown: [String] {
         app.descendants(matching: .any).matching(NSPredicate(format: "label != ''")).allElementsBoundByIndex.map { ($0.hasFocus ? "> " : "") + $0.label }
     }
@@ -81,7 +88,7 @@ import XCTest
         try open("home")
         see("Continue watching")
         // To the rail and away.
-        stands(on: "Open Movie Night")
+        _ = card()
         press(.menu)
         stands(on: "Home")
         XCTAssertEqual(app.state, .runningForeground)
@@ -210,10 +217,10 @@ import XCTest
 
     func testHomeKeepsTheCardThroughTheRailAndARefresh() throws {
         try open("home")
-        stands(on: "Open Movie Night")
+        let first = card()
         press(.right)
-        let card = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true AND label != ''")).firstMatch.label
-        XCTAssertFalse(card.isEmpty || card.contains("Open Movie Night"), "not on the second card among \(shown)")
+        let card = card()
+        XCTAssertNotEqual(card, first)
         press(.down, .up)
         stands(on: card)
         press(.menu)
