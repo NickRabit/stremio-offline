@@ -53,7 +53,8 @@ extension Client {
     func serverPlace(_ item: ServerItem) async throws -> JSON {
         let state = try await serverState(item.library, item.item)
         guard !state["watched"].isTrue, let position = state["position"].double, position > 0 else { return .null }
-        if let version = item.version, let said = state["mediaSourceId"].text, said != version { return .null }
+        // An older server does not say which version it was; then it belongs to none.
+        if let version = item.version, state["mediaSourceId"].text != version { return .null }
         return ["position": .number(position), "duration": state["duration"], "updatedAt": state["updatedAt"], "mediaSourceId": state["mediaSourceId"]]
     }
 }

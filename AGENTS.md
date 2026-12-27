@@ -27,7 +27,7 @@ The single set of rules for any coding agent working in this repository.
 ## Every client
 
 The product has several clients: the web (`web/`), Android TV (`android-tv/`), Kodi
-(`kodi/`) and Apple TV (`apple-tv/`, not released yet).
+(`kodi/`) and Apple TV (`apple-tv/`, source only).
 
 - A change people can see, or one that alters behaviour, goes to every client it makes
   sense on, in the same pull request where possible. Otherwise the pull request says which
@@ -141,7 +141,7 @@ race by synchronising on events, never by adding a longer timeout or a retry.
 | Cryptography and post-quantum readiness | [docs/post-quantum.md](docs/post-quantum.md) |
 | Licences of what is distributed (FFmpeg, bundled packages) | [docs/licensing.md](docs/licensing.md) |
 | Android TV client: machine setup, build, emulator | [docs/android-tv-development.md](docs/android-tv-development.md) |
-| Apple TV client: scope, player, differences, tests | [docs/apple-tv-spec.md](docs/apple-tv-spec.md) |
+| Apple TV client: scope, player, differences, tests | [docs/apple-tv-spec.md](docs/apple-tv-spec.md), for users [docs/apple-tv.md](docs/apple-tv.md) |
 | Contributor workflow | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 Some working documents are deliberately untracked (see `.gitignore`). Read them

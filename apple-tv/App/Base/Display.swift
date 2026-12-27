@@ -5,6 +5,7 @@ import UIKit
 
 /// The picture mode of the television. A film shown by our own player has to ask for its mode itself.
 @MainActor enum Display {
+    /// The call comes from AVKit without naming anything of it, so the project links AVKit by force. Without it the app crashes here.
     private static var manager: AVDisplayManager? {
         UIApplication.shared.connectedScenes.lazy.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first?.avDisplayManager
     }

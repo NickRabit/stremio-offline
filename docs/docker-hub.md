@@ -38,8 +38,9 @@ public domain ones. No films or addons come with the app.
 - Speaks ten languages.
 
 There are also apps for Mac, Windows, Linux and Android TV that connect to your
-server. New in 0.9.0 is an add-on for Kodi, which this image carries and Kodi installs and
-updates straight from your server. Some details, such as cast and similar titles, need a free TMDB key.
+server, and an add-on for Kodi, which this image carries and Kodi installs and updates
+straight from your server. New in 0.9.12 is an Apple TV app that you build yourself on a
+Mac. Some details, such as cast and similar titles, need a free TMDB key.
 
 ## Screenshots
 
@@ -249,6 +250,7 @@ pulling. Restarting an existing container alone does not download a new image.
 | [Notifications](https://github.com/NickRabit/stremio-offline/blob/main/docs/notifications.md) | Browser notifications and ntfy |
 | [Android TV app](https://github.com/NickRabit/stremio-offline/blob/main/docs/android-tv.md) | Using the app with the remote |
 | [Kodi add-on](https://github.com/NickRabit/stremio-offline/blob/main/docs/kodi.md) | Adding the server's repository to Kodi, installing and updating |
+| [Apple TV app](https://github.com/NickRabit/stremio-offline/blob/main/docs/apple-tv.md) | Building and installing it from a Mac |
 | [Phones and tablets](https://github.com/NickRabit/stremio-offline/blob/main/docs/mobile.md) | Mobile browser and Home Screen setup |
 | [Backup and restore](https://github.com/NickRabit/stremio-offline/blob/main/docs/backup.md) | Preserving and restoring your installation |
 | [Troubleshooting](https://github.com/NickRabit/stremio-offline/blob/main/docs/troubleshooting.md) | Logs and playback diagnostics |

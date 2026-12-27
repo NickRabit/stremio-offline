@@ -32,7 +32,7 @@ extension Client {
     /// How many accounts the device still remembers.
     @discardableResult public func signOut(device all: Bool = false) async throws -> Int { try await json("/api/auth/logout", all ? ["device": true] : [:])["remaining"].int ?? 0 }
     public func settings() async throws -> JSON { try await json("/api/settings") }
-    public func change(_ settings: JSON) async throws -> JSON { try await json("/api/settings", settings, method: "PATCH") }
+    public func change(_ settings: JSON, turn: Int? = nil) async throws -> JSON { try await json("/api/settings", settings, method: "PATCH", turn: turn) }
 
     public func languages() async throws -> [String] { try await json("/api/languages").items.compactMap { $0["code"].text } }
     public func clearSearches() async throws -> JSON { try await json("/api/search/history", method: "DELETE") }

@@ -554,7 +554,7 @@ the key again inside the serialized reset.
 
 ### Signing a TV in with a code
 
-The Android TV app can request a short code instead of having a password typed
+The Android TV and Apple TV apps can request a short code instead of having a password typed
 with the remote. Enter the server address on the TV — the other fields and
 buttons stay closed until the server answers — and select **Sign in with
 phone**. Scan the QR code beside the code with a phone: it opens this server's

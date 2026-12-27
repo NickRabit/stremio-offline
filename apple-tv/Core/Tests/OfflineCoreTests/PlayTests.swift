@@ -560,6 +560,14 @@ private actor Waits {
         XCTAssertEqual(player.badges, ["AAC stereo"])
     }
 
+    func testAacMadeOfAacIsConvertedAsWell() async {
+        let made = Self.stream(0).with("mode", "transcode").with("audioTracks", [["language": "cs", "codec": "aac", "channels": 6]]).with("playing", ["audioCodec": "aac", "audioChannels": 2])
+        for copy: JSON in [["video": false, "audio": false], .null] {
+            let player = await player(made.with("copy", copy), capabilities: ["audioDecode": ["aac"]])
+            XCTAssertTrue(player.sounds[0].label.hasSuffix(english("tv_audio_converted")), player.sounds[0].label)
+        }
+    }
+
     func testThePlayerRemembersItsSpeed() async {
         let player = await player()
         for _ in 0..<9 { player.step(speed: 1) }
@@ -938,6 +946,25 @@ private actor Waits {
         await player.wake()
         XCTAssertEqual(server.bodies("POST /api/playback").count, starts + 1)
         XCTAssertFalse(player.wants)
+    }
+
+    func testAnEpisodeOnItsWayStartsOnceAcrossAQuickReturn() async {
+        let player = await player()
+        engine.happened(.playing(true))
+        engine.happened(.time(700))
+        server.on("DELETE /api/playback/p1", ["ok": true])
+        server.hold("DELETE /api/playback/p1")
+        let going = Task { await player.take(player.order) }
+        await until("the old one ends") { self.server.lines.contains("DELETE /api/playback/p1") }
+        let starts = server.bodies("POST /api/playback").count
+        await player.park()
+        let waking = Task { await player.wake() }
+        await until("started") { self.server.bodies("POST /api/playback").count == starts + 1 }
+        server.release("DELETE /api/playback/p1")
+        await going.value
+        await waking.value
+        await settle()
+        XCTAssertEqual(server.bodies("POST /api/playback").count, starts + 1)
     }
 
     func testAReturnStartsWithoutTheForcedConversion() async {

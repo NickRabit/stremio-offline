@@ -125,7 +125,8 @@ actor ServerTitle {
         for id in wanted {
             // The place goes as well: near the end it alone would count as watched.
             var patch: JSON = seen ? ["watched": true] : ["position": 0, "duration": 0, "final": true]
-            if !seen, states[id]?["watched"].isTrue == true { patch = patch.with("watched", false) }
+            // A season nobody has opened may hold watched ones.
+            if !seen, states[id].map({ $0["watched"].isTrue }) ?? true { patch = patch.with("watched", false) }
             let state = try await client.saveServerState(library, id, patch)
             states[id] = state.isObject ? state : patch
         }

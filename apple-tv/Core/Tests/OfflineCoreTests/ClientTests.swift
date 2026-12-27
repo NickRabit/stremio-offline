@@ -65,6 +65,29 @@ final class ClientTests: XCTestCase {
         XCTAssertFalse(lines.joined().contains("Private") || lines.joined().contains("secret"))
     }
 
+    func testANewSessionTurnsAwayWhatWaitedUnderTheOldOne() async throws {
+        let server = FakeServer()
+        server.on("GET /api/settings", [:], cookies: ["stremio_offline_session=ann"])
+        server.on("PATCH /api/settings", [:])
+        let one = client(server)
+        _ = try await one.settings()
+        let ann = one.turn
+        _ = try await one.settings()
+        XCTAssertEqual(one.turn, ann, "the same session again changes nothing")
+        server.on("GET /api/settings", [:], cookies: ["stremio_offline_session=ben"])
+        _ = try await one.settings()
+        do {
+            _ = try await one.change(["autoplay": false], turn: ann)
+            XCTFail("sent as somebody else")
+        } catch is CancellationError {}
+        XCTAssertFalse(server.lines.contains("PATCH /api/settings"))
+    }
+
+    func testTheJournalKeepsOnlyTheWordsOfOurOwnPaths() {
+        XCTAssertEqual(Client.route("/api/remote-libraries/family/items/family-holiday/state"), "/api/remote-libraries/*/items/*/state")
+        XCTAssertEqual(Client.route("/api/playback/p1/subtitle-sync?a=b"), "/api/playback/*/subtitle-sync")
+    }
+
     func testKnowsWhetherItIsAwayFromHome() async throws {
         let server = FakeServer()
         server.on("GET /api/settings", [:], headers: ["x-network": "away"])

@@ -292,6 +292,43 @@ import XCTest
         XCTAssertNil(page.resume, "the place belongs to the other version")
     }
 
+    func testAPlaceOfAVersionThatCannotBeReadIsSaidBeforeTheFilmStartsOver() async {
+        film([version("far", "i1")])
+        let line = "GET /api/remote-libraries/s/items/i1/state"
+        server.on(line, ["error": "x"], status: 502)
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        page.start()
+        await until("said") { page.notice == english("media_server_state_error") }
+        XCTAssertEqual(orders.count, 0)
+        server.on(line, ["watched": false, "position": 900, "duration": 6000, "mediaSourceId": "v-i1"])
+        page.start()
+        await until("plays") { self.orders.count == 1 }
+        XCTAssertEqual(orders[0].start, 900)
+    }
+
+    func testAPlaceOfAVersionThatStaysUnreadStartsOverWhenAskedAgain() async {
+        film([version("far", "i1")])
+        server.on("GET /api/remote-libraries/s/items/i1/state", ["error": "x"], status: 502)
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        page.start()
+        await until("said") { page.notice != nil }
+        page.start()
+        await until("plays") { self.orders.count == 1 }
+        XCTAssertEqual(orders[0].start, 0)
+    }
+
+    func testAPlaceWithoutAVersionBelongsToNoneOfThem() async {
+        film([version("far", "i1")])
+        server.on("GET /api/remote-libraries/s/items/i1/state", ["watched": false, "position": 900, "duration": 6000])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        page.start()
+        await until("plays") { self.orders.count == 1 }
+        XCTAssertEqual(orders[0].start, 0)
+    }
+
     func testThePlaceOfTheTitleGoesBeforeTheOneOfItsVersion() async {
         film([version("far", "i1")], position: ["position": 600, "duration": 6000])
         let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
@@ -330,6 +367,13 @@ import XCTest
         XCTAssertTrue(page.watched[Episode(2, 1)])
     }
 
+    func testUnmarkingAWholeShowReachesSeasonsNobodyOpened() async {
+        show(["e11": ["watched": false], "e12": ["watched": false], "e21": ["watched": true]])
+        let page = await page(.server(ServerItem("s", "show")))
+        await page.mark(false, nil)
+        XCTAssertEqual(server.bodies("PATCH /api/remote-libraries/s/items/e21/state").first?["watched"], false)
+    }
+
     func testListsAreShownOnceItIsKnownWhichHoldTheTitle() async {
         server.on("GET /api/lists", ["lists": [["id": "l1", "name": "Mine", "own": true, "editable": true]]])
         server.on("GET /api/lists/containing", ["lists": ["l1"]])
@@ -354,6 +398,19 @@ import XCTest
         page.retrySources()
         await until("asked again") { page.sources.count == 1 }
         XCTAssertFalse(page.sourcesFailed)
+    }
+
+    func testANoticeDoesNotHideAnAddonThatFailed() async {
+        film([])
+        server.on("GET /api/stream-sources/movie/tt1", [["key": "one"], ["key": "two"]])
+        server.on("GET /api/streams/movie/tt1?addon=one", [stream("a", kind: "unsupported", ["playable": false, "title": "Set up"])])
+        server.on("GET /api/streams/movie/tt1?addon=two", [], headers: ["x-source-failed": "1"])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("answers") { !page.asking }
+        XCTAssertTrue(page.sourcesFailed)
+        server.on("GET /api/streams/movie/tt1?addon=two", [good])
+        page.start()
+        await until("Play asks again") { self.orders.count == 1 }
     }
 
     func testWhatAnAddonSaysIsShownOnceAndASourceListedTwiceToo() async {

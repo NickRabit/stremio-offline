@@ -127,8 +127,7 @@ public final class SettingsModel {
             var failure: Error?
             do {
                 // A choice that waited belongs to the account that made it.
-                guard client.turn == turn else { throw CancellationError() }
-                let answer = Preferences(answer: try await client.change(.object(values))).raw
+                let answer = Preferences(answer: try await client.change(.object(values), turn: turn)).raw
                 for (field, value) in values {
                     guard let row = writes[field] else { continue }
                     let kept = answer[field]

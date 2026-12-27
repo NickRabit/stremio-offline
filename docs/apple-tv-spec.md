@@ -5,6 +5,7 @@ counterpart and runs in the tvOS 26.5 simulator against a server of ours. It has
 Apple TV 4K (2nd generation), where films play; what only such a device can show is
 [still open](#only-a-real-apple-tv-can-show).
 This file owns the scope and the contracts of the client in [`apple-tv/`](../apple-tv/).
+How to install and use it is in [apple-tv.md](apple-tv.md).
 
 ## Outcome
 
@@ -247,13 +248,14 @@ apple-tv/
   StremioOffline.xcodeproj
 ```
 
-No outside package.
+No outside package. AVKit is linked by force: the only thing the app takes from it is a property
+of the window, which the linker does not see, and without the library the first film crashes.
 
 | What | How |
 | --- | --- |
 | Rules | `swift test` in `apple-tv/Core`, on a Mac without a simulator. Also says when the generated files are out of date |
 | Playing | The same with `--filter LiveTests` and `ATV_SERVER` and `ATV_COOKIES` (a file with the session) set. Plays files of a running server with the system player |
-| Pages and focus | The `Walk` tests of the Xcode project in a tvOS simulator, with `TEST_RUNNER_ATV_SERVER` and `TEST_RUNNER_ATV_COOKIES` |
+| Pages and focus | The `Walk` tests of the Xcode project in a tvOS simulator, with `TEST_RUNNER_ATV_SERVER` and `TEST_RUNNER_ATV_COOKIES`. Those about late answers need `TEST_RUNNER_ATV_SLOW`, an address where the lists and the search answer after some seconds, and are skipped without it |
 | Pictures | `testTour` presses the keys in `TEST_RUNNER_ATV_TOUR` and keeps a picture for every `=name` |
 
 A debug build started with `ATV_OPEN` opens a section (`library`) or a title (`movie/tt1254207`) at

@@ -120,6 +120,11 @@ public final class Client: @unchecked Sendable {
     }
 
     public func request(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20) throws -> URLRequest {
+        try asked(path, body, method: method, timeout: timeout).request
+    }
+
+    /// The request with the account it goes out under. One that waited for its turn names the account it is meant for.
+    private func asked(_ path: String, _ body: JSON?, method: String?, timeout: TimeInterval, turn: Int? = nil) throws -> (request: URLRequest, turn: Int) {
         guard let url = address.url(path) else { throw ApiError.foreign }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
@@ -129,15 +134,16 @@ public final class Client: @unchecked Sendable {
             request.httpBody = body.data
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let known = lock.withLock { cookies }
+        let (known, now) = lock.withLock { (cookies, epoch) }
+        if let turn, turn != now { throw CancellationError() }
         if !known.isEmpty {
             request.setValue(known.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: "; "), forHTTPHeaderField: "Cookie")
         }
-        return request
+        return (request, now)
     }
 
-    public func data(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20) async throws -> Data {
-        try await reply(path, body, method: method, timeout: timeout).body
+    public func data(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, turn: Int? = nil) async throws -> Data {
+        try await reply(path, body, method: method, timeout: timeout, turn: turn).body
     }
 
     /// Subtitles the server is still reading out of the file, or the address they have moved to.
@@ -147,9 +153,8 @@ public final class Client: @unchecked Sendable {
         return (String(decoding: reply.body, as: UTF8.self), reply.headers["x-sidecar-coverage"].flatMap(Double.init) ?? -.infinity, reply.headers["x-sidecar-complete"] == "1", nil)
     }
 
-    private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = [], readingBody: Bool = true) async throws -> Reply {
-        let request = try request(path, body, method: method, timeout: timeout)
-        let asked = lock.withLock { epoch }
+    private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = [], readingBody: Bool = true, turn: Int? = nil) async throws -> Reply {
+        let (request, asked) = try asked(path, body, method: method, timeout: timeout, turn: turn)
         let reply: Reply
         do {
             reply = try await transport.send(request, readingBody: readingBody)
@@ -184,6 +189,8 @@ public final class Client: @unchecked Sendable {
             let gone = pair[1].isEmpty || parts.count > 1 && parts[1].lowercased().replacingOccurrences(of: " ", with: "").contains("max-age=0")
             cookies[pair[0]] = gone ? nil : pair[1]
         }
+        // What waits to be sent must not go out under a session that came with this answer.
+        if cookies[Self.sessionCookie] != before[Self.sessionCookie] { epoch += 1 }
         if cookies != before { store?.save(address.base, cookies) }
     }
 
@@ -194,8 +201,8 @@ public final class Client: @unchecked Sendable {
         do { return try JSON(data: reply.body) } catch { throw ApiError.notTheApp }
     }
 
-    public func json(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20) async throws -> JSON {
-        let data = try await data(path, body, method: method, timeout: timeout)
+    public func json(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, turn: Int? = nil) async throws -> JSON {
+        let data = try await data(path, body, method: method, timeout: timeout, turn: turn)
         if data.isEmpty { return .null }
         do { return try JSON(data: data) } catch {
             journal.note("WARN", "\(method ?? (body == nil ? "GET" : "POST")) \(Self.route(path)) answered something else", ["key": ApiError.notTheApp.key])
@@ -209,8 +216,18 @@ public final class Client: @unchecked Sendable {
 
     /// The path without what names a title, a file or an account.
     static func route(_ path: String) -> String {
-        path.prefix { $0 != "?" }.split(separator: "/").map { part in "/" + (part.allSatisfy { $0.isASCII && $0.isLowercase || $0 == "-" } ? String(part) : "*") }.joined()
+        path.prefix { $0 != "?" }.split(separator: "/").map { "/" + (words.contains($0) ? String($0) : "*") }.joined()
     }
+    /// The words of our own paths. Anything else may be a name.
+    private static let words = Set("""
+        account addons api at auth avatar browse by-meta bulk bundle cancel catalog catalogs client client-log code
+        connect containing delay device downloads episodes escalate everywhere extras favorites film-series filter fit follows forget history
+        home inspect intro-segments items key languages layout libraries library limit list lists local-streams login logout me
+        members meta movie next page pair person personal pin ping playback playing poll position prepare presets
+        preview profiles progress ratings remote-libraries resume retry rows run search searchable season seasons seek series settings
+        shuffle sidecar source source-profiles sources start state status stream-sources streams subtitle subtitle-sync subtitles switch sync timing title
+        title-status track trackers trakt watched watchlist
+        """.split { $0.isWhitespace })
 }
 
 /// What this device alone remembers.

@@ -69,6 +69,8 @@ public final class TitleModel {
     private var sourcesAway = false
     /// Where the film stopped could not be read, which is not the same as nowhere: playing from the start would write over it.
     private var placeUnread = false
+    /// Versions whose own server did not say where they were left.
+    private var unreadVersions: Set<ServerItem> = []
     private var placeAway = false
     /// The person was told, so the next press plays from the start.
     private var saidUnread = false
@@ -174,12 +176,15 @@ public final class TitleModel {
     /// The server is away, and what it did not say is worth asking for again.
     public var away: Bool { titleAway || placeAway || sourcesAway && chosen == nil }
     /// Everything was read.
-    public var isWhole: Bool { phase == .ready && !titleAway && !placeUnread && !sourcesAway && !asking }
+    public var isWhole: Bool { phase == .ready && !titleAway && !placeUnread && unreadVersions.isEmpty && !sourcesAway && !asking }
 
     /// The server is back. What the person chose meanwhile stays.
     public func again() async {
         if titleAway { return await load() }
-        if placeUnread { readPlace() }
+        if placeUnread { readPlace() } else if !unreadVersions.isEmpty {
+            unreadVersions = []
+            readVersion()
+        }
         if sourcesAway, chosen == nil { retrySources() }
     }
 
@@ -242,7 +247,7 @@ public final class TitleModel {
         do {
             let known = try await backend.position(at)
             if mine == reads {
-                (position, placeUnread, placeAway, saidUnread, places) = (known, false, false, false, [:])
+                (position, placeUnread, placeAway, saidUnread, places, unreadVersions) = (known, false, false, false, [:], [])
                 readVersion()
             }
         } catch let error as ApiError {
@@ -254,17 +259,18 @@ public final class TitleModel {
     /// Reads the place of the version Play is about, when the title has none; says whether there is one to wait for.
     @discardableResult private func readVersion() -> Bool {
         guard let backend, backend.inCatalogue, !placeUnread, let source = current, let item = source.item, !item.library.isEmpty, !item.item.isEmpty,
-              !Sources.position(position, for: source).isObject, places[item] == nil else { return false }
+              !Sources.position(position, for: source).isObject, places[item] == nil, !unreadVersions.contains(item) else { return false }
         guard readingVersion != item else { return true }
         readingVersion = item
         Task { [reads] in
-            let place = (try? await client.serverPlace(item)) ?? .null
+            var place: JSON? = .null
+            do { place = try await client.serverPlace(item) } catch { if (error as? ApiError)?.status != 404 { place = nil } }
             if readingVersion == item { readingVersion = nil }
             guard reads == self.reads else {
                 if !readingPosition { readVersion() }
                 return
             }
-            places[item] = place
+            if let place { places[item] = place } else { unreadVersions.insert(item) }
             proceed()
         }
         return true
@@ -446,7 +452,7 @@ public final class TitleModel {
         asking = !search.done
         silent = search.silent
         sourcesAway = search.done && search.isAway
-        sourcesFailed = search.done && search.raws.isEmpty && (search.failure != nil || !silent.isEmpty)
+        sourcesFailed = search.done && everySource.isEmpty && (search.failure != nil || !silent.isEmpty)
         if phase == .ready, !readingPosition { readVersion() }
         proceed()
     }
@@ -460,6 +466,7 @@ public final class TitleModel {
 
     /// OK on a source only chooses it; Play starts it.
     public func choose(_ source: Source) {
+        if chosenId != source.id { saidUnread = false }
         chosenId = source.id
         panelOpen = false
         if !readingPosition { readVersion() }
@@ -471,8 +478,9 @@ public final class TitleModel {
     public func start(beginning: Bool = false) {
         self.beginning = beginning
         (play, pressed) = (.waiting, now())
-        if raws.isEmpty, !asking { retrySources() }
+        if everySource.isEmpty, !asking { retrySources() }
         if placeUnread, !readingPosition { readPlace() }
+        unreadVersions = []
         waiting?.cancel()
         waiting = Task { [weak self] in
             while !Task.isCancelled, let self, play == .waiting {
@@ -507,7 +515,7 @@ public final class TitleModel {
         }
         if !beginning, readVersion() { return }
         cancelPlay()
-        if placeUnread, !beginning, !saidUnread {
+        if placeUnread || source.item.map(unreadVersions.contains) == true, !beginning, !saidUnread {
             saidUnread = true
             refused()
             return say(texts("media_server_state_error"))

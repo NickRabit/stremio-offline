@@ -879,11 +879,12 @@ public final class PlayerModel {
         let before = self.order.keeper, last = last
         shown = false
         turn += 1
+        let mine = turn
         moves?.cancel()
         question?.cancel()
         (moves, changes, starting, loading) = (nil, nil, true, true)
         engine.pause()
-        self.order = order
+        (self.order, position) = (order, order.start)
         (refills, self.before) = (0, order.start)
         (converted, repacked, restartedAt, renewing, forced, hasEnded, trigger) = (false, false, nil, false, false, false, UpNextTrigger())
         (timing, timings, again, spare, cues, cue) = (.none, [:], nil, (nil, Cues()), Cues(), "")
@@ -897,11 +898,13 @@ public final class PlayerModel {
         if case .addon(let id) = subtitle, !addonTracks.contains(where: { $0["subtitleId"].string == id }) { subtitle = .off }
         // An episode that comes while the app is away waits for its return.
         if parked {
-            (position, starting) = (order.start, false)
+            starting = false
             return await before.finish(last)
         }
         // The new playback is ready, so the old one ends beside it.
         if prepared == nil { await before.finish(last) } else { Task { await before.finish(last) } }
+        // The app left meanwhile; its return starts the film.
+        guard mine == turn else { return }
         await begin(at: order.start, prepared: prepared)
     }
 
@@ -917,7 +920,11 @@ public final class PlayerModel {
     }
     /// The track that is heard may be converted even when the television knows its codec; the server says what it sends.
     private func isDecoded(_ index: Int, _ codec: JSON) -> Bool {
-        if index == sound, path != "direct", let sent = descriptor["playing"]["audioCodec"].text { return sent == codec.string }
+        if index == sound, path != "direct" {
+            if case .bool(let copied) = descriptor["copy"]["audio"] { return copied }
+            let sent = descriptor["playing"], channels = descriptor["audioTracks"].items[index]["channels"].int
+            if let made = sent["audioCodec"].text { return made == codec.string && (channels == nil || sent["audioChannels"].int == nil || sent["audioChannels"].int == channels) }
+        }
         return capabilities["audioDecode"].items.contains(codec)
     }
     /// The language of what is heard, short enough for a button.
