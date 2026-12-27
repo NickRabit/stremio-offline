@@ -131,6 +131,8 @@ public final class PlayerModel {
     private var wishes = 0
     /// Changes of the server's playback follow one another; each answer describes the whole of it.
     private var changes: Task<Void, Never>?
+    /// The subtitles asked for while the server still works on them.
+    private var coming: Track.Kind?
     /// The next film was asked for and has not come yet.
     private var advancing = false
     /// From where to where the server has read the subtitles of the file.
@@ -185,6 +187,7 @@ public final class PlayerModel {
         let mine = turn
         moves?.cancel()
         (loading, trouble, position, moving, moves, starting, stranded, steppedFrom, forgotten) = (true, nil, place, place, nil, true, nil, nil, false)
+        (changes, coming) = (nil, nil)
         await readAddonSubtitles()
         guard mine == turn, !closed else { return }
         var left = waits[...], made = prepared
@@ -329,7 +332,7 @@ public final class PlayerModel {
         streamStart = made["playlist"].isTrue ? made["streamStart"].double ?? serverOffset : 0
         duration = made["duration"].double ?? duration
         (moving, loading, trouble, stranded) = (place, true, nil, nil)
-        if case .addon = subtitle {} else {
+        if case .addon = subtitle {} else if let coming { subtitle = coming } else {
             subtitle = made["subtitleTrack"].int.map { .embedded($0) } ?? .off
             // An addon fills only the gap the file left.
             if fresh, subtitle == .off, made["sidecarUrl"].text == nil, !understood, let own = addonTrack(wantedSubtitles ?? []) { subtitle = .addon(own) }
@@ -843,7 +846,7 @@ public final class PlayerModel {
         turn += 1
         moves?.cancel()
         question?.cancel()
-        (moves, starting, loading) = (nil, true, true)
+        (moves, changes, starting, loading) = (nil, nil, true, true)
         engine.pause()
         self.order = order
         (refills, self.before) = (0, order.start)
@@ -971,8 +974,9 @@ public final class PlayerModel {
     public func choose(_ track: Track.Kind) async {
         switch track {
         case .sound(let index):
-            guard index != sound else { return }
-            if !isStream, engine.takeSound(index) { descriptor = descriptor.with("audioTrack", .number(Double(index))) } else { await change(["audio": .number(Double(index))]) }
+            if !isStream, index == sound || engine.takeSound(index) { return descriptor = descriptor.with("audioTrack", .number(Double(index))) }
+            // What is playing is known only after the choices before this one.
+            await change(["audio": .number(Double(index))]) { [self] in index != sound }
         case .off, .embedded:
             let before = (subtitle, cues, automatic)
             (subtitle, automatic) = (track, false)
@@ -981,7 +985,10 @@ public final class PlayerModel {
             if case .embedded(let index) = track { body = ["subtitle": .number(Double(index))] }
             // The server draws nothing: a subtitle an addon gave is only ours to take away.
             if case .addon = before.0, track == .off, descriptor["subtitleTrack"].int == nil { reading?.cancel(); return }
-            if await !change(body), subtitle == track { (subtitle, cues, automatic) = before }
+            coming = track
+            let done = await change(body)
+            if coming == track { coming = nil }
+            if !done, subtitle == track { (subtitle, cues, automatic) = before }
         case .addon(let id):
             automatic = false
             await take(subtitle: id)
@@ -990,15 +997,15 @@ public final class PlayerModel {
 
     /// Shows a subtitle of an addon. One of the file the server draws has to go first.
     private func take(subtitle id: String) async {
-        subtitle = .addon(id)
+        (subtitle, coming) = (.addon(id), nil)
         (cues, cue, again) = (Cues(), "", nil)
         if descriptor["subtitleTrack"].int != nil, await change(["subtitle": nil]) { return }
         readSubtitles()
     }
 
-    @discardableResult private func change(_ body: JSON) async -> Bool {
+    @discardableResult private func change(_ body: JSON, when needed: @escaping @MainActor () -> Bool = { true }) async -> Bool {
         let mine = turn
-        return await inTurn { [self] in mine == turn && !closed ? await send(body, mine) : true }
+        return await inTurn { [self] in mine == turn && !closed && needed() ? await send(body, mine) : true }
     }
 
     private func inTurn<Value: Sendable>(_ work: @escaping @MainActor () async -> Value) async -> Value {
@@ -1016,7 +1023,7 @@ public final class PlayerModel {
             let made = try await client.track(id, body.with("time", .number(place)))
             guard mine == turn, !closed else { return true }
             if made["url"] == url {
-                if taken { seek(place) }
+                if taken, wished == wishes { seek(place) }
                 // Only a subtitle changed; the picture goes on.
                 descriptor = made
                 if made["subtitleIds"].isObject { addonIds = made["subtitleIds"] }
@@ -1029,7 +1036,7 @@ public final class PlayerModel {
         } catch {
             if mine == turn {
                 say(texts("player_track_kept"))
-                if taken { seek(place) }
+                if taken, wished == wishes { seek(place) }
             }
             return false
         }

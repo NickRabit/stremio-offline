@@ -75,6 +75,10 @@ public final class TitleModel {
     private var picked: Source?
     /// The stored position of the episode is still being read.
     private var readingPosition = false
+    private var reads = 0
+    /// The last player storing where it stopped, and how many returns from one still wait for that.
+    private var closing: Task<Void, Never>?
+    private var returning = 0
     private var pressed = Date.distantPast
     /// The order at home, when the one for away is in force and nobody chose another.
     private var homeOrder: Order?
@@ -229,13 +233,23 @@ public final class TitleModel {
 
     /// Reads again what a play may have changed.
     public func refresh() async {
+        await readPlaces()
+        await readMarks()
+    }
+
+    private func readPlaces() async {
         guard let backend, phase == .ready else { return }
-        let before = episode
-        if backend.inCatalogue { played = [] }
-        // Marks and bars of these come from the answers to single questions, so they are asked first.
-        for at in played.subtracting([episode]) { _ = try? await backend.position(at) }
+        let before = episode, mine = reads
+        // Marks and bars outside the catalogue come from the answers to single questions, so these are asked first.
+        let earlier = backend.inCatalogue ? [] : played.subtracting([episode])
         played = []
-        if before == episode, let known = try? await backend.position(episode), before == episode { position = known }
+        for at in earlier { _ = try? await backend.position(at) }
+        // The place of an episode chosen since then is on its way already.
+        if !readingPosition, let known = try? await backend.position(before), mine == reads { position = known }
+    }
+
+    private func readMarks() async {
+        guard let backend, phase == .ready else { return }
         if let seen = try? await backend.watched() { watched = seen }
         if let known = try? await backend.positions(season) { positions = known }
         await status?.load()
@@ -243,12 +257,15 @@ public final class TitleModel {
 
     /// The player has closed. Play waits until it has stored where the film stopped.
     public func returned(after closing: Task<Void, Never>?) async {
-        readingPosition = true
+        let mine = reads, folder = backend as? LocalFolderBackend
+        self.closing = closing
+        returning += 1
         await closing?.value
-        await refresh()
-        readingPosition = false
+        await readPlaces()
+        if folder != nil { await readMarks() }
+        returning -= 1
         // A folder of files goes on to what is not finished, or stays at its last episode.
-        if let backend = backend as? LocalFolderBackend, let at = episode, hasSeen(at) {
+        if mine == reads, let backend = folder, let at = episode, hasSeen(at) {
             let rest = series.regular.drop { $0.at != at }.dropFirst() + series.episodes(0)
             if let next = rest.first(where: { !hasSeen($0.at) })?.at ?? backend.entries.last?.at, next != at {
                 pick(next)
@@ -256,6 +273,7 @@ public final class TitleModel {
             }
         }
         proceed()
+        if folder == nil { await readMarks() }
     }
 
     /// Finished, by a mark or by how far it was played where there are no marks.
@@ -279,9 +297,13 @@ public final class TitleModel {
         (episode, chosenId, position, before, queued, readingPosition) = (at, nil, .null, nil, nil, true)
         filter = SourceFilter()
         search()
-        Task {
+        reads += 1
+        Task { [reads, closing] in
+            await closing?.value
             let known = try? await backend.position(at)
-            if episode == at { (position, readingPosition) = (known ?? .null, false) }
+            guard reads == self.reads else { return }
+            (position, readingPosition) = (known ?? .null, false)
+            proceed()
         }
     }
 
@@ -365,7 +387,7 @@ public final class TitleModel {
     }
 
     private func proceed() {
-        guard play == .waiting, !readingPosition, let backend, let search = searches[episode?.code ?? ""] else { return }
+        guard play == .waiting, !readingPosition, returning == 0, let backend, let search = searches[episode?.code ?? ""] else { return }
         let all = everySource
         guard chosen != nil || search.done || current != nil && now().timeIntervalSince(pressed) >= SourceSearch.patience else { return }
         guard let source = current, let keeper = backend.keeper(episode, source) else {
@@ -381,19 +403,14 @@ public final class TitleModel {
         picked = chosen ?? (before.map { $0.addonKey == source.addonKey } == true ? source : nil)
         let stored = Sources.position(position, for: source), at = stored["position"].double ?? 0
         begin(PlayOrder(source: source, start: !beginning && resumable(at, stored["duration"].double ?? 0) ? at : 0, name: name, line: episodeLine, poster: poster,
-                        key: key(source, backend), kind: backend.title.kind, videoId: subtitleId,
+                        key: backend.key(episode, source), kind: backend.title.kind, videoId: subtitleId,
                         keeper: keeper, episode: episode))
-    }
-
-    /// What plays, by its title or by the file of a folder.
-    private func key(_ source: Source, _ backend: any TitleBackend) -> String {
-        backend is LocalFolderBackend ? source.path.map { "file:" + $0 } ?? backend.key(episode) : backend.key(episode)
     }
 
     /// The same film or episode from another source.
     public func order(_ source: Source, from start: Double) -> PlayOrder? {
         guard let backend, let keeper = backend.keeper(episode, source) else { return nil }
-        return PlayOrder(source: source, start: start, name: name, line: episodeLine, poster: poster, key: key(source, backend), kind: backend.title.kind,
+        return PlayOrder(source: source, start: start, name: name, line: episodeLine, poster: poster, key: backend.key(episode, source), kind: backend.title.kind,
                          videoId: subtitleId, keeper: keeper, episode: episode)
     }
 
@@ -449,8 +466,8 @@ public final class TitleModel {
         }
     }
 
-    public func finish() async { await change { try await $0.finish(self.episode, name: self.name, poster: self.poster) } }
-    public func forget() async { await change { try await $0.forget(self.episode, also: self.isSeries ? [] : self.card?.forgetKeys ?? []) } }
+    public func finish() async { await change { try await $0.finish(self.episode, self.current, name: self.name, poster: self.poster) } }
+    public func forget() async { await change { try await $0.forget(self.episode, self.current, also: self.isSeries ? [] : self.card?.forgetKeys ?? []) } }
 
     /// Marks one episode, or a whole season.
     public func mark(_ seen: Bool, _ at: Episode?, season: Int? = nil) async {

@@ -19,15 +19,17 @@ public protocol TitleBackend: Sendable {
     func positions(_ season: Int?) async throws -> [JSON]
     func position(_ at: Episode?) async throws -> JSON
     func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched
-    /// Marks the film or the episode as finished, so that it leaves Continue watching.
-    func finish(_ at: Episode?, name: String, poster: String?) async throws
+    /// Marks the film or the episode as finished, so that it leaves Continue watching. `source` is the version Play is about.
+    func finish(_ at: Episode?, _ source: Source?, name: String, poster: String?) async throws
     /// Takes the position away and the mark with it.
-    func forget(_ at: Episode?, also keys: [String]) async throws
+    func forget(_ at: Episode?, _ source: Source?, also keys: [String]) async throws
     func starred() async throws -> Bool
     func star(_ wanted: Bool, name: String, poster: String?) async throws
     func sources(_ at: EpisodeInfo?, name: String) -> [SourceSearch.Question]
     /// The key a position is stored under.
     func key(_ at: Episode?) -> String
+    /// The same for one version, where every version has a place of its own.
+    func key(_ at: Episode?, _ source: Source?) -> String
     /// Under what a play of the title is remembered.
     func keeper(_ at: Episode?, _ source: Source) -> PlayKeeper?
 }
@@ -37,8 +39,9 @@ extension TitleBackend {
     public func filmSeries() async throws -> JSON { .null }
     public func seasonRatings(_ season: Int) async throws -> JSON { .null }
 
-    public func finish(_ at: Episode?, name: String, poster: String?) async throws { _ = try await mark(true, at, season: nil) }
-    public func forget(_ at: Episode?, also keys: [String]) async throws { _ = try await mark(false, at, season: nil) }
+    public func finish(_ at: Episode?, _ source: Source?, name: String, poster: String?) async throws { _ = try await mark(true, at, season: nil) }
+    public func forget(_ at: Episode?, _ source: Source?, also keys: [String]) async throws { _ = try await mark(false, at, season: nil) }
+    public func key(_ at: Episode?, _ source: Source?) -> String { key(at) }
 
     public func key(_ at: Episode?) -> String {
         at.map { "\(title.kind):\(title.id):\($0.season):\($0.number)" } ?? "\(title.kind):\(title.id)"
@@ -86,8 +89,8 @@ public struct CatalogueBackend: TitleBackend {
         Watched(try await client.mark(title, watched: watched, season: at?.season ?? season, episode: at?.number))
     }
 
-    public func finish(_ at: Episode?, name: String, poster: String?) async throws { try await client.finish(key(at), name: name, poster: poster) }
-    public func forget(_ at: Episode?, also keys: [String]) async throws { try await client.forget(Array(Set([key(at)] + keys)).sorted()) }
+    public func finish(_ at: Episode?, _ source: Source?, name: String, poster: String?) async throws { try await client.finish(key(at), name: name, poster: poster) }
+    public func forget(_ at: Episode?, _ source: Source?, also keys: [String]) async throws { try await client.forget(Array(Set([key(at)] + keys)).sorted()) }
 
     public func starred() async throws -> Bool {
         try await client.starred().items.contains { $0["key"].string == "\(title.kind):\(title.id)" || $0["type"].string == title.kind && $0["id"].string == title.id }
@@ -161,8 +164,8 @@ public struct FileBackend: TitleBackend {
     public func positions(_ season: Int?) async throws -> [JSON] { [] }
     public func position(_ at: Episode?) async throws -> JSON { try await client.position("file:" + path) }
     public func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched { Watched(["enabled": false]) }
-    public func finish(_ at: Episode?, name: String, poster: String?) async throws { try await client.finish(key(at), name: name, poster: poster) }
-    public func forget(_ at: Episode?, also keys: [String]) async throws { try await client.forget(Array(Set([key(at)] + keys)).sorted()) }
+    public func finish(_ at: Episode?, _ source: Source?, name: String, poster: String?) async throws { try await client.finish(key(at), name: name, poster: poster) }
+    public func forget(_ at: Episode?, _ source: Source?, also keys: [String]) async throws { try await client.forget(Array(Set([key(at)] + keys)).sorted()) }
     public func starred() async throws -> Bool { false }
     public func star(_ wanted: Bool, name: String, poster: String?) async throws {}
 
@@ -252,7 +255,9 @@ struct LocalFolderBackend: TitleBackend {
     }
     private func place(_ at: Episode?) -> JSON {
         let file = file(at), known = places[file]
-        return known.isObject ? known.with("key", .string("file:" + file)).with(Sources.ownFile, .string(file)) : .null
+        guard known.isObject, let entry = entry(at) else { return .null }
+        let each = Dictionary(entry.copies.map { ($0, places[$0]) }, uniquingKeysWith: { one, _ in one }).filter(\.value.isObject)
+        return known.with("key", .string("file:" + file)).with(Sources.ownFile, .string(file)).with(Sources.ownFiles, .object(each))
     }
 
     /// The first episode that is not finished, or the last one.
@@ -278,8 +283,8 @@ struct LocalFolderBackend: TitleBackend {
         return place(at)
     }
     func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched { Watched(["enabled": false]) }
-    func finish(_ at: Episode?, name: String, poster: String?) async throws { try await client.finish(key(at), name: name, poster: poster) }
-    func forget(_ at: Episode?, also keys: [String]) async throws { try await client.forget(Array(Set((entry(at)?.copies ?? []).map { "file:" + $0 } + keys)).sorted()) }
+    func finish(_ at: Episode?, _ source: Source?, name: String, poster: String?) async throws { try await client.finish(key(at, source), name: name, poster: poster) }
+    func forget(_ at: Episode?, _ source: Source?, also keys: [String]) async throws { try await client.forget(Array(Set([key(at, source)] + keys)).sorted()) }
     func starred() async throws -> Bool { false }
     func star(_ wanted: Bool, name: String, poster: String?) async throws {}
 
@@ -287,21 +292,29 @@ struct LocalFolderBackend: TitleBackend {
         guard let entry = entry(at?.at) else { return [] }
         let client = client
         return [{
-            var found: [JSON] = []
+            var found: [JSON] = [], failure: ApiError?
             for start in stride(from: 0, to: entry.copies.count, by: 6) {
                 let part = Array(entry.copies[start..<min(start + 6, entry.copies.count)])
-                found += try await withThrowingTaskGroup(of: (Int, JSON).self) { group in
-                    for (index, path) in part.enumerated() { group.addTask { (index, try await FileBackend.source(client, path)) } }
+                let answers = try await withThrowingTaskGroup(of: (Int, Result<JSON, ApiError>).self) { group in
+                    for (index, path) in part.enumerated() {
+                        group.addTask {
+                            do { return (index, .success(try await FileBackend.source(client, path))) } catch let error as ApiError where !error.signedOut { return (index, .failure(error)) }
+                        }
+                    }
                     return try await group.reduce(into: []) { $0.append($1) }.sorted { $0.0 < $1.0 }.map(\.1)
                 }
+                // One that has gone since the folder was read does not take the others along.
+                for answer in answers { switch answer { case .success(let one): found.append(one); case .failure(let error): failure = error } }
             }
+            if found.isEmpty, let failure { throw failure }
             return .init(sources: found)
         }]
     }
 
     func key(_ at: Episode?) -> String { "file:" + file(at) }
+    func key(_ at: Episode?, _ source: Source?) -> String { source?.path.map { "file:" + $0 } ?? key(at) }
     func keeper(_ at: Episode?, _ source: Source) -> PlayKeeper? {
-        PlayKeeper(client, .title(source.path.map { "file:" + $0 } ?? key(at), stableKey: nil, mediaSource: nil), server: nil)
+        PlayKeeper(client, .title(key(at, source), stableKey: nil, mediaSource: nil), server: nil)
     }
 }
 

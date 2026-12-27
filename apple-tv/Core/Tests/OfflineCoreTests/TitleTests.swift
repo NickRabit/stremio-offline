@@ -136,6 +136,46 @@ import XCTest
         XCTAssertEqual(page.episode, Episode(1, 2))
     }
 
+    func testAnEpisodeChosenRightAfterAPlayWaitsForItsOwnPlace() async {
+        server.on("GET /api/meta/series/tt1", SeriesTests.meta)
+        server.on("GET /api/watched/title/series/tt1", ["pointer": ["season": 1, "episode": 1]])
+        server.on("GET /api/progress", [])
+        server.on("GET /api/remote-libraries", ["libraries": []])
+        for id in ["tt1:1:2", "tt1:2:1"] {
+            server.on("GET /api/progress/series:" + id, ["position": 600, "duration": 1000])
+            server.on("GET /api/local-streams/series/" + id, [])
+            server.on("GET /api/stream-sources/series/" + id, [["key": "one"]])
+            server.on("GET /api/streams/series/\(id)?addon=one", [stream("x" + id, ["addonKey": "one"])])
+        }
+        let page = await page(.title(TitleRef("series", "tt1"), nil, Origin()))
+        XCTAssertEqual(page.episode, Episode(1, 2))
+        // The player is still storing where it stopped; the other episode's place comes late.
+        let server = server
+        server.on("GET /api/progress/series:tt1:1:2", ["position": 100, "duration": 1000])
+        server.hold("GET /api/progress/series:tt1:2:1")
+        let closing = Task { try? await Task.sleep(for: .milliseconds(60)); server.on("GET /api/progress/series:tt1:1:2", ["position": 700, "duration": 1000]) }
+        async let back: Void = page.returned(after: closing)
+        await Task.yield()
+        page.pick(Episode(2, 1))
+        page.start()
+        await back
+        XCTAssertEqual(orders.count, 0, "its place is not known yet")
+        server.release("GET /api/progress/series:tt1:2:1")
+        await until("plays") { self.orders.count == 1 }
+        XCTAssertEqual(orders[0].start, 600)
+
+        // There and back before the place is stored.
+        server.on("GET /api/progress/series:tt1:1:2", ["position": 100, "duration": 1000])
+        let slow = Task { try? await Task.sleep(for: .milliseconds(150)); server.on("GET /api/progress/series:tt1:1:2", ["position": 800, "duration": 1000]) }
+        async let again: Void = page.returned(after: slow)
+        await Task.yield()
+        page.pick(Episode(1, 2))
+        page.start()
+        await until("plays again") { self.orders.count == 2 }
+        XCTAssertEqual(orders[1].start, 800)
+        await again
+    }
+
     func testAMediaServersEpisodesAreReadAgainAfterTheyWerePlayed() async {
         let at = "GET /api/remote-libraries/s/items/"
         server.on(at + "show", ["item": ["id": "show", "type": "series", "name": "Show"]])

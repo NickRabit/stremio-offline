@@ -174,6 +174,45 @@ import XCTest
         XCTAssertNil(Sources.position(position, for: known[0])["position"].double, "the place belongs to the copy it was made in")
     }
 
+    func testEveryVersionKeepsItsOwnPlace() async throws {
+        let files = [file("a.mkv", size: 5, at: 1).with("progress", ["position": 1200, "duration": 6000, "updatedAt": "2026-01-01"]), file("b.mkv", size: 1, at: 2400).with("progress", ["position": 2400, "duration": 6000, "updatedAt": "2026-02-01"])]
+        _ = try await folder(files)
+        server.on("POST /api/library/source") { request in
+            let path = try JSON(data: request.httpBody!)["path"].words
+            return Reply(status: 200, body: (["id": .string(path), "name": .string(path)] as JSON).data)
+        }
+        for line in ["POST /api/progress/forget", "POST /api/progress"] { server.on(line, ["ok": true]) }
+        let card = Card(favourite: ["kind": "library", "path": "Films/Set", "label": "Set", "itemKind": "folder"], english)
+        let page = TitleModel(client(server), .file("Films/Set"), card: card, account: Account([:]), preferences: Preferences([:]), english)
+        await page.load()
+        await until("sources") { page.sources.count == 2 }
+        XCTAssertEqual(page.resume?.position, 2400, "the one played last")
+        page.choose(page.sources.first { $0.path == "Films/Set/a.mkv" }!)
+        XCTAssertEqual(page.resume?.position, 1200)
+        var order: PlayOrder?
+        page.begin = { order = $0 }
+        page.start()
+        await until("plays") { order != nil }
+        XCTAssertEqual(order?.start, 1200)
+        XCTAssertEqual(order?.key, "file:Films/Set/a.mkv")
+        await page.forget()
+        XCTAssertEqual(server.bodies("POST /api/progress/forget").map { $0["keys"] }, [["file:Films/Set/a.mkv"]])
+        await page.finish()
+        XCTAssertEqual(server.bodies("POST /api/progress").last?["key"], "file:Films/Set/a.mkv")
+    }
+
+    func testAVersionThatIsGoneLeavesTheOthers() async throws {
+        let backend = try await folder([file("a.mkv"), file("b.mkv")]).backend
+        server.on("POST /api/library/source") { request in
+            let path = try JSON(data: request.httpBody!)["path"].words
+            return path.hasSuffix("a.mkv") ? Reply(status: 404, body: Data("{}".utf8)) : Reply(status: 200, body: (["id": "b", "name": "b"] as JSON).data)
+        }
+        let sources = try await backend.sources(nil, name: "Set")[0]().sources
+        XCTAssertEqual(sources.map { $0["localPath"].words }, ["Films/Set/b.mkv"])
+        server.on("POST /api/library/source", ["error": "x"], status: 404)
+        do { _ = try await backend.sources(nil, name: "Set")[0](); XCTFail("nothing is left") } catch {}
+    }
+
     func testAFolderOfEpisodesOpensAtTheFirstUnfinishedOne() async throws {
         let files = [file("1a.mkv", 1, 1, size: 1), file("1b.mkv", 1, 1, size: 5, at: 97), file("2.mkv", 1, 2, at: 30), file("3.mkv", 1, 3)]
         let opened = try await folder(files), backend = opened.backend

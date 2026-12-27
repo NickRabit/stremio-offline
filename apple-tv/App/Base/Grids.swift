@@ -57,6 +57,7 @@ struct GridPage<Buttons: View, Empty: View>: View {
     @Environment(Session.self) private var session
     @Environment(\.deeper) private var deeper
     @Environment(\.isOnScreen) private var isOnScreen
+    @Uncovered private var isUncovered
     @Environment(\.scenePhase) private var scene
 
     private var phase: CardGrid.Phase { before.flatMap { $0 == .ready ? nil : $0 } ?? grid.phase }
@@ -81,9 +82,9 @@ struct GridPage<Buttons: View, Empty: View>: View {
         .padding(.top, deeper == nil ? Look.topEdge : 0).padding(.horizontal, deeper == nil ? Look.sideEdge : 0)
         .arrives(phase, $focus) { startsAbove.map { .button($0) } ?? grid.cards.first.map { .card($0.id) } }
         .keepsPlace(grid.cards.map(\.id), $focus)
-        .task(id: grid.moreFailed && !grid.loadMoreCard && isOnScreen && scene == .active && !session.isPlaying) {
+        .task(id: grid.moreFailed && !grid.loadMoreCard && isOnScreen && isUncovered && scene == .active) {
             // The next cards are asked for again by themselves while somebody looks at them.
-            guard isOnScreen, scene == .active, !session.isPlaying, !grid.loadMoreCard else { return }
+            guard isOnScreen, isUncovered, scene == .active, !grid.loadMoreCard else { return }
             while grid.moreFailed, (try? await Task.sleep(for: .seconds(10))) != nil { grid.more() }
         }
     }

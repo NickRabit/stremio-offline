@@ -137,6 +137,8 @@ final class Entrance {
         _ = step()
         place = .signIn(SignInModel(server: server, texts, error: error, leave: leave, make: { [self] in client($0) }) { [weak self] staged, account in
             guard let self else { return }
+            // Its session is stored from here on, so there is no way back to the account before.
+            place = .opening
             let client = client(staged.address)
             client.adopt(staged)
             stored.set(client.address.base, forKey: "server")
@@ -197,9 +199,12 @@ final class Entrance {
 
     func signOut() async {
         guard case .inside(let session) = place else { return }
+        // A setting that is still being stored must not bring the account back.
+        (session.again, session.ended) = ({ _ in }, { _ in })
+        place = .opening
         let mine = step(), client = session.client, others = try? await client.signOut()
-        client.forgetSession()
         guard mine == turn else { return }
+        client.forgetSession()
         if others == 0 { client.forgetDevice(); signIn() } else { await nobodyIsHere(client, mine) }
     }
 

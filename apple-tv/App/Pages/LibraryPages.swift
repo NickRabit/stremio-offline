@@ -27,7 +27,7 @@ struct LibraryPage: View {
                 Spacer()
                 HStack(spacing: 9.dp) {
                     ForEach(LibraryModel.Filter.allCases, id: \.self) { one in
-                        FocusButton(model.label(one), one == model.filter ? .primary : .normal) { fromAll = nil; model.choose(one) }.focused($focus, equals: .button(model.label(one)))
+                        FocusButton(model.label(one), one == model.filter ? .primary : .normal) { reading?.cancel(); fromAll = nil; model.choose(one) }.focused($focus, equals: .button(model.label(one)))
                     }
                 }
             }.focusSection()
@@ -100,8 +100,7 @@ struct LibraryPage: View {
             if case .way(.folder(let folder)) = level.target, let file = await folder.onlyFile(session.client) {
                 if !Task.isCancelled, isStill(half, depth) { opened = Opening(way: file, card: level.card) }
             } else if !Task.isCancelled, isStill(half, depth) {
-                levels[half, default: []].append(level)
-                steps += 1
+                enter(level, half)
             }
         }
     }
@@ -116,7 +115,14 @@ struct LibraryPage: View {
             fromAll = (half, levels[half]?.count ?? 0)
             model.choose(half)
         }
-        deepen(Opening(way: way, card: card), in: half)
+        // A library is gone into even when it holds a single film.
+        reading?.cancel()
+        enter(Opening(way: way, card: card), half)
+    }
+
+    private func enter(_ level: Opening, _ half: LibraryModel.Filter) {
+        levels[half, default: []].append(level)
+        steps += 1
     }
 
     private func pop() {

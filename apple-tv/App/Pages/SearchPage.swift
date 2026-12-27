@@ -86,7 +86,7 @@ struct SearchPage: View {
         Task {
             try? await Task.sleep(for: .milliseconds(60))
             // A card that is still there was left on purpose, for the rail.
-            guard !(model.hits + model.strangers).contains(where: { $0.id == lost }), focus == nil, isActive, choosing == nil else { return }
+            guard !(model.hits + model.strangers).contains(where: { $0.id == lost }), !model.people.contains(where: { $0.id == lost }), focus == nil, isActive, choosing == nil else { return }
             if let id = model.focused ?? model.hits.first?.id { await claim($focus, .hit(id)) } else { await claim($focus, .field) }
         }
     }

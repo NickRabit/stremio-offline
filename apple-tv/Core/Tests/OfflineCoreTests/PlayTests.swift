@@ -24,7 +24,7 @@ private actor Waits {
     private let server = FakeServer(), engine = FakeEngine()
     private nonisolated static let direct: JSON = ["id": "p1", "mode": "direct", "url": "/api/media/1", "duration": 6000, "audioTracks": [["language": "cs", "codec": "aac", "channels": 2], ["language": "en"]], "audioTrack": 0,
                                        "subtitleTracks": [["language": "cs", "forced": true]], "subtitleIds": ["a1": "b1"]]
-    private static func stream(_ from: Double, _ url: String = "/api/playback/p1/1/index.m3u8") -> JSON {
+    private nonisolated static func stream(_ from: Double, _ url: String = "/api/playback/p1/1/index.m3u8") -> JSON {
         direct.with("mode", "transcode").with("playlist", true).with("url", .string(url)).with("offset", .number(from)).with("streamStart", .number(from))
     }
 
@@ -669,5 +669,74 @@ private actor Waits {
         await player.take(player.order)
         player.takeNext()
         XCTAssertEqual(steps, 2)
+    }
+
+    func testARefusedChoiceLeavesANewerMoveAlone() async {
+        let player = await player(Self.stream(0)), line = "POST /api/playback/p1/track"
+        engine.happened(.time(100))
+        server.on(line, ["error": "x"], status: 500)
+        server.on("POST /api/playback/p1/seek", Self.stream(1500, "/api/playback/p1/3/index.m3u8"))
+        server.hold(line)
+        player.seek(900)
+        async let sound: Void = player.choose(.sound(1))
+        await until("asked") { self.server.lines.contains(line) }
+        player.seek(1500)
+        server.release(line)
+        await sound
+        await until("moved") { self.server.lines.contains("POST /api/playback/p1/seek") }
+        await settle()
+        XCTAssertEqual(server.bodies("POST /api/playback/p1/seek").map { $0["time"] }, [1500])
+        XCTAssertEqual(player.position, 1500)
+    }
+
+    func testTheFirstSoundCanBeTakenBackBeforeTheOtherOneCame() async {
+        let player = await player(Self.stream(0)), line = "POST /api/playback/p1/track"
+        engine.happened(.time(100))
+        server.on(line) { request in
+            let wanted = try JSON(data: request.httpBody!)["audio"]
+            return Reply(status: 200, body: Self.stream(100, "/api/playback/p1/\(wanted.int! + 5)/index.m3u8").with("audioTrack", wanted).data)
+        }
+        server.hold(line)
+        async let other: Void = player.choose(.sound(1))
+        await until("asked") { self.server.lines.contains(line) }
+        async let first: Void = player.choose(.sound(0))
+        await settle()
+        server.release(line)
+        _ = await (other, first)
+        XCTAssertEqual(server.bodies(line).map { $0["audio"] }, [1, 0])
+        XCTAssertEqual(player.sound, 0)
+    }
+
+    func testSubtitlesChosenWhileTheSoundChangesAreShown() async {
+        let player = await player(Self.stream(0)), line = "POST /api/playback/p1/track", second = "/api/playback/p1/2/index.m3u8"
+        engine.happened(.time(100))
+        server.on("GET /api/playback/p1/sidecar.vtt", { _ in Reply(headers: ["x-sidecar-complete": "1"], body: Data("WEBVTT\n\n01:30.000 --> 02:00.000\nWords".utf8)) })
+        server.on(line) { request in
+            let made = Self.stream(100, second).with("audioTrack", 1).with("offset", 0)
+            let asks = try JSON(data: request.httpBody!)["subtitle"].int != nil
+            return Reply(status: 200, body: (asks ? made.with("subtitleTrack", 0).with("sidecarUrl", "/api/playback/p1/sidecar.vtt?revision=1") : made).data)
+        }
+        server.hold(line)
+        async let sound: Void = player.choose(.sound(1))
+        await until("asked") { self.server.lines.contains(line) }
+        async let words: Void = player.choose(.embedded(0))
+        await settle()
+        server.release(line)
+        _ = await (sound, words)
+        XCTAssertEqual(player.subtitle, .embedded(0))
+        await until("shown") { self.engine.happened(.time(1)); return player.cue == "Words" }
+    }
+
+    func testAChoiceOfTheLastFilmDoesNotHoldUpTheNextOne() async {
+        let player = await player(Self.stream(0)), line = "POST /api/playback/p1/track"
+        server.on(line, Self.stream(0, "/api/playback/p1/2/index.m3u8").with("audioTrack", 1))
+        server.hold(line)
+        async let old: Void = player.choose(.sound(1))
+        await until("asked") { self.server.lines.contains(line) }
+        await player.take(player.order)
+        async let new: Void = player.choose(.sound(1))
+        await until("asked for the next one") { self.server.lines.filter { $0 == line }.count == 2 }
+        server.release(line)
+        _ = await (old, new)
     }
 }

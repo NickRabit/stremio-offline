@@ -269,6 +269,12 @@ private extension EnvironmentValues {
     @Entry var around: [UUID] = []
 }
 
+/// Whether no page and no panel lies over the view.
+@MainActor @propertyWrapper struct Uncovered: DynamicProperty {
+    @Environment(\.layer) private var layer
+    var wrappedValue: Bool { Layers.shared.top == layer }
+}
+
 private struct Covers: ViewModifier {
     @Environment(\.layer) private var layer
     @State private var id = UUID()

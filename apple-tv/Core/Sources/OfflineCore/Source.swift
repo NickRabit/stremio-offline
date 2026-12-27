@@ -267,10 +267,12 @@ public enum Sources {
 
     /// Names the file a position belongs to, for a title made of several.
     static let ownFile = "ownFile"
+    /// The places of all its files, by path.
+    static let ownFiles = "ownFiles"
 
     /// The stored position when it belongs to `source`. One of a media server may name the version it is for.
     public static func position(_ position: JSON, for source: Source) -> JSON {
-        if let own = position[ownFile].text { return source.path == own ? position : .null }
+        if position[ownFiles].isObject { return source.path.map { position[ownFiles][$0] } ?? .null }
         guard let version = position["mediaSourceId"].text else { return position }
         return source.item?.version == version ? position : .null
     }
