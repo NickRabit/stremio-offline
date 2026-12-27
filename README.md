@@ -33,7 +33,7 @@ You can run it
 The desktop apps can run the server themselves or open one that runs elsewhere,
 such as the NAS.
 
-For the TV there is **an Android TV app** and **an add-on for Kodi**. New in 0.9.12 is **an
+For the TV there is **an Android TV app** and **an add-on for Kodi**. New in 0.9.13 is **an
 Apple TV app**, which you build yourself on a Mac for now. On a phone or tablet, open it in
 the browser and add it to the Home Screen.
 

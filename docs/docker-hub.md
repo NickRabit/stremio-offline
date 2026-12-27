@@ -39,7 +39,7 @@ public domain ones. No films or addons come with the app.
 
 There are also apps for Mac, Windows, Linux and Android TV that connect to your
 server, and an add-on for Kodi, which this image carries and Kodi installs and updates
-straight from your server. New in 0.9.12 is an Apple TV app that you build yourself on a
+straight from your server. New in 0.9.13 is an Apple TV app that you build yourself on a
 Mac. Some details, such as cast and similar titles, need a free TMDB key.
 
 ## Screenshots
