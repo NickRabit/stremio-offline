@@ -17,12 +17,15 @@ then an offline mode worked out better than in other apps, as a library that liv
 | Way | For | Against |
 | --- | --- | --- |
 | **A. The web page in a shell**, with a native player | Quick, looks the same by itself | The page comes from the server. Offline would need a second application beside it, which is the part that matters most |
-| **B. Everything native** | One application, online and offline | Administration (accounts, addons, servers, rules) is large, is rarely used on a phone and never offline |
+| **B. Everything native** | One application, online and offline, one look | Administration (accounts, addons, servers, rules) is large, so the first version takes longer |
 | **C. Native for watching, the web for administration** | One application for everything done offline, no function lost | Two looks to keep the same; the web part needs the server |
 
-**Recommended: C.** Home, catalogue, library, search, title, sources, player, lists,
-downloads, profiles and personal settings are native. Administration opens inside the app
-in a web view that is already signed in.
+**Decided by the owner on 2026-12-27: B.** They administer the server from the phone a lot, so
+administration is native too and gets the same care as the rest.
+
+It is built after the pages for watching, section by section. Until a section is native, its
+item in the settings opens the web page inside the app, already signed in. No function is
+missing on the way, and the first version is finished only when no such page is left.
 
 The rules exist. `apple-tv/Core` (sources, resume, episodes, saving, search, party, phone
 control) is a Swift package without any page, tested on a Mac. It gains iOS as a platform
@@ -39,8 +42,8 @@ Every row of the web in [What each client can do](tv-clients.md) has to end as o
 | --- | --- |
 | Native, the same | Home and its layout, catalogues, libraries, search with history, people, title page, sources and filters, resume, marks, favourites, lists, status, follow, save to the library, queue of downloads, Trakt, profiles and PIN, child accounts, Play on TV as the remote, watching together, ten languages |
 | Native, better than the web | Player (full screen in every orientation, picture in picture, AirPlay, lock screen, HDR, sound in the background), Back by a swipe, sharing a title, opening a link to a title in the app |
-| In the web view | Accounts, addons, media servers, download rules, backup, statistics, diagnostics, identifying and moving files |
-| Changed | Notifications: Web Push does not reach a web view. ntfy keeps working; push of our own needs a paid developer account |
+| Native, laid out for a phone | Administration: accounts and rights, addons, media servers, libraries, download and source rules, backup, statistics, diagnostics, identifying, renaming, moving and deleting files |
+| Changed | Notifications: Web Push belongs to the web app. ntfy keeps working; push of our own needs a paid developer account |
 | To decide in the trial | Styled ASS subtitles: the web draws them itself, the system player does not |
 
 The iPad has the web's wide layout, a keyboard (space, arrows, Escape), two apps side by side
@@ -231,7 +234,8 @@ The App Store is a question of its own and is not planned here.
    the Wi-Fi cut; the MKV engine with the battery watched; the look of one page beside the web.
    They decide the engine, the default quality and the server part.
 1. **The app as the web:** shared package, sign-in, Home, title, player; then the remaining
-   pages; administration in the web view. Done when the owner deletes the Home Screen icon.
+   pages; then administration, the sections used most on a phone first. Done when no web page is
+   left inside and the owner deletes the Home Screen icon.
 2. **The device library:** download by hand, start without a server, playing, events sent after
    the return. The smallest offline that is already better than the others.
 3. **It fills itself:** Keep offline, space, Send to iPhone.
@@ -258,7 +262,8 @@ Each has to pass on a real iPhone and an iPad, not only in the simulator:
 
 | Question | Proposed answer |
 | --- | --- |
-| Administration in a web view, or everything native? | Web view |
+| Which parts of administration are used most on the phone? They come first | Downloads and rules, addons, files, accounts |
+| Does the offline part wait for the whole administration? | No, it can start once the pages for watching are done |
 | Default quality | For this device, never a smaller picture by itself |
 | May an ordinary account save to a device? | As today, by the right an administrator gives |
 | What happens to watched items | They go away after a day, except those kept by hand |
