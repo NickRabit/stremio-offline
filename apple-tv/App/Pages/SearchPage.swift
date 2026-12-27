@@ -63,6 +63,7 @@ struct SearchPage: View {
         .onChange(of: isActive, initial: true) { _, now in model.setActive(now) }
         .onDisappear { if opened == nil, choosing == nil { model.leave() } }
         .onChange(of: focus) { before, now in
+            if before == .field || before == .reset, let now, isFilter(now) { return focus = model.people.first.map { .hit($0.id) } ?? model.areas.first.map { .area($0) } ?? .kind }
             if let now { last = now } else if case .hit(let id)? = before { regain(id) }
             if case .hit(let id)? = now { model.reached(id, columns: columns) }
         }
@@ -76,6 +77,11 @@ struct SearchPage: View {
             }
         }
         .panel($picksScope) { ScopePanel(model: model) { model.choose($0, typed: typed); picksScope = false }.environment(session) }
+    }
+
+    /// Down from the field leads to the first of the row, not to the one below its middle.
+    private func isFilter(_ place: Place) -> Bool {
+        switch place { case .area, .kind, .scope, .library: true; default: false }
     }
 
     private var isActive: Bool { opened == nil && scene != .background && (preset != nil || entered > 0) }
