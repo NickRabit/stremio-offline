@@ -152,7 +152,8 @@ import XCTest
         try open("search")
         see("Search everywhere")
         press(.down)
-        for _ in 0..<4 where !focused("Type").exists { press(.left) }
+        stands(on: "All")
+        for _ in 0..<4 where !focused("Type").exists { press(.right) }
         stands(on: "Type")
         press(.select)
         see("Series")
@@ -168,7 +169,7 @@ import XCTest
         see("Search everywhere")
         press(.select)
         see("2010")
-        press(.down, .left, .left, .left, .left, .down)
+        press(.down, .down)
         stands(on: "Sintel, 2010")
         press(.menu)
         stands(on: "Search")
