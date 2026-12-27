@@ -2,6 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { copyFile, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { clearLeftovers } from "./leftovers";
 
 const sample = path.resolve("e2e/fixtures/media/sample.mp4");
 const sourceName = "Přesun zdroj";
@@ -12,10 +13,14 @@ const clip = "Přesouvaný klip.mkv";
 const matchedName = "Zkušební film (2024) přesun";
 // A second library, granted from a directory of its own, far from the download directory.
 const otherRoot = path.resolve("e2e/.tmp/move-library");
+// Where a picture crosses to.
+const pictureRoot = path.resolve("e2e/.tmp/picture-library");
 const crossName = "Přesun mezi knihovnami";
 const crossClip = "Přesouvaný klip mezi knihovnami.mkv";
 // The list shows the name without its extension, which is also what the row menu is labelled with.
 const crossLabel = "Přesouvaný klip mezi knihovnami";
+
+clearLeftovers({ roots: [otherRoot, pictureRoot] });
 
 test.beforeAll(async () => {
   await mkdir(path.join(downloads, matchedName), { recursive: true });
@@ -179,14 +184,6 @@ test("a moved file keeps its own title instead of inheriting the destination's",
 
 test("a file crosses into another library, and a typed library refuses the wrong kind", async ({ page }) => {
   const request = page.request;
-  // Idempotent on purpose: a retry after a failed attempt meets its own leftovers.
-  for (const entry of await (await request.get("/api/libraries")).json() as { id: string; root?: string }[]) {
-    if (entry.root === otherRoot) await request.delete(`/api/libraries/${entry.id}?forget=1`);
-  }
-  const granted = await (await request.get("/api/libraries/grants")).json() as { path: string }[];
-  if (granted.some((grant) => grant.path === otherRoot)) {
-    await request.delete(`/api/libraries/grants?path=${encodeURIComponent(otherRoot)}`);
-  }
   expect((await request.post("/api/libraries/grants", { data: { path: otherRoot } })).status()).toBe(201);
   const created = await request.post("/api/libraries", { data: { name: "Druhá", type: "series", root: otherRoot } });
   expect(created.status()).toBe(201);
@@ -251,23 +248,26 @@ test("a file crosses into another library, and a typed library refuses the wrong
 // source under a stale key and let the orphan sweep take it an hour later.
 test("a picture crosses into another library with its title, and comes back", async ({ request }) => {
   const clipName = "Obrázek mezi knihovnami.mkv";
-  const root = path.resolve("e2e/.tmp/picture-library");
   await rm(path.join(downloads, clipName), { force: true });
-  await rm(root, { recursive: true, force: true });
+  await rm(pictureRoot, { recursive: true, force: true });
   await copyFile(sample, path.join(downloads, clipName));
-  await mkdir(root, { recursive: true });
+  await mkdir(pictureRoot, { recursive: true });
 
   const [source] = await (await request.get("/api/libraries")).json();
-  expect((await request.post("/api/libraries/grants", { data: { path: root } })).status()).toBe(201);
-  const destination = await (await request.post("/api/libraries", { data: { name: "Obrázky", type: "movie", root } })).json();
+  expect((await request.post("/api/libraries/grants", { data: { path: pictureRoot } })).status()).toBe(201);
+  const destination = await (await request.post("/api/libraries", { data: { name: "Obrázky", type: "movie", root: pictureRoot } })).json();
   const artwork = (libraryId: string, key: string) =>
     path.join(path.resolve("e2e/.tmp/data/artwork"), libraryId, `${createHash("sha1").update(key).digest("hex")}.jpg`);
 
   try {
+    // The match saves the poster first and the wide picture after it. Moved in between, the file
+    // would leave the second one behind, in the way of its own way back.
+    const pictures = [artwork(source.id, clipName), artwork(source.id, `${clipName}#wide`)];
+    for (const picture of pictures) await rm(picture, { force: true });
     // Bind the file itself to the fixture title, so it has a picture of its own under its key.
     // Qualified, because a second library is configured by now and an unqualified path names none.
     expect((await request.post("/api/library/match", { data: { path: `${source.id}/${clipName}`, type: "movie", id: "tt-e2e-movie" } })).status()).toBe(200);
-    await waitForFile([artwork(source.id, clipName)]);
+    for (const picture of pictures) await waitForFile([picture]);
     // Its directory for generated thumbnails exists from the moment the library does, which is
     // what used to be missing when a picture had to cross into it.
     await expect.poll(() => stat(path.join(path.resolve("e2e/.tmp/data/artwork"), destination.id)).then(() => true, () => false)).toBe(true);
@@ -282,9 +282,7 @@ test("a picture crosses into another library with its title, and comes back", as
     await waitForFile([artwork(source.id, clipName)]);
     expect(await stat(artwork(destination.id, clipName)).catch(() => undefined), "and came back with it").toBeUndefined();
   } finally {
-    await request.delete(`/api/libraries/${destination.id}?forget=1`);
-    await request.delete(`/api/libraries/grants?path=${encodeURIComponent(root)}`);
-    await rm(root, { recursive: true, force: true });
+    await rm(pictureRoot, { recursive: true, force: true });
     await rm(path.join(downloads, clipName), { force: true });
   }
 });

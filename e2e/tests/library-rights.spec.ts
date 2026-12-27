@@ -2,6 +2,7 @@ import { expect, test, type BrowserContext } from "@playwright/test";
 import { copyFile, mkdir, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { openSettingsSection, reload } from "./nav";
+import { clearLeftovers } from "./leftovers";
 
 // An ordinary account that looks after one library of two: what the administrator picks in the
 // account dialog, what the library page then offers, and what the server answers.
@@ -12,28 +13,21 @@ const manager = { username: "rights-manager", password: "rights-manager-password
 const exists = (...parts: string[]) => stat(path.join(root, ...parts)).then(() => true, () => false);
 
 let context: BrowserContext | undefined;
-let accountId: string | undefined;
-let libraries: string[] = [];
-
-// In a hook, not in a `finally`: a test that ran out of time may do nothing more, and what it left
-// here would fail every test after it.
-test.afterEach(async ({ request }) => {
+clearLeftovers({ accounts: (name) => name === manager.username, roots: [root] });
+test.afterEach(async () => {
   await context?.close();
-  for (const id of libraries) await request.delete(`/api/libraries/${id}?forget=1`);
-  if (accountId) await request.delete(`/api/users/${accountId}`);
-  await request.delete(`/api/libraries/grants?path=${encodeURIComponent(root)}`);
-  await rm(root, { recursive: true, force: true });
   context = undefined;
-  accountId = undefined;
-  libraries = [];
 });
+test.afterAll(async () => { await rm(root, { recursive: true, force: true }); });
 
 test("an account looks after the library it was given and only watches the other", async ({ page, request, browser }) => {
+  await rm(root, { recursive: true, force: true });
   for (const name of ["Svěřená", "Cizí"]) await mkdir(path.join(root, name, "Archiv"), { recursive: true });
   for (const name of ["Rodinný klip.mkv", "Starý klip.mkv"]) await copyFile(sample, path.join(root, "Svěřená", name));
   await copyFile(sample, path.join(root, "Cizí", "Cizí klip.mkv"));
   expect((await request.post("/api/libraries/grants", { data: { path: root } })).status()).toBe(201);
-  accountId = (await (await request.post("/api/users", { data: { ...manager, roleId: "viewer" } })).json() as { id: string }).id;
+  const accountId = (await (await request.post("/api/users", { data: { ...manager, roleId: "viewer" } })).json() as { id: string }).id;
+  const libraries: string[] = [];
   for (const name of ["Svěřená", "Cizí"]) {
     const { id } = await (await request.post("/api/libraries", { data: { name, type: "mixed", root: path.join(root, name) } })).json() as { id: string };
     libraries.push(id);

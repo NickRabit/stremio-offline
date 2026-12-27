@@ -133,6 +133,17 @@ A test that loads the application over a page already showing it uses `reload` o
 dialog steps back in the history a moment later, and the browser then cancels a plain `page.goto`
 or `page.reload` with `net::ERR_ABORTED`.
 
+A test that adds an account or a library takes it away in a hook, not in a `finally`:
+`clearLeftovers` from `e2e/tests/leftovers.ts`, called at the top of the file, does it before and
+after each test. Code after the step a test hung on does not run in time, and what is left behind can
+fail the retry and the files after it.
+
+A test that moves a file and goes on in the same folder waits until the page shows the folder it
+expects: after a move the library opens the file's new folder by itself.
+
+In CI Playwright gets a `--global-timeout` below the job's own limit. A job that reaches its limit is
+cancelled and uploads no report; a run that ends by itself keeps the report and its traces.
+
 Restricted mode has a **separate Playwright config** (`playwright.restricted.config.ts`).
 It must not share `e2e/.tmp` or the unlocked session cookie. The fixture
 `e2e/fixtures/restricted-server.mjs` uses `e2e/.tmp-restricted`, app port 8199,
