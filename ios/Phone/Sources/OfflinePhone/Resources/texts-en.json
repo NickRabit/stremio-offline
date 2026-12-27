@@ -1548,6 +1548,7 @@
 "library_options": "Options: %1$s",
 "library_order_down": "Move %1$s down",
 "library_order_up": "Move %1$s up",
+"library_part_here": "%1$s of %2$s on this device",
 "library_pick_on_computer": "Choose a folder on this computer…",
 "library_picker_empty": "No subfolder here.",
 "library_picker_grant_hint": "Choose one of the locations above, or open it to pick a folder inside.",

@@ -1652,6 +1652,7 @@
 "library_options": "Možnosti: %1$s",
 "library_order_down": "Presuňte %1$s nadol",
 "library_order_up": "Posunúť %1$s nahor",
+"library_part_here": "%1$s z %2$s v tomto zariadení",
 "library_pick_on_computer": "Vyberte priečinok v tomto počítači…",
 "library_picker_empty": "Nie je tu žiadny podpriečinok.",
 "library_picker_grant_hint": "Vyberte si jedno z vyššie uvedených umiestnení alebo ho otvorte a vyberte priečinok vo vnútri.",

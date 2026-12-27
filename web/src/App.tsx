@@ -1337,8 +1337,10 @@ export function App() {
     ...(item.unreachable ? [] : [t("library.fileCount", { count: item.fileCount }), bytes(item.size)]),
     !item.enabled ? t("library.disabled") : item.unreachable ? t("library.unreachable") : item.readOnly ? t("library.readOnly") : "",
   ].filter(Boolean).join(" · ");
+  const folderCount = (item: Extract<BrowseItem, { kind: "folder" }>) => item.knownCount && item.knownCount > item.fileCount
+    ? t("library.partHere", { here: item.fileCount, count: item.knownCount }) : t("library.fileCount", { count: item.fileCount });
   const folderMeta = (item: Extract<BrowseItem, { kind: "folder" }>) =>
-    [item.year, t("library.fileCount", { count: item.fileCount }), bytes(item.size)].filter(Boolean).join(" · ");
+    [item.year, folderCount(item), bytes(item.size)].filter(Boolean).join(" · ");
   const fileMeta = (item: Extract<BrowseItem, { kind: "file" }>) =>
     [item.year, bytes(item.size)].filter(Boolean).join(" · ");
   const [localStream, setLocalStream] = useState<Stream | null>(null); const [localTitle, setLocalTitle] = useState("");

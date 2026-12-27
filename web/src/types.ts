@@ -1069,6 +1069,8 @@ export interface BrowseMeta {
 }
 export interface BrowseFolder extends BrowseMeta {
   path: string; name: string; fileCount: number; size: number; poster?: string; wide?: string;
+  /** How many the server's folder held, when the phone app shows the part of it that is in the device. */
+  knownCount?: number;
   /** The distinct films this folder holds, when it is a collection of more than one: a poster
    *  mosaic instead of the folder's own picture. Absent on a folder that is one title. */
   posters?: string[];

@@ -1651,6 +1651,7 @@
 "library_options": "Možnosti: %1$s",
 "library_order_down": "Posunout %1$s dolů",
 "library_order_up": "Posunout %1$s nahoru",
+"library_part_here": "%1$s z %2$s v tomto zařízení",
 "library_pick_on_computer": "Vybrat složku v tomto počítači…",
 "library_picker_empty": "Žádná podsložka.",
 "library_picker_grant_hint": "Vyberte některé z umístění výše, nebo ho otevřete a zvolte složku uvnitř.",

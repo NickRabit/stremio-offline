@@ -1134,6 +1134,7 @@ export const de: Catalog = {
   "library.emptyUnconfirmedTitle": "Hier wartet nichts",
   "library.emptyUnconfirmedText": "Jeder Titel in diesem Ordner wird entweder bestätigt oder aus der Zuordnung ausgeschlossen. Schalten Sie den Filter aus, um sie zu sehen.",
   "library.fileCount": { one: "1 Datei", other: "{count} Dateien" },
+  "library.partHere": "{here} von {count} auf diesem Gerät",
   "library.titleCount": { one: "1 Titel", other: "{count} Titel" },
   "library.openFolder": "Ordner öffnen",
   "library.chooseSource": "Quelle wählen",

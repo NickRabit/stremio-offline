@@ -1548,6 +1548,7 @@
 "library_options": "Opções: %1$s",
 "library_order_down": "Mova %1$s para baixo",
 "library_order_up": "Mover %1$s para cima",
+"library_part_here": "%1$s de %2$s neste dispositivo",
 "library_pick_on_computer": "Escolha uma pasta neste computador…",
 "library_picker_empty": "Nenhuma subpasta aqui.",
 "library_picker_grant_hint": "Escolha um dos locais acima ou abra-o para escolher uma pasta dentro dele.",

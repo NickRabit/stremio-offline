@@ -1136,6 +1136,7 @@ export const ru: Catalog = {
   "library.emptyUnconfirmedTitle": "Здесь ничего не ждет",
   "library.emptyUnconfirmedText": "Все фильмы и сериалы в этой папке либо подтверждены, либо исключены из сопоставления. Отключите фильтр, чтобы увидеть их.",
   "library.fileCount": { one: "{count} файл", other: "{count} файлов", few: "{count} файла", many: "{count} файлов" },
+  "library.partHere": "{here} из {count} на этом устройстве",
   "library.titleCount": { one: "{count} название", few: "{count} названия", many: "{count} названий", other: "{count} названия" },
   "library.openFolder": "Открыть папку",
   "library.chooseSource": "Выбрать источник",

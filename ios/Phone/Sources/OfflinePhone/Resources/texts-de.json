@@ -1548,6 +1548,7 @@
 "library_options": "Optionen: %1$s",
 "library_order_down": "Verschieben Sie %1$s nach unten",
 "library_order_up": "Verschiebe %1$s nach oben",
+"library_part_here": "%1$s von %2$s auf diesem Gerät",
 "library_pick_on_computer": "Wählen Sie einen Ordner auf diesem Computer ...",
 "library_picker_empty": "Kein Unterordner hier.",
 "library_picker_grant_hint": "Wählen Sie einen der oben genannten Speicherorte aus oder öffnen Sie ihn, um einen darin enthaltenen Ordner auszuwählen.",

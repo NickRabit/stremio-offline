@@ -1650,6 +1650,7 @@
 "library_options": "Опции: %1$s",
 "library_order_down": "Переместить %1$s вниз",
 "library_order_up": "Переместить %1$s вверх",
+"library_part_here": "%1$s из %2$s на этом устройстве",
 "library_pick_on_computer": "Выберите папку на этом компьютере…",
 "library_picker_empty": "Здесь нет подпапки.",
 "library_picker_grant_hint": "Выберите одно из мест выше или откройте его, чтобы выбрать папку внутри.",

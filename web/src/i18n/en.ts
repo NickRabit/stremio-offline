@@ -1202,6 +1202,7 @@ export const en = {
   "library.emptyUnconfirmedTitle": "Nothing waiting here",
   "library.emptyUnconfirmedText": "Every title in this folder is either confirmed or left out of matching. Switch the filter off to see them.",
   "library.fileCount": { one: "1 file", other: "{count} files" },
+  "library.partHere": "{here} of {count} on this device",
   "library.titleCount": { one: "1 title", other: "{count} titles" },
   "library.openFolder": "Open folder",
   "library.chooseSource": "Choose a source",

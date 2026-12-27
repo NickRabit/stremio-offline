@@ -1134,6 +1134,7 @@ export const es: Catalog = {
   "library.emptyUnconfirmedTitle": "Nada esperando aquí",
   "library.emptyUnconfirmedText": "Todos los títulos de esta carpeta están confirmados o excluidos de la coincidencia. Apaga el filtro para verlos.",
   "library.fileCount": { one: "1 archivo", other: "{count} archivos" },
+  "library.partHere": "{here} de {count} en este dispositivo",
   "library.titleCount": { one: "1 título", other: "{count} títulos" },
   "library.openFolder": "Abrir carpeta",
   "library.chooseSource": "Elegir una fuente",

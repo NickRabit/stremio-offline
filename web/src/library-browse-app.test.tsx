@@ -194,6 +194,15 @@ const browseWithLimit = (limit: string) => (url: URL) => url.pathname === "/api/
   && url.searchParams.get("query") === null && url.searchParams.get("limit") === limit;
 
 describe("library browsing", () => {
+  it("says how much of a folder is in the device when only a part of it is", async () => {
+    browseReply = () => json(page([{ ...folder("Part"), fileCount: 3, knownCount: 8 }, { ...folder("Whole"), fileCount: 8, knownCount: 8 }] as BrowseItem[]));
+    await openLibrary();
+    await until(() => labels().length === 2, "folders");
+    const items = [...host.querySelectorAll(".browse-panel .browse-item")].map((node) => node.textContent ?? "");
+    expect(items[0]).toContain("3 of 8 on this device");
+    expect(items[1]).toContain("8 files");
+  });
+
   it("drops a late answer for a filter that has already changed", async () => {
     const releaseFirst = hold(unfiltered);
     browseReply = (url) => json(url.searchParams.get("query") === "Filtered"

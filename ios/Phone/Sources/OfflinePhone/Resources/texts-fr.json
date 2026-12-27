@@ -1548,6 +1548,7 @@
 "library_options": "Options : %1$s",
 "library_order_down": "Déplacer %1$s vers le bas",
 "library_order_up": "Déplacez %1$s vers le haut",
+"library_part_here": "%1$s sur %2$s sur cet appareil",
 "library_pick_on_computer": "Choisissez un dossier sur cet ordinateur…",
 "library_picker_empty": "Pas de sous-dossier ici.",
 "library_picker_grant_hint": "Choisissez l'un des emplacements ci-dessus ou ouvrez-le pour choisir un dossier à l'intérieur.",

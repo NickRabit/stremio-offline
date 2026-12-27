@@ -1134,6 +1134,7 @@ export const ptBR: Catalog = {
   "library.emptyUnconfirmedTitle": "Nada esperando aqui",
   "library.emptyUnconfirmedText": "Cada título nesta pasta é confirmado ou deixado de fora da correspondência. Desligue o filtro para vê-los.",
   "library.fileCount": { one: "{count} arquivo", other: "{count} arquivos" },
+  "library.partHere": "{here} de {count} neste dispositivo",
   "library.titleCount": { one: "{count} título", other: "{count} títulos" },
   "library.openFolder": "Abrir pasta",
   "library.chooseSource": "Escolher uma fonte",

@@ -1136,6 +1136,7 @@ export const sk: Catalog = {
   "library.emptyUnconfirmedTitle": "Nič tu nečaká",
   "library.emptyUnconfirmedText": "Každý titul v tomto priečinku je buď potvrdený, alebo vylúčený z priraďovania. Ak ich chcete vidieť, vypnite filter.",
   "library.fileCount": { one: "1 súbor", other: "{count} súborov", few: "{count} súbory" },
+  "library.partHere": "{here} z {count} v tomto zariadení",
   "library.titleCount": { one: "1 titul", few: "{count} tituly", other: "{count} titulov" },
   "library.openFolder": "Otvorte priečinok",
   "library.chooseSource": "Vybrať zdroj",

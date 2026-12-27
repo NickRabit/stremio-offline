@@ -1548,6 +1548,7 @@
 "library_options": "Opzioni: %1$s",
 "library_order_down": "Sposta %1$s verso il basso",
 "library_order_up": "Sposta %1$s in alto",
+"library_part_here": "%1$s di %2$s su questo dispositivo",
 "library_pick_on_computer": "Scegli una cartella su questo computer...",
 "library_picker_empty": "Nessuna sottocartella qui.",
 "library_picker_grant_hint": "Scegli una delle posizioni sopra oppure aprila per scegliere una cartella al suo interno.",
