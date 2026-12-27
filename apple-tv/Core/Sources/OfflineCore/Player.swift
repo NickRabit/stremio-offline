@@ -133,6 +133,8 @@ public final class PlayerModel {
     private var changes: Task<Void, Never>?
     /// The subtitles asked for while the server still works on them.
     private var coming: Track.Kind?
+    /// Grows with every choice of subtitles; only the last one may settle what is shown.
+    private var chosen = 0
     /// The next film was asked for and has not come yet.
     private var advancing = false
     /// From where to where the server has read the subtitles of the file.
@@ -986,9 +988,15 @@ public final class PlayerModel {
             // The server draws nothing: a subtitle an addon gave is only ours to take away.
             if case .addon = before.0, track == .off, descriptor["subtitleTrack"].int == nil { reading?.cancel(); return }
             coming = track
-            let done = await change(body)
-            if coming == track { coming = nil }
-            if !done, subtitle == track { (subtitle, cues, automatic) = before }
+            chosen += 1
+            let mine = turn, ask = chosen, done = await change(body)
+            guard mine == turn, ask == chosen else { return }
+            coming = nil
+            if done { return }
+            if case .addon = before.0 { return (subtitle, cues, automatic) = before }
+            // Back to what the server draws, which may come from a choice before this one.
+            (subtitle, automatic) = (descriptor["subtitleTrack"].int.map { .embedded($0) } ?? .off, before.2)
+            if subtitle == before.0 { cues = before.1 } else { readSubtitles() }
         case .addon(let id):
             automatic = false
             await take(subtitle: id)
@@ -997,10 +1005,18 @@ public final class PlayerModel {
 
     /// Shows a subtitle of an addon. One of the file the server draws has to go first.
     private func take(subtitle id: String) async {
+        let pending = coming != nil
         (subtitle, coming) = (.addon(id), nil)
         (cues, cue, again) = (Cues(), "", nil)
-        if descriptor["subtitleTrack"].int != nil, await change(["subtitle": nil]) { return }
-        readSubtitles()
+        chosen += 1
+        guard pending || descriptor["subtitleTrack"].int != nil else { return readSubtitles() }
+        let mine = turn, ask = chosen
+        var sent = false
+        let done = await change(["subtitle": nil]) { [self] in
+            sent = descriptor["subtitleTrack"].int != nil
+            return sent
+        }
+        if mine == turn, ask == chosen, !(sent && done) { readSubtitles() }
     }
 
     @discardableResult private func change(_ body: JSON, when needed: @escaping @MainActor () -> Bool = { true }) async -> Bool {

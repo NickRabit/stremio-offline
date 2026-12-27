@@ -279,8 +279,14 @@ struct LocalFolderBackend: TitleBackend {
     func watched() async throws -> Watched { Watched(["enabled": false]) }
     func positions(_ season: Int?) async throws -> [JSON] { isSeries ? entries.map { place($0.at) }.filter(\.isObject) : [] }
     func position(_ at: Episode?) async throws -> JSON {
-        for copy in entry(at)?.copies ?? [] { places[copy] = try await client.position("file:" + copy) }
-        return place(at)
+        var failure: ApiError?
+        for copy in entry(at)?.copies ?? [] {
+            do { places[copy] = try await client.position("file:" + copy) } catch let error as ApiError where !error.signedOut { failure = error }
+        }
+        // One that did not answer keeps what is known of it and does not hide the others.
+        let known = place(at)
+        if !known.isObject, let failure { throw failure }
+        return known
     }
     func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched { Watched(["enabled": false]) }
     func finish(_ at: Episode?, _ source: Source?, name: String, poster: String?) async throws { try await client.finish(key(at, source), name: name, poster: poster) }
@@ -292,7 +298,7 @@ struct LocalFolderBackend: TitleBackend {
         guard let entry = entry(at?.at) else { return [] }
         let client = client
         return [{
-            var found: [JSON] = [], failure: ApiError?
+            var found: [JSON] = [], failure: ApiError?, silent: String?
             for start in stride(from: 0, to: entry.copies.count, by: 6) {
                 let part = Array(entry.copies[start..<min(start + 6, entry.copies.count)])
                 let answers = try await withThrowingTaskGroup(of: (Int, Result<JSON, ApiError>).self) { group in
@@ -304,10 +310,15 @@ struct LocalFolderBackend: TitleBackend {
                     return try await group.reduce(into: []) { $0.append($1) }.sorted { $0.0 < $1.0 }.map(\.1)
                 }
                 // One that has gone since the folder was read does not take the others along.
-                for answer in answers { switch answer { case .success(let one): found.append(one); case .failure(let error): failure = error } }
+                for (path, answer) in zip(part, answers) {
+                    switch answer {
+                    case .success(let one): found.append(one)
+                    case .failure(let error): (failure, silent) = (error, error.status == 404 ? silent : FileBackend.name(path))
+                    }
+                }
             }
             if found.isEmpty, let failure { throw failure }
-            return .init(sources: found)
+            return .init(sources: found, silent: silent)
         }]
     }
 

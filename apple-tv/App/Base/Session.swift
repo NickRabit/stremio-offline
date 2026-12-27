@@ -156,8 +156,9 @@ final class Entrance {
             guard let self, let session else { return }
             Task { @MainActor in await self.accountEnded(session, ending) }
         }
-        session.again = { [weak self] toLanguage in
-            guard let self else { return }
+        session.again = { [weak self, weak session] toLanguage in
+            // A setting stored late belongs to an account that may not be here any more.
+            guard let self, case .inside(let now) = place, now === session else { return }
             let mine = step()
             Task {
                 guard let now = (try? await client.me()).map(Account.init), mine == self.turn else { return }
@@ -199,8 +200,6 @@ final class Entrance {
 
     func signOut() async {
         guard case .inside(let session) = place else { return }
-        // A setting that is still being stored must not bring the account back.
-        (session.again, session.ended) = ({ _ in }, { _ in })
         place = .opening
         let mine = step(), client = session.client, others = try? await client.signOut()
         guard mine == turn else { return }

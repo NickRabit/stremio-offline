@@ -209,6 +209,16 @@ import XCTest
         }
         let sources = try await backend.sources(nil, name: "Set")[0]().sources
         XCTAssertEqual(sources.map { $0["localPath"].words }, ["Films/Set/b.mkv"])
+        server.on("POST /api/library/source") { request in
+            let path = try JSON(data: request.httpBody!)["path"].words
+            return path.hasSuffix("a.mkv") ? Reply(status: 503, body: Data("{}".utf8)) : Reply(status: 200, body: (["id": "b", "name": "b"] as JSON).data)
+        }
+        let answer = try await backend.sources(nil, name: "Set")[0]()
+        XCTAssertEqual(answer.silent, "a", "it may come back, so it can be asked for again")
+        server.on("GET /api/progress/file:Films/Set/a.mkv", ["position": 900, "duration": 6000])
+        server.on("GET /api/progress/file:Films/Set/b.mkv", ["error": "x"], status: 503)
+        let place = try await backend.position(nil)
+        XCTAssertEqual(place["position"], 900)
         server.on("POST /api/library/source", ["error": "x"], status: 404)
         do { _ = try await backend.sources(nil, name: "Set")[0](); XCTFail("nothing is left") } catch {}
     }

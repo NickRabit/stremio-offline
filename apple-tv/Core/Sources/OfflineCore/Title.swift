@@ -76,6 +76,8 @@ public final class TitleModel {
     /// The stored position of the episode is still being read.
     private var readingPosition = false
     private var reads = 0
+    /// Grows when another episode is chosen.
+    private var picks = 0
     /// The last player storing where it stopped, and how many returns from one still wait for that.
     private var closing: Task<Void, Never>?
     private var returning = 0
@@ -248,6 +250,21 @@ public final class TitleModel {
         if !readingPosition, let known = try? await backend.position(before), mine == reads { position = known }
     }
 
+    /// Reads the place of the chosen episode; Play waits for it, and an answer asked for earlier no longer counts.
+    private func readPlace() {
+        guard let backend else { return }
+        reads += 1
+        readingPosition = true
+        Task { [reads, closing, episode] in
+            await closing?.value
+            let known = try? await backend.position(episode)
+            guard reads == self.reads else { return }
+            if let known { position = known }
+            readingPosition = false
+            proceed()
+        }
+    }
+
     private func readMarks() async {
         guard let backend, phase == .ready else { return }
         if let seen = try? await backend.watched() { watched = seen }
@@ -256,16 +273,20 @@ public final class TitleModel {
     }
 
     /// The player has closed. Play waits until it has stored where the film stopped.
-    public func returned(after closing: Task<Void, Never>?) async {
-        let mine = reads, folder = backend as? LocalFolderBackend
+    @discardableResult public func returned(after closing: Task<Void, Never>?) -> Task<Void, Never> {
         self.closing = closing
         returning += 1
+        return Task { [picks] in await takeBack(picks) }
+    }
+
+    private func takeBack(_ mine: Int) async {
+        let folder = backend as? LocalFolderBackend
         await closing?.value
         await readPlaces()
         if folder != nil { await readMarks() }
         returning -= 1
         // A folder of files goes on to what is not finished, or stays at its last episode.
-        if mine == reads, let backend = folder, let at = episode, hasSeen(at) {
+        if mine == picks, let backend = folder, let at = episode, hasSeen(at) {
             let rest = series.regular.drop { $0.at != at }.dropFirst() + series.episodes(0)
             if let next = rest.first(where: { !hasSeen($0.at) })?.at ?? backend.entries.last?.at, next != at {
                 pick(next)
@@ -297,14 +318,8 @@ public final class TitleModel {
         (episode, chosenId, position, before, queued, readingPosition) = (at, nil, .null, nil, nil, true)
         filter = SourceFilter()
         search()
-        reads += 1
-        Task { [reads, closing] in
-            await closing?.value
-            let known = try? await backend.position(at)
-            guard reads == self.reads else { return }
-            (position, readingPosition) = (known ?? .null, false)
-            proceed()
-        }
+        picks += 1
+        readPlace()
     }
 
     // Sources
@@ -481,6 +496,8 @@ public final class TitleModel {
         do {
             try await work(backend)
             say(nil)
+            // A place that was read before the change is an old one.
+            if readingPosition { readPlace() } else { reads += 1 }
             await refresh()
         } catch {
             say(texts("tv_err_generic"))

@@ -63,7 +63,7 @@ struct TitlePage: View {
         .panel($asksForget) { forgetPanel }
         .panel(Binding { model.choices != nil } set: { if !$0 { model.choices = nil } }) { if let choices = model.choices { ChoicePanel(model: choices) { model.choices = nil } } }
         .over($marking, clear: true) { MarksPanel(model: model, episode: $0).environment(session) }
-        .over($film, closed: { filming = false; listen(); Task { await model.returned(after: session.closing); session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
+        .over($film, closed: { filming = false; listen(); let back = model.returned(after: session.closing); Task { await back.value; session.changes += 1 } }) { PlayerPage(session, model, $0.order) }
         .over($opened, closed: { Task { await model.refresh() } }) { PageOf($0).environment(session) }
         .over($extraGrid) { ExtraGridPage(model: $0).environment(session) }
         .onPlayPauseCommand { model.start() }

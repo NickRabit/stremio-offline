@@ -131,7 +131,7 @@ import XCTest
         XCTAssertEqual(orders[0].key, "file:Set/1.mkv")
         // The answer about the place is there only after the player has stored it.
         let server = server
-        await page.returned(after: Task { server.on("GET /api/progress/file:Set/1.mkv", ["position": 98, "duration": 100]) })
+        await page.returned(after: Task { server.on("GET /api/progress/file:Set/1.mkv", ["position": 98, "duration": 100]) }).value
         XCTAssertTrue(page.hasSeen(Episode(1, 1)))
         XCTAssertEqual(page.episode, Episode(1, 2))
     }
@@ -154,11 +154,10 @@ import XCTest
         server.on("GET /api/progress/series:tt1:1:2", ["position": 100, "duration": 1000])
         server.hold("GET /api/progress/series:tt1:2:1")
         let closing = Task { try? await Task.sleep(for: .milliseconds(60)); server.on("GET /api/progress/series:tt1:1:2", ["position": 700, "duration": 1000]) }
-        async let back: Void = page.returned(after: closing)
-        await Task.yield()
+        let back = page.returned(after: closing)
         page.pick(Episode(2, 1))
         page.start()
-        await back
+        await back.value
         XCTAssertEqual(orders.count, 0, "its place is not known yet")
         server.release("GET /api/progress/series:tt1:2:1")
         await until("plays") { self.orders.count == 1 }
@@ -167,13 +166,39 @@ import XCTest
         // There and back before the place is stored.
         server.on("GET /api/progress/series:tt1:1:2", ["position": 100, "duration": 1000])
         let slow = Task { try? await Task.sleep(for: .milliseconds(150)); server.on("GET /api/progress/series:tt1:1:2", ["position": 800, "duration": 1000]) }
-        async let again: Void = page.returned(after: slow)
-        await Task.yield()
+        let again = page.returned(after: slow)
         page.pick(Episode(1, 2))
         page.start()
         await until("plays again") { self.orders.count == 2 }
         XCTAssertEqual(orders[1].start, 800)
-        await again
+        await again.value
+    }
+
+    func testAPlaceReadBeforeAMarkIsForgotten() async {
+        let line = "GET /api/progress/series:tt1:2:1"
+        server.on("GET /api/meta/series/tt1", SeriesTests.meta)
+        server.on("GET /api/watched/title/series/tt1", ["pointer": ["season": 1, "episode": 1]])
+        server.on("GET /api/progress", [])
+        server.on("GET /api/remote-libraries", ["libraries": []])
+        for id in ["tt1:1:2", "tt1:2:1"] {
+            server.on("GET /api/progress/series:" + id, ["position": 600, "duration": 1000])
+            server.on("GET /api/local-streams/series/" + id, [])
+            server.on("GET /api/stream-sources/series/" + id, [])
+        }
+        server.on("POST /api/progress", ["ok": true])
+        let page = await page(.title(TitleRef("series", "tt1"), nil, Origin()))
+        server.hold(line)
+        page.pick(Episode(2, 1))
+        await until("asked") { self.server.lines.contains(line) }
+        try? await Task.sleep(for: .milliseconds(20))
+        server.on(line, ["position": 1000, "duration": 1000])
+        async let marked: Void = page.finish()
+        await until("marked") { self.server.lines.contains("POST /api/progress") }
+        server.release(line)
+        await marked
+        await until("read again") { self.server.lines.filter { $0 == line }.count == 2 }
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertNil(page.resume)
     }
 
     func testAMediaServersEpisodesAreReadAgainAfterTheyWerePlayed() async {
@@ -193,7 +218,7 @@ import XCTest
         page.goOn()
         await until("goes on") { self.orders.count == 2 }
         server.on(at + "e1/state", ["watched": true])
-        await page.returned(after: nil)
+        await page.returned(after: nil).value
         XCTAssertTrue(page.watched[Episode(1, 1)], "the first of two played episodes is marked as well")
     }
 

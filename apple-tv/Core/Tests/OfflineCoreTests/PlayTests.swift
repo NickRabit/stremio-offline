@@ -739,4 +739,57 @@ private actor Waits {
         server.release(line)
         _ = await (old, new)
     }
+
+    /// Answers every change of tracks as the server does: only another sound makes another stream.
+    private func answersTracks(refusing refused: Int? = nil) {
+        nonisolated(unsafe) var (sound, words, asked) = (0, Int?.none, 0)
+        server.on("POST /api/playback/p1/track") { request in
+            let body = try JSON(data: request.httpBody!)
+            asked += 1
+            if asked == refused { return Reply(status: 500, body: Data("{}".utf8)) }
+            if let index = body["audio"].int { sound = index }
+            if body.fields?["subtitle"] != nil { words = body["subtitle"].int }
+            let made = Self.stream(100, "/api/playback/p1/s\(sound)/index.m3u8").with("offset", 0).with("audioTrack", .number(Double(sound)))
+            return Reply(status: 200, body: (words == nil ? made : made.with("subtitleTrack", 0).with("sidecarUrl", "/api/playback/p1/sidecar.vtt?revision=1")).data)
+        }
+        server.on("GET /api/playback/p1/sidecar.vtt") { _ in Reply(headers: ["x-sidecar-complete": "1"], body: Data("WEBVTT\n\n01:30.000 --> 02:00.000\nWords".utf8)) }
+    }
+
+    func testTheLastOfManySubtitleChoicesIsShown() async {
+        for refused in [nil, 1] {
+            let player = await player(Self.stream(0)), line = "POST /api/playback/p1/track", before = server.lines.filter { $0 == line }.count
+            engine.happened(.time(100))
+            answersTracks(refusing: refused)
+            server.hold(line)
+            async let one: Void = player.choose(.embedded(0))
+            await until("asked") { self.server.lines.filter { $0 == line }.count == before + 1 }
+            async let two: Void = player.choose(.off)
+            await settle()
+            async let three: Void = player.choose(.sound(1))
+            await settle()
+            async let four: Void = player.choose(.embedded(0))
+            await settle()
+            server.release(line)
+            _ = await (one, two, three, four)
+            XCTAssertEqual(player.subtitle, .embedded(0))
+            XCTAssertEqual(player.sound, 1)
+            await until("shown") { self.engine.happened(.time(1)); return player.cue == "Words" }
+        }
+    }
+
+    func testARefusalForTheLastFilmLeavesTheSubtitlesOfTheNextOne() async {
+        let player = await player(Self.stream(0)), line = "POST /api/playback/p1/track"
+        engine.happened(.time(100))
+        answersTracks(refusing: 2)
+        await player.choose(.embedded(0))
+        XCTAssertEqual(player.subtitle, .embedded(0))
+        server.hold(line)
+        async let off: Void = player.choose(.off)
+        await until("asked") { self.server.lines.filter { $0 == line }.count == 2 }
+        await player.take(player.order)
+        XCTAssertEqual(player.subtitle, .off)
+        server.release(line)
+        await off
+        XCTAssertEqual(player.subtitle, .off)
+    }
 }
