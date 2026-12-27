@@ -51,6 +51,7 @@ final class WebBrowser: NSObject, ObservableObject {
     private var processEnded = false
     private var pending: URL?
     private var lastRequested: URL?
+    private var pocketWaits = false
     private var downloads: [ObjectIdentifier: (file: URL, folder: URL)] = [:]
 
     init(_ session: Session, start: Page, collapsed: Bool, initialQuery: String? = nil) {
@@ -257,6 +258,10 @@ final class WebBrowser: NSObject, ObservableObject {
         switch type {
         case "session" where session.pocket:
             (reported, shown) = (true, true)
+        case "pocket":
+            tellPocket()
+        case "drop":
+            if let id = body["id"] as? String { session.keeper?.remove(id) }
         case "keep":
             guard let path = body["path"] as? String, let keeper = session.keeper else { return }
             Task { await keeper.keep(path) }
@@ -297,6 +302,23 @@ final class WebBrowser: NSObject, ObservableObject {
         default:
             break
         }
+    }
+
+    /// Tells the web what is in this device, and again after every change, though not oftener than it can be read.
+    private func tellPocket() {
+        guard let keeper = session.keeper else { return }
+        let words = withObservationTracking { String(decoding: keeper.listed.data, as: UTF8.self) } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, !self.pocketWaits else { return }
+                self.pocketWaits = true
+                try? await Task.sleep(for: .milliseconds(500))
+                self.pocketWaits = false
+                self.tellPocket()
+            }
+        }
+        webView.callAsyncJavaScript(
+            "window.dispatchEvent(new CustomEvent(\"stremio-offline-pocket\", { detail: JSON.parse(words) }));",
+            arguments: ["words": words], in: nil, in: .page, completionHandler: nil)
     }
 
     private func external(_ url: URL) {

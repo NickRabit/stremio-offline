@@ -5,7 +5,7 @@ import { ArrowDown, BarChart3, BellRing, History, ArrowUp, Check, RectangleHoriz
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { addonsSectionFor, openSettingsSection, visibleSettingsSections } from "./settings-sections";
-import { announceAccountChange, api, ApiError, ChildRefusedError, describeError, onAccountChange, saveToDevice } from "./api";
+import { announceAccountChange, api, ApiError, ChildRefusedError, describeError, onAccountChange, savedText, saveToDevice } from "./api";
 import { childViewAllowed, narrowSession, setChildSession } from "./child-policy";
 import { ChildModeProvider } from "./child-mode";
 import { markSignedIn, takeLostSession } from "./signed-out-notice";
@@ -52,7 +52,8 @@ import { mergeUnfinished, sameJobs } from "./downloads-poll";
 import { report } from "./diagnostics";
 import { label, titleLanguage } from "./languages";
 import { askConfirm } from "./confirm-dialog";
-import { locale, localeTag, setLocale, t, useI18n, type Key } from "./i18n";
+import { listenToPocket, usePocket } from "./pocket";
+import { locale, localeTag, setLocale, t, useI18n, type Key, serverText } from "./i18n";
 import { changeViewer, reconcileViewer } from "./push-viewer";
 import { linkPushAfterSignIn } from "./DeviceList";
 import { currentSubscription, meIdentity, pushRefreshPending, pushSupport, refreshSubscription, viewerIdentity } from "./push-subscription";
@@ -511,6 +512,19 @@ export function App() {
   }, [accountDetails]);
   const savedLanguage = settingsArrived.current ? settings.uiLanguage : null;
   useEffect(() => { if (savedLanguage) tellApp({ type: "language", language: savedLanguage }); }, [savedLanguage]);
+  const kept = usePocket();
+  useEffect(() => session ? listenToPocket() : undefined, [session?.username]);
+  const keptStates = useRef(new Map<string, string>());
+  useEffect(() => {
+    for (const title of kept ?? []) {
+      const before = keptStates.current.get(title.id);
+      if (before && before !== title.state) {
+        if (title.state === "ready") notify(t("downloads.pocket.readyNotice", { title: title.name }), true);
+        if (title.state === "failed") notify(`${title.name}: ${serverText(title.reason, t("err.downloadIncomplete"))}`, true, true);
+      }
+    }
+    keptStates.current = new Map((kept ?? []).map((title) => [title.id, title.state]));
+  }, [kept]);
   const away = useNetworkAway();
   const [rememberedAccounts, setRememberedAccounts] = useState<ProfilesAnswer | null>(null);
   const [addAccount, setAddAccount] = useState<{ username?: string } | null>(null);
@@ -1956,6 +1970,7 @@ export function App() {
         child: narrowSession(currentSession),
         childCatalogue: narrowSession(currentSession) && !currentSession?.pocket && currentSession?.catalogue === true,
         restricted: buildInfoRef.current ? buildInfoRef.current.restricted === true : undefined,
+        pocket: currentSession?.pocket,
       })
       && !interactions.player
       && !interactions.dialog
@@ -2456,6 +2471,7 @@ export function App() {
             child,
             childCatalogue,
             restricted: resolvedBuild ? resolvedBuild.restricted === true : undefined,
+            pocket,
           });
         if (canResume) {
           startupViewTransition.current = true;
@@ -4028,7 +4044,7 @@ export function App() {
   const downloadLibraryFile = async (filePath: string) => {
     try {
       const filename = await saveToDevice({ path: filePath });
-      notify(t("save.started", { filename }));
+      notify(savedText(filename));
       return true;
     } catch (e) { fail(e); return false; }
   };
@@ -4421,6 +4437,7 @@ export function App() {
         child,
         childCatalogue,
         restricted: buildKnown ? restricted : undefined,
+        pocket,
       })) requestViewRef.current(address.view);
       return true;
     }
@@ -4924,7 +4941,7 @@ export function App() {
     try {
       if (stream.localPath) {
         const filename = await saveToDevice({ path: stream.localPath });
-        notify(t("save.started", { filename }));
+        notify(savedText(filename));
         return true;
       }
       const filename = await saveToDevice({ title: detail.name, stream, media: catalogueMedia(detail) });
@@ -5236,13 +5253,13 @@ export function App() {
 
   // `badge` on Following and on More: new episodes plus attention.
   const followingBadge = (newEpisodes.length + follows.reduce((sum, follow) => sum + follow.downloads.attention, 0)) || undefined;
-  const downloadsBadge = downloads.filter((job) => job.status === "checking" || job.status === "downloading" || job.status === "queued" || job.status === "waiting").length;
+  const downloadsBadge = (kept ?? []).filter((title) => title.state === "waiting" || title.state === "loading" || title.state === "checking").length + downloads.filter((job) => job.status === "checking" || job.status === "downloading" || job.status === "queued" || job.status === "waiting").length;
   // The person layer is drawn like Search: no sidebar or bottom-bar entry stays lit for the page underneath.
   const personCoversNav = personLayer !== null || rowLayer !== null;
   const addonsShown = !child || childCatalogue;
   const addonsEnabled = catalogsKnown ? addons.filter((addon) => addon.enabled).length : null;
   useAppFrame(ready && !addAccount && !session?.mustChangePassword && !session?.twoFactorSetupRequired ? {
-    view: personCoversNav ? null : view, downloads: child ? 0 : downloadsBadge, following: child ? 0 : followingBadge ?? 0,
+    view: personCoversNav ? null : view, downloads: child && !pocket ? 0 : downloadsBadge, following: child ? 0 : followingBadge ?? 0,
     ...(addonsShown ? { addons: addonsEnabled } : {}), collapsed: sidebarCollapsed, scale: uiScale.effective,
   } : null);
 
@@ -6057,7 +6074,7 @@ export function App() {
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
       {view === "lists" && <div {...underTitle}><ListsPage covered={Boolean(catalogueDetail)} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
-      {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
+      {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown || pocket} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} refresh={loadDownloads} onError={fail} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <div {...underTitle}><FollowingPage covered={Boolean(catalogueDetail)} read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={openCatalogueDetail} onNotify={notify}/></div>}
       {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} addonsMissing={catalogsKnown ? undefined : catalogsFailed ? "failed" : "loading"} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup, skipMissing) => {

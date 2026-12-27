@@ -15,6 +15,15 @@ export type AppMessage = {
 } | {
   type: "cover";
   by: Cover | null;
+} | {
+  /** Asks what the app keeps in itself; see pocket.ts. */
+  type: "pocket";
+} | {
+  type: "keep";
+  path: string;
+} | {
+  type: "drop";
+  id: string;
 };
 
 /** What the app's own bars show, all of it decided here. */

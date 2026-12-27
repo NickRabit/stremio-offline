@@ -3,7 +3,7 @@ import { placesOutdated, usePagePlace } from "./page-places";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderInput, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Pencil, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, RefreshCw, Sparkles, Star, Trash2 } from "lucide-react";
-import { ApiError, api, describeError, saveToDevice, type ShuffleItem } from "./api";
+import { ApiError, api, describeError, savedText, saveToDevice, type ShuffleItem } from "./api";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { useChildMode } from "./child-mode";
 import { relativeAge } from "./home-cards";

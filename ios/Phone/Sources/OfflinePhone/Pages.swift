@@ -30,7 +30,7 @@ public struct Navigation: Equatable, Sendable {
 
     public init(account: Account, preferences: Preferences, restricted: Bool, pocket: Bool = false) {
         if pocket {
-            (bar, more, side, start) = ([.home, .library], [], [.home, .library], .home)
+            (bar, more, side, start) = ([.home, .library, .downloads], [], [.home, .library, .downloads], .home)
             return
         }
         if account.isChild {

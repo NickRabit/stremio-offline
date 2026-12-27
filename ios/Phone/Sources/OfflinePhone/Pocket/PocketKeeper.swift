@@ -40,6 +40,15 @@ public enum PocketNews: Sendable {
         carrier.told = { [weak self] id, news in self?.heard(id, news) }
     }
 
+    /// What the web's Downloads page lists.
+    public var listed: JSON {
+        .array(titles.map { title in
+            ["id": .string(title.id), "path": .string(title.path), "name": .string(title.name), "state": .string(title.state.rawValue),
+             "reason": title.reason.map(JSON.string) ?? .null, "received": .number(Double(received[title.id] ?? 0)),
+             "size": title.size > 0 ? .number(Double(title.size)) : .null]
+        })
+    }
+
     public func title(at path: String) -> PocketTitle? { titles.first { $0.path == path } }
 
     /// The server is there: what was kept about the account is refreshed and what was left unfinished goes on.
@@ -120,7 +129,7 @@ public enum PocketNews: Sendable {
             "sourceId": source["sourceId"], "capabilities": Self.capabilities, "time": 0, "subtitleIds": [], "subtitleLanguage": .null, "addonSubtitleLanguages": [],
         ], timeout: 60)
         if let id = session["id"].text { _ = try? await client.data("/api/playback/" + id, method: "DELETE") }
-        guard session["mode"].string == "direct" else { throw ApiError(0, "pocket.needsConversion") }
+        guard session["mode"].string == "direct" else { throw ApiError(0, "err.pocketUnplayable") }
         let place = try store.prepare(title.id)
         var number = 0
         var pictures: [String: String] = [:]
@@ -248,7 +257,7 @@ public enum PocketNews: Sendable {
             Task {
                 let fine = await plays(place)
                 guard var title = store.title(id) else { return }
-                guard fine else { return fail(id, "pocket.needsConversion") }
+                guard fine else { return fail(id, "err.pocketUnplayable") }
                 (title.state, title.reason) = (.ready, nil)
                 title["readyAt"] = .string(PocketServer.stamp(now()))
                 received[id] = nil

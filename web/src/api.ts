@@ -8,6 +8,7 @@ import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/s
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
+import { keepInPocket, pocketTitles } from "./pocket";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
 export class ApiError extends Error {
@@ -1054,11 +1055,18 @@ export const api = {
 
 /** Hand the same-origin ticket to the browser so large files never pass through JavaScript memory. */
 export async function saveToDevice(payload: { title?: string; stream?: Stream; media?: Record<string, unknown>; path?: string }) {
+  if (payload.path && pocketTitles()) {
+    keepInPocket(payload.path);
+    return payload.path.split("/").at(-1)!;
+  }
   const stream = payload.stream ?? (payload.path ? await api.librarySource(payload.path) : undefined);
   const prepared = await api.prepareDeviceDownload({ ...payload, stream });
   openTicket(prepared);
   return prepared.filename;
 }
+
+/** What to say once `saveToDevice` took a file of the library: the app also says where it will be found. */
+export const savedText = (filename: string) => t(pocketTitles() ? "save.startedInApp" : "save.started", { filename });
 
 function openTicket({ url, filename }: { url: string; filename: string }): void {
   const link = document.createElement("a");

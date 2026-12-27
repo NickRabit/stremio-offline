@@ -17,6 +17,8 @@ import {
 } from "./downloads-selection";
 import { label } from "./languages";
 import { mediaServerLabel } from "./media-server-kinds";
+import { usePocket } from "./pocket";
+import { PocketSection } from "./PocketSection";
 import { queueDestination } from "./queue-target";
 import { Heading } from "./settings-ui";
 import { localeTag, serverText, t } from "./i18n";
@@ -47,7 +49,10 @@ const PAGED_SECTIONS = ["attention", "queued", "paused", "completed"] as const;
 type PagedSection = (typeof PAGED_SECTIONS)[number];
 type MenuState = { kind: "row"; id: string } | { kind: "bar" } | null;
 
-export function Downloads({ jobs, known = true, failed = false, deviceTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, refresh, onError, onReveal, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; /** False until the queue was read once: nothing is known about it yet. */ known?: boolean; /** The last read did not arrive. */ failed?: boolean; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
+export function Downloads({ jobs, known = true, failed = false, deviceTransfers: allTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, refresh, onError, onReveal, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; /** False until the queue was read once: nothing is known about it yet. */ known?: boolean; /** The last read did not arrive. */ failed?: boolean; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
+  const pocket = usePocket();
+  // The app lists its own films itself; the server's record of the same transfer would be a second row.
+  const deviceTransfers = pocket ? allTransfers.filter((item) => item.source !== "library" || !pocket.some((title) => title.path.endsWith(item.filename))) : allTransfers;
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -615,8 +620,9 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
       {result && <div className="dl-result" role="status"><span>{result.text}</span><button type="button" aria-label={t("common.close")} onClick={() => setResult(null)}><X aria-hidden="true"/></button></div>}
     </>}
 
+    {pocket && <PocketSection titles={pocket} onReveal={onReveal}/>}
     {jobs.length === 0 && deviceTransfers.length === 0
-      ? !known ? failed
+      ? pocket?.length ? null : !known ? failed
         ? <Empty icon={<Download/>} title={t("tv.downloads.loadError")} onRetry={() => void refresh()}/>
         : <div className="loading">{t("common.loading")}</div> : <Empty icon={<Download/>} title={t("downloads.emptyTitle")} text={t("downloads.emptyText")}/>
       : <>

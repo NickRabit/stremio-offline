@@ -3537,6 +3537,8 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-quick:hover{border-color:var(--accent)}
 .dl-mobile-meta{display:none}
 .dl-cell-menu{grid-area:menu;justify-self:end}
+.dl-pair{display:flex;gap:4px}
+.dl-kept{color:var(--muted);font-size:12px;white-space:nowrap}
 .dl-menu-btn,.dl-stop{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted)}
 .dl-menu-btn:hover,.dl-menu-btn[aria-expanded="true"]{border-color:var(--line);background:var(--panel2);color:var(--text)}
 .dl-menu-btn svg,.dl-stop svg{width:18px;height:18px}
@@ -3555,6 +3557,8 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-empty button{min-height:36px;padding:0 12px}
 .dl-device-clear{min-height:32px;padding:0 10px;font-size:12px;white-space:nowrap}
 .dl-device-row{grid-template-columns:minmax(0,1fr) 150px 210px 110px 44px;grid-template-areas:"title status metric speed menu"}
+.dl-device-row[data-kind="pocket"]{grid-template-columns:minmax(0,1fr) 150px 210px 92px;grid-template-areas:"title status metric menu"}
+.dl-device-row[data-kind="pocket"] .dl-speed{display:none}
 .dl-device-user{margin-top:2px}
 .dl-menu{position:fixed;z-index:80;width:max-content;min-width:230px;max-width:calc((100vw / var(--ui-scale,1)) - 16px);max-height:calc((100vh / var(--ui-scale,1)) - 16px);overflow:auto;padding:6px;border:1px solid var(--line);border-radius:10px;background:var(--panel2);box-shadow:0 18px 40px #0009}
 .dl-menu-group{display:grid}
@@ -3611,6 +3615,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
   .dl-inline-speed{display:inline}
   .dl-row[data-status="downloading"] .dl-of{display:none}
   .dl-device-row{grid-template-columns:minmax(0,1fr) 140px 190px 44px;grid-template-areas:"title status metric menu"}
+  .dl-device-row[data-kind="pocket"]{grid-template-columns:minmax(0,1fr) 140px 190px 92px}
 }
 
 /* The compact chips sit beside the title until the page is phone-narrow. */
@@ -3635,7 +3640,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
   .dl-mobile-line b{margin-left:auto;color:var(--green);white-space:nowrap}
   .dl-mobile-line .dl-quick{margin-left:auto}
   .dl-details{grid-column:1/-1;grid-template-columns:1fr 1fr;padding-left:36px}
-  .dl-device-row{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title menu" "meta meta"}
+  .dl-device-row,.dl-device-row[data-kind="pocket"]{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"title menu" "meta meta"}
   .dl-device-row .dl-mobile-meta{padding-left:0}
 }
 
@@ -3650,6 +3655,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
   .dl-page.dl-has-selection{padding-bottom:calc(var(--dl-selbar-height) + 100px + env(safe-area-inset-bottom,0px))}
   .dl-page:not([data-selecting="true"]) .dl-row .dl-cell-check,.dl-page:not([data-selecting="true"]) .dl-sec-head>.dl-check{display:none}
   .dl-page:not([data-selecting="true"]) .dl-row{grid-template-columns:minmax(0,1fr) 44px;grid-template-areas:"title menu" "meta meta"}
+  .dl-page:not([data-selecting="true"]) .dl-device-row[data-kind="pocket"]{grid-template-columns:minmax(0,1fr) auto}
   .dl-page[data-selecting="true"] .dl-row{grid-template-columns:44px minmax(0,1fr) 44px;grid-template-areas:"check title menu" "check meta meta"}
   .dl-select-toggle{display:inline-flex;flex:1 1 auto;min-height:44px}
   .dl-search{height:44px}
