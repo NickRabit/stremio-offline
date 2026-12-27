@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { episodesInTarget } from "./bulk-target.js";
+import { targetPath } from "./naming.js";
 
 test("structured targets report video episodes in the series folder", async (t) => {
   const root = await mkdtemp(path.join(tmpdir(), "bulk-target-structured-"));
@@ -56,5 +57,24 @@ test("a missing target folder is empty", async (t) => {
       seriesTitle: "Show",
     }),
     new Set(),
+  );
+});
+
+test("an explicit show folder is not repeated and its season folders count as the target", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "bulk-target-own-show-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "Shows", "Show (2020)", "01 serie"), { recursive: true });
+  await mkdir(path.join(root, "Shows", "Show (2020)", "02 serie"), { recursive: true });
+  await writeFile(path.join(root, "Shows", "Show (2020)", "01 serie", "Show (2020) - S01E01.mkv"), "");
+  await writeFile(path.join(root, "Shows", "Show (2020)", "02 serie", "Show (2020) - S02E01.mkv"), "");
+
+  const settings = { subfolder: "Shows/Show (2020)", layout: "structured" as const, explicit: true as const };
+  assert.equal(
+    targetPath({ kind: "episode", title: "Show (2020)", season: 2, episode: 1 }, "Show (2020)", ".mkv", settings).directory,
+    path.join("Shows", "Show (2020)", "02 serie"),
+  );
+  assert.deepEqual(
+    await episodesInTarget({ root, settings, seriesTitle: "Show (2020)" }),
+    new Set(["1:1", "2:1"]),
   );
 });

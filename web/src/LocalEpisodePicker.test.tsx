@@ -114,6 +114,18 @@ describe("LocalEpisodePicker", () => {
     expect(host.querySelectorAll(".episode-progress")).toHaveLength(1);
   });
 
+  it("hands the catalogue's bulk actions to the episode picker", async () => {
+    const onSeason = vi.fn();
+    const onSeries = vi.fn();
+    await render({ catalogue: { id: "tt1", videos, facts: false, bulk: { onSeason, onSeries } } });
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>(".episode-bulk")];
+    expect(buttons).toHaveLength(2);
+    await act(async () => { buttons[0]!.click(); });
+    await act(async () => { buttons[1]!.click(); });
+    expect(onSeason).toHaveBeenCalledWith(1);
+    expect(onSeries).toHaveBeenCalledOnce();
+  });
+
   it("skips a synopsis that only repeats the episode's name, under whichever name it is shown", async () => {
     const named: Video[] = [{ id: "tt1:1:1", season: 1, episode: 1, title: "Title 1", overview: "Title 1" }];
     const facts = { ratings: undefined, texts: new Map([["tt1:1:1", { title: "Translated" }]]) };

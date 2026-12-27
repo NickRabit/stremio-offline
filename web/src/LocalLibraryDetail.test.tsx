@@ -148,6 +148,14 @@ const render = async (item: LocalDetailItem, over: Partial<Parameters<typeof Loc
 const click = async (element: Element | null) => { await act(async () => { (element as HTMLElement).click(); }); await flush(); };
 const rows = () => [...document.querySelectorAll<HTMLButtonElement>(".library-source-card .remote-streams button")];
 const openPicker = async () => click(host.querySelector(".split-button-toggle"));
+const bulkFiles: BrowseFile[] = [
+  { path: "lib_a/Show/S01E01.mkv", label: "S01E01.mkv", season: 1, episode: 1, size: 1, modified: "2026-01-01" },
+  { path: "lib_a/Show/S01E02.mkv", label: "S01E02.mkv", season: 1, episode: 2, size: 1, modified: "2026-01-01" },
+];
+const bulkItem = file({ path: bulkFiles[0]!.path, label: bulkFiles[0]!.label, season: 1, episode: 1 });
+const bulkEpisodes = (catalogue: Parameters<typeof LocalEpisodePicker>[0]["catalogue"]) => <LocalEpisodePicker
+  files={bulkFiles} catalogue={catalogue} selectedPath={bulkFiles[0]!.path} season={null} onSeason={vi.fn()} onPick={vi.fn()}
+  isWatched={() => false} hideSpoilers={false}/>;
 
 function LocalSeriesWatchedHarness() {
   const watched = useWatchedTitle("series", "local:Films/Show", true);
@@ -594,12 +602,85 @@ describe("LocalLibraryDetail actions", () => {
     expect(calls.titleStatus).toHaveLength(0);
   });
 
-  it("offers no bulk download menu for a local series", async () => {
-    identityHandler = () => json(identity({ kind: "series", bound: { type: "series", id: "tt9", name: "Show" } }));
-    copies = () => json([copy("Show/S01E02.mkv", "S01E02.mkv", 1_000_000_000, "Shows")]);
-    await render(file({ path: "Show/S01E02.mkv", label: "S01E02.mkv", season: 1, episode: 2, catalogName: "The Second Episode" }));
+  it("offers the show's bulk downloads and hands over their catalogue request", async () => {
+    const onBulkDownload = vi.fn();
+    identityHandler = () => json(identity({
+      path: bulkItem.path, key: "lib_a/Show", file: true, kind: "series", label: bulkFiles[0]!.label,
+      bound: { type: "series", id: "tt9", name: "The Show" },
+    }));
+    meta = () => json({
+      id: "tt9", type: "series", name: "Catalogue Show", poster: "/poster.jpg", background: "/wide.jpg",
+      videos: [
+        { id: "tt9:1:1", season: 1, episode: 1, title: "First", thumbnail: "/one.jpg" },
+        { id: "tt9:1:2", season: 1, episode: 2, name: "Second", released: "2026-01-02" },
+      ],
+    });
+    await render(bulkItem, { episodes: bulkEpisodes, onBulkDownload });
+    await flush();
+
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>(".episode-bulk")];
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(["Season 1", "Whole series"]);
+    await click(buttons[0]!);
+    await click(buttons[1]!);
+
+    const media = {
+      id: "tt9", metaType: "series", poster: "/poster.jpg", background: "/wide.jpg",
+      gallery: [
+        { url: "/poster.jpg", kind: "poster" },
+        { url: "/wide.jpg", kind: "background" },
+        { url: "/one.jpg", kind: "still" },
+      ],
+    };
+    expect(onBulkDownload).toHaveBeenNthCalledWith(1, {
+      scope: "season", season: 1, title: "The Show", media,
+      episodes: [
+        { id: "tt9:1:1", season: 1, episode: 1, title: "First" },
+        { id: "tt9:1:2", season: 1, episode: 2, title: "Second", released: "2026-01-02" },
+      ],
+    });
+    expect(onBulkDownload).toHaveBeenNthCalledWith(2, expect.objectContaining({ scope: "series", title: "The Show", media }));
+  });
+
+  it("offers no bulk download without the app's handler", async () => {
+    identityHandler = () => json(identity({ kind: "series", bound: { type: "series", id: "tt9", name: "The Show" } }));
+    meta = () => json({ id: "tt9", type: "series", name: "Catalogue Show", videos: [{ id: "tt9:1:1", season: 1, episode: 1 }] });
+    await render(bulkItem, { episodes: bulkEpisodes });
     expect(document.querySelector(".episode-bulk")).toBeNull();
-    expect(host.textContent).not.toContain("Download the whole series");
+  });
+
+  it("offers no bulk download when the catalogue has no numbered video with an id", async () => {
+    identityHandler = () => json(identity({ kind: "series", bound: { type: "series", id: "tt99", name: "The Show" } }));
+    meta = () => json({
+      id: "tt99", type: "series", name: "Catalogue Show",
+      videos: [{ season: 1, episode: 1 }, { id: "tt99:1:2", season: 1 }],
+    });
+    await render(bulkItem, { episodes: bulkEpisodes, onBulkDownload: vi.fn() });
+    await flush();
+    expect(document.querySelector(".episode-bulk")).toBeNull();
+  });
+
+  it("offers no bulk download for a child, an unknown show or a film", async () => {
+    const videos = [{ id: "tt9:1:1", season: 1, episode: 1 }];
+    const remount = () => {
+      act(() => root.unmount());
+      root = createRoot(host);
+    };
+    identityHandler = () => json(identity({ kind: "series", bound: { type: "series", id: "tt9", name: "The Show" } }));
+    meta = () => json({ id: "tt9", type: "series", name: "The Show", videos });
+    await render(bulkItem, { episodes: bulkEpisodes, onBulkDownload: vi.fn() }, true);
+    expect(document.querySelector(".episode-bulk")).toBeNull();
+
+    remount();
+    identityHandler = () => json(identity());
+    meta = () => json({ id: "tt9", type: "series", name: "The Show", videos });
+    await render(bulkItem, { episodes: bulkEpisodes, onBulkDownload: vi.fn() });
+    expect(document.querySelector(".episode-bulk")).toBeNull();
+
+    remount();
+    identityHandler = () => json(identity({ bound: { type: "movie", id: "tt1", name: "Heat" } }));
+    meta = () => json({ id: "tt1", type: "movie", name: "Heat" });
+    await render(bulkItem, { episodes: bulkEpisodes, onBulkDownload: vi.fn() });
+    expect(document.querySelector(".episode-bulk")).toBeNull();
   });
 
   it("keeps file management reachable from a movie folder detail", async () => {

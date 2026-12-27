@@ -37,7 +37,7 @@ import { PosterMosaic, TileArt } from "./TileArt";
 import { MoveDialog } from "./MoveDialog";
 import { libraryOfPath, libraryRightsOf } from "./library-rights";
 import { SaveTargetDialog } from "./SaveTargetDialog";
-import { sourceTargetRule, type SaveTarget } from "./save-target";
+import { offeredLibraries, sourceTargetRule, type SaveTarget } from "./save-target";
 import { SuggestionsDialog } from "./SuggestionsDialog";
 import { SeriesDownloadDialog, usableProfile } from "./SeriesDownloadDialog";
 import { SeriesBulkDialog } from "./SeriesBulkDialog";
@@ -132,7 +132,7 @@ import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
-import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
+import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, CatalogueBulkRequest, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
 import { CatalogFilters, consumePickerFocusReturn } from "./CatalogFilters";
@@ -5004,7 +5004,7 @@ export function App() {
 
   const localLibraryDetailProps = (
     item: TreeItem,
-    options: { live?: TreeItem | null; show?: { path: string; title: string; episodes: number }; episodes?: (catalogue: CatalogueEpisodes | null) => ReactNode; seriesPoster?: string; seriesKey?: string; favorite?: boolean; favoritePath?: string; onOpenFolder?: () => void; watchState?: { watched: boolean; onToggle: () => Promise<void> } } = {},
+    options: { live?: TreeItem | null; show?: { path: string; title: string; episodes: number }; episodes?: (catalogue: CatalogueEpisodes | null) => ReactNode; seriesPoster?: string; seriesKey?: string; favorite?: boolean; favoritePath?: string; onBulkDownload?: (request: CatalogueBulkRequest) => void; onOpenFolder?: () => void; watchState?: { watched: boolean; onToggle: () => Promise<void> } } = {},
   ) => {
     const progress = options.live?.kind === "file" ? options.live.progress : item.kind === "file" ? item.progress : undefined;
     const favoritePath = options.favoritePath ?? item.path;
@@ -5013,6 +5013,7 @@ export function App() {
       ...(options.episodes !== undefined ? { episodes: options.episodes } : {}),
       ...(options.seriesPoster ? { seriesPoster: options.seriesPoster } : {}),
       ...(options.seriesKey ? { seriesKey: options.seriesKey } : {}),
+      ...(options.onBulkDownload ? { onBulkDownload: options.onBulkDownload } : {}),
       ...(options.watchState ? { watchState: options.watchState } : {}),
       progressRevision: localProgressRevision,
       favorite: options.favorite ?? options.live?.favorite ?? item.favorite ?? false,
@@ -5721,6 +5722,32 @@ export function App() {
               favorite: liveLocalSeries?.favorite ?? openLocalSeries.favorite ?? false,
               favoritePath: openLocalSeries.path,
               watchState: localEpisodeWatchState,
+              ...(bulkDownloadAllowed ? {
+                onBulkDownload: (request: CatalogueBulkRequest) => {
+                  const library = libraryOfPath(libraries, openLocalSeries.path);
+                  const prefix = library ? `${library.id}/` : "";
+                  const relative = library
+                    ? openLocalSeries.path === library.id ? ""
+                      : openLocalSeries.path.startsWith(prefix) ? openLocalSeries.path.slice(prefix.length)
+                        : openLocalSeries.path
+                    : "";
+                  const own = library && relative && offeredLibraries(libraries, "series").some((candidate) => candidate.id === library.id)
+                    ? {
+                      target: { libraryId: library.id, subfolder: relative, layout: "structured" as const },
+                      title: relative.split("/").at(-1)!,
+                    }
+                    : undefined;
+                  setSeriesBulk({
+                    ...request,
+                    held: localSeriesState.episodes.flatMap((file) =>
+                      typeof file.season === "number" && Number.isInteger(file.season)
+                      && typeof file.episode === "number" && Number.isInteger(file.episode)
+                        ? [{ season: file.season, episode: file.episode }]
+                        : []),
+                    ...(own ? { own } : {}),
+                  });
+                },
+              } : {}),
               onOpenFolder: () => {
                 setMenuFor(null);
                 setLocalFolderView(openLocalSeries.path);

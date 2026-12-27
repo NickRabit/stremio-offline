@@ -34,6 +34,8 @@ const inScope = (episode: PreparedBulkEpisode, scope: "season" | "series", seaso
 const episodeOrder = (left: PreparedBulkEpisode, right: PreparedBulkEpisode) =>
   (left.season ?? Number.MAX_SAFE_INTEGER) - (right.season ?? Number.MAX_SAFE_INTEGER)
   || (left.episode ?? Number.MAX_SAFE_INTEGER) - (right.episode ?? Number.MAX_SAFE_INTEGER);
+const sameTarget = (left: SaveTarget | null, right: SaveTarget) => left !== null
+  && left.libraryId === right.libraryId && left.subfolder === right.subfolder && left.layout === right.layout;
 
 export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, onQueued, onClose }: {
   request: SeriesBulkRequest;
@@ -47,6 +49,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   useDialogFocus(dialog);
   useDialogViewport(dialog);
   const remote = !("media" in request);
+  const own = remote ? undefined : request.own;
   const [profiles, setProfiles] = useState<SourceProfile[] | null>(null);
   const [profilesError, setProfilesError] = useState("");
   const [profilesTry, setProfilesTry] = useState(0);
@@ -55,7 +58,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const [season, setSeason] = useState<number | undefined>(request.scope === "season" ? request.season : undefined);
   const [includeSpecials, setIncludeSpecials] = useState(false);
   const [sourceMode, setSourceMode] = useState<"library" | "catalogue">(remote ? "library" : "catalogue");
-  const [target, setTarget] = useState<SaveTarget | null>(() => readRememberedTarget("series", libraries));
+  const [target, setTarget] = useState<SaveTarget | null>(() => own?.target ?? readRememberedTarget("series", libraries));
   const targetTouched = useRef(false);
   const waitingForTargetLibraries = useRef(libraries.length === 0);
   const [answer, setAnswer] = useState<BulkPrepareResponse | null>(null);
@@ -82,11 +85,11 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const catalogueId = remote ? resolvedCatalogueId : undefined;
 
   useEffect(() => {
-    if (!waitingForTargetLibraries.current || targetTouched.current || libraries.length === 0) return;
+    if (own || !waitingForTargetLibraries.current || targetTouched.current || libraries.length === 0) return;
     waitingForTargetLibraries.current = false;
     const remembered = readRememberedTarget("series", libraries);
     if (remembered) setTarget(remembered);
-  }, [libraries]);
+  }, [libraries, own]);
 
   useEffect(() => {
     let live = true;
@@ -147,12 +150,16 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       title: catalogueMeta.name || remoteRequest.title,
     };
   }, [remote, request, sourceMode, catalogueId, catalogueMeta]);
+  const destinationTitle = !remote && own && sameTarget(target, own.target)
+    ? own.title
+    : preparedOrigin?.title ?? request.title;
 
   const prepareKey = useMemo(() => JSON.stringify({
     origin: preparedOrigin?.origin ?? null,
+    title: destinationTitle,
     profile: profile ? { id: profile.id, revision: profile.revision } : null,
     target,
-  }), [preparedOrigin, profile, target]);
+  }), [preparedOrigin, destinationTitle, profile, target]);
 
   useEffect(() => {
     if (!profile || !preparedOrigin) {
@@ -181,7 +188,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       void api.prepareBulk({
         scope: "series",
         specials: true,
-        title: preparedOrigin.title,
+        title: destinationTitle,
         selection,
         ...(target ? { target } : {}),
         origin: preparedOrigin.origin,
@@ -203,7 +210,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [prepareKey, profile, preparedOrigin, target, nonce, remote, sourceMode, catalogueId, catalogueMeta, sourceError]);
+  }, [prepareKey, profile, preparedOrigin, destinationTitle, target, nonce, remote, sourceMode, catalogueId, catalogueMeta, sourceError]);
 
   useEffect(() => () => prepareAbort.current?.abort(), []);
   useEffect(() => {
@@ -231,15 +238,19 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const filtered = useMemo(() => (answer?.episodes ?? [])
     .filter((episode) => inScope(episode, scope, season, includeSpecials))
     .sort(episodeOrder), [answer, scope, season, includeSpecials]);
+  const held = new Set((remote ? [] : request.held ?? []).map((episode) => `${episode.season}:${episode.episode}`));
+  const statusOf = (episode: PreparedBulkEpisode): PreparedBulkEpisode["status"] =>
+    episode.status === "ready" && episode.season !== undefined && episode.episode !== undefined
+      && held.has(`${episode.season}:${episode.episode}`) ? "inTarget" : episode.status;
   const sent = queued.current.get(prepareKey)?.ids;
-  const ready = filtered.filter((episode) => episode.status === "ready" && !sent?.has(episode.id));
-  const skipped = filtered.filter((episode) => episode.status !== "ready");
+  const ready = filtered.filter((episode) => statusOf(episode) === "ready" && !sent?.has(episode.id));
+  const skipped = filtered.filter((episode) => statusOf(episode) !== "ready");
   const counts = {
     ready: ready.length,
-    inTarget: filtered.filter((episode) => episode.status === "inTarget").length,
-    queued: filtered.filter((episode) => episode.status === "queued" || (episode.status === "ready" && sent?.has(episode.id))).length,
-    unreleased: filtered.filter((episode) => episode.status === "unreleased").length,
-    unnumbered: filtered.filter((episode) => episode.status === "unnumbered" || episode.status === "invalid").length,
+    inTarget: filtered.filter((episode) => statusOf(episode) === "inTarget").length,
+    queued: filtered.filter((episode) => statusOf(episode) === "queued" || (statusOf(episode) === "ready" && sent?.has(episode.id))).length,
+    unreleased: filtered.filter((episode) => statusOf(episode) === "unreleased").length,
+    unnumbered: filtered.filter((episode) => statusOf(episode) === "unnumbered" || statusOf(episode) === "invalid").length,
   };
   const matches = answer !== null && preparedKey === prepareKey;
   const complete = matches && answer.listing.complete;
@@ -253,11 +264,11 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       counts.unreleased ? t("seriesBulk.unreleased", { count: counts.unreleased }) : "",
       counts.unnumbered ? t("seriesBulk.unnumbered", { count: counts.unnumbered }) : "",
     ].filter(Boolean).join(" · ");
-  const reason = (episode: PreparedBulkEpisode) => episode.status === "inTarget"
+  const reason = (episode: PreparedBulkEpisode) => statusOf(episode) === "inTarget"
     ? t("seriesBulk.reasonInTarget")
-    : episode.status === "queued"
+    : statusOf(episode) === "queued"
       ? t("seriesBulk.reasonQueued")
-      : episode.status === "unreleased"
+      : statusOf(episode) === "unreleased"
         ? t("seriesBulk.reasonUnreleased")
         : t("seriesBulk.reasonUnnumbered");
   const targetName = matches ? answer.target.libraryName : "";
@@ -285,13 +296,14 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
           ...(episode.title ? { title: episode.title } : {}),
           ...(librarySource && episode.remoteItemId ? { remoteItemId: episode.remoteItemId } : {}),
         }));
-        const result = await api.downloadBulk(preparedOrigin?.title ?? request.title, "series", batch, selection, media, target ?? undefined, origin);
+        const result = await api.downloadBulk(destinationTitle, "series", batch, selection, media, target ?? undefined, origin);
         kept.added += result.added;
         kept.skipped += result.skipped;
         for (const episode of batch) kept.ids.add(episode.id);
         setDone(offset + batch.length);
       }
-      rememberTarget("series", target);
+      if (!own) rememberTarget("series", target);
+      else if (target && targetTouched.current && !sameTarget(target, own.target)) rememberTarget("series", target);
       onQueued(kept.added, kept.skipped);
       onClose();
     } catch (error) {
@@ -372,7 +384,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
 
         <section className="bulk-section">
           <div className="bulk-section-head"><FolderOpen/><div><h3>{t("saveTarget.where")}</h3><p>{t("saveTarget.whereHint")}</p></div></div>
-          <SaveTargetFields kind="series" title={preparedOrigin?.title ?? request.title} libraries={libraries} rule={undefined} value={target}
+          <SaveTargetFields kind="series" title={destinationTitle} libraries={libraries} rule={undefined} value={target}
             onChange={(next) => { targetTouched.current = true; setTarget(next); }}/>
           {targetName && <p className="identify-hint">{t("seriesBulk.savesTo", { library: targetName })}</p>}
         </section>

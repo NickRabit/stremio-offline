@@ -147,6 +147,11 @@ const streamsFor = (id, provider = MANIFEST.id) => id === TRAVEL_VIDEO_ID ? [{
   behaviorHints: { proxyHeaders: { request: { Authorization: "Bearer header-canary" } } },
   subtitles: [{ url: `http://127.0.0.1:${port}/proxy-subtitle?token=subtitle-canary`, lang: "cs" }],
   extra: { url: "https://unknown-canary.test/secret" },
+}] : proxyMode === "episodes-480" && /:\d+:\d+$/.test(id) ? [{
+  name: "Episode 480p",
+  title: `Czech \u{1F1E8}\u{1F1FF} 480p\n${id}`,
+  url: `http://127.0.0.1:${port}/travel-video.mp4?episode=${encodeURIComponent(id)}`,
+  behaviorHints: { filename: `Episode ${id.replace(/^.*:(\d+):(\d+)$/, (_, season, episode) => `S${season.padStart(2, "0")}E${episode.padStart(2, "0")}`)}.mp4`, videoSize: 12_000_000 },
 }] : proxyMode === "browser" ? [{ name: "E2E WebM", url: `http://127.0.0.1:${port}/browser-video.webm` }]
   : proxyMode === "leadcap" ? [{ name: "E2E lead cap", url: `http://127.0.0.1:${port}/leadcap-video.mkv` }]
   : proxyMode === "browser-long" ? [{ name: "E2E WebM", url: `http://127.0.0.1:${port}/browser-video-long.webm` }]

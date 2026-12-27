@@ -261,6 +261,82 @@ describe("SeriesBulkDialog", () => {
     });
   });
 
+  it("opens on the show's own folder, uses its name there and leaves the general destination alone", async () => {
+    const shows = library("lib_show", "Series");
+    const archive = library("lib_archive", "Archive");
+    const remembered = { libraryId: "lib_archive", subfolder: "Other shows", layout: "flat" };
+    window.localStorage.setItem("stremio-offline-save-target-series", JSON.stringify(remembered));
+    const target = { libraryId: "lib_show", subfolder: "Shows/Show (2020)", layout: "structured" as const };
+    const request: CatalogueBulkRequest = { ...catalogueRequest(), title: "Catalogue name", own: { target, title: "Show (2020)" } };
+
+    const { onQueued, onClose } = await renderDialog(request, []);
+    expect(api.prepareBulk).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Show (2020)", target }), expect.any(AbortSignal));
+    await act(async () => {
+      root.render(<SeriesBulkDialog request={request} libraries={[shows, archive]} onQueued={onQueued} onClose={onClose}/>);
+    });
+    await settlePrepare();
+    expect(document.querySelector(".bulk-eyebrow")?.textContent).toBe("Catalogue name");
+    expect([...document.querySelectorAll(".move-libraries button")]
+      .find((button) => button.textContent?.includes("Series"))!.getAttribute("aria-pressed")).toBe("true");
+    expect(host.querySelector(".save-target-preview")?.textContent).toContain("Series › Shows › Show (2020)");
+    expect(host.querySelector(".save-target-preview")?.textContent).not.toContain("Show (2020) › Show (2020)");
+    expect(api.prepareBulk).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Show (2020)", target }), expect.any(AbortSignal));
+
+    await click(primary());
+    await flush();
+    expect(api.downloadBulk).toHaveBeenCalledWith(
+      "Show (2020)", "series", expect.any(Array), expect.anything(), expect.anything(), target, undefined,
+    );
+    expect(JSON.parse(window.localStorage.getItem("stremio-offline-save-target-series")!)).toEqual(remembered);
+  });
+
+  it("uses the show's name after choosing another destination and never commits a stale prepare", async () => {
+    const shows = library("lib_show", "Series");
+    const archive = library("lib_archive", "Archive");
+    const target = { libraryId: "lib_show", subfolder: "Shows/Show (2020)", layout: "structured" as const };
+    const request: CatalogueBulkRequest = { ...catalogueRequest(), title: "Catalogue name", own: { target, title: "Show (2020)" } };
+    await renderDialog(request, [shows, archive]);
+    expect(api.prepareBulk).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Show (2020)", target }), expect.any(AbortSignal));
+
+    await click([...document.querySelectorAll(".move-libraries button")]
+      .find((button) => button.textContent?.includes("Archive"))!);
+    expect(primary().disabled).toBe(true);
+    await settlePrepare();
+    const chosen = { libraryId: "lib_archive", subfolder: "", layout: "structured" };
+    expect(api.prepareBulk).toHaveBeenLastCalledWith(expect.objectContaining({ title: "Catalogue name", target: chosen }), expect.any(AbortSignal));
+    await click(primary());
+    await flush();
+    expect(api.downloadBulk).toHaveBeenCalledWith(
+      "Catalogue name", "series", expect.any(Array), expect.anything(), expect.anything(), chosen, undefined,
+    );
+    expect(JSON.parse(window.localStorage.getItem("stremio-offline-save-target-series")!)).toEqual(chosen);
+  });
+
+  it("treats an episode already held as in the target without committing it", async () => {
+    vi.mocked(api.prepareBulk).mockResolvedValue(response([
+      preparedEpisode("tt-show:1:1", 1, 1, "ready", "Pilot"),
+      preparedEpisode("tt-show:2:1", 2, 1, "ready", "Return"),
+      preparedEpisode("tt-show:2:2", 2, 2, "unreleased", "Later"),
+    ]));
+    vi.mocked(api.downloadBulk).mockResolvedValue({ added: 1, skipped: 0, results: [] });
+    const request: CatalogueBulkRequest = {
+      ...catalogueRequest(),
+      held: [{ season: 1, episode: 1 }, { season: 2, episode: 2 }],
+    };
+    const { onQueued } = await renderDialog(request);
+
+    expect(summary().textContent).toContain("1 episode ready · 1 already in the library · 1 not released yet");
+    await click(host.querySelector(".series-bulk-summary .link-button"));
+    expect([...host.querySelectorAll(".series-bulk-skipped li")].map((item) => item.textContent)).toEqual([
+      "S01E01 · Pilot · already in the library",
+      "S02E02 · Later · not released yet",
+    ]);
+    await click(primary());
+    await flush();
+    expect(vi.mocked(api.downloadBulk).mock.calls[0]![2].map((episode) => episode.id)).toEqual(["tt-show:2:1"]);
+    expect(onQueued).toHaveBeenCalledWith(1, 0);
+  });
+
   it("keeps the dialog open with the partly-added count when a later batch fails", async () => {
     const episodes = Array.from({ length: 700 }, (_value, index) => preparedEpisode(`e${index + 1}`, 1, index + 1, "ready"));
     vi.mocked(api.prepareBulk).mockResolvedValue(response(episodes));

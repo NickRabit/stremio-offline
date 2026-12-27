@@ -39,7 +39,7 @@ interface Props {
   ratings?: ReadonlyMap<string, EpisodeRating>;
   seasonPosters?: ReadonlyMap<number, string>;
   /** Season and whole-series downloads, drawn beside the season choice the way the catalogue
-   *  panel draws them. Absent where a detail offers no bulk download (a local library). */
+   *  panel draws them. */
   bulk?: { onSeason: (season: number) => void; onSeries: () => void };
   watchedMenu?: {
     onSeason: (season: number, watched: boolean) => void;
