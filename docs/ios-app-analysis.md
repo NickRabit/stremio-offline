@@ -14,7 +14,7 @@ to reproduce. They do not establish how often other apps fail.
 | What identifies a play? | A rename can orphan a position, or two cuts can share the wrong time | Carry the title or episode key, copy identity, edition and play session through the player |
 | Where do writes go? | A failed request can lose the last position on exit | Commit the local change and its pending operation together. Enable replay only with server support |
 | Which files can play? | A container name can select a file whose video or subtitles fail | Probe tracks and test both engines on both devices before choosing defaults |
-| How does the app know the server? | A new address can create a second library or receive the wrong credentials | Bind approved addresses to one installation during sign-in. Scope credentials to each origin |
+| How does the app know the server? | A new address can create a second library or receive the wrong credentials | Bind approved addresses to one installation during sign-in. Scope credentials to each origin and prove the server before sending them |
 
 Leave the rule scheduler, trip planner and conversion queue until manual downloads work.
 A prototype can measure a local file transfer without committing the server to a conversion format.
@@ -65,11 +65,21 @@ for offline replay. Remove the bridge before declaring parity.
 ### Server discovery and notifications
 
 The current status response reports health and build information. Two healthy installations
-can give the same answer. Pair each trusted HTTPS endpoint explicitly, preserve its proxy
-path and compare a stable installation ID from an authenticated response before sharing
-state. Use normal certificate validation. An ID alone cannot authenticate an endpoint.
-Keep plain HTTP local setups an explicit user choice. Disable automatic credential transfer
-between origins. Stop on a captive portal, unexpected redirect or mismatched installation.
+can give the same answer. Pair each address explicitly: the person signs in to it once, and
+the app keeps its proxy path and a session of its own. No credential moves between origins.
+Use normal certificate validation for HTTPS.
+
+Many home servers run on plain HTTP at a private address, and entering such an address stays
+as simple as on the web. The same address can belong to a stranger's device in a hotel, so
+**the app has to recognise its server before it sends the session cookie**. An ID read from
+an authenticated response comes too late, and an ID alone can be copied. Let the server keep a
+key pair and give the app its public key when signing in. After every change of network the app sends a
+random challenge without credentials and continues only with a valid signature. This is new
+work on the server. It does not protect plain HTTP from somebody who relays the traffic; away
+from home the guide keeps recommending HTTPS or a VPN. Older servers without the challenge get
+the cookie at a private address only after the person confirms the network.
+
+Stop on a captive portal, unexpected redirect or mismatched installation.
 Test the first local connection in the foreground with permission granted and denied
 ([Apple local network privacy](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)).
 
@@ -116,8 +126,9 @@ the session and checks device ownership. A device identifier alone grants no acc
 ### Transfer and storage failures
 
 The [remote proxy](../server/src/routes/device.ts) forwards length and range headers but
-drops ETag and Last-Modified. An assembled HLS response starts at HTTP 200. First prove
-resume with a stable local file. Advertise resumable remote delivery only for a verified
+drops ETag and Last-Modified. An assembled HLS response starts at HTTP 200. Local files leave with a weak ETag made
+of size and time, so they need a strong validator as well. First prove resume with a stable local
+file. Advertise resumable remote delivery only for a verified
 upstream representation or a prepared snapshot. A rotating URL is insufficient evidence.
 
 Use a persistent [background session](https://developer.apple.com/documentation/foundation/urlsessionconfiguration/background%28withidentifier%3A%29)

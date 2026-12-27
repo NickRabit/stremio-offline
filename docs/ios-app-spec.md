@@ -2,7 +2,8 @@
 
 Status: written on 2026-12-27 and chosen as the next feature. Nothing is built, and the trials in
 step 0 may still change it. It answers two wishes of the owner: an app that first does everything
-the web app on the Home Screen does and looks the same, and then an offline mode worked out better than in other apps, as a library that lives in the device.
+the web app on the Home Screen does and looks the same, and then an offline mode worked out
+better than in other apps, as a library that lives in the device.
 
 See the [technical analysis](ios-app-analysis.md) for what the current clients and server
 can do, the proposed contracts and the tests that decide the open questions.
@@ -31,7 +32,7 @@ item in the settings opens the web page inside the app, already signed in. No fu
 missing on the way, and the first version is finished only when no such page is left. The
 owner also decided that the offline part waits for that: the whole administration comes first.
 
-The TV app already handles much of the viewing logic. `apple-tv/Core` (sources, resume, episodes, saving, search, party, phone
+The rules for watching exist. `apple-tv/Core` (sources, resume, episodes, saving, search, party, phone
 control) is a Swift package without any page, tested on a Mac. It gains iOS as a platform
 and moves to a folder both apps share. The pages are new: the television has a rail and
 focus, the phone has touch. Their model is **the web on a phone and a tablet**, not the TV app.
@@ -58,7 +59,7 @@ Every row of the web in [What each client can do](tv-clients.md) has to end as o
 | The same function, done by the system | Playing the picture and sound, full screen, picture in picture, AirPlay, Back by a swipe. The player's buttons and menus stay those of the web |
 | Only after the copy is finished | Lock screen controls beyond the web's, sharing a title, opening a link to a title in the app, a second screen, everything offline |
 | Native, laid out for a phone | Administration: accounts and rights, addons, media servers, libraries, download and source rules, backup, statistics, diagnostics, identifying, renaming, moving and deleting files |
-| Changed | Notifications: Web Push belongs to the web app, so the app needs Apple's push with the same events and choices. The owner’s server can send through APNs. Other installations need their own delivery plan. Keep ntfy available and record any gap in notification parity |
+| Changed | Notifications: Web Push belongs to the web app, so the app needs Apple's push with the same events and choices. The owner's server can send through APNs. Other installations need their own delivery plan. Keep ntfy available and record any gap in notification parity |
 | To decide in the trial | Styled ASS subtitles: the web draws them itself, the system player does not |
 
 The iPad has the web's wide layout and its keyboard shortcuts.
@@ -128,10 +129,10 @@ A rule instead of a list of files. The app fills it on Wi-Fi and cleans up after
 | Next episodes of a series | Always the next 3 unwatched; a watched one goes away and another comes |
 | Continue watching | What was started, up to 5 titles |
 | A list or Favourites | Everything in the list *For the train*, new titles too |
-| A folder or a library | The folder *Fairy tales* on the children's iPad |
+| A folder or a library | The folder *Fairy tales* on an iPad that a parent manages |
 
 A list is the simplest way to **make chosen content available offline**: put a title on it on
-any device, the phone checks for changes when it next runs. Opening the app starts a check immediately.
+any device and the phone finds it when the app next runs. Opening the app checks at once.
 
 ### 3. A trip
 
@@ -140,11 +141,13 @@ episodes and lists, shows hours and gigabytes, and lets the person change it. Th
 prepares smaller copies ahead, the phone asks iOS to download them on power and Wi-Fi.
 Show how many are ready and what still needs attention. Say **Ready for the trip** only
 when every chosen item passed the offline check and known access and build dates cover the
-return. Ask for the return date for this check. If a date cannot be verified, say which one. The trip can be removed whole after the return.
+return. The app asks for the return date for this check. If a date cannot be verified, it says which
+one. The trip can be removed whole after the return.
 
 ### 4. From elsewhere
 
-*Send to iPhone* on the web or the TV puts the title into the phone's queue. Delivery to a child profile needs the separate decision below. The app checks the queue when it next runs.
+*Send to iPhone* on the web or the TV puts the title into the phone's queue. The app checks the
+queue when it next runs. Sending to a child's profile needs the separate decision below.
 
 ### Quality
 
@@ -198,7 +201,8 @@ favourite, a list, a status. When the server answers, they are sent together.
 - A mark taken away by hand wins over an older finished one.
 - Use server time samples and the order on each device. If the clock changed and the order
   across devices is uncertain, keep both choices. A future date cannot win by itself.
-- When two sessions diverge and neither saw the other’s change, offer both before overwriting either: *Go on at 0:42 (this iPhone)* or *1:10 (TV)*.
+- When two sessions diverge and neither saw the other's change, offer both before overwriting
+  either: *Go on at 0:42 (this iPhone)* or *1:10 (TV)*.
 - Send confirmed plays to Trakt with their original watch time when known. Flag uncertain times.
 
 ## Accounts, children and rights
@@ -208,9 +212,8 @@ favourite, a list, a status. When the server answers, they are sent together.
   after wrong tries.
 - Each account sees its own content. Share identical files only when each account has its own access grant.
 - [Child accounts](users.md) cannot save, even with the download right. They cannot inherit
-  a parent’s files. Until a separate parent-managed grant is approved, keep child profiles
+  a parent's files. Until a separate parent-managed grant is approved, keep child profiles
   locked to their existing restrictions offline. Show a child-safe empty page if necessary.
-  The children’s folder example above applies to an adult managing the iPad.
 - The existing right *save to a device* decides who may do it. Taking it away, or closing a
   library, removes the content at the next contact with the server. A device that never connects
   cannot be reached. An administrator may set that content of a library expires after some days
@@ -225,8 +228,9 @@ favourite, a list, a status. When the server answers, they are sent together.
 - The app draws its first page from its own data within two seconds, whatever the network does.
   The server is asked behind it.
 - *Offline* is a quiet line, not an error. It tells *no network* from *the server does not answer*.
-- Two addresses, at home and away. The app tries both, and makes sure it talks to its own server,
-  not to the sign-in page of a hotel.
+- Two addresses, at home and away, each signed in to once. The app tries both, and makes sure it
+  talks to its own server before it sends anything secret: not to the sign-in page of a hotel, and
+  not to a stranger's device with the same private address.
 - Coming back online changes nothing under the finger: the film goes on from the device.
 - Skip intro, next episode, sleep timer, speed and subtitles work. When the next episode is not
   here, the player says so and offers the next one that is.
@@ -248,10 +252,12 @@ What is missing:
 | **Everything of a title in one answer**: descriptions, pictures, segments, subtitles as files | The page has to work without another question |
 | **A stable representation** with a strong validator, length and range support | So that two halves of different files are never joined |
 | **Events with the time they happened**, many at once, safe to repeat | `POST /api/progress` stamps the time it arrived, so a week-old position would beat yesterday's |
+| **A proof of identity** the app can ask for before signing in | `GET /api/status` looks the same on every server, and a private address abroad can belong to anybody |
 | **Rules and orders of a device** stored with the account | *Send to iPhone*, a trip prepared ahead, an overview in Downloads |
 
 Originals are read straight from the library. Prepared copies have a separate NAS budget.
-Release them after all orders acknowledge verification or their leases expire. Older servers simply do not offer it.
+Release them after all orders acknowledge verification or their leases expire. Older servers simply
+do not offer it.
 The contract is not for Apple only; an Android phone or tablet could use the same one.
 
 ## Installing it
@@ -262,10 +268,12 @@ open the account themselves. It serves the Apple TV app as well.
 - [TestFlight](https://developer.apple.com/help/app-store-connect/test-a-beta-version/testflight-overview/)
   builds last up to 90 days. Check the installed build before departure. Allow for processing,
   tester settings and review of the first external build. Confirm the update actually opens.
-- For a direct Mac install, check the signing profile and launch online before leaving.
+- **An installation straight from the Mac** with the paid account lasts up to a year, as long as its
+  signing profile. It is the fallback for a long time away. Check the profile and launch it online
+  before leaving.
   Apple requires first-launch verification for new memberships and directs developers to
   request extended support for more than 30 days offline. Its special offline profile lasts
-  seven days. [Apple’s provisioning rules](https://developer.apple.com/help/account/provisioning-profiles/provisioning-profile-updates/).
+  seven days. [Apple's provisioning rules](https://developer.apple.com/help/account/provisioning-profiles/provisioning-profile-updates/).
 
 The App Store is a question of its own and is not planned here.
 
