@@ -25,7 +25,8 @@ administration is native too and gets the same care as the rest.
 
 It is built after the pages for watching, section by section. Until a section is native, its
 item in the settings opens the web page inside the app, already signed in. No function is
-missing on the way, and the first version is finished only when no such page is left.
+missing on the way, and the first version is finished only when no such page is left. The
+owner also decided that the offline part waits for that: the whole administration comes first.
 
 The rules exist. `apple-tv/Core` (sources, resume, episodes, saving, search, party, phone
 control) is a Swift package without any page, tested on a Mac. It gains iOS as a platform
@@ -263,7 +264,6 @@ Each has to pass on a real iPhone and an iPad, not only in the simulator:
 | Question | Proposed answer |
 | --- | --- |
 | Which parts of administration are used most on the phone? They come first | Downloads and rules, addons, files, accounts |
-| Does the offline part wait for the whole administration? | No, it can start once the pages for watching are done |
 | Default quality | For this device, never a smaller picture by itself |
 | May an ordinary account save to a device? | As today, by the right an administrator gives |
 | What happens to watched items | They go away after a day, except those kept by hand |
