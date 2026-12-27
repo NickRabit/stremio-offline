@@ -574,6 +574,7 @@ export function App() {
   const pocket = session?.pocket === true;
   const child = narrowSession(session);
   const childCatalogue = child && !pocket && session?.catalogue === true;
+  const narrowViewAllowed = (target: View) => (pocket && target === "downloads") || childViewAllowed(target, childCatalogue);
   useLayoutEffect(() => {
     setChildSession(session ? { child, catalogue: childCatalogue } : null);
     // A child always starts on Home, whatever this browser remembered for somebody else. Only
@@ -1983,7 +1984,7 @@ export function App() {
   /** Clicking the section we are already in resets it; otherwise the last filters
    * and the page position are restored. */
   const openViewNow = (target: View) => {
-    if (child && !childViewAllowed(target, childCatalogue)) target = "home";
+    if (child && !narrowViewAllowed(target)) target = "home";
     navigated.current = true;
     setSearchReturn(null);
     dropPersonLayer();
@@ -2023,7 +2024,7 @@ export function App() {
     window.scrollTo(0, 0);
   };
   const openView = (target: View) => {
-    if (child && !childViewAllowed(target, childCatalogue)) target = "home";
+    if (child && !narrowViewAllowed(target)) target = "home";
     const ticket = ++openViewTicket.current;
     const lazyTarget = target === "settings" ? SettingsPage : target === "stats" ? StatsPanel : target === "library" ? RemoteLibraryBrowser : null;
     if (lazyTarget && !lazyTarget.ready()) {
@@ -4742,7 +4743,7 @@ export function App() {
     person: personLayer, personTop: personLayer ? layerScroll("main > .person-view") : 0,
     row: rowLayer, rowTop: rowLayer ? layerScroll("main > .addon-row-view") : 0,
   }), (place) => {
-    if (child && (!childViewAllowed(place.view, childCatalogue) || (place.detail && !childCatalogue))) return;
+    if (child && (!narrowViewAllowed(place.view) || (place.detail && !childCatalogue))) return;
     navigated.current = true;
     openViewTicket.current += 1;
     setMenuFor(null);
