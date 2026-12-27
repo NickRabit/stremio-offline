@@ -55,10 +55,24 @@ Every row of the web in [What each client can do](tv-clients.md) has to end as o
 | The same function, done by the system | Playing the picture and sound, full screen, picture in picture, AirPlay, Back by a swipe. The player's buttons and menus stay those of the web |
 | Only after the copy is finished | Lock screen controls beyond the web's, sharing a title, opening a link to a title in the app, a second screen, everything offline |
 | Native, laid out for a phone | Administration: accounts and rights, addons, media servers, libraries, download and source rules, backup, statistics, diagnostics, identifying, renaming, moving and deleting files |
-| Changed | Notifications: Web Push belongs to the web app. ntfy keeps working; push of our own needs a paid developer account |
+| Changed | Notifications: Web Push belongs to the web app, so the app needs Apple's push with the same events and choices. The paid account allows it. The server signs it with a key of that account, which is stored like other secrets and never in the repository. How other people's servers could send it is open; ntfy works for everybody |
 | To decide in the trial | Styled ASS subtitles: the web draws them itself, the system player does not |
 
 The iPad has the web's wide layout and its keyboard shortcuts.
+
+### What is laid down at once
+
+Putting things off must not mean doing them twice. These parts nobody sees are therefore built
+for the offline part from the first page:
+
+- Pages read from the app's own data, which the server refreshes, never straight from an answer.
+- A title has a list of copies and a copy knows where it is, so the device is one more place.
+- Positions, marks and list changes go through one queue, each with its identifier and time.
+- The player takes a file from an address or from the device, and its engine can be exchanged.
+- Everything kept is kept per account and server.
+
+Sharing a title, links into the app and a second screen need no such preparation. They can
+wait at no cost.
 
 ## What others do offline
 
@@ -233,10 +247,16 @@ The contract is not for Apple only; an Android phone or tablet could use the sam
 
 ## Installing it
 
-An app that stops opening in the middle of a trip is worse than none. A signature made with a
-free Apple ID is short by Apple's own words (7 days; the one on the owner's Apple TV claims a year,
-which is not proven yet). Before the offline part is relied on, it needs a paid developer
-account (99 USD a year): longer signatures, TestFlight for the family, and push notifications.
+The owner counts on a paid developer account (99 USD a year) and TestFlight (2026-12-27). They
+open the account themselves. It serves the Apple TV app as well.
+
+- **TestFlight** delivers updates by itself. A build stops opening 90 days after it was uploaded, so
+  a new one has to come in time, and the app warns before a trip when its build would end during it.
+- People with a role in the account get builds at once. Others can be invited too, but Apple
+  reviews the first build for them.
+- **An installation straight from the Mac** with the paid account lasts up to a year. It is the
+  fallback for a long time without a connection.
+
 The App Store is a question of its own and is not planned here.
 
 ## Steps
@@ -278,4 +298,3 @@ Each has to pass on a real iPhone and an iPad, not only in the simulator:
 | Default quality | For this device, never a smaller picture by itself |
 | May an ordinary account save to a device? | As today, by the right an administrator gives |
 | What happens to watched items | They go away after a day, except those kept by hand |
-| Paid developer account | Yes, before step 2 is used on a trip |
