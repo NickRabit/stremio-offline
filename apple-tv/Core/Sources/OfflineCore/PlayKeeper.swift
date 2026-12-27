@@ -27,6 +27,8 @@ public actor PlayKeeper {
     private var duration = 0.0
     private var paused = true
     private var told = false, ended = false
+    /// Reports from before the app last left come too late.
+    private var visit = 0
     /// Chosen at random, which the server keeps out of Continue watching.
     private var shuffled = false
     private var saves = InTurn(), reports = InTurn()
@@ -54,8 +56,8 @@ public actor PlayKeeper {
     }
 
     /// Only places the film has really reached come here, never the beginning it was opened at.
-    public func tick(_ position: Double, _ duration: Double, paused: Bool, now: Double) async {
-        guard !ended else { return }
+    public func tick(_ position: Double, _ duration: Double, paused: Bool, now: Double, visit: Int = 0) async {
+        guard !ended, visit >= self.visit else { return }
         let jumped = self.position.map { abs($0 - position) > 5 } ?? false, turned = paused != self.paused
         (self.position, self.duration, self.paused) = (position, duration, paused)
         if now - pinged >= Self.pingEvery || turned { pinged = now; await ping() }
@@ -126,8 +128,10 @@ public actor PlayKeeper {
     }
 
     /// The app goes to the background: the server is told the end, and a later start is a new one.
-    public func park(_ last: (position: Double, duration: Double)?) async {
+    /// Everything is let go before the first wait: a quick return may already bring a new playback.
+    public func park(_ last: (position: Double, duration: Double)?, visit: Int = 0) async {
         guard !ended else { return }
+        self.visit = visit
         if let last { (position, duration) = last }
         paused = true
         save(final: false)

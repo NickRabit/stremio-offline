@@ -42,7 +42,7 @@ struct PlayerPage: View {
             Picture(player: engine.player, fills: fills).scaleEffect(Double(zoom) / 100)
             if player.trouble == nil, !controls, !asking {
                 // With the controls hidden the whole screen takes the remote.
-                RemoteCatcher(vertical: true) { press($0) }.focused($focus, equals: .picture)
+                RemoteCatcher(vertical: true) { press($0) }.focused($focus, equals: .picture).onAppear { Task { focus = .picture } }
             }
             if !player.cue.isEmpty { SubtitleLines(text: player.cue, lifted: controls, look: session.preferences.subtitleLook(hdr: player.descriptor["playing"]["hdr"].text != nil)) }
             if player.finding, player.trouble == nil {

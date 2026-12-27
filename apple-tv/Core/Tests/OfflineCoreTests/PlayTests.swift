@@ -825,4 +825,119 @@ private actor Waits {
         await off
         XCTAssertEqual(player.subtitle, .off)
     }
+
+    // After the first evening on a real television
+
+    func testSubtitlesOfAnAddonAreFoundAgainAfterALongSleep() async {
+        let player = await player(preferences: ["subtitleLanguage": "de"], subtitles: [["subtitleId": "a1", "lang": "ger", "addonName": "Subs"], ["subtitleId": "a2", "lang": "ger", "addonName": "Subs"]])
+        await player.choose(.addon("a2"))
+        engine.happened(.time(700))
+        await player.park()
+        // The server forgets the listed subtitles after half an hour and refuses a start that names them.
+        server.on("GET /api/subtitles/movie/tt1234567", [["subtitleId": "n1", "lang": "ger", "addonName": "Subs"], ["subtitleId": "n2", "lang": "ger", "addonName": "Subs"]])
+        await player.wake()
+        XCTAssertEqual(server.bodies("POST /api/playback").last?["subtitleIds"], ["n1", "n2"])
+        XCTAssertEqual(player.subtitle, .addon("n2"))
+    }
+
+    func testAQuickReturnKeepsTheNewPlayback() async {
+        let player = await player()
+        engine.happened(.playing(true))
+        engine.happened(.time(700))
+        await until("told") { self.server.lines.contains("POST /api/playback/p1/ping") }
+        server.hold("POST /api/playback/p1/ping")
+        engine.happened(.playing(false))
+        await until("asked again") { self.server.lines.filter { $0 == "POST /api/playback/p1/ping" }.count == 2 }
+        engine.happened(.time(650))
+        let leaving = Task { await player.park() }
+        await until("let go") { self.server.lines.contains("DELETE /api/playback/p1") }
+        for line in ["POST /api/playback/p2/ping", "DELETE /api/playback/p2"] { server.on(line, ["ok": true]) }
+        server.on("POST /api/playback", Self.direct.with("id", "p2"))
+        await player.wake()
+        server.release("POST /api/playback/p1/ping")
+        await leaving.value
+        await settle()
+        XCTAssertFalse(server.lines.contains("DELETE /api/playback/p2"))
+        XCTAssertEqual(saved().last, 650)
+    }
+
+    func testAnotherSoundOutlivesAChoiceOfSubtitlesAndIsMeasuredAgain() async {
+        engine.takesSound = true
+        let player = await player(preferences: ["subtitleAutoSync": true], subtitles: [["subtitleId": "a1", "lang": "ger"]], path: "A.mp4")
+        server.on("GET /api/subtitle/b1", { _ in Reply(body: Data("WEBVTT\n\n00:10.000 --> 00:12.000\nHallo".utf8)) })
+        server.on("POST /api/playback/p1/subtitle-sync", ["outcome": "shifted", "shift": 2, "stretch": 1])
+        await player.choose(.addon("a1"))
+        await until("measured") { player.timing == .shifted(2, stretch: 1) }
+        server.on("POST /api/playback/p1/subtitle-sync", ["outcome": "shifted", "shift": 5, "stretch": 1])
+        await player.choose(.sound(1))
+        await until("measured for the other sound") { player.timing == .shifted(5, stretch: 1) }
+        server.on("POST /api/playback/p1/track", Self.direct.with("subtitleTrack", 0))
+        await player.choose(.embedded(0))
+        XCTAssertEqual(player.sound, 1)
+    }
+
+    func testTheSleepTimerHoldsAnEpisodeThatWasOnItsWay() async {
+        nonisolated(unsafe) var now = Date(timeIntervalSince1970: 0)
+        server.on("DELETE /api/playback/p1", ["ok": true])
+        let start = await player()
+        let player = PlayerModel(client(server), engine, start.order, preferences: Preferences([:]), english, capabilities: [:], day: { now })
+        await player.start()
+        player.next = next
+        engine.happened(.playing(true))
+        engine.happened(.time(5990))
+        player.cycleSleep()
+        player.takeNext(itself: true)
+        now = Date(timeIntervalSince1970: 901)
+        await until("slept") { player.sleep == .off }
+        await player.take(player.order)
+        XCTAssertFalse(player.wants)
+        XCTAssertTrue(engine.log.last!.hasSuffix("false"), engine.log.last!)
+        player.toggle()
+        XCTAssertTrue(player.wants)
+    }
+
+    func testNothingGoesOnInTheBackground() async {
+        let player = await player()
+        var steps = 0
+        player.next = next
+        player.goOn = { steps += 1 }
+        engine.happened(.playing(true))
+        engine.happened(.time(5990))
+        engine.happened(.ended)
+        await until("offered") { player.offersNext }
+        await player.park()
+        XCTAssertFalse(player.offersNext)
+        player.takeNext(itself: true)
+        XCTAssertEqual(steps, 0)
+
+        // One that was asked for before the app left waits, paused, for the return.
+        await player.wake()
+        player.takeNext()
+        XCTAssertEqual(steps, 1)
+        await player.park()
+        let starts = server.bodies("POST /api/playback").count
+        await player.take(player.order)
+        XCTAssertEqual(server.bodies("POST /api/playback").count, starts)
+        await player.wake()
+        XCTAssertEqual(server.bodies("POST /api/playback").count, starts + 1)
+        XCTAssertFalse(player.wants)
+    }
+
+    func testAReturnStartsWithoutTheForcedConversion() async {
+        let player = await player()
+        server.on("POST /api/playback/p1/escalate", Self.stream(0))
+        await player.choose(.forced)
+        await player.park()
+        await player.wake()
+        XCTAssertEqual(player.quality, .original)
+    }
+
+    func testRepeatedWordsKeepTheChosenDelay() async {
+        server.on("GET /api/subtitle/b1", { _ in Reply(body: Data("WEBVTT\n\n01:30.000 --> 01:33.000\nHallo".utf8)) })
+        let player = await player(preferences: ["audioLanguage": "cs", "subtitleLanguage": "de", "secondSubtitleLanguage": "none"], subtitles: [["subtitleId": "a1", "lang": "ger"]])
+        for _ in 0..<20 { player.step(delay: 1) }
+        engine.happened(.time(100))
+        player.seek(94)
+        await until("shown later") { self.engine.happened(.time(96)); return player.cue == "Hallo" }
+    }
 }
