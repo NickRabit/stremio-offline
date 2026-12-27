@@ -34,10 +34,13 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var pumpAgain = false
     @ObservationIgnored private var looking: Set<String> = []
     @ObservationIgnored private var later: Task<Void, Never>?
+    @ObservationIgnored private var recent: [String: Data] = [:]
 
     /// Left free for the system and the person's own things.
     public static let spare = 1 << 30
     private static let handedLimit = 30
+    /// How many people of a title are kept.
+    private static let faces = 14
     /// How long to wait before a server that did not answer is asked again.
     static let pause = Duration.seconds(30)
     /// Posters of catalogues come from their own addresses and must not stay in a cache of the system.
@@ -66,8 +69,8 @@ public enum PocketNews: Sendable {
             if let show = showName(title) { row["show"] = .string(show) }
             if let season = title.season { row["season"] = .number(Double(season)) }
             if let episode = title.episode { row["episode"] = .number(Double(episode)) }
-            if let type = title["titleType"].text ?? title.item["titleType"].text { row["titleType"] = .string(type) }
-            if let id = title["titleId"].text ?? title.item["titleId"].text { row["titleId"] = .string(id) }
+            if let type = title["titleType"].text ?? title.subject?.type { row["titleType"] = .string(type) }
+            if let id = title["titleId"].text ?? title.subject?.id { row["titleId"] = .string(id) }
             return .object(row)
         })
     }
@@ -118,8 +121,7 @@ public enum PocketNews: Sendable {
 
     /// What a title is in the catalogue, the same for a file of the library and for a source of an add-on.
     private func identity(_ title: PocketTitle) -> String? {
-        let item = title.item
-        guard let type = item["titleType"].text, let id = item["titleId"].text, item["kind"].string == "file" else { return nil }
+        guard title.item["kind"].string == "file", let (type, id) = title.subject else { return nil }
         if type == "movie" { return "movie|" + id }
         guard let season = title.season, let episode = title.episode else { return nil }
         return "series|\(id)|\(season)|\(episode)"
@@ -176,7 +178,7 @@ public enum PocketNews: Sendable {
         }
         titles = store.titles
         pumping = true
-        defer { pumping = false }
+        defer { (pumping, recent) = (false, [:]) }
         repeat {
             pumpAgain = false
             await drain()
@@ -352,6 +354,7 @@ public enum PocketNews: Sendable {
         var identity: JSON
         var gallery: JSON
         var libraryId: JSON
+        var about: JSON
     }
 
     private func prepared(_ asked: PocketTitle) async throws -> PocketTitle? {
@@ -412,7 +415,8 @@ public enum PocketNews: Sendable {
                 throw ApiError(404, "err.noMatchingSource")
             }
             return Draft(title: title, trail: trail, source: source, inputs: inputs, identity: catalogueIdentity(title, trail: trail, meta: meta),
-                         gallery: ["images": meta["images"].list == nil ? [] : meta["images"]], libraryId: libraryId(pointsTo: trail))
+                         gallery: ["images": meta["images"].list == nil ? [] : meta["images"]], libraryId: libraryId(pointsTo: trail),
+                         about: try await about(catalogueIdentity(title, trail: trail, meta: meta), meta: meta))
         }
         let trail = try await self.trail(to: title.path)
         let source = try await client.json("/api/library/source", ["path": .string(title.path)])
@@ -420,7 +424,7 @@ public enum PocketNews: Sendable {
         let identity = (try? await client.json("/api/library/identity" + asking))?.with("suggestion", .null) ?? .null
         let gallery = (try? await client.json("/api/library/gallery" + asking)) ?? ["images": []]
         return Draft(title: title, trail: trail, source: source, inputs: source["subtitles"].items, identity: identity,
-                     gallery: gallery, libraryId: libraryId(of: title.path))
+                     gallery: gallery, libraryId: libraryId(of: title.path), about: try await about(identity))
     }
 
     /// An add-on that has no subtitles must not stand in the way of the film.
@@ -445,6 +449,7 @@ public enum PocketNews: Sendable {
         title["source"] = draft.source.with("behaviorHints", hints)
         title["identity"] = draft.identity
         title["gallery"] = draft.gallery
+        title["about"] = draft.about
         title["playback"] = playback
         title["download"] = ticket
         title["ticket"] = ticket
@@ -476,9 +481,9 @@ public enum PocketNews: Sendable {
             switch row {
             case .object(var fields):
                 for (name, value) in fields {
-                    if ["poster", "wide", "mosaic", "url", "background", "thumbnail"].contains(name), let address = value.text {
+                    if ["poster", "wide", "mosaic", "url", "background", "thumbnail", "photo", "logo"].contains(name), let address = value.text {
                         if assets.pictures[address] == nil {
-                            if let data = await picture(address), !data.isEmpty {
+                            if let data = await shared(address), !data.isEmpty {
                                 assets.files[PocketServer.pictureFile(assets.number)] = data
                                 assets.pictures[address] = PocketServer.pictureAddress(title.id, assets.number)
                                 assets.number += 1
@@ -512,6 +517,7 @@ public enum PocketNews: Sendable {
         for row in title.trail { trail.append(await saved(row.with("suggestion", .null))) }
         title["trail"] = .array(trail)
         title["gallery"] = await saved(title["gallery"])
+        title["about"] = await saved(title["about"])
         if assets.lacks { title["lacks"] = true }
         return Prepared(title: title, files: assets.files)
     }
@@ -546,10 +552,46 @@ public enum PocketNews: Sendable {
         return nil
     }
 
+    /// What the title page tells about a title besides its file: the synopsis, the names of its episodes, the cast and the ratings.
+    private func about(_ identity: JSON, meta known: JSON = .null) async throws -> JSON {
+        let bound = identity["bound"]
+        guard identity["match"].string == "matched", let type = bound["type"].text, let id = bound["id"].text else { return [:] }
+        let season = identity["parsed"]["season"].int ?? bound["season"].int, episode = identity["parsed"]["episode"].int ?? bound["episode"].int
+        let language = store.read("settings")["uiLanguage"].text.map { "?language=" + Self.encoded($0) } ?? ""
+        func asked(_ address: String) async throws -> JSON {
+            do { return try await client.json(address + language) }
+            catch let error as ApiError where error.isAway { throw error }
+            catch { return .null }
+        }
+        var meta = known.isNull || !language.isEmpty ? try await asked("/api/meta" + Self.parts(type, id)) : known
+        if meta.isNull { meta = known }
+        let extras = try await asked("/api/meta" + Self.parts(type, id) + "/extras")
+        var about: [String: JSON] = [:]
+        if case .object(let fields) = meta {
+            // Only what is shown, and of the episodes only this one: the others bring their own.
+            var kept = fields.filter { name, value in
+                name != "url" && !value.isObject && !(value.list?.contains { $0.isObject || $0.list != nil } ?? false)
+            }
+            kept["videos"] = .array(fields["videos"]?.items.filter { $0["season"].int == season && $0["episode"].int == episode } ?? [])
+            about["meta"] = .object(kept)
+        }
+        if case .object(let fields) = extras {
+            // Similar titles, trailers and what comes next need the server.
+            var kept = fields.filter { !["rows", "relatedMore", "relatedShape", "videos", "nextEpisode"].contains($0.key) }
+            kept["people"] = .array(Array(extras["people"].items.prefix(Self.faces)))
+            kept["related"] = []
+            kept["seasons"] = .array(extras["seasons"].items.filter { $0["season"].int == season })
+            about["extras"] = .object(kept)
+        }
+        return .object(about)
+    }
+
     /// Pictures the server did not have yet when a title was saved are asked for again.
     private func mend() async {
-        for title in titles where title.isReady && title["lacks"].isTrue {
+        defer { recent = [:] }
+        for title in titles where title.isReady && (title["about"].isNull || title["lacks"].isTrue && (title["mended"].int ?? 0) < 3) {
             var fresh = title
+            fresh["mended"] = .number(Double((title["mended"].int ?? 0) + 1))
             if isCatalogue(title) {
                 guard let meta = try? await catalogueMeta(title["wish"]), !meta.isNull else { continue }
                 fresh["trail"] = .array(syntheticTrail(title["wish"], meta: meta))
@@ -558,6 +600,8 @@ public enum PocketNews: Sendable {
                 fresh["trail"] = .array(trail)
                 if let gallery = try? await client.json("/api/library/gallery?path=" + Self.encoded(title.path)) { fresh["gallery"] = gallery }
             }
+            guard let about = try? await about(fresh["identity"]) else { continue }
+            fresh["about"] = about
             fresh["trail"] = .array(fresh.trail.enumerated().map { at, row in
                 at == fresh.trail.count - 1 ? row.with("size", .number(Double(title.size))) : row
             })
@@ -566,6 +610,14 @@ public enum PocketNews: Sendable {
             for (name, bytes) in placed.files { try? bytes.write(to: place.appending(path: name), options: .atomic) }
             put(placed.title)
         }
+    }
+
+    /// The episodes of a show share most of their pictures.
+    private func shared(_ address: String) async -> Data? {
+        if let known = recent[address] { return known }
+        let data = await picture(address)
+        if recent.count < 80 { recent[address] = data }
+        return data
     }
 
     private func picture(_ address: String) async -> Data? {
@@ -713,8 +765,10 @@ public enum PocketNews: Sendable {
             "catalogName": .string(name), "titleType": "series", "titleId": .string(catalogueId), "description": description,
             "poster": poster.map(JSON.string) ?? .null, "wide": wide.map(JSON.string) ?? .null, "year": meta["year"],
         ]
+        // As in the server's listing, an episode says its own name and what happens in it, never the show's.
         let episodeCommon: [String: JSON] = [
-            "catalogName": .string(name), "titleType": "series", "titleId": .string(catalogueId), "description": description,
+            "titleType": "series", "titleId": .string(catalogueId),
+            "description": episodeRow(meta, videoId: request["videoId"].text, season: season, episode: episode)?["overview"] ?? .null,
             "poster": still.map(JSON.string) ?? .null, "wide": wide.map(JSON.string) ?? .null,
         ]
         let aired = meta["videos"].items.filter { video in
@@ -737,12 +791,12 @@ public enum PocketNews: Sendable {
         let item = trail.last ?? .null
         let series = item["titleType"].string == "series"
         let id = item["titleId"].words
+        let request = title["wish"]
         let bound: JSON = [
-            "type": series ? "series" : "movie", "id": .string(id), "name": item["catalogName"],
+            "type": series ? "series" : "movie", "id": .string(id), "name": series ? request["title"] : item["catalogName"],
             "season": series ? item["season"] : .null, "episode": series ? item["episode"] : .null,
         ]
         let key = series ? (title.showFolder?["path"] ?? item["path"]) : item["path"]
-        let request = title["wish"]
         let parsed: JSON = [
             "title": request["title"], "year": request["year"], "season": request["season"], "episode": request["episode"],
             "episodeTitle": request["episodeTitle"],
@@ -1045,7 +1099,7 @@ public enum PocketNews: Sendable {
 
     private func progressKeys(_ title: PocketTitle) -> Set<String> {
         var keys: Set<String> = [title.progressKey, "file:" + title.path]
-        if let type = title.item["titleType"].text, let id = title.item["titleId"].text { keys.insert(type + ":" + id) }
+        if let (type, id) = title.subject { keys.insert(type + ":" + id) }
         return keys
     }
 

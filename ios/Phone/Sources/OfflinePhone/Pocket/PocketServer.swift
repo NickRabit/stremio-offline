@@ -66,6 +66,8 @@ public final class PocketServer: @unchecked Sendable {
         case ("GET", "addons"), ("GET", "catalogs"), ("GET", "watchlist"), ("GET", "source-profiles"): return .json([])
         case ("GET", "languages"), ("GET", "views"): return .json(store.read(parts[0]))
         case ("GET", "home") where rest.isEmpty: return .json(home(request))
+        case ("GET", "local-streams") where rest.count == 2: return .json(.array(copies(rest[0], rest[1])))
+        case ("GET", "meta") where rest.count == 2 || (rest.count == 3 && rest[2] == "extras"): return about(rest)
         case (_, "library"): return library(request, rest)
         case ("POST", "playback") where rest.isEmpty: return play(request)
         case (_, "playback"): return request.method == "GET" && rest.last != "preview" ? .missing : .done
@@ -96,6 +98,22 @@ public final class PocketServer: @unchecked Sendable {
         }
     }
 
+    /// The catalogue's words about a title, its episodes put together from the ones that are here.
+    private func about(_ rest: [String]) -> PocketAnswer {
+        let told = store.ready.filter { $0.subject.map { $0 == (rest[0], rest[1]) } ?? false }.map { $0["about"] }
+        if rest.count == 3 {
+            guard let extras = told.map({ $0["extras"] }).first(where: \.isObject) else { return .away }
+            let seasons = told.flatMap { $0["extras"]["seasons"].items }.reduce(into: [JSON]()) { all, one in
+                if !all.contains(where: { $0["season"] == one["season"] }) { all.append(one) }
+            }
+            return .json(extras.with("seasons", .array(seasons)))
+        }
+        guard let meta = told.map({ $0["meta"] }).first(where: \.isObject) else { return .away }
+        let videos = told.flatMap { $0["meta"]["videos"].items }
+            .sorted { ($0["season"].int ?? 0, $0["episode"].int ?? 0) < ($1["season"].int ?? 0, $1["episode"].int ?? 0) }
+        return .json(meta.with("videos", .array(videos)))
+    }
+
     // MARK: library
 
     private func library(_ request: PocketRequest, _ rest: [String]) -> PocketAnswer {
@@ -110,7 +128,8 @@ public final class PocketServer: @unchecked Sendable {
         case ("GET", "identity"), ("GET", "gallery"):
             guard let title = holder(of: request.query["path"] ?? "") else { return .missing }
             let own = title.path == request.query["path"]
-            return rest[0] == "gallery" ? .json(own && title["gallery"].isObject ? title["gallery"] : ["images": []]) : own ? .json(title["identity"]) : .missing
+            if rest[0] == "gallery" { return .json(own && title["gallery"].isObject ? title["gallery"] : ["images": []]) }
+            return own ? .json(title["identity"]) : folderIdentity(title, request.query["path"] ?? "")
         case ("POST", "source"):
             guard let title = store.ready.first(where: { $0.path == request.body["path"].string }) else { return .missing }
             return .json(source(title))
@@ -119,6 +138,23 @@ public final class PocketServer: @unchecked Sendable {
             return .json(["path": .string(near.path), "title": .string(near.name)])
         default: return .away
         }
+    }
+
+    /// A folder says which title it holds, without the numbers of the episode that told it.
+    private func folderIdentity(_ title: PocketTitle, _ path: String) -> PocketAnswer {
+        let known = title["identity"]
+        guard known.isObject, known["bound"].isObject, known["key"].string == path || title.showFolder?["path"].string == path else { return .missing }
+        return .json(known.with("path", .string(path)).with("file", false).with("label", .string(path.split(separator: "/").last.map(String.init) ?? path))
+            .with("parsed", known["parsed"].with("season", .null).with("episode", .null).with("episodeTitle", .null))
+            .with("bound", known["bound"].with("season", .null).with("episode", .null)))
+    }
+
+    /// The kept files of one film, or of one episode of a show.
+    private func copies(_ type: String, _ id: String) -> [JSON] {
+        store.ready.filter { title in
+            guard let (kind, own) = title.subject, kind == type else { return false }
+            return type == "series" ? id == "\(own):\(title.season ?? -1):\(title.episode ?? -1)" : id == own
+        }.map { source($0).with("localPath", .string($0.path)) }
     }
 
     private func holder(of path: String) -> PocketTitle? {
@@ -315,7 +351,7 @@ public final class PocketServer: @unchecked Sendable {
 
     private func titles(_ type: String, _ id: String) -> [PocketTitle] {
         store.titles.filter { title in
-            if title.item["titleId"].string == id { return title.item["titleType"].string == type }
+            if let subject = title.subject, subject.id == id { return subject.type == type }
             guard id.hasPrefix("local:") else { return false }
             let path = id.dropFirst(6)
             return title.path == path || title.path.hasPrefix(path + "/")
@@ -383,7 +419,7 @@ public final class PocketServer: @unchecked Sendable {
             card = card.with("seriesPath", show["path"]).with("series", .string(label(show))).with("episodeName", .string(title.item["episodeName"].text ?? title.name))
             if card["poster"].isNull { card = card.with("poster", show["poster"]) }
         }
-        if let type = title.item["titleType"].text, let id = title.item["titleId"].text { card = card.with("identity", ["type": .string(type), "id": .string(id)]) }
+        if let (type, id) = title.subject { card = card.with("identity", ["type": .string(type), "id": .string(id)]) }
         return card
     }
 

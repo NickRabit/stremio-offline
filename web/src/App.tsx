@@ -584,7 +584,7 @@ export function App() {
   const childCatalogue = child && !pocket && session?.catalogue === true;
   const narrowViewAllowed = (target: View) => (pocket && target === "downloads") || childViewAllowed(target, childCatalogue);
   useLayoutEffect(() => {
-    setChildSession(session ? { child, catalogue: childCatalogue } : null);
+    setChildSession(session ? { child, catalogue: childCatalogue, pocket } : null);
     // A child always starts on Home, whatever this browser remembered for somebody else. Only
     // a child's session is touched here: everybody else keeps the view the first render chose.
     if (!child || initialViewResolved.current) return;
@@ -5391,7 +5391,7 @@ export function App() {
     : previousFile ? () => playAdjacent(previousFile) : undefined;
   const playerStreamKey = playingStream ? sourceIdentity(playingStream) : "none";
 
-  return <ChildModeProvider child={child} catalogue={childCatalogue}>
+  return <ChildModeProvider child={child} catalogue={childCatalogue} pocket={pocket}>
   <LiveTvProvider account={session!.username} enabled={!restricted && !pocket}>
   <PartyProvider account={session!.username} child={child} enabled={!restricted && !pocket} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
   <PartyAddressBridge action={partyAddressRef}/>

@@ -128,7 +128,7 @@ const requestPath = (url: string) => url.split(/[?#]/, 1)[0] ?? url;
 /** Whether the signed-in child must not send this request at all. */
 export function childBlocks(method: string, url: string): boolean {
   const current = childSession();
-  return Boolean(current?.child && childRefuses(method, requestPath(url), current.catalogue));
+  return Boolean(current?.child && childRefuses(method, requestPath(url), current.catalogue, current.pocket));
 }
 
 export function guardChildRequest(method: string, url: string): void {

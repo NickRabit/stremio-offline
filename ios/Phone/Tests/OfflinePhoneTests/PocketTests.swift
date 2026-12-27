@@ -78,6 +78,29 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(libraries[0]["bytes"], 30)
     }
 
+    func testAFileOfTheLibraryIsTheTitleItWasIdentifiedAs() throws {
+        for number in 1...2 {
+            var title = try episode("Group", 1, number, id: nil)
+            title["trail"] = [["kind": "folder", "path": "Group", "name": "Group"], ["kind": "folder", "path": "Group/Show", "name": "Show"],
+                              title.item.with("path", .string("Group/Show/E\(number).mp4")).with("season", .null).with("episode", .null)]
+            title["path"] = .string("Group/Show/E\(number).mp4")
+            title["identity"] = ["path": title["path"], "key": "Group/Show", "file": true, "kind": "series", "match": "matched",
+                                 "parsed": ["title": "Show", "season": 1, "episode": .number(Double(number))], "bound": ["type": "series", "id": "tt5", "name": "Show"]]
+            title["about"] = ["meta": ["id": "tt5", "description": "Words.", "videos": [["season": 1, "episode": .number(Double(number))]]]]
+            store.put(title)
+        }
+        XCTAssertEqual(store.titles.map(\.progressKey).sorted(), ["series:tt5:1:1", "series:tt5:1:2"])
+        XCTAssertEqual(store.titles[0].showFolder?["path"], "Group/Show")
+        let folder = read("/api/library/identity?path=Group%2FShow")
+        XCTAssertEqual(folder["bound"]["id"], "tt5")
+        XCTAssertEqual(folder["file"], false)
+        XCTAssertTrue(folder["parsed"]["episode"].isNull)
+        XCTAssertEqual(ask("GET", "/api/library/identity?path=Group").status, 404)
+        XCTAssertEqual(read("/api/local-streams/series/tt5%3A1%3A2").items.map { $0["localPath"] }, ["Group/Show/E2.mp4"])
+        XCTAssertEqual(read("/api/meta/series/tt5")["videos"].items.count, 2)
+        XCTAssertEqual(ask("GET", "/api/meta/movie/tt5").status, 503)
+    }
+
     func testAFolderShowsOnlyWhatIsHereWithItsOwnCount() throws {
         try episode("Show", 1, 1)
         try episode("Show", 1, 4)

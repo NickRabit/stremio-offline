@@ -636,6 +636,46 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(store.title(id)?.isReady, true)
     }
 
+    func testAnEpisodeKeepsTheCataloguesWordsAndTheDeviceAnswersWithTheEpisodesItHas() async throws {
+        let server = FakeServer(), store = store(), carrier = Carrier()
+        libraryHandlers(server, rows: [:])
+        server.on("GET /api/subtitles/series/tt9%3A1%3A1", [])
+        server.on("GET /api/subtitles/series/tt9%3A1%3A2", [])
+        server.on("GET /api/meta/series/tt9", [
+            "id": "tt9", "type": "series", "name": "Show", "description": "What it is about.", "genres": ["Drama"], "url": "https://example.org",
+            "poster": "/api/image/poster", "links": [["name": "x"]],
+            "videos": [["id": "tt9:1:1", "season": 1, "episode": 1, "title": "One"], ["id": "tt9:1:2", "season": 1, "episode": 2, "title": "Two"],
+                       ["id": "tt9:1:3", "season": 1, "episode": 3, "title": "Three"]],
+        ])
+        server.on("GET /api/meta/series/tt9/extras", [
+            "source": "tmdb", "people": [["name": "Somebody", "role": "cast", "photo": "/api/image/wide"]], "related": [["id": "tt10"]],
+            "seasons": [["season": 1, "poster": "/api/image/poster"], ["season": 2, "poster": "/api/image/poster"]],
+        ])
+        let keeper = keeper(store, server, carrier)
+        keeper.keep((1...2).map { number -> JSON in ["kind": "catalogue", "type": "series", "id": "tt9", "videoId": .string("tt9:1:\(number)"), "title": "Show",
+                                                     "season": 1, "episode": .number(Double(number)), "sourceId": .string("s\(number)")] })
+        await until("both are on their way") { carrier.handed.count == 2 }
+        for title in store.titles {
+            _ = try store.prepare(title.id)
+            try Data([1]).write(to: store.file(title))
+            var ready = title
+            ready.state = .ready
+            store.put(ready)
+        }
+        let device = PocketServer(store, version: "1")
+        let meta = json(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/tt9?language=cs")!)))
+        XCTAssertEqual(meta["description"].string, "What it is about.")
+        XCTAssertEqual(meta["videos"].items.map { $0["title"].words }, ["One", "Two"])
+        XCTAssertTrue(meta["url"].isNull)
+        XCTAssertTrue(meta["links"].isNull)
+        XCTAssertTrue(meta["poster"].words.hasPrefix("/api/library/thumb?kept="))
+        let extras = json(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/tt9/extras")!)))
+        XCTAssertTrue(extras["people"].items.first?["photo"].words.hasPrefix("/api/library/thumb?kept=") ?? false)
+        XCTAssertEqual(extras["related"].items.count, 0)
+        XCTAssertEqual(extras["seasons"].items.count, 1)
+        XCTAssertEqual(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/other")!)).status, 503)
+    }
+
     func testNothingIsSweptWhileTheRecordsCannotBeReadYet() throws {
         let store = store()
         let title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")

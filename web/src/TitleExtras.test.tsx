@@ -96,6 +96,14 @@ const intersect = async (observer: RecordingIntersectionObserver) => {
 };
 
 describe("TitleExtrasRows", () => {
+  it("names the people without a server and leads nowhere from them", () => {
+    const kept = { ...cast, related: [] };
+    act(() => root.render(<ChildModeProvider child catalogue={false} pocket><CrewLine people={kept.people}/><TitleExtrasRows extras={kept} loading={false}/></ChildModeProvider>));
+    expect([...host.querySelectorAll(".person strong")].map((name) => name.textContent)).toContain("Ada Lovelace");
+    expect(host.querySelector(".detail-crew")?.textContent).toContain("Rob Reiner");
+    expect(host.querySelectorAll("button.person, .detail-crew button")).toHaveLength(0);
+  });
+
   it("draws nothing, loading included, for a child", () => {
     mountChild(<TitleExtrasRows extras={cast} loading filmSeries={series([
       { tmdbId: 1, id: "tt1", name: "First", released: true, current: false, available: ["local"], watched: false },

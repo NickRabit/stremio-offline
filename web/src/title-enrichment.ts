@@ -80,7 +80,7 @@ function useSessionValue<T>(cache: Map<string, T>, inflight: Map<string, Promise
  * empty and never blocks the sources the viewer is already waiting for.
  */
 export function useTitleEnrichment(source: TitleSource | null, metaRef: CatalogueRef | null, language: string): TitleEnrichment {
-  const { child } = useChildMode();
+  const { child, pocket } = useChildMode();
   const key = !child && source ? `${sourceKey(source)}@${language}` : "";
   const links = useSessionValue(linksCache, linksInflight, key,
     () => (source?.kind === "local" ? api.libraryLinks(source.path, language)
@@ -90,7 +90,7 @@ export function useTitleEnrichment(source: TitleSource | null, metaRef: Catalogu
     () => (source?.kind === "local" ? api.libraryTrailer(source.path, language)
       : source ? api.trailer(source.ref.type, source.ref.id, language) : Promise.resolve({ trailer: null }))
       .then((answer) => answer.trailer).catch(() => null), null);
-  const meta = useSessionValue(metaCache, metaInflight, !child && metaRef ? `${metaRef.type}:${metaRef.id}@${language}` : "",
+  const meta = useSessionValue(metaCache, metaInflight, (!child || pocket) && metaRef ? `${metaRef.type}:${metaRef.id}@${language}` : "",
     () => metaRef ? api.meta(metaRef.type, metaRef.id, language) : Promise.resolve(null), null);
   return { meta, links, trailer };
 }

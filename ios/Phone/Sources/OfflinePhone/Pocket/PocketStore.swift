@@ -258,19 +258,27 @@ public struct PocketTitle: Equatable, Sendable, Identifiable {
     /// The library's rows from the top one to the file itself, as the server listed them.
     var trail: [JSON] { record["trail"].items }
     var item: JSON { trail.last ?? .null }
-    var season: Int? { item["season"].int }
-    var episode: Int? { item["episode"].int }
+    var season: Int? { item["season"].int ?? numbered["season"].int }
+    var episode: Int? { item["episode"].int ?? numbered["episode"].int }
+    private var numbered: JSON { record["identity"]["kind"].string == "series" ? record["identity"]["parsed"] : .null }
+    /// The title a file is in the catalogue. The library's rows do not say it, only what the file was identified as does.
+    var subject: (type: String, id: String)? {
+        let bound = record["identity"]["match"].string == "matched" ? record["identity"]["bound"] : .null
+        guard let type = item["titleType"].text ?? bound["type"].text, let id = item["titleId"].text ?? bound["id"].text else { return nil }
+        return (type, id)
+    }
     public var name: String { item["label"].text ?? path.split(separator: "/").last.map(String.init) ?? path }
     /// The folder of the show an episode belongs to.
     var showFolder: JSON? {
         guard episode != nil, trail.count > 1 else { return nil }
         let folders = trail.dropLast().filter { $0["kind"].string == "folder" }
-        return folders.first { $0["titleType"].string == "series" } ?? folders.first
+        let known = record["identity"]["key"].text
+        return folders.first { $0["titleType"].string == "series" } ?? folders.first { $0["path"].text == known } ?? folders.first
     }
 
     /// The key a position is kept under: the title's own when the file is known to be one, else the file's.
     var progressKey: String {
-        guard let type = item["titleType"].text, let id = item["titleId"].text else { return "file:" + path }
+        guard let (type, id) = subject else { return "file:" + path }
         if type == "movie" { return "movie:" + id }
         guard let season, let episode else { return "file:" + path }
         return "series:\(id):\(season):\(episode)"

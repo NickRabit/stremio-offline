@@ -138,7 +138,7 @@ function withListedFacts(opened: Stream, listed: Stream): Stream {
 
 export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, onIdentify, deleteTargets, onDelete, isDeleting, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, onBulkDownload, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
   useI18n();
-  const { child } = useChildMode();
+  const { child, pocket } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
   const [error, setError] = useState("");
   const [nonce, setNonce] = useState(0);
@@ -570,10 +570,10 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     age={pieces.ageBadge}
       ratings={<DetailRatings imdb={scores.imdb} tmdb={scores.tmdb} tmdbVotes={scores.tmdbVotes} rottenTomatoes={scores.rottenTomatoes} metacritic={scores.metacritic} letterboxd={scores.letterboxd} {...(scores.links ? { links: scores.links } : {})} sites={enrichment.links ?? []}/>}
     heroExtra={pieces.nextLine}
-    {...(!child && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
+    {...((!child || pocket) && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
     {...(!child ? { trailer: enrichment.trailer ?? trailerFromExtras(titleExtras.extras, uiLanguage), onTrailer } : {})}
     secureMode={secureMode}
-    {...(!child ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} {...(bound ? { currentTitle: { type: bound.type, id: bound.id } } : {})} {...(title ? { titleName: title } : {})}/> } : {})}
+    {...(!child || pocket ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} {...(bound ? { currentTitle: { type: bound.type, id: bound.id } } : {})} {...(title ? { titleName: title } : {})}/> } : {})}
     copyPending={copyPending}
     progressPending={Boolean(progress && progress.position > 0) && (saved === null || saved.sourceKey !== selectedKey)}
     trailerPending={trailerPending}

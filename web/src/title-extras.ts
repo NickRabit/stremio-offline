@@ -48,7 +48,8 @@ const catalogueType = (type?: string): type is "movie" | "series" => type === "m
  */
 export function useTitleExtras(type?: string, id?: string): { extras: TitleExtras | null; loading: boolean } {
   const { locale } = useI18n();
-  const { child } = useChildMode();
+  const mode = useChildMode();
+  const child = mode.child && !mode.pocket;
   const key = !child && catalogueType(type) && id ? `${type}:${id}@${locale}` : "";
   const [state, setState] = useState<{ key: string; extras: TitleExtras | null; loading: boolean }>(() => {
     const cached = key ? readCache(key) : null;
