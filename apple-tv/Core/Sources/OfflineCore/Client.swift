@@ -36,11 +36,16 @@ public struct Reply: Sendable {
 public protocol Transport: Sendable {
     func send(_ request: URLRequest) async throws -> Reply
     func send(_ request: URLRequest, readingBody: Bool) async throws -> Reply
+    /// The lines of an answer that goes on. An answer that is an error comes whole and has no lines.
+    func open(_ request: URLRequest) async throws -> (reply: Reply, lines: AsyncThrowingStream<String, Error>)
 }
 
 public extension Transport {
     func send(_ request: URLRequest, readingBody: Bool) async throws -> Reply {
         try await send(request)
+    }
+    func open(_ request: URLRequest) async throws -> (reply: Reply, lines: AsyncThrowingStream<String, Error>) {
+        (Reply(status: 404), AsyncThrowingStream { $0.finish() })
     }
 }
 
@@ -65,6 +70,9 @@ public final class Client: @unchecked Sendable {
     private var epoch = 0
     private var outside = false
     private var left: (@Sendable () -> Void)?
+    /// The party what is watched from now on belongs to: the server records it from one device of an account.
+    private var party: String?
+    private var partyReports = 0
 
     public init(_ address: Address, transport: Transport, store: SessionStore? = nil, device: DeviceChoices = DeviceChoices()) {
         (self.address, self.transport, self.store, self.device) = (address, transport, store, device)
@@ -124,12 +132,13 @@ public final class Client: @unchecked Sendable {
     }
 
     /// The request with the account it goes out under. One that waited for its turn names the account it is meant for.
-    private func asked(_ path: String, _ body: JSON?, method: String?, timeout: TimeInterval, turn: Int? = nil) throws -> (request: URLRequest, turn: Int) {
+    private func asked(_ path: String, _ body: JSON?, method: String?, timeout: TimeInterval, turn: Int? = nil, party: String? = nil) throws -> (request: URLRequest, turn: Int) {
         guard let url = address.url(path) else { throw ApiError.foreign }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         request.setValue(quoted(device.name), forHTTPHeaderField: "X-Device-Name")
         request.setValue("proxied", forHTTPHeaderField: "X-Artwork")
+        if let party { request.setValue(party, forHTTPHeaderField: "X-Party") }
         if let body {
             request.httpBody = body.data
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -142,8 +151,23 @@ public final class Client: @unchecked Sendable {
         return (request, now)
     }
 
-    public func data(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, turn: Int? = nil) async throws -> Data {
-        try await reply(path, body, method: method, timeout: timeout, turn: turn).body
+    public func data(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, turn: Int? = nil, party: String? = nil) async throws -> Data {
+        try await reply(path, body, method: method, timeout: timeout, turn: turn, party: party).body
+    }
+
+    func report(for party: String?) { lock.withLock { self.party = party } }
+
+    /// Sends what was watched, for the party when there is one.
+    func reporting<Value>(_ send: (_ party: String?) async throws -> Value) async throws -> Value {
+        guard let party = lock.withLock({ party }) else { return try await send(nil) }
+        lock.withLock { partyReports += 1 }
+        defer { lock.withLock { partyReports -= 1 } }
+        return try await send(party)
+    }
+
+    /// Waits until what was already on its way for a party has arrived.
+    func partyReportsSent() async {
+        while lock.withLock({ partyReports > 0 }), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// Subtitles the server is still reading out of the file, or the address they have moved to.
@@ -153,8 +177,22 @@ public final class Client: @unchecked Sendable {
         return (String(decoding: reply.body, as: UTF8.self), reply.headers["x-sidecar-coverage"].flatMap(Double.init) ?? -.infinity, reply.headers["x-sidecar-complete"] == "1", nil)
     }
 
-    private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = [], readingBody: Bool = true, turn: Int? = nil) async throws -> Reply {
-        let (request, asked) = try asked(path, body, method: method, timeout: timeout, turn: turn)
+    /// Hears the events of one connection until it ends. The server says something at least every twenty seconds.
+    @MainActor func listen(_ path: String, _ hear: (_ name: String, _ said: JSON) -> Void) async throws {
+        let (request, asked) = try asked(path, nil, method: nil, timeout: 45)
+        let reply: Reply, lines: AsyncThrowingStream<String, Error>
+        do { (reply, lines) = try await transport.open(request) } catch let error as ApiError { throw error } catch {
+            throw Task.isCancelled ? CancellationError() : ApiError.unreachable
+        }
+        _ = try settle(reply, request, path, asked)
+        var parts = EventLines()
+        do { for try await line in lines { if let event = parts.take(line) { hear(event.name, event.said) } } } catch {
+            throw Task.isCancelled ? CancellationError() : ApiError.unreachable
+        }
+    }
+
+    private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = [], readingBody: Bool = true, turn: Int? = nil, party: String? = nil) async throws -> Reply {
+        let (request, asked) = try asked(path, body, method: method, timeout: timeout, turn: turn, party: party)
         let reply: Reply
         do {
             reply = try await transport.send(request, readingBody: readingBody)
@@ -166,6 +204,11 @@ public final class Client: @unchecked Sendable {
             note(request, path, "did not reach the server", ["code": "\((error as? URLError)?.code.rawValue ?? 0)"])
             throw ApiError.unreachable
         }
+        return try settle(reply, request, path, asked, allowed)
+    }
+
+    /// Keeps what came with an answer, and throws when it is a refusal.
+    private func settle(_ reply: Reply, _ request: URLRequest, _ path: String, _ asked: Int, _ allowed: Set<Int> = []) throws -> Reply {
         lock.withLock {
             if asked == epoch { keep(reply.cookies) }
             if let place = reply.headers["x-network"], ["home", "away"].contains(place) { outside = place == "away" }
@@ -201,8 +244,8 @@ public final class Client: @unchecked Sendable {
         do { return try JSON(data: reply.body) } catch { throw ApiError.notTheApp }
     }
 
-    public func json(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, turn: Int? = nil) async throws -> JSON {
-        let data = try await data(path, body, method: method, timeout: timeout, turn: turn)
+    public func json(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, turn: Int? = nil, party: String? = nil) async throws -> JSON {
+        let data = try await data(path, body, method: method, timeout: timeout, turn: turn, party: party)
         if data.isEmpty { return .null }
         do { return try JSON(data: data) } catch {
             journal.note("WARN", "\(method ?? (body == nil ? "GET" : "POST")) \(Self.route(path)) answered something else", ["key": ApiError.notTheApp.key])
@@ -220,11 +263,11 @@ public final class Client: @unchecked Sendable {
     }
     /// The words of our own paths. Anything else may be a name.
     private static let words = Set("""
-        account addons api at auth avatar browse by-meta bulk bundle cancel catalog catalogs client client-log code
+        account addons api at auth avatar browse by-meta bulk bundle cancel catalog catalogs client client-log clock code command
         connect containing delay device downloads episodes escalate everywhere extras favorites film-series filter fit follows forget history
-        home inspect intro-segments items key languages layout libraries library limit list lists local-streams login logout me
-        members meta movie next page pair person personal pin ping playback playing poll position prepare presets
-        preview profiles progress ratings remote-libraries resume retry rows run search searchable season seasons seek series settings
+        home inspect intro-segments items join key languages layout libraries library limit list lists live local-streams login logout me
+        member members meta movie next page pair parties person personal pin ping playback playing poll position prepare presets
+        preview profiles progress ratings receiver remote-libraries reply resume retry rows run search searchable season seasons seek series settings
         shuffle sidecar source source-profiles sources start state status stream-sources streams subtitle subtitle-sync subtitles switch sync timing title
         title-status track trackers trakt watched watchlist
         """.split { $0.isWhitespace })
@@ -233,7 +276,7 @@ public final class Client: @unchecked Sendable {
 /// What this device alone remembers.
 public final class DeviceChoices: @unchecked Sendable {
     public enum Key: String, CaseIterable, Sendable {
-        case deviceName, streamSort, streamSortAway, serverConversion, subtitleSize, playerSpeed, pictureFill, pictureZoom
+        case deviceName, streamSort, streamSortAway, serverConversion, subtitleSize, playerSpeed, pictureFill, pictureZoom, playFromPhone, idleScreen
     }
 
     private let read: (String) -> String?
@@ -250,6 +293,11 @@ public final class DeviceChoices: @unchecked Sendable {
     }
 
     public var name: String { self[.deviceName] ?? model }
+    /// Whether a phone of the same account may play here. It may until somebody says no.
+    public var playsFromPhone: Bool { self[.playFromPhone] != "0" }
+    public static let idleChoices = [0, 5, 10, 15, 30]
+    /// After how many minutes without the remote the pictures come; 0 for never.
+    public var idleMinutes: Int { self[.idleScreen].flatMap(Int.init) ?? 10 }
 }
 
 /// The last things worth knowing when something goes wrong, sent only when somebody asks for it. No names of titles and no addresses.

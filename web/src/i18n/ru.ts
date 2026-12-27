@@ -2017,6 +2017,7 @@ export const ru: Catalog = {
   "devices.home": "домашняя сеть",
   "devices.away": "вне дома",
   "devices.tvApp": "Приложение Android TV",
+  "devices.appleTvApp": "Приложение Apple TV",
   "devices.addon": "Ссылка на ТВ-дополнение",
   "devices.desktopApp": "Приложение для компьютера",
   "devices.unknown": "Неизвестное устройство",

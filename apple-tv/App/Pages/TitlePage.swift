@@ -30,8 +30,8 @@ struct TitlePage: View {
     @Environment(\.scenePhase) private var scene
     @State private var left = false
 
-    init(_ session: Session, _ way: Way, card: Card?, autoplay: Bool = false) {
-        _model = State(initialValue: TitleModel(session.client, way, card: card, account: session.account, preferences: session.preferences, session.texts, autoplay: autoplay))
+    init(_ session: Session, _ way: Way, card: Card?, autoplay: Bool = false, asked: Asked? = nil) {
+        _model = State(initialValue: TitleModel(session.client, way, card: card, account: session.account, preferences: session.preferences, session.texts, autoplay: autoplay, asked: asked))
     }
 
     private var texts: Texts { session.texts }
@@ -59,7 +59,11 @@ struct TitlePage: View {
         .onChange(of: model.extrasLoaded, initial: true) { _, loaded in
             videosOpen = loaded && model.extras.hasOpenableVideo { UIApplication.shared.canOpenURL($0) }
         }
-        .onChange(of: model.phase) { _, now in if now == .ready { focus = .play } }
+        .onChange(of: model.phase) { _, now in
+            if now == .ready { focus = .play }
+            if case .failed = now, model.asked != nil { session.live.choosing(possible: false) }
+        }
+        .onChange(of: model.name + model.episodeLine) { if let play = model.asked?.play { session.live.describe(play, [model.name, model.episodeLine].filter { !$0.isEmpty }.joined(separator: " · "), poster: model.poster) } }
         .onChange(of: focus) { before, now in
             guard case .extra(let spot) = now, spot.card == "load",
                   model.extraRows.rows.contains(where: { $0.id == spot.row && $0.phase == .waiting }) else { return }
@@ -83,13 +87,13 @@ struct TitlePage: View {
         .onChange(of: scene) { _, now in
             if now == .background { left = true } else if now == .active, left { left = false; if !filming { model.returned() } }
         }
-        .onBack(perform: model.play == .waiting ? { model.cancelPlay() } : nil)
+        .onBack(perform: model.play == .waiting ? { model.cancelPlay(); if model.asked != nil { session.live.choosing() } } : nil)
     }
 
     /// The player takes the starts over while it is open, to play them in itself.
     private func listen() {
-        model.begin = { (filming, film) = (true, Film(order: $0)) }
-        model.refused = {}
+        model.begin = { (filming, film) = (true, Film(order: session.live.dress($0, for: model.asked?.play))) }
+        model.refused = { if model.asked != nil { session.live.choosing(possible: $0) } }
     }
 
     private var background: some View {
@@ -274,7 +278,7 @@ struct TitlePage: View {
     @ViewBuilder private var extraSections: some View {
         let people = model.extras.people(texts)
         if !people.isEmpty {
-            section("people", texts("detail_people"), hint: texts("person_hint_tv"), gap: 16) {
+            section("people", texts("detail_people"), hint: texts(people.contains { $0.known != nil } ? "person_hint_tv" : "detail_people_hint_tv"), gap: 16) {
                 ForEach(people) { one in PersonCard(person: one) { opened = Opening(person: one, from: model.name) }.focused($focus, equals: .extra(Spot(row: "people", card: one.id))) }
             }
         }
@@ -471,7 +475,16 @@ private struct ScorePill: View {
         }
         .padding(.horizontal, 8.dp).padding(.vertical, 4.dp)
         .background(pill.tone == .age ? .clear : Tone.panel2.color, in: Capsule()).overlay { if pill.tone == .age { Capsule().strokeBorder(Tone.muted.color, lineWidth: 2) } }
-        .accessibilityElement().accessibilityLabel("\(pill.name) \(pill.value)")
+        .accessibilityElement().accessibilityLabel(spoken)
+    }
+
+    @Environment(Session.self) private var session
+    private var spoken: String {
+        switch pill.tone {
+        case .age: session.texts("detail_age_rating", pill.value)
+        case .fresh, .rotten: session.texts("detail_rating_rotten_tomatoes", pill.value)
+        default: "\(pill.name) \(pill.value)"
+        }
     }
 
     private var ink: Color {

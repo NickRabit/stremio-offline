@@ -16,12 +16,15 @@ struct PlayerPage: View {
     @State private var panel: Panel?
     @State private var touched = 0
     @State private var finished = false
+    @State private var port: LivePort?
+    @State private var seat: PartySeat?
+    @State private var system: NowPlaying?
     @State private var fills: Bool
     @State private var zoom: Int
     @FocusState private var focus: Control?
 
-    enum Panel: String, Identifiable { case tracks, sources, quality, chapters, facts; var id: String { rawValue } }
-    enum Control: Hashable { case picture, timeline, back, play, forward, tracks, sources, quality, chapters, next, skip, facts }
+    enum Panel: String, Identifiable { case tracks, sources, quality, chapters, facts, party; var id: String { rawValue } }
+    enum Control: Hashable { case picture, timeline, back, play, forward, tracks, sources, quality, chapters, next, party, skip, facts }
 
     init(_ session: Session, _ title: TitleModel, _ order: PlayOrder, run: Shuffle? = nil) {
         let engine = SystemEngine()
@@ -50,13 +53,14 @@ struct PlayerPage: View {
             } else if player.loading, player.trouble == nil, player.bubble == nil { Spinner() }
             if let bubble = player.bubble { Text(bubble).type(18, .heavy).monospacedDigit().padding(.horizontal, 22.dp).padding(.vertical, 12.dp).background(Tone.bg.color.opacity(0.65), in: Capsule()) }
             if controls { osd } else if strip { seekStrip }
-            if !asking, panel == nil, let skip = player.skip {
-                Text(skip.label).type(15, .bold).padding(.horizontal, 20.dp).padding(.vertical, 11.dp).background(Tone.bg.color.opacity(0.78), in: Capsule())
+            if !asking, panel == nil, let label = corner {
+                Text(label).type(15, .bold).padding(.horizontal, 20.dp).padding(.vertical, 11.dp).background(Tone.bg.color.opacity(0.78), in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(.trailing, Look.sideEdge).padding(.bottom, controls ? 128.dp : strip ? 62.dp : Look.topEdge)
             }
-            if player.offersNext, let next = player.next { NextCard(next: next, texts: texts, rating: title.ratings[next.at]) { player.takeNext(itself: $0) }.padding(40.dp).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
+            if player.offersNext, let next = player.next { NextCard(next: next, texts: texts, rating: title.ratings[next.at], counts: seat?.countsDown != false) { player.takeNext(itself: $0) }.padding(40.dp).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
             if player.asksStillWatching { StillWatching(next: player.next, texts: texts) { player.takeNext() } stop: { close() } }
             if let notice = player.notice ?? (player.slept ? texts("player_slept") : nil) { Text(notice).type(16, .semibold).padding(.horizontal, 22.dp).padding(.vertical, 10.dp).background(Tone.bg.color.opacity(0.7), in: Capsule()).frame(maxHeight: .infinity, alignment: .top).padding(.top, 27.dp) }
+            if session.room.notice == nil, player.notice == nil, let said = seat?.says(texts) ?? (seat?.offersCut == true ? texts("party_other_cut") : nil) { Hint(said).padding(.top, 32.dp).frame(maxHeight: .infinity, alignment: .top) }
             if let trouble = player.trouble { failed(trouble) }
         }
         .ignoresSafeArea()
@@ -70,7 +74,7 @@ struct PlayerPage: View {
             if let run { follow(run) } else {
                 player.next = title.next
                 player.goOn = { [title] in title.goOn() }
-                title.refused = { close() }
+                title.refused = { _ in close() }
                 title.begin = { [player, title] order in
                     Task {
                         await player.take(order)
@@ -78,9 +82,21 @@ struct PlayerPage: View {
                     }
                 }
             }
+            // An earlier start of this task has connected it already.
+            if port == nil, !finished {
+                port = LivePort(session.live, player, title: { [player] in titleOf(player) }, texts, seen: { show() }, take: { change(to: $0) })
+                port?.attach()
+                seat = PartySeat(session.room, player) { [player] in titleOf(player)?.titles(of: player.order) ?? [] }
+                seat?.attach()
+                system = NowPlaying(player, session.client)
+            }
             await player.start()
         }
-        .onChange(of: player.wants && player.trouble == nil, initial: true) { _, watched in UIApplication.shared.isIdleTimerDisabled = watched }
+        .task(id: [seat?.cut?.description, String(cutIsFree)]) { await seat?.offerCut(seat?.cut, free: cutIsFree) }
+        .onChange(of: seat?.party == nil) { _, alone in if alone, panel == .party { panel = nil } }
+        .onChange(of: (player.wants || seat?.keepsAwake == true) && player.trouble == nil, initial: true) { _, watched in UIApplication.shared.isIdleTimerDisabled = watched }
+        .onChange(of: [player.heading, String(player.playing), String(player.speed), String(player.duration), String(player.wishes)], initial: true) { _, _ in system?.tell() }
+        .task { while (try? await Task.sleep(for: .seconds(5))) != nil { system?.tell() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in park() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             Task { await player.wake() }
@@ -90,15 +106,15 @@ struct PlayerPage: View {
         .onDisappear { session.isPlaying = false; UIApplication.shared.isIdleTimerDisabled = false; finish() }
         .onPlayPauseCommand {
             player.toggle()
-            if !player.wants { show() }
+            if !player.isMeantToPlay { show() }
         }
         .onBack { back() }
         .task(id: touched) {
             guard controls || strip else { return }
             try? await Task.sleep(for: .seconds(controls ? 5 : 2))
-            if !Task.isCancelled, panel == nil, player.wants || !controls { hide() }
+            if !Task.isCancelled, panel == nil, player.isMeantToPlay || !controls { hide() }
         }
-        .onChange(of: player.wants) { _, _ in touched += 1 }
+        .onChange(of: player.isMeantToPlay) { _, _ in touched += 1 }
         .onChange(of: asking) { _, now in if !now { Task { focus = controls ? .play : .picture } } }
         .onChange(of: player.slept) { _, now in if now { show() } }
         .onChange(of: fills) { _, now in session.client.device[.pictureFill] = now ? "1" : nil }
@@ -135,6 +151,11 @@ struct PlayerPage: View {
     }
 
     private var asking: Bool { player.offersNext || player.asksStillWatching }
+    private var hasSources: Bool { title.everySource.filter(\.plays).count > 1 }
+    /// Another version is offered in place of the skip while the lengths differ.
+    private var offersOther: Bool { seat?.offersCut == true && hasSources }
+    private var corner: String? { offersOther ? texts("player_choose_other_source") : player.skip?.label }
+    private var cutIsFree: Bool { seat?.says(texts) == nil && session.room.notice == nil && panel != .party }
 
     private func show() {
         (controls, strip) = (true, false)
@@ -152,6 +173,7 @@ struct PlayerPage: View {
 
     private func close() {
         title.cancelPlay()
+        seat?.closing()
         finish()
         dismiss()
     }
@@ -160,9 +182,14 @@ struct PlayerPage: View {
     private func finish() {
         guard !finished else { return }
         finished = true
+        port?.detach()
+        port = nil
+        system?.end()
+        system = nil
         engine.prepares = nil
         Display.rest()
         session.closing = Task { [player] in await player.close() }
+        seat?.detach()
     }
 
     private func press(_ press: RemotePress) {
@@ -171,7 +198,7 @@ struct PlayerPage: View {
         case .left(let step): seek(-step)
         case .right(let step): seek(step)
         case .up, .down: show()
-        case .click: player.skip == nil ? show() : player.takeSkip()
+        case .click: offersOther ? panel = .sources : player.skip == nil ? show() : player.takeSkip()
         }
     }
 
@@ -179,6 +206,12 @@ struct PlayerPage: View {
         player.step(by: step)
         if !controls { strip = true }
         touched += 1
+    }
+
+    /// The same film from another source.
+    private func change(to source: Source) {
+        guard source.id != player.order.source.id, let title = titleOf(player), let order = title.order(source, from: player.position) else { return }
+        Task { if await player.change(to: order) { title.took(source) } }
     }
 
     // Controls
@@ -197,7 +230,7 @@ struct PlayerPage: View {
                 TimelineView(.everyMinute) { _ in
                     VStack(alignment: .trailing) {
                         Text(Date(), format: .dateTime.hour().minute()).type(20, .bold)
-                        if player.duration > player.position { Text(texts("player_ends_at", Date().addingTimeInterval((player.duration - player.position) / player.speed).formatted(date: .omitted, time: .shortened))).type(12, .regular, .muted) }
+                        if player.duration > player.onScreen { Text(texts("player_ends_at", Date().addingTimeInterval((player.duration - player.onScreen) / player.speed).formatted(date: .omitted, time: .shortened))).type(12, .regular, .muted) }
                         if let line = player.sleepLine { Text(line).type(12, .regular, .accent) }
                     }
                 }
@@ -207,25 +240,32 @@ struct PlayerPage: View {
             VStack(alignment: .leading, spacing: 12.dp) {
                 if let chapter = player.chapter { Text(chapter).type(11, .regular, .muted) }
                 HStack(spacing: 12.dp) {
-                    Text(Labels.clock(player.position, long: player.duration >= 3600)).type(11).monospacedDigit()
+                    Text(Labels.clock(player.onScreen, long: player.duration >= 3600)).type(11).monospacedDigit()
                     Timeline(player: player, focused: focus == .timeline)
                         .overlay { RemoteCatcher(vertical: false) { if case .left(let step) = $0 { seek(-step) } else if case .right(let step) = $0 { seek(step) } else if $0 == .click { player.toggle() } }.focused($focus, equals: .timeline) }
                     Text(Labels.clock(player.duration)).type(11).monospacedDigit()
                 }
                 HStack(spacing: 14.dp) {
                     round(.back, "10", texts("tv_back10"), mark: SeekMark(forward: false)) { seek(-10) }
-                    Button { player.toggle(); touched += 1 } label: { Image(systemName: player.wants ? "pause.fill" : "play.fill") }
+                    Button { player.toggle(); touched += 1 } label: { Image(systemName: player.isMeantToPlay ? "pause.fill" : "play.fill") }
                         .drawn { label, focused in
                             label.font(.system(size: 17.dp, weight: .bold)).foregroundStyle(.white).frame(width: 46.dp, height: 46.dp).background(Look.accent, in: Circle())
                                 .overlay { if focused { Circle().fill(.white.opacity(0.12)); Circle().strokeBorder(.white, lineWidth: 4) } }
                         }
-                        .focused($focus, equals: .play).accessibilityLabel(texts(player.wants ? "tv_pause" : "tv_play"))
+                        .focused($focus, equals: .play).accessibilityLabel(texts(player.isMeantToPlay ? "tv_pause" : "tv_play"))
                     round(.forward, "10", texts("tv_forward10"), mark: SeekMark(forward: true)) { seek(10) }
                     round(.tracks, player.soundLanguage.isEmpty ? "CC" : player.soundLanguage, texts("tv_tracks_title")) { panel = .tracks }
-                    if title.everySource.filter(\.plays).count > 1 { round(.sources, texts("sources_heading"), texts("sources_heading"), mark: SourcesMark()) { panel = .sources } }
+                    if hasSources { round(.sources, texts("sources_heading"), texts("sources_heading"), mark: SourcesMark()) { panel = .sources } }
                     round(.quality, player.label(player.quality), texts("player_quality")) { panel = .quality }
                     if player.chapters.count >= 2 { round(.chapters, "☰", texts("player_chapters")) { panel = .chapters } }
                     if player.next != nil { round(.next, "»", texts("player_next_episode")) { player.takeNext() } }
+                    // It stays while everybody goes on to the next title, or it would lose the focus.
+                    if let seat, session.room.seated || seat.isOffered && player.descriptor.isObject {
+                        let count = session.room.seated ? session.room.view?.members.count ?? 0 : 0
+                        round(.party, count > 1 ? String(count) : texts("party_action"), texts("party_title"), mark: PeopleMark()) {
+                            if seat.party != nil { panel = .party } else if !session.room.seated { Task { if await seat.start() { panel = .party } } }
+                        }
+                    }
                     if let skip = player.skip { round(.skip, skip.label, skip.label) { player.takeSkip(); focus = .play; touched += 1 } }
                     round(.facts, "i", texts("diag_title")) { panel = .facts }
                 }
@@ -250,8 +290,8 @@ struct PlayerPage: View {
 
     private var seekStrip: some View {
         HStack(spacing: 12.dp) {
-            Text(Labels.clock(player.position, long: player.duration >= 3600)).type(13, .bold).monospacedDigit()
-            ProgressLine(share: player.duration > 0 ? player.position / player.duration : 0, height: 4)
+            Text(Labels.clock(player.onScreen, long: player.duration >= 3600)).type(13, .bold).monospacedDigit()
+            ProgressLine(share: player.duration > 0 ? player.onScreen / player.duration : 0, height: 4)
             Text(Labels.clock(player.duration)).type(13).monospacedDigit()
         }
         .padding(.horizontal, Look.sideEdge).padding(.vertical, Look.topEdge).background(LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom))
@@ -264,8 +304,7 @@ struct PlayerPage: View {
         case .sources:
             SourcesPanel(model: title, playing: player.order.source) { source in
                 panel = nil
-                guard source.id != player.order.source.id, let order = title.order(source, from: player.position) else { return }
-                Task { if await player.change(to: order) { title.took(source) } }
+                change(to: source)
             }
         case .chapters:
             SidePanel(title: texts("player_chapters")) {
@@ -275,7 +314,8 @@ struct PlayerPage: View {
                     }
                 }
             }
-        case .quality: QualityPanel(player: player, fills: $fills, zoom: $zoom) { panel = nil }
+        case .party: if let seat { PartyPanel(seat: seat) }
+        case .quality: QualityPanel(player: player, together: seat?.party != nil, fills: $fills, zoom: $zoom) { panel = nil }
         case .facts:
             SidePanel(title: texts("diag_title")) {
                 TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -316,6 +356,7 @@ struct PlayerPage: View {
                 Text(texts(words(trouble))).type(12, .regular, .muted)
                 HStack(spacing: 10.dp) {
                     FocusButton(texts("tv_try_again"), .primary) { Task { await player.retry() }; show() }
+                    if player.canGoBack, let source = player.previous { FocusButton(texts("tv_back_to_source")) { change(to: source); show() } }
                     FocusButton(texts("tv_back")) { close() }
                 }
             }.padding(.horizontal, 32.dp).padding(.vertical, 24.dp).background(Tone.panel.color, in: RoundedRectangle(cornerRadius: 12.dp))
@@ -366,8 +407,6 @@ struct RemoteCatcher: UIViewRepresentable {
 
         @objc private func swiped(_ swipe: UISwipeGestureRecognizer) { act(swipe.direction == .left ? .left(10) : .right(10)) }
 
-        private func step(_ seconds: TimeInterval) -> Double { seconds < 1 ? 10 : seconds < 3 ? 30 : seconds < 6 ? 60 : 120 }
-
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
             guard let type = presses.first?.type else { return super.pressesBegan(presses, with: event) }
             switch type {
@@ -375,9 +414,9 @@ struct RemoteCatcher: UIViewRepresentable {
                 send(type, 10)
                 held?.timer.invalidate()
                 let since = Date()
-                held = (type, since, .scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                held = (type, since, .scheduledTimer(withTimeInterval: HeldArrow.every, repeats: true) { [weak self] _ in
                     let passed = Date().timeIntervalSince(since)
-                    MainActor.assumeIsolated { if passed > 0.5, let self { self.send(type, self.step(passed)) } }
+                    MainActor.assumeIsolated { if passed >= HeldArrow.pause, let self { self.send(type, HeldArrow.step(after: passed)) } }
                 })
             case .upArrow where vertical: act(.up)
             case .downArrow where vertical: act(.down)
@@ -406,7 +445,7 @@ private struct Timeline: View {
     let focused: Bool
     var body: some View {
         GeometryReader { room in
-            let share = player.duration > 0 ? min(1, max(0, player.position / player.duration)) : 0, height = focused ? 6.dp : 4.dp
+            let share = player.duration > 0 ? min(1, max(0, player.onScreen / player.duration)) : 0, height = focused ? 6.dp : 4.dp
             ZStack(alignment: .leading) {
                 Capsule().fill(.white.opacity(0.18)).frame(height: height)
                 Capsule().fill(Tone.accent.color).frame(width: room.size.width * share, height: height)
@@ -499,7 +538,11 @@ private struct TracksPanel: View {
                         PanelOption(line, under: texts("player_subtitle_sync_undo")) { focus.wrappedValue = .delay; player.undoTiming() }.focused(focus, equals: .timing)
                     } else { Text(line).type(13, .semibold, .muted).padding(.horizontal, 12.dp) }
                 }
-                StepOption(texts("player_subtitle_delay"), value: player.delayLabel) { player.step(delay: $0) }.focused(focus, equals: .delay)
+                if player.canDelay {
+                    StepOption(texts("player_subtitle_delay"), value: player.delayLabel) { player.step(delay: $0) }.focused(focus, equals: .delay)
+                } else {
+                    VStack(alignment: .leading, spacing: 2.dp) { Text(texts("player_subtitle_delay")).type(13, .semibold, .muted); Text(texts("tv_delay_embedded")).type(12, .regular, .muted) }.padding(.horizontal, 12.dp).padding(.vertical, 10.dp)
+                }
             }
         }
     }
@@ -528,6 +571,8 @@ private struct StepOption: View {
 private struct QualityPanel: View {
     enum Place: Hashable { case speed, fill, zoom, sleep, quality(PlayerModel.Quality) }
     let player: PlayerModel
+    /// Everybody plays by one clock, so there is no speed and no timer of one's own.
+    let together: Bool
     @Binding var fills: Bool
     @Binding var zoom: Int
     let done: () -> Void
@@ -537,13 +582,17 @@ private struct QualityPanel: View {
         let texts = session.texts, zoomed = (Double(zoom) / 100).formatted(.percent.locale(texts.locale))
         SidePanel(title: texts("player_quality")) {
             PanelList(start: Place.quality(player.quality)) { focus in
-                StepOption(texts("player_speed"), value: player.speedLabel, press: { player.speed == PlayerModel.speeds.last ? player.setSpeed(PlayerModel.speeds[0]) : player.step(speed: 1) }) { player.step(speed: $0) }
-                    .focused(focus, equals: .speed)
+                if !together {
+                    StepOption(texts("player_speed"), value: player.speedLabel, press: { player.speed == PlayerModel.speeds.last ? player.setSpeed(PlayerModel.speeds[0]) : player.step(speed: 1) }) { player.step(speed: $0) }
+                        .focused(focus, equals: .speed)
+                }
                 PanelOption(texts("player_fill_screen"), under: "\(texts(fills ? "tv_on" : "tv_off")) · \(texts("tv_fill_screen_note"))", selected: fills) { fills.toggle() }.focused(focus, equals: .fill)
                 StepOption(texts("player_zoom"), value: "\(zoom == 100 ? texts("player_zoom_off") : zoomed) · \(texts("player_zoom_note"))", selected: zoom > 100, press: { zoom = zoom == 150 ? 100 : zoom + 5 }) { zoom = min(150, max(100, zoom + 5 * $0)) }
                     .focused(focus, equals: .zoom)
-                StepOption(texts("player_sleep"), value: "\(player.sleepLine ?? texts("player_sleep_off")) · \(texts("player_sleep_note"))", selected: player.sleep != .off, press: { player.cycleSleep() }) { player.step(sleep: $0) }
-                    .focused(focus, equals: .sleep)
+                if !together {
+                    StepOption(texts("player_sleep"), value: "\(player.sleepLine ?? texts("player_sleep_off")) · \(texts("player_sleep_note"))", selected: player.sleep != .off, press: { player.cycleSleep() }) { player.step(sleep: $0) }
+                        .focused(focus, equals: .sleep)
+                }
                 row(.original, focus)
                 ForEach(PlayerModel.heights, id: \.self) { row(.height($0), focus, under: $0 > player.qualityLimit ?? 9999 ? texts("player_quality_above_limit") : "") }
                 row(.forced, focus)
@@ -569,6 +618,8 @@ private struct NextCard: View {
     let next: EpisodeInfo
     let texts: Texts
     let rating: Double?
+    /// In a party the next one starts by itself only for the host.
+    let counts: Bool
     /// Told whether it started by itself.
     let play: (Bool) -> Void
     @State private var seconds = 5
@@ -581,12 +632,13 @@ private struct NextCard: View {
                     Text(texts("player_up_next")).type(10, .bold, .accent, tracking: 1.8)
                     Text(next.line).type(18, .heavy).lineLimit(2)
                     if let rating { Text("★ " + Extras.score(rating, texts)).type(14, .bold, .muted) }
-                    Text(texts("player_up_next_countdown", seconds)).type(12, .regular, .muted)
+                    if counts { Text(texts("player_up_next_countdown", seconds)).type(12, .regular, .muted) }
                     Text(texts("player_play_now")).type(13, .bold)
                 }
             }
             .focused($focused).onAppear { focused = true }
-            .task {
+            .task(id: counts) {
+                guard counts else { return }
                 while seconds > 0 {
                     do { try await Task.sleep(for: .seconds(1)) } catch { return }
                     seconds -= 1

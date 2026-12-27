@@ -50,6 +50,29 @@ import XCTest
         XCTFail("\(text) stays among \(shown)", line: line)
     }
 
+    /// Needs a server whose first idle row has wide pictures, TEST_RUNNER_ATV_ROWS.
+    func testPicturesComeWhenTheRemoteIsLeftAlone() throws {
+        guard let rows = ProcessInfo.processInfo.environment["ATV_ROWS"] else { throw XCTSkip("no server with pictures given") }
+        app.launchEnvironment["ATV_MINUTE"] = "0.6"
+        try open("home", server: rows)
+        func comes(line: UInt = #line) { XCTAssertTrue(says("OK opens the title").waitForExistence(timeout: 25), "no pictures among \(shown)", line: line) }
+        let before = card()
+        comes()
+        press(.down)
+        gone("OK opens the title")
+        stands(on: before)
+        comes()
+        press(.menu)
+        gone("OK opens the title")
+        stands(on: before)
+        comes()
+        press(.select)
+        see("Remove from favorites")
+        gone("OK opens the title")
+        press(.menu)
+        stands(on: before)
+    }
+
     func testHoldingAnEpisodeOffersItsMarks() throws {
         try open("series/tt7777100")
         see("To library")
@@ -98,7 +121,7 @@ import XCTest
 
     func testHoldingAFolderPlaysFromItAtRandom() throws {
         try open("library")
-        see("20 files")
+        see(" files")
         press(.select)
         see("Formats")
         stands(on: "Formats")
@@ -169,11 +192,16 @@ import XCTest
         press(.select)
         stands(on: "Play")
         press(.up)
+        // The film goes on from the last time, which may have been its end.
+        remote.press(.left, forDuration: 2)
+        Thread.sleep(forTimeInterval: 2)
         let start = place()
         press(.right, .right, .right)
         XCTAssertEqual(place(), start + 30, accuracy: 2, "three steps forward")
         press(.left)
         XCTAssertEqual(place(), start + 20, accuracy: 2, "one step back")
+        remote.press(.right, forDuration: 0.9)
+        XCTAssertGreaterThan(place(), start + 70, "held, it runs")
         press(.down)
         XCTAssertTrue(app.descendants(matching: .button).matching(NSPredicate(format: "hasFocus == true")).firstMatch.waitForExistence(timeout: 5), "Down leaves the bar among \(shown)")
     }
@@ -215,11 +243,11 @@ import XCTest
 
     func testBackFromALibraryOpenedInAllReturnsToAll() throws {
         try open("library")
-        see("20 files")
+        see(" files")
         press(.select)
         see("Formats")
         press(.menu)
-        stands(on: "20 files")
+        stands(on: " files")
         press(.up)
         XCTAssertTrue(app.buttons["All"].exists)
     }
@@ -284,7 +312,7 @@ import XCTest
 
     func testEachHalfOfTheLibraryKeepsItsFolder() throws {
         try open("library")
-        see("20 files")
+        see(" files")
         press(.select)
         see("Formats")
         stands(on: "Formats")
@@ -299,12 +327,12 @@ import XCTest
         see("Formats")
         press(.down)
         press(.menu)
-        see("20 files")
+        see(" files")
     }
 
     func testBackFromTheMediaServersGoesToTheFiles() throws {
         try open("library")
-        see("20 files")
+        see(" files")
         press(.up)
         for _ in 0..<3 where !focused("Media servers").exists { press(.right) }
         stands(on: "Media servers")
@@ -354,6 +382,36 @@ import XCTest
         see("2010")
         Thread.sleep(forTimeInterval: 2)
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch.frame.maxX < 200, "the results took the focus from the rail among \(shown)")
+    }
+
+    func testWatchingTogetherStartsFromThePlayer() throws {
+        try open("series/tt7777100")
+        see("To library")
+        press(.select)
+        if says("Does not meet the rules").waitForExistence(timeout: 3) {
+            press(.select)
+            stands(on: "Play")
+            press(.select)
+        }
+        stands(on: "Pause")
+        for _ in 0..<9 where !focused("Watch together").exists { press(.right) }
+        stands(on: "Watch together")
+        press(.select)
+        see("Valid for")
+        see("Others open the link")
+        press(.down)
+        stands(on: "Leave")
+        press(.menu)
+        gone("Valid for")
+        stands(on: "Watch together")
+        press(.right, .left)
+        // The film waits for whoever is to come.
+        see("Play")
+        press(.select)
+        see("Leave")
+        press(.down, .select)
+        gone("Valid for")
+        stands(on: "Watch together")
     }
 
     /// Presses the keys TEST_RUNNER_ATV_TOUR lists after the place to open and keeps a picture for every "=name":

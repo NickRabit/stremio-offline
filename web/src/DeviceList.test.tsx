@@ -440,6 +440,16 @@ describe("UserDevicesDialog", () => {
     expect(ask).toHaveBeenCalledWith("usr_4", "tv");
   });
 
+  it("names an Apple TV and offers no update for it", async () => {
+    vi.spyOn(api, "userDevices").mockResolvedValue({ devices: [device({ id: "tv", kind: "tv", description: "Apple TV app" })], persistent: true });
+    await act(async () => { root.render(<UserDevicesDialog account={{ id: "usr_4", username: "adult" }}
+      session={administrator} onClose={() => undefined} onNotify={() => undefined} onError={() => undefined} onChanged={() => undefined}/>); });
+    await flush();
+
+    expect(row("tv").textContent).toContain("Apple TV app");
+    expect(button(row("tv"), "Request update")).toBeUndefined();
+  });
+
   it("uses the account's own actions when an administrator opens their own devices", async () => {
     const request = {
       id: "c".repeat(24), state: "requested" as const, outcome: null, requestedAt: NOW, expiresAt: NOW + 900_000,

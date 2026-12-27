@@ -248,6 +248,7 @@ public final class SignInModel {
         case "not-the-app", "foreign", "redirect": return texts("tv_err_incompatible")
         case "err.noAccount": return texts("tv_err_needs_setup")
         case "err.mustChangePassword": return texts("tv_err_must_change_password")
+        case "err.secondFactorRequired": return texts("tv_err_second_factor")
         case "err.badCode": return texts("err_bad_code")
         case "err.challengeExpired": return texts("err_challenge_expired")
         case "err.signInBanned": return texts("err_sign_in_banned", seconds ?? "60")

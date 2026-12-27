@@ -10,6 +10,7 @@ struct StremioOffline: App {
         let sound = AVAudioSession.sharedInstance()
         try? sound.setCategory(.playback, mode: .moviePlayback)
         try? sound.setSupportsMultichannelContent(true)
+        CrashNote.watch()
     }
 
     var body: some Scene {

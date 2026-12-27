@@ -2,7 +2,7 @@ import Foundation
 
 /// Everything the app asks the server for.
 extension Client {
-    private func at(_ parts: CustomStringConvertible...) -> String { parts.map { "/" + quoted($0.description) }.joined() }
+    func at(_ parts: CustomStringConvertible...) -> String { parts.map { "/" + quoted($0.description) }.joined() }
 
     // The server and the account
 
@@ -42,6 +42,9 @@ extension Client {
     public func connectTrakt(_ method: String = "GET") async throws -> JSON { try await json("/api/trackers/trakt/connect", method == "POST" ? [:] : nil, method: method) }
     public func syncTrakt() async throws { _ = try await json("/api/trackers/trakt/sync", [:]) }
     public func leaveTrakt() async throws { _ = try await json("/api/trackers/trakt", method: "DELETE") }
+    public func tell(_ level: String, _ message: String, _ context: [String: String]) async throws {
+        _ = try await json("/api/client-log", ["client": "tv", "level": .string(level), "message": .string(message), "context": .object(context.mapValues(JSON.string))])
+    }
     /// Sends what the app noted and gives the number the server keeps it under.
     public func sendJournal(app: String, device: String) async throws -> String {
         try await json("/api/client-log/bundle", ["client": "tv", "app": .string(app), "device": .string(device), "lines": .array(journal.lines)], timeout: 30)["id"].words
@@ -85,7 +88,7 @@ extension Client {
 
     public func positions() async throws -> JSON { try await json("/api/progress") }
     public func position(_ key: String) async throws -> JSON { try await json("/api/progress" + at(key)) }
-    public func savePosition(_ body: JSON) async throws { _ = try await json("/api/progress", body, timeout: 10) }
+    public func savePosition(_ body: JSON) async throws { _ = try await reporting { try await json("/api/progress", body, timeout: 10, party: $0) } }
     /// A film watched to its end leaves Continue watching, and a series moves on to its next episode.
     public func finish(_ key: String, name: String, poster: String?) async throws {
         try await savePosition(.object(["key": .string(key), "position": 1, "duration": 1, "title": .string(name), "final": true].merging(poster.map { ["poster": .string($0)] } ?? [:]) { $1 }))
@@ -221,6 +224,17 @@ extension Client {
         do { return try await json("/api/source-profiles")["profiles"].items } catch let error as ApiError where error.status == 403 { return [] }
     }
     public func fileSource(_ path: String) async throws -> JSON { try await json("/api/library/source", ["path": .string(path)]) }
+    /// Whether the account has a star on this file or folder of ours.
+    func hasStar(own path: String) async throws -> Bool {
+        var skip = 0
+        while true {
+            let page = try await json("/api/library/favorites" + query(["limit": "120", "skip": String(skip)]), timeout: 40), items = page["items"].items
+            if items.contains(where: { $0["path"].string == path }) { return true }
+            skip += items.count
+            if items.isEmpty || skip >= page["total"].int ?? skip { return false }
+        }
+    }
+    func star(own path: String, _ wanted: Bool) async throws { _ = try await json("/api/library/favorite", ["path": .string(path), "favorite": .bool(wanted)]) }
     public func titleOf(file path: String) async throws -> JSON { try await json("/api/library/title" + query(["path": path])) }
     public func fileAfter(_ source: String) async throws -> JSON { try await json("/api/library/next" + at(source)) }
 
@@ -239,10 +253,10 @@ extension Client {
     }
     public func serverState(_ library: String, _ item: String) async throws -> JSON { try await json("/api/remote-libraries" + at(library, "items", item, "state"), timeout: 20) }
     public func saveServerState(_ library: String, _ item: String, _ patch: JSON) async throws -> JSON {
-        try await json("/api/remote-libraries" + at(library, "items", item, "state"), patch, method: "PATCH", timeout: 15)
+        try await reporting { try await json("/api/remote-libraries" + at(library, "items", item, "state"), patch, method: "PATCH", timeout: 15, party: $0) }
     }
     public func tellServer(_ library: String, _ item: String, _ report: JSON) async throws {
-        _ = try await json("/api/remote-libraries" + at(library, "items", item, "playing"), report, timeout: 10)
+        _ = try await reporting { try await json("/api/remote-libraries" + at(library, "items", item, "playing"), report, timeout: 10, party: $0) }
     }
     /// What the account has in progress on media servers, newest first.
     public func serverResume() async throws -> [JSON] { try await json("/api/remote-libraries/personal?filter=resume&limit=60")["items"].items }

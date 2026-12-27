@@ -210,7 +210,7 @@ public final class LibraryModel {
         let known = Dictionary(servers.filter(\.borrowed).map { ($0.id, $0.poster) }, uniquingKeysWith: { $1 })
         return try await client.servers().filter { $0["enabled"].bool != false }.sorted { ($0["order"].double ?? 0) < ($1["order"].double ?? 0) }.map { raw in
             var card = Card(id: "server:" + raw["id"].words, kind: "library", name: raw["name"].words,
-                            caption: Self.providers[raw["provider"].words] ?? "", poster: raw["poster"].text, way: .shelf(Shelf(raw)))
+                            caption: [Self.providers[raw["provider"].words] ?? "", texts("media_server_read_only")].joinedBy(" · "), poster: raw["poster"].text, way: .shelf(Shelf(raw)))
             card.isFolder = true
             if card.poster == nil, let picture = known[card.id] { card.lend(picture) }
             return card
@@ -350,13 +350,14 @@ extension Card {
     private func standing(for folder: Folder) -> Card { Card(id: id, kind: "folder", name: folder.name, way: .folder(folder)) }
 
     /// Something from a library of a media server.
-    init?(shelved raw: JSON, on shelf: Shelf) {
+    init?(shelved raw: JSON, on shelf: Shelf, _ texts: Texts) {
         guard let kind = raw["type"].string, ["movie", "series", "season", "episode", "folder"].contains(kind), case let id = raw["id"].words, !id.isEmpty else { return nil }
         let name = raw["name"].words
         let container = kind == "folder" || kind == "season"
         self.init(id: id, kind: kind, name: name, caption: kind == "episode" ? Episode(raw)?.code ?? raw["year"].words : raw["year"].words, poster: raw["poster"].text ?? raw["wide"].text,
                   way: container ? .shelf(shelf.inside(id, name)) : .server(ServerItem(shelf.library, id)))
         isFolder = container
+        if container { caption = texts("media_server_read_only") }
     }
 }
 
@@ -382,10 +383,10 @@ public final class ShelfModel {
 
     @discardableResult
     public func load() -> Task<Void, Never> {
-        let client = client, shelf = shelf, kind = kind
+        let client = client, shelf = shelf, kind = kind, texts = texts
         return grid.open { [weak self] from in
             let answer = try await client.shelf(shelf.library, mode: shelf.mode, parent: shelf.parent, cursor: from, kind: kind)
-            let cards = Self.offered(answer["items"].items, shelf.mode, kind).compactMap { Card(shelved: $0, on: shelf) }, next = answer["cursor"].text
+            let cards = Self.offered(answer["items"].items, shelf.mode, kind).compactMap { Card(shelved: $0, on: shelf, texts) }, next = answer["cursor"].text
             if shelf.borrows { Task { await self?.borrow(cards) } }
             return CardGrid.Page(cards, next: next == from ? nil : next)
         }

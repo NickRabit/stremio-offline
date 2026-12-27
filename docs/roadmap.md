@@ -29,7 +29,7 @@ Simkl was declined on 2026-12-19.
 | In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. The threat model is written and the clients and the release path were attacked against it. Left: the same for the server, a scan of the Kotlin code (waits for CodeQL), signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
 | Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
-| In progress | Apple TV app | Shipped as source in 0.9.13. Left: a player that opens MKV itself (tried on a Mac and promising, it waits for Xcode 27), HDR and frame-rate switching seen on a real television, a way to install it without Xcode. [Specification](apple-tv-spec.md). |
+| In progress | Apple TV app | Shipped as source in 0.9.13. Left: a player that opens MKV itself (tried on a Mac and promising), HDR and frame-rate switching seen on a real television, a way to install it without Xcode. [Specification](apple-tv-spec.md). |
 | Proposed | [Quality gates](#platform-enforced-quality-gates-and-test-effectiveness), [architecture checks](#architecture-fitness-checks) | Not started. `main` has no required checks and the repository no rulesets. |
 | Proposed | Title detail | An unwatched count on series posters, quality chips, and the poster beside the title on Android TV ([specification](title-detail-poster-spec.md)). |
 | Proposed | [Home rows](#smarter-home-rows) | Jellyfin, Emby and Plex libraries in filter rows, automatic MDBList rows, a one-tap action for a missing next episode. |
@@ -147,6 +147,10 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Apple TV does what Android TV does** (0.9.16): playing from the phone, watching
+  together, an idle screen, the controls of the system, going back to the previous source,
+  and a held arrow that runs through a film at the same pace. What is left out, and why, is
+  in [What each client can do](tv-clients.md), which covers every client.
 - **Frame rate of the film on Android TV** (0.9.14): an option, off by default, that
   has the television show a film at its own rate. [Android TV](android-tv.md).
 - **5.1 sound from a conversion for Apple TV** (0.9.14): DTS and TrueHD keep their

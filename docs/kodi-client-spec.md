@@ -49,6 +49,8 @@ for large 4K files.
 
 ## Compared with the TV app
 
+Every client side by side is in [What each client can do](tv-clients.md).
+
 | | Android TV app | Kodi client |
 | --- | --- | --- |
 | Home, catalogues, search, detail, related rows | Yes | Yes |

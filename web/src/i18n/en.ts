@@ -2092,6 +2092,7 @@ export const en = {
   "devices.home": "home network",
   "devices.away": "away from home",
   "devices.tvApp": "Android TV app",
+  "devices.appleTvApp": "Apple TV app",
   "devices.addon": "TV add-on link",
   "devices.desktopApp": "Desktop app",
   "devices.unknown": "Unknown device",

@@ -2017,6 +2017,7 @@ export const pl: Catalog = {
   "devices.home": "sieć domowa",
   "devices.away": "poza domem",
   "devices.tvApp": "Aplikacja Android TV",
+  "devices.appleTvApp": "Aplikacja Apple TV",
   "devices.addon": "Link dodatku TV",
   "devices.desktopApp": "Aplikacja na komputer",
   "devices.unknown": "Nieznane urządzenie",

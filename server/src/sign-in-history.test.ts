@@ -183,6 +183,7 @@ test("typed names are bounded, and device descriptions never expose versions", (
   assert.equal(deviceDescription("Mozilla/5.0 AppleWebKit/537.36 Chrome/140.0.0.0 Electron/40.0.0 Safari/537.36"), "Desktop app");
   assert.equal(deviceDescription("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/140.0.0.0 Electron/40.0.0 Safari/537.36"), "Desktop app · macOS");
   assert.equal(deviceDescription("okhttp/5.5.1"), "Android TV app");
+  assert.equal(deviceDescription("StremioOfflineAppleTV/0.9.15"), "Apple TV app");
   assert.equal(deviceDescription(undefined), "Unknown");
   const started = performance.now();
   assert.equal(deviceDescription("a".repeat(10_000)), "Unknown");

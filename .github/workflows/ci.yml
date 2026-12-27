@@ -58,6 +58,8 @@ jobs:
       - run: node --test scripts/check-versions.test.mjs
       # The Apple TV app carries the texts, colours and icons of the Android TV app.
       - run: python3 apple-tv/sync_tv.py --check
+      # A function Android TV gained is carried over or named in apple-tv/left-out.txt.
+      - run: python3 apple-tv/parity.py
       - run: node --test scripts/media-server-spike.test.mjs
       - run: npm ci
         env:

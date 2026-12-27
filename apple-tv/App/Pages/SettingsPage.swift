@@ -25,6 +25,10 @@ struct SettingsPage: View {
     }
 
     var body: some View {
+        content.onChange(of: model.playsFromPhone) { session.playsFromPhone = $1 }
+    }
+
+    private var content: some View {
         VStack(alignment: .leading, spacing: 14.dp) {
             HStack(alignment: .firstTextBaseline, spacing: 24.dp) {
                 Text(session.texts("nav_settings")).type(26, .heavy, tracking: -0.8)

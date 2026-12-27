@@ -85,7 +85,7 @@ struct SourcesPanel: View {
                 }
                 .overlay(alignment: .leading) { if isPlaying { Capsule().fill(Tone.accent.color).frame(width: 3.dp).padding(.vertical, 6.dp) } }
             }
-            .accessibilityLabel([one.badge(texts), one.place(texts), one.label, one.facts(texts), mark].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityLabel([one.badge(texts), one.place(texts), one.label, one.facts(texts), mark, one.kind == .local ? texts("sources_local_hint") : one.kind == .server ? texts("media_server_source_hint") : ""].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 

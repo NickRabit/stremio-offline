@@ -232,6 +232,9 @@ Rail: Search, Home, Catalogue, Library, Continue watching, Favourites, Lists, Do
 
 ## Differences from the Android TV app
 
+[What each client can do](tv-clients.md) lists the functions. This table is about how the same
+page behaves.
+
 | Difference | Reason |
 | --- | --- |
 | An MKV always goes through the server | The system player cannot open it |
@@ -244,9 +247,9 @@ Rail: Search, Home, Catalogue, Library, Continue watching, Favourites, Lists, Do
 | The page needs a server with the common search; the older way of searching is not carried over | The app is new, so no older server has to be served |
 | A folder opened from Home covers the rail | Home stays as it was under it |
 | No louder speech and no limit of loudness | The system player offers no filter for the sound |
-| Watching together and Play on TV are missing | Possible later, see below |
-| No idle screen of our own | tvOS has its own screen saver |
-| "Report a problem" lists only requests that failed | The app keeps no other journal |
+| Subtitles inside the file cannot be moved in time | The system player draws them itself |
+| "Send diagnostics" holds failed requests and crashes, not every line of the app | The app keeps no other journal |
+| Continue watching is not on the home screen of the television | Top Shelf, see below |
 | Skipped episodes can be walked onto in the list of what is saved | A list of tvOS skips no row in the middle |
 | A trailer opens in the YouTube app and is not offered without it | tvOS has no web page view |
 | When the actions of a title need two lines, the system picks the nearest button in the other one | tvOS moves the focus by position |
@@ -260,6 +263,7 @@ Rail: Search, Home, Catalogue, Library, Continue watching, Favourites, Lists, Do
 ```
 apple-tv/
   sync_tv.py        colours, icons and texts from the Android sources
+  parity.py         texts of Android TV this app does not use; left-out.txt names those it need not
   Core/             Swift package: server calls, data, rules; tests run on a Mac
   App/              the tvOS app: pages, player, focus
   Walk/             tests that press the keys of the remote in a simulator
@@ -292,5 +296,5 @@ once.
 ## Possible later
 
 - The embedded engine above.
-- Rows of the app on the tvOS home screen (Top Shelf).
-- Watching together and being the target of Play on TV.
+- Continue watching on the tvOS home screen (Top Shelf). It is an extension with an identifier of
+  its own and a group shared with the app, both registered in the developer account.

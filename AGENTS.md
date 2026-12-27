@@ -34,6 +34,9 @@ The product has several clients: the web (`web/`), Android TV (`android-tv/`), K
   client is left out and why.
 - The TV clients stay as alike as possible: the same pages, order, words, icons, keys and
   focus. The Android TV app is the model for the others.
+- [docs/tv-clients.md](docs/tv-clients.md) lists every function and which client has it.
+  Change its row in the pull request that changes the function. `python3 apple-tv/parity.py`
+  fails when Android TV has a text Apple TV neither uses nor names in `apple-tv/left-out.txt`.
 - Prefer deciding on the server, so every client gets it at once. An answer may gain fields,
   never lose or rename them: clients update later than the server.
 - Texts travel one way: `web/src/i18n`, then `scripts/android-strings.mjs`, then
@@ -141,6 +144,7 @@ race by synchronising on events, never by adding a longer timeout or a retry.
 | Cryptography and post-quantum readiness | [docs/post-quantum.md](docs/post-quantum.md) |
 | Licences of what is distributed (FFmpeg, bundled packages) | [docs/licensing.md](docs/licensing.md) |
 | Android TV client: machine setup, build, emulator | [docs/android-tv-development.md](docs/android-tv-development.md) |
+| Which client has which function, and why not | [docs/tv-clients.md](docs/tv-clients.md) |
 | Apple TV client: scope, player, differences, tests | [docs/apple-tv-spec.md](docs/apple-tv-spec.md), for users [docs/apple-tv.md](docs/apple-tv.md) |
 | Contributor workflow | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
