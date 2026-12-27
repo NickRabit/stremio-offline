@@ -196,6 +196,8 @@ Rail: Search, Home, Catalogue, Library, Continue watching, Favourites, Lists, Do
 | A trailer opens in the YouTube app and is not offered without it | tvOS has no web page view |
 | When the actions of a title need two lines, the system picks the nearest button in the other one | tvOS moves the focus by position |
 | Changing the source of a title on a media server keeps the place | The Android app starts it over |
+| A series that could not be read shows only that and a button | The Android app shows what the card knew, without episodes there is nothing to do with it |
+| Every page that failed reads again once the server answers | The Android app does so on the title, the catalogue and the library |
 
 ## How it is built
 
