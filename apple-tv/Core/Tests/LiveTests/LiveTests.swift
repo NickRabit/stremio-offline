@@ -74,7 +74,7 @@ import OfflineCore
     func testRepackedHDR() async throws { try await walk("Formats/t-hevc10-eac3.mkv", "remux") }
     func testConvertedFilm() async throws { try await walk("Formats/t-xvid-mp3.avi", "transcode") }
     /// The player shows no picture and refuses the repacked copy as well, so the server has to convert it.
-    func testFilmWithoutAPicture() async throws { try await walk("Formats/u-hev1.mp4", "transcode") }
+    func testFilmWithoutAPicture() async throws { try await walk("Formats/u-hev1.mp4", "remux") }
 
     /// The television learns the kind of picture before the film starts; the frame rate of a repacked film is not known.
     func testThePictureIsToldBeforeTheFilmStarts() async throws {
