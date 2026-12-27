@@ -816,6 +816,8 @@
 "tv_local_network_text": "O Stremio Offline precisa de acesso à rede local para se conectar ao seu servidor e reproduzir mídia.",
 "tv_local_network_title": "Acesso à rede local",
 "tv_loudness_level_note": "Abaixa as cenas altas e aumenta as baixas.",
+"tv_match_frame_rate": "Usar a taxa de quadros do filme",
+"tv_match_frame_rate_note": "A TV muda para a taxa de quadros do filme, para que o movimento seja fluido. A tela fica preta por um momento quando um filme começa.",
 "tv_nav_search": "Pesquisar",
 "tv_no_library_to_save": "Não há uma biblioteca em que esta conta possa salvar.",
 "tv_now_playing": "Reproduzindo",

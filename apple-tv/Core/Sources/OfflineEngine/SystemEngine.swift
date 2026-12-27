@@ -42,7 +42,7 @@ public final class SystemEngine: Engine {
         if prefersConversion { return ["h264": true, "aac": true, "containers": [], "audioDecode": ["aac"], "startsInside": true] }
         return ["h264": true, "hevc": true, "hevc10": true, "av1": .bool(VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)),
                 "aac": true, "mp3": true, "ac3": true, "eac3": true, "flac": true, "containers": ["mp4", "ts"],
-                "audioDecode": ["aac", "mp3", "ac3", "eac3", "flac"], "audioPassthrough": [], "subtitles": [], "deepColor": ["hevc"], "startsInside": true]
+                "audioDecode": ["aac", "mp3", "ac3", "eac3", "flac"], "audioPassthrough": [], "subtitles": [], "deepColor": ["hevc"], "startsInside": true, "surroundAac": true]
     }
 
     public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) { open(url, cookies, at, sound, playing, tries: 12) }

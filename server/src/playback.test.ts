@@ -3219,6 +3219,33 @@ const stubSpawn = (manager: any, session: Record<string, any>, spawned: number[]
   return spawned;
 };
 
+test("converted sound keeps 5.1 for a client that asks for it", () => {
+  const manager = new PlaybackManager(tmp("test-converted-surround")) as any;
+  const sound = (channels: number | undefined, capabilities: Record<string, unknown>, more: Record<string, unknown> = {}) => {
+    const track = { index: 0, codec: "truehd", ...(channels === undefined ? {} : { channels }) };
+    const session = remuxSession(manager, { capabilities: { h264: true, aac: true, containers: ["mp4"], audioDecode: ["aac"], ...capabilities }, ...more });
+    session.info = { container: "matroska,webm", video: { codec: "h264" }, audio: track, audioTracks: [track], subtitleTracks: [] };
+    const args = manager.args(session, 0, tmp("converted-surround-output"), false) as string[];
+    return { args: args.slice(args.indexOf("-c:a"), args.indexOf("-f", args.indexOf("-c:a"))), playing: manager.describe(session, "/x").playing };
+  };
+  const surround = ["-c:a", "aac", "-af", "aformat=channel_layouts=5.1", "-ar", "48000", "-b:a", "448k"];
+  const stereo = ["-c:a", "aac", "-ac", "2", "-b:a", "160k"];
+
+  const seven = sound(8, { surroundAac: true });
+  assert.deepEqual(seven.args, surround);
+  assert.equal(seven.playing.audioCodec, "aac");
+  assert.equal(seven.playing.audioChannels, 6);
+  assert.deepEqual(sound(6, { surroundAac: true }).args, surround);
+  for (const other of [
+    sound(2, { surroundAac: true }), sound(undefined, { surroundAac: true }), sound(6, {}),
+    sound(6, { surroundAac: true, maxAudioChannels: 2 }), sound(6, { surroundAac: true }, { copyRejected: true }),
+  ]) {
+    assert.deepEqual(other.args, stereo);
+    assert.equal(other.playing.audioChannels, 2);
+  }
+  assert.equal(clientCapabilities({ surroundAac: true }).surroundAac, true);
+});
+
 test("a channel cap converts only audio tracks above it", () => {
   const manager = new PlaybackManager(tmp("test-audio-channel-cap")) as any;
   const info = (channels?: number) => ({

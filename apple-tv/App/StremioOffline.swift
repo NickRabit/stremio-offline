@@ -6,7 +6,11 @@ import SwiftUI
 struct StremioOffline: App {
     @State private var entrance = Entrance()
 
-    init() { try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback) }
+    init() {
+        let sound = AVAudioSession.sharedInstance()
+        try? sound.setCategory(.playback, mode: .moviePlayback)
+        try? sound.setSupportsMultichannelContent(true)
+    }
 
     var body: some Scene {
         WindowGroup {

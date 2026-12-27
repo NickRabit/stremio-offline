@@ -3023,6 +3023,8 @@ export const sk: Catalog = {
   "tv.fillScreenNote": "Oreže okraje, aby obraz vyplnil obrazovku.",
   "tv.preferConversion": "Preferovať prevod na serveri",
   "tv.preferConversionNote": "Každé prehrávanie sa spustí ako v prehliadači, takže server prevedie, čo televízor nezvládne. Pomalší štart a vyššia záťaž servera.",
+  "tv.matchFrameRate": "Prispôsobiť frekvenciu filmu",
+  "tv.matchFrameRateNote": "Televízor sa prepne na snímkovú frekvenciu filmu, takže je pohyb plynulý. Na začiatku filmu obrazovka na chvíľu sčernie.",
   "tv.idleScreen": "Šetrič obrazovky",
   "tv.idleScreenNote": "Obrázky z vašich knižníc, keď televízor necháte tak. Vlastné úsporné nastavenie televízora platí ďalej.",
   "tv.idleScreenAfter": "Po {minutes} min",

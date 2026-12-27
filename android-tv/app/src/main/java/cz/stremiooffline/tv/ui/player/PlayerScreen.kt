@@ -216,6 +216,7 @@ fun PlayerScreen(
   val pictureFill = rememberPictureFill()
   val pictureZoom = rememberPictureZoom()
   val exoPlayer = remember(api, nightAudio.processor) { createPlayer(context, api.http, nightAudio.processor) }
+  val screenRate = rememberScreenRate()
   val seat = rememberPartySeat(controller)
   val mediaSession = remember(exoPlayer) {
     MediaSession.Builder(context, partyAware(exoPlayer, seat)).setId("stremio-offline-tv-${UUID.randomUUID()}").build()
@@ -1241,6 +1242,7 @@ fun PlayerScreen(
 
   LaunchedEffect(exoPlayer, state.revision) {
     val url = state.url?.let(api::url) ?: return@LaunchedEffect
+    if (url != loadedUrl) screenRate.match(state.playing?.frameRate)
     // A seek inside what is already loaded leaves the pause alone; anything newly opened plays.
     val moved = loadedUrl != null && (loadedSession == state.sessionId || state.recovered)
     loadedSession = state.sessionId

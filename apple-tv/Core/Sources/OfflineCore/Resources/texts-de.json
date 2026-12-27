@@ -816,6 +816,8 @@
 "tv_local_network_text": "Stremio Offline benötigt Zugriff auf das lokale Netzwerk, um eine Verbindung zu Ihrem Server herzustellen und Medien abzuspielen.",
 "tv_local_network_title": "Zugriff auf das lokale Netzwerk",
 "tv_loudness_level_note": "Macht laute Szenen leiser und leise lauter.",
+"tv_match_frame_rate": "Bildrate des Films übernehmen",
+"tv_match_frame_rate_note": "Der Fernseher wechselt zur Bildrate des Films, damit Bewegungen flüssig sind. Beim Start eines Films wird der Bildschirm kurz schwarz.",
 "tv_nav_search": "Suchen",
 "tv_no_library_to_save": "Es gibt keine Bibliothek, in der dieses Konto speichern darf.",
 "tv_now_playing": "Läuft",

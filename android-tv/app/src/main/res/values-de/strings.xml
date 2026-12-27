@@ -445,6 +445,8 @@
   <string name="tv_fill_screen_note">Schneidet die Ränder ab, damit das Bild den Bildschirm füllt.</string>
   <string name="tv_prefer_conversion">Serverkonvertierung bevorzugen</string>
   <string name="tv_prefer_conversion_note">Jede Wiedergabe startet wie im Browser, daher konvertiert der Server, was der Fernseher nicht abspielt. Langsamerer Start und höhere Serverlast.</string>
+  <string name="tv_match_frame_rate">Bildrate des Films übernehmen</string>
+  <string name="tv_match_frame_rate_note">Der Fernseher wechselt zur Bildrate des Films, damit Bewegungen flüssig sind. Beim Start eines Films wird der Bildschirm kurz schwarz.</string>
   <string name="tv_idle_screen">Ruhebildschirm</string>
   <string name="tv_idle_screen_note">Bilder aus Ihren Bibliotheken, wenn der Fernseher unbenutzt bleibt. Die Energiespareinstellungen des Fernsehers gelten weiter.</string>
   <string name="tv_idle_screen_after">Nach %1$s Min.</string>

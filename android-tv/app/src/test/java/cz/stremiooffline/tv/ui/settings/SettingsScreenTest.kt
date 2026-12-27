@@ -250,6 +250,20 @@ class SettingsScreenTest {
   }
 
   @Test
+  fun `OK on the frame rate row flips it and stores it on the device`() {
+    val api = fake()
+    mount(api)
+    compose.goToSetting(TagSettingsRowMatchFrameRate)
+    compose.onNodeWithTag(TagSettingsRowMatchFrameRate).assertTextContains("Off", substring = true)
+
+    press(Key.DirectionCenter)
+
+    compose.onNodeWithTag(TagSettingsRowMatchFrameRate).assertTextContains("On", substring = true)
+    assertTrue(preferences().matchFrameRate)
+    assertTrue(api.settingsPatches.isEmpty())
+  }
+
+  @Test
   fun `toggling the prefer conversion row writes nothing to the server`() {
     val api = fake()
     mount(api)

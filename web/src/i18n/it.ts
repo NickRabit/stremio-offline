@@ -3021,6 +3021,8 @@ export const it: Catalog = {
   "tv.fillScreenNote": "Ritaglia i bordi perché l'immagine riempia lo schermo.",
   "tv.preferConversion": "Preferisci la conversione sul server",
   "tv.preferConversionNote": "Ogni riproduzione parte come in un browser, quindi il server converte ciò che il televisore non riesce a leggere. Avvio più lento e carico maggiore sul server.",
+  "tv.matchFrameRate": "Adatta la frequenza al film",
+  "tv.matchFrameRateNote": "Il televisore passa alla frequenza dei fotogrammi del film, così i movimenti sono fluidi. All’inizio di un film lo schermo diventa nero per un momento.",
   "tv.idleScreen": "Salvaschermo",
   "tv.idleScreenNote": "Immagini delle tue librerie quando la TV resta inutilizzata. Le impostazioni di standby del televisore restano valide.",
   "tv.idleScreenAfter": "Dopo {minutes} min",

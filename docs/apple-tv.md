@@ -16,7 +16,8 @@ more work than on Android.
   part, and an Apple ID. A paid developer account is not needed.
 - [Node.js](https://nodejs.org) on the Mac, for one of the commands below.
 - Stremio Offline 0.9.13 or newer on the server. With an older one the television cannot
-  match the frame rate of films the server converts.
+  match the frame rate of films the server converts, and before 0.9.14 their DTS and
+  TrueHD sound comes in stereo.
 - The Mac, the Apple TV and the server in the same network.
 
 ## Installing it
@@ -38,7 +39,7 @@ Open **Xcode → Settings → Accounts**, choose the plus and sign in. Xcode mak
 ### 3. Get the source
 
 ```bash
-git clone --branch v0.9.13 https://github.com/NickRabit/stremio-offline.git
+git clone --branch v0.9.14 https://github.com/NickRabit/stremio-offline.git
 ```
 
 Use the tag of the version your server runs.
@@ -98,7 +99,9 @@ small server copes, but it writes the pieces to its disk.
 
 With a repacked film
 
-- DTS and TrueHD sound plays in stereo,
+- DTS and TrueHD sound is converted to 5.1, so it loses Atmos and the extra speakers of 7.1,
+- Dolby Digital Plus keeps its Atmos only when the film starts from the beginning; after a
+  resume it is 5.1,
 - Dolby Vision plays as HDR10,
 - styled subtitles are shown as plain text.
 

@@ -58,6 +58,7 @@ for large 4K files.
 | Next episode | Yes | Yes |
 | Player controls, track menus, subtitle look | Our own | Kodi's own |
 | Decoding, HDR, passthrough | ExoPlayer | Kodi and the box |
+| Screen switched to the frame rate of the film | An option in the settings | Kodi's own setting |
 | Skip intro and recap | Yes | Yes |
 | Favourites, lists, status, following with automatic downloads | Yes | Yes |
 | Downloads to the server and copies from media servers | Yes | Yes |
