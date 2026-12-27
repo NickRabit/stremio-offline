@@ -145,12 +145,16 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: npm run build
       - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
-      - run: npx playwright test --project=chromium
+      # Playwright ends by itself before the job's limit: a job that reaches it is cancelled, and
+      # its report with the traces is lost.
+      - run: npx playwright test --project=chromium --global-timeout=900000
         env:
           HOME: /root
       - run: npx playwright test -c playwright.leadcap.config.ts
         env:
           HOME: /root
+          # Beside the report of the run above, not over it.
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report/leadcap
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
@@ -180,7 +184,7 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: npm run build
       - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
-      - run: npx playwright test --project=chromium-transport --project=safari-seek --project=safari-landscape --project=safari-queue --project=mobile-locales
+      - run: npx playwright test --project=chromium-transport --project=safari-seek --project=safari-landscape --project=safari-queue --project=mobile-locales --global-timeout=900000
         env:
           HOME: /root
           # One project subset per job: the seed is the state builder, not the journeys.
@@ -220,7 +224,7 @@ jobs:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
       - run: npm run build
       - run: apt-get update && apt-get install -y --no-install-recommends ffmpeg
-      - run: npx playwright test --project=${{ matrix.project }}
+      - run: npx playwright test --project=${{ matrix.project }} --global-timeout=900000
         env:
           HOME: /root
           # One viewport per job: the seed is the state builder, not the journeys.

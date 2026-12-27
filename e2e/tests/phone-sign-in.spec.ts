@@ -5,12 +5,15 @@ import os from "node:os";
 import { expect, test, type APIRequestContext, type Browser, type BrowserContext, type Page, type Route } from "@playwright/test";
 import { appUrl } from "../../playwright.config";
 import { openSettingsSection } from "./nav";
+import { clearLeftovers } from "./leftovers";
 
 // The web sign-in by phone: a signed-out browser shows a code, a phone approves it, and the
 // browser ends up with its own session. Every requesting browser and every phone is an isolated
 // context, and each test makes its own accounts so that no other spec's session is touched.
 
 const SESSION = "stremio_offline_session";
+
+clearLeftovers({ accounts: (name) => name.startsWith("phone-") });
 // The shared administrator's saved session: a phone that is already signed in costs no
 // password sign-in, and those are limited per address across the whole suite.
 const ADMIN_STATE = "e2e/.tmp/session.json";
@@ -201,7 +204,6 @@ test("behind a reverse-proxy prefix, a phone that needs 2FA approves the QR and 
     await requester.close().catch(() => undefined);
     await phone.context.close().catch(() => undefined);
     await proxy.close();
-    await request.delete(`/api/users/${account.id}`).catch(() => undefined);
   }
 });
 
@@ -284,7 +286,6 @@ test("a cancel while an approval is in flight leaves no session, and the next si
     await held.dispose();
   } finally {
     await requester.close().catch(() => undefined);
-    await request.delete(`/api/users/${second.id}`).catch(() => undefined);
   }
 });
 
@@ -339,7 +340,6 @@ test("a password sign-in in another tab is not replaced by a phone approval that
     expect(await sessionCookie(requester)).toBe(passwordCookie);
   } finally {
     await requester.close().catch(() => undefined);
-    await request.delete(`/api/users/${passwordAccount.id}`).catch(() => undefined);
   }
 });
 
@@ -397,7 +397,6 @@ test("a password submit queued behind an approved poll does not replace the sess
     await held.dispose();
   } finally {
     await requester.close().catch(() => undefined);
-    await request.delete(`/api/users/${passwordAccount.id}`).catch(() => undefined);
   }
 });
 

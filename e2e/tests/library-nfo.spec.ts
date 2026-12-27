@@ -4,6 +4,7 @@ import { copyFile, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promi
 import path from "node:path";
 import { scanLibrary } from "./library-tools";
 import { openSettingsSection, reopen } from "./nav";
+import { clearLeftovers } from "./leftovers";
 
 // Outside the download directory, so the layout baselines never see it.
 const root = path.resolve("e2e/.tmp/nfo-root");
@@ -38,6 +39,7 @@ const inventory = async (folder: string) => {
   return Promise.all(files.map(async (file) => `${path.relative(folder, file)} ${createHash("sha256").update(await readFile(file)).digest("hex")}`));
 };
 
+clearLeftovers({ roots: [root] });
 test.afterAll(async () => { await rm(root, { recursive: true, force: true }); });
 
 const openLibrary = async (page: Page, name: string) => {
@@ -52,11 +54,10 @@ const withLibrary = async (request: APIRequestContext, body: Record<string, unkn
   expect(created.status()).toBe(201);
   const library = await created.json() as { id: string; readNfo: boolean };
   expect(library.readNfo).toBe(body.readNfo === true);
-  try { await run(library.id); }
-  finally {
-    await request.delete(`/api/libraries/${library.id}?forget=1`);
-    await request.delete(`/api/libraries/grants?path=${encodeURIComponent(root)}`);
-  }
+  await run(library.id);
+  // Within the test as well: one of them adds the same folder again.
+  expect((await request.delete(`/api/libraries/${library.id}?forget=1`)).status()).toBe(204);
+  expect((await request.delete(`/api/libraries/grants?path=${encodeURIComponent(root)}`)).status()).toBe(200);
 };
 
 test("a badly named film is identified by its NFO file once the library reads them", async ({ page }) => {
