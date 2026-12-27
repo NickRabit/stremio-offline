@@ -149,6 +149,7 @@ Lessons taken over:
      draw both the same way for a series with a known IMDb or TMDB number. The
      ratings are matched against the whole catalogue season, never only against
      the episodes the library holds, and then looked up by season and episode.
+     An episode the media server knows under another TMDB id gets no rating.
 
    *Android TV* (`SeriesRows.kt`):
    - The episode card's caption line ends with the rating (`★ 8.4`).
