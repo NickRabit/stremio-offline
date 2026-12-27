@@ -688,15 +688,17 @@ interface MixedItem {
   series?: { seriesId: number; parts: MixedItem[]; filmCount: number };
 }
 
-interface BrowseCacheEntry { complete: boolean; mtimeMs?: number; signature: string; builtAt: number; mixed: MixedItem[] }
+/** `held` is the walk the listing was drawn from: the next walk may know of a change deeper in the
+ *  folder, which leaves the folder's own date alone. */
+interface BrowseCacheEntry { held?: WeakRef<HeldTree>; complete: boolean; mtimeMs?: number; signature: string; builtAt: number; mixed: MixedItem[] }
 
 const BROWSE_CACHE_MS = 20_000;
 const BROWSE_CACHE_MAX = 64;
 const browseCache = new Map<string, BrowseCacheEntry>();
 
 /** Pages 2..N of a folder should not repeat the walk page 1 already did. Entries are
- *  dropped when the folder's own mtime or its entry list moves, and in any case after
- *  `BROWSE_CACHE_MS`. */
+ *  dropped when the folder's own mtime, its entry list or the walk behind it moves, and in any
+ *  case after `BROWSE_CACHE_MS`. */
 export function clearBrowseCache(): void {
   browseCache.clear();
 }
@@ -711,10 +713,10 @@ const LAZY_FOLDER_MTIME = process.platform === "win32";
 const browseSignature = (entries: Dirent[]) =>
   createHash("sha1").update(entries.map((entry) => entry.name).sort().join("\u0000")).digest("base64");
 
-function readBrowseCache(key: string, mtimeMs: number | undefined, signature: string): BrowseCacheEntry | undefined {
+function readBrowseCache(key: string, mtimeMs: number | undefined, signature: string, held: HeldTree | undefined): BrowseCacheEntry | undefined {
   const entry = browseCache.get(key);
   if (!entry) return undefined;
-  if (Date.now() - entry.builtAt > BROWSE_CACHE_MS || entry.mtimeMs !== mtimeMs || entry.signature !== signature) {
+  if (Date.now() - entry.builtAt > BROWSE_CACHE_MS || entry.mtimeMs !== mtimeMs || entry.signature !== signature || entry.held?.deref() !== held) {
     browseCache.delete(key);
     return undefined;
   }
@@ -824,7 +826,7 @@ export async function browseDirectory(root: string, relative: string, query = ""
   const cheap = sort === "name" || sort === "random";
   const key = `${browseCacheKey(root, relative, query, exclude)}\u0000${looseEpisodes ? "series" : ""}\u0000${held ? "held" : "disk"}`;
   const signature = entries ? browseSignature(entries) : "";
-  const cached = readBrowseCache(key, info?.mtimeMs, signature);
+  const cached = readBrowseCache(key, info?.mtimeMs, signature, held);
 
   let mixed: MixedItem[];
   let complete: boolean;
@@ -837,7 +839,7 @@ export async function browseDirectory(root: string, relative: string, query = ""
     }
     mixed = await readMixed(root, relative, entries, query.trim().toLowerCase(), exclude, cheap, looseEpisodes, held);
     complete = !cheap;
-    writeBrowseCache(key, { complete, mtimeMs: info?.mtimeMs, signature, builtAt: Date.now(), mixed });
+    writeBrowseCache(key, { ...(held ? { held: new WeakRef(held) } : {}), complete, mtimeMs: info?.mtimeMs, signature, builtAt: Date.now(), mixed });
   }
 
   // The filter has to run before paging. Otherwise a favourite on the second page would

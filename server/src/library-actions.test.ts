@@ -7,7 +7,7 @@ import { captureTransferIdentity } from "./library-recovery.js";
 import { createLibraryActions, type LibraryActionDeps, type TransferStep } from "./library-actions.js";
 import { ART_VARIANTS, artVariantKey } from "./artwork.js";
 import { carryMovePairs, type FingerprintPair } from "./library-fingerprints.js";
-import { browseDirectory, type FoundFile } from "./library.js";
+import { browseDirectory, heldTree, type FoundFile, type HeldTree } from "./library.js";
 import { LibraryMetaStore } from "./library-meta-store.js";
 import { titleUnits, type LibraryMetaRecord, type TitleUnit } from "./library-match.js";
 import { buildSplitPlan } from "./library-split.js";
@@ -997,6 +997,18 @@ test("a deleted video leaves the listing at once, even where its emptied folder 
     await actions.deleteLibraryItem(`${LIBRARY_ID}/Show/Season 1/S01E01.mkv`);
     assert.equal(await exists(path.join(root, "Show/Season 1")), true);
     assert.equal((await browseDirectory(root, "Show")).total, 0);
+  });
+});
+
+test("a listing answered from the walk before a delete is not kept for after it", async () => {
+  await withRoot(["Show/Season 1/S01E01.mkv", "Show/Season 1/S01E01-thumb.jpg"], async (root, actions) => {
+    const key = "Show/Season 1/S01E01.mkv";
+    const browse = (held: HeldTree) => browseDirectory(root, "Show", "", 0, 20, "name", false, "", undefined, undefined, false, held);
+    const before = heldTree([{ relative: key, name: "S01E01.mkv", size: 1, modified: "2026-01-01T00:00:00.000Z" } as FoundFile]);
+    await actions.deleteLibraryItem(`${LIBRARY_ID}/${key}`);
+    // A page that was waiting for that walk is drawn only now.
+    await browse(before);
+    assert.equal((await browse(heldTree([]))).total, 0);
   });
 });
 
