@@ -8,7 +8,7 @@ import { clearSeasonRatingsCache } from "./episode-ratings";
 import { setLocale } from "./i18n";
 import { clearTitleEnrichment } from "./title-enrichment";
 import { clearTitleExtras } from "./title-extras";
-import type { LibraryRight, Settings } from "./types";
+import type { LibraryRight, Settings, SourceProfile } from "./types";
 import { emptyViews } from "./views";
 
 // Identifying and deleting from the detail of a title in the viewer's own library, against a small
@@ -32,6 +32,25 @@ const thief: Title = { id: "tt2", type: "movie", name: "Thief" };
 const harbour: Title = { id: "tt10", type: "series", name: "Harbour" };
 const lighthouse: Title = { id: "tt11", type: "series", name: "Lighthouse" };
 const titles = [heat, thief, harbour, lighthouse];
+const bulkProfile: SourceProfile = {
+  id: "balanced", nameKey: "rules.preset.balanced", template: "rules", revision: 3,
+  operations: ["downloadToLibrary"],
+  sizeLimits: { episodeBytes: 4_000_000_000 },
+  policy: {
+    schemaVersion: 1,
+    scope: { mode: "allAvailable" },
+    constraints: {
+      sourceKinds: ["localFile", "mediaServerOriginal", "http", "torrent"],
+      audio: { mode: "preferred", preferred: { preference: "audio" } },
+      subtitles: { mode: "optional", preferred: { preference: "subtitle" } },
+      heightPixels: { min: 720, max: 1080 },
+      bytes: { max: 4_000_000_000 },
+    },
+    criteria: [{ kind: "audioTier" }, { kind: "providerOrder", from: "viewer" }],
+    nextEpisode: "profile",
+    existingLocalCopy: "meetsRequirements",
+  },
+};
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -43,6 +62,10 @@ let bound: Record<string, Title>;
 let role: "admin" | "user" | "child";
 let rights: Record<LibraryRight, boolean>;
 let readOnly: boolean;
+let writable: boolean;
+let bulkProfiles: SourceProfile[];
+let preparedBulk: Array<Record<string, unknown>>;
+let catalogueVideos: Array<{ id: string; season: number; episode: number; title?: string }>;
 let matchPosts: Array<Record<string, unknown>>;
 let jobs: Array<{ id: string; op: string; status: string; items: string[]; results: Array<{ path: string; ok: boolean; error?: string }> }>;
 let offered: Title[];
@@ -117,6 +140,10 @@ beforeEach(() => {
   role = "admin";
   rights = { editMetadata: false, manageFiles: false };
   readOnly = false;
+  writable = true;
+  bulkProfiles = [];
+  preparedBulk = [];
+  catalogueVideos = [];
   matchPosts = [];
   jobs = [];
   offered = titles;
@@ -140,7 +167,7 @@ beforeEach(() => {
       : { username: "alice", role, language: "en" });
     if (path === "/api/libraries") return json([{
       id: "lib_a", name: "Films", type: "mixed", enabled: true, order: 0, addedAt: "2026-01-01T00:00:00Z", writeArtwork: false, autoScanMetadata: true,
-      unreachable: false, readOnly, writable: !readOnly, defaultMovie: true, defaultSeries: true, titles: 1, files: 1, bytes: 1, rights,
+      unreachable: false, readOnly, writable, defaultMovie: true, defaultSeries: true, titles: 1, files: 1, bytes: 1, rights,
     }]);
     if (path === "/api/views") return json(emptyViews());
     if (path === "/api/settings") return json(settings);
@@ -150,7 +177,21 @@ beforeEach(() => {
     if (path.startsWith("/api/follows/by-meta/")) return json({ follow: null });
     if (path === "/api/search/state") return json({ saveHistory: false, liveSearch: false, defaultOrder: "source", recent: [] });
     if (path === "/api/search/preferences") return json({ liveSearch: false });
-    if (path === "/api/source-profiles") return json({ profiles: [] });
+    if (path === "/api/source-profiles") return json({ profiles: bulkProfiles });
+    if (path === "/api/downloads/bulk/prepare" && init?.method === "POST") {
+      const post = JSON.parse(String(init?.body)) as {
+        title: string;
+        origin: { episodes: Array<Record<string, unknown>> };
+      };
+      preparedBulk.push(post);
+      return json({
+        origin: "catalogue",
+        series: { title: post.title, catalogueId: "tt10" },
+        target: { libraryId: "lib_a", libraryName: "Films" },
+        episodes: post.origin.episodes.map((episode) => ({ ...episode, status: "ready" })),
+        listing: { complete: true },
+      });
+    }
     if (path === "/api/remote-libraries") return json({ libraries: [] });
     if (path === "/api/library/scan") return json({ status: "idle", total: 0, done: 0, matched: 0, skipped: 0, failed: 0 });
     if (path === "/api/library/suggestions") return json({ items: [], total: 0 });
@@ -198,7 +239,7 @@ beforeEach(() => {
     if (path.endsWith("/extras")) return json({ people: [], related: [], source: "addon" });
     if (path.endsWith("/film-series")) return json({ series: null });
     if (path.endsWith("/ratings")) return json({ episodes: [], seasonAirDates: [], episodeNumbers: [] });
-    if (path.startsWith("/api/meta/")) return json({ ...titles.find((title) => path.endsWith(`/${title.id}`)), videos: [] });
+    if (path.startsWith("/api/meta/")) return json({ ...titles.find((title) => path.endsWith(`/${title.id}`)), videos: catalogueVideos });
     if (path === "/api/inspect") return json({ audioTracks: [], subtitleTracks: [] });
     if (path.startsWith("/api/progress/")) return json(null);
     if (["/api/addons", "/api/catalogs", "/api/searchable", "/api/languages", "/api/watchlist", "/api/progress"].includes(path)) return json([]);
@@ -266,6 +307,33 @@ describe("what the account may do with a title of its own library", () => {
       await settled(() => expect([identify(), remove()].flatMap((button) => button ? [button.getAttribute("aria-label")] : [])).toEqual(names));
       expect(detail()!.innerHTML).not.toContain("media server");
     });
+});
+
+describe("bulk downloads from an own-library show", () => {
+  it.each([
+    ["a read-only library", true, true],
+    ["a library this account cannot write to", false, false],
+  ])("keeps the downloads on the show when it is %s", async (_label, nextReadOnly, nextWritable) => {
+    readOnly = nextReadOnly;
+    writable = nextWritable;
+    bulkProfiles = [bulkProfile];
+    catalogueVideos = [
+      { id: "tt10:1:1", season: 1, episode: 1, title: "First" },
+      { id: "tt10:1:2", season: 1, episode: 2, title: "Second" },
+      { id: "tt10:1:3", season: 1, episode: 3, title: "Third" },
+      { id: "tt10:2:1", season: 2, episode: 1, title: "First of season two" },
+      { id: "tt10:2:2", season: 2, episode: 2, title: "Missing" },
+    ];
+    await open("Harbour");
+    await settled(() => expect([...detail()!.querySelectorAll(".episode-bulk")]).toHaveLength(2));
+    await press([...detail()!.querySelectorAll<HTMLButtonElement>(".episode-bulk")][1]);
+    await settled(() => expect(preparedBulk).toHaveLength(1));
+
+    expect(preparedBulk[0]).toMatchObject({ title: "Harbour" });
+    expect(preparedBulk[0]).not.toHaveProperty("target");
+    await settled(() => expect(host.querySelector(".series-bulk-count")?.textContent)
+      .toBe("1 episode ready · 4 already in the library"));
+  });
 });
 
 describe("identifying a title in its detail", () => {

@@ -1,4 +1,5 @@
 import { catalogueSaveNamesTitle } from "./catalogue-save";
+import { catalogueBulkRequest } from "./catalogue-bulk";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { genreLabel } from "./genres";
 import { api, describeError } from "./api";
@@ -541,21 +542,12 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const selectedKey = selectedEpisode?.key ?? (episode
     ? episode.id != null ? String(episode.id) : `catalogue:${episode.season ?? ""}:${episode.episode ?? ""}`
     : null);
-  const bulkRequest = (scope: "season" | "series", season?: number): CatalogueBulkRequest => ({
+  const bulkRequest = (scope: "season" | "series", season?: number): CatalogueBulkRequest => catalogueBulkRequest({
     scope,
     ...(scope === "season" && season !== undefined ? { season } : {}),
     title: name,
     media: { id, metaType: type, ...detailArt(target, snapshot), gallery: galleryPayload(gallery) },
-    episodes: videos.flatMap((video) => {
-      const videoId = video.id == null ? "" : String(video.id).trim();
-      return videoId ? [{
-        id: videoId,
-        ...(video.season != null ? { season: video.season } : {}),
-        ...(video.episode != null ? { episode: video.episode } : {}),
-        ...(video.title || video.name ? { title: video.title || video.name } : {}),
-        ...(video.released ? { released: String(video.released) } : {}),
-      }] : [];
-    }),
+    videos,
   });
   const pickerEpisodes = episode && !selectedEpisode ? [{
     key: selectedKey!,

@@ -56,5 +56,6 @@ export function LocalEpisodePicker({ files, catalogue, selectedPath, season, isW
     };
   });
   return <EpisodePicker {...rest} episodes={episodes} cards selectedKey={selectedPath} loading={false} season={season} ratings={ratings}
+    {...(catalogue?.bulk ? { bulk: catalogue.bulk } : {})}
     {...(catalogue?.seasonPosters ? { seasonPosters: catalogue.seasonPosters } : {})}/>;
 }

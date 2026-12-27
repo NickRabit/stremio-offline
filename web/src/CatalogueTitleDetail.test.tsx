@@ -1141,8 +1141,9 @@ describe("CatalogueTitleDetail series", () => {
   it("offers bulk download beside the season choice, the way the catalogue panel does", async () => {
     const onBulkDownload = vi.fn();
     const allVideos = [
-      episode("tt-series:1:1", 1, 1, "The first one"),
-      episode("tt-series:2:1", 2, 1, "The next season"),
+      { ...episode("tt-series:1:1", 1, 1, "The first one"), released: "2020-01-01" },
+      { id: "tt-series:2:1", season: 2, episode: 1, name: "The next season" },
+      { season: 1, episode: 3, title: "No catalogue id" },
     ];
     await render({
       target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(allVideos) },
@@ -1167,8 +1168,8 @@ describe("CatalogueTitleDetail series", () => {
       title: "A show",
       media: expect.objectContaining({ id: "tt-series", metaType: "series" }),
       episodes: [
-        expect.objectContaining({ id: "tt-series:1:1", season: 1, episode: 1 }),
-        expect.objectContaining({ id: "tt-series:2:1", season: 2, episode: 1 }),
+        { id: "tt-series:1:1", season: 1, episode: 1, title: "The first one", released: "2020-01-01" },
+        { id: "tt-series:2:1", season: 2, episode: 1, title: "The next season" },
       ],
     });
   });

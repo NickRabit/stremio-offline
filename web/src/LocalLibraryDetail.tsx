@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api, describeError } from "./api";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
+import { catalogueBulkRequest } from "./catalogue-bulk";
 import { useChildMode } from "./child-mode";
 import { DetailRatings, ratingsFrom, useCopyPending } from "./detail-copy";
 import { bytes } from "./settings-ui";
@@ -11,6 +12,7 @@ import { localEpisode } from "./LocalEpisodePicker";
 import { runtimeLabel } from "./runtime-format";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
 import { namedTitle, tvRequest } from "./live-tv";
+import { galleryPayload, gridArt } from "./meta";
 import { orderSources, sourceIdentity } from "./library-detail-sources";
 import { useLibrarySources } from "./library-sources";
 import { episodeFacts, isOfTitle, useSeasonFacts, useSeasonPosters, type CatalogueEpisodes } from "./season-facts";
@@ -30,7 +32,7 @@ import { titleActions, type StatusControl } from "./title-actions";
 import { useTitleStatus } from "./title-status";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import type { LibraryDeleteTarget } from "./library-delete";
-import type { BrowseFile, BrowseFolder, IdentityPreview, SourceProfile, Stream, Trailer, Video } from "./types";
+import type { BrowseFile, BrowseFolder, CatalogueBulkRequest, IdentityPreview, SourceProfile, Stream, Trailer, Video } from "./types";
 
 export type LocalDetailItem = ({ kind: "folder" } & BrowseFolder) | ({ kind: "file" } & BrowseFile);
 
@@ -99,6 +101,7 @@ interface Props {
   onSaveAlternative?: (request: AlternativePlay) => void;
   /** The viewer's audio language, which the chooser's legacy fallback order prefers. */
   preferredLanguage?: string;
+  onBulkDownload?: (request: CatalogueBulkRequest) => void;
   /** Whether a debrid token is configured, so a torrent row may be offered a copy at all. */
   realDebridConfigured?: boolean;
   sourceProfiles?: SourceProfile[] | null;
@@ -132,7 +135,7 @@ function withListedFacts(opened: Stream, listed: Stream): Stream {
   return { ...opened, ...facts };
 }
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, onIdentify, deleteTargets, onDelete, isDeleting, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, onIdentify, deleteTargets, onDelete, isDeleting, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, onBulkDownload, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -458,8 +461,33 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const seasonFactsWanted = !child && Boolean(episodes) && bound?.type === "series" && Boolean(titleExtras.extras);
   const seasonFacts = useSeasonFacts(bound?.id, catalogueVideos, episode ? item.season : null, seasonFactsWanted);
   const seasonPosters = useSeasonPosters(titleExtras.extras);
+  const catalogueBulk = onBulkDownload && !child && episodes !== undefined && bound?.type === "series"
+    && catalogueVideos.some((video) => {
+      const id = video.id == null ? "" : String(video.id).trim();
+      return Boolean(id) && typeof video.season === "number" && typeof video.episode === "number";
+    })
+    ? (() => {
+      const bulkTitle = identity?.bound?.name || title;
+      const media = {
+        id: bound.id, metaType: "series", ...gridArt(enrichment.meta, enrichment.meta),
+        gallery: galleryPayload(catalogueGalleryImages(enrichment.meta)),
+      };
+      const request = (scope: "season" | "series", season?: number) => catalogueBulkRequest({
+        scope, ...(scope === "season" && season !== undefined ? { season } : {}),
+        title: bulkTitle, media, videos: catalogueVideos,
+      });
+      return {
+        onSeason: (season: number) => onBulkDownload(request("season", season)),
+        onSeries: () => onBulkDownload(request("series")),
+      };
+    })()
+    : undefined;
   const catalogueEpisodes = bound?.type === "series"
-    ? { id: bound.id, videos: catalogueVideos, facts: seasonFactsWanted, chosen: { season: episode ? item.season : null, facts: seasonFacts }, seasonPosters } : null;
+    ? {
+      id: bound.id, videos: catalogueVideos, facts: seasonFactsWanted,
+      ...(catalogueBulk ? { bulk: catalogueBulk } : {}),
+      chosen: { season: episode ? item.season : null, facts: seasonFacts }, seasonPosters,
+    } : null;
   const chosenEpisodeSpoilersVisible = hideSpoilers !== true
     || watchState?.watched === true
     || (isFile && (item.progress?.position ?? 0) > 0);

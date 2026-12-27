@@ -6,6 +6,7 @@ import type { BrowseMeta, TitleExtras, Video } from "./types";
 export interface CatalogueEpisodes {
   id: string;
   videos: Video[];
+  bulk?: { onSeason: (season: number) => void; onSeries: () => void };
   /** Whether the seasons' ratings and translated texts may be asked for. */
   facts: boolean;
   /** The chosen episode's season, already read for its card: the list shows the same answer. */

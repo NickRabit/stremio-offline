@@ -1646,7 +1646,7 @@ test("only the marks of the chosen account made from then on reach the media ser
   });
 });
 
-test("a star made on an episode stars its show on the media server, once and for as long as any of them has it", async () => {
+test("a star made on an episode stars its show on the media server, and taking it back sends one false", async () => {
   await withHarness(async (harness) => {
     await harness.manager.patchConnection(authority(admin), harness.connectionId, { marksFrom: BOB });
     harness.server.detailOf.s1 = { id: "s1", name: "Show", type: "series", providerIds: {} };
@@ -1661,7 +1661,7 @@ test("a star made on an episode stars its show on the media server, once and for
     await setMarks(harness, "e1", { watched: true });
     await setMarks(harness, "e1", { favorite: false });
     await harness.marks.deliver();
-    assert.deepEqual(harness.server.marks.slice(1), [["s1", "favorite", true], ["e1", "watched", true]]);
+    assert.deepEqual(harness.server.marks.slice(1), [["s1", "favorite", false], ["e1", "watched", true]]);
   });
 });
 
@@ -2837,6 +2837,7 @@ test("a whole series takes its seasons and episodes along; one moved episode lea
       harness.server.files = [episode("e1", 1, "show", "Show/1.mkv"), episode("e2", 2, "show", "Show/2.mkv")];
       harness.local.files = [1, 2].map((number) => ({ relative: `${LOCAL}/Show/${number}.mkv`, size: 20 + number }));
       harness.local.units = [unit("Show", ["Show/1.mkv", "Show/2.mkv"], "series")];
+      await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/e1/state`, { method: "PATCH", user: BOB, body: { position: 10, duration: 100, final: true } });
       for (const item of ["show", "e1"]) await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/${item}/state`, { method: "PATCH", user: BOB, body: { favorite: true } });
       const from = whole ? `${LOCAL}/Show` : `${LOCAL}/Show/1.mkv`;
       const sent = await title.send("move", { paths: [from], target: `${LOCAL}/Kids` }, { item: whole ? "show" : "e1" });
@@ -2969,6 +2970,7 @@ test("a series put into the folder of another one gives it no favourite of its o
     harness.server.files = [episode("e1", 1, "show", "Show/1.mkv"), episode("o1", 9, "other", "Other/9.mkv")];
     harness.local.files = [{ relative: `${LOCAL}/Show/1.mkv`, size: 21 }];
     harness.local.units = [unit("Show", ["Show/1.mkv"], "series")];
+    await api(harness.base, `/api/remote-libraries/${harness.libraryId}/items/e1/state`, { method: "PATCH", user: BOB, body: { position: 10, duration: 100, final: true } });
     for (const item of ["show", "e1"]) await star(harness, item);
     assert.equal((await title.send("move", { paths: [`${LOCAL}/Show`], target: `${LOCAL}/Other` }, { item: "show" })).status, 202);
     await harness.local.finish([{ path: `${LOCAL}/Show`, to: `${LOCAL}/Other/Show` }]);

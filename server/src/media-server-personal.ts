@@ -76,6 +76,14 @@ interface RemoteMediaRecord {
   unsent?: Partial<Record<RemoteMark, string>>;
 }
 
+type ShowRecord = Pick<RemoteMediaRecord, "provider" | "serverId" | "accountId" | "remoteLibraryId" | "libraryUuid" | "type" | "itemId" | "series">;
+
+const showKeyOf = (record: ShowRecord): string | undefined => {
+  const showId = record.type === "series" ? record.itemId : record.type === "episode" ? record.series?.id : undefined;
+  if (showId === undefined) return undefined;
+  return JSON.stringify([record.provider, record.serverId, record.accountId, record.remoteLibraryId, record.libraryUuid ?? null, showId]);
+};
+
 interface Captured {
   library: RemoteLibraryRecord;
   connection: MediaConnectionRecord;
@@ -90,6 +98,7 @@ interface ResolvedBase extends Captured {
 interface Resolved extends ResolvedBase {
   item: ProviderItem;
   key: string;
+  showKey?: string;
   playable: boolean;
   remoteGuid?: string;
 }
@@ -349,6 +358,29 @@ const titleKeyForgotten = (record: RemoteMediaRecord, keys: ReadonlySet<string>)
 const watchlistOf = (data: UserData | undefined): Record<string, unknown> =>
   (data?.watchlist as Record<string, unknown> | undefined) ?? {};
 
+/** The shows with a star, each with the titles that gave it; an empty title is a record without one. */
+type StarredShows = ReadonlyMap<string, ReadonlySet<string>>;
+
+const starredShowsOf = (map: Record<string, unknown>, watchlist: Record<string, unknown>): StarredShows => {
+  const shows = new Map<string, Set<string>>();
+  for (const [key, value] of Object.entries(map)) {
+    const record = projectableRecord(key, value);
+    const showKey = record && showKeyOf(record);
+    if (!record || showKey === undefined) continue;
+    const titleKey = record.title ? titleKeyOf(record.title) : "";
+    if (!record.favorite && watchlist[titleKey] === undefined) continue;
+    const titles = shows.get(showKey) ?? new Set<string>();
+    shows.set(showKey, titles.add(titleKey));
+  }
+  return shows;
+};
+
+/** A show the server identifies differently today does not take the star of its former title. */
+const showStarred = (shows: StarredShows, showKey: string | undefined, title: RemoteTitle | undefined): boolean => {
+  const titles = showKey === undefined ? undefined : shows.get(showKey);
+  return titles !== undefined && (title === undefined || titles.has("") || titles.has(titleKeyOf(title)));
+};
+
 const validSeries = (value: unknown): RemoteSeries | undefined => {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
@@ -437,13 +469,19 @@ const ratingAnswer = (ratings: Record<string, unknown> | undefined, as: ReturnTy
   return rating === undefined ? {} : { rating };
 };
 
-/** One record as the caller reads it. The star is the title's: a record of a starred title reads
- *  starred even when this very version was never starred itself. */
-const stateOf = (record: RemoteMediaRecord, watchlist: Record<string, unknown> = {}, ratings?: Record<string, unknown>): RemoteItemState => ({
+/** One record as the caller reads it. A show's star belongs to the show, not one stored row. */
+const stateOf = (
+  record: RemoteMediaRecord,
+  watchlist: Record<string, unknown> = {},
+  ratings?: Record<string, unknown>,
+  starredShows: StarredShows = new Map(),
+): RemoteItemState => ({
   key: record.key,
   position: record.position,
   duration: record.duration,
-  favorite: record.favorite || (record.title !== undefined && watchlist[titleKeyOf(record.title)] !== undefined),
+  favorite: record.favorite
+    || (record.title !== undefined && watchlist[titleKeyOf(record.title)] !== undefined)
+    || showStarred(starredShows, showKeyOf(record), record.title),
   watched: record.watched,
   ...ratingAnswer(ratings, ratedAs(record)),
   ...(record.mediaSourceId === undefined ? {} : { mediaSourceId: record.mediaSourceId }),
@@ -515,18 +553,31 @@ const noteUnsentRating = (connections: readonly MediaConnectionRecord[], userId:
 const unstarTitle = (
   map: Record<string, unknown>,
   data: UserData,
-  title: RemoteTitle,
+  title: RemoteTitle | undefined,
   pathTitle?: (path: string) => string | undefined,
+  directShow?: string,
 ): { watchlist: Record<string, unknown>; favorites: string[] } => {
   const watchlist = { ...watchlistOf(data) };
-  const titleKey = titleKeyOf(title);
-  delete watchlist[titleKey];
-  for (const [key, value] of Object.entries(map)) {
-    const other = validRecord(value);
-    if (other?.title && other.favorite && titleKeyOf(other.title) === titleKey) map[key] = { ...(value as RemoteMediaRecord), favorite: false };
+  const records = Object.entries(map).flatMap(([key, value]) => {
+    const record = validRecord(value);
+    return record ? [{ key, value, record, showKey: showKeyOf(record) }] : [];
+  });
+  // Without a title of its own the show reads the star of any title its records have.
+  const titleKeys = new Set(title ? [titleKeyOf(title)]
+    : records.flatMap(({ record, showKey }) => directShow !== undefined && showKey === directShow && record.title ? [titleKeyOf(record.title)] : []));
+  const showKeys = new Set(directShow === undefined ? [] : [directShow]);
+  for (const { record, showKey } of records) {
+    if (showKey !== undefined && record.title && titleKeys.has(titleKeyOf(record.title))) showKeys.add(showKey);
   }
+  for (const titleKey of titleKeys) delete watchlist[titleKey];
   let favorites: string[] = Array.isArray(data.favorites) ? [...data.favorites] : [];
-  if (pathTitle) favorites = favorites.filter((path) => pathTitle(path) !== titleKey);
+  if (pathTitle) favorites = favorites.filter((path) => !titleKeys.has(pathTitle(path) ?? ""));
+  for (const { key, value, record, showKey } of records) {
+    if (!record.favorite) continue;
+    if (record.title ? titleKeys.has(titleKeyOf(record.title)) : showKey !== undefined && showKeys.has(showKey)) {
+      map[key] = { ...(value as RemoteMediaRecord), favorite: false };
+    }
+  }
   return { watchlist, favorites };
 };
 
@@ -620,14 +671,26 @@ export class MediaServerPersonal {
     authority.assertCurrent();
     const fresh = this.capture(before.library.id, before.user);
     if (!sameCapture(before, fresh)) throw notFound("That remote library does not exist.");
-    const key = remoteProgressKey(progressIdentity(fresh.connection, fresh.library, detail.item.id));
+    const item = detail.item;
+    const key = remoteProgressKey(progressIdentity(fresh.connection, fresh.library, item.id));
+    const showKey = showKeyOf({
+      provider: fresh.connection.provider,
+      serverId: fresh.connection.serverId,
+      accountId: fresh.connection.accountId,
+      remoteLibraryId: fresh.library.remoteId,
+      ...(capabilitiesOf(fresh.connection.provider)?.namespacedItemIds === true ? { libraryUuid: fresh.library.remoteUuid } : {}),
+      type: item.type,
+      itemId: item.id,
+      series: seriesOf(item),
+    });
     return {
       ...before,
       library: fresh.library,
       connection: fresh.connection,
-      item: detail.item,
+      item,
       key,
-      playable: detail.item.type === "movie" || detail.item.type === "episode",
+      ...(showKey === undefined ? {} : { showKey }),
+      playable: item.type === "movie" || item.type === "episode",
       ...(detail.remoteGuid === undefined ? {} : { remoteGuid: detail.remoteGuid }),
     };
   }
@@ -640,23 +703,38 @@ export class MediaServerPersonal {
 
   async read(authority: MediaServerAuthority, libraryId: unknown, itemId: unknown, signal?: AbortSignal): Promise<RemoteItemState> {
     const resolved = await this.resolve(authority, libraryId, itemId, signal);
-    const stored = projectableRecord(resolved.key, this.mapOf(resolved.userId)[resolved.key]);
-    const record = stored && recordAttachedTo(stored, resolved.library) ? stored : undefined;
     const show = resolved.item.type === "episode" && this.history?.enabled()
       ? await this.titleOfWrite(authority, resolved.library.id, resolved.item, signal) : undefined;
     authority.assertCurrent();
     const data = this.store.userData(resolved.userId);
+    const map = this.mapOf(resolved.userId);
+    const stored = projectableRecord(resolved.key, map[resolved.key]);
+    const record = stored && recordAttachedTo(stored, resolved.library) ? stored : undefined;
     const { type, providerIds } = resolved.item;
     const title = type === "movie" || type === "series" ? remoteTitleOf(type, providerIds) : show?.title;
     const series = seriesOf(resolved.item);
+    const watchlist = watchlistOf(data);
+    const starredShows = starredShowsOf(map, watchlist);
     // A mark made before the item's title was known counts for the title from now on.
     const unnamed = record?.watched === true && !record.title && title !== undefined;
     const known = unnamed ? { ...data, remoteMedia: { ...data.remoteMedia, [record.key]: { ...record, title } } } : data;
     const watched = this.seen(known, { type, watched: record?.watched ?? false, ...(title ?? record?.title ? { title: title ?? record!.title! } : {}), ...(series ? { series } : {}) });
     if (unnamed) this.nameRecord(resolved.userId, record.key, title);
     return record
-      ? { ...stateOf(record, watchlistOf(data), data.ratings), watched, ...ratingAnswer(data.ratings, ratedAs({ ...record, ...(title ? { title } : {}) })) }
-      : { key: resolved.key, position: 0, duration: 0, favorite: false, watched, ...ratingAnswer(data.ratings, ratedAs({ key: resolved.key, type, ...(title ? { title } : {}) })) };
+      ? {
+        ...stateOf(resolved.showKey === undefined ? record : { ...record, title: title ?? record.title }, watchlist, data.ratings, starredShows),
+        watched,
+        ...ratingAnswer(data.ratings, ratedAs({ ...record, ...(title ? { title } : {}) })),
+      }
+      : {
+        key: resolved.key,
+        position: 0,
+        duration: 0,
+        favorite: (title !== undefined && watchlist[titleKeyOf(title)] !== undefined)
+          || showStarred(starredShows, resolved.showKey, title),
+        watched,
+        ...ratingAnswer(data.ratings, ratedAs({ key: resolved.key, type, ...(title ? { title } : {}) })),
+      };
   }
 
   /** Stores the title of a record kept without one. The read that found it does not wait. */
@@ -674,7 +752,12 @@ export class MediaServerPersonal {
   /** The catalogue title one write stands for, resolved from the provider's own ids. An episode
    *  answers with its show's ids, which costs one parent read per show; a failed or empty read
    *  answers nothing, so the write keeps whatever title the record already had. */
-  private async titleOfWrite(authority: MediaServerAuthority, libraryId: string, item: ProviderItem, signal?: AbortSignal): Promise<{ title?: RemoteTitle; name?: string }> {
+  private async titleOfWrite(
+    authority: MediaServerAuthority,
+    libraryId: string,
+    item: ProviderItem,
+    signal?: AbortSignal,
+  ): Promise<{ title?: RemoteTitle; name?: string; detail?: MediaServerDetail }> {
     if (item.type === "movie" || item.type === "series") return { title: remoteTitleOf(item.type, item.providerIds), name: item.name };
     if (item.type !== "episode" || item.seriesId === undefined) return {};
     const cacheKey = `${libraryId}\u0000${item.seriesId}`;
@@ -682,9 +765,9 @@ export class MediaServerPersonal {
     if (held && held.at > Date.now() - SERIES_TITLE_TTL_MS) return { title: held.title, name: held.name };
     const parent = await this.manager.itemDetail(authority, libraryId, item.seriesId, signal).catch(() => undefined);
     const title = parent ? remoteTitleOf("series", parent.item.providerIds) : undefined;
-    if (!title) return {};
+    if (!title) return parent ? { detail: parent } : {};
     this.seriesTitles.set(cacheKey, { title, name: parent!.item.name, at: Date.now() });
-    return { title, name: parent!.item.name };
+    return { title, name: parent!.item.name, detail: parent };
   }
 
   /** A card of an item gone upstream must stay removable. Only the caller's own stored row is
@@ -735,13 +818,13 @@ export class MediaServerPersonal {
         const data = next.userData?.[before.userId] ?? emptyUserData();
         let watchlist = { ...watchlistOf(data) };
         let favorites: string[] = Array.isArray(data.favorites) ? [...data.favorites] : [];
-        if (patch.favorite === false && cleared.title) {
-          ({ watchlist, favorites } = unstarTitle(map, data, cleared.title, pathTitle));
+        if (patch.favorite === false) {
+          ({ watchlist, favorites } = unstarTitle(map, data, cleared.title, pathTitle, showKeyOf(cleared)));
         }
         if (noteUnsent(next.mediaConnections ?? [], before.userId, this.mapOf(before.userId, next), map)) this.onUnsent?.();
         next.userData = { ...(next.userData ?? {}), [before.userId]: { ...data, remoteMedia: map, watchlist, favorites } };
         const kept = validRecord(map[key]) ?? cleared;
-        state = { ...stateOf(kept, watchlist, data.ratings), watched: this.seen(data, kept) };
+        state = { ...stateOf(kept, watchlist, data.ratings, starredShowsOf(map, watchlist)), watched: this.seen(data, kept) };
       });
     } catch (error) {
       if (error instanceof MediaServerError && error.code === "not-found") throw gone;
@@ -777,10 +860,16 @@ export class MediaServerPersonal {
     // The title the write stands for, resolved before the state mutator: an episode needs one
     // parent read, which is the only thing here that waits.
     const written = await this.titleOfWrite(authority, resolved.library.id, resolved.item, signal);
+    const centralStar = patch.favorite === true && resolved.item.type === "episode" && resolved.showKey !== undefined
+      && written.title === undefined && written.detail?.item.type === "series"
+      ? this.finishResolve(authority, before, written.detail) : undefined;
     const pathTitle = patch.favorite === false ? await this.titleOfPath?.() : undefined;
     authority.assertCurrent();
-    const previous = projectableRecord(resolved.key, this.mapOf(resolved.userId)[resolved.key]);
+    const previousMap = this.mapOf(resolved.userId);
+    const previous = projectableRecord(resolved.key, previousMap[resolved.key]);
     const record = this.build(previous, resolved, patch, this.store.prefs(resolved.userId).trackProgress, written.title);
+    const onlyFavorite = patch.favorite !== undefined && patch.position === undefined && patch.duration === undefined
+      && patch.watched === undefined && patch.rating === undefined && patch.mediaSourceId === undefined;
     // A star request also changes the title's shared watchlist, which the record alone does not
     // show: an episode can carry favorite: false while its show is starred through another item.
     // An explicit change (the last report of a playback, a watched toggle) is judged inside the
@@ -789,15 +878,25 @@ export class MediaServerPersonal {
     const explicit = patch.final === true || patch.watched !== undefined || (patch.position === 0 && patch.duration === 0);
     if (!explicit && previous && patch.favorite === undefined && sameRemoteRecord(previous, record)) {
       const data = this.store.userData(resolved.userId);
-      const same = { ...stateOf(previous, watchlistOf(data), data.ratings), watched: this.seen(data, previous) };
+      const watchlist = watchlistOf(data);
+      const same = {
+        ...stateOf(previous, watchlist, data.ratings, starredShowsOf(previousMap, watchlist)),
+        watched: this.seen(data, previous),
+      };
       if (patch.rating === undefined || patch.rating === (same.rating ?? null)) return same;
     }
     let state!: RemoteItemState;
     let queued = 0;
     const apply = (next: State) => {
       this.assertWrite(next, authority, resolved);
-      const stored = projectableRecord(resolved.key, this.mapOf(resolved.userId, next)[resolved.key]);
-      const built = this.build(stored, resolved, patch, this.trackProgressOf(next, resolved.userId), written.title);
+      const beforeMap = this.mapOf(resolved.userId, next);
+      const stored = projectableRecord(resolved.key, beforeMap[resolved.key]);
+      const trackProgress = this.trackProgressOf(next, resolved.userId);
+      const episodePatch = centralStar
+        ? (({ favorite: _favorite, ...rest }) => rest)(patch)
+        : patch;
+      const built = this.build(stored, resolved, centralStar ? episodePatch : patch, trackProgress, written.title);
+      if (centralStar) built.favorite = false;
       // An explicit change that changes nothing is judged here, in the store's chain, so a
       // concurrent write that failed and rolled back cannot make this one skip its own change.
       // Only a deferred change still owed is written then, and a failure still rejects.
@@ -805,11 +904,38 @@ export class MediaServerPersonal {
       const seen = this.seen(held, built);
       if (explicit && stored && patch.favorite === undefined && patch.rating === undefined && sameRemoteRecord(stored, built)
         && (patch.watched === undefined || patch.watched === seen)) {
-        state = { ...stateOf(stored, watchlistOf(held), held.ratings), watched: seen };
+        const watchlist = watchlistOf(held);
+        state = { ...stateOf(stored, watchlist, held.ratings, starredShowsOf(beforeMap, watchlist)), watched: seen };
         return false;
       }
-      let map: Record<string, unknown> = { ...this.mapOf(resolved.userId, next), [resolved.key]: built };
-      this.enforceBound(map, resolved.key);
+      let map: Record<string, unknown> = { ...beforeMap };
+      // A read without the watch history knows an episode's title only from its record, and would
+      // go on showing the star of a title the show no longer has.
+      const formerStar = written.title !== undefined && resolved.showKey !== undefined
+        && [...starredShowsOf(beforeMap, watchlistOf(held)).get(resolved.showKey) ?? []]
+          .some((titleKey) => titleKey !== "" && titleKey !== titleKeyOf(written.title!));
+      const skipCurrent = (centralStar !== undefined && onlyFavorite)
+        || (patch.favorite === false && onlyFavorite && !stored && resolved.showKey !== undefined && !formerStar);
+      if (!skipCurrent) map[resolved.key] = built;
+      if (centralStar) {
+        const show = this.build(
+          projectableRecord(centralStar.key, map[centralStar.key]),
+          centralStar,
+          { favorite: true },
+          trackProgress,
+          written.title,
+        );
+        map[centralStar.key] = show;
+        const showKey = centralStar.showKey ?? showKeyOf(show);
+        for (const [key, value] of Object.entries(map)) {
+          if (key === centralStar.key) continue;
+          const other = validRecord(value);
+          if (other?.type === "episode" && other.favorite && showKeyOf(other) === showKey) {
+            map[key] = { ...(value as RemoteMediaRecord), favorite: false };
+          }
+        }
+      }
+      this.enforceBound(map, resolved.key, centralStar?.key);
       const data = { ...held };
       // One star per title: starring a remote item stars its title, and clearing the star clears
       // every remote record of that title with it.
@@ -817,16 +943,18 @@ export class MediaServerPersonal {
       let favorites: string[] = Array.isArray(data.favorites) ? [...data.favorites] : [];
       if (patch.favorite !== undefined && built.title) {
         const titleKey = titleKeyOf(built.title);
-        if (patch.favorite) {
+        if (patch.favorite && !centralStar) {
           if (watchlist[titleKey] === undefined) {
             watchlist[titleKey] = {
               type: built.title.type, id: built.title.id,
               name: written.name ?? built.name, addedAt: new Date().toISOString(),
             };
           }
-        } else {
-          ({ watchlist, favorites } = unstarTitle(map, data, built.title, pathTitle));
+        } else if (!patch.favorite) {
+          ({ watchlist, favorites } = unstarTitle(map, data, built.title, pathTitle, resolved.showKey));
         }
+      } else if (patch.favorite === false) {
+        ({ watchlist, favorites } = unstarTitle(map, data, undefined, pathTitle, resolved.showKey));
       }
       if (noteUnsent(next.mediaConnections ?? [], resolved.userId, this.mapOf(resolved.userId, next), map)) this.onUnsent?.();
       const as = patch.rating === undefined ? undefined : ratedAs(built);
@@ -854,7 +982,14 @@ export class MediaServerPersonal {
         : undefined;
       next.userData = { ...(next.userData ?? {}), [resolved.userId]: { ...data, remoteMedia: map, watchlist, favorites, ...(ratings ? { ratings } : {}), ...(titleStatus ? { titleStatus } : {}) } };
       const kept = validRecord(map[resolved.key]) ?? built;
-      state = { ...stateOf(kept, watchlist, ratings), watched: this.seen(next.userData[resolved.userId]!, kept) };
+      state = {
+        ...stateOf(kept, watchlist, ratings, starredShowsOf(map, watchlist)),
+        watched: this.seen(next.userData[resolved.userId]!, kept),
+      };
+      if (patch.favorite !== undefined && onlyFavorite
+        && isDeepStrictEqual(beforeMap, map)
+        && isDeepStrictEqual(watchlistOf(held), watchlist)
+        && isDeepStrictEqual(Array.isArray(held.favorites) ? held.favorites : [], favorites)) return false;
     };
     const progressOnly = patch.position !== undefined || patch.duration !== undefined || patch.mediaSourceId !== undefined;
     // Clearing a position is an explicit action, not a periodic report: it is written at once,
@@ -876,15 +1011,17 @@ export class MediaServerPersonal {
     const user = this.currentActor(authority);
     const connections = this.store.mediaConnections();
     const libraries = this.store.remoteLibraries();
+    const map = this.mapOf(user.id);
     const watchlist = watchlistOf(this.store.userData(user.id));
+    const starredShows = starredShowsOf(map, watchlist);
     const out: RemoteItemState[] = [];
-    for (const [key, value] of Object.entries(this.mapOf(user.id))) {
+    for (const [key, value] of Object.entries(map)) {
       const record = projectableRecord(key, value);
       if (!record) continue;
       const connection = connections.find((candidate) => candidate.enabled && candidate.provider === record.provider && candidate.serverId === record.serverId && candidate.accountId === record.accountId);
       const library = connection ? libraries.find((candidate) => candidate.connectionId === connection.id && recordAttachedTo(record, candidate)) : undefined;
       if (!library || !remoteLibraryVisibleTo(connections, library, user)) continue;
-      out.push(stateOf(record, watchlist));
+      out.push(stateOf(record, watchlist, undefined, starredShows));
     }
     if (signal?.aborted) throw new ResourceError(401, "AUTH_REQUIRED");
     authority.assertCurrent();
@@ -1052,10 +1189,17 @@ export class MediaServerPersonal {
    *  the title's own star is the one the catalogues and the library keep. */
   clearTitleFavorites(data: UserData, typeId: string, userId?: string): void {
     const map = { ...(data.remoteMedia ?? {}) };
+    const shows = new Set<string>();
+    for (const value of Object.values(data.remoteMedia ?? {})) {
+      const record = validRecord(value);
+      const showKey = record && showKeyOf(record);
+      if (record?.title && titleKeyOf(record.title) === typeId && showKey !== undefined) shows.add(showKey);
+    }
     let touched = false;
     for (const [key, value] of Object.entries(map)) {
       const record = validRecord(value);
-      if (!record?.favorite || !record.title || titleKeyOf(record.title) !== typeId) continue;
+      const showKey = record && showKeyOf(record);
+      if (!record?.favorite || !(record.title ? titleKeyOf(record.title) === typeId : showKey !== undefined && shows.has(showKey))) continue;
       map[key] = { ...(value as RemoteMediaRecord), favorite: false };
       touched = true;
     }
@@ -1385,10 +1529,11 @@ export class MediaServerPersonal {
 
   /** Bounds one account's map. A full map with no non-favorite row to drop refuses the write
    *  rather than silently discarding a favorite. A row whose mark still waits goes last. */
-  private enforceBound(map: Record<string, unknown>, key: string): void {
+  private enforceBound(map: Record<string, unknown>, ...protectedKeys: Array<string | undefined>): void {
     if (Object.keys(map).length <= MAX_RECORDS) return;
+    const protectedSet = new Set(protectedKeys);
     const evictable = Object.keys(map)
-      .filter((candidate) => candidate !== key)
+      .filter((candidate) => !protectedSet.has(candidate))
       .map((candidate) => ({ key: candidate, record: validRecord(map[candidate]) }))
       .filter((entry): entry is { key: string; record: RemoteMediaRecord } => entry.record !== undefined && !entry.record.favorite)
       .sort((left, right) => Number(Boolean(left.record.unsent)) - Number(Boolean(right.record.unsent)) || left.record.updatedAt.localeCompare(right.record.updatedAt));

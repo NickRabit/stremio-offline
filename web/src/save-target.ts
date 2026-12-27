@@ -67,7 +67,7 @@ export function ruleTarget(settings: AddonDownloadSettings | undefined, kind: Sa
 
 /** The name the server gives a title's folder, tidied the way it tidies it, for comparing. */
 const folderName = (value: string) => value.normalize("NFC").replace(/[\u0000-\u001f/:*?"<>|\\]/g, " ")
-  .split(/\s+/).filter(Boolean).join(" ").toLowerCase();
+  .split(/\s+/).filter(Boolean).join(" ").replace(/^\.+|\.+$/g, "").trim().toLowerCase();
 
 /** Folder chain the title lands in, for display: library name, subfolder segments, then
  *  for structured layout the title folder (movie) or show folder + season folder (series).

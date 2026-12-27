@@ -1439,6 +1439,92 @@ describe("the same series from the catalogue, from the library and from a media 
     expect(strip().scrollLeft).toBe(40);
     await settled(() => expect(said(host.querySelector(".library-local-detail")!).rows["02×01"]?.rating).toBe("★ 8.5"));
   });
+
+  it("downloads the missing episodes from an own-library show into its own folder", async () => {
+    const showPath = "lib_a/Harbour (2020)";
+    const ownFiles = files.map((entry) => ({ ...entry, path: entry.path.replace(/^Harbour\//, `${showPath}/`) }));
+    const ownFolder = { ...folder, path: showPath, name: "Harbour (2020)" };
+    const library = {
+      id: "lib_a", name: "Series", type: "series", enabled: true, order: 0, addedAt: "2026-01-01T00:00:00.000Z",
+      writeArtwork: false, autoScanMetadata: true, unreachable: false, readOnly: false, writable: true,
+      defaultMovie: false, defaultSeries: true, titles: 1, files: 3, bytes: 3, rights: { editMetadata: false, manageFiles: false },
+    };
+    const profile = {
+      id: "balanced", nameKey: "rules.preset.balanced", template: "rules", revision: 3, operations: ["downloadToLibrary"],
+      sizeLimits: { episodeBytes: 4_000_000_000 },
+      policy: {
+        schemaVersion: 1, scope: { mode: "allAvailable" },
+        constraints: {
+          sourceKinds: ["localFile", "mediaServerOriginal", "http", "torrent"],
+          audio: { mode: "preferred", preferred: { preference: "audio" } },
+          subtitles: { mode: "optional", preferred: { preference: "subtitle" } },
+          heightPixels: { min: 720, max: 1080 }, bytes: { max: 4_000_000_000 },
+        },
+        criteria: [{ kind: "audioTier" }, { kind: "providerOrder", from: "viewer" }],
+        nextEpisode: "profile", existingLocalCopy: "meetsRequirements",
+      },
+    };
+    const prepared: Array<Record<string, unknown>> = [];
+    ownReply = (url, init) => {
+      const path = url.pathname;
+      if (path === "/api/libraries") return json([library]);
+      if (path === "/api/source-profiles") return json({ profiles: [profile] });
+      if (path === "/api/library/browse") {
+        const asked = url.searchParams.get("path") ?? "";
+        const items = asked === showPath ? ownFiles : [ownFolder];
+        return json({ path: asked, items, total: items.length, pending: false });
+      }
+      if (path === "/api/library/folders") return json({ path: url.searchParams.get("path") ?? "", folders: [] });
+      if (path === "/api/library/source") {
+        return json({ sourceId: `exact:${ownFiles[0]!.path}`, kind: "library", playable: true, behaviorHints: { filename: ownFiles[0]!.label } });
+      }
+      if (path === "/api/library/identity") {
+        const asked = url.searchParams.get("path") ?? showPath;
+        return json({
+          path: asked, key: showPath, kind: "series", file: ownFiles.some((entry) => entry.path === asked), label: asked.split("/").at(-1),
+          parsed: { title: "Harbour", query: "Harbour" }, match: "matched",
+          bound: { type: "series", id: "tt10", name: "Harbour" },
+        });
+      }
+      if (path === "/api/downloads/bulk/prepare" && init?.method === "POST") {
+        const body = JSON.parse(String(init.body)) as {
+          title: string; origin: { episodes: Array<Record<string, unknown>> };
+        };
+        prepared.push(body);
+        return json({
+          origin: "catalogue", series: { title: body.title, catalogueId: "tt10" },
+          target: { libraryId: "lib_a", libraryName: "Series" },
+          episodes: body.origin.episodes.map((episode) => ({ ...episode, status: "ready" })),
+          listing: { complete: true },
+        });
+      }
+      return replies(url);
+    };
+
+    await openCatalog();
+    await clickNav("Library");
+    await settled(() => expect(host.querySelector(`[data-path='${showPath}'] .library-open`)).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>(`[data-path='${showPath}'] .library-open`)!.click(); });
+    await settled(() => expect(host.querySelectorAll(".library-local-detail .episode-bulk")).toHaveLength(2));
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>(".library-local-detail .episode-bulk")];
+    expect(buttons.map((button) => button.textContent?.trim())).toEqual(["Season 1", "Whole series"]);
+    await act(async () => { buttons[1]!.click(); });
+    await settled(() => expect(prepared).toHaveLength(1));
+
+    expect(prepared[0]).toMatchObject({
+      title: "Harbour (2020)",
+      target: { libraryId: "lib_a", subfolder: "Harbour (2020)", layout: "structured" },
+      origin: {
+        kind: "catalogue",
+        media: expect.objectContaining({ id: "tt10", metaType: "series" }),
+        episodes: expect.arrayContaining([
+          expect.objectContaining({ id: "tt10:1:2", season: 1, episode: 2 }),
+        ]),
+      },
+    });
+    await settled(() => expect(host.querySelector(".series-bulk-count")?.textContent)
+      .toBe("1 episode ready · 3 already in the library"));
+  });
 });
 
 describe("the title's own actions, wherever it was opened from", () => {

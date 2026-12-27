@@ -1,4 +1,5 @@
 import type { Locale } from "./i18n";
+import type { SaveTarget } from "./save-target";
 import type { KnownMediaServerProvider } from "./media-server-kinds";
 import type {
   DownloadBulkAction, DownloadBulkOutcome, DownloadBulkResponse, DownloadBulkResult,
@@ -610,6 +611,10 @@ export interface CatalogueBulkRequest {
   title: string;
   media: Record<string, unknown>;
   episodes: Array<{ id: string; season?: number; episode?: number; title?: string; released?: string }>;
+  /** Episodes the show in the viewer's library already has, wherever the download goes. */
+  held?: Array<{ season: number; episode: number }>;
+  /** The show's own folder. `title` is the folder's name: the server puts nothing between the two then. */
+  own?: { target: SaveTarget; title: string };
 }
 export interface RemoteBulkRequest {
   scope: "season" | "series";

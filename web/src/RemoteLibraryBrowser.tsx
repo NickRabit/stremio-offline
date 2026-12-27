@@ -488,6 +488,36 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     itemStatesRef.current = { ...itemStatesRef.current, [stateKey(libraryId, itemId)]: value };
     setItemStates(itemStatesRef.current);
   };
+  /** Keeps a saved star on every already-known item of the same show in this library. */
+  const rememberSavedState = (libraryId: string, itemId: string, value: RemoteItemState, favoriteChanged: boolean) => {
+    const currentKey = stateKey(libraryId, itemId);
+    const next = { ...itemStatesRef.current, [currentKey]: value };
+    if (favoriteChanged) {
+      const shows = new Map<string, string>();
+      const rememberItem = (item: RemoteItem, parentId?: string) => {
+        const showId = item.type === "series" ? item.id
+          : item.type === "episode" ? item.seriesId ?? parentId : undefined;
+        if (showId) shows.set(stateKey(libraryId, item.id), showId);
+      };
+      for (const item of listingRef.current.items) rememberItem(item);
+      const episodeShow = episodes.of === stateKey(libraryId, series?.id ?? "") ? series?.id : undefined;
+      for (const episode of episodes.items) rememberItem(episode, episodeShow);
+      if (detailRef.current) rememberItem(detailRef.current, series?.id);
+      if (series) rememberItem(series);
+      if (playingRef.current) rememberItem(playingRef.current.item, series?.id);
+      const showId = shows.get(currentKey);
+      if (showId) {
+        const prefix = `${libraryId}:`;
+        for (const [key, held] of Object.entries(itemStatesRef.current)) {
+          if (key !== currentKey && key.startsWith(prefix) && shows.get(key) === showId) {
+            next[key] = { ...held, favorite: value.favorite };
+          }
+        }
+      }
+    }
+    itemStatesRef.current = next;
+    setItemStates(next);
+  };
   const noteAllowed = (libraryId: string, itemId: string, answer: { capabilities: RemoteCapabilities }) =>
     setAllowed((current) => ({ ...current, [stateKey(libraryId, itemId)]: answer.capabilities }));
   /** Dismiss the menu and cancel whatever it was reading; every navigation does this too. */
@@ -547,7 +577,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     try {
       const saved = await api.saveRemoteState(library.id, itemId, patch);
       if (selectedRef.current?.id !== library.id) return;
-      rememberState(library.id, itemId, saved);
+      rememberSavedState(library.id, itemId, saved, patch.favorite !== undefined);
       syncPersonal(library.id, itemId, saved);
       onPersonalChange?.();
       if (epoch === menuEpoch.current) {
@@ -1387,7 +1417,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       const saved = await api.saveRemoteState(library.id, item.id, patch);
       if (epoch !== detailEpoch.current || detailRef.current?.id !== item.id || selectedRef.current?.id !== library.id) return false;
       setState(saved);
-      rememberState(library.id, item.id, saved);
+      rememberSavedState(library.id, item.id, saved, patch.favorite !== undefined);
       setStateError("");
       onPersonalChange?.();
       return true;
@@ -1400,8 +1430,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       const saved = await api.saveRemoteState(current.libraryId, current.item.id, { favorite: !current.favorite });
       reloadTitleStatus();
       setPlaying((value) => value && value.libraryId === current.libraryId && value.item.id === current.item.id ? { ...value, favorite: saved.favorite } : value);
+      rememberSavedState(current.libraryId, current.item.id, saved, true);
       if (selectedRef.current?.id === current.libraryId) {
-        rememberState(current.libraryId, current.item.id, saved);
         if (detailRef.current?.id === current.item.id) setState(saved);
       }
       onPersonalChange?.();

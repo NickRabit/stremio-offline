@@ -2027,6 +2027,29 @@ describe("RemoteLibraryBrowser item menu", () => {
     expect(tile.querySelector(".fav-mark")).not.toBeNull();
   });
 
+  it("updates every held favourite of a show after one of its episodes is starred", async () => {
+    const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
+    const first: RemoteItem = { id: "e1", name: "First", type: "episode", season: 1, episode: 1, seriesId: "ser1", providerIds: {} };
+    const second: RemoteItem = { id: "e2", name: "Second", type: "episode", season: 1, episode: 2, seriesId: "ser1", providerIds: {} };
+    browse = () => json(page([show, first, second]));
+    state = (_url, init) => json({
+      key: "k", position: 0, duration: 0,
+      favorite: init?.method === "PATCH" ? true : false,
+      watched: false,
+    });
+    await openRootLibrary();
+
+    for (const index of [0, 1, 2]) {
+      await click(itemMenu(index));
+      await click(itemMenu(index));
+    }
+    await click(itemMenu(1));
+    await click(byText(".browse-actions button", "Add to favorites")!);
+
+    expect([...host.querySelectorAll(".browse-panel .browse-item")].map((tile) => tile.querySelector(".fav-mark") !== null))
+      .toEqual([true, true, true]);
+  });
+
   it("offers favorite and open for a series but no watched toggle", async () => {
     const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
     browse = (url) => url.searchParams.get("type") === "episode" ? json(page([])) : json(page([show]));

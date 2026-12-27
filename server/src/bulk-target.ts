@@ -73,6 +73,21 @@ const listVideoFiles = async (
 const namesEpisodeOf = (file: string, series: string): boolean =>
   file.startsWith(series) && /^[\s._-]*(?:\(?(?:19|20)\d{2}\)?[\s._-]+)?[se]?\d/i.test(file.slice(series.length));
 
+/** Every episode of a file that holds several: "S01E01E02", "S01E01-E03", "S01E01-02". Only a
+ *  hyphen makes a range. The web reads the same names in `heldEpisodes`. */
+const joinedEpisodes = (file: string): Array<{ season: number; episode: number }> => {
+  const found = /(?:^|[^a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,3})((?:[ ._]*-[ ._]*(?:s\1[ ._]*)?e\d{1,3}|-\d{2}(?=[ ._)\]]|$)|[ ._]*e\d{1,3})+)(?!\d)/i.exec(path.posix.basename(file).replace(/\.[^.]+$/, ""));
+  if (!found) return [];
+  const season = Number(found[1]);
+  const numbers = [Number(found[2])];
+  for (const [part, digits] of found[3]!.matchAll(/[ ._]*-?[ ._]*(?:s\d{1,2}[ ._]*)?e?(\d{1,3})/gi)) {
+    const [last, next] = [numbers.at(-1)!, Number(digits)];
+    if (part.includes("-") && next > last) for (let between = last + 1; between < next; between += 1) numbers.push(between);
+    numbers.push(next);
+  }
+  return numbers.map((episode) => ({ season, episode }));
+};
+
 export async function episodesInTarget(input: {
   root: string;
   settings: DownloadTargetSettings;
@@ -96,7 +111,7 @@ export async function episodesInTarget(input: {
   for (const file of files) {
     if (prefix !== undefined && !namesEpisodeOf(path.posix.basename(file), prefix)) continue;
     const numbered = episodeNumberOf(file, undefined);
-    if (numbered) numbers.add(episodeKey(numbered.season, numbered.episode));
+    for (const held of [...(numbered ? [numbered] : []), ...joinedEpisodes(file)]) numbers.add(episodeKey(held.season, held.episode));
   }
   return numbers;
 }

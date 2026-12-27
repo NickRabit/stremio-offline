@@ -244,6 +244,13 @@ files, and each episode enters the queue as a small job that carries those rules
 Only when an episode reaches the front does the queue ask the addons for current
 sources and choose one.
 
+A show of your own library offers both beside its seasons too, once it is
+[matched](library-metadata.md). Episodes the show already has are skipped, and the
+new ones go into its folder unless you pick another place. When you may not save to
+that library, the window opens with the place you used last. Web and desktop; the
+apps for televisions open such a show in the catalogue's detail, which has the same
+buttons.
+
 ### Missing films of a series
 
 The detail of a film that belongs to a series shows every film of that series
