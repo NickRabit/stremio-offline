@@ -14,6 +14,13 @@ struct StremioOffline: App {
         Words.use()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
 
+        // A file the last run had not handed over yet, or was closed over, belongs to nobody any more.
+        let leftovers = FileManager.default.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: leftovers.path(percentEncoded: false))) ?? []
+        where name.hasPrefix("StremioOfflineDownloads-") || name.hasPrefix("WKFileUploadPanel-") {
+            try? FileManager.default.removeItem(at: leftovers.appending(path: name))
+        }
+
         let choices = Choices()
         let store = SessionKeys()
         if choices["installed"] == nil {
