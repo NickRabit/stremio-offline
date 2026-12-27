@@ -20,6 +20,8 @@ public final class SourceSearch {
 
     public private(set) var raws: [JSON] = []
     public private(set) var failure: ApiError?
+    /// Somebody was not reached at all, whatever the others said.
+    public private(set) var isAway = false
     public private(set) var silent: [String] = []
     public let began: Date
     private var left = 0
@@ -60,6 +62,7 @@ public final class SourceSearch {
         ask(answer.more)
         raws += answer.sources
         if let name = answer.silent { silent.append(name) }
+        if error?.isAway == true { isAway = true }
         if let error, failure == nil || error.signedOut { failure = error }
         left -= 1
         changed(self)

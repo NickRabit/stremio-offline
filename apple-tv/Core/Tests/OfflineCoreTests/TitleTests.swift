@@ -357,6 +357,19 @@ import XCTest
         XCTAssertFalse(page.away)
     }
 
+    func testARefusalDoesNotHideThatAnotherWasNotReached() async {
+        film([good])
+        server.on("GET /api/remote-libraries", [:], status: 503)
+        server.on("GET /api/stream-sources/movie/tt1") { _ in throw ApiError.unreachable }
+        let line = "GET /api/stream-sources/movie/tt1"
+        server.hold(line)
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("refused") { self.server.lines.contains("GET /api/remote-libraries") }
+        server.release(line)
+        await until("done") { !page.asking }
+        XCTAssertTrue(page.away)
+    }
+
     // The square buttons
 
     func testTheStatusIsChosenAtOnceAndTakenBackWhenItFails() async {

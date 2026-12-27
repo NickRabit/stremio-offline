@@ -400,7 +400,7 @@ public final class TitleModel {
         raws = search.raws
         asking = !search.done
         silent = search.silent
-        sourcesAway = search.done && search.failure?.isAway == true
+        sourcesAway = search.done && search.isAway
         sourcesFailed = search.done && search.raws.isEmpty && (search.failure != nil || !silent.isEmpty)
         proceed()
     }
