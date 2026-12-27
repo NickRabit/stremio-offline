@@ -26,8 +26,8 @@ The single set of rules for any coding agent working in this repository.
 
 ## Every client
 
-The product has several clients: the web (`web/`), Android TV (`android-tv/`) and Kodi
-(`kodi/`).
+The product has several clients: the web (`web/`), Android TV (`android-tv/`), Kodi
+(`kodi/`) and Apple TV (`apple-tv/`, source only).
 
 - A change people can see, or one that alters behaviour, goes to every client it makes
   sense on, in the same pull request where possible. Otherwise the pull request says which
@@ -37,7 +37,7 @@ The product has several clients: the web (`web/`), Android TV (`android-tv/`) an
 - Prefer deciding on the server, so every client gets it at once. An answer may gain fields,
   never lose or rename them: clients update later than the server.
 - Texts travel one way: `web/src/i18n`, then `scripts/android-strings.mjs`, then
-  `kodi/sync_tv.py`. Never edit the generated files.
+  `kodi/sync_tv.py` and `apple-tv/sync_tv.py`. Never edit the generated files.
 - The full procedure is the skill `.claude/skills/sync-clients`, if it exists locally.
 
 ## Dependencies
@@ -141,6 +141,7 @@ race by synchronising on events, never by adding a longer timeout or a retry.
 | Cryptography and post-quantum readiness | [docs/post-quantum.md](docs/post-quantum.md) |
 | Licences of what is distributed (FFmpeg, bundled packages) | [docs/licensing.md](docs/licensing.md) |
 | Android TV client: machine setup, build, emulator | [docs/android-tv-development.md](docs/android-tv-development.md) |
+| Apple TV client: scope, player, differences, tests | [docs/apple-tv-spec.md](docs/apple-tv-spec.md), for users [docs/apple-tv.md](docs/apple-tv.md) |
 | Contributor workflow | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 Some working documents are deliberately untracked (see `.gitignore`). Read them

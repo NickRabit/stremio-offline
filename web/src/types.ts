@@ -820,6 +820,7 @@ export interface PlaybackChapter { start: number; end: number; title?: string }
 export interface PlaybackFacts {
   resolution?: number;
   hdr?: "dolbyVision" | "hdr10" | "hlg";
+  frameRate?: number;
   videoCodec?: string;
   audioCodec?: string;
   audioChannels?: number;

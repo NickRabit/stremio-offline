@@ -1,0 +1,224 @@
+import AVFoundation
+import OfflineCore
+import VideoToolbox
+
+/// Apple's own player.
+@MainActor
+public final class SystemEngine: Engine {
+    public let player = AVPlayer()
+    public var happened: (EngineEvent) -> Void = { _ in }
+    /// Called with every film before it starts, so that the television can switch to its picture. The frame rate is known only for a file played as it is.
+    public var prepares: ((CMFormatDescription, Double?) async -> Void)?
+    /// What happened in the player, for the log a person can send.
+    public var tells: (String, [String: String]) -> Void = { _, _ in }
+
+    private var turn = 0
+    private var ready = false
+    /// The film has been brought to its first place.
+    private var opened = false
+    /// The place asked for last, and how many there were.
+    private var aim: Double?
+    private var seeks = 0
+    private var speed = 1.0
+    private var wanted = false
+    private var sounds: AVMediaSelectionGroup?
+    private var opening: Task<Void, Never>?
+    private var watches: [NSKeyValueObservation] = []
+    private var notes: [NSObjectProtocol] = []
+    private var ticks: Any?
+
+    public init() {
+        // Which sound plays is our choice, and subtitles are drawn by the app.
+        player.appliesMediaSelectionCriteriaAutomatically = false
+        player.actionAtItemEnd = .pause
+        ticks = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 4), queue: .main) { [weak self] time in
+            MainActor.assumeIsolated { self?.ticked(time.seconds) }
+        }
+        watches = [player.observe(\.timeControlStatus) { [weak self] _, _ in Task { @MainActor in self?.turned() } }]
+    }
+
+    /// What the server is told this player reads.
+    public static func capabilities(prefersConversion: Bool = false) -> JSON {
+        if prefersConversion { return ["h264": true, "aac": true, "containers": [], "audioDecode": ["aac"], "startsInside": true] }
+        return ["h264": true, "hevc": true, "hevc10": true, "av1": .bool(VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)),
+                "aac": true, "mp3": true, "ac3": true, "eac3": true, "flac": true, "containers": ["mp4", "ts"],
+                "audioDecode": ["aac", "mp3", "ac3", "eac3", "flac"], "audioPassthrough": [], "subtitles": [], "deepColor": ["hevc"], "startsInside": true]
+    }
+
+    public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) { open(url, cookies, at, sound, playing, tries: 12) }
+
+    /// The server announces a stream a moment before its list is written, so one that is not there yet is asked for again.
+    private func open(_ url: URL, _ cookies: [HTTPCookie], _ at: Double, _ sound: Int?, _ playing: Bool, tries: Int) {
+        clear()
+        (wanted, ready) = (playing, false)
+        let mine = turn
+        // The master list says nothing about HDR, and Apple's player then refuses the film. The list behind it plays.
+        let plain = url.lastPathComponent == "master.m3u8" ? url.deletingLastPathComponent().appending(path: "index-0.m3u8") : url
+        let asset = AVURLAsset(url: plain, options: [AVURLAssetHTTPCookiesKey: cookies])
+        let item = AVPlayerItem(asset: asset)
+        item.appliesPerFrameHDRDisplayMetadata = true
+        watches.append(item.observe(\.status) { [weak self] item, _ in
+            Task { @MainActor in
+                guard let self, mine == self.turn else { return }
+                if item.status == .failed {
+                    if Self.code(item.error) == -12938, plain.pathExtension == "m3u8", tries > 0 {
+                        try? await Task.sleep(for: .milliseconds(400))
+                        if mine == self.turn { self.open(url, cookies, at, sound, self.wanted, tries: tries - 1) }
+                    } else {
+                        self.fail(item.error)
+                    }
+                }
+                if item.status == .readyToPlay, self.opening == nil { self.opening = Task { await self.begin(item, asset, at: at, sound: sound, mine) } }
+            }
+        })
+        note(AVPlayerItem.didPlayToEndTimeNotification, item) { engine, _ in engine.happened(.ended) }
+        note(AVPlayerItem.failedToPlayToEndTimeNotification, item) { engine, note in engine.fail(note.userInfo?[AVPlayerItemFailedToPlayToEndTimeErrorKey] as? Error) }
+        player.replaceCurrentItem(with: item)
+    }
+
+    private func begin(_ item: AVPlayerItem, _ asset: AVURLAsset, at: Double, sound: Int?, _ mine: Int) async {
+        if asset.url.pathExtension != "m3u8" {
+            if await Self.hidesPicture(asset) { if mine == turn { happened(.unreadable) }; return }
+            sounds = try? await asset.loadMediaSelectionGroup(for: .audible)
+            if mine != turn { return }
+            if let sound, !takeSound(sound), sound > 0 { happened(.soundMissing(sound)) }
+        }
+        if prepares != nil, let (format, rate) = await Self.picture(item, while: { mine == self.turn }), mine == turn { await prepares?(format, rate) }
+        if mine != turn { return }
+        // A list that still grows would start at its newest end, so the place is always said.
+        await player.seek(to: Self.time(at), toleranceBefore: .zero, toleranceAfter: Self.time(0.5))
+        guard mine == turn else { return }
+        opened = true
+        // Somebody moved on before the film was there.
+        if let aim { return seek(aim) }
+        ready = true
+        happened(.time(item.currentTime().seconds))
+        if wanted { play() }
+    }
+
+    /// The tracks of a list come with its first piece, a moment after the item says it is ready.
+    private static func picture(_ item: AVPlayerItem, while wanted: () -> Bool) async -> (CMFormatDescription, Double?)? {
+        for _ in 0..<20 where wanted() {
+            for track in item.tracks {
+                guard let film = track.assetTrack, film.mediaType == .video, let format = try? await film.load(.formatDescriptions).first else { continue }
+                let rate = Double((try? await film.load(.nominalFrameRate)) ?? 0)
+                return (format, rate > 0 ? rate : nil)
+            }
+            try? await Task.sleep(for: .milliseconds(100))
+        }
+        return nil
+    }
+
+    /// HEVC marked "hev1" plays here as sound without a picture and without an error.
+    private static func hidesPicture(_ asset: AVURLAsset) async -> Bool {
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first, let format = try? await track.load(.formatDescriptions).first else { return false }
+        return CMFormatDescriptionGetMediaSubType(format) == 0x6865_7631
+    }
+
+    private func ticked(_ seconds: Double) { if ready, seconds.isFinite, player.rate != 0 { happened(.time(seconds)) } }
+
+    private func turned() {
+        guard ready else { return }
+        happened(.playing(player.timeControlStatus != .paused))
+        happened(.waiting(player.timeControlStatus == .waitingToPlayAtSpecifiedRate))
+    }
+
+    private func fail(_ error: Error?) {
+        guard player.currentItem != nil else { return }
+        (ready, opened) = (false, false)
+        let cause = Self.cause(error)
+        tells("The player gave up", ["domain": cause?.domain ?? "", "code": cause.map { String($0.code) } ?? "", "kind": (player.currentItem?.asset as? AVURLAsset)?.url.pathExtension ?? ""])
+        happened(Self.isLoss(Self.cause(error)) ? .lost : .unreadable)
+    }
+
+    private static func cause(_ error: Error?) -> NSError? {
+        var said = error as NSError?
+        while let deeper = said?.userInfo[NSUnderlyingErrorKey] as? NSError { said = deeper }
+        return said
+    }
+    private static func code(_ error: Error?) -> Int? { cause(error)?.code }
+
+    /// The stream could not be reached, or the server no longer knows it.
+    nonisolated static func isLoss(_ error: NSError?) -> Bool {
+        guard let error else { return false }
+        let network: Set = [NSURLErrorTimedOut, NSURLErrorCannotFindHost, NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorDNSLookupFailed,
+                            NSURLErrorNotConnectedToInternet, NSURLErrorBadServerResponse, NSURLErrorFileDoesNotExist, NSURLErrorNoPermissionsToReadFile, NSURLErrorResourceUnavailable]
+        // -12938, -12660, -12937 and -12661: the list or a piece of it was not found or was refused.
+        return error.domain == NSURLErrorDomain && network.contains(error.code) || error.domain == "CoreMediaErrorDomain" && [-12938, -12660, -12937, -12661].contains(error.code)
+    }
+
+    private static func time(_ seconds: Double) -> CMTime { CMTime(seconds: seconds, preferredTimescale: 600) }
+
+    private func note(_ name: Notification.Name, _ item: AVPlayerItem, _ work: @escaping @MainActor (SystemEngine, Notification) -> Void) {
+        notes.append(NotificationCenter.default.addObserver(forName: name, object: item, queue: .main) { [weak self] note in
+            nonisolated(unsafe) let note = note
+            MainActor.assumeIsolated { if let self { work(self, note) } }
+        })
+    }
+
+    private func clear() {
+        turn += 1
+        opening?.cancel()
+        (opening, sounds, ready, opened, aim) = (nil, nil, false, false, nil)
+        watches.removeLast(watches.count - 1)
+        notes.forEach(NotificationCenter.default.removeObserver)
+        notes = []
+    }
+
+    public func play() {
+        wanted = true
+        if ready { player.playImmediately(atRate: Float(speed)) }
+        if ready, player.currentItem?.isPlaybackLikelyToKeepUp == false { player.play(); player.rate = Float(speed) }
+    }
+
+    public func pause() {
+        wanted = false
+        player.pause()
+    }
+
+    public func seek(_ at: Double) {
+        guard let item = player.currentItem else { return }
+        aim = at
+        seeks += 1
+        guard opened else { return }
+        let mine = turn, which = seeks
+        ready = false
+        Task {
+            await player.seek(to: Self.time(at), toleranceBefore: Self.time(0.5), toleranceAfter: Self.time(0.5))
+            // A newer move took over; it reports instead.
+            guard mine == turn, which == seeks, item === player.currentItem else { return }
+            ready = true
+            happened(.time(item.currentTime().seconds))
+            // A film that has ended stands still even after a move back.
+            if wanted, player.rate == 0 { play() }
+        }
+    }
+
+    public func setSpeed(_ speed: Double) {
+        self.speed = speed
+        if player.rate != 0 { player.rate = Float(speed) }
+    }
+
+    public func takeSound(_ index: Int) -> Bool {
+        guard let sounds, sounds.options.indices.contains(index) else { return false }
+        player.currentItem?.select(sounds.options[index], in: sounds)
+        return true
+    }
+
+    public func close() {
+        clear()
+        player.pause()
+        player.replaceCurrentItem(with: nil)
+    }
+}
+
+extension SystemEngine {
+    /// What the player itself knows, for the diagnostics panel.
+    public var facts: [PlayerModel.Fact] {
+        let item = player.currentItem, log = item?.accessLog()?.events.last, ahead = item.map { item in item.loadedTimeRanges.map(\.timeRangeValue).filter { $0.containsTime(item.currentTime()) }.map { $0.end.seconds - item.currentTime().seconds }.max() ?? 0 }
+        // What the list promises, else what the parts read so far come to. The observed rate is that of the network.
+        let rate = log.map { $0.indicatedBitrate > 0 ? $0.indicatedBitrate : $0.segmentsDownloadedDuration > 0 ? Double($0.numberOfBytesTransferred) * 8 / $0.segmentsDownloadedDuration : 0 } ?? 0
+        return [PlayerModel.Fact(id: "bitrate", value: rate > 0 ? String(format: "%.1f Mb/s", rate / 1e6) : "—"),
+                PlayerModel.Fact(id: "buffer", value: ahead.map { String(format: "%.0f s", $0) } ?? "—")]
+    }
+}

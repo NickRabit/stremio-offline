@@ -3,7 +3,8 @@
 The TV app connects to the server you already have, so you find the same Home,
 libraries and lists there, and you can finish on the TV what you started on the
 phone. This page is about using it.
-[Installing it](install-android-tv.md) is on another one.
+[Installing it](install-android-tv.md) is on another one. For an Apple TV there is
+[an app of its own](apple-tv.md) that works the same way.
 
 ![Home on Android TV](images/v0.8/tv-home.jpg)
 

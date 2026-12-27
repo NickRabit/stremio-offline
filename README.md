@@ -33,8 +33,9 @@ You can run it
 The desktop apps can run the server themselves or open one that runs elsewhere,
 such as the NAS.
 
-For the TV there is **an Android TV app** and, new in 0.9.0, **an add-on for Kodi**. On a
-phone or tablet, open it in the browser and add it to the Home Screen.
+For the TV there is **an Android TV app** and **an add-on for Kodi**. New in 0.9.13 is **an
+Apple TV app**, which you build yourself on a Mac for now. On a phone or tablet, open it in
+the browser and add it to the Home Screen.
 
 > Unofficial. Not affiliated with Stremio or Smart Code Ltd.
 > There is no content in the app. Everything you see in it comes from the addons
@@ -108,6 +109,8 @@ public domain ones. No films or addons come with the app.
 - The [Android TV app](docs/android-tv.md) does all the usual things with the remote.
 - A box with Kodi gets the same Home, libraries, sources and lists through the
   [Kodi add-on](docs/kodi.md), which your server installs and keeps up to date.
+- The [Apple TV app](docs/apple-tv.md) works like the Android one. It isn't in the App
+  Store, so you need a Mac with Xcode to put it on the television.
 - Neither of them? A private link puts your library and addons
   [into Stremio or Nuvio](docs/tv-addon.md), on a Samsung TV for example. The TV
   doesn't see the addresses or sign-ins behind it.
@@ -261,6 +264,14 @@ The Docker image carries a Kodi add-on and a repository that installs and update
 **[Kodi add-on](docs/kodi.md)** has the steps in detail, updates, using it and what to do when
 something goes wrong.
 
+### On Apple TV
+
+There is no download. Apple TV takes apps only from the App Store, TestFlight or Xcode, so
+for now you build the app from the source on a Mac and send it to the Apple TV over the
+network. A free Apple ID is enough, but Apple may then ask you to install it again after a
+week. **[Apple TV app](docs/apple-tv.md)** goes through it step by step, and says what the
+app does not do yet.
+
 ### On phones and tablets
 
 Open the address of your NAS or Docker host in your mobile browser. On iPhone
@@ -305,6 +316,7 @@ access. The TV plays the original file with its own supported codecs.
 | [Home, search and the title detail](docs/browsing.md) | Arranging Home, the Spotlight, search and filmographies, the title detail, lists, random play |
 | [Android TV app](docs/android-tv.md) | Using it with the remote, playing from the phone, the idle screen, its settings |
 | [Kodi add-on](docs/kodi.md) | Adding the server's repository to Kodi, installing, updates, using it, limits, problems |
+| [Apple TV app](docs/apple-tv.md) | Building it on a Mac, installing and renewing it, the remote, picture and sound, limits, problems |
 | [Trakt](docs/trakt.md) | Setting up the Trakt app, connecting an account, what is sent and taken over |
 | [Notifications](docs/notifications.md) | Browser notifications and ntfy, what is sent, quiet hours |
 | [Phones and tablets](docs/mobile.md) | iPhone, iPad and Android, Home Screen setup, server access |
