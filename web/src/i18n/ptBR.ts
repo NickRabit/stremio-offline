@@ -3021,6 +3021,8 @@ export const ptBR: Catalog = {
   "tv.fillScreenNote": "Corta as bordas para a imagem preencher a tela.",
   "tv.preferConversion": "Preferir conversão no servidor",
   "tv.preferConversionNote": "Cada reprodução começa como num navegador, então o servidor converte o que a TV não consegue reproduzir. Início mais lento e mais carga no servidor.",
+  "tv.matchFrameRate": "Usar a taxa de quadros do filme",
+  "tv.matchFrameRateNote": "A TV muda para a taxa de quadros do filme, para que o movimento seja fluido. A tela fica preta por um momento quando um filme começa.",
   "tv.idleScreen": "Proteção de tela",
   "tv.idleScreenNote": "Imagens das suas bibliotecas quando a TV fica parada. As configurações de repouso da própria TV continuam valendo.",
   "tv.idleScreenAfter": "Após {minutes} min",

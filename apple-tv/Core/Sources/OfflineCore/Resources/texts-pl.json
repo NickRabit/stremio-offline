@@ -858,6 +858,8 @@
 "tv_local_network_text": "Stremio Offline potrzebuje dostępu do sieci lokalnej, aby połączyć się z serwerem i odtwarzać multimedia.",
 "tv_local_network_title": "Dostęp do sieci lokalnej",
 "tv_loudness_level_note": "Ścisza głośne sceny i podgłaśnia ciche.",
+"tv_match_frame_rate": "Dopasuj częstotliwość do filmu",
+"tv_match_frame_rate_note": "Telewizor przełącza się na liczbę klatek filmu, dzięki czemu ruch jest płynny. Na początku filmu ekran na chwilę gaśnie.",
 "tv_nav_search": "Szukaj",
 "tv_no_library_to_save": "Brak biblioteki, do której to konto może zapisywać.",
 "tv_now_playing": "Odtwarzane",

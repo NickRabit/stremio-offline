@@ -292,6 +292,12 @@ The server already has the mechanism; the TV follows the web's use of it.
 - A codec failure may escalate once (`/api/playback/:id/escalate`), keeping the
   position. A network failure offers retry. An authorization failure stops and
   asks to sign in. No loops through conversions, no silent lowering of quality.
+- **Match the film's frame rate** (off by default, kept on the device) picks a display
+  mode of the same size that shows every picture equally long, from the `frameRate`
+  the server tells in `playing`. The film loads only after the switch, or after three
+  seconds without one, and the mode is given back when the player closes. It uses
+  `preferredDisplayModeId`, because `Surface.setFrameRate` needs Android 11 and by
+  default changes only what can change without a dark moment.
 
 ### Progress
 

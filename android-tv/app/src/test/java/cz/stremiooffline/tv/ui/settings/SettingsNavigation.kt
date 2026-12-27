@@ -22,7 +22,7 @@ internal val settingsRows: Map<SettingsSection, List<String>> = mapOf(
     TagSettingsRowAudio, TagSettingsRowSecondAudioLanguage, TagSettingsRowSubtitle, TagSettingsRowSecondSubtitleLanguage,
     TagSettingsRowSubtitleMenuPreferredOnly, TagSettingsRowSubtitleStyle, TagSettingsRowSubtitleAutoSync, TagSettingsRowSkipBackSubtitles,
   ),
-  SettingsSection.Playback to listOf(TagSettingsRowUpNext, TagSettingsRowStillWatching, TagSettingsRowSkipSegments, TagSettingsRowPreferConversion),
+  SettingsSection.Playback to listOf(TagSettingsRowUpNext, TagSettingsRowStillWatching, TagSettingsRowSkipSegments, TagSettingsRowPreferConversion, TagSettingsRowMatchFrameRate),
   SettingsSection.Sources to listOf(
     TagSettingsRowStreamSort, TagSettingsRowDeviceStreamSort, TagSettingsRowStreamSortAway, TagSettingsRowDeviceStreamSortAway,
     TagSettingsNetworkPlace,

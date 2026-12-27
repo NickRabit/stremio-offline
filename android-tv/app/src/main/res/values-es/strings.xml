@@ -445,6 +445,8 @@
   <string name="tv_fill_screen_note">Recorta los bordes para que la imagen llene la pantalla.</string>
   <string name="tv_prefer_conversion">Preferir conversión en el servidor</string>
   <string name="tv_prefer_conversion_note">Cada reproducción empieza como en un navegador, así que el servidor convierte lo que la TV no puede reproducir. Inicio más lento y más carga en el servidor.</string>
+  <string name="tv_match_frame_rate">Usar la frecuencia de la película</string>
+  <string name="tv_match_frame_rate_note">El televisor cambia a la frecuencia de imagen de la película para que el movimiento sea fluido. La pantalla se queda en negro un momento al empezar.</string>
   <string name="tv_idle_screen">Pantalla en reposo</string>
   <string name="tv_idle_screen_note">Imágenes de tus bibliotecas cuando la tele se queda sin usar. Los ajustes de reposo del televisor siguen aplicándose.</string>
   <string name="tv_idle_screen_after">Tras %1$s min</string>

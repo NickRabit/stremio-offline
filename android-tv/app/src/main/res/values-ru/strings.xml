@@ -451,6 +451,8 @@
   <string name="tv_fill_screen_note">Обрезает края, чтобы изображение заполнило экран.</string>
   <string name="tv_prefer_conversion">Предпочитать конвертацию на сервере</string>
   <string name="tv_prefer_conversion_note">Каждое воспроизведение начинается как в браузере, поэтому сервер конвертирует то, что телевизор не может воспроизвести. Медленнее запуск и выше нагрузка на сервер.</string>
+  <string name="tv_match_frame_rate">Подстраивать частоту под фильм</string>
+  <string name="tv_match_frame_rate_note">Телевизор переключается на частоту кадров фильма, и движение становится плавным. В начале фильма экран на мгновение гаснет.</string>
   <string name="tv_idle_screen">Заставка</string>
   <string name="tv_idle_screen_note">Картинки из ваших библиотек, когда телевизор не используется. Собственные настройки сна телевизора продолжают действовать.</string>
   <string name="tv_idle_screen_after">Через %1$s мин</string>

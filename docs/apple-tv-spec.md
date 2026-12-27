@@ -50,7 +50,7 @@ framework accepts, not how an Apple TV performs.
 | MPEG-TS, H.264 + AAC | Plays | Fails, see below |
 | MKV, H.264 + AC-3 5.1 | Cannot open the container | Remuxed, sound stays 5.1 |
 | MKV, HEVC HDR10 + E-AC-3 | Cannot open | Remuxed, plays from the media playlist |
-| MKV, HEVC + DTS or TrueHD | Cannot open | Remuxed, sound becomes AAC stereo |
+| MKV, HEVC + DTS or TrueHD | Cannot open | Remuxed, sound becomes AAC 5.1 |
 | MKV or WebM, AV1 or VP9 | Cannot open | Transcoded to H.264 |
 | AVI, Xvid | Cannot open | Transcoded to H.264 |
 | MP4 with HEVC tagged `hev1` | Sound without a picture, and no error | A remuxed copy may be refused with `-12848`, see below, and is transcoded then |
@@ -87,15 +87,16 @@ Its price, for the most common file (an MKV):
 
 - The server repackages it while it plays. That is cheap for the processor, but it writes the
   film's segments to the server's disk.
-- DTS and TrueHD arrive as stereo AAC.
+- DTS and TrueHD arrive as AAC 5.1. The two back speakers of 7.1 are mixed into the sides and
+  Atmos is lost.
 - Dolby Vision arrives as HDR10.
 - ASS subtitles arrive as plain text.
-- After a resume the sound is AAC stereo, whatever it was.
+- After a resume AC-3 and E-AC-3 become AAC 5.1 as well, so their Atmos is lost too.
 
 ### An embedded engine
 
-An engine inside the app opens MKV itself, so the server would only send bytes. Compared from
-documentation only; none has been built or run here.
+An engine inside the app opens MKV itself, so the server would only send bytes. AetherEngine was
+tried on a Mac; the others are compared from documentation only.
 
 | | Licence | Remarks |
 | --- | --- | --- |
@@ -103,6 +104,22 @@ documentation only; none has been built or run here.
 | [MPVKit](https://github.com/mpvkit/MPVKit) | LGPL or GPL build | mpv with a Metal output its authors do not call ready for production |
 | [KSPlayer](https://github.com/kingslay/KSPlayer) | GPL-3.0 | The licence does not fit this project |
 | [VLCKit](https://code.videolan.org/videolan/VLCKit) 4 | LGPL | Still an alpha |
+
+AetherEngine 7.87.0 on macOS, playing straight from the server with the session cookie in the
+headers (2026-12-27). Every file started within 1.5 s and went on from a seek to 60 s within 1.5 s:
+
+| File | Picture | Sound |
+| --- | --- | --- |
+| MKV, HEVC HDR10 + TrueHD 5.1 | Native, HDR10 | Re-encoded on the device, 6 channels |
+| MKV, HEVC HDR10 + DTS 5.1 | Native, HDR10 | Re-encoded on the device, 6 channels |
+| MKV, H.264 + AC-3 5.1 | Native | Untouched, 6 channels |
+| MP4, HEVC HDR10 + E-AC-3 5.1 | Native, HDR10 | Untouched, 6 channels |
+| MKV, AV1 + Opus | Native on the Mac | Re-encoded |
+| WebM VP9 and AVI Xvid | Decoded by the engine | Decoded by the engine |
+
+What speaks against adding it now: it asks for Xcode 27, and with Xcode 26.6 one of its files has to
+be patched. It needs tvOS 17.4 where the app needs 17.0, and its frameworks add about 27 MB. Real
+Dolby Vision, ASS and PGS files, long films and a real Apple TV have not been tried.
 
 AetherEngine is the candidate for the second engine. Adding it is a decision of the owner, and it
 needs a trial on a real Apple TV plus an entry in [licensing.md](licensing.md). The engine
@@ -216,7 +233,7 @@ Rail: Search, Home, Catalogue, Library, Continue watching, Favourites, Lists, Do
 | Difference | Reason |
 | --- | --- |
 | An MKV always goes through the server | The system player cannot open it |
-| DTS and TrueHD are stereo, Dolby Vision is HDR10, ASS is plain text | The conversion on the server |
+| DTS and TrueHD are AAC 5.1, Dolby Vision is HDR10, ASS is plain text | The conversion on the server |
 | No own update panel, no APK | tvOS installs apps only from TestFlight, the App Store or Xcode |
 | Leaving the app is one press of Back on the rail, without the question | tvOS wants Back at the top level to lead to its home screen |
 | The microphone button of the search is missing | The keyboard of tvOS has dictation built in |

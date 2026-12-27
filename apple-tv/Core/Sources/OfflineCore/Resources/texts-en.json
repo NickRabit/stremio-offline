@@ -816,6 +816,8 @@
 "tv_local_network_text": "Stremio Offline needs local network access to connect to your server and play media.",
 "tv_local_network_title": "Local network access",
 "tv_loudness_level_note": "Quiets loud scenes and lifts quiet ones.",
+"tv_match_frame_rate": "Match the film's frame rate",
+"tv_match_frame_rate_note": "The TV switches to the frame rate of the film, so motion is smooth. The screen goes dark for a moment when a film starts.",
 "tv_nav_search": "Search",
 "tv_no_library_to_save": "There is no library this account can save to.",
 "tv_now_playing": "Playing",

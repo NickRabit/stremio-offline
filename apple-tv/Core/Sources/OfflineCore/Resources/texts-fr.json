@@ -816,6 +816,8 @@
 "tv_local_network_text": "Stremio Offline a besoin d'accéder au réseau local pour se connecter à votre serveur et lire des médias.",
 "tv_local_network_title": "Accès au réseau local",
 "tv_loudness_level_note": "Baisse les scènes fortes et remonte les scènes calmes.",
+"tv_match_frame_rate": "Adapter la fréquence au film",
+"tv_match_frame_rate_note": "Le téléviseur passe à la fréquence d’images du film pour des mouvements fluides. L’écran devient noir un instant au début d’un film.",
 "tv_nav_search": "Rechercher",
 "tv_no_library_to_save": "Aucune bibliothèque ne permet à ce compte d'enregistrer.",
 "tv_now_playing": "En lecture",

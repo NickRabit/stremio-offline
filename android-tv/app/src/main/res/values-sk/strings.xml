@@ -451,6 +451,8 @@
   <string name="tv_fill_screen_note">Oreže okraje, aby obraz vyplnil obrazovku.</string>
   <string name="tv_prefer_conversion">Preferovať prevod na serveri</string>
   <string name="tv_prefer_conversion_note">Každé prehrávanie sa spustí ako v prehliadači, takže server prevedie, čo televízor nezvládne. Pomalší štart a vyššia záťaž servera.</string>
+  <string name="tv_match_frame_rate">Prispôsobiť frekvenciu filmu</string>
+  <string name="tv_match_frame_rate_note">Televízor sa prepne na snímkovú frekvenciu filmu, takže je pohyb plynulý. Na začiatku filmu obrazovka na chvíľu sčernie.</string>
   <string name="tv_idle_screen">Šetrič obrazovky</string>
   <string name="tv_idle_screen_note">Obrázky z vašich knižníc, keď televízor necháte tak. Vlastné úsporné nastavenie televízora platí ďalej.</string>
   <string name="tv_idle_screen_after">Po %1$s min</string>
