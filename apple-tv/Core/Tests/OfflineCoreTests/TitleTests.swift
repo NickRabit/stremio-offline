@@ -260,6 +260,8 @@ import XCTest
     func testTellsWhenATitleCannotBeRead() async {
         let page = await page(.title(TitleRef("movie", "tt9"), nil, Origin()))
         XCTAssertEqual(page.phase, .failed(english("tv_load_error")))
+        let way = Way.title(TitleRef("series", "tt9"), nil, Origin()), named = await self.page(way, card: Card(id: "1", kind: "series", name: "The Show", way: way))
+        XCTAssertEqual(named.phase, .failed("The Show could not be loaded."))
     }
 
     func testAFilmOpenedWithoutTheServerIsReadWhenItReturns() async {

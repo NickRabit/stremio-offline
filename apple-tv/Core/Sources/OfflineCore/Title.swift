@@ -193,7 +193,7 @@ public final class TitleModel {
         } catch is CancellationError {
         } catch {
             titleAway = (error as? ApiError)?.isAway == true
-            phase = .failed(texts("tv_load_error"))
+            phase = .failed(card.map(\.name).flatMap { $0.isEmpty ? nil : texts("media_server_group_failed", $0) } ?? texts("tv_load_error"))
         }
     }
 
