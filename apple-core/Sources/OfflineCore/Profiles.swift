@@ -58,6 +58,7 @@ public final class ProfilesModel {
     /// Asked at the start, when nobody is signed in any more.
     public let chooser: Bool
     public private(set) var profiles: [Profile] = []
+    public var others: [Profile] { profiles.filter { !$0.isCurrent } }
     public private(set) var step = Step.choose
     public private(set) var pin = ""
     public var password = "" { didSet { if !password.isEmpty, !waits { said = nil } } }
@@ -91,9 +92,21 @@ public final class ProfilesModel {
     public var isLoading: Bool { answer.isNull && failure == nil }
     public var canAdd: Bool { answer["canAdd"].isTrue && !child }
     public var canSignOut: Bool { answer["canSignOut"].isTrue }
-    private var canRemove: Bool { answer["canRemove"].isTrue && !child }
+    public var canSignOutInMenu: Bool { answer.isNull ? !child : answer["canSignOut"].isTrue }
+    public var canRemove: Bool { answer["canRemove"].isTrue && !child }
     private var waits: Bool { wait > 0 }
     public var canSend: Bool { !waits }
+    public var canConfirm: Bool {
+        guard canSend else { return false }
+        switch step {
+        case .confirm: return true
+        case .pin: return !pin.isEmpty
+        case .password: return !password.isEmpty
+        case .code:
+            return !password.isEmpty && !code.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .choose, .busy: return false
+        }
+    }
     public var error: String? { said }
 
     /// Where the focus belongs among the accounts.
@@ -180,7 +193,7 @@ public final class ProfilesModel {
 
     /// Sends what was typed, or the answer to the question.
     public func confirm() {
-        guard canSend else { return }
+        guard canConfirm else { return }
         switch step {
         case .choose, .busy: break
         case .confirm(let one): send(one, true, [:])

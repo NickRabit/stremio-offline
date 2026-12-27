@@ -15,6 +15,7 @@ public struct Account: Equatable, Sendable {
     public var knowsDevice: Bool { raw["deviceCredential"].isTrue }
     /// The picture of the account opens the profiles; everybody else gets the settings.
     public var opensProfiles: Bool { canSwitch || isChild }
+    public var opensSettings: Bool { !isChild }
     public func with(avatar: JSON) -> Account { Account(raw.with("avatar", avatar)) }
     public var isChild: Bool { raw["child"].isTrue }
     public var canSwitch: Bool { raw["canSwitch"].isTrue }

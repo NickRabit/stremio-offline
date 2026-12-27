@@ -63,6 +63,17 @@ import XCTest
         XCTAssertGreaterThan(settings, 0)
     }
 
+    func testChangingTheServerInsideKeepsTheOldSessionUntilTheNewSignInFinishes() async throws {
+        let (made, choices) = entrance(server: base)
+        let session = try await prepareInside(made)
+        made.changeServer()
+        guard case .signIn(let model) = made.place else { return XCTFail("did not ask for an address") }
+        XCTAssertEqual(model.server, base)
+        XCTAssertEqual(session.client.address.base, base)
+        XCTAssertEqual(choices["server"], base)
+        XCTAssertTrue(session.client.signedIn)
+    }
+
     func testEntranceHandsTheStatusToTheFirstSession() async throws {
         saved("a")
         server.on("GET /api/status", ["status": "ok", "version": "7.4", "restricted": true, "searchEverywhere": true, "internet": "offline"])

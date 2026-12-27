@@ -3,6 +3,8 @@ import Observation
 import OfflineCore
 
 public struct ServerInfo: Equatable, Sendable {
+    public enum Reachability: Equatable, Sendable { case online, noInternet, offline }
+
     public let version: String
     public let restricted: Bool
     public let searchesEverywhere: Bool
@@ -21,6 +23,10 @@ public struct ServerInfo: Equatable, Sendable {
 
     func away(_ value: Bool) -> ServerInfo {
         ServerInfo(version: version, restricted: restricted, searchesEverywhere: searchesEverywhere, internet: internet, away: value)
+    }
+
+    public var reachability: Reachability {
+        away ? .offline : !internet ? .noInternet : .online
     }
 }
 
@@ -42,6 +48,9 @@ public struct ServerInfo: Equatable, Sendable {
     @ObservationIgnored public var cookiesChanged: () -> Void
 
     public var restricted: Bool { server.restricted }
+    public var canJoinParty: Bool { !restricted }
+    public var canChangeAvatar: Bool { !restricted }
+    public var signsOutWithoutProfiles: Bool { !account.canSwitch }
 
     @ObservationIgnored var again: (_ toLanguage: Bool) -> Void = { _ in }
     @ObservationIgnored var ended: (Ending) -> Void = { _ in }

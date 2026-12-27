@@ -23,6 +23,9 @@ public final class SignInModel {
     public private(set) var error: String?
     public private(set) var pairing = Pairing.idle
     public private(set) var asksCode = false
+    public var isReady: Bool {
+        if case .found = check { true } else { false }
+    }
     /// The field a sign-in was sent without.
     public private(set) var missing: Field?
 

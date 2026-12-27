@@ -28,6 +28,23 @@ import XCTest
         XCTAssertEqual(secure.cookiesForWeb().first { $0.name == Client.sessionCookie }?.isSecure, true)
     }
 
+    func testAccountCapabilitiesComeFromTheSessionAndAccount() {
+        let restricted = Session(makeClient(server, store: store),
+                                 Account(["username": "ada", "child": true, "canSwitch": true]),
+                                 phoneTexts(), restricted: true)
+        XCTAssertFalse(restricted.canJoinParty)
+        XCTAssertFalse(restricted.canChangeAvatar)
+        XCTAssertFalse(restricted.signsOutWithoutProfiles)
+        XCTAssertFalse(restricted.account.opensSettings)
+
+        let adult = Session(makeClient(server, store: store),
+                            Account(["username": "ada"]), phoneTexts())
+        XCTAssertTrue(adult.canJoinParty)
+        XCTAssertTrue(adult.canChangeAvatar)
+        XCTAssertTrue(adult.signsOutWithoutProfiles)
+        XCTAssertTrue(adult.account.opensSettings)
+    }
+
     func testPageCookiesReplaceOnlyMatchingHostsAndOutdateAnAnswerAlreadyOnItsWay() async {
         store.kept["http://tv.test:8090"] = ["stremio_offline_session": "old", "stremio_offline_device": "d"]
         let client = makeClient(server, store: store)
@@ -163,6 +180,7 @@ import XCTest
         XCTAssertTrue(session.server.searchesEverywhere)
         XCTAssertFalse(session.server.internet)
         XCTAssertFalse(session.server.away)
+        XCTAssertEqual(session.server.reachability, .noInternet)
 
         server.on("GET /api/status", ["status": "ok", "version": "3", "restricted": true, "searchEverywhere": false, "internet": "online"])
         await session.readServer()
@@ -171,6 +189,7 @@ import XCTest
         XCTAssertTrue(session.restricted)
         XCTAssertFalse(session.server.searchesEverywhere)
         XCTAssertTrue(session.server.internet)
+        XCTAssertEqual(session.server.reachability, .online)
         XCTAssertEqual(restarted, 1)
 
         server.fail("GET /api/status")
@@ -178,6 +197,7 @@ import XCTest
         XCTAssertFalse(session.server.away, "one lost request alone is no outage")
         await session.readServer()
         XCTAssertTrue(session.server.away)
+        XCTAssertEqual(session.server.reachability, .offline)
         XCTAssertEqual(session.server.version, "3", "a miss keeps the last known server")
         XCTAssertTrue(session.server.internet)
     }

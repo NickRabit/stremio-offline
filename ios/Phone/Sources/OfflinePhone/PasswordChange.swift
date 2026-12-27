@@ -11,6 +11,7 @@ import OfflineCore
     public private(set) var busy = false
     public private(set) var error: String?
     public let needsCode: Bool
+    public let name: String
 
     private let client: Client
     private let account: Account
@@ -21,6 +22,7 @@ import OfflineCore
     public init(_ client: Client, account: Account, texts: Texts, leave: (() -> Void)? = nil,
                 done: @escaping (Client, Account) -> Void) {
         (self.client, self.account, self.texts, self.leave, finished) = (client, account, texts, leave, done)
+        name = account.name
         needsCode = account.raw["twoFactor"].isTrue
     }
 

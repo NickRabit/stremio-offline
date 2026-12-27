@@ -102,6 +102,7 @@ import XCTest
         let account = Account(["username": "ada", "role": "admin", "mustChangePassword": true, "twoFactor": true])
         var landed: Account?
         let model = PasswordChange(makeClient(server), account: account, texts: phoneTexts()) { _, next in landed = next }
+        XCTAssertEqual(model.name, "ada")
         model.currentPassword = "old"
         model.newPassword = "12345"
         model.repeatedPassword = "different"
@@ -204,5 +205,41 @@ import XCTest
         server.release("POST /api/auth/two-factor/enable")
         await first
         XCTAssertEqual(server.bodies("POST /api/auth/two-factor/enable").count, 1)
+    }
+
+    func testProfileRemovalEligibilityIsPublishedOnlyAfterTheAnswerAllowsIt() async {
+        server.on("GET /api/profiles", [
+            "profiles": [["id": "a", "username": "Ada", "current": true],
+                         ["id": "b", "username": "Ben", "unlock": "pin"]],
+            "canAdd": true, "canSignOut": true, "canRemove": true,
+        ])
+        let model = ProfilesModel(makeClient(server), phoneTexts()) {}
+        XCTAssertFalse(model.canRemove)
+        XCTAssertFalse(model.canSignOut)
+        XCTAssertTrue(model.canSignOutInMenu)
+        await model.load()
+        XCTAssertTrue(model.canRemove)
+        XCTAssertEqual(model.others.map(\.name), ["Ben"])
+        model.choose(model.others[0])
+        XCTAssertFalse(model.canConfirm)
+        model.press(1)
+        XCTAssertTrue(model.canConfirm)
+        model.usePassword()
+        XCTAssertFalse(model.canConfirm)
+        model.password = "secret"
+        XCTAssertTrue(model.canConfirm)
+
+        let child = ProfilesModel(makeClient(server), phoneTexts(), child: true) {}
+        XCTAssertFalse(child.canSignOutInMenu)
+        await child.load()
+        XCTAssertFalse(child.canRemove)
+    }
+
+    func testSignInReadinessFollowsTheCheckedServer() async {
+        let model = SignInModel(server: "http://tv.test:8090", phoneTexts(),
+                                make: { [self] address in Client(address, transport: server) }) { _, _ in }
+        XCTAssertFalse(model.isReady)
+        await model.look()
+        XCTAssertTrue(model.isReady)
     }
 }

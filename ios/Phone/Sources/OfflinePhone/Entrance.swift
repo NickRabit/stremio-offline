@@ -96,8 +96,14 @@ public protocol Choices {
 
     /// Opens another address from the offline page.
     public func changeServer() {
-        guard case .offline = place else { return }
-        ask(server: choices["server"] ?? "")
+        switch place {
+        case .offline:
+            ask(server: choices["server"] ?? "")
+        case .inside(let session):
+            ask(server: session.client.address.base)
+        default:
+            break
+        }
     }
 
     /// Adds an account without discarding the one that was here if this is left unfinished.

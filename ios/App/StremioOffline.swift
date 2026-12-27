@@ -1,0 +1,97 @@
+import AVFoundation
+import OfflineCore
+import OfflinePhone
+import SwiftUI
+import UIKit
+
+@main
+struct StremioOffline: App {
+    @State private var entrance: Entrance
+    private let choices: Choices
+
+    init() {
+        Words.use()
+        try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+
+        let choices = Choices()
+        let store = SessionKeys()
+        #if DEBUG
+        let environment = ProcessInfo.processInfo.environment
+        if let server = environment["ATV_SERVER"], let address = Address(server),
+           let cookies = environment["ATV_COOKIES"] {
+            choices["server"] = address.base
+            store.save(address.base, Dictionary(cookies.components(separatedBy: "; ").compactMap { pair in
+                guard let equal = pair.firstIndex(of: "=") else { return nil }
+                return (String(pair[..<equal]), String(pair[pair.index(after: equal)...]))
+            }, uniquingKeysWith: { $1 }))
+        }
+        #endif
+
+        let defaults = UserDefaults.standard
+        let device = DeviceChoices(
+            model: UIDevice.current.model,
+            read: { defaults.string(forKey: $0) },
+            write: { key, value in
+                if let value { defaults.set(value, forKey: key) } else { defaults.removeObject(forKey: key) }
+            })
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
+        let model = UIDevice.current.userInterfaceIdiom == .pad ? "Pad" : "Phone"
+        let agent = "StremioOffline\(model)/\(version)"
+        self.choices = choices
+        _entrance = State(initialValue: Entrance(
+            store: store, choices: choices,
+            language: Locale.preferredLanguages.first ?? "en",
+            make: { address in
+                Client(address, transport: Web(agent: agent), store: store, device: device)
+            }))
+    }
+
+    var body: some Scene {
+        WindowGroup {
+            EntranceView(entrance: entrance, choices: choices)
+                .preferredColorScheme(.dark)
+        }
+    }
+}
+
+private struct EntranceView: View {
+    let entrance: Entrance
+    let choices: Choices
+
+    var body: some View {
+        Group {
+            switch entrance.place {
+            case .opening:
+                ZStack {
+                    Look.pageBackground
+                    LookSpinner()
+                }
+            case .offline(let address):
+                OfflinePage(address: address, texts: entrance.texts,
+                            retry: { Task { await entrance.open() } },
+                            changeServer: { entrance.changeServer() })
+            case .signIn(let model):
+                SignInPage(model: model, texts: entrance.texts)
+            case .firstRun(let model):
+                FirstRunPage(model: model)
+            case .password(let model):
+                PasswordChangePage(model: model, texts: entrance.texts,
+                                   signOut: { Task { await entrance.signOut() } })
+            case .secondFactor(let model):
+                SecondFactorPage(model: model, texts: entrance.texts,
+                                 signOut: { Task { await entrance.signOut() } })
+            case .chooser(let model):
+                ProfilesPage(model: model, texts: entrance.texts,
+                             base: choices["server"] ?? "", fullPage: true,
+                             signOutDevice: { Task { await entrance.signOutDevice() } },
+                             addAccount: { entrance.addAccount() })
+            case .inside(let session):
+                InsideFrame(entrance: entrance, session: session, choices: choices)
+                    .id(ObjectIdentifier(session))
+            }
+        }
+        .onAppear {
+            Task { await entrance.open() }
+        }
+    }
+}
