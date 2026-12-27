@@ -81,7 +81,7 @@ describe("interface scale", () => {
     // A roomy desktop window at the standard size.
     expect(viewportConditions(1920, 1080)).toEqual(["wide-1100", "wide-1920"]);
     // The same window at 150 % holds 1280x720 of layout, so it compacts like that window would.
-    expect(viewportConditions(1280, 720)).toEqual(["wide-short", "catalog-tight", "catalog-compact", "narrow-1300", "wide-1100", "short-880", "catalog-tablet"]);
+    expect(viewportConditions(1280, 720)).toEqual(["wide-short", "catalog-tight", "catalog-compact", "narrow-1300", "wide-1100", "short-880", "sidebar-short", "catalog-tablet"]);
     expect(viewportConditions(1024, 640)).toContain("landscape-short");
     // iPad mini and iPad Air in landscape; not a desktop, a portrait tablet or a phone.
     expect(viewportConditions(1133, 744)).toContain("catalog-tablet");

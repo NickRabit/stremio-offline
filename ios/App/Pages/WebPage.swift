@@ -119,6 +119,11 @@ final class WebBrowser: NSObject, ObservableObject {
         }
     }
 
+    /// A tap on the bars is a tap beside whatever menu the web has open.
+    func closeMenus() {
+        webView.evaluateJavaScript("document.body.click()")
+    }
+
     func toggleSidebar() {
         webView.evaluateJavaScript("window.dispatchEvent(new CustomEvent(\"stremio-offline-sidebar\"))")
     }

@@ -35,6 +35,14 @@ it("stays on the tile's right edge when there is room", async () => {
   expect((await open(40)).className).toBe("browse-actions home-actions");
 });
 
+it("scrolls to itself when opened at the bottom edge", async () => {
+  const seen: unknown[] = [];
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", { configurable: true, value(this: HTMLElement, how: unknown) { seen.push([this.className, how]); } });
+  await open(40);
+  Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+  expect(seen).toEqual([["browse-actions home-actions", { block: "nearest", inline: "nearest" }]]);
+});
+
 it("closes on Escape, returning to its trigger, and on a click outside the tile", async () => {
   const onClose = vi.fn();
   const behind = vi.fn();

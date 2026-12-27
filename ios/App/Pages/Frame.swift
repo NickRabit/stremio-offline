@@ -52,7 +52,7 @@ struct InsideFrame: View {
                     .ignoresSafeArea()
                 ZStack(alignment: .topLeading) {
                     besideWeb.padding(mode.bars(sidebar(window)))
-                    navigationBars(window: window, mode: mode, navigation: navigation, above: safe.top)
+                    navigationBars(window: window, mode: mode, navigation: navigation, safe: safe)
                     if moreOpen { moreOverlay(geometry: size, mode: mode, navigation: navigation) }
                     if accountOpen { accountOverlay(geometry: size, mode: mode) }
                 }
@@ -64,6 +64,7 @@ struct InsideFrame: View {
         .ignoresSafeArea(.keyboard)
         .background { if playing { Color.black.ignoresSafeArea() } else { Look.pageBackground } }
         .onChange(of: collapsed) { _, collapsed in choices["sidebar-collapsed"] = collapsed ? "1" : "0" }
+        .onChange(of: moreOpen || accountOpen) { _, open in if open { browser.closeMenus() } }
         .onChange(of: browser.cover) { _, cover in
             if cover != nil { (moreOpen, accountOpen) = (false, false) }
         }
@@ -93,12 +94,12 @@ struct InsideFrame: View {
     }
 
     private func navigationBars(window: CGSize, mode: LayoutMode, navigation: Navigation,
-                                above: CGFloat) -> some View {
+                                safe: EdgeInsets) -> some View {
         let folded = browser.folded && mode != .tablet
         return VStack(spacing: 0) {
-            topBar(geometry: window, mode: mode, navigation: navigation)
+            topBar(geometry: window, mode: mode, navigation: navigation, safe: safe)
                 .modifier(Veil(cover: browser.cover))
-                .offset(y: folded ? -mode.top - above : 0)
+                .offset(y: folded ? -mode.top - safe.top : 0)
                 .accessibilityHidden(folded)
                 .zIndex(1)
             switch mode {
@@ -162,7 +163,8 @@ struct InsideFrame: View {
     }
 
     @ViewBuilder
-    private func topBar(geometry: CGSize, mode: LayoutMode, navigation: Navigation) -> some View {
+    private func topBar(geometry: CGSize, mode: LayoutMode, navigation: Navigation,
+                        safe: EdgeInsets) -> some View {
         let inset: CGFloat = mode == .tablet ? 28 : mode == .landscape ? 14 : 15
         HStack(spacing: mode == .tablet ? 14 : 8) {
             Button {
@@ -204,7 +206,8 @@ struct InsideFrame: View {
                 .accessibilityValue(session.account.name)
             }
         }
-        .padding(.horizontal, inset)
+        .padding(.leading, max(inset - safe.leading, 0))
+        .padding(.trailing, max(inset - safe.trailing, 0))
         .frame(height: mode.top)
         .background(Color(rgb: 0x0b0e13, alpha: 0.91))
         .background(.ultraThinMaterial)
@@ -299,29 +302,17 @@ struct InsideFrame: View {
     }
 
     private func bottomBar(navigation: Navigation) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 0) {
             ForEach(navigation.bar, id: \.self) { page in
-                compactItem(page, selected: selected == page)
+                compactItem(page.icon, session.texts(page.title), badge: browser.bars.badge(page),
+                            on: selected == page) { select(page) }
             }
             if !navigation.more.isEmpty {
-                Button {
+                compactItem(.moreHorizontal, session.texts("nav_more"), badge: browser.bars.following,
+                            on: litMore(navigation)) {
                     moreOpen.toggle()
                     accountOpen = false
-                } label: {
-                    VStack(spacing: 3) {
-                        IconView(icon: .moreHorizontal, size: 19,
-                                 color: litMore(navigation) ? Shade.text.color : Shade.muted.color)
-                            .overlay(alignment: .topLeading) { Badge(count: browser.bars.following, small: true).fixedSize().offset(x: 18, y: -5) }
-                        Text(session.texts("nav_more"))
-                            .font(Look.font(10, .bold, relativeTo: .caption2))
-                            .lineLimit(2)
-                    }
-                    .foregroundStyle(litMore(navigation) ? Shade.text.color : Shade.muted.color)
-                    .frame(maxWidth: .infinity, minHeight: 43)
-                    .modifier(Lit(on: litMore(navigation), edge: .bottom))
                 }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel(session.texts("nav_more"))
             }
         }
         .padding(.horizontal, 8)
@@ -331,81 +322,83 @@ struct InsideFrame: View {
         .overlay(alignment: .top) { Shade.line.color.frame(height: 1) }
     }
 
-    private func compactItem(_ page: Page, selected active: Bool) -> some View {
-        Button {
-            select(page)
-        } label: {
+    private func compactItem(_ icon: Icon, _ title: String, badge: Int, on: Bool,
+                             action: @escaping () -> Void) -> some View {
+        Button(action: action) {
             VStack(spacing: 3) {
-                IconView(icon: page.icon, size: 19, color: active ? Shade.text.color : Shade.muted.color)
-                    .overlay(alignment: .topLeading) { Badge(count: browser.bars.badge(page), small: true).fixedSize().offset(x: 18, y: -5) }
-                Text(session.texts(page.title))
+                IconView(icon: icon, size: 19, color: on ? Shade.text.color : Shade.muted.color)
+                    .overlay(alignment: .topLeading) {
+                        Badge(count: badge, small: true).fixedSize().offset(x: 18, y: -5)
+                    }
+                Text(title)
                     .font(Look.font(10, .bold, relativeTo: .caption2))
                     .lineLimit(2)
                     .multilineTextAlignment(.center)
             }
-            .foregroundStyle(active ? Shade.text.color : Shade.muted.color)
+            .foregroundStyle(on ? Shade.text.color : Shade.muted.color)
             .frame(maxWidth: .infinity, minHeight: 43)
-            .modifier(Lit(on: active, edge: .bottom))
+            .modifier(Lit(on: on, edge: .bottom))
+            .frame(maxHeight: .infinity)
+            .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel(session.texts(page.title))
-        .accessibilityAddTraits(active ? .isSelected : [])
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func rail(navigation: Navigation) -> some View {
-        ScrollView {
-            VStack(spacing: 0) {
-                ForEach(navigation.bar, id: \.self) { page in
-                    Button {
-                        select(page)
-                    } label: {
-                        VStack(spacing: 1) {
-                            IconView(icon: page.icon, size: 18,
-                                     color: selected == page ? Shade.text.color : Shade.muted.color)
-                                .overlay(alignment: .topLeading) { Badge(count: browser.bars.badge(page), small: true).fixedSize().offset(x: 18, y: -5) }
-                            Text(session.texts(page.title))
-                                .font(Look.font(9.5, .bold, relativeTo: .caption2))
-                                .lineLimit(1)
-                        }
-                        .foregroundStyle(selected == page ? Shade.text.color : Shade.muted.color)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .modifier(Lit(on: selected == page, edge: .leading))
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(navigation.bar, id: \.self) { page in
+                        railItem(page.icon, session.texts(page.title), badge: browser.bars.badge(page),
+                                 on: selected == page) { select(page) }
                     }
-                    .buttonStyle(PressStyle())
-                    .accessibilityLabel(session.texts(page.title))
-                }
-                if !navigation.more.isEmpty {
-                    Button {
-                        moreOpen.toggle()
-                        accountOpen = false
-                    } label: {
-                        VStack(spacing: 1) {
-                            IconView(icon: .moreHorizontal, size: 18,
-                                     color: litMore(navigation) ? Shade.text.color : Shade.muted.color)
-                                .overlay(alignment: .topLeading) { Badge(count: browser.bars.following, small: true).fixedSize().offset(x: 18, y: -5) }
-                            Text(session.texts("nav_more"))
-                                .font(Look.font(9.5, .bold, relativeTo: .caption2))
-                                .lineLimit(1)
+                    if !navigation.more.isEmpty {
+                        railItem(.moreHorizontal, session.texts("nav_more"), badge: browser.bars.following,
+                                 on: litMore(navigation)) {
+                            moreOpen.toggle()
+                            accountOpen = false
                         }
-                        .foregroundStyle(litMore(navigation) ? Shade.text.color : Shade.muted.color)
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .modifier(Lit(on: litMore(navigation), edge: .leading))
                     }
-                    .buttonStyle(PressStyle())
-                    .accessibilityLabel(session.texts("nav_more"))
                 }
+                .padding(.horizontal, 5)
+                .padding(.vertical, 5)
+                .frame(minHeight: geometry.size.height)
             }
-            .padding(.horizontal, 5)
-            .padding(.vertical, 5)
+            .scrollBounceBehavior(.basedOnSize)
         }
         .frame(width: LayoutMode.rail)
         .background(Look.sidebar)
         .overlay(alignment: .trailing) { Shade.line.color.frame(width: 1).ignoresSafeArea(edges: .bottom) }
     }
 
+    private func railItem(_ icon: Icon, _ title: String, badge: Int, on: Bool,
+                          action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 1) {
+                IconView(icon: icon, size: 18, color: on ? Shade.text.color : Shade.muted.color)
+                    .overlay(alignment: .topLeading) {
+                        Badge(count: badge, small: true).fixedSize().offset(x: 18, y: -5)
+                    }
+                Text(title)
+                    .font(Look.font(9.5, .bold, relativeTo: .caption2))
+                    .lineLimit(1)
+            }
+            .foregroundStyle(on ? Shade.text.color : Shade.muted.color)
+            .frame(maxWidth: .infinity, minHeight: 44, maxHeight: .infinity)
+            .modifier(Lit(on: on, edge: .leading))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
     @ViewBuilder
     private func sidebar(geometry: CGSize, navigation: Navigation) -> some View {
         let narrow = narrow(geometry)
+        // As the web: the menu goes before the addon count.
+        let short = geometry.height / browser.bars.scale <= 770
         VStack(spacing: 0) {
             ScrollView {
                 VStack(spacing: 6) {
@@ -479,7 +472,7 @@ struct InsideFrame: View {
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel(session.texts(collapsed ? "app_expand_menu" : "app_collapse_menu"))
-                    if browser.bars.showsAddons, !collapsed { addonState }
+                    if browser.bars.showsAddons, !collapsed, !short { addonState }
                 }
                 .padding(.horizontal, collapsed ? 10 : 14)
                 .padding(.bottom, 24)

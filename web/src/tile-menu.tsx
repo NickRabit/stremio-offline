@@ -30,6 +30,8 @@ export function TileMenu({ className, role, onClose, children }: { className?: s
       if (element.getBoundingClientRect().left < bound.getBoundingClientRect().left) element.classList.add("browse-actions-start");
     };
     place();
+    // Opened on a tile at the bottom edge, all of it would lie below what is seen.
+    element.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     // The title chips arrive after the menu opens and widen it, so it is placed again whenever it grows.
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(place);
