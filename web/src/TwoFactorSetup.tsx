@@ -82,12 +82,12 @@ function TwoFactorQrStep({ secret, otpauthUri, onError }: {
     try { await copyText(groupSecret(secret)); }
     catch (caught) { onError(describeError(caught)); }
   };
-  return <>
+  return <div className="scan-block">
     {qr && <img className="two-factor-qr" src={"data:image/svg+xml;utf8," + encodeURIComponent(qr)} alt=""/>}
     <p className="identify-hint">{t("twoFactor.scan")}</p>
     <p className="two-factor-key">{t("twoFactor.key")} <code>{groupSecret(secret)}</code></p>
     <button type="button" onClick={() => void copyKey()}>{t("twoFactor.copyKey")}</button>
-  </>;
+  </div>;
 }
 
 function useSetupFlow(onFinished: () => void) {

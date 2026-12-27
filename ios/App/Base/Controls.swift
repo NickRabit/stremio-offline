@@ -103,6 +103,11 @@ struct LookField<Spot: Hashable>: View {
                 .foregroundStyle(Shade.text.color)
                 .textContentType(contentType)
                 .keyboardType(keyboard)
+                // A field that is being typed into keeps the keyboard it was opened with.
+                .onChange(of: keyboard) {
+                    focus.wrappedValue = nil
+                    Task { focus.wrappedValue = spot }
+                }
                 .textInputAutocapitalization(autocapitalization)
                 .autocorrectionDisabled(!autocorrection)
                 .submitLabel(returnKey)

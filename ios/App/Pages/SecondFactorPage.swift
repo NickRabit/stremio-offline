@@ -68,7 +68,9 @@ struct SecondFactorPage: View {
             Text(texts("two_factor_scan"))
                 .font(Look.font(12, relativeTo: .caption))
                 .foregroundStyle(Shade.muted.color)
+                .multilineTextAlignment(.center)
                 .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity)
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 Text(texts("two_factor_key"))
                     .font(Look.font(13))
@@ -78,6 +80,7 @@ struct SecondFactorPage: View {
                     .foregroundStyle(Shade.text.color)
                     .textSelection(.enabled)
             }
+            .frame(maxWidth: .infinity)
             LookButton(title: texts("two_factor_copy_key"), icon: .copy, kind: .link) {
                 UIPasteboard.general.string = model.groupedKey
             }

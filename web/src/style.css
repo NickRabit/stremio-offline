@@ -735,7 +735,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .pair-facts dt{color:var(--muted)}
 .pair-facts dd{margin:0;min-width:0;overflow-wrap:anywhere;font-weight:600}
 .pair-device-code{display:block;text-align:center;padding:16px 12px;border:1px solid var(--line);border-radius:10px;background:#0b1018;color:var(--text);font-size:clamp(22px,calc(7vw / var(--ui-scale, 1)),34px);font-weight:800;letter-spacing:.16em}
-.phone-sign-in{display:grid;gap:12px;min-width:0}.phone-sign-in-qr{justify-self:center;width:200px;height:200px}.phone-sign-in .pair-facts{justify-self:center}
+.phone-sign-in{display:grid;gap:12px;min-width:0;text-align:center}.phone-sign-in-qr{justify-self:center;width:200px;height:200px}.phone-sign-in .pair-facts{justify-self:center}
 .identify-row{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px;align-items:end}
 .identify-type{border:0;padding:0;margin:0;display:flex;gap:6px;min-width:0}
 .identify-type legend,.identify-field>span{font-size:10px;color:var(--muted);padding:0;margin-bottom:6px}
@@ -3781,6 +3781,7 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .two-factor-apps li>button{grid-column:2;grid-row:1/4}
 .two-factor-key{margin:0;font-size:13px}
 .two-factor-key code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;overflow-wrap:anywhere}
+.scan-block{display:grid;gap:12px;justify-items:center;text-align:center;font-size:13px}.scan-block>p{margin:0}.scan-block a{color:var(--accent2)}
 .two-factor-qr{display:block;width:180px;height:180px;padding:8px;border-radius:8px;background:#fff}
 
 /* Landscape tablet (catalog-tablet, ui-scale.ts): the detail runs the full height of the view

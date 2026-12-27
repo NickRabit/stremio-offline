@@ -75,6 +75,18 @@ final class WebBrowser: NSObject, ObservableObject {
 
         messageBridge = MessageBridge(owner: self)
         configuration.userContentController.add(messageBridge, name: "stremioOffline")
+        if let left = session.recoveryLeft, left <= 3,
+           let words = try? JSONEncoder().encode(session.texts.count("auth_recovery_low", left)) {
+            // The web shows this once after its own sign-in; here the app has signed in.
+            let script = """
+            if (!sessionStorage.getItem("app-notice")) {
+              sessionStorage.setItem("app-notice", "1");
+              sessionStorage.setItem("two-factor-notice", \(String(decoding: words, as: UTF8.self)));
+            }
+            """
+            configuration.userContentController.addUserScript(
+                WKUserScript(source: script, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        }
         cookieBridge = CookieBridge(owner: self)
         dataStore.httpCookieStore.add(cookieBridge)
         webView.navigationDelegate = self

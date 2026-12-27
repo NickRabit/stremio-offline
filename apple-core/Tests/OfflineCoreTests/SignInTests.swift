@@ -216,4 +216,16 @@ import XCTest
         XCTAssertEqual(server.bodies("POST /api/auth/login").first?["remember"], false)
         XCTAssertEqual(page.recoveryLeft, 2)
     }
+
+    func testANameIsNeverAnsweredWithTheAccountThatWasHereBefore() async {
+        let store = MemoryStore()
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "old", "stremio_offline_device": "d1"]
+        server.on("GET /api/status", ["status": "ok", "version": "0.9.2"])
+        server.on("GET /api/auth/me", ["username": "probe", "role": "admin"])
+        let page = SignInModel(server: "http://tv.test:8090", english, make: { Client($0, transport: self.server, store: store) }) { [weak self] in self?.entered.append($1.name) }
+        page.username = "Dana"
+        await page.signIn()
+        XCTAssertEqual(page.missing, .password)
+        XCTAssertEqual(entered, [])
+    }
 }

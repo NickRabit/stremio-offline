@@ -15,6 +15,10 @@ struct StremioOffline: App {
 
         let choices = Choices()
         let store = SessionKeys()
+        if choices["installed"] == nil {
+            store.forgetAll()
+            choices["installed"] = "1"
+        }
         #if DEBUG
         let environment = ProcessInfo.processInfo.environment
         if let server = environment["ATV_SERVER"], let address = Address(server),

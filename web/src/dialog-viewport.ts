@@ -55,7 +55,7 @@ export function useDialogViewport(ref: RefObject<HTMLElement | null>) {
       overlay.style.setProperty("--dialog-viewport-top", `${toCssPx(viewport.offsetTop)}px`);
       // The browser brought the field into view before the keyboard took this room away.
       const field = document.activeElement;
-      if (shrank && field && field !== overlay && overlay.contains(field)) field.scrollIntoView({ block: "center" });
+      if (shrank && field && field !== overlay && overlay.contains(field)) field.scrollIntoView?.({ block: "center" });
     };
     fit();
     viewport.addEventListener("resize", fit);

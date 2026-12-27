@@ -153,23 +153,20 @@ struct SignInPage: View {
         Text(texts("pair_phone"))
             .font(Look.font(18, .bold, relativeTo: .title3))
             .foregroundStyle(Shade.text.color)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
         switch model.pairing {
         case .waiting(let code, let link, let seconds, let blocked):
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .center, spacing: 16) {
-                    pairingCode(code, seconds: seconds, blocked: blocked)
-                    Spacer(minLength: 0)
-                    QrCanvas(text: link).frame(width: 128, height: 128)
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    QrCanvas(text: link).frame(width: 180, height: 180)
-                    pairingCode(code, seconds: seconds, blocked: blocked)
-                }
+            VStack(spacing: 12) {
+                QrCanvas(text: link).frame(width: 180, height: 180)
+                pairingCode(code, seconds: seconds, blocked: blocked)
+                Text(texts("pair_instructions"))
+                    .font(Look.font(12, relativeTo: .caption))
+                    .foregroundStyle(Shade.muted.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
-            Text(texts("pair_instructions"))
-                .font(Look.font(12, relativeTo: .caption))
-                .foregroundStyle(Shade.muted.color)
-                .fixedSize(horizontal: false, vertical: true)
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity)
         case .failed(let message):
             LookNotice(text: message, kind: .error)
         default:
@@ -192,7 +189,7 @@ struct SignInPage: View {
     }
 
     private func pairingCode(_ code: String, seconds: Int, blocked: Int?) -> some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(spacing: 9) {
             Text(code)
                 .font(.system(size: 34, weight: .heavy, design: .monospaced))
                 .tracking(2)

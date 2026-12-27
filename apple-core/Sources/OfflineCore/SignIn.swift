@@ -106,7 +106,8 @@ public final class SignInModel {
             let version = try await client.status()
             guard mine == self.turn else { return }
             self.check = .found(version)
-            if self.leave == nil, client.signedIn, let answer = try? await client.me() {
+            // An address alone lets in whoever is still signed in there; a name asks for that person.
+            if self.leave == nil, self.username.trimmed.isEmpty, client.signedIn, let answer = try? await client.me() {
                 guard mine == self.turn else { return }
                 let account = Account(answer)
                 if account.unfinished == "setup", let empty = self.empty {

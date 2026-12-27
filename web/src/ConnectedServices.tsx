@@ -236,12 +236,14 @@ export function TraktAccountCard(props: {
         ? <SettingsLoad failed={failed} onRetry={() => void loadOverview()}/>
         : pending
           ? <>
-            <p>{t("trakt.codeLead")}</p>
-            <code className="trakt-code">{pending.userCode}</code>
-            <p><a href={pending.verificationUrl} target="_blank" rel="noreferrer">{pending.verificationUrl}</a></p>
-            {qr && <img className="two-factor-qr phone-sign-in-qr" src={"data:image/svg+xml;utf8," + encodeURIComponent(qr)}
-              alt="" data-link={pending.verificationUrl}/>}
-            <p className="credentials-status" role="status">{t("trakt.waiting")}</p>
+            <div className="scan-block">
+              <p>{t("trakt.codeLead")}</p>
+              <code className="pair-device-code trakt-code">{pending.userCode}</code>
+              <p><a href={pending.verificationUrl} target="_blank" rel="noreferrer">{pending.verificationUrl}</a></p>
+              {qr && <img className="two-factor-qr phone-sign-in-qr" src={"data:image/svg+xml;utf8," + encodeURIComponent(qr)}
+                alt="" data-link={pending.verificationUrl}/>}
+              <p className="credentials-status" role="status">{t("trakt.waiting")}</p>
+            </div>
             {!restricted && <div className="setting-actions">
               <button type="button" disabled={busy} onClick={() => void cancel()}>{t("common.cancel")}</button>
             </div>}

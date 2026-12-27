@@ -10,6 +10,11 @@ struct SessionKeys: SessionStore {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: base]
     }
 
+    /// The keychain outlives a deleted app; its accounts must not come back with a new one.
+    func forgetAll() {
+        SecItemDelete([kSecClass: kSecClassGenericPassword, kSecAttrService: service] as CFDictionary)
+    }
+
     func load(_ base: String) -> [String: String] {
         var found: CFTypeRef?
         guard SecItemCopyMatching(query(base).merging([kSecReturnData: true]) { $1 } as CFDictionary, &found) == errSecSuccess,
