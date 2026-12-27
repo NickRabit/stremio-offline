@@ -1,8 +1,8 @@
 # Apple TV client: specification
 
-Status: in development, not released. Written on 2026-12-26 against 0.9.2, after trials of the
-system player on a Mac. Nothing has run on an Apple TV yet. This file owns the scope and the
-contracts of the client in [`apple-tv/`](../apple-tv/).
+Status: in development, not released. Every page of the Android TV app has its counterpart and
+runs in the tvOS 26.5 simulator against a server of ours. Nothing has run on a real Apple TV yet.
+This file owns the scope and the contracts of the client in [`apple-tv/`](../apple-tv/).
 
 ## Outcome
 
@@ -171,7 +171,7 @@ Rail: Search, Home, Catalogue, Library, Continue watching, Favourites, Lists, Do
 | --- | --- | --- |
 | Click | Opens or chooses | OK |
 | Hold the click | The menu of a card | Long OK |
-| Back (Menu) | One level back, then the rail, then leaves the app | Back |
+| Back (Menu) | One level back, then the rail, then leaves the app | Back, which asks once more on the rail |
 | Play/Pause | Plays the title in focus, pauses the film | Play/Pause |
 | Swipe or ring | Moves the focus, seeks in the film | D-pad |
 
@@ -183,7 +183,19 @@ Rail: Search, Home, Catalogue, Library, Continue watching, Favourites, Lists, Do
 | DTS and TrueHD are stereo, Dolby Vision is HDR10, ASS is plain text | The conversion on the server |
 | No own update panel, no APK | tvOS installs apps only from TestFlight, the App Store or Xcode |
 | Leaving the app is one press of Back on the rail, without the question | tvOS wants Back at the top level to lead to its home screen |
-| No voice listening of our own | The keyboard of tvOS has dictation built in |
+| The microphone button of the search is missing | The keyboard of tvOS has dictation built in |
+| The search starts when the keyboard closes, not while somebody types | The keyboard of tvOS covers the whole screen |
+| The search opened from the catalogue, a library or a folder lies over the page | The page under it keeps its place |
+| The page needs a server with the common search; the older way of searching is not carried over | The app is new, so no older server has to be served |
+| A folder opened from Home covers the rail | Home stays as it was under it |
+| No louder speech and no limit of loudness | The system player offers no filter for the sound |
+| Watching together and Play on TV are missing | Possible later, see below |
+| No idle screen of our own | tvOS has its own screen saver |
+| "Report a problem" lists only requests that failed | The app keeps no other journal |
+| Skipped episodes can be walked onto in the list of what is saved | A list of tvOS skips no row in the middle |
+| A trailer opens in the YouTube app and is not offered without it | tvOS has no web page view |
+| When the actions of a title need two lines, the system picks the nearest button in the other one | tvOS moves the focus by position |
+| Changing the source of a title on a media server keeps the place | The Android app starts it over |
 
 ## How it is built
 
@@ -192,25 +204,22 @@ apple-tv/
   sync_tv.py        colours, icons and texts from the Android sources
   Core/             Swift package: server calls, data, rules; tests run on a Mac
   App/              the tvOS app: pages, player, focus
+  Walk/             tests that press the keys of the remote in a simulator
+  Support/          Info.plist
   StremioOffline.xcodeproj
 ```
 
-No outside package. Tests: `swift test` in `apple-tv/Core`, which also checks that the generated
-files are current.
+No outside package.
 
-## Steps
+| What | How |
+| --- | --- |
+| Rules | `swift test` in `apple-tv/Core`, on a Mac without a simulator. Also says when the generated files are out of date |
+| Playing | The same with `--filter LiveTests` and `ATV_SERVER` and `ATV_COOKIES` (a file with the session) set. Plays files of a running server with the system player |
+| Pages and focus | The `Walk` tests of the Xcode project in a tvOS simulator, with `TEST_RUNNER_ATV_SERVER` and `TEST_RUNNER_ATV_COOKIES` |
+| Pictures | `testTour` presses the keys in `TEST_RUNNER_ATV_TOUR` and keeps a picture for every `=name` |
 
-1. Base: generated colours, icons and texts, server calls, data and rules with tests.
-2. Sign-in, rail and Home.
-3. Title page with sources.
-4. Player with resume, tracks and subtitles.
-5. Catalogue, library, search and person.
-6. Continue watching, Favourites, Lists, Downloads.
-7. Settings, profiles.
-8. Extras of the player: next episode, skipping, sleep timer, play on TV, watching together.
-
-The first version worth showing is after step 4: sign in, Home with real rows, a title with its
-sources, one film played and resumed.
+A debug build started with `ATV_OPEN` opens a section (`library`) or a title (`movie/tt1254207`) at
+once.
 
 ## Only a real Apple TV can show
 
@@ -225,3 +234,4 @@ sources, one film played and resumed.
 
 - The embedded engine above.
 - Rows of the app on the tvOS home screen (Top Shelf).
+- Watching together and being the target of Play on TV.

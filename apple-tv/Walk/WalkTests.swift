@@ -47,15 +47,18 @@ import XCTest
         try open("series/tt7777100")
         see("To library")
         press(.down, .down, .right)
-        stands(on: "S01E08")
+        // Which season is open depends on what has been watched.
+        let card = app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true AND label MATCHES 'S[0-9]+E[0-9]+.*'")).firstMatch
+        XCTAssertTrue(card.waitForExistence(timeout: 5), "not on an episode among \(shown)")
+        let episode = String(card.label.prefix(6))
         remote.press(.select, forDuration: 1)
         see("Mark watched up to")
         press(.menu)
         gone("Mark watched up to")
-        stands(on: "S01E08")
+        stands(on: episode)
         press(.select)
         stands(on: "Play")
-        see("S01E08 · ")
+        see(episode + " · ")
     }
 
     func testBackClosesOnePanelAtATime() throws {
@@ -104,8 +107,9 @@ import XCTest
     func testHoldingAProfileAsksToRemoveIt() throws {
         guard let people = ProcessInfo.processInfo.environment["ATV_PEOPLE"] else { throw XCTSkip("no accounts given") }
         try open("home", cookies: people)
-        see("Search")
-        press(.menu, .down, .down, .down, .down, .down, .down, .down, .select)
+        // An empty Home leaves the focus on the rail.
+        stands(on: "Home")
+        press(.down, .down, .down, .down, .down, .down, .down, .select)
         see("Switch profile")
         remote.press(.select, forDuration: 1)
         see("Remove Filip")
@@ -156,6 +160,31 @@ import XCTest
         stands(on: "Type")
         press(.down)
         see("Remove")
+    }
+
+    func testBackFromAResultStaysOnTheRail() throws {
+        app.launchEnvironment["ATV_TYPED"] = "sintel"
+        try open("search")
+        see("Search everywhere")
+        press(.select)
+        see("2010")
+        press(.down, .left, .left, .left, .left, .down)
+        stands(on: "Sintel, 2010")
+        press(.menu)
+        stands(on: "Search")
+        Thread.sleep(forTimeInterval: 1)
+        stands(on: "Search")
+    }
+
+    func testBackFromALibraryOpenedInAllReturnsToAll() throws {
+        try open("library")
+        see("20 files")
+        press(.select)
+        see("Formats")
+        press(.menu)
+        stands(on: "20 files")
+        press(.up)
+        XCTAssertTrue(app.buttons["All"].exists)
     }
 
     func testAKnownServerIsTriedByItself() throws {

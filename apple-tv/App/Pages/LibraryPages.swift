@@ -96,17 +96,18 @@ struct LibraryPage: View {
         reading?.cancel()
         let depth = levels[half]?.count ?? 0
         reading = Task {
-            // Whoever has gone elsewhere meanwhile is not taken back.
-            func stays() -> Bool { !Task.isCancelled && model.filter == half && (levels[half]?.count ?? 0) == depth }
             // A folder with one film in it is that film.
             if case .way(.folder(let folder)) = level.target, let file = await folder.onlyFile(session.client) {
-                if stays() { opened = Opening(way: file, card: level.card) }
-            } else if stays() {
+                if !Task.isCancelled, isStill(half, depth) { opened = Opening(way: file, card: level.card) }
+            } else if !Task.isCancelled, isStill(half, depth) {
                 levels[half, default: []].append(level)
                 steps += 1
             }
         }
     }
+
+    /// Whoever has gone elsewhere while a folder was read is not taken back.
+    private func isStill(_ half: LibraryModel.Filter, _ depth: Int) -> Bool { model.filter == half && (levels[half]?.count ?? 0) == depth }
 
     private func open(_ card: Card) {
         guard let way = card.way else { return }
