@@ -407,8 +407,6 @@ struct RemoteCatcher: UIViewRepresentable {
 
         @objc private func swiped(_ swipe: UISwipeGestureRecognizer) { act(swipe.direction == .left ? .left(10) : .right(10)) }
 
-        private func step(_ seconds: TimeInterval) -> Double { seconds < 1 ? 10 : seconds < 3 ? 30 : seconds < 6 ? 60 : 120 }
-
         override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {
             guard let type = presses.first?.type else { return super.pressesBegan(presses, with: event) }
             switch type {
@@ -416,9 +414,9 @@ struct RemoteCatcher: UIViewRepresentable {
                 send(type, 10)
                 held?.timer.invalidate()
                 let since = Date()
-                held = (type, since, .scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
+                held = (type, since, .scheduledTimer(withTimeInterval: HeldArrow.every, repeats: true) { [weak self] _ in
                     let passed = Date().timeIntervalSince(since)
-                    MainActor.assumeIsolated { if passed > 0.5, let self { self.send(type, self.step(passed)) } }
+                    MainActor.assumeIsolated { if passed >= HeldArrow.pause, let self { self.send(type, HeldArrow.step(after: passed)) } }
                 })
             case .upArrow where vertical: act(.up)
             case .downArrow where vertical: act(.down)

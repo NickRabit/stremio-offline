@@ -197,6 +197,8 @@ import XCTest
         XCTAssertEqual(place(), start + 30, accuracy: 2, "three steps forward")
         press(.left)
         XCTAssertEqual(place(), start + 20, accuracy: 2, "one step back")
+        remote.press(.right, forDuration: 0.9)
+        XCTAssertGreaterThan(place(), start + 70, "held, it runs")
         press(.down)
         XCTAssertTrue(app.descendants(matching: .button).matching(NSPredicate(format: "hasFocus == true")).firstMatch.waitForExistence(timeout: 5), "Down leaves the bar among \(shown)")
     }

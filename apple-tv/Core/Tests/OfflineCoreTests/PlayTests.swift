@@ -993,6 +993,16 @@ private actor Waits {
         XCTAssertEqual(player.sound, 1)
     }
 
+    func testAHeldArrowMovesAsFarAsOnAndroid() {
+        func reached(_ held: Double) -> Double {
+            10 + stride(from: HeldArrow.pause, to: held, by: HeldArrow.every).reduce(0) { $0 + HeldArrow.step(after: $1) }
+        }
+        XCTAssertEqual(reached(0.4), 10, "a press is ten seconds")
+        XCTAssertEqual(reached(1), 110, accuracy: 30)
+        XCTAssertEqual(reached(3), 1310, accuracy: 90, "twenty minutes in three seconds")
+        XCTAssertGreaterThan(reached(7), 7000, "a whole film in seven")
+    }
+
     func testTheSleepTimerHoldsAnEpisodeThatWasOnItsWay() async {
         nonisolated(unsafe) var now = Date(timeIntervalSince1970: 0)
         server.on("DELETE /api/playback/p1", ["ok": true])
