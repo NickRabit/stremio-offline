@@ -1,7 +1,9 @@
 # Apple TV client: specification
 
-Status: in development, not released. Every page of the Android TV app has its counterpart and
-runs in the tvOS 26.5 simulator against a server of ours. Nothing has run on a real Apple TV yet.
+Status: built from the source, not offered for download. Every page of the Android TV app has its
+counterpart and runs in the tvOS 26.5 simulator against a server of ours. It has run on one real
+Apple TV 4K (2nd generation), where films play; what only such a device can show is
+[still open](#only-a-real-apple-tv-can-show).
 This file owns the scope and the contracts of the client in [`apple-tv/`](../apple-tv/).
 
 ## Outcome
@@ -50,17 +52,24 @@ framework accepts, not how an Apple TV performs.
 | MKV, HEVC + DTS or TrueHD | Cannot open | Remuxed, sound becomes AAC stereo |
 | MKV or WebM, AV1 or VP9 | Cannot open | Transcoded to H.264 |
 | AVI, Xvid | Cannot open | Transcoded to H.264 |
-| MP4 with HEVC tagged `hev1` | Sound without a picture, and no error | The remuxed copy is refused with `-12848`, so it is transcoded |
+| MP4 with HEVC tagged `hev1` | Sound without a picture, and no error | A remuxed copy may be refused with `-12848`, see below, and is transcoded then |
 
 What the client has to do because of it:
 
-- **Open the media playlist, not the master.** For HDR our master playlist lacks `VIDEO-RANGE`,
-  and AVPlayer refuses it with `-12927`. The media playlist next to it plays.
+- **Open the media playlist, not the master.** AVPlayer refuses our master playlist of a PQ film
+  with `-12927`. It would want both `VIDEO-RANGE` and `FRAME-RATE`, and with them it still refuses
+  the film on a screen without HDR (`-11868`). The media playlist next to it plays everywhere.
 - **Seek to the start explicitly.** The playlist of a running remux grows, and AVPlayer takes it
   for a live broadcast and starts near its end.
 - **Take the length from the server's answer.** The player reports none for a growing playlist.
 - **Notice a missing picture.** When the sound runs and no video size has arrived after a few
   seconds, the client asks the server for a conversion, once per play.
+- **Ask for a conversion after `-12848`.** It is not about the tag of the codec: FFmpeg 6.1 writes
+  an empty `sdtp` box when the source marks disposable pictures, and AVPlayer refuses the copy.
+- **Switch the television itself.** A player that is not the system's own page has to ask for the
+  picture mode. The range comes from the film once it is ready, the frame rate from the film or,
+  for a playlist, from `playing.frameRate` of the server's answer. tvOS follows it only when
+  Match Content is on in its settings, so the app has no switch of its own.
 - **Seek inside what the server has made**, and ask it to start again elsewhere for the rest.
 
 Cookies travel with both files and playlists (`AVURLAssetHTTPCookiesKey`), so no token has to
@@ -159,7 +168,8 @@ Each time, at the latest after 7 days, with the Apple TV awake:
 ```bash
 xcodebuild -project apple-tv/StremioOffline.xcodeproj -scheme StremioOffline -configuration Release \
   -destination "platform=tvOS,name=<Apple TV>" -derivedDataPath apple-tv/build/device \
-  -allowProvisioningUpdates DEVELOPMENT_TEAM=<team id> build
+  -allowProvisioningUpdates DEVELOPMENT_TEAM=<team id> \
+  MARKETING_VERSION="$(node -p "require('./package.json').version")" build
 xcrun devicectl device install app --device "<Apple TV>" \
   apple-tv/build/device/Build/Products/Release-appletvos/StremioOffline.app
 ```
@@ -222,6 +232,7 @@ Rail: Search, Home, Catalogue, Library, Continue watching, Favourites, Lists, Do
 | When the actions of a title need two lines, the system picks the nearest button in the other one | tvOS moves the focus by position |
 | Changing the source of a title on a media server keeps the place | The Android app starts it over |
 | A series that could not be read shows only that and a button | The Android app shows what the card knew, without episodes there is nothing to do with it |
+| A held series of a media server without a catalogue title can be marked as watched | The Android app offers the marks only for titles of the catalogue and own files |
 | Every page that failed reads again once the server answers | The Android app does so on the title, the catalogue and the library |
 
 ## How it is built
@@ -250,7 +261,7 @@ once.
 
 ## Only a real Apple TV can show
 
-- HDR and Dolby Vision on the television, and switching of the picture mode (Match Content).
+- HDR and Dolby Vision on the television, and whether the picture mode switches (Match Content).
 - Multichannel sound and Atmos through HDMI.
 - Whether large 4K files play without stops.
 - Which models decode AV1 in hardware.

@@ -395,6 +395,18 @@ import XCTest
         XCTAssertFalse(plain.canSave)
     }
 
+    /// Somebody watched on elsewhere while this television slept.
+    func testAPlaceIsReadAgainAfterTheAppWasAway() async {
+        film([good], position: ["position": 600, "duration": 6000])
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        server.on("GET /api/progress/movie:tt1", ["position": 3600, "duration": 6000])
+        page.returned()
+        page.start()
+        await until("plays") { self.orders.count == 1 }
+        XCTAssertEqual(orders[0].start, 3600)
+    }
+
     func testTellsWhenATitleCannotBeRead() async {
         let page = await page(.title(TitleRef("movie", "tt9"), nil, Origin()))
         XCTAssertEqual(page.phase, .failed(english("tv_load_error")))

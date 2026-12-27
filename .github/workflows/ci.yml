@@ -56,6 +56,8 @@ jobs:
       # image is out. Here it fails the pull request instead.
       - run: node scripts/check-versions.mjs
       - run: node --test scripts/check-versions.test.mjs
+      # The Apple TV app carries the texts, colours and icons of the Android TV app.
+      - run: python3 apple-tv/sync_tv.py --check
       - run: node --test scripts/media-server-spike.test.mjs
       - run: npm ci
         env:
