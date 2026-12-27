@@ -1852,9 +1852,11 @@ const tmdbProvider = (language: string, outcome?: { failed: boolean }): MetaProv
 /** The detail behind a binding: the same lookup, asking for the pictures as well. Only a
  *  title somebody just bound is read this way; the browsing paths leave the artwork to the
  *  catalogue so a tile does not change its face when TMDB happens to know the title. */
-const tmdbArtworkProvider = (language: string, outcome?: { failed: boolean }): MetaProvider | undefined => {
+const tmdbArtworkProvider = (language: string, outcome?: { failed: boolean }, runtime = false): MetaProvider | undefined => {
   const apiKey = store.settings().tmdbApiKey;
-  return apiKey ? (type, id, signal) => tmdbMeta(type, id, { apiKey, language, artwork: true }, undefined, signal, outcome) : undefined;
+  return apiKey ? (type, id, signal) => tmdbMeta(
+    type, id, { apiKey, language, artwork: true, ...(runtime ? { runtime: true } : {}) }, undefined, signal, outcome,
+  ) : undefined;
 };
 const tmdbConfigOf = (language: string): TmdbConfig | undefined => {
   const apiKey = store.settings().tmdbApiKey;
@@ -3877,7 +3879,7 @@ const libraryScan = new LibraryScan({
   candidates: libraryCandidates,
   // The scan's own lookups ask for the artwork as well: it is the pass that binds a title,
   // and the pictures it saves are the ones a tile shows from then on.
-  metadata: (addons, type, id, outcome) => metadata(addons, type, id, prefsOf().uiLanguage, tmdbArtworkProvider(prefsOf().uiLanguage, outcome), false, false, undefined, answering(outcome)),
+  metadata: (addons, type, id, outcome) => metadata(addons, type, id, prefsOf().uiLanguage, tmdbArtworkProvider(prefsOf().uiLanguage, outcome, true), false, false, undefined, answering(outcome)),
   nfo: {
     enabled: (libraryId) => readsNfo(libraryFor(store.libraries(), libraryId)),
     read: (unit) => nfoReader.read(unit),

@@ -18,6 +18,8 @@ export interface TmdbConfig {
   /** Adds the year and the original title to the detail, for a caller that checks which title
    *  it is. The catalogue owns both everywhere else. */
   identity?: boolean;
+  /** Keeps a movie's running time on the detail, for matching namesakes. */
+  runtime?: boolean;
 }
 
 const TMDB_API = "https://api.themoviedb.org/3";
@@ -1205,6 +1207,7 @@ interface TmdbDetail {
   overview?: string;
   release_date?: string; first_air_date?: string;
   poster_path?: string | null; backdrop_path?: string | null;
+  runtime?: number | null;
 }
 
 interface TmdbFind {
@@ -1663,6 +1666,8 @@ const toMetaItem = (type: string, id: string, detail: TmdbDetail, config: TmdbCo
     ...(nameLanguage ? { nameLanguage } : {}),
     ...(config.artwork ? artworkOf(detail) : {}),
     ...(config.identity ? identityOf(type, name, detail) : {}),
+    ...(config.runtime && type === "movie" && typeof detail.runtime === "number"
+      && Number.isFinite(detail.runtime) && detail.runtime > 0 ? { runtime: `${detail.runtime} min` } : {}),
   };
 };
 

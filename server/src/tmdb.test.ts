@@ -766,6 +766,26 @@ test("the year and the original title come only when they are asked for", async 
   assert.equal(identity?.originalTitle, "Inception");
 });
 
+test("a movie runtime comes from TMDB only when the caller asks for it", async () => {
+  const movie = async () => json({
+    id: 31410, title: "Inception", release_date: "2010-07-16",
+    runtime: 148, episode_run_time: [148],
+  });
+  const off = await tmdbMeta("movie", "tmdb:31410", config, movie);
+  assert.equal("runtime" in (off ?? {}), false);
+  const on = await tmdbMeta("movie", "tmdb:31410", { ...config, runtime: true }, movie);
+  assert.equal(on?.runtime, "148 min");
+
+  const invalid = await tmdbMeta("movie", "tmdb:31411", { ...config, runtime: true }, async () => json({
+    id: 31411, title: "Heat", runtime: 0, episode_run_time: [113],
+  }));
+  assert.equal("runtime" in (invalid ?? {}), false, "only a positive movie runtime is used");
+  const series = await tmdbMeta("series", "tmdb:1396", { ...config, runtime: true }, async () => json({
+    id: 1396, name: "Breaking Bad", runtime: 47, episode_run_time: [47],
+  }));
+  assert.equal("runtime" in (series ?? {}), false, "a series runtime is not copied as a film runtime");
+});
+
 test("a title search that failed says so to a caller that asks", async () => {
   clearTmdbSearchPause();
   const ask = async (fetchImpl: Parameters<typeof tmdbSearch>[3]) => {

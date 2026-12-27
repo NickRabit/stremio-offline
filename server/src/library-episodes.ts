@@ -37,7 +37,7 @@ function episodeTitle(relative: string): string | undefined {
 }
 
 /** Keep at most `limit` items, evenly spread across the list, endpoints included. */
-function spread<T>(items: T[], limit: number): T[] {
+export function spread<T>(items: T[], limit: number): T[] {
   if (limit <= 0) return [];
   if (items.length <= limit) return items;
   if (limit === 1) return [items[0]!];

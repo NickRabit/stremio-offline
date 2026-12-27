@@ -1,7 +1,8 @@
 import path from "node:path";
-import { episodeTag, isPathWithin, isVideo, numberedEpisode, parseSeason, remapPath, type FoundFile } from "./library.js";
+import { beforeEpisode, episodeTag, isPathWithin, isVideo, numberedEpisode, parseSeason, remapPath, type FoundFile } from "./library.js";
 import { LIBRARY_ID, parseLibraryPath, posixBase, type LibraryType } from "./libraries.js";
-import { isPackagingFolderName, parseMediaName, parseMediaPath, partSignature, stripPartMarkers, titleSides, titleVariants, withYear, type ParsedMedia } from "./library-parse.js";
+import { isPackagingFolderName, parseMediaName, parseMediaPath, partSignature, stripPartMarkers, stripSegmentMarkers, titleSides, titleVariants, withYear, type ParsedMedia } from "./library-parse.js";
+import { spread } from "./library-episodes.js";
 import type { MetaItem } from "./types.js";
 
 export type TitleKind = "movie" | "series";
@@ -82,6 +83,8 @@ export interface SuggestionAlternative {
 export interface LibraryMetaRecord {
   type: string;
   id: string;
+  /** The TMDB id when the stored identity is one of its IMDb aliases. */
+  tmdbId?: string;
   source?: "download" | "user" | "scan";
   locked?: boolean;
   skipLookup?: boolean;
@@ -1399,8 +1402,15 @@ function walkSeries(index: DirIndex, dir: string, out: TitleUnit[]) {
   }
 }
 
-/** A folder of loose files: one film when its non-extra files reduce to one identity,
- *  otherwise one unit per distinct film so every identity is exposed on its own name. */
+/** The film a trailer or a bonus is named after: what stands before the word that marks it. */
+function extraFilmName(title: string): string {
+  const words = normalizeTitle(title).split(" ").filter(Boolean);
+  const extra = words.findIndex((word) => EXTRA_TOKENS.has(word));
+  return normalizeTitle(stripSegmentMarkers((extra < 0 ? words : words.slice(0, extra)).join(" ")));
+}
+
+/** A folder of loose files: one film when its non-extra files reduce to one identity, otherwise
+ *  one unit per distinct film and year. */
 function classifyVideosOnly(dir: string, videos: FoundFile[], out: TitleUnit[]) {
   const nonExtra = videos.filter((file) => !isExtraName(posixBase(file.relative)));
   if (!nonExtra.length) return;
@@ -1411,23 +1421,66 @@ function classifyVideosOnly(dir: string, videos: FoundFile[], out: TitleUnit[]) 
     emit(out, dir, "series", videos.map((file) => file.relative));
     return;
   }
-  if (uniqueNonExtraTitles(videos).size === 1) {
+  const parsed = nonExtra.map((file) => {
+    const title = parseMediaName(posixBase(file.relative).replace(/\.[^.]+$/, ""));
+    return {
+      file,
+      name: normalizeTitle(stripSegmentMarkers(title.title)),
+      comparable: comparableTitle(posixBase(file.relative)),
+      year: title.year,
+    };
+  });
+  const years = new Map<string, Set<number>>();
+  for (const file of parsed) {
+    if (file.year == null) continue;
+    const known = years.get(file.comparable) ?? new Set<number>();
+    known.add(file.year);
+    years.set(file.comparable, known);
+  }
+  const split = new Set([...years].filter(([, known]) => {
+    const values = [...known];
+    return values.length > 1 && Math.max(...values) - Math.min(...values) > 1;
+  }).map(([key]) => key));
+  if (!split.size && uniqueNonExtraTitles(videos).size === 1) {
     // Alternate encodes, CD1/CD2 halves and extras share the one identity of the folder.
     emit(out, dir, "movie", videos.map((file) => file.relative));
     return;
   }
-  // Several films in one folder: each is its own unit under its own file name, and an
-  // extra joins the film it names rather than standing on its own.
-  const groups = new Map<string, FoundFile[]>();
-  for (const file of videos) {
-    const key = comparableTitle(posixBase(file.relative));
-    if (!key) continue;
-    (groups.get(key) ?? groups.set(key, []).get(key)!).push(file);
+
+  const groups = new Map<string, { name: string; years: Set<number>; split: boolean; files: FoundFile[] }>();
+  for (const file of parsed) {
+    const splitName = split.has(file.comparable);
+    const key = splitName
+      ? file.year != null ? `${file.comparable}\0${file.year}` : `${file.comparable}\0file:${file.file.relative}`
+      : file.comparable;
+    const found = groups.get(key);
+    if (found) {
+      found.files.push(file.file);
+      if (file.year != null) found.years.add(file.year);
+    } else {
+      groups.set(key, {
+        name: file.name,
+        years: new Set(file.year == null ? [] : [file.year]),
+        split: splitName,
+        files: [file.file],
+      });
+    }
   }
+
+  for (const extra of videos.filter((file) => isExtraName(posixBase(file.relative)))) {
+    const parsedExtra = parseMediaName(posixBase(extra.relative).replace(/\.[^.]+$/, ""));
+    const name = extraFilmName(parsedExtra.title);
+    if (!name) continue;
+    let candidates = [...groups.values()].filter((group) => group.name === name);
+    if (parsedExtra.year == null) candidates = candidates.filter((group) => !group.split);
+    else candidates = candidates.filter((group) =>
+      group.split ? group.years.has(parsedExtra.year!) : !group.years.size || group.years.has(parsedExtra.year!));
+    if (candidates.length === 1) candidates[0]!.files.push(extra);
+  }
+
   for (const group of groups.values()) {
-    if (!group.some((file) => !isExtraName(posixBase(file.relative)))) continue;
-    const samples = group.map((file) => file.relative).sort();
-    emit(out, samples[0]!, "movie", samples);
+    const samples = group.files.map((file) => file.relative).sort();
+    emit(out, samples.find((sample) => !isExtraName(posixBase(sample))) ?? samples[0]!, "movie", samples);
   }
 }
 
@@ -1573,29 +1626,79 @@ export function matchKeyFor(relative: string, files: FoundFile[], units = titleU
   return unitFor(relative, units)?.key ?? relative;
 }
 
-/** How a unit is searched for: a unit keyed by a video file is read from that file's own
- *  name, so a loose film inside a collection is not searched as the collection folder; a
- *  folder unit is read from the folder's name. The file extension goes with the name.
- *  A folder holding exactly one film adds what that film's own name states and the folder
- *  does not -- its year, or a title the folder misspells. */
+/** A film's name without the number of its disc, spelled as the file spells it. */
+function withoutSegmentMarkers(title: string): string {
+  return title
+    .replace(/(?:^|[\s._-]+)(?:cd|disc|disk)[\s._-]*\d{1,2}(?=$|[\s._-]+)/giu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function fileTitleKey(title: string): string {
+  return normalizeTitle(stripSegmentMarkers(title));
+}
+
+/** How a unit is searched for: a video keyed by its own path takes the show before its episode
+ *  number, while a folder unit reads the name its files agree on. */
 export function parseUnit(unit: TitleUnit): ParsedMedia {
-  const parsed = parseMediaPath(posixBase(unit.key));
-  if (unit.kind !== "movie" || isVideo(posixBase(unit.key))) return parsed;
-  if (unit.sampleFiles.length !== 1) return parsed;
-  const sample = unit.sampleFiles[0]!;
-  if (isExtraName(posixBase(sample))) return parsed;
-  const file = parseMediaName(posixBase(sample).replace(/\.[^.]+$/, ""));
-  let result: ParsedMedia = { ...parsed };
-  if (parsed.yearTitle && file.year != null && file.year !== parsed.year) {
-    result = withYear(parsed, file.year);
-  } else if (parsed.year == null && file.year != null) {
-    result.year = file.year;
+  const base = posixBase(unit.key);
+  const parsed = parseMediaPath(base);
+  if (unit.kind === "series" && isVideo(base)) {
+    const before = beforeEpisode(base);
+    if (!before) return parsed;
+    const named = parseMediaName(before.name);
+    if (named.title.trim().length < 2) return parsed;
+    const { year: _year, yearTitle: _yearTitle, ...rest } = parsed;
+    return {
+      ...rest,
+      title: named.title,
+      query: named.query,
+      ...(named.year != null ? { year: named.year } : {}),
+      ...(named.yearTitle ? { yearTitle: named.yearTitle } : {}),
+    };
   }
-  // A release group's folder name is not a title the film carries, and a name too short to
-  // be one ("Up") would only add noise to the search.
-  const stem = posixBase(sample).replace(/\.[^.]+$/, "");
-  if (file.title && normalizeTitle(file.title).length >= 3 && !isPackagingFolderName(stem)
-    && normalizeTitle(file.title) !== normalizeTitle(result.title)) result.fileTitle = file.title;
+  if (unit.kind === "series") {
+    const looked = spread(unit.sampleFiles.filter((sample) => !isExtraName(posixBase(sample))), 60);
+    const names = new Map<string, { count: number; title: string }>();
+    for (const sample of looked) {
+      const before = beforeEpisode(sample);
+      if (!before) continue;
+      const named = parseMediaName(before.name);
+      const key = fileTitleKey(named.title);
+      if (!key) continue;
+      const found = names.get(key);
+      if (found) found.count += 1;
+      else names.set(key, { count: 1, title: named.title });
+    }
+    const common = [...names.entries()].find(([, found]) => found.count >= 2 && found.count > looked.length / 2);
+    if (common && common[0].length >= 3 && !/^\d+$/.test(common[0])
+      && common[0] !== normalizeTitle(parsed.title)) return { ...parsed, fileTitle: common[1].title };
+    return parsed;
+  }
+  if (unit.kind !== "movie") return parsed;
+
+  const files = unit.sampleFiles
+    .filter((sample) => !isExtraName(posixBase(sample)))
+    .map((sample) => {
+      const stem = posixBase(sample).replace(/\.[^.]+$/, "");
+      const file = parseMediaName(stem);
+      return { file, title: withoutSegmentMarkers(file.title) };
+    });
+  if (!files.length) return parsed;
+
+  let result: ParsedMedia = { ...parsed };
+  if (files.length === 1 && parsed.yearTitle && files[0]!.file.year != null && files[0]!.file.year !== parsed.year) {
+    result = withYear(parsed, files[0]!.file.year);
+  } else if (parsed.year == null) {
+    const years = files.flatMap(({ file }) => file.year == null ? [] : [file.year]);
+    if (years.length && years.every((value) => value === years[0])) result.year = years[0];
+  }
+
+  const name = fileTitleKey(files[0]!.title);
+  if (name.length >= 3 && files.every((file) => fileTitleKey(file.title) === name)
+    && !isPackagingFolderName(files[0]!.title) && name !== fileTitleKey(result.title)) {
+    result.fileTitle = files[0]!.title;
+  }
   return result;
 }
 

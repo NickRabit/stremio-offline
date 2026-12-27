@@ -455,6 +455,122 @@ test("a folder named by its year uses the file's stated year as the provider yea
   }, "a folder with an ordinary release year still wins");
 });
 
+test("several movie files contribute a year or name only when they agree", () => {
+  assert.deepEqual(parseUnit(only([
+    "Dune Movie/Dune.1984.mkv", "Dune Movie/Dune.1984.1080p.mkv",
+  ])), {
+    title: "Dune Movie", query: "Dune Movie", year: 1984, fileTitle: "Dune",
+  });
+  assert.deepEqual(parseUnit(only([
+    "Dune Movie/Dune.1984.mkv", "Dune Movie/Dune.mkv",
+  ])), {
+    title: "Dune Movie", query: "Dune Movie", year: 1984, fileTitle: "Dune",
+  }, "a file that states no year does not contradict the one that does");
+  assert.deepEqual(parseUnit(only([
+    "Dune Movie/Dune CD1.mkv", "Dune Movie/Dune CD2.mkv",
+  ])), {
+    title: "Dune Movie", query: "Dune Movie", fileTitle: "Dune",
+  });
+  assert.deepEqual(parseUnit(only([
+    "Dune Movie/Dune.1984.mkv", "Dune Movie/Dune-trailer.mkv",
+  ])), {
+    title: "Dune Movie", query: "Dune Movie", year: 1984, fileTitle: "Dune",
+  }, "a trailer is not another statement about the film");
+  assert.deepEqual(parseUnit(only([
+    "Dune Movie/Dune.2001.mkv", "Dune Movie/Dune.2002.1080p.mkv",
+  ])), {
+    title: "Dune Movie", query: "Dune Movie", fileTitle: "Dune",
+  }, "two disagreeing years are both left out");
+
+  const disagreeing: TitleUnit = {
+    key: "Dune", kind: "movie", relative: "Dune",
+    sampleFiles: ["Dune/Dune.1984.mkv", "Dune/Heat.1984.mkv"],
+  };
+  assert.deepEqual(parseUnit(disagreeing), {
+    title: "Dune", query: "Dune", year: 1984,
+  }, "two disagreeing names are left out while their shared year remains");
+});
+
+test("a show folder uses the name most of its episode files write", () => {
+  const britain: TitleUnit = {
+    key: "Malá velká Británie USA", kind: "series", relative: "Malá velká Británie USA",
+    sampleFiles: [
+      "Malá velká Británie USA/Malá Velká Británie v USA 1.avi",
+      "Malá velká Británie USA/Malá Velká Británie v USA 2.avi",
+    ],
+  };
+  const parsed = parseUnit(britain);
+  assert.equal(parsed.fileTitle, "Malá Velká Británie v USA");
+  const hit = scoreHit(parsed, meta("Malá Velká Británie v USA", 2003, "series", "tt-britain"), "series");
+  assert.equal(autoAccept([hit])?.item.id, "tt-britain", "the film's own name is close enough to bind");
+
+  const holiday: TitleUnit = {
+    key: "Seriály na dovolenou", kind: "series", relative: "Seriály na dovolenou",
+    sampleFiles: ["Seriály na dovolenou/Chuck 01.avi", "Seriály na dovolenou/Chuck 02.avi"],
+  };
+  const chuck = parseUnit(holiday);
+  assert.equal(chuck.fileTitle, "Chuck");
+  const side = scoreHit(chuck, meta("Chuck", 2007, "series", "tt-chuck"), "series");
+  assert.equal(side.sideMatch, true);
+  assert.equal(autoAccept([side]), undefined, "an unrelated folder name may still only propose Chuck");
+  assert.equal(pickSuggestion([side])?.id, "tt-chuck");
+
+  const numbered: TitleUnit = {
+    key: "Show", kind: "series", relative: "Show",
+    sampleFiles: ["Show/01.avi", "Show/02.avi"],
+  };
+  assert.deepEqual(parseUnit(numbered), { title: "Show", query: "Show" });
+});
+
+test("a show unit keyed by a video takes the title before its episode number", () => {
+  const episode: TitleUnit = {
+    key: "Show - S01E02 - Pilot.mkv", kind: "series", relative: "Show - S01E02 - Pilot.mkv",
+    sampleFiles: ["Show - S01E02 - Pilot.mkv"],
+  };
+  assert.deepEqual(parseUnit(episode), { title: "Show", query: "Show", season: 1, episode: 2 });
+
+  episode.key = "Show 2019 - S01E02 - Pilot.mkv";
+  episode.relative = episode.key;
+  episode.sampleFiles = [episode.key];
+  assert.deepEqual(parseUnit(episode), {
+    title: "Show", query: "Show", season: 1, episode: 2, year: 2019, yearTitle: "Show 2019",
+  });
+
+  const short: TitleUnit = {
+    key: "X - S01E02 - Pilot.mkv", kind: "series", relative: "X - S01E02 - Pilot.mkv",
+    sampleFiles: ["X - S01E02 - Pilot.mkv"],
+  };
+  assert.equal(parseUnit(short).title, "X - Pilot", "a one-letter prefix is not enough");
+});
+
+test("two same-name films separated by year become separate movie units", () => {
+  assert.deepEqual(keys(["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv"]), [
+    "movie:Dune/Dune.1984.mkv", "movie:Dune/Dune.2021.mkv",
+  ]);
+  assert.deepEqual(keys(["Dune/Dune (2001).mkv", "Dune/Dune (2001) 1080p.mkv"]), ["movie:Dune"]);
+  assert.deepEqual(keys(["Dune/Dune.2001.mkv", "Dune/Dune.2002.1080p.mkv"]), ["movie:Dune"],
+    "years one apart do not split one film's encodes");
+  assert.deepEqual(keys(["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv", "Dune/Dune.mkv"]), [
+    "movie:Dune/Dune.1984.mkv", "movie:Dune/Dune.2021.mkv", "movie:Dune/Dune.mkv",
+  ], "the yearless encode cannot be assigned to either film");
+});
+
+test("extras join the same-name film whose year they carry", () => {
+  const units = titleUnits([
+    "Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv", "Dune/Dune.mkv",
+    "Dune/Dune.1984.Trailer.mkv", "Dune/Dune.2021.trailer.mkv",
+  ].map(file));
+  assert.deepEqual(units.map((unit) => unit.key).sort(), [
+    "Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv", "Dune/Dune.mkv",
+  ]);
+  assert.deepEqual(units.find((unit) => unit.key.endsWith("1984.mkv"))?.sampleFiles.sort(), [
+    "Dune/Dune.1984.Trailer.mkv", "Dune/Dune.1984.mkv",
+  ]);
+  assert.deepEqual(units.find((unit) => unit.key.endsWith("2021.mkv"))?.sampleFiles.sort(), [
+    "Dune/Dune.2021.mkv", "Dune/Dune.2021.trailer.mkv",
+  ]);
+});
+
 test("a series unit, a multi-film folder and an encode set read as they always did", () => {
   const seriesUnit = titleUnits([file("Show/Show.S01E01.mkv")], "series")[0]!;
   assert.deepEqual(parseUnit(seriesUnit), { title: "Show", query: "Show" });
@@ -1202,12 +1318,13 @@ test("files inside a folder can contradict the candidate year or installment", (
   assert.equal(autoAccept([rockyOne]), undefined);
   assert.equal(pickSuggestion([rockyOne])?.reason, "part");
 
-  const dune = only(["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv"]);
-  const oldDune = againstFiles(dune, scoreHit(parseUnit(dune), meta("Dune", 1984, "movie", "tt-dune-old"), "movie"));
-  const newDune = againstFiles(dune, scoreHit(parseUnit(dune), meta("Dune", 2021, "movie", "tt-dune-new"), "movie"));
-  assert.equal(oldDune.fileConflict, "year");
-  assert.equal(newDune.fileConflict, "year");
-  assert.equal(autoAccept([oldDune, newDune]), undefined, "one Dune folder with both films names neither");
+  const dune = titleUnits(["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv"].map(file));
+  assert.equal(dune.length, 2, "two Dune films are separate title units");
+  for (const [unit, year, id] of [[dune[0]!, 1984, "tt-dune-old"], [dune[1]!, 2021, "tt-dune-new"]] as const) {
+    const hit = scoreHit(parseUnit(unit), meta("Dune", year, "movie", id), "movie");
+    assert.equal(againstFiles(unit, hit), hit);
+    assert.equal(autoAccept([hit])?.item.id, id, "each file binds its own Dune film");
+  }
 });
 
 test("a lone letter among release words is no installment", () => {

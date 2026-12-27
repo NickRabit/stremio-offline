@@ -710,6 +710,7 @@ export class LibraryScan {
             ...known,
             type: item.type, id: item.id, source: "scan", locked: false,
             matchedAt: nowIso(), backfilledAt: nowIso(), ...fields,
+            ...(typeof item.tmdbId === "string" ? { tmdbId: item.tmdbId } : {}),
           };
           // A bound series owns its whole folder: the rows and proposals the folders inside it
           // used to carry described the units this binding has just replaced.
@@ -1274,17 +1275,30 @@ export class LibraryScan {
     const tmdbId = hints?.tmdb ? idForPrefix(hints.tmdb, prefixes, "tmdb") : undefined;
     const tvdbId = hints?.tvdb ? idForPrefix(hints.tvdb, prefixes, "tvdb") : undefined;
     const prefixed = tmdbId ?? tvdbId;
+    const hintedProvider = hints?.tmdb ? "tmdb" : hints?.tvdb ? "tvdb" : undefined;
+    const hintId = hints?.tmdb ?? hints?.tvdb;
+    const acceptId = (item: MetaItem, query: string): Identified => {
+      const identified: Identified = {
+        called: true,
+        accept: { item: { ...item, type: item.type || unit.kind }, meta: item, fromSearch: false },
+        diagnostic: { query, querySource: "provider-hint", candidateId: item.id, titleSimilarity: 100 },
+      };
+      return cautious ? this.proposeOnly(unit, identified) : identified;
+    };
     if (prefixed) {
-      const answer = await this.opts.metadata(addons, unit.kind, prefixed, outcome);
+      const hintOutcome: LookupOutcome = { failed: false };
+      const answer = await this.opts.metadata(addons, unit.kind, prefixed, hintOutcome);
       const meta = lookupAnswer(answer, unit.kind, prefixed);
-      if (!meta && outcome.failed) return { called: true, unanswered: true, diagnostic: { query: prefixed, querySource: "provider-hint" } };
-      if (meta) {
-        const identified: Identified = {
-          called: true,
-          accept: { item: { ...meta, type: meta.type || unit.kind }, meta, fromSearch: false },
-          diagnostic: { query: prefixed, querySource: "provider-hint", candidateId: meta.id, titleSimilarity: 100 },
-        };
-        return cautious ? this.proposeOnly(unit, identified) : identified;
+      if (meta) return acceptId(meta, prefixed);
+      if (!this.opts.nfo && hintOutcome.failed) {
+        return { called: true, unanswered: true, diagnostic: { query: prefixed, querySource: "provider-hint" } };
+      }
+    }
+    if (hintedProvider && hintId && this.opts.nfo) {
+      const resolved = await this.opts.nfo.resolve(unit.kind, { [hintedProvider]: hintId });
+      if (resolved.status === "found") return acceptId(resolved.item, prefixed ?? `${hintedProvider}:${hintId}`);
+      if (resolved.status === "failed") {
+        return { called: true, unanswered: true, diagnostic: { query: prefixed ?? `${hintedProvider}:${hintId}`, querySource: "provider-hint" } };
       }
     }
     let byNfo: Identified | undefined;

@@ -3,9 +3,10 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { LibraryScan, PROGRESS_SAVE_MS, type LibraryScanOpts, type ScanPauseReason } from "./library-scan.js";
+import { LibraryScan, PROGRESS_SAVE_MS, type LibraryScanOpts, type NfoSource, type ScanPauseReason } from "./library-scan.js";
 import type { CandidateSearchOptions, LibraryCandidate, LibraryCandidateSource } from "./library-candidates.js";
-import { dropKeyed, MATCH_RULE_VERSION, rememberUnmatch, scanMiss, unmatchAt, type LibraryEpisodeRecord, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "./library-match.js";
+import { dropKeyed, MATCH_RULE_VERSION, rememberUnmatch, scanMiss, titleUnits, unmatchAt, type LibraryEpisodeRecord, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "./library-match.js";
+import type { FoundFile } from "./library.js";
 import type { MetaItem } from "./types.js";
 
 const movie = (key: string): TitleUnit => ({ key, kind: "movie", relative: key, sampleFiles: [`${key}/a.mkv`] });
@@ -502,6 +503,112 @@ test("a prefixed id in a name rejects another id under the same scheme", async (
     assert.equal(h.store.meta["Heat {tmdb-42}"], undefined);
     assert.deepEqual(h.searches, ["Heat"], "the rejected prefixed lookup falls back to the title");
   } finally { await h.close(); }
+});
+
+test("a written provider id uses the NFO resolver when no addon can answer it", async () => {
+  const addon = {
+    key: "tmdb", manifestUrl: "https://tmdb/manifest.json", role: "catalog" as const, enabled: true, globalSearch: false,
+    addedAt: "2024-01-01T00:00:00.000Z",
+    manifest: { id: "tmdb", name: "TMDB", version: "1", resources: ["catalog"], catalogs: [], idPrefixes: ["tmdb:"] },
+    downloadSettings: { movie: { subfolder: "", layout: "structured" as const }, series: { subfolder: "", layout: "structured" as const } },
+  };
+  for (const withAddon of [false, true]) {
+    for (const answer of ["found", "failed", "absent"] as const) {
+      let resolved = 0;
+      const nfo: NfoSource = {
+        enabled: () => false,
+        read: async () => { throw new Error("No NFO file exists for this title"); },
+        resolve: async (_kind, ids) => {
+          resolved += 1;
+          assert.deepEqual(ids, { tmdb: "42" });
+          if (answer === "failed") return { status: "failed", by: "tmdb" };
+          if (answer === "absent") return { status: "absent" };
+          return {
+            status: "found", by: "tmdb",
+            item: { id: "tt-fallback", tmdbId: "tmdb:42", type: "movie", name: "Heat", releaseInfo: "1995" },
+          };
+        },
+        metadata: async () => null,
+      };
+      const h = await harness({
+        units: async () => [movie("Heat {tmdb-42}")],
+        addons: () => withAddon ? [addon] : [],
+        nfo,
+        metadata: async (_addons, _type, id) => {
+          if (id === "tmdb:42") {
+            assert.equal(withAddon, true);
+            return null;
+          }
+          return { id, type: "movie", name: "Heat", releaseInfo: "1995" };
+        },
+        search: async () => [{ id: "tt-by-title", type: "movie", name: "Heat", releaseInfo: "1995" }],
+      });
+      try {
+        await h.scan.start();
+        await waitFor(() => h.scan.snapshot().status === "completed");
+        assert.equal(resolved, 1, `${withAddon}:${answer}`);
+        if (answer === "found") {
+          assert.equal(h.store.meta["Heat {tmdb-42}"]?.id, "tt-fallback");
+          assert.equal(h.store.meta["Heat {tmdb-42}"]?.tmdbId, "tmdb:42");
+          assert.deepEqual(h.searches, []);
+        } else if (answer === "failed") {
+          assert.equal(h.store.meta["Heat {tmdb-42}"], undefined);
+          assert.equal(h.store.suggestions["Heat {tmdb-42}"], undefined);
+          assert.deepEqual(h.unanswered, [""]);
+        } else {
+          assert.deepEqual(h.searches, ["Heat"]);
+          assert.equal(h.store.meta["Heat {tmdb-42}"]?.id, "tt-by-title");
+        }
+      } finally { await h.close(); }
+    }
+  }
+});
+
+test("a written TVDB id uses the resolver, while a usable addon answer stays direct", async () => {
+  let resolved = 0;
+  const nfo: NfoSource = {
+    enabled: () => false,
+    read: async () => { throw new Error("No NFO file exists for this title"); },
+    resolve: async (_kind, ids) => {
+      resolved += 1;
+      assert.deepEqual(ids, { tvdb: "77" });
+      return {
+        status: "found", by: "tvdb",
+        item: { id: "tt-tvdb", tmdbId: "tmdb:9", type: "series", name: "The Office", releaseInfo: "2005" },
+      };
+    },
+    metadata: async () => null,
+  };
+  const tvdb = await harness({
+    units: async () => [series("The Office [tvdbid-77]")],
+    nfo,
+  });
+  try {
+    await tvdb.scan.start();
+    await waitFor(() => tvdb.scan.snapshot().status === "completed");
+    assert.equal(resolved, 1);
+    assert.equal(tvdb.store.meta["The Office [tvdbid-77]"]?.id, "tt-tvdb");
+    assert.equal(tvdb.store.meta["The Office [tvdbid-77]"]?.tmdbId, "tmdb:9");
+  } finally { await tvdb.close(); }
+
+  const addon = {
+    key: "tmdb", manifestUrl: "https://tmdb/manifest.json", role: "catalog" as const, enabled: true, globalSearch: false,
+    addedAt: "2024-01-01T00:00:00.000Z",
+    manifest: { id: "tmdb", name: "TMDB", version: "1", resources: ["catalog"], catalogs: [], idPrefixes: ["tmdb:"] },
+    downloadSettings: { movie: { subfolder: "", layout: "structured" as const }, series: { subfolder: "", layout: "structured" as const } },
+  };
+  const direct = await harness({
+    units: async () => [movie("Heat {tmdb-42}")],
+    addons: () => [addon],
+    metadata: async (_addons, _type, id) => ({ id: "tt-addon", type: "movie", name: "Heat", tmdbId: id }),
+    nfo: { ...nfo, resolve: async () => { throw new Error("usable addon answer must not be resolved again"); } },
+  });
+  try {
+    await direct.scan.start();
+    await waitFor(() => direct.scan.snapshot().status === "completed");
+    assert.equal(direct.store.meta["Heat {tmdb-42}"]?.id, "tt-addon");
+    assert.equal(direct.store.meta["Heat {tmdb-42}"]?.tmdbId, "tmdb:42");
+  } finally { await direct.close(); }
 });
 
 test("missing paths skip and persist without an addon call", async () => {
@@ -1551,6 +1658,50 @@ test("the scan gives the provider the parsed name and its year", async () => {
     assert.deepEqual(seen?.parsed, { title: "1917", query: "1917", year: 2019 });
     assert.equal(askedYear, 2019);
     assert.equal(h.store.meta["1917 (2019)"]?.id, "tt1917");
+  } finally { await h.close(); }
+});
+
+test("a Dune folder binds both films on their own files", async () => {
+  const files: FoundFile[] = ["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv"].map((relative) => ({
+    relative, size: 1, modified: "2026-01-01T00:00:00.000Z",
+  }));
+  const units = titleUnits(files);
+  const h = await harness({
+    units: async () => units,
+    search: async (_query, _kind, year) => year === 1984
+      ? [{ id: "tt-dune-1984", type: "movie", name: "Dune", releaseInfo: "1984" }]
+      : year === 2021
+        ? [{ id: "tt-dune-2021", type: "movie", name: "Dune", releaseInfo: "2021" }]
+        : [],
+    metadata: async (_addons, _type, id) => id === "tt-dune-1984"
+      ? { id, type: "movie", name: "Dune", releaseInfo: "1984" }
+      : { id, type: "movie", name: "Dune", releaseInfo: "2021" },
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta["Dune/Dune.1984.mkv"]?.id, "tt-dune-1984");
+    assert.equal(h.store.meta["Dune/Dune.2021.mkv"]?.id, "tt-dune-2021");
+  } finally { await h.close(); }
+});
+
+test("a show is bound through the name its episode files agree on", async () => {
+  const show = titleUnits([
+    "Malá velká Británie USA/Malá Velká Británie v USA 1.avi",
+    "Malá velká Británie USA/Malá Velká Británie v USA 2.avi",
+  ].map((relative) => ({ relative, size: 1, modified: "2026-01-01T00:00:00.000Z" })), "series");
+  const h = await harness({
+    units: async () => show,
+    search: async (_query, _kind, _year, extra) => extra?.[0]
+      ? [{ id: "tt-britain", type: "series", name: extra[0], releaseInfo: "2003" }]
+      : [],
+    metadata: async (_addons, _type, id) => ({ id, type: "series", name: "Malá Velká Británie v USA", releaseInfo: "2003" }),
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.equal(h.store.meta["Malá velká Británie USA"]?.id, "tt-britain");
+    assert.deepEqual(h.extraSearches, [["Malá Velká Británie v USA"]]);
   } finally { await h.close(); }
 });
 
