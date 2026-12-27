@@ -317,6 +317,7 @@ access. The TV plays the original file with its own supported codecs.
 | [Android TV app](docs/android-tv.md) | Using it with the remote, playing from the phone, the idle screen, its settings |
 | [Kodi add-on](docs/kodi.md) | Adding the server's repository to Kodi, installing, updates, using it, limits, problems |
 | [Apple TV app](docs/apple-tv.md) | Building it on a Mac, installing and renewing it, the remote, picture and sound, limits, problems |
+| [What each client can do](docs/tv-clients.md) | The web, Android TV, Apple TV and Kodi function by function |
 | [Trakt](docs/trakt.md) | Setting up the Trakt app, connecting an account, what is sent and taken over |
 | [Notifications](docs/notifications.md) | Browser notifications and ntfy, what is sent, quiet hours |
 | [Phones and tablets](docs/mobile.md) | iPhone, iPad and Android, Home Screen setup, server access |

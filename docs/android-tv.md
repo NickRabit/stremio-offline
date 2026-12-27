@@ -115,6 +115,7 @@ server, where an administrator finds them in **Settings → Diagnostics**.
 
 ## Related
 
+- [What each client can do](tv-clients.md)
 - [Installing the Android TV app](install-android-tv.md)
 - [Playback](playback.md)
 - [Your library in Stremio and Nuvio](tv-addon.md), for televisions without
