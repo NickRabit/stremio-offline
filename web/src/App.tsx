@@ -21,10 +21,12 @@ import { IdentifyDialog } from "./IdentifyDialog";
 import { NameDialog } from "./NameDialog";
 import { RenamePatternDialog } from "./RenamePatternDialog";
 import { LibraryManagerDialog, libraryTypeLabel } from "./LibraryManager";
-import { LocalLibraryDetail, boundRef, type AlternativePlay } from "./LocalLibraryDetail";
+import { LocalLibraryDetail, boundRef, forgetKnownSeries, type AlternativePlay, type LocalDetailItem } from "./LocalLibraryDetail";
+import { LibraryDeleteDialog } from "./LibraryDeleteDialog";
+import { deleteQuestion, episodeInstead, folderLeft, goneWith, libraryDeleteTargets, type LibraryDeleteTarget } from "./library-delete";
 import { EpisodePicker } from "./EpisodePicker";
 import { LocalEpisodePicker } from "./LocalEpisodePicker";
-import { chosenEpisode as chosenLocalEpisode, useLocalSeries } from "./LocalSeriesDetail";
+import { chosenEpisode as chosenLocalEpisode, useLocalSeries, type WantedEpisode } from "./LocalSeriesDetail";
 import { DetailDescription, DetailHero } from "./DetailHero";
 import { TileMenu } from "./tile-menu";
 import { folderTitle, LibraryItem, LibraryItemMenu, rowDescription } from "./library-item";
@@ -113,7 +115,7 @@ import { sameTitle } from "./party-sync";
 import { namedTitle, targetTitle } from "./live-tv";
 import { MediaGallery } from "./MediaGallery";
 import { catalogueGalleryImages, mergeGallery, localGalleryImage, type GalleryImage } from "./gallery-images";
-import { loadTitleGallery, useCatalogueStills, type CatalogueRef } from "./title-enrichment";
+import { forgetLibraryEnrichment, loadTitleGallery, useCatalogueStills, type CatalogueRef } from "./title-enrichment";
 import { lazyScreen, LazyScreenBoundary } from "./lazy-screen";
 import { ViewBoundary } from "./view-boundary";
 import { rememberedStartView, rememberStartView, resolveStartView } from "./start-view";
@@ -130,7 +132,7 @@ import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
-import type { Addon, Avatar, BuildInfo, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
+import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
 import { CatalogFilters, consumePickerFocusReturn } from "./CatalogFilters";
@@ -279,6 +281,20 @@ const detailPlaybackTitle = (target: CatalogueDetailTarget) => target.season != 
   ? `${target.name} · ${episodeLine(target.season, target.episode, target.episodeTitle)}`
   : target.name;
 
+
+/** What of the library is on the page. */
+interface LibraryPlace {
+  browsePath: string; fromFavorites: boolean;
+  detail: LocalDetailItem | null;
+  /** The show the page belongs to, also while one of its folders or files is on the screen. */
+  show: Extract<LocalDetailItem, { kind: "folder" }> | null;
+  /** An open group of films of one film series. */
+  group: number | null; closeGroup: () => void;
+  /** The show open as a whole, its episodes and the one on the screen. */
+  series: Extract<LocalDetailItem, { kind: "folder" }> | null;
+  episode: BrowseFile | null; episodes: BrowseFile[];
+  closeDetail: () => void; openDetail: (item: LocalDetailItem) => void;
+}
 
 /** Two bars, because the preview reserves a two-line box. */
 const skeletonLines = <><span className="skeleton-line"/><span className="skeleton-line"/></>;
@@ -578,12 +594,26 @@ export function App() {
    *  sat, so Back returns to the exact spot. */
   const [localDetail, setLocalDetail] = useState<{ item: TreeItem } | null>(null);
   const [localSeries, setLocalSeries] = useState<Extract<TreeItem, { kind: "folder" }> | null>(null);
-  const [localSeriesEpisode, setLocalSeriesEpisode] = useState<{ path?: string; season?: number; episode?: number } | null>(null);
+  const [localSeriesEpisode, setLocalSeriesEpisode] = useState<WantedEpisode | null>(null);
   const [localSeriesSeason, setLocalSeriesSeason] = useState<number | null>(null);
   const [localFolderView, setLocalFolderView] = useState<string | null>(null);
   const [localSeriesRefresh, setLocalSeriesRefresh] = useState(0);
   const localCrumbsRef = useCrumbsAtEnd<HTMLElement>(`${browsePath}|${localDetail?.item.path ?? ""}`);
-  const [identifyPath, setIdentifyPath] = useState<string | null>(null);
+  const [identifying, setIdentifying] = useState<{ path: string; episode?: { path: string; label: string; season?: number | null; episode?: number | null } } | null>(null);
+  /** Bumped once the open title is another one or lost a version, so its detail reads everything anew. */
+  const [localDetailEdition, setLocalDetailEdition] = useState(0);
+  /** The title whose identify button takes the focus as soon as it is drawn again. */
+  const refocusIdentify = useRef<string | null>(null);
+  const [deleteChoice, setDeleteChoice] = useState<LibraryDeleteTarget[] | null>(null);
+  /** The deletes asked for in a detail and not finished yet, by the job that carries them out. */
+  const [detailDeletes, setDetailDeletes] = useState<ReadonlyMap<string, string>>(new Map());
+  /** The file or the folder that was open when a delete was asked for in its detail, by job. */
+  const detailDeleteJobs = useRef(new Map<string, string | undefined>());
+  /** Where the library stands now: the end of a queued job is told by a render long past. */
+  const libraryPlace = useRef<LibraryPlace | null>(null);
+  const [placesChanged, setPlacesChanged] = useState(0);
+  // Only once the title is off the page: until then the page would be remembered with it.
+  useLayoutEffect(() => { if (placesChanged) placesOutdated(); }, [placesChanged]);
   const [movePath, setMovePath] = useState<{ path: string; label: string; type?: "movie" | "series"; paths?: string[]; copy?: boolean } | null>(null);
   const [saveTargetOpen, setSaveTargetOpen] = useState(false);
   /** The shared title detail, hosted over whichever page opened it, with the rows the catalogue
@@ -718,12 +748,14 @@ export function App() {
     clearSeasonRatingsCache();
     clearFilmSeriesCache();
     opsStatus.current.set(job.id, job.status);
+    const deleted = job.op === "delete" ? job.results.filter((result) => result.ok).map((result) => result.path) : [];
     try {
+      const moved = deleted.length > 0 && await leaveDeleted(deleted, detailDeleteJobs.current.get(job.id));
       // A move the user asked for by hand lands somewhere they did not see before, so the
       // listing follows it there. Any other job only leaves a gap behind.
       const target = job.op === "move" && job.total === 1 && job.failed === 0 ? job.results[0]?.to : undefined;
       if (target && reveal) revealInLibrary(target);
-      else if (listed) await loadBrowse(browsePath);
+      else if (listed && !moved) await loadBrowse(browsePath);
       // How the job ended is said even when what it changed cannot be read again.
       await Promise.all([
         api.progressList().then(setResume),
@@ -751,6 +783,7 @@ export function App() {
       // Only now: a page reloaded while the listing was read again still tells the end.
       forgetPendingOp(job.id);
       finishingOps.current.delete(job.id);
+      if (detailDeleteJobs.current.delete(job.id)) setDetailDeletes((current) => new Map([...current].filter(([id]) => id !== job.id)));
     }
   };
   const trackQueuedOp = async (id: string) => {
@@ -760,9 +793,10 @@ export function App() {
     const job = jobs.find((candidate) => candidate.id === id);
     if (job && job.status !== "running" && job.status !== "paused") await finishLibraryOp(job);
   };
-  const startBulk = async (operation: LibraryOp) => {
+  const startBulk = async (operation: LibraryOp, onQueued?: (id: string) => void) => {
     try {
       const queued = await api.startLibraryOp(operation);
+      onQueued?.(queued.id);
       leaveSelection();
       await trackQueuedOp(queued.id);
     } catch (error) { fail(error); }
@@ -803,8 +837,72 @@ export function App() {
 
   const removeItem = async (itemPath: string, label: string, folder: boolean) => {
     setMenuFor(null);
-    if (!await askConfirm(`${t(folder ? "library.deleteFolderConfirm" : "library.deleteFileConfirm", { name: label })} ${t("library.deleteShared")}`, t("common.delete"))) return;
+    if (!await askConfirm(deleteQuestion({ folder, name: label }), t("common.delete"))) return;
     void startBulk({ op: "delete", items: [itemPath] });
+  };
+  /** The show stays at the episode, at another copy of it, or at the one that follows. */
+  const stayNearEpisode = (deleted: string[]) => {
+    const { episode, episodes } = libraryPlace.current ?? {};
+    if (!episode || !episodes || !goneWith(episode.path, deleted)) return false;
+    const instead = episodeInstead(episodes, episode, deleted);
+    setLocalSeriesEpisode({
+      path: episode.path,
+      ...(episode.season != null && episode.episode != null ? { season: episode.season, episode: episode.episode } : {}),
+      ...(instead ? { instead: instead.path } : {}),
+    });
+    return true;
+  };
+  const openTitlePath = () => libraryPlace.current?.detail?.path ?? libraryPlace.current?.episode?.path;
+  const deleteFromDetail = ({ path }: LibraryDeleteTarget) => {
+    setDeleteChoice(null);
+    const askedIn = openTitlePath();
+    void startBulk({ op: "delete", items: [path] }, (id) => {
+      // The episodes may be read again before the end of the job is told.
+      stayNearEpisode([path]);
+      detailDeleteJobs.current.set(id, askedIn);
+      setDetailDeletes((current) => new Map(current).set(id, path));
+    });
+  };
+  const askDetailDelete = async (targets: LibraryDeleteTarget[]) => {
+    if (targets.length > 1) { setDeleteChoice(targets); return; }
+    const target = targets[0];
+    if (target && await askConfirm(deleteQuestion(target), t("common.delete"))) deleteFromDetail(target);
+  };
+  /** What is on the page may have gone with a delete: the nearest listing that still holds
+   *  something takes the place of a film, and another episode the place of an episode. `askedIn`
+   *  is the title whose detail asked for it. Says whether the library stands in another folder now. */
+  const leaveDeleted = async (deleted: string[], askedIn: string | undefined): Promise<boolean> => {
+    const opened = libraryPlace.current?.browsePath ?? "";
+    const openedDetail = libraryPlace.current?.detail;
+    const group = libraryPlace.current?.group ?? null;
+    const empty = (path: string, series?: number) => api.browse({ path, limit: 1, ...(series === undefined ? {} : { series }) })
+      .then((page) => !page.total && !page.unreachable, () => false);
+    const leftOf = (folder: string) => folderLeft(folder, deleted, { empty, library: (path) => libraries.some((library) => library.id === path) });
+    const [left, emptied, groupEmpty] = await Promise.all([
+      opened.startsWith(":") ? opened : leftOf(opened),
+      // A film's folder is a detail over the listing it lies in; its last version may be the one that went.
+      openedDetail?.kind === "folder" ? leftOf(openedDetail.path).then((folder) => folder !== openedDetail.path) : false,
+      group !== null && empty(opened, group),
+    ]);
+    // The viewer may have gone elsewhere while the folder was asked about.
+    const place = libraryPlace.current;
+    if (!place) return false;
+    const moved = place.browsePath === opened && left !== opened;
+    const detailGone = place.detail !== null && (goneWith(place.detail.path, deleted) || emptied && place.detail.path === openedDetail?.path);
+    const stillThere = askedIn !== undefined && openTitlePath() === askedIn;
+    if (detailGone) place.closeDetail();
+    if (groupEmpty && place.group === group && (!place.detail || detailGone)) place.closeGroup();
+    if (moved) {
+      setMenuFor(null);
+      setBrowseQuery("");
+      pendingSeriesFocus.current = null;
+      setBrowsePath(left || (place.fromFavorites ? ":favorites" : ""));
+    } else if (place.episode && !detailGone) {
+      if (!stayNearEpisode(deleted) && stillThere) setLocalDetailEdition((value) => value + 1);
+      setLocalSeriesRefresh((value) => value + 1);
+    } else if (place.detail && !detailGone && stillThere) setLocalDetailEdition((value) => value + 1);
+    setPlacesChanged((value) => value + 1);
+    return moved;
   };
   const toggleFavorite = async (itemPath: string, favorite: boolean) => {
     setMenuFor(null);
@@ -943,7 +1041,65 @@ export function App() {
     await loadBrowse(browsePath);
   };
   const openMove = (itemPath: string, label: string, type?: "movie" | "series", copy = false) => { setMenuFor(null); setMovePath({ path: itemPath, label, type, ...(copy ? { copy } : {}) }); };
-  const openIdentify = (itemPath: string) => { setMenuFor(null); setIdentifyPath(itemPath); };
+  const openIdentify = (itemPath: string) => { setMenuFor(null); setIdentifying({ path: itemPath }); };
+  /** The row the library keeps for a path now, whatever listing is on the page. */
+  const libraryRow = async (path: string): Promise<TreeItem | undefined> => {
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const queries = [name.replace(/\.[^.]+$/, ""), name];
+    for (const query of new Set(queries)) {
+      // A short name is a part of many others, so the row may lie pages away.
+      for (let skip = 0; ;) {
+        const page = await api.browse({ path: parentFolder(path), query, skip, limit: 120 }).catch(() => null);
+        const row = page?.items.find((entry): entry is TreeItem => (entry.kind === "file" || entry.kind === "folder") && entry.path === path);
+        if (row) return row;
+        if (!page?.items.length || (skip += page.items.length) >= page.total) break;
+      }
+    }
+    return undefined;
+  };
+  /** A title was written: the listing, and a detail that is open, show it as what it is now. */
+  const titleIdentified = async () => {
+    setIdentifying(null);
+    forgetLibraryEnrichment();
+    forgetKnownSeries();
+    askedLibraryLinks.current.clear();
+    askedLibraryTrailers.current.clear();
+    setLibraryLinks({});
+    setLibraryTrailers({});
+    void loadSuggestionCount();
+    void loadBrowse(browsePath);
+    const opened = libraryPlace.current;
+    const path = opened?.detail?.path ?? opened?.series?.path;
+    // One of the show's folders or files is on the screen: the show behind it may be another one now.
+    const behind = opened?.series ? undefined : opened?.show?.path;
+    if (behind) void libraryRow(behind).then((row) => {
+      if (row?.kind !== "folder" || libraryPlace.current?.show?.path !== behind) return;
+      setLocalSeries(row.match === "matched" && row.titleType === "movie" ? null : row);
+      setPlacesChanged((value) => value + 1);
+    });
+    if (!path) return;
+    const row = await libraryRow(path);
+    const place = libraryPlace.current;
+    // Whatever was opened meanwhile was read after the change.
+    if (!place || (place.detail?.path ?? place.series?.path) !== path) return;
+    const kind = row?.kind === "folder" && row.match === "matched" ? row.titleType : undefined;
+    if (place.detail) {
+      if (row?.kind === "folder" && kind === "series") openLocalSeriesAt(row.path, row.name, { fromFavorites: place.fromFavorites, row });
+      else if (row) setLocalDetail({ item: row });
+    } else if (row?.kind === "folder" && kind === "movie") {
+      setLocalSeries(null);
+      setBrowsePath(parentFolder(path) || (place.fromFavorites ? ":favorites" : ""));
+      place.openDetail(row);
+    } else {
+      if (row?.kind === "folder") setLocalSeries(row);
+      // The other show may have been left at another episode; the viewer stays at this one.
+      if (place.episode) setLocalSeriesEpisode({ path: place.episode.path });
+    }
+    refocusIdentify.current = path;
+    setLocalDetailEdition((value) => value + 1);
+    setLocalProgressRevision((value) => value + 1);
+    setPlacesChanged((value) => value + 1);
+  };
   const unmatchItem = async (itemPath: string) => {
     setMenuFor(null);
     try {
@@ -2881,6 +3037,27 @@ export function App() {
     : "";
   const localSeriesState = useLocalSeries(localSeriesWithin, localProgressRevision + localSeriesRefresh);
   const seriesEpisode = chosenLocalEpisode(localSeriesState.episodes, localSeriesEpisode, localSeriesState.resume);
+  libraryPlace.current = {
+    browsePath, fromFavorites, detail: localDetail?.item ?? null, series: openLocalSeries, show: localSeries,
+    group: openSeries?.id ?? null, closeGroup: closeOpenSeries,
+    episode: openLocalSeries ? seriesEpisode ?? null : null, episodes: localSeriesState.episodes,
+    closeDetail: closeLocalDetail, openDetail: openLocalDetail,
+  };
+  // The detail was drawn anew under the closed dialog, and the button that opened it with it.
+  useEffect(() => {
+    const wanted = refocusIdentify.current;
+    if (wanted === null) return;
+    if ((localDetail?.item.path ?? openLocalSeries?.path) !== wanted) { refocusIdentify.current = null; return; }
+    const frame = window.requestAnimationFrame(() => {
+      const busy = document.activeElement && document.activeElement !== document.body;
+      const button = document.querySelector<HTMLElement>('.library-local-detail [data-action="identify"]');
+      // A show has no button until its episodes are read.
+      if (!busy && !button) return;
+      refocusIdentify.current = null;
+      if (!busy) button!.focus({ preventScroll: true });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [localDetailEdition, localDetail?.item.path, openLocalSeries?.path, localSeriesState.loading]);
   const localWatchedEpisodes = useMemo(() => {
     const seen = new Set<string>();
     return localSeriesState.episodes.flatMap((file) => {
@@ -4827,7 +5004,7 @@ export function App() {
 
   const localLibraryDetailProps = (
     item: TreeItem,
-    options: { live?: TreeItem | null; episodes?: (catalogue: CatalogueEpisodes | null) => ReactNode; seriesPoster?: string; seriesKey?: string; favorite?: boolean; favoritePath?: string; onOpenFolder?: () => void; watchState?: { watched: boolean; onToggle: () => Promise<void> } } = {},
+    options: { live?: TreeItem | null; show?: { path: string; title: string; episodes: number }; episodes?: (catalogue: CatalogueEpisodes | null) => ReactNode; seriesPoster?: string; seriesKey?: string; favorite?: boolean; favoritePath?: string; onOpenFolder?: () => void; watchState?: { watched: boolean; onToggle: () => Promise<void> } } = {},
   ) => {
     const progress = options.live?.kind === "file" ? options.live.progress : item.kind === "file" ? item.progress : undefined;
     const favoritePath = options.favoritePath ?? item.path;
@@ -4847,6 +5024,20 @@ export function App() {
         if (item.kind === "folder") goLocalFolder(item.path);
         else revealInLibrary(item.path);
       }),
+      ...(libraryRights.at("editMetadata", options.show?.path ?? item.path) ? {
+        onIdentify: () => setIdentifying(options.show && item.kind === "file"
+          ? { path: options.show.path, episode: { path: item.path, label: item.path.slice(item.path.lastIndexOf("/") + 1), season: item.season, episode: item.episode } }
+          : { path: item.path }),
+      } : {}),
+      deleteTargets: (shown: string | undefined) => libraryDeleteTargets({
+        files: [shown, item.kind === "file" ? item.path : undefined],
+        ...(options.show ? { folder: { ...options.show, videos: options.show.episodes } }
+          : item.kind === "folder" ? { folder: { path: item.path, title: item.catalogName || item.name, videos: options.live?.kind === "folder" ? options.live.fileCount : item.fileCount } } : {}),
+        may: (path) => !libraryOfPath(libraries, path)?.readOnly && libraryRights.at("manageFiles", path),
+        libraries,
+      }),
+      onDelete: (targets: LibraryDeleteTarget[]) => void askDetailDelete(targets),
+      isDeleting: (path: string) => goneWith(path, [...detailDeletes.values()]),
       uiLanguage: settings.uiLanguage,
       secureMode: settings.secureMode,
       onTrailer: setTrailerOpen,
@@ -5488,7 +5679,7 @@ export function App() {
           scheduleViewAnchor();
         }}>
         <ArtworkProximity scroller={browseScrollRef}>
-        {localDetail ? <LocalLibraryDetail key={localDetail.item.path}
+        {localDetail ? <LocalLibraryDetail key={`${localDetailEdition}:${localDetail.item.path}`}
           {...localLibraryDetailProps(localDetail.item, { live: liveLocalItem })}/> : openLocalSeries ? localSeriesState.loading
           ? <div className="loading" role="status">{t("common.loading")}</div>
           : localSeriesState.error ? <div className="remote-error" role="alert"><span>{localSeriesState.error}</span>
@@ -5496,8 +5687,9 @@ export function App() {
           : !localSeriesState.episodes.length ? <p className="identify-hint">{t("mediaServer.noEpisodes")}</p>
           : seriesEpisode ? <>
             {localWatched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}
-            <LocalLibraryDetail key={seriesEpisode.path}
+            <LocalLibraryDetail key={`${localDetailEdition}:${seriesEpisode.path}`}
             {...localLibraryDetailProps({ kind: "file", ...seriesEpisode, series: { name: openLocalSeries.catalogName || openLocalSeries.name } }, {
+              show: { path: openLocalSeries.path, title: openLocalSeries.catalogName || openLocalSeries.name, episodes: localSeriesState.episodes.length },
               episodes: (catalogue) => <LocalEpisodePicker
                 files={localSeriesState.episodes}
                 catalogue={catalogue}
@@ -5795,8 +5987,8 @@ export function App() {
       rule={catalogueSave.rule ?? addons.find((addon) => addon.key === catalogueSave.stream.addonKey)?.downloadSettings}
       ruleUnavailable={catalogueSave.ruleUnavailable ?? false}
       onClose={() => setCatalogueSave(null)} onSubmit={(target) => submitCatalogueSave(catalogueSave, target)}/>}
-    {identifyPath && <IdentifyDialog path={identifyPath} onClose={() => setIdentifyPath(null)}
-      onApplied={() => { setIdentifyPath(null); void loadSuggestionCount(); void loadBrowse(browsePath); }}/>}
+    {identifying && <IdentifyDialog {...identifying} onClose={() => setIdentifying(null)} onApplied={() => void titleIdentified()}/>}
+    {deleteChoice && <LibraryDeleteDialog targets={deleteChoice} onClose={() => setDeleteChoice(null)} onDelete={deleteFromDetail}/>}
     {bulkIdentifyPaths?.length && <IdentifyDialog path={bulkIdentifyPaths[0]!} paths={bulkIdentifyPaths}
       onClose={() => setBulkIdentifyPaths(null)} onApplied={(id) => { setBulkIdentifyPaths(null); leaveSelection(); if (id) void trackQueuedOp(id); }}/>}
     {naming && <NameDialog title={t(naming === "folder" ? "library.createFolder" : "library.rename")}

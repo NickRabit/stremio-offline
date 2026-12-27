@@ -23,7 +23,12 @@ const sourceLabel = (source: RowSource): string =>
 /** `onClose` reports a cancellation and leaves the caller's workflow exactly where it was;
  *  `onApplied` reports that a title was written and the caller may refresh. A parent that
  *  opened this dialog above another one keeps that other one mounted on either answer. */
-export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: string; paths?: string[]; onClose: () => void; onApplied: (id?: string) => void }) {
+export function IdentifyDialog({ path, paths, episode: openEpisode, onClose, onApplied }: {
+  path: string; paths?: string[];
+  /** The episode a show is open on: it may be identified alone instead of the whole show in `path`. */
+  episode?: { path: string; label: string; season?: number | null; episode?: number | null };
+  onClose: () => void; onApplied: (id?: string) => void;
+}) {
   useI18n();
   const overlay = useRef<HTMLDivElement>(null);
   useDialogFocus(overlay);
@@ -75,8 +80,9 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
       setYear(loaded.parsed.year != null ? String(loaded.parsed.year) : "");
       setKind(nextKind);
       setScope(loaded.bound?.episode != null ? "file" : "unit");
-      setSeason(loaded.parsed.season != null ? String(loaded.parsed.season) : "");
-      setEpisode(loaded.parsed.episode != null ? String(loaded.parsed.episode) : "");
+      const numbers = openEpisode ?? loaded.parsed;
+      setSeason(numbers.season != null ? String(numbers.season) : "");
+      setEpisode(numbers.episode != null ? String(numbers.episode) : "");
       const rows = await searchTrusted(loaded.parsed.title || loaded.parsed.query, nextKind, loaded.parsed.year);
       if (cancelled) return;
       setItems(rows);
@@ -146,14 +152,14 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
       let operationId: string | undefined;
       if (paths?.length) operationId = (await api.startLibraryOp({ op: "match", items: paths, id: picked.id, type: picked.type || kind })).id;
       else await api.matchLibraryItem({
-          path, id: picked.id, type: picked.type || kind, scope,
+          path: openEpisode && scope === "file" ? openEpisode.path : path, id: picked.id, type: picked.type || kind, scope,
           ...(wantsEpisode && episode.trim() ? { season: Number(season || 1), episode: Number(episode) } : {}),
         });
       onApplied(operationId);
     } catch (value) { setError(describeError(value)); setBusy(false); setApplying(false); }
   };
 
-  const canScope = Boolean(identity?.file) && !paths?.length;
+  const canScope = Boolean(identity?.file || identity && openEpisode) && !paths?.length;
   const unitName = identity && identity.key !== identity.path ? identity.key : (identity?.label ?? path);
 
   return <div className="identify-overlay" ref={overlay} tabIndex={-1} role="dialog" aria-modal="true" aria-label={t("library.identify")} onClick={(event) => { if (event.target === event.currentTarget) close(); }}>
@@ -168,7 +174,7 @@ export function IdentifyDialog({ path, paths, onClose, onApplied }: { path: stri
       {canScope && <fieldset className="identify-scope">
         <legend>{t("library.identifyTarget")}</legend>
         <button type="button" className={scope === "unit" ? "primary" : ""} onClick={() => setScope("unit")}>{t("library.identifyScopeUnit", { name: unitName })}</button>
-        <button type="button" className={scope === "file" ? "primary" : ""} onClick={() => setScope("file")}>{t("library.identifyScopeFile", { name: identity?.label ?? "" })}</button>
+        <button type="button" className={scope === "file" ? "primary" : ""} onClick={() => setScope("file")}>{t("library.identifyScopeFile", { name: openEpisode?.label ?? identity?.label ?? "" })}</button>
       </fieldset>}
       <label className="identify-field"><span>{t("library.identifyTitle")}</span><input value={title} onChange={(event) => setTitle(event.target.value)} autoFocus/></label>
       <div className="identify-row">

@@ -170,6 +170,13 @@ time: a job that is still running covers every item it was given, and the file
 inside a folder it holds, so a second move, rename or delete of any of them is
 refused rather than racing it.
 
+A title can also be deleted from its own detail, by an account with **Manage
+files** and only in a library that is not read-only. The app always asks first.
+At a show, and at a film with more versions, the dialog lets you choose one file
+or the whole folder, with the file on the screen picked beforehand. The detail
+stays open until the queue has deleted the file. Then a film returns to the
+listing, and a show opens the next episode of the season.
+
 Before a queued move or copy starts, it records the source object's filesystem
 identity. For a folder this includes the identities, names, sizes and modification
 times of its descendants. The check reads filesystem metadata without hashing

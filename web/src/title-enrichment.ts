@@ -43,6 +43,13 @@ export const clearTitleEnrichment = () => {
   linksCache.clear(); linksInflight.clear(); trailerCache.clear(); trailerInflight.clear(); metaCache.clear(); metaInflight.clear();
 };
 
+/** The links and the trailer of a library file follow the title it is identified as. */
+export const forgetLibraryEnrichment = () => {
+  for (const cache of [linksCache, linksInflight, trailerCache, trailerInflight]) {
+    for (const key of [...cache.keys()]) if (key.startsWith("local:")) cache.delete(key);
+  }
+};
+
 const sourceKey = (source: TitleSource) =>
   source.kind === "local" ? `local:${source.path}` : `catalogue:${source.ref.type}:${source.ref.id}`;
 

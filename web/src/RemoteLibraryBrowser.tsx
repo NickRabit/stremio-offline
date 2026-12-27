@@ -648,7 +648,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   // Series episodes are one more lazy page of the provider's own listing, not a stored snapshot.
   useEffect(() => {
     const library = selected;
-    if (!library || !series) return;
+    if (!library || !series) {
+      // A show half read when it was left starts over: its old cursor must not go on beside the new first page.
+      setEpisodes(NO_EPISODES);
+      return;
+    }
     const of = stateKey(library.id, series.id);
     const catalogue = catalogueRef("series", series.providerIds);
     const epoch = ++episodeEpoch.current;
@@ -2499,8 +2503,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               : saveAddonToDevice({ stream, media: addonMediaSubject(detail, series, addonArtwork()), title: detailTitle(detail) })) } : {})}
             sourceBadge={() => mediaServerLabel(selected!.provider)}
             {...(titleChange("identify").offered ? {
-              onIdentify: () => { if (wholeTitle) setIdentifying({ libraryId: selected!.id, item: wholeTitle }); },
-              identifyDisabled: !titleChange("identify").ready,
+              identify: {
+                label: t("remoteMatch.title"), disabled: !titleChange("identify").ready,
+                run: () => { if (wholeTitle) setIdentifying({ libraryId: selected!.id, item: wholeTitle }); },
+              },
             } : {})}
             {...(titleChange("refresh").offered ? {
               onRefreshData: () => { if (wholeTitle) refreshData(selected!.id, wholeTitle.id); },
@@ -2512,8 +2518,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               moveDisabled: !titleChange("move", movable).ready,
             } : {})}
             {...(selected!.capabilities.delete ? {
-              onDelete: () => setDeleting({ libraryId: selected!.id, targets: deleteTargets() }),
-              deleteDisabled: !deleteTargets().length,
+              remove: {
+                label: t("remoteDelete.title"), disabled: !deleteTargets().length,
+                run: () => setDeleting({ libraryId: selected!.id, targets: deleteTargets() }),
+              },
             } : {})}
           />
           {stateError && <div className="remote-error" role="alert">
