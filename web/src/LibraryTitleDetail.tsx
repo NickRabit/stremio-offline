@@ -25,6 +25,9 @@ import { partyTitle, type TvRequest } from "./live-tv";
 import { useParty } from "./Party";
 import type { Inspection, SourceProfile, Stream, TitlePerson, Trailer, VideoFacts } from "./types";
 
+/** An action whose words belong to the library that keeps the title: its own, or a media server's. */
+export interface TitleChange { label: string; disabled?: boolean; run: () => void }
+
 export interface LibraryTitleDetailProps {
   /** Scopes the viewer's source choice to one title, so another title opens with a fresh default. */
   identityKey: string;
@@ -72,19 +75,17 @@ export interface LibraryTitleDetailProps {
   watchedLabel?: string;
   /** The owner's own "open folder" control, drawn last on the one action row. */
   onOpenFolder?: () => void;
-  /** Telling the server that keeps the title which one it is. Disabled until it says it would. */
-  onIdentify?: () => void;
-  identifyDisabled?: boolean;
+  /** Telling the library that keeps the title which one it is. */
+  identify?: TitleChange;
   /** Having that server look up what the title lacks. */
   onRefreshData?: () => void;
   refreshDataDisabled?: boolean;
-  /** Deleting the title where it is kept. Disabled until its server says it would. */
   /** Moving and renaming the title's files, where the application can. */
   onMove?: () => void;
   onRename?: () => void;
   moveDisabled?: boolean;
-  onDelete?: () => void;
-  deleteDisabled?: boolean;
+  /** Deleting the title where it is kept. */
+  remove?: TitleChange;
   /** The playable versions, or null while they are still being read. */
   sources: Stream[] | null;
   /** The row the caller opened this detail on. It is selected as soon as the listing holds it,
@@ -212,7 +213,7 @@ function factPieces(facts: string): ReactNode {
   return parts.map((fact, index) => <Fragment key={index}>{index > 0 ? " " : null}<span className="meta-fact">{fact}{index < parts.length - 1 ? " ·" : null}</span></Fragment>);
 }
 
-export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, onPosterFailed, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, actions, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, onIdentify, identifyDisabled, onRefreshData, refreshDataDisabled, onMove, onRename, moveDisabled, onDelete, deleteDisabled, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, onPosterFailed, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, actions, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, identify, onRefreshData, refreshDataDisabled, onMove, onRename, moveDisabled, remove, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
   useI18n();
   const tv = useLiveTv();
   const party = useParty();
@@ -709,11 +710,11 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
           {...(favorite.ariaLabel ? { ariaLabel: favorite.ariaLabel } : {})} {...(favorite.title ? { title: favorite.title } : {})}/>}
         {openLists && <DetailIcon icon={<ListPlus/>} label={t("detail.action.list")} aria-label={t("lists.addTo")} title={t("lists.addTo")} onClick={openLists}/>}
         {onOpenFolder && <DetailIcon icon={<FolderOpen/>} label={t("detail.action.folder")} aria-label={t("library.openFolder")} title={t("library.openFolder")} onClick={onOpenFolder}/>}
-        {onIdentify && <DetailIcon icon={<Sparkles/>} label={t("detail.action.identify")} aria-label={t("remoteMatch.title")} title={t("remoteMatch.title")} disabled={identifyDisabled ?? false} onClick={onIdentify}/>}
+        {identify && <DetailIcon icon={<Sparkles/>} label={t("detail.action.identify")} data-action="identify" aria-label={identify.label} title={identify.label} disabled={identify.disabled ?? false} onClick={identify.run}/>}
         {onRefreshData && <DetailIcon icon={<RefreshCw/>} label={t("detail.action.refresh")} aria-label={t("remoteRefresh.action")} title={t("remoteRefresh.action")} disabled={refreshDataDisabled ?? false} onClick={onRefreshData}/>}
         {onRename && <DetailIcon icon={<Pencil/>} label={t("library.rename")} aria-label={t("library.rename")} title={t("library.rename")} disabled={moveDisabled ?? false} onClick={onRename}/>}
         {onMove && <DetailIcon icon={<FolderInput/>} label={t("library.move")} aria-label={t("library.move")} title={t("library.move")} disabled={moveDisabled ?? false} onClick={onMove}/>}
-        {onDelete && <DetailIcon icon={<Trash2/>} label={t("common.delete")} aria-label={t("remoteDelete.title")} title={t("remoteDelete.title")} disabled={deleteDisabled ?? false} onClick={onDelete}/>}
+        {remove && <DetailIcon icon={<Trash2/>} label={t("common.delete")} aria-label={remove.label} title={remove.label} disabled={remove.disabled ?? false} onClick={remove.run}/>}
       </div>
     </div>
     {techPanel}</div>

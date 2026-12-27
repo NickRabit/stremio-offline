@@ -29,6 +29,7 @@ import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 import { titleActions, type StatusControl } from "./title-actions";
 import { useTitleStatus } from "./title-status";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
+import type { LibraryDeleteTarget } from "./library-delete";
 import type { BrowseFile, BrowseFolder, IdentityPreview, SourceProfile, Stream, Trailer, Video } from "./types";
 
 export type LocalDetailItem = ({ kind: "folder" } & BrowseFolder) | ({ kind: "file" } & BrowseFile);
@@ -71,6 +72,13 @@ interface Props {
    *  it, so the player can offer the title's other sources without resolving it a second time. */
   onPlay: (stream: Stream, fromBeginning: boolean | undefined, catalogue: CatalogueRef | null) => void;
   onOpenFolder?: () => void;
+  /** Tells the library which title this is; absent where the account may not. */
+  onIdentify?: () => void;
+  /** What of the title may be deleted, with the version on the screen among it. */
+  deleteTargets?: (shown: string | undefined) => LibraryDeleteTarget[];
+  onDelete?: (targets: LibraryDeleteTarget[]) => void;
+  /** A delete waits in a queue, so the title is still here for a while after it was asked for. */
+  isDeleting?: (path: string) => boolean;
   /** The reader's interface language, so the catalogue is asked in it. */
   uiLanguage: string;
   /** Secure Mode, which decides how the trailer chip behaves. */
@@ -113,6 +121,8 @@ interface Props {
 const COPIES_WAIT_MS = 2_500;
 /** The show each opened series folder was bound to, so its next episode's hero is ready at once. */
 const knownSeries = new Map<string, CatalogueRef>();
+/** A show may have been identified as another one. */
+export const forgetKnownSeries = () => knownSeries.clear();
 const NO_VIDEOS: Video[] = [];
 
 /** The opened file keeps its own handle and takes everything the listing read about it: the
@@ -122,7 +132,7 @@ function withListedFacts(opened: Stream, listed: Stream): Stream {
   return { ...opened, ...facts };
 }
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
+export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, onIdentify, deleteTargets, onDelete, isDeleting, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child } = useChildMode();
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -499,6 +509,9 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     status: titleStatus ?? (ownKind ? fileTitleStatus : "unknown-title"),
   });
 
+  const removable = onDelete ? deleteTargets?.(selected?.localPath) ?? [] : [];
+  const deleting = removable.length > 0 && isDeleting?.(removable[0]!.path) === true;
+
   return <>{fileWatched.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}
   <div className="library-local-detail" data-path={item.path} tabIndex={-1}><LibraryTitleDetail
     identityKey={item.path}
@@ -529,6 +542,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     episodes={typeof episodes === "function" ? episodes(catalogueEpisodes) : episodes}
     {...(episodeCard ? { episodeCard } : {})}
     {...(onOpenFolder ? { onOpenFolder } : {})}
+    {...(onIdentify ? { identify: { label: t(identity?.bound || item.match === "matched" ? "library.fixMatchAction" : "library.identifyAction"), run: onIdentify } } : {})}
+    {...(removable.length ? { remove: { label: t(deleting ? "remoteDelete.deleting" : "library.deleteAction"), disabled: deleting, run: () => onDelete!(removable) } } : {})}
     sources={sources}
     {...(shownFirst ? { initialSource: shownFirst } : {})}
     {...(folderSource ? { preferredSource: folderSource } : {})}

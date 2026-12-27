@@ -2499,8 +2499,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               : saveAddonToDevice({ stream, media: addonMediaSubject(detail, series, addonArtwork()), title: detailTitle(detail) })) } : {})}
             sourceBadge={() => mediaServerLabel(selected!.provider)}
             {...(titleChange("identify").offered ? {
-              onIdentify: () => { if (wholeTitle) setIdentifying({ libraryId: selected!.id, item: wholeTitle }); },
-              identifyDisabled: !titleChange("identify").ready,
+              identify: {
+                label: t("remoteMatch.title"), disabled: !titleChange("identify").ready,
+                run: () => { if (wholeTitle) setIdentifying({ libraryId: selected!.id, item: wholeTitle }); },
+              },
             } : {})}
             {...(titleChange("refresh").offered ? {
               onRefreshData: () => { if (wholeTitle) refreshData(selected!.id, wholeTitle.id); },
@@ -2512,8 +2514,10 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               moveDisabled: !titleChange("move", movable).ready,
             } : {})}
             {...(selected!.capabilities.delete ? {
-              onDelete: () => setDeleting({ libraryId: selected!.id, targets: deleteTargets() }),
-              deleteDisabled: !deleteTargets().length,
+              remove: {
+                label: t("remoteDelete.title"), disabled: !deleteTargets().length,
+                run: () => setDeleting({ libraryId: selected!.id, targets: deleteTargets() }),
+              },
             } : {})}
           />
           {stateError && <div className="remote-error" role="alert">
