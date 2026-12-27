@@ -37,7 +37,8 @@ control) is a Swift package without any page, tested on a Mac. It gains iOS as a
 and moves to a folder both apps share. The pages are new: the television has a rail and
 focus, the phone has touch. Their model is **the web on a phone and a tablet**, not the TV app.
 
-The proposed minimum is iOS and iPadOS 17. The TV app targets tvOS 17.
+The proposed minimum is iOS and iPadOS 17, or 17.4 if the engine that opens MKV is chosen. The TV
+app targets tvOS 17.
 
 ### Parity with the web
 
@@ -238,7 +239,8 @@ favourite, a list, a status. When the server answers, they are sent together.
 
 ## What the server needs
 
-Today `POST /api/device-download` issues a session link. Local files support ranges.
+Today `POST /api/device-download` issues a session link. Local files support ranges, and the system
+can [resume them](ios-app-analysis.md#measured-so-far).
 Remote sources depend on the upstream server and the proxy drops the validators needed
 for system resume. A playlist assembled on demand is a sequential transfer. The server
 checks access on each request and lists active transfers.
@@ -286,13 +288,16 @@ The App Store is a question of its own and is not planned here.
 1. **The app as the web, 1:1:** shared package, sign-in, Home, title, player; then the remaining
    pages; then administration, the sections used most on a phone first. Done when no web page is
    left inside, the comparison with the web has no unexplained gap and the owner deletes the
-   Home Screen icon.
+   Home Screen icon. It is cut into [twelve slices](ios-app-analysis.md#order-of-work).
 2. **The device library:** download by hand, start without a server, playing, events sent after
    the return. Start with compatible local files. Enforce space and access limits from the first save.
 3. **It fills itself:** Keep offline, cleanup rules, Send to iPhone for eligible accounts.
 4. **Trips** and preparation on the server ahead of time.
-5. **Later, if wanted:** films from the Files app or a USB disk as part of the device library,
-   sending a film from one device to another without a server, widgets, Android.
+5. **Boxes for travelling:** the same library in Android TV, inside or on a USB disk, then in Apple TV if a
+   trial shows that the system leaves the files alone. Until then a film goes from the phone to Apple
+   TV by AirPlay. See [Boxes that travel](ios-app-analysis.md#boxes-that-travel).
+6. **Later, if wanted:** films from the Files app or a USB disk as part of the device library,
+   sending a film from one device to another without a server, widgets, Android phones and tablets.
 
 ## How offline is proven
 
