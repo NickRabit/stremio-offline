@@ -36,6 +36,8 @@ export interface ParsedMedia {
   title: string;
   query: string;
   year?: number;
+  /** A title that is also known with the year written as a word of its name. */
+  yearTitle?: string;
   /** A trailing country tag such as "(US)" or "(UK)". */
   country?: string;
   season?: number;
@@ -45,6 +47,15 @@ export interface ParsedMedia {
   providerHints?: { imdb?: string; tmdb?: string; tvdb?: string };
 }
 
+/** The reading of a two-way name ("Wonder Woman 1984") that a year known from elsewhere leaves. */
+export function withYear(parsed: ParsedMedia, year?: number): ParsedMedia {
+  if (year == null) return parsed;
+  const { yearTitle, ...withoutYearTitle } = parsed;
+  if (parsed.year === year) return withoutYearTitle;
+  if (yearTitle) return { ...withoutYearTitle, title: yearTitle, query: yearTitle, year };
+  return { ...parsed, year };
+}
+
 const QUALITY = new Set(QUALITY_TOKENS.map((token) => token.toLowerCase()));
 const GENRES = new Set(CZECH_GENRE_TOKENS.map((token) => token.toLowerCase()));
 const PHRASES = [...QUALITY_PHRASES].sort((a, b) => b.length - a.length);
@@ -52,7 +63,7 @@ const PHRASES = [...QUALITY_PHRASES].sort((a, b) => b.length - a.length);
  *  never part of its title. Whole words on both sides, so "Český sen" stays a film's name. */
 const LANGUAGE_PHRASE = new RegExp(
   "(?<![\\p{L}\\p{N}])(?:cz|sk|česky|cesky|český|české|ceske|česká|ceska|slovensky|slovenský|slovenské|slovenske|slovenská|slovenska)"
-    + "[\\s._-]+(?:dabing|znění|zneni|titulky)(?![\\p{L}\\p{N}])",
+    + "[\\s._-]+(?:dabing|dab|znění|zneni|titulky|tit)(?![\\p{L}\\p{N}])",
   "giu",
 );
 const YEAR_TOKEN = /^(19|20)\d{2}$/;
@@ -163,6 +174,50 @@ function extractHints(input: string): { rest: string; hints: NonNullable<ParsedM
   return { rest, hints };
 }
 
+const STRONG = /^(?:(?:2160|1440|1080|720|576|480)[pi]|uhd|fhd|fullhd|web-?dl|web-?rip|blu-?ray|bdrip|brrip|dvdrip|hdrip|hdtv|remux|[xh]\.?26[45]|hevc|xvid|divx|dvdscr|amzn|dsnp|hmax|atvp|(?:ddp?|aac|e?ac3|dts)\d?)(?:-.*)?$/i;
+const WEAK = /^(?:4k|multi|hybrid)(?:-.*)?$/i;
+const RELEASE_TOKEN = /[^\s._[\](),]+/g;
+
+const plausibleYear = (value: string | number) => YEAR_TOKEN.test(String(value)) && Number(value) <= new Date().getFullYear() + 1;
+
+function explicitMarker(tail: string): boolean {
+  const tokens = markerTokens(tail);
+  if (partMarkers(tokens, false).length) return true;
+  return tokens.some((token, index) =>
+    index > 0 && MARKER_WORD_ONLY.test(token) && markerNumber(tokens[index - 1]!) != null);
+}
+
+/** The name without the release words behind it. A tail that states a part or a disc is kept, and
+ *  so is everything up to the last year before those words. */
+function cutReleaseTail(source: string): string {
+  const tokens = [...source.matchAll(RELEASE_TOKEN)].map((match) => ({
+    text: match[0], start: match.index, end: match.index + match[0].length,
+  }));
+  for (let index = 1; index < tokens.length; index += 1) {
+    const token = tokens[index]!;
+    const strong = STRONG.test(token.text);
+    const weak = WEAK.test(token.text)
+      && ((tokens[index + 1] && (STRONG.test(tokens[index + 1]!.text) || WEAK.test(tokens[index + 1]!.text)))
+        || tokens.slice(1, index).some((earlier) => plausibleYear(earlier.text)));
+    if (!strong && !weak) continue;
+    if (explicitMarker(source.slice(token.start))) return source;
+    const year = tokens.slice(1, index).filter((earlier) => plausibleYear(earlier.text)).at(-1);
+    let end = year?.end ?? token.start;
+    if (year) {
+      const closing = /^\s*[)\]]/.exec(source.slice(end));
+      if (closing) end += closing[0].length;
+    }
+    let head = source.slice(0, end);
+    // The words were cut off inside a bracket: "(2015, cz, 1080p)" keeps its year, "(1080p)" goes.
+    const open = Math.max(head.lastIndexOf("("), head.lastIndexOf("["));
+    if (open > Math.max(head.lastIndexOf(")"), head.lastIndexOf("]"))) {
+      head = year && open < year.start ? `${head.slice(0, open)} (${year.text})` : head.slice(0, open);
+    }
+    return head.replace(/[\s._\-[(/|]+$/u, "") || source;
+  }
+  return source;
+}
+
 function isYearPart(part: string): boolean {
   if (!YEAR_TOKEN.test(part)) return false;
   if (QUALITY.has(part.toLowerCase())) return false;
@@ -183,19 +238,27 @@ function splitHyphenRuns(source: string): string {
   });
 }
 
-function takeYear(source: string): { year?: number; rest: string } {
+function takeYear(source: string): { year?: number; rest: string; bare?: boolean; start?: number; end?: number; count: number } {
   let last: { year: number; start: number; end: number } | undefined;
+  let bare: boolean | undefined;
+  let count = 0;
   for (const match of source.matchAll(PAREN_YEAR)) {
-    last = { year: Number(match[0].slice(1, -1)), start: match.index, end: match.index + match[0].length };
+    count += 1;
+    const year = Number(match[0].slice(1, -1));
+    if (plausibleYear(year)) last = { year, start: match.index, end: match.index + match[0].length };
   }
   for (const match of source.matchAll(/(^|[.\s_])((?:19|20)\d{2})(?=$|[.\s_])/g)) {
+    count += 1;
     const start = match.index + match[1].length;
+    const year = Number(match[2]);
+    if (!plausibleYear(year)) continue;
     if (last && start < last.start) continue;
-    last = { year: Number(match[2]), start, end: start + match[2].length };
+    last = { year, start, end: start + match[2].length };
+    bare = true;
   }
   return last
-    ? { year: last.year, rest: `${source.slice(0, last.start)} ${source.slice(last.end)}` }
-    : { rest: source };
+    ? { year: last.year, rest: `${source.slice(0, last.start)} ${source.slice(last.end)}`, bare: Boolean(bare), start: last.start, end: last.end, count }
+    : { rest: source, count };
 }
 
 function stripPhrases(source: string): string {
@@ -352,7 +415,7 @@ const SUBTITLE_SEPARATOR = /\s*:\s*|\s+[-–—]\s+/;
 
 /** Every form of the file's name worth comparing and searching, most trusted first.
  *  `side` marks a half of a spaced bilingual/subtitle split, which is weaker evidence. */
-export interface TitleVariant { text: string; side: boolean }
+export interface TitleVariant { text: string; side: boolean; yearTitle?: true }
 
 const VARIANT_SEPARATOR = new RegExp(
   [" - ", " / ", " | "].map((separator) => separator.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|"),
@@ -380,19 +443,20 @@ function variantKey(value: string): string {
 export function titleVariants(parsed: ParsedMedia): TitleVariant[] {
   const out: TitleVariant[] = [];
   const seen = new Set<string>();
-  const add = (text: string, side: boolean) => {
+  const add = (text: string, side: boolean, yearTitle = false) => {
     const value = text.trim();
     if (!value || out.length >= 5) return;
     const key = variantKey(value);
     if (!key || seen.has(key)) return;
     seen.add(key);
-    out.push({ text: value, side });
+    out.push({ text: value, side, ...(yearTitle ? { yearTitle: true as const } : {}) });
   };
   add(
     parsed.query,
     parsed.query !== parsed.title && bilingualQuery(parsed.title) === parsed.query,
   );
   add(parsed.title, false);
+  add(parsed.yearTitle ?? "", false, true);
   for (const side of titleSides(parsed.title)) {
     const normalized = variantKey(side);
     if (normalized.length < 3) continue;
@@ -447,17 +511,30 @@ export function parseMediaName(name: string): ParsedMedia {
   const original = name.normalize("NFC");
   const releaseGroup = original.match(RELEASE_GROUP)?.[0].slice(1);
   const { rest: withoutHints, hints } = extractHints(original);
+  const withoutRelease = cutReleaseTail(withoutHints);
   // A bracket is punctuation between fields, not part of the title: "[2007]" is a year and
   // "[Eng]" is a language tag that the quality list drops.
-  const separated = withoutHints.replace(/[\[\]]/g, " ");
+  const separated = withoutRelease.replace(/[\[\]]/g, " ");
   const countryTag = COUNTRY_TAG.exec(separated);
   const country = countryTag?.[1];
   const withoutCountry = (countryTag ? separated.slice(0, countryTag.index) : separated).replace(LANGUAGE_PHRASE, " ");
 
   let year: number | undefined;
-  const firstYear = takeYear(splitHyphenRuns(withoutCountry));
+  const firstPass = splitHyphenRuns(withoutCountry);
+  const firstYear = takeYear(firstPass);
   year = firstYear.year;
   let working = firstYear.rest;
+  let yearTitleFirst: boolean | undefined;
+  const bracketYear = firstYear.year == null
+    ? false
+    : new RegExp(`\\[\\s*${firstYear.year}\\s*\\]`).test(withoutRelease);
+  if (firstYear.year != null && firstYear.bare && !bracketYear && firstYear.count === 1
+    && firstYear.start != null && firstYear.end != null) {
+    const before = firstPass.slice(0, firstYear.start);
+    const after = firstPass.slice(firstYear.end);
+    if (!/[\p{L}\p{N}]/u.test(before)) yearTitleFirst = true;
+    else if (!/[\p{L}\p{N}]/u.test(after)) yearTitleFirst = false;
+  }
 
   working = stripDottedQuality(working);
   if (year == null) {
@@ -503,10 +580,25 @@ export function parseMediaName(name: string): ParsedMedia {
     });
   }
   // "Show - S01E06 - Name" loses its tag between two dashes; one of them is enough.
-  title = collapse(title).replace(/\s[-–](?:\s+[-–])+\s/g, " - ").replace(/^[-–]\s+|\s+[-–]$/g, "");
+  title = collapse(title).replace(/\s[-–](?:\s+[-–])+\s/g, " - ").replace(/^[-–]\s+|\s*[-–]$/g, "");
+  if (season == null) {
+    title = title.replace(/^(.+?\S)\s+s(\d{1,2})$/i, (_all, name: string, number: string) => {
+      season = Number(number);
+      return name;
+    }).replace(/\s+[-–]$/u, "");
+  }
+  title = title.replace(/^(.+),\s+(the|a|an)$/i, "$2 $1");
+  if (!title && year != null) {
+    title = String(year);
+    year = undefined;
+    yearTitleFirst = undefined;
+  }
   const query = bilingualQuery(title);
   const result: ParsedMedia = { title, query };
   if (year != null) result.year = year;
+  if (yearTitleFirst != null && year != null && firstYear.year === year) {
+    result.yearTitle = yearTitleFirst ? `${year} ${title}` : `${title} ${year}`;
+  }
   if (country) result.country = country;
   if (season != null) result.season = season;
   if (episode != null) result.episode = episode;

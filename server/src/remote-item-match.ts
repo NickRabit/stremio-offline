@@ -164,6 +164,7 @@ export class RemoteItemMatcher {
         parsed.year,
         language,
         originalTitle ? [originalTitle] : [],
+        { parsed },
       );
       const hits = found.filter((candidate) => candidate.item.name).map((candidate) => scoreHit(parsed, candidate.item, kind));
       const accepted = autoAccept(hits);

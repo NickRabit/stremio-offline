@@ -1,5 +1,5 @@
 import { searchAll } from "./addons.js";
-import { parseMediaName, titleVariants, type ParsedMedia } from "./library-parse.js";
+import { parseMediaName, titleVariants, withYear, type ParsedMedia } from "./library-parse.js";
 import { AUTO_ACCEPT_MIN_SCORE, normalizeTitle, scoreHit, SUGGESTION_MIN_SCORE, type TitleKind } from "./library-match.js";
 import { log as serverLog } from "./logger.js";
 import type { MediaInfo } from "./naming.js";
@@ -13,6 +13,8 @@ export interface LibraryCandidate {
 }
 
 export interface CandidateSearchOptions {
+  /** A name already parsed from the file or remote item. */
+  parsed?: ParsedMedia;
   /** Set when a provider failed rather than answered. */
   outcome?: { failed: boolean; refused?: boolean };
   /** The query comes from a file's contents, which are kept out of the log. */
@@ -113,24 +115,27 @@ export class LibraryCandidates implements LibraryCandidateSource {
     query: string, kind: TitleKind, year: number | undefined, language: string, extraQueries: string[] = [], options: CandidateSearchOptions = {},
   ): Promise<LibraryCandidate[]> {
     const trimmed = query.trim();
-    if (!trimmed) return [];
+    if (!trimmed && !options.parsed) return [];
     const extras = extraQueries.map((extra) => extra.trim()).filter(Boolean);
     // The query is a typed title, not a path: a " / " in it is a separator, not a folder.
     const parsed: ParsedMedia = {
-      ...parseMediaName(trimmed),
-      ...(year != null ? { year } : {}),
+      ...(options.parsed ? options.parsed : withYear(parseMediaName(trimmed), year)),
       // One name kept beside the title is the file the folder holds; scoring reads it as a
       // half of the name, so it may propose a candidate but never bind one on its own.
       ...(extras.length === 1 ? { fileTitle: extras[0]! } : {}),
     };
-    const queries = titleVariants(parsed).map((variant) => variant.text);
-    const searchQueries = queries.length ? [...queries] : [trimmed];
-    const seen = new Set(searchQueries.map((text) => normalizeTitle(text)));
+    const variants = titleVariants(parsed);
+    const searchQueries = variants.length
+      ? variants.map((variant) => ({ text: variant.text, yearTitle: variant.yearTitle === true }))
+      : [{ text: parsed.title || parsed.query || trimmed, yearTitle: false }];
+    if (!searchQueries[0]!.text) return [];
+    const searchYear = parsed.year;
+    const seen = new Set(searchQueries.map((query) => normalizeTitle(query.text)));
     for (const extra of extras) {
       const key = normalizeTitle(extra);
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      searchQueries.push(extra);
+      searchQueries.push({ text: extra, yearTitle: false });
     }
 
     const scoreOf = (candidates: LibraryCandidate[]) =>
@@ -158,9 +163,12 @@ export class LibraryCandidates implements LibraryCandidateSource {
       };
       let merged: LibraryCandidate[] = [];
       let best = 0;
-      for (const text of searchQueries) {
-        let found = year != null ? await ask(text, year) : await ask(text);
-        if (year != null && !found.some((candidate) => scoreHit(parsed, candidate.item, kind).score >= SUGGESTION_MIN_SCORE)) {
+      for (const query of searchQueries) {
+        const text = query.text;
+        const when = query.yearTitle ? undefined : searchYear;
+        let found = when != null ? await ask(text, when) : await ask(text);
+        if (searchYear != null && !query.yearTitle
+          && !found.some((candidate) => scoreHit(parsed, candidate.item, kind).score >= SUGGESTION_MIN_SCORE)) {
           // The year may be wrong, or belong to a different release of the same name.
           found = dedupe([...found, ...await ask(text)]);
         }
@@ -174,7 +182,8 @@ export class LibraryCandidates implements LibraryCandidateSource {
 
     let merged: LibraryCandidate[] = [];
     let best = 0;
-    for (const text of searchQueries) {
+    for (const query of searchQueries) {
+      const text = query.text;
       merged = dedupe([...merged, ...await this.searchCinemetaOf(text, kind, options)]);
       best = scoreOf(merged);
       if (best >= AUTO_ACCEPT_MIN_SCORE) break;

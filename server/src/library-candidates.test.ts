@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { LibraryCandidates, type LibraryCandidate } from "./library-candidates.js";
+import { parseMediaName } from "./library-parse.js";
 import type { AddonRecord, MetaItem } from "./types.js";
 import type { TmdbConfig } from "./tmdb.js";
 
@@ -298,4 +299,48 @@ test("a refused TMDB key is not a failed search when Cinemeta answers", async ()
   assert.deepEqual(found.map((entry) => entry.item.id), ["tt0085549"]);
   assert.equal(outcome.refused, true);
   assert.equal(outcome.failed, false);
+});
+
+test("an already parsed name is searched as its readings, not parsed again from the query", async () => {
+  const { candidates, calls } = service({ tmdb: config });
+  const parsed = parseMediaName("Wonder Woman 1984");
+  await candidates.searchLibraryCandidates("ignored typed words", "movie", 2017, "en", [], { parsed });
+  assert.deepEqual(calls.tmdb, ["Wonder Woman", "Wonder Woman", "Wonder Woman 1984"]);
+  assert.deepEqual(calls.tmdbYears, [1984, undefined, undefined]);
+  assert.equal(calls.tmdb.some((query) => query.includes("ignored")), false);
+});
+
+test("the year-title query is the one extra query, and a useful earlier answer stops it", async () => {
+  const parsed = parseMediaName("Wonder Woman 1984");
+  const empty = service({ tmdb: config });
+  await empty.candidates.searchLibraryCandidates("Wonder Woman 1984", "movie", 1984, "en", [], { parsed });
+  assert.deepEqual(empty.calls.tmdb, ["Wonder Woman", "Wonder Woman", "Wonder Woman 1984"],
+    "the pre-existing year filter and retry remain, followed by one year-title reading");
+
+  const found = service({
+    tmdb: config,
+    tmdbItems: (query) => query === "Wonder Woman"
+      ? [meta({ id: "tmdb:1", name: "Wonder Woman 1984", releaseInfo: "2020" })]
+      : [],
+  });
+  await found.candidates.searchLibraryCandidates("Wonder Woman 1984", "movie", 1984, "en", [], { parsed });
+  assert.deepEqual(found.calls.tmdb, ["Wonder Woman"], "an exact year-title answer needs no second query");
+});
+
+test("a typed query applies its separate year without changing the parsed name", async () => {
+  const { candidates, calls } = service({ tmdb: config });
+  await candidates.searchLibraryCandidates("Wonder Woman 1984", "movie", 2020, "en");
+  assert.deepEqual(calls.tmdb, ["Wonder Woman 1984", "Wonder Woman 1984"]);
+  assert.deepEqual(calls.tmdbYears, [2020, undefined]);
+});
+
+test("a film named by a year reaches the provider as that title and its separate year", async () => {
+  const { candidates, calls } = service({
+    tmdb: config,
+    tmdbItems: () => [meta({ id: "tmdb:1917", name: "1917", releaseInfo: "2019" })],
+  });
+  const parsed = parseMediaName("1917 (2019)");
+  await candidates.searchLibraryCandidates("1917", "movie", 2019, "en", [], { parsed });
+  assert.deepEqual(calls.tmdb, ["1917"]);
+  assert.deepEqual(calls.tmdbYears, [2019]);
 });

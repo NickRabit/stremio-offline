@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  againstFiles, autoAccept, browseMeta, cacheFieldsFromMeta, clipText, dropKeyed, episodeKey, episodeNumberOf, episodesFromMeta, isExtraName,
+  againstFiles, autoAccept, browseMeta, cacheFieldsFromMeta, clipText, comparableTitle, dropKeyed, episodeKey, episodeNumberOf, episodesFromMeta, isExtraName,
   folderMosaicUnits, knownEntryForUnit, knownTitleOf, knownTitleForUnit, lookupSkipped, mosaicSkipped, matchKeyFor, mosaicIdentities, needsReevaluation, parseUnit, pendingSuggestionKeys, pinInherited, matchStatus, needsBackfill, needsEpisodes, needsRefresh, pickSuggestion, remapKeyed, scanMiss, unitFor,
   scannedRecently, scanSkipReason, scoreHit, normalizeTitle, dropAutomaticInside, staleSuggestionKeys, staleScanRecordKeys, suggestionFor, suggestionForUnit, titlePartConflict, titleUnits, unmatchAt, viewMeta, withSkipFlag, parsedFromRemoteItem, rememberUnmatch, wrongCountry,
   MATCH_RULE_VERSION, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit,
@@ -33,6 +33,26 @@ test("movie folder, season series, and an unrelated collection", () => {
     ["movie:xxx/I Prefer Anal", "movie:xxx/one.mp4", "movie:xxx/two.mp4"],
     "a folder of unrelated films exposes each identity on its own file name",
   );
+});
+
+test("films named by a year keep a non-empty identity, while episodes keep their numbering", () => {
+  assert.equal(comparableTitle("1917.mkv"), "1917");
+  assert.equal(comparableTitle("1917 (2019)"), "1917");
+  assert.equal(comparableTitle("2012 (2009)"), "2012");
+  for (const files of [["Classic/1917.mkv"], ["1917 (2019)/1917.mkv"], ["2012 (2009)/2012.mkv"]]) {
+    assert.deepEqual(titleUnits(files.map(file)).map((unit) => unit.kind), ["movie"]);
+  }
+
+  const first = comparableTitle("Show.S01E01.mkv");
+  const second = comparableTitle("Show.S01E02.mkv");
+  assert.match(first, /s1/);
+  assert.match(first, /e1/);
+  assert.match(second, /s1/);
+  assert.match(second, /e2/);
+  assert.notEqual(first, second);
+  assert.deepEqual(keys(["Show.S01E01.mkv", "Show.S01E02.mkv"]), [
+    "movie:Show.S01E01.mkv", "movie:Show.S01E02.mkv",
+  ]);
 });
 
 test("a multipart film and its extra are one identity, not three films", () => {
@@ -262,6 +282,17 @@ test("a remote item becomes the parsed media the strict title matcher accepts", 
   assert.equal(autoAccept([sequel]), undefined);
 });
 
+test("a remote year chooses the reading of a title that contains a year", () => {
+  assert.deepEqual(parsedFromRemoteItem({ name: "Wonder Woman 1984", year: 2020 }), {
+    title: "Wonder Woman 1984", query: "Wonder Woman 1984", year: 2020,
+  });
+  assert.deepEqual(parsedFromRemoteItem({
+    name: "Wonder Woman 1984", originalTitle: "Wonder Woman 1984", year: 2020,
+  }), {
+    title: "Wonder Woman 1984", query: "Wonder Woman 1984", year: 2020,
+  });
+});
+
 test("a typed library keeps the boundaries and changes only the kind", () => {
   const files = ["Father Ted/01 serie/01 - Good Luck, Father Ted.mkv", "Interstellar.avi"].map(file);
   assert.deepEqual(
@@ -412,6 +443,18 @@ test("a folder's single film supplies the year and the name the folder lacks", (
   );
 });
 
+test("a folder named by its year uses the file's stated year as the provider year", () => {
+  assert.deepEqual(parseUnit(only(["Wonder Woman 1984/Wonder.Woman.1984.2020.1080p.mkv"])), {
+    title: "Wonder Woman 1984", query: "Wonder Woman 1984", year: 2020,
+  });
+  assert.deepEqual(parseUnit(only(["Wonder Woman 1984/Wonder.Woman.1984.mkv"])), {
+    title: "Wonder Woman", query: "Wonder Woman", year: 1984, yearTitle: "Wonder Woman 1984",
+  });
+  assert.deepEqual(parseUnit(only(["Heat (1995)/Heat.2021.mkv"])), {
+    title: "Heat", query: "Heat", year: 1995,
+  }, "a folder with an ordinary release year still wins");
+});
+
 test("a series unit, a multi-film folder and an encode set read as they always did", () => {
   const seriesUnit = titleUnits([file("Show/Show.S01E01.mkv")], "series")[0]!;
   assert.deepEqual(parseUnit(seriesUnit), { title: "Show", query: "Show" });
@@ -510,6 +553,27 @@ test("a year the file states penalises a candidate with no year, but does not ma
   const exact = scoreHit(parsed, meta("Heat", 1995, "movie", "tt-exact"), "movie");
   assert.equal(autoAccept([exact, withoutYear])?.item.id, "tt-exact",
     "a candidate that states no year is not a rival of the one the file states");
+});
+
+test("a year written into the film name is name evidence rather than an offset", () => {
+  const wonder = parseMediaPath("Wonder Woman 1984");
+  const current = scoreHit(wonder, meta("Wonder Woman 1984", 2020, "movie", "tt-ww-2020"), "movie");
+  assert.equal(current.yearDelta, undefined);
+  assert.equal(current.score, 100);
+  assert.equal(autoAccept([current])?.item.id, "tt-ww-2020");
+
+  const other = scoreHit(wonder, meta("Wonder Woman", 2017, "movie", "tt-ww-2017"), "movie");
+  assert.equal(other.yearDelta, 33);
+  assert.equal(other.autoEligible, false, "the ordinary title reading still checks its year");
+
+  const spaced = parseMediaPath("2001 A Space Odyssey");
+  const odyssey = scoreHit(spaced, meta("2001: A Space Odyssey", 1968, "movie", "tt-odyssey"), "movie");
+  assert.equal(odyssey.yearDelta, undefined);
+  assert.equal(autoAccept([odyssey])?.item.id, "tt-odyssey");
+
+  const matrix = scoreHit(parseMediaPath("The Matrix 1999"), meta("The Matrix", 1999, "movie", "tt-matrix"), "movie");
+  assert.equal(matrix.yearDelta, 0, "the ordinary title beat its year-qualified variant");
+  assert.equal(autoAccept([matrix])?.item.id, "tt-matrix");
 });
 
 test("a candidate's subtitle does not hide a matching head", () => {
@@ -1164,6 +1228,20 @@ test("a file named differently from its folder and CD halves do not create confl
   const sawHit = scoreHit(parseUnit(saw), meta("Saw III", 2006, "movie", "tt-saw-3"), "movie");
   assert.equal(againstFiles(saw, sawHit), sawHit);
   assert.equal(autoAccept([againstFiles(saw, sawHit)])?.item.id, "tt-saw-3");
+});
+
+test("a file's yearTitle agrees with the candidate that carries that year in its name", () => {
+  const unit: TitleUnit = {
+    key: "Wonder Woman", kind: "movie", relative: "Wonder Woman",
+    sampleFiles: ["Wonder Woman/Wonder.Woman.1984.mkv"],
+  };
+  const named = scoreHit(parseMediaPath("Wonder Woman"), meta("Wonder Woman 1984", 2020, "movie", "tt-ww-1984"), "movie");
+  assert.equal(againstFiles(unit, named), named);
+
+  const plain = scoreHit(parseMediaPath("Wonder Woman"), meta("Wonder Woman", 2020, "movie", "tt-ww"), "movie");
+  const checked = againstFiles(unit, plain);
+  assert.equal(checked.fileConflict, "year");
+  assert.equal(checked.autoEligible, false);
 });
 
 test("a localized name that states the part is agreement, not a conflict", () => {

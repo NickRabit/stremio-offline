@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { LibraryScan, PROGRESS_SAVE_MS, type LibraryScanOpts, type ScanPauseReason } from "./library-scan.js";
-import type { LibraryCandidate, LibraryCandidateSource } from "./library-candidates.js";
+import type { CandidateSearchOptions, LibraryCandidate, LibraryCandidateSource } from "./library-candidates.js";
 import { dropKeyed, MATCH_RULE_VERSION, rememberUnmatch, scanMiss, unmatchAt, type LibraryEpisodeRecord, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "./library-match.js";
 import type { MetaItem } from "./types.js";
 
@@ -34,6 +34,7 @@ type Search = (
   year: number | undefined,
   extra?: string[],
   outcome?: { failed: boolean; refused?: boolean },
+  options?: CandidateSearchOptions,
 ) => Promise<MetaItem[]>;
 
 const harness = async (overrides: Partial<LibraryScanOpts> & {
@@ -63,7 +64,7 @@ const harness = async (overrides: Partial<LibraryScanOpts> & {
     searchLibraryCandidates: async (query, kind, year, _language, extra, options) => {
       searches.push(query);
       extraSearches.push(extra ?? []);
-      return (await search(query, kind, year, extra, options?.outcome)).map((item) => ({ item, provider: "cinemeta" as const }));
+      return (await search(query, kind, year, extra, options?.outcome, options)).map((item) => ({ item, provider: "cinemeta" as const }));
     },
     resolveSelected: overrides.resolve ?? (async (candidate) => candidate.item),
     galleryOf: async (candidate) => (overrides.gallery ? overrides.gallery(candidate) : []),
@@ -1530,6 +1531,26 @@ test("a bilingual unit is searched by its whole title, not the shortened query",
     await h.scan.start();
     await waitFor(() => h.scan.snapshot().status === "completed");
     assert.deepEqual(h.searches, ["Jižanská pohostinnost-Southern Comfort"], "the search service gets the whole title and tries every form of it");
+  } finally { await h.close(); }
+});
+
+test("the scan gives the provider the parsed name and its year", async () => {
+  let seen: CandidateSearchOptions | undefined;
+  let askedYear: number | undefined;
+  const h = await harness({
+    units: async () => [movie("1917 (2019)")],
+    search: async (_query, _kind, year, _extra, _outcome, options) => {
+      askedYear = year;
+      seen = options;
+      return [{ id: "tt1917", type: "movie", name: "1917", releaseInfo: "2019" }];
+    },
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(seen?.parsed, { title: "1917", query: "1917", year: 2019 });
+    assert.equal(askedYear, 2019);
+    assert.equal(h.store.meta["1917 (2019)"]?.id, "tt1917");
   } finally { await h.close(); }
 });
 

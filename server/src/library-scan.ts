@@ -863,7 +863,7 @@ export class LibraryScan {
         // and the name the folder's single film carries, which the folder may have misspelled.
         return await this.opts.candidates.searchLibraryCandidates(
           parsed.title || parsed.query, unit.kind, parsed.year, this.language(), parsed.fileTitle ? [parsed.fileTitle] : [],
-          { outcome: result },
+          { outcome: result, parsed },
         );
       } catch (error) {
         result.failed = true;
@@ -1147,7 +1147,7 @@ export class LibraryScan {
   private readonly nfoSearch = (kind: TitleKind): NfoSearch => async (parsed) => {
     const outcome: LookupOutcome = { failed: false };
     const found = await this.opts.candidates.searchLibraryCandidates(
-      parsed.title || parsed.query, kind, parsed.year, this.language(), [], { outcome, quiet: true },
+      parsed.title || parsed.query, kind, parsed.year, this.language(), [], { outcome, quiet: true, parsed },
     ).catch(() => { outcome.failed = true; return [] as LibraryCandidate[]; });
     return { found, failed: outcome.failed || Boolean(outcome.refused) };
   };

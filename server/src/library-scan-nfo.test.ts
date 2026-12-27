@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import type { LibraryCandidateSource } from "./library-candidates.js";
+import type { CandidateSearchOptions, LibraryCandidateSource } from "./library-candidates.js";
 import { scanMiss, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "./library-match.js";
 import { NfoReader, nfoSignature, resolveNfoIds } from "./library-nfo.js";
 import { LibraryScan, type LibraryScanOpts, type ScanPauseReason } from "./library-scan.js";
@@ -43,11 +43,12 @@ const harness = async (units: TitleUnit[], overrides: Partial<LibraryScanOpts> =
     titles: [INCEPTION, ISLAND, HEAT] as MetaItem[],
     down: new Set<"title" | "search" | "refused" | "one search" | "details">(),
     meta: {} as Record<string, LibraryMetaRecord>, suggestions: {} as Record<string, LibrarySuggestion>,
-    opened: [] as string[], searches: [] as string[], unanswered: [] as string[],
+    opened: [] as string[], searches: [] as string[], parsedSearches: [] as Array<CandidateSearchOptions["parsed"]>, unanswered: [] as string[],
   };
   const candidates: LibraryCandidateSource = {
     searchLibraryCandidates: async (query, kind, _year, _language, _extra, options) => {
       state.searches.push(query);
+      state.parsedSearches.push(options?.parsed);
       if (state.down.has("search")) { if (options?.outcome) options.outcome.failed = true; return []; }
       if (state.down.has("refused")) { if (options?.outcome) options.outcome.refused = true; return []; }
       if (state.down.has("one search") && options?.outcome) options.outcome.failed = true;
@@ -196,6 +197,16 @@ test("a provider that does not answer leaves the title for the next run", async 
       assert.equal(state.meta[unit.key]?.id, "tt1375666", `${down}: an ordinary run asks again`);
     });
   }
+});
+
+test("an NFO title search passes the already parsed name to the provider", async () => {
+  const unit = film("Shelf", "Unknown words.mkv", "movie.nfo");
+  await using([unit], async ({ state, run }) => {
+    state.files[unit.nfoFiles![0]!] = "<movie><title>Inception</title><year>2010</year></movie>";
+    await run();
+    assert.deepEqual(state.parsedSearches[0], { title: "Inception", query: "Inception", year: 2010 });
+    assert.equal(state.meta[unit.key]?.id, "tt1375666");
+  });
 });
 
 test("half an answer is neither bound nor remembered", async () => {

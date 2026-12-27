@@ -1,7 +1,7 @@
 import path from "node:path";
 import { episodeTag, isPathWithin, isVideo, numberedEpisode, parseSeason, remapPath, type FoundFile } from "./library.js";
 import { LIBRARY_ID, parseLibraryPath, posixBase, type LibraryType } from "./libraries.js";
-import { isPackagingFolderName, parseMediaName, parseMediaPath, partSignature, stripPartMarkers, titleSides, titleVariants, type ParsedMedia } from "./library-parse.js";
+import { isPackagingFolderName, parseMediaName, parseMediaPath, partSignature, stripPartMarkers, titleSides, titleVariants, withYear, type ParsedMedia } from "./library-parse.js";
 import type { MetaItem } from "./types.js";
 
 export type TitleKind = "movie" | "series";
@@ -308,6 +308,9 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
   let bestSide = false;
   let bestName = "";
   let bestVariant = "";
+  let bestYearTitle = false;
+  let yearTitleBest = -1;
+  let otherBest = -1;
   const rights = candidateTitles(item).flatMap((title) => {
     const head = candidateHead(title);
     return head ? [{ text: title, head: false }, { text: head, head: true }] : [{ text: title, head: false }];
@@ -318,6 +321,8 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
       const right = matchTitle(candidate.text);
       const similarity = titleSimilarityOf(left, right);
       const side = variant.side || candidate.head;
+      if (variant.yearTitle) yearTitleBest = Math.max(yearTitleBest, similarity);
+      else otherBest = Math.max(otherBest, similarity);
       // On a tie the whole name wins: "Toy Story 3" matches the original title and the head of
       // "Toy Story 3: Příběh hraček" alike, and it is the whole-name match that counts.
       if (similarity > titleSimilarity || (similarity === titleSimilarity && bestSide && !side)) {
@@ -325,6 +330,7 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
         bestSide = side;
         bestName = candidate.text;
         bestVariant = variant.text;
+        bestYearTitle = Boolean(variant.yearTitle);
       }
       if (phraseEvidence(left, right)) evidence = true;
     }
@@ -342,7 +348,9 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
     const left = matching(first);
     const right = matching(second);
     if (left >= 0.9 && right >= 0.9) {
-      titleSimilarity = Math.max(titleSimilarity, Math.min(left, right));
+      const together = Math.min(left, right);
+      otherBest = Math.max(otherBest, together);
+      titleSimilarity = Math.max(titleSimilarity, together);
       bestSide = false;
     }
   }
@@ -363,7 +371,8 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
   const parsedYear = parsed.year;
   const itemYear = yearFromMeta(item);
   let yearDelta: number | undefined;
-  if (parsedYear != null && itemYear != null) {
+  const namedByYear = bestYearTitle && yearTitleBest >= 0.9 && yearTitleBest > otherBest;
+  if (!namedByYear && parsedYear != null && itemYear != null) {
     yearDelta = Math.abs(parsedYear - itemYear);
     if (yearDelta === 0) { /* no penalty */ }
     else if (yearDelta === 1) score -= 10;
@@ -372,7 +381,7 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
       score -= 40;
       autoEligible = false;
     }
-  } else if (parsedYear != null && itemYear == null) {
+  } else if (!namedByYear && parsedYear != null && itemYear == null) {
     score -= 10;
   }
   if (expectedKind && item.type && item.type !== expectedKind) {
@@ -411,9 +420,11 @@ export function againstFiles(unit: TitleUnit, hit: ScoredHit): ScoredHit {
     const stem = base.replace(/\.[^.]+$/, "");
     const parsed = parseMediaName(stem);
     if (!parsed.title) continue;
+    const namedByYear = Boolean(parsed.yearTitle
+      && candidateTitles(hit.item).some((title) => titleSimilarity(parsed.yearTitle!, title) >= 0.9));
     if (parsed.year != null && candidateYear != null
       && parsed.year !== candidateYear && Math.abs(parsed.year - candidateYear) > 2
-      && !folderWords.includes(String(parsed.year))) {
+      && !folderWords.includes(String(parsed.year)) && !namedByYear) {
       return { ...hit, autoEligible: false, fileConflict: "year" };
     }
     // Behind the year come release words, and a lone "v" among them is no Roman five.
@@ -432,12 +443,11 @@ export function parsedFromRemoteItem(item: {
   originalTitle?: string;
   year?: number;
 }): ParsedMedia {
-  const parsed = parseMediaName(item.name);
+  const parsed = withYear(parseMediaName(item.name), item.year);
   const original = item.originalTitle?.trim() ? parseMediaName(item.originalTitle) : undefined;
-  const originalTitle = original?.title || original?.query;
+  const originalTitle = original?.yearTitle || original?.title || original?.query;
   return {
     ...parsed,
-    ...(item.year == null ? {} : { year: item.year }),
     ...(originalTitle && normalizeTitle(originalTitle) !== normalizeTitle(parsed.title) ? { query: originalTitle } : {}),
   };
 }
@@ -1226,11 +1236,17 @@ export function isExtraName(filename: string): boolean {
  *  "Saw III" and "Saw III CD1" are one film while "Saw" and "Saw IV" are their own. */
 export function comparableTitle(filename: string): string {
   // "Obsession (2)" is a second encode of one film, so the parenthesised copy number goes.
-  const title = parseMediaPath(filename).title.replace(/\(\s*\d{1,3}\s*\)\s*$/, "");
+  const parsed = parseMediaPath(filename);
+  const title = parsed.title.replace(/\(\s*\d{1,3}\s*\)\s*$/, "");
   const normalized = normalizeTitle(title);
-  const base = stripPartMarkers(normalized) || normalized;
+  const base = stripPartMarkers(normalized) || normalized || String(parsed.year ?? "");
   const part = partSignature(title, true);
-  return part ? `${base} ${part}` : base;
+  const identity = part ? `${base} ${part}` : base;
+  return [
+    identity,
+    parsed.season == null ? "" : `s${parsed.season}`,
+    parsed.episode == null ? "" : `e${parsed.episode}`,
+  ].filter(Boolean).join(" ");
 }
 
 interface DirIndex {
@@ -1569,13 +1585,17 @@ export function parseUnit(unit: TitleUnit): ParsedMedia {
   const sample = unit.sampleFiles[0]!;
   if (isExtraName(posixBase(sample))) return parsed;
   const file = parseMediaName(posixBase(sample).replace(/\.[^.]+$/, ""));
-  const result: ParsedMedia = { ...parsed };
-  if (parsed.year == null && file.year != null) result.year = file.year;
+  let result: ParsedMedia = { ...parsed };
+  if (parsed.yearTitle && file.year != null && file.year !== parsed.year) {
+    result = withYear(parsed, file.year);
+  } else if (parsed.year == null && file.year != null) {
+    result.year = file.year;
+  }
   // A release group's folder name is not a title the film carries, and a name too short to
   // be one ("Up") would only add noise to the search.
   const stem = posixBase(sample).replace(/\.[^.]+$/, "");
   if (file.title && normalizeTitle(file.title).length >= 3 && !isPackagingFolderName(stem)
-    && normalizeTitle(file.title) !== normalizeTitle(parsed.title)) result.fileTitle = file.title;
+    && normalizeTitle(file.title) !== normalizeTitle(result.title)) result.fileTitle = file.title;
   return result;
 }
 

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { LibraryCandidate, LibraryCandidateSource } from "./library-candidates.js";
+import type { CandidateSearchOptions, LibraryCandidate, LibraryCandidateSource } from "./library-candidates.js";
 import { RemoteItemMatcher } from "./remote-item-match.js";
 import type { PublicRemoteItem } from "./media-server-types.js";
 
@@ -12,14 +12,17 @@ const source = () => {
   const failures = new Set<string>();
   const candidates: LibraryCandidateSource & {
     calls: string[];
+    parsed: Array<CandidateSearchOptions["parsed"]>;
     failures: Set<string>;
     setHold(value: Promise<void> | undefined): void;
   } = {
     calls,
+    parsed: [],
     failures,
     setHold: (value) => { hold = value; },
-    searchLibraryCandidates: async (query): Promise<LibraryCandidate[]> => {
+    searchLibraryCandidates: async (query, _kind, _year, _language, _extra, options): Promise<LibraryCandidate[]> => {
       calls.push(query);
+      candidates.parsed.push(options?.parsed);
       if (failures.has(query)) throw new Error("provider failed");
       await hold;
       return [];
@@ -63,4 +66,12 @@ test("the remote match queue is bounded and a queue refusal is not cached", asyn
   candidates.setHold(undefined);
   await matcher.enrich("lib", item("d", "D"), "en");
   assert.deepEqual(candidates.calls, ["A", "B", "C", "D"]);
+});
+
+test("a remote title match sends its already parsed year reading to the provider", async () => {
+  const candidates = source();
+  const matcher = new RemoteItemMatcher(candidates, { timeoutMs: 1_000 });
+  await matcher.enrich("lib", { ...item("ww", "Wonder Woman 1984"), year: 2020 }, "en");
+  assert.deepEqual(candidates.calls, ["Wonder Woman 1984"]);
+  assert.deepEqual(candidates.parsed, [{ title: "Wonder Woman 1984", query: "Wonder Woman 1984", year: 2020 }]);
 });
