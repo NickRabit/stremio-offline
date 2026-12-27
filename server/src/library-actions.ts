@@ -5,7 +5,7 @@ import type { ArtworkCache, ArtworkCarry } from "./artwork-cache.js";
 import { statUnlessMissing } from "./folder-access.js";
 import { AppError } from "./errors.js";
 import { parseWatchedItemKey, watchedItemKey, watchedItemsOf, type WatchedItem } from "./watch-history.js";
-import { foldersBetween, holdsLibraryRoot, isPathWithin, isVideo, moveDestination, orphanedCatalogKeys, remapPath, withinLibraryRoot, type FoundFile } from "./library.js";
+import { clearBrowseCache, foldersBetween, holdsLibraryRoot, isPathWithin, isVideo, moveDestination, orphanedCatalogKeys, remapPath, withinLibraryRoot, type FoundFile } from "./library.js";
 import { comparableTitle, dropKeyed, isAutomaticRecord, knownEntryForUnit, knownTitleEntry, unitFor, type LibraryMetaRecord, type TitleKind, type TitleUnit } from "./library-match.js";
 import type { LibraryMetaStore } from "./library-meta-store.js";
 import type { LibraryHealth } from "./library-probe.js";
@@ -99,8 +99,11 @@ export function createLibraryActions(deps: LibraryActionDeps): LibraryActions {
   const {
     store, metaStore, artworks, libraryFiles, libraryUnits, carveOutsOf, healthOf, libraryOfKey,
     wirePath, fileExists, isFileKey, removeGeneratedArt, ownRecord, progressOf, watchlistOf,
-    updateEveryData, invalidateLibrary, seen, nfo, setLibraryOpsWriting,
+    updateEveryData, seen, nfo, setLibraryOpsWriting,
   } = deps;
+  /** A folder keeps its date when something changes deeper in it, so a listing held for the next
+   *  page would go on counting what is gone. */
+  const invalidateLibrary = () => { clearBrowseCache(); deps.invalidateLibrary(); };
 
   /** Everything the store remembers about a path, dropped in one go. Returns the catalogue
    *  titles that nothing points at any more, for the log. */

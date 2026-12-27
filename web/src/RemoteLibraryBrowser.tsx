@@ -648,7 +648,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   // Series episodes are one more lazy page of the provider's own listing, not a stored snapshot.
   useEffect(() => {
     const library = selected;
-    if (!library || !series) return;
+    if (!library || !series) {
+      // A show half read when it was left starts over: its old cursor must not go on beside the new first page.
+      setEpisodes(NO_EPISODES);
+      return;
+    }
     const of = stateKey(library.id, series.id);
     const catalogue = catalogueRef("series", series.providerIds);
     const epoch = ++episodeEpoch.current;

@@ -7,7 +7,7 @@ import { captureTransferIdentity } from "./library-recovery.js";
 import { createLibraryActions, type LibraryActionDeps, type TransferStep } from "./library-actions.js";
 import { ART_VARIANTS, artVariantKey } from "./artwork.js";
 import { carryMovePairs, type FingerprintPair } from "./library-fingerprints.js";
-import type { FoundFile } from "./library.js";
+import { browseDirectory, type FoundFile } from "./library.js";
 import { LibraryMetaStore } from "./library-meta-store.js";
 import { titleUnits, type LibraryMetaRecord, type TitleUnit } from "./library-match.js";
 import { buildSplitPlan } from "./library-split.js";
@@ -988,6 +988,15 @@ test("deleting a video prunes its empty parents and keeps a custom poster", asyn
     assert.equal(await exists(path.join(root, "Films/Show")), true);
     assert.deepEqual(await readFile(path.join(root, "Films/Show/poster.jpg")), poster);
     assert.equal(await exists(root), true);
+  });
+});
+
+test("a deleted video leaves the listing at once, even where its emptied folder stays", async () => {
+  await withRoot(["Show/Season 1/S01E01.mkv", "Show/Season 1/S01E01-thumb.jpg"], async (root, actions) => {
+    assert.equal((await browseDirectory(root, "Show")).total, 1);
+    await actions.deleteLibraryItem(`${LIBRARY_ID}/Show/Season 1/S01E01.mkv`);
+    assert.equal(await exists(path.join(root, "Show/Season 1")), true);
+    assert.equal((await browseDirectory(root, "Show")).total, 0);
   });
 });
 

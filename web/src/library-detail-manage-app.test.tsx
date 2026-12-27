@@ -46,6 +46,10 @@ let readOnly: boolean;
 let matchPosts: Array<Record<string, unknown>>;
 let jobs: Array<{ id: string; op: string; status: string; items: string[]; results: Array<{ path: string; ok: boolean; error?: string }> }>;
 let offered: Title[];
+/** The films of one film series, drawn as one tile once grouping is on. */
+let grouped: string[];
+/** How long a listing takes to come. */
+let browseDelay: number;
 
 const under = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
 const base = (path: string) => path.slice(path.lastIndexOf("/") + 1);
@@ -64,13 +68,26 @@ const meta = (path: string) => {
 const row = (path: string) => files.includes(path)
   ? { kind: "file", path, label: base(path).replace(/\.mkv$/, ""), ...numbersOf(path), size: 100 + files.indexOf(path), modified: "2026-01-01T00:00:00Z", ...meta(path) }
   : { kind: "folder", path, name: base(path), fileCount: files.filter((file) => under(file, path)).length, size: 1, ...meta(path), ...(titleOf(path) ? { catalogName: titleOf(path)!.name } : {}) };
-const listing = (path: string, query: string) => {
+const listing = (path: string, params: URLSearchParams) => {
+  const query = params.get("query") ?? "";
   const inside = files.filter((file) => !path || file.startsWith(`${path}/`));
   const children = [...new Set(inside.map((file) => {
     const rest = path ? file.slice(path.length + 1) : file;
     return `${path ? `${path}/` : ""}${rest.split("/")[0]}`;
   }))].filter((child) => base(child).toLowerCase().includes(query.toLowerCase()));
-  return { path, items: children.map(row), total: children.length, pending: false };
+  // A search comes in the order of names and, like any listing, in pages.
+  if (query) children.sort((a, b) => a.localeCompare(b));
+  const members = grouped.filter((file) => files.includes(file));
+  const rows = params.get("series") ? members.map(row)
+    : params.get("groupSeries") && !path && members.length ? [
+      { kind: "series", seriesId: 7, path: "series:7", name: "Heist films", filmCount: members.length, size: 1, modified: "", parts: members, posters: [] },
+      ...children.filter((child) => !members.includes(child)).map(row),
+    ] : children.map(row);
+  const skip = Number(params.get("skip") ?? 0);
+  return {
+    path, items: rows.slice(skip, skip + Math.min(120, Number(params.get("limit") ?? 60))), total: rows.length, pending: false,
+    ...(params.get("series") ? { series: Number(params.get("series")) } : {}),
+  };
 };
 const copiesOf = (id: string) => {
   const [title, season, episode] = id.split(":");
@@ -103,6 +120,8 @@ beforeEach(() => {
   matchPosts = [];
   jobs = [];
   offered = titles;
+  grouped = [];
+  browseDelay = 0;
   vi.stubGlobal("matchMedia", () => ({
     matches: false, media: "", onchange: null, addEventListener: vi.fn(), removeEventListener: vi.fn(),
     addListener: vi.fn(), removeListener: vi.fn(), dispatchEvent: vi.fn(),
@@ -135,7 +154,10 @@ beforeEach(() => {
     if (path === "/api/remote-libraries") return json({ libraries: [] });
     if (path === "/api/library/scan") return json({ status: "idle", total: 0, done: 0, matched: 0, skipped: 0, failed: 0 });
     if (path === "/api/library/suggestions") return json({ items: [], total: 0 });
-    if (path === "/api/library/browse") return json(listing(asked, url.searchParams.get("query") ?? ""));
+    if (path === "/api/library/browse") {
+      if (browseDelay) await new Promise((done) => setTimeout(done, browseDelay));
+      return json(listing(asked, url.searchParams));
+    }
     if (path === "/api/library/identity") {
       if (!files.some((file) => under(file, asked))) return json({ error: "Invalid path." }, 400);
       const title = titleOf(asked);
@@ -149,7 +171,10 @@ beforeEach(() => {
     if (path === "/api/library/match") {
       const post = body();
       matchPosts.push(post);
-      bound = { ...bound, [String(post.path)]: titles.find((title) => title.id === post.id)! };
+      // The whole title of a file is the folder it lies in, as the server takes it.
+      const target = String(post.path);
+      const unit = post.scope === "unit" && files.includes(target) && target.includes("/") ? target.slice(0, target.lastIndexOf("/")) : target;
+      bound = { ...bound, [unit]: titles.find((title) => title.id === post.id)! };
       return json({ key: post.path, type: post.type, id: post.id });
     }
     if (path === "/api/library/ops" && init?.method === "POST") {
@@ -297,6 +322,48 @@ describe("identifying a title in its detail", () => {
     expect(matchPosts).toEqual([expect.objectContaining({ path: "Harbour/Harbour S01E01.mkv", id: "tt11", scope: "file", season: 1, episode: 1 })]);
   });
 
+  it("gives the focus back once a film's folder has been read as a show", async () => {
+    files = ["Harbour film/Harbour S01E01.mkv", "Harbour film/Harbour S01E02.mkv"];
+    bound = { "Harbour film": heat };
+    await open("Harbour film");
+    await press(identify());
+    await settled(() => expect(inDialog(/Lighthouse/)).toBeTruthy());
+    await press(inDialog(/Lighthouse/));
+    browseDelay = 60;
+    await press(inDialog(/^Use this title$/));
+    await settled(() => expect(codes()).toEqual(["01×01", "01×02"]));
+    await settled(() => expect(document.activeElement).toBe(identify()));
+  });
+
+  it("finds a title of a very short name among many that hold it", async () => {
+    files = ["It/It.mkv", ...Array.from({ length: 130 }, (_, index) => `Fit ${String(index).padStart(3, "0")}.mkv`)];
+    bound = { It: heat };
+    await open("It");
+    await press(identify());
+    await settled(() => expect(inDialog(/Thief/)).toBeTruthy());
+    await press(inDialog(/Thief/));
+    await press(inDialog(/^Use this title$/));
+    await settled(() => expect(heading()).toBe("Thief"));
+  });
+
+  it("shows the new show also when it was identified from a file in its folder", async () => {
+    await open("Harbour");
+    await press(action(/^Open folder$/));
+    await settled(() => expect(tile("Harbour/Harbour S01E01.mkv")).not.toBeNull());
+    await press(tile("Harbour/Harbour S01E01.mkv"));
+    await settled(() => expect(identify()).toBeTruthy());
+    await press(identify());
+    await settled(() => expect(inDialog(/Lighthouse/)).toBeTruthy());
+    await press(inDialog(/^Whole title/));
+    await press(inDialog(/Lighthouse/));
+    await press(inDialog(/^Use this title$/));
+    await press(host.querySelector<HTMLButtonElement>(".library-back"));
+    await settled(() => expect(host.querySelector(".title-detail-toggle")).not.toBeNull());
+    await press(host.querySelector<HTMLButtonElement>(".title-detail-toggle"));
+    await settled(() => expect(codes()).toEqual(["01×01", "01×02", "01×03"]));
+    expect(heading()).toBe("Lighthouse");
+  });
+
   it("opens the film once the folder of a show is identified as one", async () => {
     await open("Harbour");
     await press(identify());
@@ -379,6 +446,57 @@ describe("deleting a title in its detail", () => {
     await settled(() => expect(detail()!.querySelector(".source-file")?.textContent).toBe("Heat.mkv"));
   });
 
+  it("returns to the listing once every version in a film's folder is deleted", async () => {
+    files = ["Heat.mkv", "Thief (1981)/Thief.mkv", "Thief (1981)/Thief 4K.mkv"];
+    await open("Thief (1981)");
+    const shown = () => detail()!.querySelector(".source-file")?.textContent;
+    const first = shown();
+    await press(remove());
+    await press(inDialog(/^Delete$/));
+    await press(detail()!.querySelector<HTMLButtonElement>(".detail-versions"));
+    await press([...document.querySelectorAll<HTMLElement>(".source-picker button, [role=dialog] button")]
+      .find((button) => button.textContent?.includes(first === "Thief.mkv" ? "Thief 4K" : "Thief.mkv") || button.closest("li, article, .stream-row")?.textContent?.includes(first === "Thief.mkv" ? "Thief 4K" : "Thief.mkv")));
+    await settled(() => expect(shown()).not.toBe(first));
+    await press(remove());
+    await press(inDialog(/^Delete$/));
+    expect(jobs.flatMap((job) => job.items).sort()).toEqual(["Thief (1981)/Thief 4K.mkv", "Thief (1981)/Thief.mkv"]);
+    await ended();
+    await settled(() => { expect(detail()).toBeNull(); expect(tile("Heat.mkv")).not.toBeNull(); });
+  });
+
+  it("leaves another title alone that was opened before the queue got to the delete", async () => {
+    await open("Heat.mkv");
+    await press(remove());
+    await press(inDialog(/^Delete$/));
+    await press(host.querySelector<HTMLButtonElement>(".library-back"));
+    await settled(() => expect(tile("Unknown clip.mkv")).not.toBeNull());
+    await press(tile("Unknown clip.mkv"));
+    await settled(() => expect(heading()).toBe("Unknown clip"));
+    const drawn = detail()!.firstElementChild;
+    await ended();
+    await settled(() => expect(host.textContent).toContain("Deleted."));
+    await flush();
+    expect(detail()!.firstElementChild).toBe(drawn);
+  });
+
+  it("closes a film series with its last film", async () => {
+    grouped = ["Heat.mkv"];
+    await act(async () => { root.render(<><App/><ConfirmHost/></>); });
+    await settled(() => expect(host.querySelector('nav button[title="Library"]')).not.toBeNull());
+    await press(host.querySelector<HTMLButtonElement>('nav button[title="Library"]'));
+    await settled(() => expect(tile("Heat.mkv")).not.toBeNull());
+    await press(host.querySelector<HTMLButtonElement>('button[aria-label^="Group"]'));
+    await settled(() => expect(tile("series:7")).not.toBeNull());
+    await press(tile("series:7"));
+    await settled(() => expect(tile("Heat.mkv")).not.toBeNull());
+    await press(tile("Heat.mkv"));
+    await settled(() => expect(remove()).toBeTruthy());
+    await press(remove());
+    await press(inDialog(/^Delete$/));
+    await ended();
+    await settled(() => { expect(detail()).toBeNull(); expect(tile("Unknown clip.mkv")).not.toBeNull(); });
+  });
+
   it("deletes one episode, stays on the show and opens the next one", async () => {
     await open("Harbour");
     await press([...detail()!.querySelectorAll<HTMLButtonElement>(".episode-list button")][1]);
@@ -413,8 +531,10 @@ describe("deleting a title in its detail", () => {
     await press(inDialog(/^Delete$/));
     await press([...detail()!.querySelectorAll<HTMLButtonElement>(".episode-list button")][2]);
     await settled(() => expect(card()).toBe("01×03"));
+    const drawn = detail()!.firstElementChild;
     await ended();
-    await settled(() => expect(codes()).toEqual(["01×02", "01×03"]));
+    await settled(() => { expect(codes()).toEqual(["01×02", "01×03"]); expect(host.textContent).toContain("Deleted."); });
+    expect(detail()!.firstElementChild).toBe(drawn);
     expect(card()).toBe("01×03");
   });
 

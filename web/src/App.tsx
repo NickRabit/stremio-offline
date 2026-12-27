@@ -286,6 +286,10 @@ const detailPlaybackTitle = (target: CatalogueDetailTarget) => target.season != 
 interface LibraryPlace {
   browsePath: string; fromFavorites: boolean;
   detail: LocalDetailItem | null;
+  /** The show the page belongs to, also while one of its folders or files is on the screen. */
+  show: Extract<LocalDetailItem, { kind: "folder" }> | null;
+  /** An open group of films of one film series. */
+  group: number | null; closeGroup: () => void;
   /** The show open as a whole, its episodes and the one on the screen. */
   series: Extract<LocalDetailItem, { kind: "folder" }> | null;
   episode: BrowseFile | null; episodes: BrowseFile[];
@@ -598,11 +602,13 @@ export function App() {
   const [identifying, setIdentifying] = useState<{ path: string; episode?: { path: string; label: string; season?: number | null; episode?: number | null } } | null>(null);
   /** Bumped once the open title is another one or lost a version, so its detail reads everything anew. */
   const [localDetailEdition, setLocalDetailEdition] = useState(0);
-  const refocusIdentify = useRef(false);
+  /** The title whose identify button takes the focus as soon as it is drawn again. */
+  const refocusIdentify = useRef<string | null>(null);
   const [deleteChoice, setDeleteChoice] = useState<LibraryDeleteTarget[] | null>(null);
   /** The deletes asked for in a detail and not finished yet, by the job that carries them out. */
   const [detailDeletes, setDetailDeletes] = useState<ReadonlyMap<string, string>>(new Map());
-  const detailDeleteJobs = useRef(new Set<string>());
+  /** The file or the folder that was open when a delete was asked for in its detail, by job. */
+  const detailDeleteJobs = useRef(new Map<string, string | undefined>());
   /** Where the library stands now: the end of a queued job is told by a render long past. */
   const libraryPlace = useRef<LibraryPlace | null>(null);
   const [placesChanged, setPlacesChanged] = useState(0);
@@ -744,7 +750,7 @@ export function App() {
     opsStatus.current.set(job.id, job.status);
     const deleted = job.op === "delete" ? job.results.filter((result) => result.ok).map((result) => result.path) : [];
     try {
-      const moved = deleted.length > 0 && await leaveDeleted(deleted, detailDeleteJobs.current.has(job.id));
+      const moved = deleted.length > 0 && await leaveDeleted(deleted, detailDeleteJobs.current.get(job.id));
       // A move the user asked for by hand lands somewhere they did not see before, so the
       // listing follows it there. Any other job only leaves a gap behind.
       const target = job.op === "move" && job.total === 1 && job.failed === 0 ? job.results[0]?.to : undefined;
@@ -846,12 +852,14 @@ export function App() {
     });
     return true;
   };
+  const openTitlePath = () => libraryPlace.current?.detail?.path ?? libraryPlace.current?.episode?.path;
   const deleteFromDetail = ({ path }: LibraryDeleteTarget) => {
     setDeleteChoice(null);
+    const askedIn = openTitlePath();
     void startBulk({ op: "delete", items: [path] }, (id) => {
       // The episodes may be read again before the end of the job is told.
       stayNearEpisode([path]);
-      detailDeleteJobs.current.add(id);
+      detailDeleteJobs.current.set(id, askedIn);
       setDetailDeletes((current) => new Map(current).set(id, path));
     });
   };
@@ -861,29 +869,38 @@ export function App() {
     if (target && await askConfirm(deleteQuestion(target), t("common.delete"))) deleteFromDetail(target);
   };
   /** What is on the page may have gone with a delete: the nearest listing that still holds
-   *  something takes the place of a film, and another episode the place of an episode. Says whether
-   *  the library stands in another folder now. */
-  const leaveDeleted = async (deleted: string[], fromDetail: boolean): Promise<boolean> => {
+   *  something takes the place of a film, and another episode the place of an episode. `askedIn`
+   *  is the title whose detail asked for it. Says whether the library stands in another folder now. */
+  const leaveDeleted = async (deleted: string[], askedIn: string | undefined): Promise<boolean> => {
     const opened = libraryPlace.current?.browsePath ?? "";
-    const left = opened.startsWith(":") ? opened : await folderLeft(opened, deleted, {
-      library: (path) => libraries.some((library) => library.id === path),
-      empty: (path) => api.browse({ path, limit: 1 }).then((page) => !page.total && !page.unreachable, () => false),
-    });
+    const openedDetail = libraryPlace.current?.detail;
+    const group = libraryPlace.current?.group ?? null;
+    const empty = (path: string, series?: number) => api.browse({ path, limit: 1, ...(series === undefined ? {} : { series }) })
+      .then((page) => !page.total && !page.unreachable, () => false);
+    const leftOf = (folder: string) => folderLeft(folder, deleted, { empty, library: (path) => libraries.some((library) => library.id === path) });
+    const [left, emptied, groupEmpty] = await Promise.all([
+      opened.startsWith(":") ? opened : leftOf(opened),
+      // A film's folder is a detail over the listing it lies in; its last version may be the one that went.
+      openedDetail?.kind === "folder" ? leftOf(openedDetail.path).then((folder) => folder !== openedDetail.path) : false,
+      group !== null && empty(opened, group),
+    ]);
     // The viewer may have gone elsewhere while the folder was asked about.
     const place = libraryPlace.current;
     if (!place) return false;
     const moved = place.browsePath === opened && left !== opened;
-    const detailGone = place.detail !== null && goneWith(place.detail.path, deleted);
+    const detailGone = place.detail !== null && (goneWith(place.detail.path, deleted) || emptied && place.detail.path === openedDetail?.path);
+    const stillThere = askedIn !== undefined && openTitlePath() === askedIn;
     if (detailGone) place.closeDetail();
+    if (groupEmpty && place.group === group && (!place.detail || detailGone)) place.closeGroup();
     if (moved) {
       setMenuFor(null);
       setBrowseQuery("");
       pendingSeriesFocus.current = null;
       setBrowsePath(left || (place.fromFavorites ? ":favorites" : ""));
     } else if (place.episode && !detailGone) {
-      if (!stayNearEpisode(deleted) && fromDetail) setLocalDetailEdition((value) => value + 1);
+      if (!stayNearEpisode(deleted) && stillThere) setLocalDetailEdition((value) => value + 1);
       setLocalSeriesRefresh((value) => value + 1);
-    } else if (place.detail && !detailGone && fromDetail) setLocalDetailEdition((value) => value + 1);
+    } else if (place.detail && !detailGone && stillThere) setLocalDetailEdition((value) => value + 1);
     setPlacesChanged((value) => value + 1);
     return moved;
   };
@@ -1030,9 +1047,13 @@ export function App() {
     const name = path.slice(path.lastIndexOf("/") + 1);
     const queries = [name.replace(/\.[^.]+$/, ""), name];
     for (const query of new Set(queries)) {
-      const page = await api.browse({ path: parentFolder(path), query, limit: 120 }).catch(() => null);
-      const row = page?.items.find((entry): entry is TreeItem => (entry.kind === "file" || entry.kind === "folder") && entry.path === path);
-      if (row) return row;
+      // A short name is a part of many others, so the row may lie pages away.
+      for (let skip = 0; ;) {
+        const page = await api.browse({ path: parentFolder(path), query, skip, limit: 120 }).catch(() => null);
+        const row = page?.items.find((entry): entry is TreeItem => (entry.kind === "file" || entry.kind === "folder") && entry.path === path);
+        if (row) return row;
+        if (!page?.items.length || (skip += page.items.length) >= page.total) break;
+      }
     }
     return undefined;
   };
@@ -1049,6 +1070,13 @@ export function App() {
     void loadBrowse(browsePath);
     const opened = libraryPlace.current;
     const path = opened?.detail?.path ?? opened?.series?.path;
+    // One of the show's folders or files is on the screen: the show behind it may be another one now.
+    const behind = opened?.series ? undefined : opened?.show?.path;
+    if (behind) void libraryRow(behind).then((row) => {
+      if (row?.kind !== "folder" || libraryPlace.current?.show?.path !== behind) return;
+      setLocalSeries(row.match === "matched" && row.titleType === "movie" ? null : row);
+      setPlacesChanged((value) => value + 1);
+    });
     if (!path) return;
     const row = await libraryRow(path);
     const place = libraryPlace.current;
@@ -1067,7 +1095,7 @@ export function App() {
       // The other show may have been left at another episode; the viewer stays at this one.
       if (place.episode) setLocalSeriesEpisode({ path: place.episode.path });
     }
-    refocusIdentify.current = true;
+    refocusIdentify.current = path;
     setLocalDetailEdition((value) => value + 1);
     setLocalProgressRevision((value) => value + 1);
     setPlacesChanged((value) => value + 1);
@@ -3010,20 +3038,26 @@ export function App() {
   const localSeriesState = useLocalSeries(localSeriesWithin, localProgressRevision + localSeriesRefresh);
   const seriesEpisode = chosenLocalEpisode(localSeriesState.episodes, localSeriesEpisode, localSeriesState.resume);
   libraryPlace.current = {
-    browsePath, fromFavorites, detail: localDetail?.item ?? null, series: openLocalSeries,
+    browsePath, fromFavorites, detail: localDetail?.item ?? null, series: openLocalSeries, show: localSeries,
+    group: openSeries?.id ?? null, closeGroup: closeOpenSeries,
     episode: openLocalSeries ? seriesEpisode ?? null : null, episodes: localSeriesState.episodes,
     closeDetail: closeLocalDetail, openDetail: openLocalDetail,
   };
   // The detail was drawn anew under the closed dialog, and the button that opened it with it.
   useEffect(() => {
-    if (!refocusIdentify.current) return;
-    refocusIdentify.current = false;
+    const wanted = refocusIdentify.current;
+    if (wanted === null) return;
+    if ((localDetail?.item.path ?? openLocalSeries?.path) !== wanted) { refocusIdentify.current = null; return; }
     const frame = window.requestAnimationFrame(() => {
-      if (document.activeElement && document.activeElement !== document.body) return;
-      document.querySelector<HTMLElement>('.library-local-detail [data-action="identify"]')?.focus({ preventScroll: true });
+      const busy = document.activeElement && document.activeElement !== document.body;
+      const button = document.querySelector<HTMLElement>('.library-local-detail [data-action="identify"]');
+      // A show has no button until its episodes are read.
+      if (!busy && !button) return;
+      refocusIdentify.current = null;
+      if (!busy) button!.focus({ preventScroll: true });
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [localDetailEdition]);
+  }, [localDetailEdition, localDetail?.item.path, openLocalSeries?.path, localSeriesState.loading]);
   const localWatchedEpisodes = useMemo(() => {
     const seen = new Set<string>();
     return localSeriesState.episodes.flatMap((file) => {
