@@ -122,7 +122,9 @@ series** download many episodes at once.
 The age rating, cast photos, the film series and episode ratings come from TMDB,
 and so do similar titles unless an addon supplies its own. That needs a key,
 which is free, in **Settings → Services and notification channels**. Without one
-the detail shows what the addon knows.
+the detail shows what the addon knows. A series from your own library or a media
+server has the same episode ratings and season posters once the app knows which
+title it is.
 
 ## Lists
 

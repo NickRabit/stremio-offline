@@ -16,7 +16,7 @@ import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
 import { useCatalogueStills } from "./title-enrichment";
 import { useLibrarySources } from "./library-sources";
-import { useSeasonFacts, videoKey } from "./season-facts";
+import { useSeasonFacts, useSeasonPosters, videoKey } from "./season-facts";
 import { titleLanguage } from "./languages";
 import { arrangeStreams, catalogSourceRows, compareRuleRank, homeFallback, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId, type StreamOrder } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
@@ -566,8 +566,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   }, ...catalogueEpisodes] : catalogueEpisodes;
   const activeSeason = episodePickerSeason(pickerEpisodes, selectedKey, pickerSeason);
   const { ratings: seasonRatings, texts: episodeTexts } = useSeasonFacts(id, videos, type === "series" ? activeSeason : null, !child && Boolean(titleExtras.extras));
-  const seasonPosters = useMemo(() => new Map((titleExtras.extras?.seasons ?? []).flatMap((season) =>
-    season.poster ? [[season.season, season.poster] as const] : [])), [titleExtras.extras?.seasons]);
+  const seasonPosters = useSeasonPosters(titleExtras.extras);
   const episodeRatings = useMemo(() => {
     if (!seasonRatings || !hideSpoilers) return seasonRatings;
     const visible = new Map(seasonRatings);

@@ -1293,23 +1293,28 @@ describe("title detail from the catalogue", () => {
   });
 });
 
-describe("the same series from the catalogue and from the library", () => {
+describe("the same series from the catalogue, from the library and from a media server", () => {
   const drama: Meta = {
     id: "tt10", type: "series", name: "Harbour", poster: "/harbour.jpg", description: "A harbour town.",
-    videos: [1, 2, 3].map((episode) => ({
+    videos: [...[1, 2, 3].map((episode) => ({
       id: `tt10:1:${episode}`, season: 1, episode, title: `Addon title ${episode}`, released: `2026-01-0${episode * 3}`,
       thumbnail: `/still-${episode}.jpg`, overview: `Addon overview ${episode}.`,
-    })),
+    })), { id: "tt10:2:1", season: 2, episode: 1, title: "Second year", released: "2026-06-01" }],
   };
   // Only two of the season's three episodes are on disk, one with a picture of its own.
-  const files = [1, 3].map((episode) => ({
-    kind: "file" as const, path: `Harbour/Harbour - S01E0${episode} - 1080p WEB.mkv`, label: `Harbour - S01E0${episode} - 1080p WEB`,
-    season: 1, episode, size: 1_000 + episode, modified: "2026-01-01T00:00:00Z", match: "matched" as const, titleType: "series" as const,
+  const files = [[1, 1], [1, 3], [2, 1]].map(([season, episode]) => ({
+    kind: "file" as const, path: `Harbour/Harbour - S0${season}E0${episode} - 1080p WEB.mkv`, label: `Harbour - S0${season}E0${episode} - 1080p WEB`,
+    season: season!, episode: episode!, size: 1_000 + episode!, modified: "2026-01-01T00:00:00Z", match: "matched" as const, titleType: "series" as const,
     poster: `/frame-${episode}.jpg`, ...(episode === 3 ? { wide: "/frame-wide-3.jpg" } : {}),
   }));
   const folder = {
-    kind: "folder" as const, path: "Harbour", name: "Harbour", fileCount: 2, size: 2_004, match: "matched" as const, titleType: "series" as const,
+    kind: "folder" as const, path: "Harbour", name: "Harbour", fileCount: 3, size: 3_005, match: "matched" as const, titleType: "series" as const,
   };
+  // The media server holds the same episodes and calls them its own names.
+  const remoteShow = { ...jelly, id: "harbour", name: "Harbour", type: "series" as const, providerIds: { imdb: "tt10" } };
+  const remoteEpisodes = files.map(({ season, episode }) => ({
+    id: `s${season}e${episode}`, name: `Server title ${season}-${episode}`, type: "episode" as const, season, episode, seriesId: "harbour", providerIds: {},
+  }));
   const replies = (url: URL): Response | undefined => {
     const path = url.pathname;
     if (path === "/api/library/browse") {
@@ -1320,6 +1325,20 @@ describe("the same series from the catalogue and from the library", () => {
       path: "Harbour", key: "Harbour", kind: "series", file: false, label: "Harbour", parsed: { title: "Harbour", query: "Harbour" },
       match: "matched", bound: { type: "series", id: "tt10", name: "Harbour" },
     });
+    if (path === "/api/meta/series/tt10/extras") return json({
+      people: [], related: [], source: "tmdb",
+      seasons: [{ season: 1, poster: "/season-1.jpg", episodes: 3 }, { season: 2, poster: "/season-2.jpg", episodes: 1 }],
+    });
+    if (path === "/api/meta/series/tt10/seasons/2/ratings") return json({
+      episodes: [{ episode: 1, airDate: "2026-06-01", rating: 8.5, votes: 50 }],
+      seasonAirDates: [{ episode: 1, airDate: "2026-06-01" }], episodeNumbers: [1],
+    });
+    if (/^\/api\/remote-libraries\/[^/]+\/browse$/.test(path)) {
+      const items = url.searchParams.get("type") === "episode" ? remoteEpisodes : [remoteShow];
+      return json({ items, total: items.length, asOf: "2026-01-01T00:00:00Z", stale: false, capabilities: remoteCapabilities });
+    }
+    const itemId = /^\/api\/remote-libraries\/[^/]+\/items\/([^/]+)$/.exec(path)?.[1];
+    if (itemId) return json({ item: remoteEpisodes.find((item) => item.id === itemId) ?? remoteShow, capabilities: remoteCapabilities });
     if (path === "/api/meta/series/tt10/seasons/1/ratings") return json({
       episodes: [1, 2, 3].map((episode) => ({ episode, airDate: `2026-01-0${episode * 3}`, tmdbEpisodeId: episode, rating: 7 + episode / 10, votes: 50 })),
       seasonAirDates: [1, 2, 3].map((episode) => ({ episode, airDate: `2026-01-0${episode * 3}` })),
@@ -1338,10 +1357,11 @@ describe("the same series from the catalogue and from the library", () => {
       title: text(detail, ".episode-card h3"), still: picture(detail, ".episode-card-still img"),
       overview: text(detail, ".episode-card-overview"), rating: text(detail, ".episode-card-meta"),
     },
-    rows: Object.fromEntries([...detail.querySelectorAll(".episode-list button")].map((row) => [text(row, ".episode-row-code"), {
+    rows: Object.fromEntries([...detail.querySelectorAll(".episode-list button")].map((row) => [text(row, ".episode-row-code") ?? "", {
       title: text(row, "strong"), still: picture(row, ".episode-row-still img"),
       overview: text(row, ".episode-row-overview"), rating: text(row, ".episode-rating"),
     }])),
+    seasons: [...detail.querySelectorAll(".season-tile")].map((tile) => [tile.textContent, picture(tile, "img"), tile.getAttribute("aria-selected")]),
   });
 
   /** The library loads behind a short delay, so this waits for time to pass, not for a count of turns. */
@@ -1360,6 +1380,7 @@ describe("the same series from the catalogue and from the library", () => {
       title: "01×01 Translated title 1", still: "/still-1.jpg", overview: "Translated overview 1.", rating: "★ 7.1",
     });
     expect(catalogue.poster).toBe("/harbour.jpg");
+    expect(catalogue.seasons).toEqual([["Season 1", "/season-1.jpg", "true"], ["Season 2", "/season-2.jpg", "false"]]);
 
     await act(async () => { catalogueSection()!.querySelector<HTMLButtonElement>(".library-back")!.click(); });
     await clickNav("Library");
@@ -1368,6 +1389,55 @@ describe("the same series from the catalogue and from the library", () => {
     await settled(() => expect(host.querySelectorAll(".library-local-detail .episode-list button")).toHaveLength(2));
     const { "01×02": _missing, ...held } = catalogue.rows;
     await settled(() => expect(said(host.querySelector(".library-local-detail")!)).toEqual({ ...catalogue, rows: held }));
+  });
+
+  it("shows the season tiles of the library though the catalogue's episodes cannot be read", async () => {
+    ownReply = (url) => url.pathname === "/api/meta/series/tt10" ? json({ error: "down" }, 503) : replies(url);
+    await openCatalog();
+    await clickNav("Library");
+    await settled(() => expect(host.querySelector("[data-path='Harbour'] .library-open")).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-path='Harbour'] .library-open")!.click(); });
+    await settled(() => expect(said(host.querySelector(".library-local-detail")!).seasons)
+      .toEqual([["Season 1", "/season-1.jpg", "true"], ["Season 2", "/season-2.jpg", "false"]]));
+  });
+
+  it("rates the episodes of a media server and shows its seasons as the catalogue does", async () => {
+    ownReply = replies;
+    remoteLibraries = [jellyLibrary];
+    await openCatalog();
+    await clickNav("Library");
+    await settled(() => expect(host.querySelector(".remote-libraries .library-open")).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>(".remote-libraries .library-open")!.click(); });
+    await settled(() => expect(host.querySelector("[data-remote-id] .library-open")).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-remote-id] .library-open")!.click(); });
+    const detail = () => said(host.querySelector(".remote-detail")!);
+    const ratings = () => Object.fromEntries(Object.entries(detail().rows).map(([code, row]) => [code, row.rating]));
+    await settled(() => expect(ratings()).toEqual({ "01×01": "★ 7.1", "01×03": "★ 7.3" }));
+    expect(detail().card).toMatchObject({ title: "01×01 Server title 1-1", rating: "★ 7.1" });
+    expect(detail().seasons).toEqual([["Season 1", "/season-1.jpg", "true"], ["Season 2", "/season-2.jpg", "false"]]);
+
+    await act(async () => { host.querySelectorAll<HTMLButtonElement>(".remote-detail .season-tile")[1]!.click(); });
+    await settled(() => expect(ratings()).toEqual({ "02×01": "★ 8.5" }));
+    expect(detail().card).toMatchObject({ title: "02×01 Server title 2-1", rating: "★ 8.5" });
+    expect(detail().seasons.map((tile) => tile[2])).toEqual(["false", "true"]);
+  });
+
+  it("keeps the season tiles and the focus when a season of the library is chosen", async () => {
+    ownReply = replies;
+    await openCatalog();
+    await clickNav("Library");
+    await settled(() => expect(host.querySelector("[data-path='Harbour'] .library-open")).not.toBeNull());
+    await act(async () => { host.querySelector<HTMLButtonElement>("[data-path='Harbour'] .library-open")!.click(); });
+    const tiles = () => [...host.querySelectorAll<HTMLButtonElement>(".library-local-detail .season-tile")];
+    await settled(() => expect(tiles()).toHaveLength(2));
+    const strip = () => host.querySelector<HTMLElement>(".library-local-detail .season-tiles")!;
+    strip().scrollLeft = 40;
+    await act(async () => { tiles()[1]!.focus(); tiles()[1]!.click(); });
+    // The detail starts anew on the other episode; the tiles are there from its first frame.
+    expect(tiles().map((tile) => tile.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+    expect(document.activeElement).toBe(tiles()[1]);
+    expect(strip().scrollLeft).toBe(40);
+    await settled(() => expect(said(host.querySelector(".library-local-detail")!).rows["02×01"]?.rating).toBe("★ 8.5"));
   });
 });
 

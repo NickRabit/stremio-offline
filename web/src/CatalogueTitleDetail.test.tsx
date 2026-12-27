@@ -1291,6 +1291,17 @@ describe("CatalogueTitleDetail episode ratings", () => {
     expect(calls.ratings.map((url) => url.pathname)).toEqual(["/api/meta/series/tt-rated/seasons/1/ratings"]);
   });
 
+  it("asks for the ratings of the opened episode's season without waiting for the metadata", async () => {
+    const meta = deferred<Response>();
+    metaReply = () => meta.promise;
+    await render({ target: { type: "series", id: "tt-rated", name: "A rated show", season: 1, episode: 2, videoId: "tt-rated:1:2" } });
+    await until(() => calls.ratings.length === 1);
+    ratingsReply = () => json({ error: "gone" }, 503);
+    await act(async () => { meta.resolve(json({ ...series(videos), id: "tt-rated" })); });
+    await until(() => host.querySelectorAll(".episode-rating").length === 3);
+    expect(calls.ratings).toHaveLength(1);
+  });
+
   it("shows the episode's name and overview in the viewer's language, and the addon's where TMDB has none", async () => {
     const czechVideos: Video[] = videos.map((video) => ({ ...video, overview: `English ${String(video.title)}` }));
     ratingsReply = () => json({ ...seasonOne, texts: [

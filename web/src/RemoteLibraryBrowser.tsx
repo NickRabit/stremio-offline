@@ -17,7 +17,9 @@ import { RemoteIdentifyDialog } from "./RemoteIdentifyDialog";
 import { LibraryTile } from "./library-tile";
 import { LibraryTitleDetail } from "./LibraryTitleDetail";
 import { namedTitle, tvRequest } from "./live-tv";
-import { EpisodeCard, EpisodePicker } from "./EpisodePicker";
+import { EpisodeCard, EpisodePicker, episodePickerSeason } from "./EpisodePicker";
+import type { EpisodeRating } from "./episode-ratings";
+import { episodeFacts, useSeasonFacts, useSeasonPosters } from "./season-facts";
 import { NativeLibrarySaveDialog, type NativeSaveLibrary } from "./NativeLibrarySaveDialog";
 import { defaultSource, sourceIdentity } from "./library-detail-sources";
 import { useLibrarySources } from "./library-sources";
@@ -53,7 +55,7 @@ import { TitleExtraFacts, TitleExtrasRows, trailerFromExtras } from "./TitleExtr
 import { useTitleExtras } from "./title-extras";
 import { useFilmSeries } from "./film-series";
 import type { SaveTarget } from "./save-target";
-import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, RemoteBrowseMode, RemoteBulkRequest, RemoteCapabilities, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteMatchResult, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews } from "./types";
+import type { Addon, AddonDownloadSettings, LibraryType, LibraryView, LibraryViewPrefs, RemoteBrowseMode, RemoteBulkRequest, RemoteCapabilities, RemoteItem, RemoteItemState, RemoteItemType, RemoteLibrary, RemoteMatchResult, RemoteStreamContext, SourceProfile, Stream, Subtitle, TileShape, Trailer, UserViews, Video } from "./types";
 
 interface Props {
   onRootPresenceChange?: (visible: boolean) => void;
@@ -214,10 +216,15 @@ type ListingSnapshot = {
 };
 
 const PAGE_SIZE = 60;
+const NO_VIDEOS: Video[] = [];
 const CATALOGUE_EPISODE_PAGE_LIMIT = 20;
 /** The shared history knows an episode by its season and number; any other has only its own mark. */
 const isNumbered = (episode: RemoteItem): boolean => typeof episode.season === "number" && typeof episode.episode === "number";
 const emptyStatus = (): Status => ({ items: [], total: 0, loading: false, error: "" });
+/** The episodes of the show named by `of`, so another show never draws them as its own. */
+type ShowEpisodes = Status & { of?: string };
+const NO_EPISODES: ShowEpisodes = emptyStatus();
+const EPISODES_TO_COME: ShowEpisodes = { ...emptyStatus(), loading: true };
 const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 const isStale = (error: unknown) => error instanceof ApiError && (error.status === 409 || error.messageKey === "err.mediaServerStale");
 
@@ -299,7 +306,9 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const [detail, setDetail] = useState<RemoteItem | null>(null);
   const [series, setSeries] = useState<RemoteItem | null>(null);
   const crumbsRef = useCrumbsAtEnd<HTMLElement>([selected?.id, ...stack.map((folder) => folder.id), series?.id, detail?.id].join("/"));
-  const [episodes, setEpisodes] = useState<Status>(emptyStatus);
+  const [readEpisodes, setEpisodes] = useState<ShowEpisodes>(NO_EPISODES);
+  const episodes = !selected || !series ? NO_EPISODES
+    : readEpisodes.of === stateKey(selected.id, series.id) ? readEpisodes : EPISODES_TO_COME;
   const [episodeSeason, setEpisodeSeason] = useState<number | null>(null);
   const [episodeNonce, setEpisodeNonce] = useState(0);
   const [sources, setSources] = useState<Stream[] | null>(null);
@@ -640,11 +649,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   useEffect(() => {
     const library = selected;
     if (!library || !series) return;
+    const of = stateKey(library.id, series.id);
     const catalogue = catalogueRef("series", series.providerIds);
     const epoch = ++episodeEpoch.current;
     const controller = new AbortController();
     cancelEpisodesMore();
-    setEpisodes({ items: [], total: 0, loading: true, error: "" });
+    setEpisodes({ of, items: [], total: 0, loading: true, error: "" });
     const resume = api.remotePersonal("resume", { limit: 60, signal: controller.signal })
       .then((answer) => answer.items)
       .catch(() => []);
@@ -658,7 +668,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       .then(async (page) => {
         if (epoch !== episodeEpoch.current) return;
         // The list is drawn as soon as it is here; only the choice of an episode waits for the positions.
-        setEpisodes({ items: page.items, cursor: page.cursor, total: page.total, loading: false, error: "" });
+        setEpisodes({ of, items: page.items, cursor: page.cursor, total: page.total, loading: false, error: "" });
         const [resumeItems, progressEntries, seen] = await Promise.all([resume, stored, history]);
         if (epoch !== episodeEpoch.current) return;
         if (!page.items.length || detailRef.current?.type !== "series" || detailRef.current.id !== series.id) return;
@@ -698,7 +708,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             // A chosen episode has the rest of the list read already, from where it stands.
             if (detailRef.current?.type !== "series") return undefined;
             const { total } = next;
-            setEpisodes({ items: [...read], cursor, total, loading: false, error: "" });
+            setEpisodes({ of, items: [...read], cursor, total, loading: false, error: "" });
             found = added.find(matches);
           }
           return found;
@@ -730,11 +740,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         if (detailRef.current?.type !== "series" || detailRef.current.id !== series.id) return;
         const first = resumed ?? firstUnwatched ?? page.items[0]!;
         needsDetailMeta.current = true;
+        setEpisodeSeason(null);
         setDetail(first);
       })
       .catch((error) => {
         if (epoch !== episodeEpoch.current || controller.signal.aborted || aborted(error)) return;
-        setEpisodes({ items: [], total: 0, loading: false, error: describeError(error) });
+        setEpisodes({ of, items: [], total: 0, loading: false, error: describeError(error) });
       });
     return () => { controller.abort(); if (episodeEpoch.current === epoch) episodeEpoch.current += 1; cancelEpisodesMore(); };
   }, [selected, series?.id, series?.providerIds.imdb, series?.providerIds.tmdb, episodeNonce]);
@@ -1334,7 +1345,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         const seen = new Set(current.items.map((item) => item.id));
         const added = page.items.filter((item) => !seen.has(item.id));
         // A page that brings nothing new ends the reading: a provider repeating itself never loops.
-        return { items: [...current.items, ...added], ...(added.length && page.cursor ? { cursor: page.cursor } : {}), total: page.total, loading: false, error: "" };
+        return { of: current.of, items: [...current.items, ...added], ...(added.length && page.cursor ? { cursor: page.cursor } : {}), total: page.total, loading: false, error: "" };
       });
     } catch (error) {
       if (epoch !== episodeEpoch.current || controller.signal.aborted || aborted(error)) return;
@@ -1467,6 +1478,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         setPlaying(null);
         needsDetailMeta.current = true;
         setDetail(episode);
+        setEpisodeSeason(null);
         return true;
       }
       // The hand-off stays a version of this library's own item, so the owner is the copy's own
@@ -1479,6 +1491,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       setPlaying({ stream: pick, libraryId: library.id, item: episode, title: episodeTitle(episode), favorite: false, owner, scope, ...(poster ? { poster } : {}) });
       needsDetailMeta.current = true;
       setDetail(episode);
+      setEpisodeSeason(null);
       return true;
     } catch (error) {
       if (epoch === handoffEpoch.current && !aborted(error)) onError(error);
@@ -1537,6 +1550,16 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     itemStatesRef.current = { ...itemStatesRef.current, ...Object.fromEntries(changed) };
     setItemStates(itemStatesRef.current);
   }, [watchedTitle.answer]);
+  const pickerEpisodes = detail?.type === "episode" && !episodes.items.some((episode) => episode.id === detail.id)
+    ? [detail, ...episodes.items]
+    : episodes.items;
+  const catalogueVideos = enrichment.meta?.videos ?? NO_VIDEOS;
+  const shownSeason = pickerEpisodes.length ? episodePickerSeason(pickerEpisodes.map((episode) => ({
+    key: episode.id, ...(episode.season != null ? { season: episode.season } : {}),
+  })), detail?.type === "episode" ? detail.id : null, episodeSeason) : null;
+  const seasonFacts = useSeasonFacts(catalogue?.type === "series" ? catalogue.id : undefined, catalogueVideos, shownSeason,
+    !child && Boolean(titleExtras.extras) && catalogueVideos.some((video) => video.season === shownSeason));
+  const seasonPosters = useSeasonPosters(titleExtras.extras);
   const listTitle: AddToListTitle | null = !child && detail && selected && listIdentity
     && (listIdentity.type === "movie" || listIdentity.type === "series") ? {
     type: listIdentity.type,
@@ -1694,9 +1717,6 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       .filter(Boolean).join(" · ");
   const detailPieces = TitleExtraFacts({ extras: titleExtras.extras, language: uiLanguage, name: heroItem?.name });
   const detailScores = ratingsFrom(titleExtras.extras, enrichment.meta);
-  const pickerEpisodes = detail?.type === "episode" && !episodes.items.some((episode) => episode.id === detail.id)
-    ? [detail, ...episodes.items]
-    : episodes.items;
   const seriesBulkRequest = (scope: "season" | "series", season?: number): RemoteBulkRequest | null => {
     if (!selected || !series) return null;
     return {
@@ -1719,6 +1739,15 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     return !hideSpoilers || episodeSeen(episode) || (stored?.position ?? 0) > 0;
   };
   const chosenEpisodeSpoilersVisible = detail?.type === "episode" && episodeSpoilersVisible(detail);
+  // The catalogue's rating of an episode, kept back like its picture where that would spoil it.
+  const ratingOf = (episode: RemoteItem): EpisodeRating | undefined => {
+    if (!episodeSpoilersVisible(episode)) return undefined;
+    // A server may number a season its own way; its own id then says it is another episode.
+    const rated = seasonFacts.tmdbIds?.get(episode.episode ?? -1);
+    if (rated !== undefined && episode.providerIds.tmdb && episode.providerIds.tmdb !== String(rated)) return undefined;
+    return episodeFacts(catalogueVideos, seasonFacts, episode.season, episode.episode).rating;
+  };
+  const chosenEpisodeRating = detail?.type === "episode" ? ratingOf(detail) : undefined;
   const chosenEpisodeStill = chosenEpisodeSpoilersVisible ? detail.wide ?? detail.poster : undefined;
   const chosenEpisodeOverview = chosenEpisodeSpoilersVisible ? detail.overview : undefined;
   const episodePicker = series && detail && (detail.type === "series" || detail.type === "episode") ? <>
@@ -1747,6 +1776,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       loading={episodes.loading}
       season={episodeSeason}
       onSeason={setEpisodeSeason}
+      ratings={new Map(pickerEpisodes.flatMap((episode) => {
+        const rating = ratingOf(episode);
+        return rating ? [[episode.id, rating] as const] : [];
+      }))}
+      // Only the whole show says how many seasons it has; the tiles would come and go page by page.
+      {...(episodes.cursor || episodes.error ? {} : { seasonPosters })}
       {...(detail.type === "series" ? { headClassName: "remote-episodes-head" } : {})}
       {...(!child && onSeriesBulk ? {
         bulk: {
@@ -1933,6 +1968,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       needsSeriesMeta.current = false;
       setDetail(full);
       setSeries(parent);
+      setEpisodeSeason(null);
       setSources(streams);
       setSourceError("");
       setState(remoteState);
@@ -2378,6 +2414,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               ...(detail.durationTicks ? { runtimeMinutes: detail.durationTicks / 600_000_000 } : {}),
             }} {...(chosenEpisodeStill ? { still: chosenEpisodeStill } : {})}
               {...(chosenEpisodeOverview ? { overview: chosenEpisodeOverview } : {})}
+              {...(chosenEpisodeRating ? { rating: new Intl.NumberFormat(localeTag(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(chosenEpisodeRating.rating) } : {})}
               {...(detailProgress && detailProgress.duration > 0 && detailProgress.position > 0 ? { remainingMinutes: (detailProgress.duration - detailProgress.position) / 60 } : {})}/> } : {})}
             {...(detail.addedAt && Number.isFinite(Date.parse(detail.addedAt)) ? { added: relativeAge(detail.addedAt, Date.now(), localeTag()) } : {})}
             {...(heroItem?.poster ? { poster: heroItem.poster } : {})}

@@ -88,6 +88,10 @@ export function episodePickerSeason(episodes: PickerEpisode[], selectedKey: stri
 /** The row the viewer just pressed. A host that draws the next episode as a new detail gets the
  *  focus back on that row instead of losing it to the page. */
 let pressedKey: string | null = null;
+/** The same for a season tile, by the episode it chose, with how far its strip was scrolled. A press
+ *  by touch, or any in Safari, gives the tile no focus to hand back. */
+interface PressedTile { key: string; left: number; focused: boolean }
+let pressedTile: PressedTile | null = null;
 
 export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, onSeason, headClassName, ratings, seasonPosters, bulk, watchedMenu, cards }: Props): JSX.Element {
   const { locale } = useI18n();
@@ -112,15 +116,35 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
     : "--×--";
   const postered = seasons.filter((value) => Boolean(seasonPosters?.get(value))).length;
   const showSeasonTiles = seasons.length > 1 && seasons.length <= SEASON_TILE_LIMIT && postered * 2 >= seasons.length;
+  const drawn = useRef(false);
+  const owedTile = useRef<PressedTile | null>(null);
+  useEffect(() => {
+    owedTile.current = !drawn.current && pressedTile?.key === selectedKey ? pressedTile : null;
+    drawn.current = true;
+    pressedTile = null;
+  }, [selectedKey]);
+  // The posters may come after the list; until then the tile is owed its place.
+  useEffect(() => {
+    const strip = seasonStrip.current;
+    const tile = owedTile.current;
+    if (!strip || !tile) return;
+    owedTile.current = null;
+    strip.scrollLeft = tile.left;
+    if (tile.focused && (!document.activeElement || document.activeElement === document.body)) {
+      strip.querySelector<HTMLButtonElement>(".season-tile.current")?.focus({ preventScroll: true });
+    }
+  }, [selectedKey, showSeasonTiles]);
   const ratingFormat = new Intl.NumberFormat(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
   const voteFormat = new Intl.NumberFormat(locale);
   // Another season makes its first episode the chosen one, so Play and the source row below never
   // keep standing for an episode of the season the viewer just left. The list stays open on it.
-  const chooseSeason = (next: number) => {
+  const chooseSeason = (next: number): string | undefined => {
     onSeason(next);
     const first = episodes.filter((episode) => episode.season === next)
       .sort((a, b) => (a.episode ?? Number.MAX_SAFE_INTEGER) - (b.episode ?? Number.MAX_SAFE_INTEGER))[0];
-    if (first && first.key !== selectedKey) onPick(first.key);
+    if (!first || first.key === selectedKey) return undefined;
+    onPick(first.key);
+    return first.key;
   };
 
   return <div className="catalogue-episodes">
@@ -151,7 +175,12 @@ export function EpisodePicker({ episodes, selectedKey, onPick, loading, season, 
             const poster = seasonPosters?.get(value);
             const current = value === activeSeason;
             return <button type="button" role="tab" aria-selected={current} className={current ? "season-tile current" : "season-tile"}
-              key={value} onClick={() => chooseSeason(value)}>
+              key={value} onClick={(event) => {
+                const left = seasonStrip.current?.scrollLeft ?? 0;
+                const focused = document.activeElement === event.currentTarget;
+                const key = chooseSeason(value);
+                if (key) pressedTile = { key, left, focused };
+              }}>
               {poster ? <img src={poster} alt="" loading="lazy" onError={hideBroken}/> : <span className="season-tile-number">{value}</span>}
               <span>{value === 0 ? t("episodes.specials") : t("episodes.seasonNumber", { season: value })}</span>
             </button>;
