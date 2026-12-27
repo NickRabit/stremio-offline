@@ -50,7 +50,7 @@ framework accepts, not how an Apple TV performs.
 | MPEG-TS, H.264 + AAC | Plays | Fails, see below |
 | MKV, H.264 + AC-3 5.1 | Cannot open the container | Remuxed, sound stays 5.1 |
 | MKV, HEVC HDR10 + E-AC-3 | Cannot open | Remuxed, plays from the media playlist |
-| MKV, HEVC + DTS or TrueHD | Cannot open | Remuxed, sound becomes AAC stereo |
+| MKV, HEVC + DTS or TrueHD | Cannot open | Remuxed, sound becomes AAC 5.1 |
 | MKV or WebM, AV1 or VP9 | Cannot open | Transcoded to H.264 |
 | AVI, Xvid | Cannot open | Transcoded to H.264 |
 | MP4 with HEVC tagged `hev1` | Sound without a picture, and no error | A remuxed copy may be refused with `-12848`, see below, and is transcoded then |
@@ -87,10 +87,11 @@ Its price, for the most common file (an MKV):
 
 - The server repackages it while it plays. That is cheap for the processor, but it writes the
   film's segments to the server's disk.
-- DTS and TrueHD arrive as stereo AAC.
+- DTS and TrueHD arrive as AAC 5.1. The two back speakers of 7.1 are mixed into the sides and
+  Atmos is lost.
 - Dolby Vision arrives as HDR10.
 - ASS subtitles arrive as plain text.
-- After a resume the sound is AAC stereo, whatever it was.
+- After a resume AC-3 and E-AC-3 become AAC 5.1 as well, so their Atmos is lost too.
 
 ### An embedded engine
 
@@ -216,7 +217,7 @@ Rail: Search, Home, Catalogue, Library, Continue watching, Favourites, Lists, Do
 | Difference | Reason |
 | --- | --- |
 | An MKV always goes through the server | The system player cannot open it |
-| DTS and TrueHD are stereo, Dolby Vision is HDR10, ASS is plain text | The conversion on the server |
+| DTS and TrueHD are AAC 5.1, Dolby Vision is HDR10, ASS is plain text | The conversion on the server |
 | No own update panel, no APK | tvOS installs apps only from TestFlight, the App Store or Xcode |
 | Leaving the app is one press of Back on the rail, without the question | tvOS wants Back at the top level to lead to its home screen |
 | The microphone button of the search is missing | The keyboard of tvOS has dictation built in |

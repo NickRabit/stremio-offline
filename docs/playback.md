@@ -149,7 +149,9 @@ it stops. Direct play writes no summary.
 
 AC-3 and E-AC-3 are copied only when a remux starts at zero; from any later
 position, or during a transcode, the audio is stereo AAC. The descriptor reports
-the codec and channels actually sent. The stereo fallback is kept because the
+the codec and channels actually sent. A client that sends the capability
+`surroundAac` (the Apple TV app) gets AAC 5.1 instead whenever sound with more
+than two channels has to be converted, except after it refused a copy. The stereo fallback is kept because the
 original failure was seen on a real file, and no synthetic reproduction or
 muxer option was found that made the copy reliable.
 

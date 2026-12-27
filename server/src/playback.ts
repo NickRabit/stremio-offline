@@ -73,11 +73,13 @@ export interface ClientCapabilities {
   deepColor?: string[];
   /** The player goes to the wanted place by itself when a copied picture has to start before it. */
   startsInside?: boolean;
+  /** The player takes 5.1 AAC, so sound that has to be converted need not be folded into stereo. */
+  surroundAac?: boolean;
   /** The player draws ASS subtitles itself and its account wants them drawn. */
   styledSubtitles?: boolean;
 }
 
-const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac", "startsInside", "styledSubtitles"] as const;
+const CAPABILITY_BOOLEANS = ["h264", "hevc", "hevc10", "vp8", "vp9", "av1", "aac", "mp3", "opus", "vorbis", "ac3", "eac3", "flac", "startsInside", "surroundAac", "styledSubtitles"] as const;
 const CAPABILITY_LISTS = ["containers", "videoDecode", "audioDecode", "audioPassthrough", "subtitles", "deepColor"] as const;
 const CAPABILITY_ENTRY = /^[a-z0-9._-]{1,32}$/;
 const CAPABILITY_LIST_LIMIT = 32;
@@ -1667,7 +1669,7 @@ export class PlaybackManager {
       ...(audio
         ? audioCopied
           ? { audioCodec: audio.codec, ...(audio.channels !== undefined ? { audioChannels: audio.channels } : {}) }
-          : { audioCodec: "aac", audioChannels: 2 }
+          : { audioCodec: "aac", audioChannels: this.convertedChannels(session) }
         : {}),
     };
     const styled = this.styledRead(session);
@@ -2122,14 +2124,20 @@ export class PlaybackManager {
     return { index, track: session.info?.audioTracks[index] ?? session.info?.audio };
   }
 
+  /** Converted sound is stereo, or 5.1 for a player that asked for it. After a refused copy the plainest one is the safest. */
+  private convertedChannels(session: Session): 2 | 6 {
+    const { surroundAac, maxAudioChannels: limit = 6 } = session.capabilities;
+    return surroundAac && !session.copyRejected && limit >= 6 && (this.selectedAudio(session).track?.channels ?? 0) > 2 ? 6 : 2;
+  }
+
   /** Whether what the session plays now stays within a channel cap: every track of a direct file,
-   *  or the copied track of a conversion. A converted track is stereo. */
+   *  or the copied track of a conversion. */
   private outputWithinChannels(session: Session, limit: number): boolean {
     if (session.mode === "direct") {
       const tracks = session.info?.audioTracks ?? [];
       return tracks.every((track) => layoutWithin(track.channels, limit));
     }
-    if (!this.audioCopied(session, session.offset)) return true;
+    if (!this.audioCopied(session, session.offset)) return this.convertedChannels(session) <= Math.max(2, limit);
     return layoutWithin(this.selectedAudio(session).track?.channels, limit);
   }
 
@@ -2599,7 +2607,11 @@ export class PlaybackManager {
     const adtsToAsc = passthroughAudio && selectedAudioCodec === "aac"
       && isPlaylistSource(session.stream, session.info)
       ? ["-bsf:a", "aac_adtstoasc"] : [];
-    if (hasAudio) args.push(...(passthroughAudio ? ["-c:a", "copy", ...adtsToAsc] : ["-c:a", "aac", "-ac", "2", "-b:a", "160k"]));
+    // The layout is named, not only counted: 5.1 with side speakers would need an AAC header Apple's decoder refuses.
+    const convertedAudio = this.convertedChannels(session) === 6
+      ? ["-c:a", "aac", "-af", "aformat=channel_layouts=5.1", "-ar", "48000", "-b:a", "448k"]
+      : ["-c:a", "aac", "-ac", "2", "-b:a", "160k"];
+    if (hasAudio) args.push(...(passthroughAudio ? ["-c:a", "copy", ...adtsToAsc] : convertedAudio));
 
     // fMP4 segments: the only way to let HEVC or AC3 through without re-encoding.
     // Embedded subtitles stay out of this mux: WebVTT in fMP4 HLS dies with "timescale not set".

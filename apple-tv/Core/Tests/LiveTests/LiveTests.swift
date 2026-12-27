@@ -97,6 +97,30 @@ import OfflineCore
         }
     }
 
+    /// Sound the player cannot open comes converted, with all its speakers, at the start and after a move.
+    func testConvertedSoundKeepsItsSpeakers() async throws {
+        for path in ["Formats/t-hevc10-truehd.mkv", "Formats/t-hevc10-dts.mkv"] {
+            let (_, player, engine) = try await open(try client(), path)
+            await until("starts", player) { player.position > 1 }
+            XCTAssertEqual(player.badges.first { $0.hasPrefix("AAC") }, "AAC 5.1", path)
+            var heard: [UInt32?] = [await speakers(engine)]
+            player.seek(60)
+            await until("moved", player) { player.position > 61 && !player.loading }
+            heard.append(await speakers(engine))
+            XCTAssertEqual(heard, [6, 6], path)
+            XCTAssertNil(player.trouble)
+            await player.close()
+        }
+    }
+
+    private func speakers(_ engine: SystemEngine) async -> UInt32? {
+        for track in engine.player.currentItem?.tracks ?? [] {
+            guard let sound = track.assetTrack, sound.mediaType == .audio, let format = try? await sound.load(.formatDescriptions).first else { continue }
+            return CMAudioFormatDescriptionGetStreamBasicDescription(format)?.pointee.mChannelsPerFrame
+        }
+        return nil
+    }
+
     func testTwoSounds() async throws {
         let (_, player, engine) = try await open(try client(), "Formats/u-two-audio.mp4")
         await until("starts", player) { player.position > 1 }
