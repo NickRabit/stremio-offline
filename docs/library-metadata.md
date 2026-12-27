@@ -36,10 +36,17 @@ Concretely:
 - **A film** is a folder holding one video — or one video plus extras, where an
   extra is a file whose name contains the word `trailer`, `sample`, `extra` or
   `bonus` as a whole word. `Obsession/Obsession.mkv` and
-  `Obsession/Obsession (2).mkv` are one film, not two.
+  `Obsession/Obsession (2).mkv` are one film, not two. `Dune.1984.mkv` and
+  `Dune.2021.mkv` in one folder are two.
+- **A folder of extras** beside a video — `Extras`, `Featurettes`, `Deleted
+  Scenes`, `Trailers`, `Bonus` and the like — belongs to that title and is not
+  matched. A show called "Extras" stays a show.
 - **A loose file** at the root of a library, or next to title folders inside a
-  grouping folder, is a film of its own. It is not swallowed by the folder it
+  grouping folder, is a title of its own: a series when its name carries
+  `S01E07` or `1x07`, a film otherwise. It is not swallowed by the folder it
   happens to sit beside.
+- **A folder where everything lands** — episodes of a show the folder is not
+  named after, beside a film with its year — is read file by file.
 - **A collection** — a folder of unrelated videos with no structure — is left
   alone and not recursed into. Sending a dump of unrelated names to a metadata
   provider is noise, and the scan does not do it. Identify still works on any
@@ -49,9 +56,11 @@ Names are cleaned before the search: quality and release tags come off, a
 year is kept as a search hint (also from brackets, `Title[2007]`), scene names
 joined by hyphens (`Title-2015-HDRip-CZ`) are split, a trailing country tag
 (`The Office (US)`) is read as the production's country, and `SxxExx` is read
-as a season and episode. A folder holding one film takes the year from the
-film's file when the folder has none, and the file's own name is searched too,
-so a misspelt folder still finds its film. A folder whose own name carries an episode number (`Show/06 - Title.mkv`
+as a season and episode. A year can be the name: "1917" keeps it, and "Wonder
+Woman 1984" is searched both with the year and as a film from that year. A folder
+holding one film takes the year from its files when the folder has none and they
+agree, and their name is searched too, so a misspelt folder still finds its film.
+A show does the same with the name its episode files carry. A folder whose own name carries an episode number (`Show/06 - Title.mkv`
 inside a flat folder) still resolves to the show.
 
 ## The scan
@@ -72,6 +81,11 @@ a time rather than every catalogue addon at once:
    `Retry-After` instead of being retried for every title in the tree.
 2. **Cinemeta**, when TMDB has no key, fails, or answers with nothing that
    scores like the file's name.
+
+TMDB finds a film by its English name but answers with the name in your language,
+so `Parasite.mkv` would not look like the film it is. When nothing in the answer
+fits, or a much better known title sits beside the one that does, the scan asks
+once more in English and compares that name as well.
 
 No other catalogue addon — including one with its global search switched off —
 can create an automatic match. That is what bound a file to a same-named row
@@ -98,7 +112,7 @@ independently of **Automatically look up metadata**.
 - **Nothing is written to the media folders.** The files are only read, and a
   title that has one keeps its posters and frames under `DATA_PATH`, even where
   the library writes artwork next to the media.
-- An id in the file or folder name (`{imdb-tt…}`) still comes first.
+- An id in the file or folder name (`{imdb-tt…}`, `[tmdbid-…]`) still comes first.
 - The file has to agree with its own id (title, year, second id) and with the
   names of the folder and the video. When something disagrees, such as the NFO
   file of a 1984 film beside its 2021 remake, the title waits as a suggestion. A
@@ -172,6 +186,12 @@ rule that decides wins:
    ffprobe (at most 20 seconds) and the only candidate whose runtime fits —
    allowing for the 4 % PAL speed-up of DVD rips — is bound.
 
+The last two only choose among titles that nothing speaks against. A candidate
+with another sequel number, a year too far off, another country or no release yet
+is not bound because its running time or its episodes fit, and neither is one that
+the files in the folder contradict: a folder called `Rocky` with `Rocky.2.mkv` in
+it waits for a person.
+
 Anything still undecided stays a suggestion for a person to confirm.
 
 ### Rechecking automatic matches
@@ -181,7 +201,7 @@ scan bound on its own — the ones that are unlocked and carry `source: "scan"`.
 It never rewrites them silently: a title that now reads differently comes back
 as a correction in the suggestions list, showing the current binding beside the
 proposed one. Confirming it updates the binding and its artwork; dismissing it
-keeps what was there. Bindings a person or a download made, locked records and
+keeps what was there for good. Bindings a person or a download made, locked records and
 items excluded from matching are never touched. A title whose match somebody
 removes while a recheck waits is left alone too.
 
@@ -205,11 +225,14 @@ automatic scans:
   alone.
 
 A scan yields to playback and downloads rather than competing with them. A
-catalogue that does not answer leaves its titles unmatched and is retried later.
+catalogue that does not answer leaves its titles unmatched and is retried later:
+such a title is not remembered as not found. When TMDB asks for a pause, the scan
+waits for it once instead of running through the rest of the library without it.
 
 A title the scan asked about and could not place is remembered for thirty days,
 so a repeated scan does not ask the same question again. **Find metadata** on one
-item ignores that memory; a full rescan can be forced.
+item ignores that memory; a full rescan can be forced. After an update that
+changes how names are read, unmatched titles are looked at once more.
 
 ## Suggestions and Identify
 
@@ -242,9 +265,11 @@ file:
 **Identify** searches the trusted providers with the name and year filled in from
 the path, and lets you pick the title, the type — film or series — and, for an
 episode file, which episode it holds so its own name and plot are shown. The
-choice is locked: a later scan leaves it alone. **Unmatch** records that the
-title has no catalogue identity and stops the scan from suggesting one again;
-**Identify** reverses it.
+choice is locked: a later scan leaves it alone. **Unmatch** removes the match and
+stops the scan from looking for another one, for as long as nobody asks.
+**Dismiss** does the same to a suggestion. **Find metadata** on the title, or a new
+NFO file, may suggest a title again but never binds one; **Identify** sets it
+directly.
 
 An open title offers the same in its detail, as **Identify** in the row of
 actions beside **Play**, to an account with **Edit titles** in that library. The detail
