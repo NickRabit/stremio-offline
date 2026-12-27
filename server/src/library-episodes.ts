@@ -20,6 +20,7 @@ export interface EpisodeEvidence {
   present: number;
   titled: number;
   named: number;
+  unknown?: boolean;
 }
 
 const TAG_EPISODE = /\bs\d{1,3}[\s._-]*e\d{1,4}\b[\s._-]*(.*)$/i;
@@ -36,7 +37,7 @@ function episodeTitle(relative: string): string | undefined {
 }
 
 /** Keep at most `limit` items, evenly spread across the list, endpoints included. */
-function spread<T>(items: T[], limit: number): T[] {
+export function spread<T>(items: T[], limit: number): T[] {
   if (limit <= 0) return [];
   if (items.length <= limit) return items;
   if (limit === 1) return [items[0]!];
@@ -50,15 +51,17 @@ function spread<T>(items: T[], limit: number): T[] {
 /** The episodes a unit's files name: numbers from `numberedEpisode`, and the title that
  *  follows the number in the file name. A placeholder title is no title. */
 export function diskEpisodes(files: string[], limit = 40): DiskEpisode[] {
-  const found: DiskEpisode[] = [];
+  const found = new Map<string, DiskEpisode>();
   for (const file of files) {
     // Every file here belongs to one series unit, so the numbering a whole show writes counts.
     const numbers = numberedEpisode(file, { loose: true });
     if (!numbers) continue;
     const title = episodeTitle(file);
-    found.push({ ...numbers, ...(title ? { title } : {}) });
+    const key = `${numbers.season}:${numbers.episode}`;
+    const existing = found.get(key);
+    if (!existing || (!existing.title && title)) found.set(key, { ...numbers, ...(title ? { title } : {}) });
   }
-  return spread(found, limit);
+  return spread([...found.values()], limit);
 }
 
 /** How far a candidate's episode list agrees with the disk. */
@@ -79,7 +82,7 @@ export function episodeEvidence(disk: DiskEpisode[], catalogue: CatalogueEpisode
 }
 
 /** Index of the candidate the episodes confirm, or undefined. */
-export function confirmedByEpisodes(evidence: EpisodeEvidence[]): number | undefined {
+export function confirmedByEpisodes(evidence: EpisodeEvidence[], votes: number[] = []): number | undefined {
   let confirmed: number | undefined;
   for (let index = 0; index < evidence.length; index += 1) {
     const current = evidence[index]!;
@@ -87,6 +90,11 @@ export function confirmedByEpisodes(evidence: EpisodeEvidence[]): number | undef
     if (evidence.some((other, otherIndex) => otherIndex !== index && other.named >= current.named)) continue;
     if (confirmed !== undefined) return undefined;
     confirmed = index;
+  }
+  if (confirmed === undefined) return undefined;
+  const winnerVotes = votes[confirmed] ?? 0;
+  if (evidence.some((other, index) => index !== confirmed && other.unknown && (votes[index] ?? 0) >= winnerVotes * 0.1)) {
+    return undefined;
   }
   return confirmed;
 }

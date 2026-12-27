@@ -106,6 +106,7 @@ export function parseEpisode(filename: string): { episode: number | null; title:
 
 const TAGGED_EPISODE = /\bs(\d{1,3})[\s._-]*e(\d{1,4})\b/i;
 const CROSS_EPISODE = /\b(\d{1,2})x(\d{1,3})\b/i;
+export const EXTRA_TOKENS = new Set(["trailer", "sample", "extra", "bonus", "deleted", "featurette"]);
 /** "E10", "Ep. 1", "Episode 3", "díl 3" -- a separator is what tells the word from a title
  *  ("Svět pod hlavou_E10" keeps its E after the underscore). */
 const WORDED_EPISODE = /(?:^|[\s._-])(?:episode|epizoda|ep|e|d[íi]l)[\s._-]*(\d{1,4})(?=$|[\s._-])/i;
@@ -453,14 +454,14 @@ export async function listVideosChecked(root: string, exclude?: ReadonlySet<stri
 
 /** `nfo` lists the `.nfo` files passed on the way. They are kept apart from the videos: nothing
  *  that lists, counts or groups titles may see them. */
-export interface LibraryWalk { files: FoundFile[]; cut: string[]; nfo: string[] }
+export interface LibraryWalk { files: FoundFile[]; cut: string[]; nfo: string[]; complete: boolean }
 
 /** The same walk as `listVideos`, naming the folders the depth cap left unread, so an index
  *  built from it can tell a complete folder from one with a branch cut off. */
 export async function walkLibrary(root: string, exclude?: ReadonlySet<string>): Promise<LibraryWalk> {
   const report = { complete: true, cut: [] as string[], nfo: [] as string[] };
   const files = await walkVideos(root, "", 0, exclude, limiter(WALK_CONCURRENCY), report);
-  return { files, cut: report.cut, nfo: report.nfo.sort() };
+  return { files, cut: report.cut, nfo: report.nfo.sort(), complete: report.complete };
 }
 
 /** The unbounded walk, several calls in flight, answering in the order a sequential one would. */

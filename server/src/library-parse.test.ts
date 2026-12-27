@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isPackagingFolderName, parseMediaName, parseMediaPath, partSignature, stripPartMarkers, stripSegmentMarkers, titleVariants } from "./library-parse.js";
+import { isPackagingFolderName, parseMediaName, parseMediaPath, partSignature, stripPartMarkers, stripSegmentMarkers, titleVariants, withYear } from "./library-parse.js";
 
 const parsed = (relative: string) => {
   const result = parseMediaPath(relative);
@@ -177,7 +177,7 @@ test("a scene name glued with hyphens is read field by field", () => {
 
 test("a name is compared and searched in every form worth trying", () => {
   assert.deepEqual(titleVariants(parseMediaName("Alita - Bojový Anděl")), [
-    { text: "Alita", side: false },
+    { text: "Alita", side: true },
     { text: "Alita - Bojový Anděl", side: false },
     { text: "Bojový Anděl", side: true },
   ]);
@@ -191,6 +191,10 @@ test("a name is compared and searched in every form worth trying", () => {
   assert.deepEqual(titleVariants(parseMediaName("Kill Bill - Vol 1")).map((variant) => variant.text),
     ["Kill Bill - Vol 1", "Kill Bill"],
     "a half that is only an installment marker is not a form of the name");
+  assert.deepEqual(titleVariants(parseMediaName("Wonder Woman 1984")), [
+    { text: "Wonder Woman", side: false },
+    { text: "Wonder Woman 1984", side: false, yearTitle: true },
+  ]);
 });
 
 test("an ampersand and the word 'and' are the same name", () => {
@@ -240,7 +244,7 @@ test("a Czech or Slovak dub or subtitle phrase is not part of the title", () => 
   ]) assert.equal(title(name), "Film", name);
   assert.deepEqual(
     { ...parseMediaName("Pelisky 1999 cesky dabing") },
-    { title: "Pelisky", query: "Pelisky", year: 1999 },
+    { title: "Pelisky", query: "Pelisky", year: 1999, yearTitle: "Pelisky 1999" },
   );
   // The same name written in decomposed form reads the same.
   assert.equal(title("Film český dabing".normalize("NFD")), "Film");
@@ -268,4 +272,158 @@ test("an episode tag between dashes leaves one dash, not two", () => {
   assert.doesNotMatch(playgroup.query, /^-|- -/);
   assert.equal(parseMediaPath("Show - 1x02 - Pilot.mkv").title, "Show - Pilot");
   assert.equal(parseMediaPath("Show - S01E02.mkv").title, "Show");
+});
+
+test("release names are read as the film before the release words", () => {
+  for (const [name, title] of [
+    ["The.Matrix.1999.1080p.BluRay.x264-GROUP", "The Matrix"],
+    ["Dune.Part.Two.2024.1080p.WEB-DL.DDP5.1.H.264-FLUX", "Dune Part Two"],
+    ["Oppenheimer.2023.2160p.UHD.BluRay.REMUX.HDR.DTS-HD.MA.5.1.HEVC-GRP", "Oppenheimer"],
+    ["Barbie.2023.1080p.AMZN.WEB-DL.DDP5.1.Atmos.H.264-GRP", "Barbie"],
+    ["Tenet.2020.1080p.WEBRip.AAC5.1.x265", "Tenet"],
+    ["Heat (1995) [1080p] [BluRay] [5.1] [YTS.MX]", "Heat"],
+    ["Avatar.The.Way.of.Water.2022.HYBRID.2160p.MULTI.DV.HDR10", "Avatar The Way of Water"],
+    ["Sám doma 1990 dvdrip cz dab", "Sám doma"],
+    ["Vlastníci CZ 2019 1080p CSFD 80%", "Vlastníci"],
+    ["Pelíšky (1999) CZ DVDRip", "Pelíšky"],
+    ["Nosferatu.2024.EXTENDED.1080p.BluRay.DDP7.1.x265.10bit-GRP", "Nosferatu"],
+    ["Zootopia.2.2025.1080p.NF.WEB-DL.CZ.EN.DD5.1.H.264", "Zootopia 2"],
+    ["Gladiátor II (2024) CZ Dabing FullHD", "Gladiátor II"],
+    ["Spider-Man.No.Way.Home.2021.IMAX.1080p.DSNP.WEB-DL.DDP5.1.H.264-GRP", "Spider-Man No Way Home"],
+    ["Amelie z Montmartru 2001 BRRip XviD CZ", "Amelie z Montmartru"],
+  ]) assert.equal(parseMediaName(name).title, title, name);
+});
+
+test("a year can be part of the title or the release year", () => {
+  assert.deepEqual(parseMediaName("1917"), { title: "1917", query: "1917" });
+  assert.deepEqual(parseMediaName("2012"), { title: "2012", query: "2012" });
+  assert.deepEqual(parseMediaName("1917.1080p.BluRay"), { title: "1917", query: "1917" });
+  assert.deepEqual(parseMediaName("1917 (2019)"), { title: "1917", query: "1917", year: 2019 });
+  assert.equal(parseMediaName("Blade Runner 2049").title, "Blade Runner 2049");
+  assert.equal("yearTitle" in parseMediaName("Blade Runner 2049 2017"), false);
+  assert.equal("yearTitle" in parseMediaName("Heat (1995)"), false);
+  assert.equal("yearTitle" in parseMediaName("Transformers[2007]DvDrip[Eng]-aXXo"), false);
+
+  assert.deepEqual(parseMediaName("Wonder Woman 1984"), {
+    title: "Wonder Woman", query: "Wonder Woman", year: 1984, yearTitle: "Wonder Woman 1984",
+  });
+  assert.deepEqual(parseMediaName("2001 A Space Odyssey"), {
+    title: "A Space Odyssey", query: "A Space Odyssey", year: 2001, yearTitle: "2001 A Space Odyssey",
+  });
+  const future = `${new Date().getFullYear() + 2}`;
+  assert.equal(parseMediaName(`Future Film ${future}`).title, `Future Film ${future}`);
+});
+
+test("year readings switch without reparsing", () => {
+  const parsed = parseMediaName("Wonder Woman 1984");
+  assert.equal(withYear(parsed), parsed);
+  assert.deepEqual(withYear(parsed, 1984), { title: "Wonder Woman", query: "Wonder Woman", year: 1984 });
+  assert.deepEqual(withYear(parsed, 2020), { title: "Wonder Woman 1984", query: "Wonder Woman 1984", year: 2020 });
+
+  const ordinary = parseMediaName("Heat (1995)");
+  assert.deepEqual(withYear(ordinary, 1996), { title: "Heat", query: "Heat", year: 1996 });
+});
+
+test("article, season and language forms keep their ordinary meanings", () => {
+  assert.deepEqual(parseMediaName("Matrix, The (1999)"), { title: "The Matrix", query: "The Matrix", year: 1999 });
+  assert.deepEqual(parseMediaName("Fallout.S01.2160p.AMZN.WEB-DL.DDP5.1.HDR.H.265-GRP"), {
+    title: "Fallout", query: "Fallout", season: 1,
+  });
+  assert.deepEqual(parseMediaName("The.Bear.S01E01.1080p.WEB.H264-GRP"), {
+    title: "The Bear", query: "The Bear", season: 1, episode: 1,
+  });
+  assert.equal(parseMediaName("Show - 1x02 - Pilot").title, "Show - Pilot");
+  for (const name of ["Film CZ dab", "Film CZ.tit"]) assert.equal(parseMediaName(name).title, "Film", name);
+  assert.equal(parseMediaName("Allegiant.2016.BRRip.XviD.CZtit - 3.dil").title, "Allegiant - 3 dil");
+});
+
+test("ordinary titles around release-like words do not change", () => {
+  for (const [name, title, query, year] of [
+    ["Charlotte's Web", "Charlotte's Web", "Charlotte's Web", undefined],
+    ["Český sen", "Český sen", "Český sen", undefined],
+    ["Malý princ", "Malý princ", "Malý princ", undefined],
+    ["Čarodějky", "Čarodějky", "Čarodějky", undefined],
+    ["V", "V", "V", undefined],
+    ["X", "X", "X", undefined],
+    ["Apollo 13", "Apollo 13", "Apollo 13", undefined],
+    ["Kill Bill Vol 2", "Kill Bill Vol 2", "Kill Bill Vol 2", undefined],
+    ["300 (2006)", "300", "300", 2006],
+    ["Se7en", "Se7en", "Se7en", undefined],
+    ["WALL-E", "WALL-E", "WALL-E", undefined],
+    ["The Hybrid", "The Hybrid", "The Hybrid", undefined],
+    ["Generation 4K Story", "Generation Story", "Generation Story", undefined],
+    ["K-pop - Lovkyně démonů", "K-pop - Lovkyně démonů", "K-pop", undefined],
+    ["Rudá jako rubín - Rubinrot 2013 - 1.dil", "Rudá jako rubín - Rubinrot - 1 dil", "Rudá jako rubín - Rubinrot - 1 dil", 2013],
+  ] as const) {
+    const result = parseMediaName(name);
+    assert.deepEqual({ title: result.title, query: result.query, year: result.year, yearTitle: result.yearTitle },
+      { title, query, year, yearTitle: undefined }, name);
+  }
+});
+
+test("a title statement behind the release words keeps the name intact", () => {
+  assert.deepEqual(
+    (({ title, year }) => ({ title, year }))(parseMediaName("Rocky.1976.Part.2.1080p")),
+    { title: "Rocky Part 2", year: 1976 },
+  );
+  assert.deepEqual(
+    (({ title, year }) => ({ title, year }))(parseMediaName("Dune.1984.1080p.trailer")),
+    { title: "Dune trailer", year: 1984 },
+  );
+  assert.deepEqual(
+    (({ title, year }) => ({ title, year }))(parseMediaName("Dune.1080p.1984")),
+    { title: "Dune", year: 1984 },
+  );
+  assert.deepEqual(
+    (({ title, year }) => ({ title, year }))(parseMediaName("Rocky.1080p.2")),
+    { title: "Rocky 2", year: undefined },
+  );
+  const tagged = parseMediaName("Film.1080p.S01E02");
+  assert.deepEqual(
+    { title: tagged.title, season: tagged.season, episode: tagged.episode },
+    { title: "Film", season: 1, episode: 2 },
+  );
+  const crossed = parseMediaName("Film.1080p.1x02");
+  assert.deepEqual(
+    { title: crossed.title, season: crossed.season, episode: crossed.episode },
+    { title: "Film", season: 1, episode: 2 },
+  );
+});
+
+test("ordinary release tails are still cut", () => {
+  for (const [name, title] of [
+    ["Film.2010.1080p.DDP5.1.H.264-GRP", "Film"],
+    ["Show.S01E01.720p.WEBRip.AAC2.0.h.264-GRP", "Show"],
+  ]) assert.equal(parseMediaName(name).title, title, name);
+});
+
+test("trimming a long separator run stays linear", () => {
+  const name = `Heat${".".repeat(150_000)}1080p`;
+  const started = performance.now();
+  assert.equal(parseMediaName(name).title, "Heat");
+  assert.ok(performance.now() - started < 250, "a long run of separators must not go quadratic");
+});
+
+test("a cut inside a bracket or before a hyphen leaves no loose end", () => {
+  const read = (name: string) => { const { title, year } = parseMediaName(name); return { title, year }; };
+  assert.deepEqual(read("Osm hrozných (2015, cz+eng, tit. cz, 1080p)"), { title: "Osm hrozných", year: 2015 });
+  assert.deepEqual(read("Heat (1080p BluRay)"), { title: "Heat", year: undefined });
+  assert.deepEqual(read("Grimm-S03E11.HDTV.XviD-GRP-cz-titulky"), { title: "Grimm", year: undefined });
+  assert.deepEqual(read("Kazišuci-cz tit_2018"), { title: "Kazišuci", year: 2018 });
+});
+
+test("a word that marks an extra counts also before the release words", () => {
+  assert.match(parseMediaName("Dune.1984.trailer.1080p.x264").title, /trailer/);
+});
+
+test("an episode behind the year keeps its number and still loses the release words", () => {
+  const { title, year, season, episode } = parseMediaName("Hawaii.Five-0.2010.S01E04.HDTV.XviD-GRP");
+  assert.deepEqual({ title, year, season, episode }, { title: "Hawaii Five-0", year: 2010, season: 1, episode: 4 });
+  assert.equal(partSignature(parseMediaName("Rocky.1976.Part.2.1080p.x264-GRP").title), "part:2");
+});
+
+test("a bare number between the year and the release words, or behind the picture, is a part", () => {
+  assert.equal(partSignature(parseMediaName("Rocky.1976.II.1080p").title), "part:2");
+  assert.equal(parseMediaName("Rocky.1080p.x264.2").title, "Rocky 2");
+  assert.equal(parseMediaName("Heat.1995.1080p.DDP5.1").title, "Heat");
 });

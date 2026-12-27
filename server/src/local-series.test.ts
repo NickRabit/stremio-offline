@@ -43,3 +43,14 @@ test("a series unit names the local series and otherwise its parent folder does"
   }]), "local:lib_00000001/Shows/Local");
   assert.equal(localSeriesId(file, []), "local:lib_00000001/Shows/Local/Season 01");
 });
+
+test("a loose episode keeps the parent folder as its local series id", () => {
+  const file = "lib_00000001/Drop/Show.S01E01.mkv";
+  assert.equal(localSeriesId(file, [{
+    key: file,
+    kind: "series",
+    relative: "Drop/Show.S01E01.mkv",
+    sampleFiles: [file],
+    loose: true,
+  }]), "local:lib_00000001/Drop");
+});

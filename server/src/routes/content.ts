@@ -231,7 +231,7 @@ export function registerContentRoutes(app: express.Application, deps: ContentDep
         // An unbound show keeps its status under its folder's `local:` id, the one its page asks for.
         const title = record?.type === "movie" || record?.type === "series"
           ? { type: record.type as "movie" | "series", id: record.id }
-          : !record && unit.kind === "series" ? { type: "series" as const, id: `local:${unit.key}` } : undefined;
+          : !record && unit.kind === "series" ? { type: "series" as const, id: localSeriesId(unit.key, progressUnits) } : undefined;
         if (!title || deps.titleStatusOfIds(req, title.type, [title.id], statusMemo).status !== onlyStatus) continue;
         const paths = new Set<string>([relative]);
         const rootDepth = relative.split("/").length;

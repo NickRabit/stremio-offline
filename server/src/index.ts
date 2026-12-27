@@ -53,7 +53,7 @@ import { watchedItemKey, watchedItemsOf } from "./watch-history.js";
 import { furthestWatched, watchedUpTo, type ProgressSeries } from "./progress-series.js";
 import { advanceTorrent } from "./debrid.js";
 import { DebridReadyStore } from "./debrid-ready.js";
-import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
+import { tmdbCollectionName, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearchPauseMs, tmdbSeasonAirDates, tmdbSeriesFacts, type TmdbConfig } from "./tmdb.js";
 import { tmdbIds } from "./tmdb-ids.js";
 import type { StoredTitleStatus } from "./title-status.js";
 import { FilmSeriesBackfill } from "./film-series-backfill.js";
@@ -89,8 +89,8 @@ import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
 import { saveHandover, takeHandover } from "./playback-handover.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
-import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForUnit, knownTitleEntry, knownTitleOf, knownTitleForUnit, matchKeyFor, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type ListedArt, type TitleKind, type TitleUnit } from "./library-match.js";
-import { besideNfo, NfoReader, resolveNfoIds, withNfoFiles, type NfoLocation } from "./library-nfo.js";
+import { browseMeta, cacheFieldsFromMeta, dropAutomaticInside, episodeKey, episodeNumberOf, episodesFromMeta, dropKeyed, folderMosaicUnits, knownEntryForPath, knownEntryForUnit, knownTitleForUnit, mosaicIdentities, mosaicSkipped, needsBackfill, needsEpisodes, rememberUnmatch, staleScanRecordKeys, staleSuggestionKeys, titleUnits, unitFor, unmatchAt, withSkipFlag, type GalleryEntry, type LibraryMetaRecord, type ListedArt, type TitleKind, type TitleUnit } from "./library-match.js";
+import { besideNfo, NfoReader, nfoSignature, resolveNfoIds, withNfoFiles, type NfoLocation } from "./library-nfo.js";
 import { NfoWriter } from "./library-nfo-write.js";
 import { LibraryScan, prefixedAddonId } from "./library-scan.js";
 import { probe } from "./probe.js";
@@ -1852,9 +1852,11 @@ const tmdbProvider = (language: string, outcome?: { failed: boolean }): MetaProv
 /** The detail behind a binding: the same lookup, asking for the pictures as well. Only a
  *  title somebody just bound is read this way; the browsing paths leave the artwork to the
  *  catalogue so a tile does not change its face when TMDB happens to know the title. */
-const tmdbArtworkProvider = (language: string, outcome?: { failed: boolean }): MetaProvider | undefined => {
+const tmdbArtworkProvider = (language: string, outcome?: { failed: boolean }, runtime = false): MetaProvider | undefined => {
   const apiKey = store.settings().tmdbApiKey;
-  return apiKey ? (type, id, signal) => tmdbMeta(type, id, { apiKey, language, artwork: true }, undefined, signal, outcome) : undefined;
+  return apiKey ? (type, id, signal) => tmdbMeta(
+    type, id, { apiKey, language, artwork: true, ...(runtime ? { runtime: true } : {}) }, undefined, signal, outcome,
+  ) : undefined;
 };
 const tmdbConfigOf = (language: string): TmdbConfig | undefined => {
   const apiKey = store.settings().tmdbApiKey;
@@ -2103,17 +2105,21 @@ type WalkRead = { stale?: boolean };
 const SLOW_WALK_MS = 5_000;
 /** Per walk, the folders its depth cap left unread (as library paths), for `heldTreeOf`. */
 const walkCuts = new WeakMap<FoundFile[], string[]>();
+/** The libraries the same walk read without hitting an unreadable folder. */
+const walkComplete = new WeakMap<FoundFile[], Set<string>>();
 /** The NFO files of the same walk by library, for the libraries that read them. */
 const walkNfo = new WeakMap<FoundFile[], Map<string, string[]>>();
 const videoCache = new WalkCache<FoundFile[]>(async () => {
   const files: FoundFile[] = [];
   const cuts: string[] = [];
+  const complete = new Set<string>();
   const nfo = new Map<string, string[]>();
   const started = performance.now();
   const perLibrary: Record<string, number> = {};
   for (const library of walkableLibraries()) {
     const libraryStarted = performance.now();
     const walk = await walkLibrary(library.root, carveOutsOf(library));
+    if (walk.complete) complete.add(library.id);
     for (const file of walk.files) {
       files.push({ ...file, relative: libraryPath(library.id, file.relative) });
     }
@@ -2125,6 +2131,7 @@ const videoCache = new WalkCache<FoundFile[]>(async () => {
   // Pages wait for this walk whenever it has expired, so a slow disk shows here first.
   if (ms >= SLOW_WALK_MS) log("WARN", "The library walk was slow", { ms, files: files.length, libraries: perLibrary });
   walkCuts.set(files, cuts);
+  walkComplete.set(files, complete);
   walkNfo.set(files, nfo);
   return files;
 }, 30_000);
@@ -2975,9 +2982,6 @@ app.get("/api/library", asyncRoute(async (req, res) => {
   res.json(summaries);
 }));
 
-/** The binding may sit on the file or on any parent folder. An id-less sentinel is ignored. */
-const knownTitle = (key: string) => knownTitleOf(key, metaStore.qualifiedMeta());
-
 /** One item named by a stored key, from the library that owns it. Favourites and the
  *  resume list span libraries, so neither can go through the first library's root. */
 const describeLibraryPath = async (key: string, read?: WalkRead) => {
@@ -3003,7 +3007,7 @@ const describeLibraryPath = async (key: string, read?: WalkRead) => {
   const item = await describePath(library.root, relative, carveOutsOf(library), videosInside, aggregate);
   if (item?.kind !== "file") return item;
   const records = metaStore.qualifiedMeta();
-  const known = knownTitleEntry(key, records);
+  const known = await knownEntryForPath(key, records, () => libraryUnits({ stale: true }));
   const numbers = episodeNumberOf(key, ownRecord(key, records), { loose: known?.record.type === "series" });
   return { ...item, season: numbers?.season ?? null, episode: numbers?.episode ?? null };
 };
@@ -3270,7 +3274,7 @@ const notePicture = (taken: PictureOutcome | undefined): void => {
  *  the same picture on every row, so it is left to the frame grabber instead. */
 async function catalogPosterIfBound(key: string, target: string) {
   const records = metaStore.qualifiedMeta();
-  const known = knownTitleOf(key, records);
+  const known = (await knownEntryForPath(key, records, () => libraryUnits({ stale: true })))?.record;
   if (!known) return false;
   if (known.type === "series" && isVideo(posixBase(key))) {
     const numbers = episodeNumberOf(key, ownRecord(key, records), { loose: true });
@@ -3323,7 +3327,7 @@ const backdropWanted = (queueKey: string) => backdropDue(queueKey) && !playbackB
  *  has nothing the wide slot can use. An episode still is not a backdrop: the still next to the
  *  file is landscape already and was found before this runs. */
 async function catalogBackdropIfBound(key: string, target: string) {
-  const known = knownTitleOf(key, metaStore.qualifiedMeta());
+  const known = (await knownEntryForPath(key, metaStore.qualifiedMeta(), () => libraryUnits({ stale: true })))?.record;
   if (!known) return false;
   const listed = await listedBackdrop(known.listedArt);
   if (listed && await saveBackdropReport(key, target, listed)) {
@@ -3824,6 +3828,12 @@ const libraryCandidates = createLibraryCandidates({
   tmdb: () => tmdbConfigOf(prefsOf().uiLanguage),
   addons: () => store.addons(),
 });
+const librariesReadWhole = async (): Promise<Set<string>> => {
+  const complete = walkComplete.get(await videoCache.get()) ?? new Set<string>();
+  return new Set(store.libraries()
+    .filter((library) => library.enabled && !libraryHealth.get(library.id)?.unreachable && complete.has(library.id))
+    .map((library) => library.id));
+};
 /** A finished scan of a library that is here now is the moment its proposals can be
  *  reconciled: a suggestion whose title unit is gone describes nothing, and leaving it
  *  would keep a count alive for a file nobody has. A library that is away keeps its rows
@@ -3831,9 +3841,7 @@ const libraryCandidates = createLibraryCandidates({
 const pruneStaleSuggestions = async () => {
   await refreshLibraryHealth();
   const units = await libraryUnits();
-  const here = new Set(store.libraries()
-    .filter((library) => library.enabled && !libraryHealth.get(library.id)?.unreachable)
-    .map((library) => library.id));
+  const here = await librariesReadWhole();
   await metaStore.updateQualified((meta, suggestions) => {
     for (const key of staleSuggestionKeys(suggestions, units, here)) delete suggestions[key];
     for (const key of staleScanRecordKeys(meta, units, here)) delete meta[key];
@@ -3857,10 +3865,12 @@ const libraryScan = new LibraryScan({
   pathExists: async (key: string) => { try { await access(mediaPath(key)); return true; } catch { return false; } },
   durationOf: durationOfKey,
   units: async () => { await refreshLibraryHealth(); return libraryUnits(); },
+  readWhole: librariesReadWhole,
   // The freshness pass is a courtesy to what the user actually looks at: only the
   // libraries the interface touched since the last run pay for it.
   browsed: () => new Set(browsedLibraries),
   metaTtlMs: metaTtlMs(),
+  searchPauseMs: tmdbSearchPauseMs,
   // The run has just rewritten the bindings, so the walks behind the next listing are primed
   // again. It runs in the background: the completion state is already saved and nobody is
   // waiting on the warm-up.
@@ -3876,7 +3886,7 @@ const libraryScan = new LibraryScan({
   candidates: libraryCandidates,
   // The scan's own lookups ask for the artwork as well: it is the pass that binds a title,
   // and the pictures it saves are the ones a tile shows from then on.
-  metadata: (addons, type, id, outcome) => metadata(addons, type, id, prefsOf().uiLanguage, tmdbArtworkProvider(prefsOf().uiLanguage, outcome), false, false, undefined, answering(outcome)),
+  metadata: (addons, type, id, outcome) => metadata(addons, type, id, prefsOf().uiLanguage, tmdbArtworkProvider(prefsOf().uiLanguage, outcome, true), false, false, undefined, answering(outcome)),
   nfo: {
     enabled: (libraryId) => readsNfo(libraryFor(store.libraries(), libraryId)),
     read: (unit) => nfoReader.read(unit),
@@ -4074,7 +4084,9 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
   if (!resolved) throw new AppError("Invalid path.", "err.invalidPath");
   const requestKey = resolved.key;
   const files = await libraryFiles();
-  const unitKey = matchKeyFor(requestKey, files);
+  // The units of the scan and of the dialog, each library read by its own type.
+  const titleUnit = unitFor(requestKey, await libraryUnits());
+  const unitKey = titleUnit?.key ?? requestKey;
   const flag = typeof body.skipLookup === "boolean" ? { name: "skipLookup" as const, value: body.skipLookup }
     : typeof body.skipMosaic === "boolean" ? { name: "skipMosaic" as const, value: body.skipMosaic }
     : undefined;
@@ -4123,6 +4135,7 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
     change.stillMay?.();
     const request = relativeKeyIn(target.libraryId, requestKey);
     const unit = relativeKeyIn(target.libraryId, unitKey);
+    const bound = file.meta;
     if (!boundId) file.meta = unmatchAt(file.meta, request ?? target.relative);
     else {
       // A title bound on a folder owns everything inside it: the records and proposals the
@@ -4141,6 +4154,9 @@ const matchLibraryItem = async (body: LibraryMatchRequest, language = prefsOf().
       if (request && request !== target.relative) delete file.meta[request];
     }
     for (const key of [target.relative, request, unit]) if (key) delete file.suggestions[key];
+    if (!boundId && titleUnit && unit) {
+      file.suggestions = rememberUnmatch(bound, file.meta, file.suggestions, { ...titleUnit, key: unit }, nfoSignature(titleUnit));
+    }
     Object.assign(episodes, episodeRows);
   });
   invalidateLibraryMeta();
@@ -4424,7 +4440,7 @@ registerShuffleRoutes(app, {
 const homeCatalogs = new HomeCatalogCache();
 const becauseCache = new BecauseCache();
 const warmHomeCatalogs = () => { if (!homeCatalogs.idle) homeCatalogs.warm(homeCatalogTargets(store.addons())); };
-const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRights, homeCatalogs, lists: listStore, listSync, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, (metaId) => furthestWatched(seriesIds(metaId), watched), include), describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
+const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRights, homeCatalogs, lists: listStore, listSync, listLocalTitles, remoteLibraries: (req) => mediaServers.visibleLibraries(authorityOf(req)), matchingItems: (authority, libraryId, type, catalogId, signal) => mediaServers.matchingItems(authority, libraryId, type, catalogId, signal), personal, remotePersonal: mediaServerPersonal, authorityOf, nestedHidden, completedJobs: () => queue.list(), newEpisodes: (ownerUserId, watched, include) => followService.newEpisodes(ownerUserId, (metaId) => furthestWatched(seriesIds(metaId), watched), include), describeLibraryPath, libraryKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts: titleFacts, tmdbOf: (type, imdb) => tmdbIds.tmdbOf(type, imdb), hasTmdbKey: () => Boolean(store.settings().tmdbApiKey.trim()), seen, suggestionRows: curate.suggestionRows,
   because: { cache: becauseCache, config: tmdbConfigOf },
   imdbOfTmdb: (type, tmdbId) => tmdbIds.imdbOf(type, tmdbId),
   learnImdbOfTmdb: (type, tmdbId) => {

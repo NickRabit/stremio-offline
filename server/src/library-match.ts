@@ -1,7 +1,8 @@
 import path from "node:path";
-import { episodeTag, isPathWithin, isVideo, numberedEpisode, parseSeason, remapPath, type FoundFile } from "./library.js";
-import { LIBRARY_ID, parseLibraryPath, posixBase, type LibraryType } from "./libraries.js";
-import { isPackagingFolderName, parseMediaName, parseMediaPath, partSignature, stripPartMarkers, titleSides, titleVariants, type ParsedMedia } from "./library-parse.js";
+import { beforeEpisode, episodeTag, EXTRA_TOKENS, isPathWithin, isVideo, numberedEpisode, parseSeason, remapPath, type FoundFile } from "./library.js";
+import { LIBRARY_ID, parseLibraryPath, posixBase, posixDir, type LibraryType } from "./libraries.js";
+import { isPackagingFolderName, parseMediaName, parseMediaPath, partSignature, stripPartMarkers, stripSegmentMarkers, titleSides, titleVariants, withYear, type ParsedMedia } from "./library-parse.js";
+import { spread } from "./library-episodes.js";
 import type { MetaItem } from "./types.js";
 
 export type TitleKind = "movie" | "series";
@@ -14,6 +15,11 @@ export interface TitleUnit {
   /** The NFO files that may name this title, in the order they are read. Present only where the
    *  library reads them and the folder holds one. */
   nfoFiles?: string[];
+  /** The folder used to read as one title and holds several, this one among them. What the scan
+   *  once bound to the folder would speak for all of them. */
+  splitFolder?: true;
+  /** A tagged episode file in a mixed library, not a show folder. */
+  loose?: true;
 }
 
 export interface ScoredHit {
@@ -27,6 +33,8 @@ export interface ScoredHit {
   partConflict?: boolean;
   /** The best name match came from one half of a spaced split, never from the whole name. */
   sideMatch?: boolean;
+  /** A file inside the folder names another year or installment than the candidate. */
+  fileConflict?: "year" | "part";
 }
 
 /** A scan result for one title unit. An entry without an id is the memory of a
@@ -80,6 +88,8 @@ export interface SuggestionAlternative {
 export interface LibraryMetaRecord {
   type: string;
   id: string;
+  /** The TMDB id when the stored identity is one of its IMDb aliases. */
+  tmdbId?: string;
   source?: "download" | "user" | "scan";
   locked?: boolean;
   skipLookup?: boolean;
@@ -152,14 +162,20 @@ export interface ViewedMeta {
   locked: boolean;
 }
 
-const EXTRA_TOKENS = new Set(["trailer", "sample", "extra", "bonus", "deleted", "featurette"]);
 const ARTICLES = /^(the|a|an)\s+/;
+const EXTRAS_FOLDERS = new Set([
+  "extras", "extra", "featurettes", "featurette", "behind the scenes", "deleted scenes",
+  "interviews", "trailers", "trailer", "samples", "sample", "bonus", "bonusy",
+  "bonusove materialy", "bonusovy material",
+].map(normalizeTitle));
 /** The matching rules that wrote a suggestion or a remembered miss. Bumped whenever a
  *  decision changes meaning, so old rows are reconsidered exactly once. */
-export const MATCH_RULE_VERSION = 8;
+export const MATCH_RULE_VERSION = 9;
 
 /** The lowest score a single candidate can carry and still be bound without a person's word. */
 export const AUTO_ACCEPT_MIN_SCORE = 85;
+/** Tags that tell two productions apart. Any other one ("CZ") may just as well be a language. */
+const PRODUCTION_COUNTRIES = new Set(["US", "UK", "GB", "AU", "NZ", "CA", "IE", "ZA", "IN"]);
 
 export function levenshtein(a: string, b: string): number {
   if (a === b) return 0;
@@ -214,24 +230,48 @@ export function yearFromMeta(item: MetaItem): number | undefined {
 }
 
 /** How many people know the candidate, when the provider says. Nobody knows it otherwise. */
-function votesOf(item: MetaItem): number {
+export function votesOf(item: MetaItem): number {
   const count = item.voteCount;
   return typeof count === "number" && Number.isFinite(count) ? count : 0;
 }
 
 /** A candidate nobody could have watched yet: the file in front of the user is not it. */
-function releasedInFuture(item: MetaItem, now = Date.now()): boolean {
+export function releasedInFuture(item: MetaItem, now = Date.now()): boolean {
   const released = item.released;
   if (typeof released !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(released)) return false;
   return released > new Date(now).toISOString().slice(0, 10);
 }
 
-/** Every name a candidate is known by: the localized one and the original the provider
- *  kept beside it. A Czech file and an English catalogue entry still meet here. */
+/** Every name a candidate is known by: localized, original and the English one a second search adds. */
 export function candidateTitles(item: MetaItem): string[] {
-  const titles = [item.name, typeof item.originalTitle === "string" ? item.originalTitle : undefined]
+  const titles = [
+    item.name,
+    typeof item.originalTitle === "string" ? item.originalTitle : undefined,
+    typeof item.englishTitle === "string" ? item.englishTitle : undefined,
+  ]
     .filter((value): value is string => Boolean(value && value.trim()));
   return titles.length ? titles : [""];
+}
+
+/** The namespace of an id: "tt" for IMDb, else what stands before its last colon. */
+function lookupScheme(id: string): string | undefined {
+  if (/^tt\d+$/i.test(id)) return "tt";
+  const separator = id.lastIndexOf(":");
+  return separator > 0 ? id.slice(0, separator) : undefined;
+}
+
+function sameLookupScheme(wanted: string, answered: string): boolean {
+  if (wanted === answered) return true;
+  const left = lookupScheme(wanted);
+  const right = lookupScheme(answered);
+  if (!left || !right || left !== right) return true;
+  return left === "tt" && wanted.toLowerCase() === answered.toLowerCase();
+}
+
+/** The answer to a lookup by id, unless it is about another title. */
+export function lookupAnswer(meta: MetaItem | null, kind: string, id: string): MetaItem | null {
+  if (!meta || (meta.type != null && meta.type !== kind) || !sameLookupScheme(id, meta.id)) return null;
+  return meta;
 }
 
 /** The candidate title that reads closest to the file's own words. */
@@ -304,6 +344,9 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
   let bestSide = false;
   let bestName = "";
   let bestVariant = "";
+  let bestYearTitle = false;
+  let yearTitleBest = -1;
+  let otherBest = -1;
   const rights = candidateTitles(item).flatMap((title) => {
     const head = candidateHead(title);
     return head ? [{ text: title, head: false }, { text: head, head: true }] : [{ text: title, head: false }];
@@ -314,6 +357,8 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
       const right = matchTitle(candidate.text);
       const similarity = titleSimilarityOf(left, right);
       const side = variant.side || candidate.head;
+      if (variant.yearTitle) yearTitleBest = Math.max(yearTitleBest, similarity);
+      else otherBest = Math.max(otherBest, similarity);
       // On a tie the whole name wins: "Toy Story 3" matches the original title and the head of
       // "Toy Story 3: Příběh hraček" alike, and it is the whole-name match that counts.
       if (similarity > titleSimilarity || (similarity === titleSimilarity && bestSide && !side)) {
@@ -321,6 +366,7 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
         bestSide = side;
         bestName = candidate.text;
         bestVariant = variant.text;
+        bestYearTitle = Boolean(variant.yearTitle);
       }
       if (phraseEvidence(left, right)) evidence = true;
     }
@@ -338,7 +384,9 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
     const left = matching(first);
     const right = matching(second);
     if (left >= 0.9 && right >= 0.9) {
-      titleSimilarity = Math.max(titleSimilarity, Math.min(left, right));
+      const together = Math.min(left, right);
+      otherBest = Math.max(otherBest, together);
+      titleSimilarity = Math.max(titleSimilarity, together);
       bestSide = false;
     }
   }
@@ -359,7 +407,8 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
   const parsedYear = parsed.year;
   const itemYear = yearFromMeta(item);
   let yearDelta: number | undefined;
-  if (parsedYear != null && itemYear != null) {
+  const namedByYear = bestYearTitle && yearTitleBest >= 0.9 && yearTitleBest > otherBest;
+  if (!namedByYear && parsedYear != null && itemYear != null) {
     yearDelta = Math.abs(parsedYear - itemYear);
     if (yearDelta === 0) { /* no penalty */ }
     else if (yearDelta === 1) score -= 10;
@@ -368,6 +417,8 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
       score -= 40;
       autoEligible = false;
     }
+  } else if (!namedByYear && parsedYear != null && itemYear == null) {
+    score -= 10;
   }
   if (expectedKind && item.type && item.type !== expectedKind) {
     score -= 25;
@@ -391,17 +442,48 @@ export function scoreHit(parsed: ParsedMedia, item: MetaItem, expectedKind?: Tit
   };
 }
 
+/** What the folder's own files say against a candidate: another year, or another installment of
+ *  the name they share with the folder. Such a hit is a proposal, never a binding. */
+export function againstFiles(unit: TitleUnit, hit: ScoredHit): ScoredHit {
+  if (unit.kind !== "movie" || isVideo(posixBase(unit.key))) return hit;
+  const folderTitle = parseMediaPath(posixBase(unit.key)).title;
+  const folderWords = folderTitle.split(/\s+/).filter(Boolean);
+  const candidateYear = yearFromMeta(hit.item);
+  const candidateParts = candidateTitles(hit.item).map((title) => partSignature(title, true));
+  for (const sample of unit.sampleFiles) {
+    const base = posixBase(sample);
+    if (isExtraName(base)) continue;
+    const stem = base.replace(/\.[^.]+$/, "");
+    const parsed = parseMediaName(stem);
+    if (!parsed.title) continue;
+    const namedByYear = Boolean(parsed.yearTitle
+      && candidateTitles(hit.item).some((title) => titleSimilarity(parsed.yearTitle!, title) >= 0.9));
+    if (parsed.year != null && candidateYear != null
+      && parsed.year !== candidateYear && Math.abs(parsed.year - candidateYear) > 2
+      && !folderWords.includes(String(parsed.year)) && !namedByYear) {
+      return { ...hit, autoEligible: false, fileConflict: "year" };
+    }
+    // Behind the year come release words, and a lone "v" among them is no Roman five.
+    const fileTitle = parsed.year == null ? parsed.title : parseMediaName(stem.slice(0, stem.lastIndexOf(String(parsed.year)))).title;
+    if (partSignature(fileTitle, true) && stripPartMarkers(normalizeTitle(fileTitle)) === stripPartMarkers(normalizeTitle(folderTitle))
+      && partConflictBetween(fileTitle, candidatePart(hit.item))
+      && candidateParts.every((part) => partConflictBetween(fileTitle, part))) {
+      return { ...hit, autoEligible: false, fileConflict: "part" };
+    }
+  }
+  return hit;
+}
+
 export function parsedFromRemoteItem(item: {
   name: string;
   originalTitle?: string;
   year?: number;
 }): ParsedMedia {
-  const parsed = parseMediaName(item.name);
+  const parsed = withYear(parseMediaName(item.name), item.year);
   const original = item.originalTitle?.trim() ? parseMediaName(item.originalTitle) : undefined;
-  const originalTitle = original?.title || original?.query;
+  const originalTitle = original?.yearTitle || original?.title || original?.query;
   return {
     ...parsed,
-    ...(item.year == null ? {} : { year: item.year }),
     ...(originalTitle && normalizeTitle(originalTitle) !== normalizeTitle(parsed.title) ? { query: originalTitle } : {}),
   };
 }
@@ -449,8 +531,8 @@ export function titlePartConflict(fileTitle: string, candidateTitle: string): bo
 
 /** How well known a namesake has to be before it wins without a person's word, and by how
  *  much it has to beat the other name of the same title. */
-const NAMESAKE_MIN_VOTES = 50;
-const NAMESAKE_DOMINANCE = 10;
+export const NAMESAKE_MIN_VOTES = 50;
+export const NAMESAKE_DOMINANCE = 10;
 
 /** `nowYear` stays for callers that pass it: which film is newer no longer decides anything. */
 export function autoAccept(
@@ -458,7 +540,7 @@ export function autoAccept(
   nowYear = new Date().getFullYear(),
   options: { country?: string } = {},
 ): ScoredHit | undefined {
-  const ranked = hits.filter((hit) => hit.autoEligible).sort((a, b) =>
+  const ranked = hits.filter((hit) => hit.autoEligible && !wrongCountry(hit.item, options.country)).sort((a, b) =>
     b.score - a.score || Number(Boolean(a.sideMatch)) - Number(Boolean(b.sideMatch)) || votesOf(b.item) - votesOf(a.item));
   const top = ranked[0];
   if (!top || top.score < AUTO_ACCEPT_MIN_SCORE || top.titleSimilarity < 0.90) return undefined;
@@ -466,7 +548,9 @@ export function autoAccept(
   const close = ranked.filter((hit) => top.score - hit.score < 15 && hit.titleSimilarity >= 0.90);
   // A rival that only half of a name explains is weaker evidence than the whole-name match on
   // top, so it does not stand in its way.
-  const rivals = close.filter((hit) => hit.item.id !== top.item.id && !hit.sideMatch && !foreignCountry(hit.item, options.country));
+  const rivals = close.filter((hit) =>
+    hit.item.id !== top.item.id && !hit.sideMatch && !foreignCountry(hit.item, options.country)
+    && !(top.yearDelta === 0 && hit.yearDelta === undefined));
   if (!rivals.length) return top;
   // Two namesakes are told apart by how many people know them, never by which one is newer:
   // the title the file means is the one with an audience, the other ten times smaller.
@@ -488,13 +572,19 @@ function foreignCountry(item: MetaItem, country: string | undefined): boolean {
   });
 }
 
+/** Whether the country a name states speaks against this very title. */
+export function wrongCountry(item: MetaItem, country: string | undefined): boolean {
+  const tag = String(country ?? "").toUpperCase();
+  return PRODUCTION_COUNTRIES.has(tag) && foreignCountry(item, tag);
+}
+
 /** Below this the best hit is noise -- offering it would only teach the user to distrust the list. */
 export const SUGGESTION_MIN_SCORE = 60;
 
 /** The hits a proposal is argued from, most trusted first: the ones worth showing, a whole
  *  name on a tie ahead of a half of it, and among equals the better known one. */
 function rankedHits(hits: ScoredHit[]): ScoredHit[] {
-  return hits.filter((hit) => hit.autoEligible || hit.partConflict || releasedInFuture(hit.item))
+  return hits.filter((hit) => hit.autoEligible || hit.partConflict || hit.fileConflict || releasedInFuture(hit.item))
     .sort((a, b) =>
       b.score - a.score || Number(Boolean(a.sideMatch)) - Number(Boolean(b.sideMatch)) || votesOf(b.item) - votesOf(a.item));
 }
@@ -568,11 +658,11 @@ export function pickSuggestion(hits: ScoredHit[], minScore = SUGGESTION_MIN_SCOR
   // that number gets said out loud instead of hiding behind 100%.
   const reason: SuggestionReason | undefined = competingHits(ranked).length
     ? "ambiguous"
-    : top.partConflict
+    : top.partConflict || top.fileConflict === "part"
       ? "part"
       // Only a year the file actually states can disagree: a missing file year is not a
       // conflict, it is just a title whose release the file never wrote down.
-      : ranked.some((hit) => (hit.yearDelta ?? 0) > 0) ? "year" : undefined;
+      : top.fileConflict === "year" || ranked.some((hit) => (hit.yearDelta ?? 0) > 0) ? "year" : undefined;
   const alternatives = alternativesOf(ranked, top, minScore);
   const poster = typeof top.item.poster === "string" && top.item.poster ? top.item.poster : undefined;
   return {
@@ -678,6 +768,12 @@ export function knownTitleOf(relative: string, records: Record<string, LibraryMe
   return knownTitleEntry(relative, records)?.record;
 }
 
+/** Whether a folder of extras lies between `folder` and the file. */
+function insideExtras(file: string, folder: string): boolean {
+  if (!isPathWithin(file, folder)) return false;
+  return file.slice(folder.length + 1).split("/").slice(0, -1).some((part) => EXTRAS_FOLDERS.has(normalizeTitle(part)));
+}
+
 /** The binding of a unit, with the key it is stored at. A caller holding a concrete file of
  *  the unit passes it as `file`: what that file says about itself beats what the folder unit
  *  says, and an unmatch on the file keeps the folder's binding away from it. A file kept out
@@ -691,18 +787,37 @@ export function knownEntryForUnit(
   records: Record<string, LibraryMetaRecord>,
   file?: string,
 ): { key: string; record: LibraryMetaRecord } | undefined {
+  const titleUnit = typeof unit === "string" ? undefined : unit;
   const unitKey = typeof unit === "string" ? unit : unit?.key;
   if (!unitKey) return undefined;
   if (file && file !== unitKey) {
     const own = records[file];
     if (own?.id) return { key: file, record: own };
+    if (titleUnit && insideExtras(file, unitKey) && !titleUnit.sampleFiles.includes(file)) return undefined;
     if (own && isUnmatched(own)) return undefined;
     if (!isVideo(posixBase(file))) return knownTitleEntry(file, records);
   }
   const bound = knownTitleEntry(unitKey, records);
+  // The files of a mixed bag keep the show a person chose for the folder.
+  if (titleUnit?.splitFolder && titleUnit.kind === "series" && bound?.record.type === "series"
+    && !isAutomaticRecord(bound.record)) return bound;
   if (bound && bound.key !== unitKey && isVideo(posixBase(unitKey))
     && normalizeTitle(parseMediaPath(posixBase(unitKey)).title) !== normalizeTitle(parseMediaPath(posixBase(bound.key)).title)) return undefined;
   return bound;
+}
+
+/** The binding that covers a stored file. It is the nearest one above it, except for a bonus in an
+ *  extras folder, which is not the film it lies beside. Only such a path asks for the units, so a
+ *  page that lists files does not wait for a walk of the disk. */
+export async function knownEntryForPath(
+  relative: string,
+  records: Record<string, LibraryMetaRecord>,
+  units: () => TitleUnit[] | Promise<TitleUnit[]>,
+): Promise<{ key: string; record: LibraryMetaRecord } | undefined> {
+  const entry = knownTitleEntry(relative, records);
+  if (!entry || entry.key === relative || !insideExtras(relative, entry.key)) return entry;
+  const unit = unitFor(relative, await units());
+  return unit ? knownEntryForUnit(unit, records, relative) : entry;
 }
 
 export function knownTitleForUnit(
@@ -731,6 +846,22 @@ export function unmatchAt(records: Record<string, LibraryMetaRecord>, relative: 
     next[relative] = { type: previous.type, id: "", source: previous.source ?? "user", skipLookup: true, unmatched: true };
   }
   return next;
+}
+
+/** Removing a match is a person's answer, as turning a proposal down is: a title left without a
+ *  binding by it is not searched again on its own. */
+export function rememberUnmatch(
+  before: Record<string, LibraryMetaRecord>,
+  records: Record<string, LibraryMetaRecord>,
+  suggestions: Record<string, LibrarySuggestion>,
+  unit: TitleUnit,
+  nfo?: string,
+): Record<string, LibrarySuggestion> {
+  if (!knownTitleForUnit(unit, before)?.id || knownTitleForUnit(unit, records)?.id) return suggestions;
+  return {
+    ...suggestions,
+    [unit.key]: { ...scanMiss(unit.kind, undefined, true), ...(nfo ? { nfo } : {}) },
+  };
 }
 
 /** Turns one path's "keep out of matching" or "keep out of the mosaic" flag on and off. A
@@ -842,10 +973,64 @@ export function isAutomaticRecord(record: LibraryMetaRecord): boolean {
   return record.source === "scan" || (record.source == null && record.locked === false);
 }
 
-/** What the end of a scan asks of every saved row: whether a unit covers the path, and whether
- *  the path sits strictly below a series unit -- the show folder owns it, so its own binding or
- *  proposal is a relic of the folder that used to be a unit. Both walk up the path's own
- *  folders, so a library's rows are not each compared with every unit. */
+/** The rows to write when the files of a folder changed what its titles are; `undefined` drops one. */
+export interface UnitReconciliation {
+  changed: boolean;
+  meta: Record<string, LibraryMetaRecord | undefined>;
+  suggestions: Record<string, LibrarySuggestion | undefined>;
+}
+
+/** What a scan settles before it lists its work. The automatic match of a folder that was split
+ *  would speak for every title in it, so it goes and only the exclusions stay. A proposal turned
+ *  down for a folder whose files are titles now is no longer about any of them for certain: each
+ *  may be proposed, none is bound without a person. */
+export function reconcileUnits(
+  meta: Record<string, LibraryMetaRecord>,
+  suggestions: Record<string, LibrarySuggestion>,
+  units: TitleUnit[],
+): UnitReconciliation {
+  const next: UnitReconciliation = { changed: false, meta: {}, suggestions: {} };
+  for (const folder of new Set(units.filter((unit) => unit.splitFolder).map((unit) => posixDir(unit.key)))) {
+    const record = meta[folder];
+    if (!record?.id || !isAutomaticRecord(record)) continue;
+    let kept: Record<string, LibraryMetaRecord> = {};
+    if (record.skipLookup) kept = withSkipFlag(kept, folder, "skipLookup", true);
+    if (record.skipMosaic) kept = withSkipFlag(kept, folder, "skipMosaic", true);
+    next.meta[folder] = kept[folder];
+    next.changed = true;
+  }
+  const turnedDown = (row: LibrarySuggestion | undefined) => Boolean(row?.dismissed || row?.reopened);
+  const reopen = (unit: TitleUnit, from: LibrarySuggestion) => {
+    if (turnedDown(suggestions[unit.key]) || next.suggestions[unit.key]) return;
+    const { scannedAt: _scannedAt, ...row } = suggestions[unit.key] ?? scanMiss(unit.kind);
+    next.suggestions[unit.key] = { ...row, reopened: true, ...(from.nfo ? { nfo: from.nfo } : {}) };
+    next.changed = true;
+  };
+  const decided = Object.entries(suggestions).filter(([, row]) => turnedDown(row));
+  if (!decided.length) return next;
+  const { covered } = unitCover(units);
+  const byKey = new Map(units.map((unit) => [unit.key, unit]));
+  const inFolder = new Map<string, TitleUnit[]>();
+  for (const unit of units) {
+    if (!isVideo(posixBase(unit.key))) continue;
+    const folder = posixDir(unit.key);
+    (inFolder.get(folder) ?? inFolder.set(folder, []).get(folder)!).push(unit);
+  }
+  for (const [key, row] of decided) {
+    // Loose episodes that became the show of their folder.
+    const show = isVideo(posixBase(key)) ? byKey.get(posixDir(key)) : undefined;
+    if (show?.kind === "series" && show.sampleFiles.includes(key) && !knownTitleEntry(show.key, meta)) reopen(show, row);
+    const files = inFolder.get(key);
+    if (!files || covered(key)) continue;
+    for (const unit of files) reopen(unit, row);
+    next.suggestions[key] = undefined;
+    next.changed = true;
+  }
+  return next;
+}
+
+/** What the end of a scan asks of every saved row: whether a unit covers the path and whether the
+ *  path sits strictly below a series unit. Both walk up the path's own folders. */
 function unitCover(units: TitleUnit[]) {
   const keys = new Set<string>();
   const series = new Set<string>();
@@ -880,15 +1065,14 @@ export function staleSuggestionKeys(
   });
 }
 
-/** The automatic bindings a finished scan drops for the same reason: the rows under a title
- *  that owns its whole folder are what the folders below it used to say. A person's rows and
- *  a film unit's inner keys stay. */
+/** Automatic rows below a bound series are the folders that used to look like titles. A person's
+ *  rows, film inner keys and an unbound show's episode rows stay. */
 export function staleScanRecordKeys(
   meta: Record<string, LibraryMetaRecord>,
   units: TitleUnit[],
   reachableLibraryIds: ReadonlySet<string>,
 ): string[] {
-  const cover = unitCover(units);
+  const cover = unitCover(units.filter((unit) => unit.kind === "series" && knownTitleEntry(unit.key, meta)?.record.type === "series"));
   return Object.entries(meta).filter(([key, record]) => {
     const libraryId = parseLibraryPath(key)?.libraryId;
     if (!libraryId || !reachableLibraryIds.has(libraryId)) return false;
@@ -1166,11 +1350,17 @@ export function isExtraName(filename: string): boolean {
  *  "Saw III" and "Saw III CD1" are one film while "Saw" and "Saw IV" are their own. */
 export function comparableTitle(filename: string): string {
   // "Obsession (2)" is a second encode of one film, so the parenthesised copy number goes.
-  const title = parseMediaPath(filename).title.replace(/\(\s*\d{1,3}\s*\)\s*$/, "");
+  const parsed = parseMediaPath(filename);
+  const title = parsed.title.replace(/\(\s*\d{1,3}\s*\)\s*$/, "");
   const normalized = normalizeTitle(title);
-  const base = stripPartMarkers(normalized) || normalized;
+  const base = stripPartMarkers(normalized) || normalized || String(parsed.year ?? "");
   const part = partSignature(title, true);
-  return part ? `${base} ${part}` : base;
+  const identity = part ? `${base} ${part}` : base;
+  return [
+    identity,
+    parsed.season == null ? "" : `s${parsed.season}`,
+    parsed.episode == null ? "" : `e${parsed.episode}`,
+  ].filter(Boolean).join(" ");
 }
 
 interface DirIndex {
@@ -1219,8 +1409,12 @@ function uniqueNonExtraTitles(videos: FoundFile[]): Set<string> {
   return titles;
 }
 
-function emit(out: TitleUnit[], key: string, kind: TitleKind, samples: string[]) {
-  out.push({ key, kind, relative: key, sampleFiles: samples });
+function emit(out: TitleUnit[], key: string, kind: TitleKind, samples: string[], splitFolder = false, loose = false) {
+  out.push({
+    key, kind, relative: key, sampleFiles: samples,
+    ...(splitFolder ? { splitFolder: true as const } : {}),
+    ...(loose ? { loose: true as const } : {}),
+  });
 }
 
 /** A loose episode number stands on its own between separators: "Moonlight - 101",
@@ -1280,6 +1474,10 @@ function looksLikeEpisode(name: string, compactTitles: Set<string>, looseTitles:
   return Boolean(loose && looseTitles.has(loose));
 }
 
+function isTaggedEpisode(name: string): boolean {
+  return episodeTag(name)?.season != null;
+}
+
 /** Whether one folder holds nothing but one episode: the numbering may sit in the file's
  *  name or in the folder's own name. */
 function isEpisodeFolder(index: DirIndex, dir: string): boolean {
@@ -1323,8 +1521,95 @@ function walkSeries(index: DirIndex, dir: string, out: TitleUnit[]) {
   }
 }
 
-/** A folder of loose files: one film when its non-extra files reduce to one identity,
- *  otherwise one unit per distinct film so every identity is exposed on its own name. */
+/** The film a trailer or a bonus is named after: what stands before the word that marks it. */
+function extraFilmName(title: string): string {
+  const words = normalizeTitle(title).split(" ").filter(Boolean);
+  const extra = words.findIndex((word) => EXTRA_TOKENS.has(word));
+  return normalizeTitle(stripSegmentMarkers((extra < 0 ? words : words.slice(0, extra)).join(" ")));
+}
+
+/** The films among loose files: one when their names reduce to one identity, unless each has to
+ *  keep its own key, otherwise one unit per distinct film and year. */
+function classifyFilmFiles(dir: string, videos: FoundFile[], out: TitleUnit[], { keyedByFile = false, mixed = false } = {}) {
+  const nonExtra = videos.filter((file) => !isExtraName(posixBase(file.relative)));
+  if (!nonExtra.length) return;
+  const parsed = nonExtra.map((file) => {
+    const title = parseMediaName(posixBase(file.relative).replace(/\.[^.]+$/, ""));
+    return {
+      file,
+      name: normalizeTitle(stripSegmentMarkers(title.title)),
+      comparable: comparableTitle(posixBase(file.relative)),
+      year: title.year,
+    };
+  });
+  const years = new Map<string, Set<number>>();
+  for (const file of parsed) {
+    if (file.year == null) continue;
+    const known = years.get(file.comparable) ?? new Set<number>();
+    known.add(file.year);
+    years.set(file.comparable, known);
+  }
+  const split = new Set([...years].filter(([, known]) => {
+    const values = [...known];
+    return values.length > 1 && Math.max(...values) - Math.min(...values) > 1;
+  }).map(([key]) => key));
+  if (!keyedByFile && !split.size && uniqueNonExtraTitles(videos).size === 1) {
+    // Alternate encodes, CD1/CD2 halves and extras share the one identity of the folder.
+    emit(out, dir, "movie", videos.map((file) => file.relative));
+    return;
+  }
+
+  const groups = new Map<string, { name: string; years: Set<number>; split: boolean; files: FoundFile[] }>();
+  for (const file of parsed) {
+    const splitName = split.has(file.comparable);
+    const key = splitName
+      ? file.year != null ? `${file.comparable}\0${file.year}` : `${file.comparable}\0file:${file.file.relative}`
+      : file.comparable;
+    const found = groups.get(key);
+    if (found) {
+      found.files.push(file.file);
+      if (file.year != null) found.years.add(file.year);
+    } else {
+      groups.set(key, {
+        name: file.name,
+        years: new Set(file.year == null ? [] : [file.year]),
+        split: splitName,
+        files: [file.file],
+      });
+    }
+  }
+
+  for (const extra of videos.filter((file) => isExtraName(posixBase(file.relative)))) {
+    const parsedExtra = parseMediaName(posixBase(extra.relative).replace(/\.[^.]+$/, ""));
+    const name = extraFilmName(parsedExtra.title);
+    if (!name) continue;
+    let candidates = [...groups.values()].filter((group) => group.name === name);
+    if (parsedExtra.year == null) candidates = candidates.filter((group) => !group.split);
+    else candidates = candidates.filter((group) =>
+      group.split ? group.years.has(parsedExtra.year!) : !group.years.size || group.years.has(parsedExtra.year!));
+    if (candidates.length === 1) candidates[0]!.files.push(extra);
+  }
+
+  for (const group of groups.values()) {
+    const samples = group.files.map((file) => file.relative).sort();
+    emit(out, samples.find((sample) => !isExtraName(posixBase(sample))) ?? samples[0]!, "movie", samples, mixed || split.size > 0);
+  }
+}
+
+/** The one name all of these files write before the number of their episode. */
+function sharedShowName(files: FoundFile[]): string | undefined {
+  let name: string | undefined;
+  for (const file of files) {
+    const before = beforeEpisode(posixBase(file.relative));
+    if (!before) return undefined;
+    if (name == null) name = before.name;
+    else if (normalizeTitle(before.name) !== normalizeTitle(name)) return undefined;
+  }
+  return name;
+}
+
+/** A folder of loose files: a show when most of them are episodes, else the films it holds. An
+ *  episode that belongs to neither is a series unit of its own. */
 function classifyVideosOnly(dir: string, videos: FoundFile[], out: TitleUnit[]) {
   const nonExtra = videos.filter((file) => !isExtraName(posixBase(file.relative)));
   if (!nonExtra.length) return;
@@ -1332,27 +1617,36 @@ function classifyVideosOnly(dir: string, videos: FoundFile[], out: TitleUnit[]) 
   const looseTitles = sharedEpisodeTitles(nonExtra, looseEpisodeTitle);
   const episodes = nonExtra.filter((file) => looksLikeEpisode(posixBase(file.relative), compactTitles, looseTitles));
   if (episodes.length * 2 > nonExtra.length) {
-    emit(out, dir, "series", videos.map((file) => file.relative));
+    const tagged = episodes.every((file) => isTaggedEpisode(posixBase(file.relative)));
+    const show = tagged ? sharedShowName(episodes) : undefined;
+    const folderTitle = parseMediaPath(posixBase(dir)).title;
+    const other = nonExtra.filter((file) => !episodes.includes(file)).some((file) => {
+      const named = parseMediaName(posixBase(file.relative).replace(/\.[^.]+$/, ""));
+      return named.year != null && normalizeTitle(named.title) !== normalizeTitle(show ?? "");
+    });
+    const mixed = Boolean(show && normalizeTitle(show) !== normalizeTitle(folderTitle)
+      && !sameName(show, folderTitle) && other);
+    if (!mixed) {
+      emit(out, dir, "series", videos.map((file) => file.relative));
+      return;
+    }
+    const series = new Set(episodes.map((file) => file.relative));
+    for (const file of episodes) emit(out, file.relative, "series", [file.relative], true, true);
+    classifyFilmFiles(dir, videos.filter((file) => !series.has(file.relative)), out, { keyedByFile: true, mixed: true });
     return;
   }
-  if (uniqueNonExtraTitles(videos).size === 1) {
-    // Alternate encodes, CD1/CD2 halves and extras share the one identity of the folder.
-    emit(out, dir, "movie", videos.map((file) => file.relative));
-    return;
-  }
-  // Several films in one folder: each is its own unit under its own file name, and an
-  // extra joins the film it names rather than standing on its own.
-  const groups = new Map<string, FoundFile[]>();
-  for (const file of videos) {
-    const key = comparableTitle(posixBase(file.relative));
-    if (!key) continue;
-    (groups.get(key) ?? groups.set(key, []).get(key)!).push(file);
-  }
-  for (const group of groups.values()) {
-    if (!group.some((file) => !isExtraName(posixBase(file.relative)))) continue;
-    const samples = group.map((file) => file.relative).sort();
-    emit(out, samples[0]!, "movie", samples);
-  }
+
+  const tagged = nonExtra.filter((file) => isTaggedEpisode(posixBase(file.relative)));
+  const series = new Set(tagged.map((file) => file.relative));
+  for (const file of tagged) emit(out, file.relative, "series", [file.relative], false, true);
+  classifyFilmFiles(dir, videos.filter((file) => !series.has(file.relative)), out, { keyedByFile: tagged.length > 0 });
+}
+
+/** Whether a folder named like extras is a show of that name: it has seasons, or mostly episodes. */
+function looksLikeShowFolder(index: DirIndex, dir: string): boolean {
+  if ([...(index.children.get(dir) ?? [])].some((child) => parseSeason(posixBase(child)) != null)) return true;
+  const videos = index.videos.get(dir) ?? [];
+  return videos.filter((video) => isTaggedEpisode(posixBase(video.relative))).length * 2 > videos.length;
 }
 
 function classifyFolder(index: DirIndex, dir: string, out: TitleUnit[]) {
@@ -1363,7 +1657,15 @@ function classifyFolder(index: DirIndex, dir: string, out: TitleUnit[]) {
     return;
   }
   const videos = index.videos.get(dir) ?? [];
-  const children = [...(index.children.get(dir) ?? [])];
+  const hasOwnFilm = videos.some((video) => !isExtraName(posixBase(video.relative)));
+  const ignoredExtras = new Set<string>();
+  const children = [...(index.children.get(dir) ?? [])].filter((child) => {
+    const ignored = hasOwnFilm && EXTRAS_FOLDERS.has(normalizeTitle(posixBase(child))) && !looksLikeShowFolder(index, child);
+    if (ignored) ignoredExtras.add(child);
+    return !ignored;
+  });
+  const unitFiles = () => filesUnder(index, dir).filter((file) =>
+    ![...ignoredExtras].some((extra) => isPathWithin(file, extra)));
   // A folder that only holds one packaging folder is named by its parent: the release group
   // says who packed the file, not what it is, and the parent is the name a person wrote.
   if (!videos.length && children.length === 1 && dir && !LIBRARY_ID.test(posixBase(dir))) {
@@ -1380,28 +1682,30 @@ function classifyFolder(index: DirIndex, dir: string, out: TitleUnit[]) {
     }
   }
   if (children.some((child) => parseSeason(posixBase(child)) != null)) {
-    emit(out, dir, "series", filesUnder(index, dir));
+    emit(out, dir, "series", unitFiles());
     return;
   }
   // A show that keeps every episode in a folder of its own is the folder above them, exactly
   // as one with season folders is: the episode folders are what its unit holds, not units.
-  const episodeFolders = children.filter((child) => isEpisodeFolder(index, child));
+  const episodeFolders = children.filter((child) =>
+    isEpisodeFolder(index, child) && !(hasOwnFilm && EXTRAS_FOLDERS.has(normalizeTitle(posixBase(child)))));
   if (episodeFolders.length * 2 > children.length) {
-    emit(out, dir, "series", filesUnder(index, dir));
+    emit(out, dir, "series", unitFiles());
     return;
   }
   if (children.length) {
-    walkContainer(index, dir, out);
+    walkContainer(index, dir, out, children);
     return;
   }
   classifyVideosOnly(dir, videos, out);
 }
 
-function walkContainer(index: DirIndex, dir: string, out: TitleUnit[]) {
+function walkContainer(index: DirIndex, dir: string, out: TitleUnit[], children = [...(index.children.get(dir) ?? [])]) {
   for (const video of index.videos.get(dir) ?? []) {
-    emit(out, video.relative, "movie", [video.relative]);
+    const tagged = isTaggedEpisode(posixBase(video.relative));
+    emit(out, video.relative, tagged ? "series" : "movie", [video.relative], false, tagged);
   }
-  for (const child of index.children.get(dir) ?? []) classifyFolder(index, child, out);
+  for (const child of children) classifyFolder(index, child, out);
 }
 
 /** In a `mixed` or `movie` library the structure decides the unit boundaries and the type
@@ -1497,25 +1801,76 @@ export function matchKeyFor(relative: string, files: FoundFile[], units = titleU
   return unitFor(relative, units)?.key ?? relative;
 }
 
-/** How a unit is searched for: a unit keyed by a video file is read from that file's own
- *  name, so a loose film inside a collection is not searched as the collection folder; a
- *  folder unit is read from the folder's name. The file extension goes with the name.
- *  A folder holding exactly one film adds what that film's own name states and the folder
- *  does not -- its year, or a title the folder misspells. */
+/** A film's name without the number of its disc, spelled as the file spells it. */
+function withoutSegmentMarkers(title: string): string {
+  return title
+    .replace(/(?:^|[\s._-]+)(?:cd|disc|disk)[\s._-]*\d{1,2}(?=$|[\s._-]+)/giu, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function fileTitleKey(title: string): string {
+  return normalizeTitle(stripSegmentMarkers(title));
+}
+
+/** How a unit is searched for: a video keyed by its own path takes the show before its episode
+ *  number, while a folder unit reads the name its files agree on. */
 export function parseUnit(unit: TitleUnit): ParsedMedia {
-  const parsed = parseMediaPath(posixBase(unit.key));
-  if (unit.kind !== "movie" || isVideo(posixBase(unit.key))) return parsed;
-  if (unit.sampleFiles.length !== 1) return parsed;
-  const sample = unit.sampleFiles[0]!;
-  if (isExtraName(posixBase(sample))) return parsed;
-  const file = parseMediaName(posixBase(sample).replace(/\.[^.]+$/, ""));
-  const result: ParsedMedia = { ...parsed };
-  if (parsed.year == null && file.year != null) result.year = file.year;
-  // A release group's folder name is not a title the film carries, and a name too short to
-  // be one ("Up") would only add noise to the search.
-  const stem = posixBase(sample).replace(/\.[^.]+$/, "");
-  if (file.title && normalizeTitle(file.title).length >= 3 && !isPackagingFolderName(stem)
-    && normalizeTitle(file.title) !== normalizeTitle(parsed.title)) result.fileTitle = file.title;
+  const base = posixBase(unit.key);
+  const parsed = parseMediaPath(base);
+  if (unit.kind === "series" && isVideo(base)) {
+    const before = beforeEpisode(base);
+    if (!before) return parsed;
+    const named = parseMediaName(before.name);
+    if (named.title.trim().length < 2) return parsed;
+    const {
+      title: _title, query: _query, year: _year, yearTitle: _yearTitle,
+      country: _country, ...rest
+    } = parsed;
+    return { ...rest, ...named };
+  }
+  if (unit.kind === "series") {
+    const looked = spread(unit.sampleFiles.filter((sample) => !isExtraName(posixBase(sample))), 60);
+    const names = new Map<string, { count: number; title: string }>();
+    for (const sample of looked) {
+      const before = beforeEpisode(sample);
+      if (!before) continue;
+      const named = parseMediaName(before.name);
+      const key = fileTitleKey(named.title);
+      if (!key) continue;
+      const found = names.get(key);
+      if (found) found.count += 1;
+      else names.set(key, { count: 1, title: named.title });
+    }
+    const common = [...names.entries()].find(([, found]) => found.count >= 2 && found.count > looked.length / 2);
+    if (common && common[0].length >= 3 && !/^\d+$/.test(common[0])
+      && common[0] !== normalizeTitle(parsed.title)) return { ...parsed, fileTitle: common[1].title };
+    return parsed;
+  }
+  if (unit.kind !== "movie") return parsed;
+
+  const files = unit.sampleFiles
+    .filter((sample) => !isExtraName(posixBase(sample)))
+    .map((sample) => {
+      const stem = posixBase(sample).replace(/\.[^.]+$/, "");
+      const file = parseMediaName(stem);
+      return { file, title: withoutSegmentMarkers(file.title) };
+    });
+  if (!files.length) return parsed;
+
+  let result: ParsedMedia = { ...parsed };
+  if (files.length === 1 && parsed.yearTitle && files[0]!.file.year != null && files[0]!.file.year !== parsed.year) {
+    result = withYear(parsed, files[0]!.file.year);
+  } else if (parsed.year == null) {
+    const years = files.flatMap(({ file }) => file.year == null ? [] : [file.year]);
+    if (years.length && years.every((value) => value === years[0])) result.year = years[0];
+  }
+
+  const name = fileTitleKey(files[0]!.title);
+  if (name.length >= 3 && files.every((file) => fileTitleKey(file.title) === name)
+    && !isPackagingFolderName(files[0]!.title) && name !== fileTitleKey(result.title)) {
+    result.fileTitle = files[0]!.title;
+  }
   return result;
 }
 

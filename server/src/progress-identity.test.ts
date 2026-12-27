@@ -16,6 +16,11 @@ test("a film's file stands for its folder's binding", () => {
   assert.deepEqual(titleProgressKey(FILM_FILE, bound, [FILM_UNIT]), { key: "movie:tt1", type: "movie", id: "tt1", name: "Heat" });
 });
 
+test("a video in an ignored extras folder has no film progress key", () => {
+  const bound = records([["lib_00000001/Films/Heat", { type: "movie", id: "tt1", name: "Heat" }]]);
+  assert.equal(titleProgressKey("lib_00000001/Films/Heat/Extras/Making of.mkv", bound, [FILM_UNIT]), undefined);
+});
+
 test("an episode's file stands for its show's binding and its listing numbers", () => {
   const bound = records([["lib_00000001/Shows/Dark", { type: "series", id: "tt5", name: "Dark" }]]);
   assert.deepEqual(

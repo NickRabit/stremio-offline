@@ -16,7 +16,7 @@ import { HOME_FORGET_LIMIT, HOME_LOOKUP_DEADLINE_MS, HOME_RESUME_FILE_LIMIT, typ
 import { images } from "../images.js";
 import { remoteArtworkPath } from "../media-server-types.js";
 import { stableKeyOfFile, stableKeyOfRemote } from "../media-resources.js";
-import { artworkBindingKey, knownEntryForUnit, knownTitleEntry, unitFor, type LibraryMetaRecord, type TitleUnit } from "../library-match.js";
+import { artworkBindingKey, knownEntryForPath, knownEntryForUnit, unitFor, type LibraryMetaRecord, type TitleUnit } from "../library-match.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
 import { isVideo, sortFiles, type BrowseItem, type BrowseMeta, type LibraryFile } from "../library.js";
 import { compareEpisodes, localSeriesId, markerCovers } from "../local-series.js";
@@ -413,7 +413,9 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         return { ids: catalogueTitleIds(type, known.id), pointer: known.id };
       }
       if (type === "movie") return undefined;
-      const local = isVideo(posixBase(key)) ? localSeriesId(key, units) : `local:${unit?.kind === "series" ? unit.key : key}`;
+      const local = isVideo(posixBase(key))
+        ? localSeriesId(key, units)
+        : unit?.kind === "series" ? localSeriesId(unit.key, units) : `local:${key}`;
       return { ids: [local], pointer: local };
     }
     return { ids: catalogueTitleIds(type, requested), pointer: requested };
@@ -1896,10 +1898,12 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       const key = libraryPath(libraryId, item.path);
       // The binding sits on the show's folder, so two season folders of one show answer with the
       // same key and the grouping below turns them into a single tile.
-      const bound = knownTitleEntry(libraryKey(key), records);
-      const series = bound?.record.type === "series" ? { key: bound.key, id: bound.record.id, name: bound.record.name } : undefined;
-      const seriesPath = series && series.key !== key && parseLibraryPath(series.key)?.relative
-        ? wirePath(series.key)
+      const bound = await knownEntryForPath(libraryKey(key), records, () => units);
+      const series = bound?.record.type === "series"
+        ? { key: bound.key === key ? `series:${bound.record.id}` : bound.key, id: bound.record.id, name: bound.record.name }
+        : undefined;
+      const seriesPath = series && bound?.key !== key && parseLibraryPath(bound!.key)?.relative
+        ? wirePath(bound!.key)
         : undefined;
       // A film gets no series key: that grouping would fold two films sharing a folder into one.
       const identity: ResumeIdentity | undefined = series

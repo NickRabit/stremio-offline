@@ -6,7 +6,7 @@ import test from "node:test";
 import { AppError } from "./errors.js";
 import { flushLog, initLogger } from "./logger.js";
 import { outbound, OutboundError } from "./outbound.js";
-import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSeasonAirDates, tmdbSeasonRatings, tmdbSeriesFacts, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
+import { clearTmdbCache, clearTmdbSearchPause, tmdbCollection, tmdbCollectionName, tmdbExternalId, tmdbExternalIdResult, tmdbFindTvdb, tmdbGallery, tmdbIdOf, tmdbImage, tmdbMeta, tmdbMovieCollection, tmdbMovieReleases, tmdbSearch, tmdbSearchPauseMs, tmdbSeasonAirDates, tmdbSeasonRatings, tmdbSeriesFacts, tmdbTitleExtras, tmdbTrailer, verifyTmdbKey, type TmdbConfig } from "./tmdb.js";
 import type { FetchLike } from "./debrid.js";
 
 const json = (body: unknown, status = 200) =>
@@ -692,6 +692,46 @@ test("a 429 with Retry-After stops asking for the next title instead of retrying
   assert.deepEqual(await tmdbSearch("movie", "Fourth", config, async () => json({ results: [searchRow()] })).then((rows) => rows.length), 1);
 });
 
+test("a rate limit without a deadline pauses searches for ten seconds", async () => {
+  clearTmdbSearchPause();
+  try {
+    const outcome = { failed: false, refused: false };
+    assert.deepEqual(await tmdbSearch("movie", "Heat", config, async () => json({}, 429), { outcome }), []);
+    assert.equal(outcome.failed, true);
+    assert.ok(tmdbSearchPauseMs() > 9_000 && tmdbSearchPauseMs() <= 10_000);
+  } finally { clearTmdbSearchPause(); }
+});
+
+test("the search pause also waits for the outbound guard's TMDB cooldown", async () => {
+  clearTmdbSearchPause();
+  outbound.closeAfterOutage(0);
+  try {
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      try { await outbound.run("api.themoviedb.org", async () => json({}, 503)); }
+      catch { break; }
+    }
+    assert.equal(outbound.diagnostics().find((row) => row.host === "api.themoviedb.org")?.state, "open");
+    assert.ok(tmdbSearchPauseMs() > 0, "a retry must not wake into the breaker's remaining cooldown");
+  } finally {
+    outbound.closeAfterOutage(0);
+    clearTmdbSearchPause();
+  }
+});
+
+test("a refused search is distinct from a transport or rate-limit failure", async () => {
+  clearTmdbSearchPause();
+  for (const status of [401, 403]) {
+    const outcome: { failed: boolean; refused?: boolean } = { failed: false };
+    assert.deepEqual(await tmdbSearch("movie", "Heat", config, async () => json({}, status), { outcome }), []);
+    assert.equal(outcome.failed, true);
+    assert.equal(outcome.refused, true);
+  }
+
+  const malformed = { failed: false };
+  assert.deepEqual(await tmdbSearch("movie", "Heat", config, async () => json({}), { outcome: malformed }), []);
+  assert.equal(malformed.failed, true);
+});
+
 test("an external id lookup answers the IMDb id, or nothing when there is none", async () => {
   clearTmdbCache();
   const calls: string[] = [];
@@ -740,6 +780,26 @@ test("the year and the original title come only when they are asked for", async 
   const identity = await tmdbMeta("movie", "tmdb:31410", { ...config, identity: true }, detail);
   assert.equal(identity?.releaseInfo, "2010");
   assert.equal(identity?.originalTitle, "Inception");
+});
+
+test("a movie runtime comes from TMDB only when the caller asks for it", async () => {
+  const movie = async () => json({
+    id: 31410, title: "Inception", release_date: "2010-07-16",
+    runtime: 148, episode_run_time: [148],
+  });
+  const off = await tmdbMeta("movie", "tmdb:31410", config, movie);
+  assert.equal("runtime" in (off ?? {}), false);
+  const on = await tmdbMeta("movie", "tmdb:31410", { ...config, runtime: true }, movie);
+  assert.equal(on?.runtime, "148 min");
+
+  const invalid = await tmdbMeta("movie", "tmdb:31411", { ...config, runtime: true }, async () => json({
+    id: 31411, title: "Heat", runtime: 0, episode_run_time: [113],
+  }));
+  assert.equal("runtime" in (invalid ?? {}), false, "only a positive movie runtime is used");
+  const series = await tmdbMeta("series", "tmdb:1396", { ...config, runtime: true }, async () => json({
+    id: 1396, name: "Breaking Bad", runtime: 47, episode_run_time: [47],
+  }));
+  assert.equal("runtime" in (series ?? {}), false, "a series runtime is not copied as a film runtime");
 });
 
 test("a title search that failed says so to a caller that asks", async () => {

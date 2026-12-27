@@ -892,6 +892,25 @@ test("a directory that cannot be read leaves the walk incomplete but the rest li
     }
   });
 
+test("walkLibrary reports an unreadable folder as an incomplete library walk",
+  { skip: (process.getuid?.() === 0 && "root ignores the permission bits") || (process.platform === "win32" && "NTFS has no permission bits to close a directory with") }, async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "stremio-library-walk-"));
+    const closed = path.join(root, "Closed");
+    try {
+      await mkdir(path.join(root, "Open"), { recursive: true });
+      await mkdir(closed, { recursive: true });
+      await writeFile(path.join(root, "Open", "a.mkv"), "");
+      await writeFile(path.join(closed, "b.mkv"), "");
+      await chmod(closed, 0o000);
+      const walk = await walkLibrary(root);
+      assert.equal(walk.complete, false);
+      assert.deepEqual(walk.files.map((file) => file.relative), ["Open/a.mkv"]);
+    } finally {
+      await chmod(closed, 0o755).catch(() => undefined);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
 test("a root that is not there reports an incomplete walk", async () => {
   const root = path.join(tmpdir(), `stremio-videos-missing-${process.pid}-${Date.now()}`);
   const walked = await listVideosChecked(root);

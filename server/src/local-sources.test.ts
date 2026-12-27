@@ -44,6 +44,20 @@ test("a movie bound on its folder answers one copy", () => {
   assert.deepEqual(copies, [{ key: libraryPath(lib.id, "Heat (1995)/Heat.1995.1080p.mkv"), libraryId: lib.id, size: 900, modified: "2026-01-01T00:00:00.000Z" }]);
 });
 
+test("a video in an ignored extras folder is not a local copy of the film", () => {
+  const lib = library("lib_00000001");
+  const files = [
+    found(lib.id, "Film/Film.2010.mkv", 900),
+    found(lib.id, "Film/Extras/Making of.mkv", 300),
+  ];
+  const copies = localCopies({
+    type: "movie", id: "tt-film", files, units: unitsOf(files, [lib]),
+    records: { [libraryPath(lib.id, "Film")]: movie("tt-film") },
+    libraries: [lib],
+  });
+  assert.deepEqual(copies.map((copy) => copy.key), [libraryPath(lib.id, "Film/Film.2010.mkv")]);
+});
+
 test("a shared folder with two encodes of one film offers both, and not the other film", () => {
   const lib = library("lib_00000001");
   const files = [

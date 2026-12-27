@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  autoAccept, browseMeta, cacheFieldsFromMeta, clipText, dropKeyed, episodeKey, episodeNumberOf, episodesFromMeta, isExtraName,
-  folderMosaicUnits, knownEntryForUnit, knownTitleOf, knownTitleForUnit, lookupSkipped, mosaicSkipped, matchKeyFor, mosaicIdentities, needsReevaluation, parseUnit, pendingSuggestionKeys, pinInherited, matchStatus, needsBackfill, needsEpisodes, needsRefresh, pickSuggestion, remapKeyed, scanMiss, unitFor,
-  scannedRecently, scanSkipReason, scoreHit, normalizeTitle, dropAutomaticInside, staleSuggestionKeys, staleScanRecordKeys, suggestionFor, suggestionForUnit, titlePartConflict, titleUnits, unmatchAt, viewMeta, withSkipFlag, parsedFromRemoteItem,
+  againstFiles, autoAccept, browseMeta, cacheFieldsFromMeta, clipText, comparableTitle, dropKeyed, episodeKey, episodeNumberOf, episodesFromMeta, isExtraName, reconcileUnits,
+  folderMosaicUnits, knownEntryForPath, knownEntryForUnit, knownTitleOf, knownTitleForUnit, lookupSkipped, mosaicSkipped, matchKeyFor, mosaicIdentities, needsReevaluation, parseUnit, pendingSuggestionKeys, pinInherited, matchStatus, needsBackfill, needsEpisodes, needsRefresh, pickSuggestion, remapKeyed, scanMiss, unitFor,
+  scannedRecently, scanSkipReason, scoreHit, normalizeTitle, dropAutomaticInside, staleSuggestionKeys, staleScanRecordKeys, suggestionFor, suggestionForUnit, titlePartConflict, titleUnits, unmatchAt, viewMeta, withSkipFlag, parsedFromRemoteItem, rememberUnmatch, wrongCountry,
   MATCH_RULE_VERSION, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit,
 } from "./library-match.js";
 import { fileMayUseFolderArtwork } from "./artwork.js";
@@ -17,6 +17,7 @@ const keys = (files: string[]) => titleUnits(files.map(file)).map((unit) => `${u
 const meta = (name: string, year: string | number | undefined, type: string, id = name): MetaItem => ({
   id, type, name, ...(year != null ? { releaseInfo: String(year) } : {}),
 });
+const only = (names: string[]) => titleUnits(names.map(file))[0]!;
 
 test("movie folder, season series, and an unrelated collection", () => {
   assert.deepEqual(
@@ -32,6 +33,26 @@ test("movie folder, season series, and an unrelated collection", () => {
     ["movie:xxx/I Prefer Anal", "movie:xxx/one.mp4", "movie:xxx/two.mp4"],
     "a folder of unrelated films exposes each identity on its own file name",
   );
+});
+
+test("films named by a year keep a non-empty identity, while episodes keep their numbering", () => {
+  assert.equal(comparableTitle("1917.mkv"), "1917");
+  assert.equal(comparableTitle("1917 (2019)"), "1917");
+  assert.equal(comparableTitle("2012 (2009)"), "2012");
+  for (const files of [["Classic/1917.mkv"], ["1917 (2019)/1917.mkv"], ["2012 (2009)/2012.mkv"]]) {
+    assert.deepEqual(titleUnits(files.map(file)).map((unit) => unit.kind), ["movie"]);
+  }
+
+  const first = comparableTitle("Show.S01E01.mkv");
+  const second = comparableTitle("Show.S01E02.mkv");
+  assert.match(first, /s1/);
+  assert.match(first, /e1/);
+  assert.match(second, /s1/);
+  assert.match(second, /e2/);
+  assert.notEqual(first, second);
+  assert.deepEqual(keys(["Show.S01E01.mkv", "Show.S01E02.mkv"]), [
+    "series:Show.S01E01.mkv", "series:Show.S01E02.mkv",
+  ]);
 });
 
 test("a multipart film and its extra are one identity, not three films", () => {
@@ -261,6 +282,17 @@ test("a remote item becomes the parsed media the strict title matcher accepts", 
   assert.equal(autoAccept([sequel]), undefined);
 });
 
+test("a remote year chooses the reading of a title that contains a year", () => {
+  assert.deepEqual(parsedFromRemoteItem({ name: "Wonder Woman 1984", year: 2020 }), {
+    title: "Wonder Woman 1984", query: "Wonder Woman 1984", year: 2020,
+  });
+  assert.deepEqual(parsedFromRemoteItem({
+    name: "Wonder Woman 1984", originalTitle: "Wonder Woman 1984", year: 2020,
+  }), {
+    title: "Wonder Woman 1984", query: "Wonder Woman 1984", year: 2020,
+  });
+});
+
 test("a typed library keeps the boundaries and changes only the kind", () => {
   const files = ["Father Ted/01 serie/01 - Good Luck, Father Ted.mkv", "Interstellar.avi"].map(file);
   assert.deepEqual(
@@ -411,6 +443,147 @@ test("a folder's single film supplies the year and the name the folder lacks", (
   );
 });
 
+test("a folder named by its year uses the file's stated year as the provider year", () => {
+  assert.deepEqual(parseUnit(only(["Wonder Woman 1984/Wonder.Woman.1984.2020.1080p.mkv"])), {
+    title: "Wonder Woman 1984", query: "Wonder Woman 1984", year: 2020,
+  });
+  assert.deepEqual(parseUnit(only(["Wonder Woman 1984/Wonder.Woman.1984.mkv"])), {
+    title: "Wonder Woman", query: "Wonder Woman", year: 1984, yearTitle: "Wonder Woman 1984",
+  });
+  assert.deepEqual(parseUnit(only(["Heat (1995)/Heat.2021.mkv"])), {
+    title: "Heat", query: "Heat", year: 1995,
+  }, "a folder with an ordinary release year still wins");
+});
+
+test("several movie files contribute a year or name only when they agree", () => {
+  assert.deepEqual(parseUnit(only([
+    "Dune Movie/Dune.1984.mkv", "Dune Movie/Dune.1984.1080p.mkv",
+  ])), {
+    title: "Dune Movie", query: "Dune Movie", year: 1984, fileTitle: "Dune",
+  });
+  assert.deepEqual(parseUnit(only([
+    "Dune Movie/Dune.1984.mkv", "Dune Movie/Dune.mkv",
+  ])), {
+    title: "Dune Movie", query: "Dune Movie", year: 1984, fileTitle: "Dune",
+  }, "a file that states no year does not contradict the one that does");
+  assert.deepEqual(parseUnit(only([
+    "Dune Movie/Dune CD1.mkv", "Dune Movie/Dune CD2.mkv",
+  ])), {
+    title: "Dune Movie", query: "Dune Movie", fileTitle: "Dune",
+  });
+  assert.deepEqual(parseUnit(only([
+    "Dune Movie/Dune.1984.mkv", "Dune Movie/Dune-trailer.mkv",
+  ])), {
+    title: "Dune Movie", query: "Dune Movie", year: 1984, fileTitle: "Dune",
+  }, "a trailer is not another statement about the film");
+  assert.deepEqual(parseUnit(only([
+    "Dune Movie/Dune.2001.mkv", "Dune Movie/Dune.2002.1080p.mkv",
+  ])), {
+    title: "Dune Movie", query: "Dune Movie", fileTitle: "Dune",
+  }, "two disagreeing years are both left out");
+
+  const disagreeing: TitleUnit = {
+    key: "Dune", kind: "movie", relative: "Dune",
+    sampleFiles: ["Dune/Dune.1984.mkv", "Dune/Heat.1984.mkv"],
+  };
+  assert.deepEqual(parseUnit(disagreeing), {
+    title: "Dune", query: "Dune", year: 1984,
+  }, "two disagreeing names are left out while their shared year remains");
+});
+
+test("a show folder uses the name most of its episode files write", () => {
+  const britain: TitleUnit = {
+    key: "Malá velká Británie USA", kind: "series", relative: "Malá velká Británie USA",
+    sampleFiles: [
+      "Malá velká Británie USA/Malá Velká Británie v USA 1.avi",
+      "Malá velká Británie USA/Malá Velká Británie v USA 2.avi",
+    ],
+  };
+  const parsed = parseUnit(britain);
+  assert.equal(parsed.fileTitle, "Malá Velká Británie v USA");
+  const hit = scoreHit(parsed, meta("Malá Velká Británie v USA", 2003, "series", "tt-britain"), "series");
+  assert.equal(autoAccept([hit])?.item.id, "tt-britain", "the film's own name is close enough to bind");
+
+  const holiday: TitleUnit = {
+    key: "Seriály na dovolenou", kind: "series", relative: "Seriály na dovolenou",
+    sampleFiles: ["Seriály na dovolenou/Chuck 01.avi", "Seriály na dovolenou/Chuck 02.avi"],
+  };
+  const chuck = parseUnit(holiday);
+  assert.equal(chuck.fileTitle, "Chuck");
+  const side = scoreHit(chuck, meta("Chuck", 2007, "series", "tt-chuck"), "series");
+  assert.equal(side.sideMatch, true);
+  assert.equal(autoAccept([side]), undefined, "an unrelated folder name may still only propose Chuck");
+  assert.equal(pickSuggestion([side])?.id, "tt-chuck");
+
+  const numbered: TitleUnit = {
+    key: "Show", kind: "series", relative: "Show",
+    sampleFiles: ["Show/01.avi", "Show/02.avi"],
+  };
+  assert.deepEqual(parseUnit(numbered), { title: "Show", query: "Show" });
+});
+
+test("a show unit keyed by a video takes the title before its episode number", () => {
+  const episode: TitleUnit = {
+    key: "Show - S01E02 - Pilot.mkv", kind: "series", relative: "Show - S01E02 - Pilot.mkv",
+    sampleFiles: ["Show - S01E02 - Pilot.mkv"],
+  };
+  assert.deepEqual(parseUnit(episode), { title: "Show", query: "Show", season: 1, episode: 2 });
+
+  episode.key = "Show 2019 - S01E02 - Pilot.mkv";
+  episode.relative = episode.key;
+  episode.sampleFiles = [episode.key];
+  assert.deepEqual(parseUnit(episode), {
+    title: "Show", query: "Show", season: 1, episode: 2, year: 2019, yearTitle: "Show 2019",
+  });
+
+  const short: TitleUnit = {
+    key: "X - S01E02 - Pilot.mkv", kind: "series", relative: "X - S01E02 - Pilot.mkv",
+    sampleFiles: ["X - S01E02 - Pilot.mkv"],
+  };
+  assert.equal(parseUnit(short).title, "X - Pilot", "a one-letter prefix is not enough");
+});
+
+test("a video-keyed series keeps the country and provider hints before its episode", () => {
+  const office: TitleUnit = {
+    key: "The Office (UK) {imdb-tt0290978} S01E01 Pilot.mkv",
+    kind: "series",
+    relative: "The Office (UK) {imdb-tt0290978} S01E01 Pilot.mkv",
+    sampleFiles: ["The Office (UK) {imdb-tt0290978} S01E01 Pilot.mkv"],
+  };
+  const parsed = parseUnit(office);
+  assert.equal(parsed.title, "The Office");
+  assert.equal(parsed.country, "UK");
+  assert.deepEqual(parsed.providerHints, { imdb: "tt0290978" });
+});
+
+test("two same-name films separated by year become separate movie units", () => {
+  assert.deepEqual(keys(["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv"]), [
+    "movie:Dune/Dune.1984.mkv", "movie:Dune/Dune.2021.mkv",
+  ]);
+  assert.deepEqual(keys(["Dune/Dune (2001).mkv", "Dune/Dune (2001) 1080p.mkv"]), ["movie:Dune"]);
+  assert.deepEqual(keys(["Dune/Dune.2001.mkv", "Dune/Dune.2002.1080p.mkv"]), ["movie:Dune"],
+    "years one apart do not split one film's encodes");
+  assert.deepEqual(keys(["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv", "Dune/Dune.mkv"]), [
+    "movie:Dune/Dune.1984.mkv", "movie:Dune/Dune.2021.mkv", "movie:Dune/Dune.mkv",
+  ], "the yearless encode cannot be assigned to either film");
+});
+
+test("extras join the same-name film whose year they carry", () => {
+  const units = titleUnits([
+    "Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv", "Dune/Dune.mkv",
+    "Dune/Dune.1984.Trailer.mkv", "Dune/Dune.2021.trailer.mkv",
+  ].map(file));
+  assert.deepEqual(units.map((unit) => unit.key).sort(), [
+    "Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv", "Dune/Dune.mkv",
+  ]);
+  assert.deepEqual(units.find((unit) => unit.key.endsWith("1984.mkv"))?.sampleFiles.sort(), [
+    "Dune/Dune.1984.Trailer.mkv", "Dune/Dune.1984.mkv",
+  ]);
+  assert.deepEqual(units.find((unit) => unit.key.endsWith("2021.mkv"))?.sampleFiles.sort(), [
+    "Dune/Dune.2021.mkv", "Dune/Dune.2021.trailer.mkv",
+  ]);
+});
+
 test("a series unit, a multi-film folder and an encode set read as they always did", () => {
   const seriesUnit = titleUnits([file("Show/Show.S01E01.mkv")], "series")[0]!;
   assert.deepEqual(parseUnit(seriesUnit), { title: "Show", query: "Show" });
@@ -421,6 +594,180 @@ test("a series unit, a multi-film folder and an encode set read as they always d
   // An encode set keeps the folder's own name: there is no single film to add to it.
   const encodes = titleUnits(["Movie/Movie.mkv", "Movie/Movie 1080p.mkv"].map(file));
   assert.deepEqual(parseUnit(encodes[0]!), { title: "Movie", query: "Movie" });
+});
+
+test("a loose tagged video is a series, while bare numbers stay movies", () => {
+  assert.deepEqual(keys(["Show.S01E02.mkv"]), ["series:Show.S01E02.mkv"]);
+  assert.deepEqual(keys(["Show.1x02.mkv", "Heat.1995.mkv"]), [
+    "movie:Heat.1995.mkv", "series:Show.1x02.mkv",
+  ]);
+  assert.deepEqual(keys(["Show.02.mkv"]), ["movie:Show.02.mkv"]);
+  assert.deepEqual(
+    titleUnits([file("Show.S01E02.mkv")], "movie").map((unit) => `${unit.kind}:${unit.key}`),
+    ["movie:Show.S01E02.mkv"],
+    "a movie library still forces the kind",
+  );
+});
+
+test("an extras folder does not take a film's name or enter its samples", () => {
+  const files = ["Film (2010)/Film.2010.mkv", "Film (2010)/Extras/Making of.mkv"].map(file);
+  const units = titleUnits(files);
+  assert.deepEqual(units.map((unit) => `${unit.kind}:${unit.key}`), ["movie:Film (2010)"]);
+  assert.deepEqual(units[0]!.sampleFiles, ["Film (2010)/Film.2010.mkv"]);
+  assert.equal(unitFor("Film (2010)/Extras/Making of.mkv", units)?.key, "Film (2010)",
+    "the folder unit still covers the extra by path");
+
+  const collection = titleUnits([
+    "Collection/Heat.1995.mkv", "Collection/Ronin.1998.mkv", "Collection/Bonusové materiály/Reunion.mkv",
+  ].map(file));
+  assert.deepEqual(collection.map((unit) => `${unit.kind}:${unit.key}`).sort(), [
+    "movie:Collection/Heat.1995.mkv", "movie:Collection/Ronin.1998.mkv",
+  ]);
+  assert.equal(collection.some((unit) => unit.sampleFiles.some((sample) => sample.includes("Bonusové"))), false);
+  assert.equal(unitFor("Collection/Bonusové materiály/Reunion.mkv", collection), undefined,
+    "beside several films the extras belong to no title");
+});
+
+test("an Extras folder is only ignored beside a video of the parent folder", () => {
+  const show = titleUnits([
+    "Show/Season 1/Show.S01E01.mkv", "Show/Extras/Making of.mkv",
+  ].map(file));
+  assert.deepEqual(show.map((unit) => `${unit.kind}:${unit.key}`), ["series:Show"]);
+  assert.equal(show[0]!.sampleFiles.includes("Show/Extras/Making of.mkv"), true,
+    "a show without its own video keeps its extras");
+
+  const root = titleUnits([
+    "Extras/Season 1/Extras.S01E01.mkv",
+  ].map(file));
+  assert.deepEqual(root.map((unit) => `${unit.kind}:${unit.key}`), ["series:Extras"]);
+});
+
+test("an Extras folder that looks like a show is not ignored beside a film", () => {
+  assert.deepEqual(keys([
+    "Drop/Heat.1995.mkv", "Drop/Extras/Season 1/Extras.S01E01.mkv",
+  ]).sort(), ["movie:Drop/Heat.1995.mkv", "series:Drop/Extras"]);
+  assert.deepEqual(keys([
+    "Drop/Heat.1995.mkv", "Drop/Extras/Extras.S01E01.mkv", "Drop/Extras/Extras.S01E02.mkv",
+  ]).sort(), ["movie:Drop/Heat.1995.mkv", "series:Drop/Extras"]);
+});
+
+test("a video in an ignored Extras folder has no film identity of its own", () => {
+  const file = "Film/Extras/Making of.mkv";
+  const unit: TitleUnit = {
+    key: "Film", kind: "movie", relative: "Film", sampleFiles: ["Film/Film.mkv"],
+  };
+  const records = {
+    Film: { type: "movie", id: "tt-film", source: "user" as const },
+  };
+  assert.equal(knownEntryForUnit(unit, records, file), undefined);
+  assert.equal(unitFor(file, [unit]), unit, "listing still places the extra under the film folder");
+  const own = { ...records, [file]: { type: "movie" as const, id: "tt-extra", source: "user" as const } };
+  assert.deepEqual(knownEntryForUnit(unit, own, file), { key: file, record: own[file] });
+});
+
+test("episodes beside a film are separate only when the folder is not the show", () => {
+  const mixed = [
+    "Stažené/Show.S01E01.mkv", "Stažené/Show.S01E02.mkv", "Stažené/Heat.1995.mkv",
+  ];
+  assert.deepEqual(keys(mixed), [
+    "movie:Stažené/Heat.1995.mkv", "series:Stažené/Show.S01E01.mkv", "series:Stažené/Show.S01E02.mkv",
+  ]);
+  assert.deepEqual(keys([
+    "Show/Show.S01E01.mkv", "Show/Show.S01E02.mkv", "Show/Heat.1995.mkv",
+  ]), ["series:Show"], "a folder named for the show owns the film beside its episodes");
+  assert.deepEqual(keys([
+    "Stažené/Show.S01E01.mkv", "Stažené/Show.S01E02.mkv",
+  ]), ["series:Stažené"], "without another film the folder remains one series");
+  assert.deepEqual(keys([
+    "Stažené/Show.S01E01.mkv", "Stažené/Show.S01E02.mkv", "Stažené/Heat.mkv",
+  ]), ["series:Stažené"], "another name without a stated year is not a separate film proof");
+  assert.deepEqual(keys([
+    "Stažené/One.S01E01.mkv", "Stažené/Two.S01E02.mkv", "Stažené/Heat.1995.mkv",
+  ]), ["series:Stažené"], "the tagged episodes must share one show name");
+});
+
+test("tagged episodes in a film folder stay series units of their own", () => {
+  const units = titleUnits([
+    "Dump/Heat.1995.mkv", "Dump/Ronin.1998.mkv", "Dump/Show.S01E01.mkv",
+  ].map(file));
+  assert.deepEqual(units.map((unit) => `${unit.kind}:${unit.key}`).sort(), [
+    "movie:Dump/Heat.1995.mkv", "movie:Dump/Ronin.1998.mkv", "series:Dump/Show.S01E01.mkv",
+  ]);
+  assert.equal(units.some((unit) => unit.kind === "series" && unit.sampleFiles.some((sample) => sample.includes("Heat"))), false);
+});
+
+test("the matching rule version records the new unit rules", () => {
+  assert.equal(MATCH_RULE_VERSION, 9);
+});
+
+test("reconciling split folders removes only automatic folder identities", () => {
+  const units: TitleUnit[] = [
+    { key: "Dune/Dune.1984.mkv", kind: "movie", relative: "Dune/Dune.1984.mkv", sampleFiles: ["Dune/Dune.1984.mkv"], splitFolder: true },
+    { key: "Dune/Dune.2021.mkv", kind: "movie", relative: "Dune/Dune.2021.mkv", sampleFiles: ["Dune/Dune.2021.mkv"], splitFolder: true },
+  ];
+  const unchanged = { meta: {}, suggestions: {} };
+  const same = reconcileUnits(unchanged.meta, unchanged.suggestions, units);
+  assert.deepEqual(same, { changed: false, meta: {}, suggestions: {} }, "nothing to write when nothing changed");
+
+  const meta: Record<string, LibraryMetaRecord> = {
+    Dune: { type: "movie", id: "tt-old", source: "scan", locked: false },
+  };
+  const cleared = reconcileUnits(meta, {}, units);
+  assert.ok("Dune" in cleared.meta && cleared.meta.Dune === undefined, "an unflagged automatic binding goes");
+  assert.equal(meta.Dune?.id, "tt-old", "the input is not mutated");
+
+  const flagged = reconcileUnits({
+    Dune: { type: "movie", id: "tt-old", source: "scan", locked: false, skipMosaic: true },
+  }, {}, units);
+  assert.deepEqual(flagged.meta.Dune, {
+    type: "movie", id: "", source: "user", skipMosaic: true,
+  }, "the exclusion stays, as on a folder that was never matched");
+  assert.equal(flagged.meta.Dune?.unmatched, undefined);
+
+  const personal = { Dune: { type: "movie" as const, id: "tt-me", source: "user" as const, locked: true } };
+  const kept = reconcileUnits(personal, {}, units);
+  assert.equal(kept.changed, false, "a person's folder binding keeps covering the files");
+});
+
+test("the episodes of a mixed bag keep the show a person chose for the folder, the film does not", () => {
+  const units = titleUnits(["Drop/Show.S01E01.mkv", "Drop/Show.S01E02.mkv", "Drop/Heat.1995.mkv"].map(file));
+  const records: Record<string, LibraryMetaRecord> = { Drop: { type: "series", id: "tt-show", source: "user", locked: true } };
+  const of = (key: string) => knownTitleForUnit(unitFor(key, units), records, key)?.id;
+  assert.equal(of("Drop/Show.S01E02.mkv"), "tt-show");
+  assert.equal(of("Drop/Heat.1995.mkv"), undefined);
+});
+
+test("a stored file asks for the units only inside a folder of extras", async () => {
+  const units = titleUnits(["Heat (1995)/Heat.mkv", "Heat (1995)/Extras/Making of.mkv"].map(file));
+  const records: Record<string, LibraryMetaRecord> = { "Heat (1995)": { type: "movie", id: "tt1", source: "scan" } };
+  let asked = 0;
+  const of = async (key: string) => (await knownEntryForPath(key, records, () => { asked += 1; return units; }))?.record.id;
+  assert.equal(await of("Heat (1995)/Heat.mkv"), "tt1");
+  assert.equal(asked, 0);
+  assert.equal(await of("Heat (1995)/Extras/Making of.mkv"), undefined);
+  assert.equal(asked, 1);
+});
+
+test("a dismissed folder proposal becomes a cautious row for each file unit", () => {
+  const units: TitleUnit[] = [
+    { key: "Dune/Dune.1984.mkv", kind: "movie", relative: "Dune/Dune.1984.mkv", sampleFiles: ["Dune/Dune.1984.mkv"] },
+    { key: "Dune/Dune.2021.mkv", kind: "movie", relative: "Dune/Dune.2021.mkv", sampleFiles: ["Dune/Dune.2021.mkv"] },
+  ];
+  const existing: LibrarySuggestion = { type: "movie", id: "tt-one", name: "Dune", score: 90, scannedAt: "2026-01-01T00:00:00.000Z" };
+  const suggestions: Record<string, LibrarySuggestion> = {
+    Dune: { ...scanMiss("movie", undefined, true), nfo: "abc123" },
+    "Dune/Dune.1984.mkv": existing,
+  };
+  const next = reconcileUnits({}, suggestions, units);
+  assert.ok("Dune" in next.suggestions && next.suggestions.Dune === undefined);
+  assert.equal(next.suggestions["Dune/Dune.1984.mkv"]?.id, "tt-one", "a file's own proposal stays one");
+  assert.equal(next.suggestions["Dune/Dune.1984.mkv"]?.reopened, true, "and is not bound by itself either");
+  assert.deepEqual(next.suggestions["Dune/Dune.2021.mkv"], {
+    type: "movie", id: "", name: "", score: 0, rule: MATCH_RULE_VERSION,
+    reopened: true, nfo: "abc123",
+  });
+  assert.equal("scannedAt" in (next.suggestions["Dune/Dune.2021.mkv"] ?? {}), false);
+  assert.equal(suggestions.Dune?.dismissed, true, "the input is not mutated");
 });
 
 test("every sample file of a unit resolves to that unit, not to its own path", () => {
@@ -486,6 +833,71 @@ test("a country tag tells two series of the same name apart", () => {
   assert.equal(autoAccept([scoreHit(parsed, us, "series"), scoreHit(parsed, gb, "series")], undefined, { country: parsed.country })?.item.id, "tt-us");
   assert.equal(autoAccept([scoreHit(parsed, us, "series"), scoreHit(parsed, gb, "series")]), undefined,
     "without the country the two namesakes stay ambiguous");
+});
+
+test("only a production-country tag may reject the winning candidate", () => {
+  const office = parseMediaPath("The Office (UK)");
+  const us = { id: "tt-us", type: "series", name: "The Office", releaseInfo: "2005", originCountry: ["US"] };
+  assert.equal(wrongCountry(us, office.country), true);
+  assert.equal(autoAccept([scoreHit(office, us, "series")], undefined, { country: office.country }), undefined,
+    "the US series is not the UK one");
+
+  const czech = parseMediaPath("Heat (CZ)");
+  assert.equal(wrongCountry(meta("Heat", 1995, "movie"), czech.country), false,
+    "a language tag is not a country that rejects the film");
+});
+
+test("a year the file states penalises a candidate with no year, but does not make an exact match ambiguous", () => {
+  const parsed = parseMediaPath("Heat (1995)");
+  const withoutYear = scoreHit(parsed, meta("Heat", undefined, "movie", "tt-no-year"), "movie");
+  assert.equal(withoutYear.score, 90);
+  assert.equal(withoutYear.autoEligible, true);
+
+  const exact = scoreHit(parsed, meta("Heat", 1995, "movie", "tt-exact"), "movie");
+  assert.equal(autoAccept([exact, withoutYear])?.item.id, "tt-exact",
+    "a candidate that states no year is not a rival of the one the file states");
+});
+
+test("a year written into the film name is name evidence rather than an offset", () => {
+  const wonder = parseMediaPath("Wonder Woman 1984");
+  const current = scoreHit(wonder, meta("Wonder Woman 1984", 2020, "movie", "tt-ww-2020"), "movie");
+  assert.equal(current.yearDelta, undefined);
+  assert.equal(current.score, 100);
+  assert.equal(autoAccept([current])?.item.id, "tt-ww-2020");
+
+  const other = scoreHit(wonder, meta("Wonder Woman", 2017, "movie", "tt-ww-2017"), "movie");
+  assert.equal(other.yearDelta, 33);
+  assert.equal(other.autoEligible, false, "the ordinary title reading still checks its year");
+
+  const spaced = parseMediaPath("2001 A Space Odyssey");
+  const odyssey = scoreHit(spaced, meta("2001: A Space Odyssey", 1968, "movie", "tt-odyssey"), "movie");
+  assert.equal(odyssey.yearDelta, undefined);
+  assert.equal(autoAccept([odyssey])?.item.id, "tt-odyssey");
+
+  const matrix = scoreHit(parseMediaPath("The Matrix 1999"), meta("The Matrix", 1999, "movie", "tt-matrix"), "movie");
+  assert.equal(matrix.yearDelta, 0, "the ordinary title beat its year-qualified variant");
+  assert.equal(autoAccept([matrix])?.item.id, "tt-matrix");
+});
+
+test("an English name ranks a highly known localized film and preserves its part", () => {
+  const parasite = parseMediaPath("Parasite");
+  const known = scoreHit(parasite, {
+    id: "tmdb:762504", type: "movie", name: "Parazit", originalTitle: "기생충",
+    englishTitle: "Parasite", releaseInfo: "2019", voteCount: 19_000,
+  }, "movie");
+  const older = scoreHit(parasite, {
+    id: "tmdb:11541", type: "movie", name: "Parasite", releaseInfo: "1982", voteCount: 200,
+  }, "movie");
+  assert.equal(autoAccept([known, older])?.item.id, "tmdb:762504");
+  assert.equal(autoAccept([older])?.item.id, "tmdb:11541", "a namesake left alone still binds");
+
+  const sequel = parseMediaPath("The Godfather Part II");
+  const godfather = scoreHit(sequel, {
+    id: "tmdb:240", type: "movie", name: "Kmotr II", originalTitle: "Kmotr II",
+    englishTitle: "The Godfather: Part II", releaseInfo: "1974",
+  }, "movie");
+  assert.equal(godfather.partConflict, undefined, "the English name confirms the same installment");
+  assert.equal(autoAccept([godfather])?.item.id, "tmdb:240");
 });
 
 test("a candidate's subtitle does not hide a matching head", () => {
@@ -764,6 +1176,25 @@ test("unmatching a file inside a matched folder leaves a sentinel, not the paren
   assert.equal(excluded[key]?.skipLookup, true);
 });
 
+test("unmatching the last binding of a unit remembers a dismissal under its key", () => {
+  const unit: TitleUnit = {
+    key: "Heat", kind: "movie", relative: "Heat", sampleFiles: ["Heat/Heat.mkv"], nfoFiles: ["Heat/movie.nfo"],
+  };
+  const suggestions: Record<string, LibrarySuggestion> = { other: scanMiss("movie") };
+  const bound = { Heat: { type: "movie", id: "tt0113277", source: "user" as const } };
+  const remembered = rememberUnmatch(bound, {}, suggestions, unit, "abc123");
+  assert.equal(suggestions.Heat, undefined, "the input is not changed");
+  assert.equal(remembered.Heat?.dismissed, true);
+  assert.equal(remembered.Heat?.nfo, "abc123");
+  assert.equal(remembered.other, suggestions.other);
+
+  assert.equal(rememberUnmatch(bound, bound, suggestions, unit, "abc123"), suggestions,
+    "a binding left on the unit keeps the old proposal state");
+  const episode = { "Heat/Heat.mkv": bound.Heat };
+  assert.equal(rememberUnmatch(episode, {}, suggestions, unit), suggestions,
+    "a title that had no match of its own was not turned down");
+});
+
 test("a weak hit is no suggestion and a fruitless search is remembered", () => {
   const parsed = parseMediaPath("Nazev filmu (2024)");
   const weak = pickSuggestion([scoreHit(parsed, { id: "tt9", type: "movie", name: "Something else entirely" })]);
@@ -990,6 +1421,30 @@ test("the prune drops the rows strictly inside a series unit, and a movie unit k
   };
   assert.deepEqual(staleScanRecordKeys(meta, units, here), ["lib_aaaaaaaa/Shows/Ted/01 serie"],
     "only the unlocked automatic rows inside the series go");
+
+  const file = (relative: string): FoundFile => ({ relative, size: 1, modified: "2026-01-01T00:00:00.000Z" });
+  const row = (id: string): LibraryMetaRecord => ({ type: "movie", id, source: "scan", locked: false });
+  const split = titleUnits(["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv", "Numbers/01-One.mkv", "Numbers/02-Two.mkv"].map((name) => file(`lib_aaaaaaaa/${name}`)));
+  assert.deepEqual(
+    staleScanRecordKeys({ "lib_aaaaaaaa/Dune": row("tt1"), "lib_aaaaaaaa/Numbers": row("tt2"), "lib_aaaaaaaa/Gone": row("tt3") }, split, here),
+    [], "split folders are reconciled before the run instead of by final pruning");
+});
+
+test("an unbound series keeps automatic episode rows until the show itself is bound", () => {
+  const units: TitleUnit[] = [
+    { key: "lib_aaaaaaaa/Drop/Show", kind: "series", relative: "Drop/Show", sampleFiles: [] },
+  ];
+  const here = new Set(["lib_aaaaaaaa"]);
+  const episode: LibraryMetaRecord = { type: "series", id: "tt-show", source: "scan", locked: false };
+  assert.deepEqual(staleScanRecordKeys({ "lib_aaaaaaaa/Drop/Show/S01E01.mkv": episode }, units, here), []);
+  assert.deepEqual(staleScanRecordKeys({
+    "lib_aaaaaaaa/Drop/Show": { type: "series", id: "tt-show", source: "scan", locked: false },
+    "lib_aaaaaaaa/Drop/Show/S01E01.mkv": episode,
+  }, units, here), ["lib_aaaaaaaa/Drop/Show/S01E01.mkv"]);
+  assert.deepEqual(staleScanRecordKeys({
+    "lib_aaaaaaaa/Drop": { type: "series", id: "tt-show", source: "user" },
+    "lib_aaaaaaaa/Drop/Show/S01E01.mkv": episode,
+  }, units, here), ["lib_aaaaaaaa/Drop/Show/S01E01.mkv"], "an ancestor binding covers the show");
 });
 
 test("binding a folder drops the automatic records inside it and keeps a person's", () => {
@@ -1066,6 +1521,76 @@ test("the whole name is scored, so a localized title meets its own spelling", ()
   assert.ok(hit.titleSimilarity >= 0.95, `expected a near-exact name, got ${hit.titleSimilarity}`);
   assert.ok(hit.score >= 95, `expected a high score, got ${hit.score}`);
   assert.equal(hit.autoEligible, true, "the whole title won the comparison, not a weaker half");
+});
+
+test("the name cut out of a bilingual title is only a half", () => {
+  const parsed = parseUnit(only(["Alita - Bojový Anděl/Alita - Bojový Anděl.mkv"]));
+  const short = scoreHit(parsed, meta("Alita", 2019, "movie", "tt-short"), "movie");
+  assert.equal(short.sideMatch, true);
+  assert.equal(autoAccept([short]), undefined, "the half alone does not bind a film named just Alita");
+
+  const full = scoreHit(parsed, {
+    id: "tt-alita", type: "movie", name: "Alita: Bojový anděl", originalTitle: "Alita: Battle Angel", releaseInfo: "2019",
+  }, "movie");
+  assert.equal(autoAccept([full])?.item.id, "tt-alita", "both halves still name the whole film");
+});
+
+test("files inside a folder can contradict the candidate year or installment", () => {
+  const heat = only(["Heat (1995)/Heat.2021.mkv"]);
+  const heat1995 = againstFiles(heat, scoreHit(parseUnit(heat), meta("Heat", 1995, "movie", "tt-1995"), "movie"));
+  assert.equal(heat1995.fileConflict, "year");
+  assert.equal(heat1995.autoEligible, false);
+  assert.equal(pickSuggestion([heat1995])?.reason, "year");
+  const heat2021 = againstFiles(heat, scoreHit(parseUnit(heat), meta("Heat", 2021, "movie", "tt-2021"), "movie"));
+  assert.equal(autoAccept([heat1995, heat2021]), undefined, "neither year can bind the self-contradicting folder");
+
+  const rocky = only(["Rocky/Rocky.II.mkv"]);
+  const rockyOne = againstFiles(rocky, scoreHit(parseUnit(rocky), meta("Rocky", 1976, "movie", "tt-rocky"), "movie"));
+  assert.equal(rockyOne.fileConflict, "part");
+  assert.equal(autoAccept([rockyOne]), undefined);
+  assert.equal(pickSuggestion([rockyOne])?.reason, "part");
+
+  const dune = titleUnits(["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv"].map(file));
+  assert.equal(dune.length, 2, "two Dune films are separate title units");
+  for (const [unit, year, id] of [[dune[0]!, 1984, "tt-dune-old"], [dune[1]!, 2021, "tt-dune-new"]] as const) {
+    const hit = scoreHit(parseUnit(unit), meta("Dune", year, "movie", id), "movie");
+    assert.equal(againstFiles(unit, hit), hit);
+    assert.equal(autoAccept([hit])?.item.id, id, "each file binds its own Dune film");
+  }
+});
+
+test("a lone letter among release words is no installment", () => {
+  const unit: TitleUnit = { key: "Danska divka", kind: "movie", relative: "Danska divka", sampleFiles: ["Danska divka/Danska-divka-2015-tit-cz-v-obraze.avi"] };
+  const hit = scoreHit(parseUnit(unit), { id: "tt0810819", type: "movie", name: "Dánská dívka", releaseInfo: "2015" }, "movie");
+  assert.equal(againstFiles(unit, hit), hit);
+});
+
+test("a file named differently from its folder and CD halves do not create conflicts", () => {
+  const iceAge = only(["Doba ledova 4/Ice.Age.Continental.Drift.mkv"]);
+  const iceAgeHit = scoreHit(parseUnit(iceAge), {
+    id: "tt-ice-age", type: "movie", name: "Ice Age: Continental Drift", originalTitle: "Doba ledova 4", releaseInfo: "2012",
+  }, "movie");
+  assert.equal(againstFiles(iceAge, iceAgeHit), iceAgeHit);
+  assert.equal(autoAccept([againstFiles(iceAge, iceAgeHit)])?.item.id, "tt-ice-age");
+
+  const saw = only(["Saw III/Saw.III.CD1.avi", "Saw III/Saw.III.CD2.avi"]);
+  const sawHit = scoreHit(parseUnit(saw), meta("Saw III", 2006, "movie", "tt-saw-3"), "movie");
+  assert.equal(againstFiles(saw, sawHit), sawHit);
+  assert.equal(autoAccept([againstFiles(saw, sawHit)])?.item.id, "tt-saw-3");
+});
+
+test("a file's yearTitle agrees with the candidate that carries that year in its name", () => {
+  const unit: TitleUnit = {
+    key: "Wonder Woman", kind: "movie", relative: "Wonder Woman",
+    sampleFiles: ["Wonder Woman/Wonder.Woman.1984.mkv"],
+  };
+  const named = scoreHit(parseMediaPath("Wonder Woman"), meta("Wonder Woman 1984", 2020, "movie", "tt-ww-1984"), "movie");
+  assert.equal(againstFiles(unit, named), named);
+
+  const plain = scoreHit(parseMediaPath("Wonder Woman"), meta("Wonder Woman", 2020, "movie", "tt-ww"), "movie");
+  const checked = againstFiles(unit, plain);
+  assert.equal(checked.fileConflict, "year");
+  assert.equal(checked.autoEligible, false);
 });
 
 test("a localized name that states the part is agreement, not a conflict", () => {
@@ -1629,6 +2154,42 @@ test("the stale rows of a finished scan are the same from the units' keys as fro
     staleSuggestionKeys(suggestions, units, here),
     keys.filter((key) => reachable(key) && (insideSeries(key) || !units.some((item) => isPathWithin(key, item.key)))),
   );
-  const meta = Object.fromEntries(keys.map((key) => [key, { type: "movie", id: "tt1", source: "scan" } as LibraryMetaRecord]));
-  assert.deepEqual(staleScanRecordKeys(meta, units, here), keys.filter((key) => reachable(key) && insideSeries(key)));
+  const meta = Object.fromEntries(keys.map((key) => [key, { type: "series", id: "tt1", source: "scan" } as LibraryMetaRecord]));
+  const bound = units.filter((item) => item.kind === "series" && knownTitleOf(item.key, meta)?.id);
+  assert.deepEqual(staleScanRecordKeys(meta, units, here), keys.filter((key) =>
+    reachable(key) && bound.some((item) => item.key !== key && isPathWithin(key, item.key))));
+});
+
+test("a dismissed loose episode leaves the show of its folder a proposal", () => {
+  const units = titleUnits(["Blue/Blue.S01E01.mkv", "Blue/Blue.S01E02.mkv"].map(file));
+  const rows = { "Blue/Blue.S01E01.mkv": scanMiss("series", undefined, true) };
+  assert.equal(reconcileUnits({}, rows, units).suggestions.Blue?.reopened, true);
+  const bound: Record<string, LibraryMetaRecord> = { Blue: { type: "series", id: "tt1", source: "scan" } };
+  assert.equal(reconcileUnits(bound, rows, units).changed, false);
+});
+
+test("the automatic match of a folder that was split does not cover its episodes", () => {
+  const units = titleUnits(["Drop/Blue.S01E01.mkv", "Drop/Blue.S01E02.mkv", "Drop/Heat.1995.mkv"].map(file));
+  const records: Record<string, LibraryMetaRecord> = { Drop: { type: "series", id: "tt-red", source: "scan", locked: false } };
+  assert.equal(knownTitleForUnit(unitFor("Drop/Blue.S01E01.mkv", units), records, "Drop/Blue.S01E01.mkv"), undefined);
+});
+
+test("one episode in a folder called Extras is a show beside the film", () => {
+  const units = titleUnits(["Heat/Heat.1995.mkv", "Heat/Extras/Extras.S01E01.mkv"].map(file));
+  assert.deepEqual(units.map((unit) => unit.kind).sort(), ["movie", "series"]);
+  assert.equal(unitFor("Heat/Heat.1995.mkv", units)?.kind, "movie");
+});
+
+test("an automatic episode row stays below a show folder bound as a film", () => {
+  const units: TitleUnit[] = [{ key: "lib_aaaaaaaa/Heat", kind: "series", relative: "lib_aaaaaaaa/Heat", sampleFiles: ["lib_aaaaaaaa/Heat/a.S01E01.mkv"] }];
+  const records: Record<string, LibraryMetaRecord> = {
+    "lib_aaaaaaaa/Heat": { type: "movie", id: "tt1", source: "scan" },
+    "lib_aaaaaaaa/Heat/a.S01E01.mkv": { type: "series", id: "tt2", source: "scan" },
+  };
+  assert.deepEqual(staleScanRecordKeys(records, units, new Set(["lib_aaaaaaaa"])), []);
+});
+
+test("an id behind the episode number is read", () => {
+  const name = "Blue.S01E02.Pilot.{imdb-tt1234567}.mkv";
+  assert.equal(parseUnit({ key: name, kind: "series", relative: name, sampleFiles: [name] }).providerHints?.imdb, "tt1234567");
 });

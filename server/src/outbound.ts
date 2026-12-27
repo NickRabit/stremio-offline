@@ -573,6 +573,12 @@ export class OutboundGuard {
       }));
   }
 
+  /** Time this host is still refused by an open breaker. */
+  closedFor(host: string): number {
+    const entry = this.hosts.get(host);
+    return entry?.state === "open" ? Math.max(0, entry.openUntil - this.now()) : 0;
+  }
+
   /** Closes the breakers the outage opened; a host that was dead before it stays out. */
   closeAfterOutage(since: number): void {
     for (const entry of this.hosts.values()) {

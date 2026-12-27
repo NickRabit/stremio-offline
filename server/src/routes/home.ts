@@ -22,7 +22,7 @@ import { libraryFor, libraryPath, libraryPathOpen, libraryVisible, parseLibraryP
 import { isPathWithin, isVideo, type BrowseItem } from "../library.js";
 import type { LibraryRights } from "../library-rights.js";
 import type { LibraryMetaStore } from "../library-meta-store.js";
-import { artworkBindingKey, knownTitleEntry, type LibraryMetaRecord } from "../library-match.js";
+import { artworkBindingKey, knownEntryForPath, type LibraryMetaRecord, type TitleUnit } from "../library-match.js";
 import type { LibrarySeenStore } from "../library-seen.js";
 import { itemAvailability, itemVisible, listPoster, readableBy, sortItems, type ListStore, type StoredList, type StoredListItem } from "../lists.js";
 import type { ListSync } from "../list-sync.js";
@@ -133,6 +133,7 @@ export interface HomeDeps extends RouteContext {
   markersOf(data: UserData): Record<string, WatchedMarker>;
   progressOf(data: UserData): Record<string, StoredProgress>;
   metaStore: LibraryMetaStore;
+  libraryUnits(options?: { stale?: boolean }): Promise<TitleUnit[]>;
   facts?: TitleFactsStore;
   tmdbOf?: (kind: "movie" | "series", imdb: string) => number | null | undefined;
   hasTmdbKey?: () => boolean;
@@ -227,7 +228,7 @@ const shuffleOf = (raw: unknown): number => {
 };
 
 export function registerHomeRoutes(app: express.Application, deps: HomeDeps): HomeBuilder {
-  const { store, currentUser, requireAccess, lists, listSync, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, rights, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
+  const { store, currentUser, requireAccess, lists, listSync, listLocalTitles, remoteLibraries, matchingItems, personal, nestedHidden, remotePersonal, authorityOf, completedJobs, newEpisodes, describeLibraryPath, libraryKey, libraryUnits, locateFileArtwork, locateFolderArtworkPair, thumbUrl, scheduleFileArtwork, scheduleFolderArtwork, wirePath, prefsOf, dataOf, markersOf, progressOf, metaStore, facts, tmdbOf, hasTmdbKey, seen, rights, suggestionRows, now = Date.now, homeLookupDeadlineMs = HOME_LOOKUP_DEADLINE_MS, becauseDeadlineMs = HOME_BECAUSE_DEADLINE_MS, imdbOfTmdb, learnImdbOfTmdb } = deps;
   /** The other id a film is known by, for the watched-film set's unwatched rows. */
   const filmAliases = (id: string): string[] => {
     const tmdb = /^tmdb:([1-9]\d*)$/.exec(id);
@@ -756,6 +757,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
   const enrichResumeArtwork = async (req: express.Request, items: ResumeCard[]): Promise<ResumeCard[]> => {
     const deadline = Date.now() + homeLookupDeadlineMs;
     const records = metaStore.qualifiedMeta();
+    const units = () => libraryUnits({ stale: true });
     return mapBounded(items, 4, async (item) => {
       const identity: ResumeIdentity | undefined = item.kind === "resume-file" || item.kind === "remote"
         ? item.identity
@@ -763,7 +765,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
           ? { type: item.type, id: item.id }
           : undefined;
       if (!identity) return item;
-      const bound = item.kind !== "remote" && item.path ? knownTitleEntry(libraryKey(item.path), records) : undefined;
+      const bound = item.kind !== "remote" && item.path ? await knownEntryForPath(libraryKey(item.path), records, units) : undefined;
       const boundKey = bound ? artworkBindingKey(bound, identity) : undefined;
       const art = await personal.titleArtwork(req, identity, {
         ...(boundKey ? { boundKey } : {}),
@@ -786,6 +788,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
 
   const completedRow = async (req: express.Request, viewer: Viewer): Promise<HomeRow> => {
     const libraries = store.libraries();
+    const units = () => libraryUnits({ stale: true });
     const jobs = completedJobs()
       .filter((job) => job.ownerUserId === viewer.id && job.status === "completed")
       .sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? "") || a.id.localeCompare(b.id))
@@ -798,17 +801,15 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
       const item = await describeLibraryPath(key);
       if (!item || item.kind !== "file") return undefined;
       const { poster, wide } = await fileArtwork(key, wirePath(key));
-      const bound = knownTitleEntry(key, metaStore.qualifiedMeta());
+      const bound = await knownEntryForPath(key, metaStore.qualifiedMeta(), units);
       const seriesPath = bound?.record.type === "series" && bound.key !== key && parseLibraryPath(bound.key)?.relative
         ? wirePath(bound.key)
         : undefined;
-      return { job, item, key, poster, wide, seriesPath };
+      return { job, item, key, poster, wide, seriesPath, bound };
     }));
-    const records = metaStore.qualifiedMeta();
     const prepared = resolved
       .filter((entry): entry is NonNullable<typeof entry> => entry !== undefined)
-      .map(({ job, item, key, poster, wide, seriesPath }) => {
-        const bound = knownTitleEntry(key, records);
+      .map(({ job, item, key, poster, wide, seriesPath, bound }) => {
         const card: HomeCard = {
           kind: "completed", key, title: job.title || item.label, path: wirePath(key),
           completedAt: job.completedAt ?? item.modified,
@@ -902,6 +903,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
    *  episode of a bound show collapses into the show's one card, kept on the newest file. */
   const recentRow = async (req: express.Request, viewer: Viewer): Promise<HomeRow> => {
     const libraries = store.libraries();
+    const units = () => libraryUnits({ stale: true });
     const ids = libraries
       .filter((library) => library.enabled && !library.unreachable && libraryVisible(library, viewer) && showsOnHome(library.id, libraries))
       .map((library) => library.id);
@@ -916,7 +918,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     // The index is newest first, so the first file of a group is its newest and the card.
     const kept = new Map<string, (typeof described)[number]>();
     for (const row of described) {
-      const bound = knownTitleEntry(row.key, records);
+      const bound = await knownEntryForPath(row.key, records, units);
       const group = bound?.record.type === "series" ? bound.key : row.key;
       if (kept.has(group)) continue;
       kept.set(group, row);
@@ -924,7 +926,7 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
     const bounded = boundCards([...kept.values()]);
     const titleArtworkDeadline = Date.now() + homeLookupDeadlineMs;
     const cards = await mapBounded(bounded.items, 4, async ({ entry, key, item }) => {
-      const bound = knownTitleEntry(key, records);
+      const bound = await knownEntryForPath(key, records, units);
       const series = bound?.record.type === "series" ? bound.record : undefined;
       const seriesPath = bound?.record.type === "series" && bound.key !== key && parseLibraryPath(bound.key)?.relative
         ? wirePath(bound.key)

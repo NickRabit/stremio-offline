@@ -1,6 +1,7 @@
 import { searchAll } from "./addons.js";
-import { parseMediaName, titleVariants, type ParsedMedia } from "./library-parse.js";
-import { AUTO_ACCEPT_MIN_SCORE, normalizeTitle, scoreHit, SUGGESTION_MIN_SCORE, type TitleKind } from "./library-match.js";
+import { parseMediaName, titleVariants, withYear, type ParsedMedia } from "./library-parse.js";
+import { AUTO_ACCEPT_MIN_SCORE, NAMESAKE_DOMINANCE, NAMESAKE_MIN_VOTES, normalizeTitle, scoreHit, SUGGESTION_MIN_SCORE, votesOf, type TitleKind } from "./library-match.js";
+import { normalizeLanguage } from "./language.js";
 import { log as serverLog } from "./logger.js";
 import type { MediaInfo } from "./naming.js";
 import { tmdbExternalIdResult, tmdbGallery, tmdbSearch, type TmdbConfig, type TmdbExternalIdResult } from "./tmdb.js";
@@ -13,8 +14,10 @@ export interface LibraryCandidate {
 }
 
 export interface CandidateSearchOptions {
+  /** A name already parsed from the file or remote item. */
+  parsed?: ParsedMedia;
   /** Set when a provider failed rather than answered. */
-  outcome?: { failed: boolean };
+  outcome?: { failed: boolean; refused?: boolean };
   /** The query comes from a file's contents, which are kept out of the log. */
   quiet?: boolean;
 }
@@ -40,7 +43,7 @@ export interface LibraryCandidatesDeps {
   tmdb: () => TmdbConfig | undefined;
   /** Every configured addon; only the Cinemeta one is ever searched. */
   addons: () => AddonRecord[];
-  searchTmdb?: (kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean }) => Promise<MetaItem[]>;
+  searchTmdb?: (kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean; refused?: boolean }) => Promise<MetaItem[]>;
   searchCinemeta?: (addons: AddonRecord[], query: string, kind: TitleKind, outcome?: { failed: boolean }) => Promise<MetaItem[]>;
   externalId?: (kind: TitleKind, tmdbId: number, config: TmdbConfig) => Promise<TmdbExternalIdResult>;
   gallery?: (kind: TitleKind, id: string, config: TmdbConfig) => Promise<NonNullable<MediaInfo["gallery"]>>;
@@ -79,7 +82,7 @@ export class LibraryCandidates implements LibraryCandidateSource {
     return configured?.apiKey ? { ...configured, language } : undefined;
   }
 
-  private searchTmdbOf(kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean }): Promise<MetaItem[]> {
+  private searchTmdbOf(kind: TitleKind, query: string, config: TmdbConfig, year?: number, outcome?: { failed: boolean; refused?: boolean }): Promise<MetaItem[]> {
     const search = this.deps.searchTmdb ?? ((type, text, cfg, when, result) =>
       tmdbSearch(type, text, cfg, undefined, { ...(when != null ? { year: when } : {}), ...(result ? { outcome: result } : {}) }));
     return search(kind, query, config, year, outcome);
@@ -113,24 +116,27 @@ export class LibraryCandidates implements LibraryCandidateSource {
     query: string, kind: TitleKind, year: number | undefined, language: string, extraQueries: string[] = [], options: CandidateSearchOptions = {},
   ): Promise<LibraryCandidate[]> {
     const trimmed = query.trim();
-    if (!trimmed) return [];
+    if (!trimmed && !options.parsed) return [];
     const extras = extraQueries.map((extra) => extra.trim()).filter(Boolean);
     // The query is a typed title, not a path: a " / " in it is a separator, not a folder.
     const parsed: ParsedMedia = {
-      ...parseMediaName(trimmed),
-      ...(year != null ? { year } : {}),
+      ...(options.parsed ? options.parsed : withYear(parseMediaName(trimmed), year)),
       // One name kept beside the title is the file the folder holds; scoring reads it as a
       // half of the name, so it may propose a candidate but never bind one on its own.
       ...(extras.length === 1 ? { fileTitle: extras[0]! } : {}),
     };
-    const queries = titleVariants(parsed).map((variant) => variant.text);
-    const searchQueries = queries.length ? [...queries] : [trimmed];
-    const seen = new Set(searchQueries.map((text) => normalizeTitle(text)));
+    const variants = titleVariants(parsed);
+    const searchQueries = variants.length
+      ? variants.map((variant) => ({ text: variant.text, yearTitle: variant.yearTitle === true }))
+      : [{ text: parsed.title || parsed.query || trimmed, yearTitle: false }];
+    if (!searchQueries[0]!.text) return [];
+    const searchYear = parsed.year;
+    const seen = new Set(searchQueries.map((query) => normalizeTitle(query.text)));
     for (const extra of extras) {
       const key = normalizeTitle(extra);
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      searchQueries.push(extra);
+      searchQueries.push({ text: extra, yearTitle: false });
     }
 
     const scoreOf = (candidates: LibraryCandidate[]) =>
@@ -140,9 +146,21 @@ export class LibraryCandidates implements LibraryCandidateSource {
 
     const config = this.tmdbConfig(language);
     if (config) {
-      const ask = async (text: string, when?: number): Promise<LibraryCandidate[]> => {
+      // The question that first brought each candidate, for asking the same one in English.
+      const sources = new Map<string, { text: string; year?: number }>();
+      const ask = async (
+        text: string,
+        when?: number,
+        searchConfig: TmdbConfig = config,
+      ): Promise<LibraryCandidate[]> => {
+        const result: { failed: boolean; refused?: boolean } = { failed: false };
         try {
-          const items = await this.searchTmdbOf(kind, text, config, when, options.outcome);
+          const items = await this.searchTmdbOf(kind, text, searchConfig, when, result);
+          if (result.refused) {
+            if (options.outcome) options.outcome.refused = true;
+          } else if (result.failed) {
+            if (options.outcome) options.outcome.failed = true;
+          }
           return items.map((item) => ({ item, provider: "tmdb" as const }));
         } catch (error) {
           if (options.outcome) options.outcome.failed = true;
@@ -152,15 +170,56 @@ export class LibraryCandidates implements LibraryCandidateSource {
       };
       let merged: LibraryCandidate[] = [];
       let best = 0;
-      for (const text of searchQueries) {
-        let found = year != null ? await ask(text, year) : await ask(text);
-        if (year != null && !found.some((candidate) => scoreHit(parsed, candidate.item, kind).score >= SUGGESTION_MIN_SCORE)) {
+      for (const query of searchQueries) {
+        const text = query.text;
+        const when = query.yearTitle ? undefined : searchYear;
+        let found = when != null ? await ask(text, when) : await ask(text);
+        for (const candidate of found) {
+          if (!sources.has(candidate.item.id)) sources.set(candidate.item.id, { text, ...(when == null ? {} : { year: when }) });
+        }
+        if (searchYear != null && !query.yearTitle
+          && !found.some((candidate) => scoreHit(parsed, candidate.item, kind).score >= SUGGESTION_MIN_SCORE)) {
           // The year may be wrong, or belong to a different release of the same name.
-          found = dedupe([...found, ...await ask(text)]);
+          const withoutYear = await ask(text);
+          for (const candidate of withoutYear) {
+            if (!sources.has(candidate.item.id)) sources.set(candidate.item.id, { text });
+          }
+          found = dedupe([...found, ...withoutYear]);
         }
         merged = dedupe([...merged, ...found]);
         best = scoreOf(merged);
         if (best >= AUTO_ACCEPT_MIN_SCORE) break;
+      }
+      // TMDB finds a film by its English name and answers with the localized one, which then does
+      // not look like the file's. One more request, only where it can change the answer.
+      if (merged.length && normalizeLanguage(config.language) !== "en") {
+        let question: { text: string; year?: number } | undefined;
+        if (best < AUTO_ACCEPT_MIN_SCORE) {
+          question = sources.values().next().value;
+        } else if (parsed.year == null) {
+          const scored = merged.map((candidate) => ({ candidate, hit: scoreHit(parsed, candidate.item, kind) }));
+          const top = scored.reduce((known, entry) => entry.hit.score > known.hit.score ? entry : known);
+          const bestVotes = votesOf(top.candidate.item);
+          const betterKnown = scored
+            .filter((entry) => {
+              const votes = votesOf(entry.candidate.item);
+              return entry.candidate.item.id !== top.candidate.item.id
+                && entry.hit.score < AUTO_ACCEPT_MIN_SCORE
+                && votes >= NAMESAKE_MIN_VOTES && votes >= NAMESAKE_DOMINANCE * bestVotes;
+            })
+            .sort((left, right) => votesOf(right.candidate.item) - votesOf(left.candidate.item))[0];
+          question = betterKnown ? sources.get(betterKnown.candidate.item.id) : undefined;
+        }
+        if (question) {
+          const english = await ask(question.text, question.year, { ...config, language: "en-US" });
+          const names = new Map(english.map((candidate) => [candidate.item.id, candidate.item.name]));
+          merged = merged.map((candidate) => {
+            const name = names.get(candidate.item.id);
+            if (!name || name === candidate.item.name || name === candidate.item.originalTitle) return candidate;
+            return { ...candidate, item: { ...candidate.item, englishTitle: name } };
+          });
+          best = scoreOf(merged);
+        }
       }
       if (best >= SUGGESTION_MIN_SCORE) return ranked(merged);
       this.log("DEBUG", "TMDB offered no plausible candidate, trying Cinemeta", { provider: "tmdb", kind, ...(options.quiet ? {} : { query: trimmed }), best });
@@ -168,7 +227,8 @@ export class LibraryCandidates implements LibraryCandidateSource {
 
     let merged: LibraryCandidate[] = [];
     let best = 0;
-    for (const text of searchQueries) {
+    for (const query of searchQueries) {
+      const text = query.text;
       merged = dedupe([...merged, ...await this.searchCinemetaOf(text, kind, options)]);
       best = scoreOf(merged);
       if (best >= AUTO_ACCEPT_MIN_SCORE) break;
