@@ -1305,7 +1305,7 @@ const fourKInfo = {
   duration: 3600,
   video: {
     codec: "hevc", width: 3840, height: 2160, profile: "Main 10",
-    pixelFormat: "yuv420p10le", transfer: "smpte2084",
+    pixelFormat: "yuv420p10le", transfer: "smpte2084", frameRate: 23.976,
   },
   audio: { codec: "eac3", channels: 6 },
   audioTracks: [{ index: 0, codec: "eac3", channels: 6 }],
@@ -1331,6 +1331,7 @@ test("a direct HDR source reports its chapters and the streams the player receiv
   assert.deepEqual(started.playing, {
     resolution: 2160,
     hdr: "hdr10",
+    frameRate: 23.976,
     videoCodec: "hevc",
     audioCodec: "eac3",
     audioChannels: 6,
@@ -1352,6 +1353,7 @@ test("a 720p transcode reports the scaled SDR H.264 and stereo AAC output", asyn
   assert.equal(started.mode, "transcode");
   assert.deepEqual(started.playing, {
     resolution: 720,
+    frameRate: 23.976,
     videoCodec: "h264",
     audioCodec: "aac",
     audioChannels: 2,

@@ -153,6 +153,8 @@ export interface PlaybackFacts {
   /** `videoResolutionClass` of what is played: 2160, 1440, 1080, 720, 576, 480, 360 or a rounded line count. */
   resolution?: number;
   hdr?: "dolbyVision" | "hdr10" | "hlg";
+  /** Pictures a second, for a client that switches the television to them. */
+  frameRate?: number;
   videoCodec?: string;
   audioCodec?: string;
   audioChannels?: number;
@@ -1660,6 +1662,7 @@ export class PlaybackManager {
           : videoCopied && video?.transfer === "arib-std-b67"
             ? { hdr: "hlg" as const }
             : {}),
+      ...(video?.frameRate ? { frameRate: video.frameRate } : {}),
       ...((videoCopied ? video?.codec : "h264") ? { videoCodec: videoCopied ? video?.codec : "h264" } : {}),
       ...(audio
         ? audioCopied

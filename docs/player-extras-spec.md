@@ -247,6 +247,9 @@ Size: web **S**, TV **S–M**.
   - It reaches the web as `session.playing.hdr` (`web/src/types.ts:622`) and
     the TV through `PlayerBadges.kt:29`.
   - A transcode outputs SDR, so the flag is correctly absent there.
+  - `playing.frameRate` is the picture's rate, rounded to a usual one (23.976, 24,
+    25, ...). It is absent when the file keeps to none. A client uses it to switch
+    the television.
 - **Per-account preferences:**
   - Stored in `UserPrefs` (`server/src/store.ts:100-130`) and listed in
     `PERSONAL_SETTINGS` (`server/src/users.ts:287-298`).

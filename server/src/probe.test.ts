@@ -4,7 +4,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { chaptersFrom, codecTag, dolbyVisionProfile, hasDolbyVisionEnhancementLayer, hasDolbyVisionSideData, looksUnreachable, pickVariant, playlistArgsFrom, probe } from "./probe.js";
+import { chaptersFrom, codecTag, dolbyVisionProfile, frameRate, hasDolbyVisionEnhancementLayer, hasDolbyVisionSideData, looksUnreachable, pickVariant, playlistArgsFrom, probe } from "./probe.js";
 
 test("the picky segment options are passed only to a build that has them", () => {
   assert.deepEqual(
@@ -14,6 +14,20 @@ test("the picky segment options are passed only to a build that has them", () =>
   // An older FFmpeg dies on an option it does not know, so it must be left out entirely.
   assert.deepEqual(playlistArgsFrom("  -allowed_extensions <string>"), ["-allowed_extensions", "ALL"]);
   assert.deepEqual(playlistArgsFrom(""), ["-allowed_extensions", "ALL"]);
+});
+
+test("the frame rate is one of the usual ones, or none when the pictures come unevenly", () => {
+  const told = (avg_frame_rate?: string, r_frame_rate?: string) => frameRate({ avg_frame_rate, r_frame_rate });
+  assert.equal(told("24000/1001", "24000/1001"), 23.976);
+  assert.equal(told("24/1"), 24);
+  assert.equal(told("25/1", "50/1"), 25);
+  // What some programs write instead of 24000/1001 and 30000/1001.
+  assert.equal(told("2997/125", "2997/125"), 23.976);
+  assert.equal(told("19001/634"), 29.97);
+  assert.equal(told("0/0", "25/1"), 25);
+  assert.equal(told("17/1", "120/1"), undefined);
+  assert.equal(told("0/0", "0/0"), undefined);
+  assert.equal(frameRate(undefined), undefined);
 });
 
 test("a dead connection or a server error is recognised as unreachable", () => {

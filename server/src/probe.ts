@@ -31,6 +31,8 @@ export interface MediaInfo {
     profile?: string;
     pixelFormat?: string;
     transfer?: string;
+    /** Pictures a second, one of the usual rates; absent when the file keeps to none of them. */
+    frameRate?: number;
     dolbyVision?: boolean;
     dolbyVisionProfile?: number;
     dolbyVisionEnhancementLayer?: boolean;
@@ -56,6 +58,8 @@ interface ProbeStream {
   profile?: string;
   pix_fmt?: string;
   color_transfer?: string;
+  avg_frame_rate?: string;
+  r_frame_rate?: string;
   width?: number;
   height?: number;
   channels?: number;
@@ -172,6 +176,21 @@ export async function playlistArgs(binary: "ffprobe" | "ffmpeg") {
   return playlistArgsFrom(await help);
 }
 
+const FRAME_RATES = [23.976, 24, 25, 29.97, 30, 50, 59.94, 60, 100, 119.88, 120];
+
+/** The usual rate nearest to what the file says. A television switches to it, so a file whose
+ *  pictures come unevenly gets none rather than a guess. */
+export const frameRate = (stream?: Pick<ProbeStream, "avg_frame_rate" | "r_frame_rate">): number | undefined => {
+  for (const said of [stream?.avg_frame_rate, stream?.r_frame_rate]) {
+    const [pictures, seconds = 1] = (said ?? "").split("/").map(Number);
+    const rate = pictures / seconds;
+    if (!Number.isFinite(rate) || rate <= 0) continue;
+    const nearest = FRAME_RATES.reduce((best, item) => Math.abs(item - rate) < Math.abs(best - rate) ? item : best);
+    return Math.abs(nearest - rate) <= nearest * 0.005 ? nearest : undefined;
+  }
+  return undefined;
+};
+
 // ffprobe folds a dead connection and a dead server into the same kind of stderr line. When one
 // of these shows up, a second attempt against the same address is not going to end differently --
 // it is not worth the deep probe's 45 extra seconds.
@@ -246,6 +265,7 @@ async function inspect(input: string, limits: string[], timeout: number, stage: 
           profile: video.profile,
           pixelFormat: video.pix_fmt,
           transfer: video.color_transfer,
+          frameRate: frameRate(video),
           dolbyVision: hasDolbyVisionSideData(video),
           dolbyVisionProfile: dolbyVisionProfile(video),
           dolbyVisionEnhancementLayer: hasDolbyVisionEnhancementLayer(video),

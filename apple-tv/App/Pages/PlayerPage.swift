@@ -62,7 +62,8 @@ struct PlayerPage: View {
         .ignoresSafeArea()
         .task {
             let journal = session.client.journal
-            engine.prepares = { format, rate in await Display.match(format, rate, journal) }
+            // A repacked film does not say its frame rate; the server does.
+            engine.prepares = { [weak player] format, rate in await Display.match(format, rate ?? player?.descriptor["playing"]["frameRate"].double, journal) }
             engine.tells = { journal.note("WARN", $0, $1) }
             player.leave = { close() }
             player.renewed = { [weak player] order, heard, last in guard let player else { return nil }; return await titleOf(player)?.renewed(order, heard, last: last) }

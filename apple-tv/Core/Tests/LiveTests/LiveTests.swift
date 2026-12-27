@@ -92,6 +92,7 @@ import OfflineCore
             let transfer = told.first.flatMap { CMFormatDescriptionGetExtension($0.0, extensionKey: kCMFormatDescriptionExtension_TransferFunction) } as? String
             XCTAssertEqual(transfer == kCMFormatDescriptionTransferFunction_SMPTE_ST_2084_PQ as String, hdr, path)
             XCTAssertEqual(told.first?.1, rate, path)
+            XCTAssertEqual(player.descriptor["playing"]["frameRate"].double, 24, "\(path): the server knows the rate")
             await player.close()
         }
     }
