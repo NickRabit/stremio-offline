@@ -13,7 +13,7 @@ import { LibraryTitleDetail } from "./LibraryTitleDetail";
 import { namedTitle, tvRequest } from "./live-tv";
 import { orderSources, sourceIdentity } from "./library-detail-sources";
 import { useLibrarySources } from "./library-sources";
-import { episodeFacts, isOfTitle, useSeasonFacts, type CatalogueEpisodes } from "./season-facts";
+import { episodeFacts, isOfTitle, useSeasonFacts, useSeasonPosters, type CatalogueEpisodes } from "./season-facts";
 import { sourceProgressOwner, versionSavedRow } from "./source-progress";
 import { TitleChips } from "./TitleChips";
 import { FollowChip } from "./title-follow";
@@ -447,8 +447,9 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const catalogueVideos = enrichment.meta?.videos ?? NO_VIDEOS;
   const seasonFactsWanted = !child && Boolean(episodes) && bound?.type === "series" && Boolean(titleExtras.extras);
   const seasonFacts = useSeasonFacts(bound?.id, catalogueVideos, episode ? item.season : null, seasonFactsWanted);
-  const catalogueEpisodes = bound?.type === "series" && enrichment.meta
-    ? { id: bound.id, videos: catalogueVideos, facts: seasonFactsWanted, chosen: { season: episode ? item.season : null, facts: seasonFacts } } : null;
+  const seasonPosters = useSeasonPosters(titleExtras.extras);
+  const catalogueEpisodes = bound?.type === "series"
+    ? { id: bound.id, videos: catalogueVideos, facts: seasonFactsWanted, chosen: { season: episode ? item.season : null, facts: seasonFacts }, seasonPosters } : null;
   const chosenEpisodeSpoilersVisible = hideSpoilers !== true
     || watchState?.watched === true
     || (isFile && (item.progress?.position ?? 0) > 0);

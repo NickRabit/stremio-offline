@@ -164,6 +164,58 @@ describe("EpisodePicker", () => {
     expect(host.querySelector(".season-select")).not.toBeNull();
   });
 
+  it("gives a tile its focus back once, and never in a list opened later", async () => {
+    const seasonPosters = new Map([[1, "/season-1.jpg"], [2, "/season-2.jpg"]]);
+    const picker = (key: string, selected: string) => <Harness key={key} selected={selected} seasonPosters={seasonPosters}/>;
+    await act(async () => { root.render(picker("first", "/show/s01e01.mkv")); });
+    // The list redraws in place, so nothing is left to give back.
+    await click(host.querySelectorAll("[role='tab']")[1]!);
+    await act(async () => { (document.activeElement as HTMLElement | null)?.blur(); });
+    await act(async () => { root.render(picker("later", "/show/s02e01.mkv")); });
+    expect(host.querySelectorAll("[role='tab']")[1]!.getAttribute("aria-selected")).toBe("true");
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  describe("a season chosen in a list that is then drawn anew", () => {
+    const seasonPosters = new Map([[1, "/season-1.jpg"], [2, "/season-2.jpg"]]);
+    const tiles = () => [...host.querySelectorAll<HTMLButtonElement>("[role='tab']")];
+    let chosen: string;
+    const draw = async (key: string, posters?: ReadonlyMap<number, string>) => {
+      await act(async () => {
+        root.render(<EpisodePicker key={key} episodes={episodes} selectedKey={key} onPick={(next) => { chosen = next; }} loading={false}
+          season={null} onSeason={() => undefined} {...(posters ? { seasonPosters: posters } : {})}/>);
+      });
+    };
+    const strip = () => host.querySelector<HTMLElement>(".season-tiles")!;
+
+    it("takes no focus for a press that gave none", async () => {
+      await draw("/show/s01e01.mkv", seasonPosters);
+      strip().scrollLeft = 40;
+      // A press by touch, or any in Safari, leaves the focus where it was.
+      await click(tiles()[1]!);
+      await draw(chosen, seasonPosters);
+      expect(strip().scrollLeft).toBe(40);
+      expect(document.activeElement).toBe(document.body);
+    });
+
+    it("gives focus and place back once the tiles are there, unless the viewer moved on", async () => {
+      const elsewhere = document.body.appendChild(document.createElement("button"));
+      for (const movedOn of [false, true]) {
+        await draw("/show/s01e01.mkv", seasonPosters);
+        strip().scrollLeft = 40;
+        await act(async () => { tiles()[1]!.focus(); });
+        await click(tiles()[1]!);
+        await draw(chosen);
+        expect(tiles()).toHaveLength(0);
+        if (movedOn) elsewhere.focus();
+        await draw(chosen, seasonPosters);
+        expect(document.activeElement).toBe(movedOn ? elsewhere : tiles()[1]);
+        expect(strip().scrollLeft).toBe(40);
+      }
+      elsewhere.remove();
+    });
+  });
+
   it("keeps a long-running show or a mostly posterless one to the list alone", async () => {
     const many = Array.from({ length: 13 }, (_, index) => ({ key: `/s${index + 1}`, season: index + 1, episode: 1, title: `S${index + 1}` }));
     const posters = new Map(many.map((episode) => [episode.season, `/p${episode.season}.jpg`] as [number, string]));
