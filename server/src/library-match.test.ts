@@ -51,7 +51,7 @@ test("films named by a year keep a non-empty identity, while episodes keep their
   assert.match(second, /e2/);
   assert.notEqual(first, second);
   assert.deepEqual(keys(["Show.S01E01.mkv", "Show.S01E02.mkv"]), [
-    "movie:Show.S01E01.mkv", "movie:Show.S01E02.mkv",
+    "series:Show.S01E01.mkv", "series:Show.S01E02.mkv",
   ]);
 });
 
@@ -581,6 +581,87 @@ test("a series unit, a multi-film folder and an encode set read as they always d
   // An encode set keeps the folder's own name: there is no single film to add to it.
   const encodes = titleUnits(["Movie/Movie.mkv", "Movie/Movie 1080p.mkv"].map(file));
   assert.deepEqual(parseUnit(encodes[0]!), { title: "Movie", query: "Movie" });
+});
+
+test("a loose tagged video is a series, while bare numbers stay movies", () => {
+  assert.deepEqual(keys(["Show.S01E02.mkv"]), ["series:Show.S01E02.mkv"]);
+  assert.deepEqual(keys(["Show.1x02.mkv", "Heat.1995.mkv"]), [
+    "movie:Heat.1995.mkv", "series:Show.1x02.mkv",
+  ]);
+  assert.deepEqual(keys(["Show.02.mkv"]), ["movie:Show.02.mkv"]);
+  assert.deepEqual(
+    titleUnits([file("Show.S01E02.mkv")], "movie").map((unit) => `${unit.kind}:${unit.key}`),
+    ["movie:Show.S01E02.mkv"],
+    "a movie library still forces the kind",
+  );
+});
+
+test("an extras folder does not take a film's name or enter its samples", () => {
+  const files = ["Film (2010)/Film.2010.mkv", "Film (2010)/Extras/Making of.mkv"].map(file);
+  const units = titleUnits(files);
+  assert.deepEqual(units.map((unit) => `${unit.kind}:${unit.key}`), ["movie:Film (2010)"]);
+  assert.deepEqual(units[0]!.sampleFiles, ["Film (2010)/Film.2010.mkv"]);
+  assert.equal(unitFor("Film (2010)/Extras/Making of.mkv", units)?.key, "Film (2010)",
+    "the folder unit still covers the extra by path");
+
+  const collection = titleUnits([
+    "Collection/Heat.1995.mkv", "Collection/Ronin.1998.mkv", "Collection/Bonusové materiály/Reunion.mkv",
+  ].map(file));
+  assert.deepEqual(collection.map((unit) => `${unit.kind}:${unit.key}`).sort(), [
+    "movie:Collection/Heat.1995.mkv", "movie:Collection/Ronin.1998.mkv",
+  ]);
+  assert.equal(collection.some((unit) => unit.sampleFiles.some((sample) => sample.includes("Bonusové"))), false);
+  assert.equal(unitFor("Collection/Bonusové materiály/Reunion.mkv", collection), undefined,
+    "beside several films the extras belong to no title");
+});
+
+test("an Extras folder is only ignored beside a video of the parent folder", () => {
+  const show = titleUnits([
+    "Show/Season 1/Show.S01E01.mkv", "Show/Extras/Making of.mkv",
+  ].map(file));
+  assert.deepEqual(show.map((unit) => `${unit.kind}:${unit.key}`), ["series:Show"]);
+  assert.equal(show[0]!.sampleFiles.includes("Show/Extras/Making of.mkv"), true,
+    "a show without its own video keeps its extras");
+
+  const root = titleUnits([
+    "Extras/Season 1/Extras.S01E01.mkv",
+  ].map(file));
+  assert.deepEqual(root.map((unit) => `${unit.kind}:${unit.key}`), ["series:Extras"]);
+});
+
+test("episodes beside a film are separate only when the folder is not the show", () => {
+  const mixed = [
+    "Stažené/Show.S01E01.mkv", "Stažené/Show.S01E02.mkv", "Stažené/Heat.1995.mkv",
+  ];
+  assert.deepEqual(keys(mixed), [
+    "movie:Stažené/Heat.1995.mkv", "series:Stažené/Show.S01E01.mkv", "series:Stažené/Show.S01E02.mkv",
+  ]);
+  assert.deepEqual(keys([
+    "Show/Show.S01E01.mkv", "Show/Show.S01E02.mkv", "Show/Heat.1995.mkv",
+  ]), ["series:Show"], "a folder named for the show owns the film beside its episodes");
+  assert.deepEqual(keys([
+    "Stažené/Show.S01E01.mkv", "Stažené/Show.S01E02.mkv",
+  ]), ["series:Stažené"], "without another film the folder remains one series");
+  assert.deepEqual(keys([
+    "Stažené/Show.S01E01.mkv", "Stažené/Show.S01E02.mkv", "Stažené/Heat.mkv",
+  ]), ["series:Stažené"], "another name without a stated year is not a separate film proof");
+  assert.deepEqual(keys([
+    "Stažené/One.S01E01.mkv", "Stažené/Two.S01E02.mkv", "Stažené/Heat.1995.mkv",
+  ]), ["series:Stažené"], "the tagged episodes must share one show name");
+});
+
+test("tagged episodes in a film folder stay series units of their own", () => {
+  const units = titleUnits([
+    "Dump/Heat.1995.mkv", "Dump/Ronin.1998.mkv", "Dump/Show.S01E01.mkv",
+  ].map(file));
+  assert.deepEqual(units.map((unit) => `${unit.kind}:${unit.key}`).sort(), [
+    "movie:Dump/Heat.1995.mkv", "movie:Dump/Ronin.1998.mkv", "series:Dump/Show.S01E01.mkv",
+  ]);
+  assert.equal(units.some((unit) => unit.kind === "series" && unit.sampleFiles.some((sample) => sample.includes("Heat"))), false);
+});
+
+test("the matching rule version records the new unit rules", () => {
+  assert.equal(MATCH_RULE_VERSION, 9);
 });
 
 test("every sample file of a unit resolves to that unit, not to its own path", () => {
@@ -1234,6 +1315,13 @@ test("the prune drops the rows strictly inside a series unit, and a movie unit k
   };
   assert.deepEqual(staleScanRecordKeys(meta, units, here), ["lib_aaaaaaaa/Shows/Ted/01 serie"],
     "only the unlocked automatic rows inside the series go");
+
+  const file = (relative: string): FoundFile => ({ relative, size: 1, modified: "2026-01-01T00:00:00.000Z" });
+  const row = (id: string): LibraryMetaRecord => ({ type: "movie", id, source: "scan", locked: false });
+  const split = titleUnits(["Dune/Dune.1984.mkv", "Dune/Dune.2021.mkv", "Numbers/01-One.mkv", "Numbers/02-Two.mkv"].map((name) => file(`lib_aaaaaaaa/${name}`)));
+  assert.deepEqual(
+    staleScanRecordKeys({ "lib_aaaaaaaa/Dune": row("tt1"), "lib_aaaaaaaa/Numbers": row("tt2"), "lib_aaaaaaaa/Gone": row("tt3") }, split, here),
+    ["lib_aaaaaaaa/Dune"], "only a folder that was split loses its row, not one whose files are gone or were never one title");
 });
 
 test("binding a folder drops the automatic records inside it and keeps a person's", () => {
@@ -1944,5 +2032,6 @@ test("the stale rows of a finished scan are the same from the units' keys as fro
     keys.filter((key) => reachable(key) && (insideSeries(key) || !units.some((item) => isPathWithin(key, item.key)))),
   );
   const meta = Object.fromEntries(keys.map((key) => [key, { type: "movie", id: "tt1", source: "scan" } as LibraryMetaRecord]));
-  assert.deepEqual(staleScanRecordKeys(meta, units, here), keys.filter((key) => reachable(key) && insideSeries(key)));
+  assert.deepEqual(staleScanRecordKeys(meta, units, here), keys.filter((key) =>
+    reachable(key) && insideSeries(key)));
 });

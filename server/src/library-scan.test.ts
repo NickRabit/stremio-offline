@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { LibraryScan, PROGRESS_SAVE_MS, type LibraryScanOpts, type NfoSource, type ScanPauseReason } from "./library-scan.js";
 import type { CandidateSearchOptions, LibraryCandidate, LibraryCandidateSource } from "./library-candidates.js";
-import { dropKeyed, MATCH_RULE_VERSION, rememberUnmatch, scanMiss, titleUnits, unmatchAt, type LibraryEpisodeRecord, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "./library-match.js";
+import { dropKeyed, MATCH_RULE_VERSION, rememberUnmatch, scanMiss, staleScanRecordKeys, titleUnits, unmatchAt, type LibraryEpisodeRecord, type LibraryMetaRecord, type LibrarySuggestion, type TitleUnit } from "./library-match.js";
 import type { FoundFile } from "./library.js";
 import type { MetaItem } from "./types.js";
 
@@ -1448,7 +1448,7 @@ test("a row written by older rules is reconsidered exactly once", async () => {
     search: async () => [],
   });
   try {
-    h.store.suggestions.Foo = { type: "movie", id: "", name: "", score: 0, scannedAt: new Date().toISOString(), rule: MATCH_RULE_VERSION - 1 };
+    h.store.suggestions.Foo = { type: "movie", id: "", name: "", score: 0, scannedAt: new Date().toISOString(), rule: 8 };
     await h.scan.start();
     await waitFor(() => h.scan.snapshot().status === "completed");
     assert.deepEqual(h.searches, ["Foo"], "a stale remembered miss is searched again");
@@ -1703,6 +1703,42 @@ test("a show is bound through the name its episode files agree on", async () => 
     assert.equal(h.store.meta["Malá velká Británie USA"]?.id, "tt-britain");
     assert.deepEqual(h.extraSearches, [["Malá Velká Británie v USA"]]);
   } finally { await h.close(); }
+});
+
+test("a loose episode in a mixed library is searched by its show and bound as a series", async () => {
+  const files: FoundFile[] = [{
+    relative: "Show.S01E01.mkv", size: 1, modified: "2026-01-01T00:00:00.000Z",
+  }];
+  const units = titleUnits(files);
+  assert.deepEqual(units.map((unit) => `${unit.kind}:${unit.key}`), ["series:Show.S01E01.mkv"]);
+  const h = await harness({
+    units: async () => units,
+    search: async (query, kind) => kind === "series"
+      ? [{ id: "tt-show", type: "series", name: query, releaseInfo: "2024" }]
+      : [],
+    metadata: async (_addons, _type, id) => ({ id, type: "series", name: "Show", releaseInfo: "2024" }),
+  });
+  try {
+    await h.scan.start();
+    await waitFor(() => h.scan.snapshot().status === "completed");
+    assert.deepEqual(h.searches, ["Show"]);
+    assert.equal(h.store.meta["Show.S01E01.mkv"]?.id, "tt-show");
+  } finally { await h.close(); }
+});
+
+test("pruning a mixed folder removes its old folder key and keeps the film beside the episodes", () => {
+  const units = titleUnits([
+    "lib_aaaaaaaa/Stažené/Show.S01E01.mkv",
+    "lib_aaaaaaaa/Stažené/Show.S01E02.mkv",
+    "lib_aaaaaaaa/Stažené/Heat.1995.mkv",
+  ].map((relative): FoundFile => ({ relative, size: 1, modified: "2026-01-01T00:00:00.000Z" })));
+  const meta: Record<string, LibraryMetaRecord> = {
+    "lib_aaaaaaaa/Stažené": { type: "series", id: "tt-show", source: "scan", locked: false },
+    "lib_aaaaaaaa/Stažené/Show.S01E01.mkv": { type: "series", id: "tt-show", source: "scan", locked: false },
+    "lib_aaaaaaaa/Stažené/Heat.1995.mkv": { type: "movie", id: "tt-heat", source: "scan", locked: false },
+  };
+  assert.deepEqual(staleScanRecordKeys(meta, units, new Set(["lib_aaaaaaaa"])), ["lib_aaaaaaaa/Stažené"]);
+  assert.ok(meta["lib_aaaaaaaa/Stažené/Heat.1995.mkv"], "the independently matched film keeps its row");
 });
 
 test("a folder whose film is named differently is searched by the film's own name too", async () => {
