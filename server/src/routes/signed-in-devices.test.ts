@@ -882,6 +882,17 @@ test("a browser update request is repeated until a capable TV confirms it and th
   assert.notEqual(adminRequest.body.request.id, first.body.request.id);
 });
 
+test("an Apple TV is a television that cannot be updated from here", async (t) => {
+  const h = await mount(t);
+  const agent = "StremioOfflineAppleTV/0.9.15";
+  await h.start("usr_00000001", "tv-sid", agent);
+  const owner = h.cookieFor("usr_00000001", "phone-sid");
+  await h.call(owner, "GET", "/api/auth/me", undefined, { "user-agent": PHONE_AGENT });
+  const target = ((await h.call(owner, "GET", "/api/auth/devices")).body.devices as Listed[]).find((device) => device.description === "Apple TV app")!;
+  assert.equal(target.kind, "tv");
+  assert.equal((await h.call(owner, "POST", `/api/auth/devices/${target.id}/update-request`, {})).status, 404);
+});
+
 test("a browser update request rejects a reported TV older than 0.7.288", async (t) => {
   const h = await mount(t);
   const tv = await h.start("usr_00000001", "tv-sid", TV_AGENT);

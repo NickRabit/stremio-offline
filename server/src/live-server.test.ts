@@ -111,6 +111,8 @@ const targets = async (cookie: string) =>
 test("a television nobody named is offered as the app it runs", async () => {
   await television("other", null);
   assert.deepEqual((await targets(await phone("other"))).map((target) => target.name), ["Android TV app"]);
+  await device("other", null, "StremioOfflineAppleTV/0.9.15");
+  assert.deepEqual((await targets(await phone("other"))).map((target) => target.name).sort(), ["Android TV app", "Apple TV app"]);
 });
 
 test("a phone plays a file on the television of its account and follows it", async () => {

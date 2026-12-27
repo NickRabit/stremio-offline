@@ -152,8 +152,11 @@ export function secretTag(secret: string): string {
 
 export const deviceKeyOf = (info: Pick<SessionInfo, "sid" | "device">): string => info.device ?? info.sid;
 
+/** The app for Apple TV is updated by Apple, never from here. */
+const updatesFromServer = (row: DeviceRow): boolean => row.description === "Android TV app";
+
 export function deviceKind(description: string): DeviceKind {
-  if (description === "Android TV app") return "tv";
+  if (description === "Android TV app" || description === "Apple TV app") return "tv";
   if (description.startsWith("Desktop app")) return "desktop";
   if (/· (iOS|Android)$/.test(description)) return "phone";
   if (description === "Unknown") return "unknown";
@@ -339,7 +342,7 @@ export class DeviceRegistry {
       const description = deviceDescription(input.userAgent);
       if (description !== "Unknown" && description !== row.description) {
         row.description = description;
-        if (description !== "Android TV app") delete row.updateRequest;
+        if (!updatesFromServer(row)) delete row.updateRequest;
         changed = true;
       }
       if (input.reportedName !== undefined && input.reportedName !== row.reportedName) {
@@ -428,8 +431,8 @@ export class DeviceRegistry {
         lastSeenAt: lastSeen,
         active: now - lastSeen < ACTIVE_MS,
         playing: context.playing.has(row.sid),
-        ...(row.tvUpdate && deviceKind(row.description) === "tv" ? { tvUpdate: row.tvUpdate } : {}),
-        ...(row.updateRequest && deviceKind(row.description) === "tv"
+        ...(row.tvUpdate && updatesFromServer(row) ? { tvUpdate: row.tvUpdate } : {}),
+        ...(row.updateRequest && updatesFromServer(row)
           ? { tvUpdateRequest: updateRequestView(row.updateRequest, now) } : {}),
         current: row.key === context.currentKey,
         expiresAt: row.expiresAt,
@@ -451,13 +454,14 @@ export class DeviceRegistry {
 
   openReportChannel(info: SessionInfo, user: UserRecord): string | undefined {
     const row = this.reportingRow(info, user);
-    if (!row) return;
+    if (!row || !updatesFromServer(row)) return;
     row.reportChannel = { id: randomBytes(18).toString("base64url"), sequence: 0 };
     return row.reportChannel.id;
   }
 
   canReportUpdate(info: SessionInfo, user: UserRecord): boolean {
-    return this.reportingRow(info, user) !== undefined;
+    const row = this.reportingRow(info, user);
+    return row !== undefined && updatesFromServer(row);
   }
 
   /** A command handoff is not viewer activity, but the name it carries is still the device's. */
@@ -469,7 +473,7 @@ export class DeviceRegistry {
       const description = deviceDescription(details.userAgent);
       if (description !== "Unknown" && description !== row.description) {
         row.description = description;
-        if (description !== "Android TV app") delete row.updateRequest;
+        if (!updatesFromServer(row)) delete row.updateRequest;
         changed = true;
       }
     }
@@ -526,7 +530,7 @@ export class DeviceRegistry {
   ): Promise<{ request: TvUpdateRequestView; created: boolean } | undefined> {
     const now = this.now();
     const row = [...this.byKey.values()].find((candidate) =>
-      candidate.id === id && candidate.userId === userId && deviceKind(candidate.description) === "tv"
+      candidate.id === id && candidate.userId === userId && updatesFromServer(candidate)
       && this.valid(candidate, users, now));
     if (!row) return;
     if (row.tvUpdate && !supportsTvUpdateRequest(row.tvUpdate.installed)) {

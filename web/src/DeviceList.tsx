@@ -20,6 +20,7 @@ const KIND_ICONS: Record<DeviceKind, typeof Tv> = {
  *  a browser and a system keep their own names. */
 export function deviceDescriptionText(description: string): string {
   if (description === "Android TV app") return t("devices.tvApp");
+  if (description === "Apple TV app") return t("devices.appleTvApp");
   if (description === "Stremio addon") return t("devices.addon");
   if (description === "Unknown") return t("devices.unknown");
   if (description.startsWith("Desktop app")) return `${t("devices.desktopApp")}${description.slice("Desktop app".length)}`;
@@ -131,6 +132,8 @@ function DeviceRow({ device, serverVersion, now, twin, canRename, busy, onRename
   const Icon = KIND_ICONS[device.kind];
   const unsupportedVersion = device.tvUpdate && !supportsTvUpdateRequest(device.tvUpdate.installed)
     ? device.tvUpdate.installed : null;
+  // The app for Apple TV is updated by Apple.
+  const updates = device.kind === "tv" && device.description !== "Apple TV app";
   const requestPending = ["requested", "delivered", "acknowledged"].includes(device.tvUpdateRequest?.state ?? "");
   const requestText = device.tvUpdateRequest ? updateRequestText(device.tvUpdateRequest, now) : null;
   const place = device.home === null ? null : t(device.home ? "devices.home" : "devices.away");
@@ -149,7 +152,7 @@ function DeviceRow({ device, serverVersion, now, twin, canRename, busy, onRename
       {device.current && <i className="library-badge">{t("devices.thisDevice")}</i>}
       {device.playing && <i className="library-badge">{t("devices.playing")}</i>}
       <small>{details}</small>
-      {device.kind === "tv" && !device.remembered && serverVersion && <small>{t("devices.serverTarget", { version: serverVersion })}</small>}
+      {updates && !device.remembered && serverVersion && <small>{t("devices.serverTarget", { version: serverVersion })}</small>}
       {device.tvUpdate && !device.remembered && <TvReport report={device.tvUpdate} serverVersion={serverVersion} now={now}/>}
       {onRequestUpdate && unsupportedVersion && <small>{t("err.tvUpdateUnsupported", {
         version: unsupportedVersion, required: TV_UPDATE_REQUEST_MIN_VERSION,
@@ -159,7 +162,7 @@ function DeviceRow({ device, serverVersion, now, twin, canRename, busy, onRename
     </div>
     {/* The addon link is rotated or ended where it is issued, not here. */}
     {device.kind !== "addon" && <div className="device-actions">
-      {onRequestUpdate && device.kind === "tv" && !device.remembered && <button type="button"
+      {onRequestUpdate && updates && !device.remembered && <button type="button"
         disabled={busy || Boolean(unsupportedVersion) || requestPending}
         onClick={onRequestUpdate}><RefreshCw/> {t(requestPending
           ? "devices.updateRequested" : "devices.requestUpdate")}</button>}
