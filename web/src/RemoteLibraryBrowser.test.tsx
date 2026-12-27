@@ -381,6 +381,27 @@ describe("RemoteLibraryBrowser remembered roots", () => {
     expect(calls.libraries).toHaveLength(2);
   });
 
+  it("finds the connected libraries by itself once the server is back", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      remoteLibrariesReply = () => Promise.reject(new TypeError("Failed to fetch"));
+      await render({ accountScope: "alice" });
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(host.querySelector(".remote-error")).not.toBeNull();
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+      expect(calls.libraries).toHaveLength(2);
+      expect(host.querySelector(".remote-error"), "a further miss keeps the message").not.toBeNull();
+
+      remoteLibrariesReply = () => Promise.resolve(json({ libraries: [] }));
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+      expect(calls.libraries).toHaveLength(3);
+      await untilBrowser(() => host.querySelector(".remote-error") === null);
+      await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+      expect(calls.libraries).toHaveLength(3);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("reserves no remote space for an account without remembered roots", async () => {
     const discovery = deferred<Response>();
     remoteLibrariesReply = () => discovery.promise;
