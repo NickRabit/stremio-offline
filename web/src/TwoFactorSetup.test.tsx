@@ -54,9 +54,9 @@ describe("TwoFactorSetup", () => {
 
     await fill(host.querySelector<HTMLInputElement>('input[type="password"]')!, "secret");
     await act(async () => { button("Next")!.click(); await Promise.resolve(); });
-    for (let step = 0; step < 20 && !host.querySelector("img.two-factor-qr"); step += 1) await flush();
+    for (let step = 0; step < 20 && !host.querySelector("img.scan-qr"); step += 1) await flush();
 
-    const image = host.querySelector<HTMLImageElement>("img.two-factor-qr");
+    const image = host.querySelector<HTMLImageElement>("img.scan-qr");
     expect(image?.getAttribute("src")).toMatch(/^data:image\/svg\+xml;utf8,/);
     expect(host.textContent).toContain("ABCD EFGH IJKL MNOP");
     expect(host.textContent).not.toContain("Use a recovery code");
@@ -106,7 +106,7 @@ describe("TwoFactorSetup", () => {
     await act(async () => { root.render(<TwoFactorSetup session={session} onClose={onClose} onFinished={onFinished}/>); });
     await fill(host.querySelector<HTMLInputElement>('input[type="password"]')!, "secret");
     await act(async () => { button("Next")!.click(); await Promise.resolve(); });
-    for (let step = 0; step < 20 && !host.querySelector("img.two-factor-qr"); step += 1) await flush();
+    for (let step = 0; step < 20 && !host.querySelector("img.scan-qr"); step += 1) await flush();
     await fill(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')!, "123456");
     await act(async () => { button("Next")!.click(); await Promise.resolve(); });
 

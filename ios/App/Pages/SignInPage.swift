@@ -157,16 +157,25 @@ struct SignInPage: View {
             .frame(maxWidth: .infinity)
         switch model.pairing {
         case .waiting(let code, let link, let seconds, let blocked):
-            VStack(spacing: 12) {
-                QrCanvas(text: link).frame(width: 180, height: 180)
-                pairingCode(code, seconds: seconds, blocked: blocked)
-                Text(texts("pair_instructions"))
+            ScanCode(lead: texts("pair_instructions"), link: link, code: code, label: texts("pair_code"),
+                     copy: texts("common_copy"), copied: texts("two_factor_copied")) {
+                HStack(spacing: 16) {
+                    Text(texts("pair_valid_for")).foregroundStyle(Shade.muted.color)
+                    Text(String(format: "%d:%02d", seconds / 60, seconds % 60))
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                        .foregroundStyle(Shade.text.color)
+                }
+                .font(Look.font(14))
+                Text(texts("phone_waiting"))
                     .font(Look.font(12, relativeTo: .caption))
                     .foregroundStyle(Shade.muted.color)
-                    .fixedSize(horizontal: false, vertical: true)
+                if let blocked {
+                    Text(texts("err_sign_in_banned", blocked))
+                        .font(Look.font(12, relativeTo: .caption))
+                        .foregroundStyle(Shade.red.color)
+                }
             }
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity)
         case .failed(let message):
             LookNotice(text: message, kind: .error)
         default:
@@ -184,29 +193,6 @@ struct SignInPage: View {
                     LookButton(title: texts("common_retry"), kind: .primary,
                                action: { model.startPairing() })
                 }
-            }
-        }
-    }
-
-    private func pairingCode(_ code: String, seconds: Int, blocked: Int?) -> some View {
-        VStack(spacing: 9) {
-            Text(code)
-                .font(.system(size: 34, weight: .heavy, design: .monospaced))
-                .tracking(2)
-                .foregroundStyle(Shade.text.color)
-                .lineLimit(1)
-                .minimumScaleFactor(0.65)
-                .accessibilityLabel(Text(code))
-            Text(texts("pair_expires", seconds))
-                .font(Look.font(12, relativeTo: .caption))
-                .foregroundStyle(Shade.muted.color)
-            if let blocked {
-                Text(texts("err_sign_in_banned", blocked))
-                    .font(Look.font(12, relativeTo: .caption))
-                    .foregroundStyle(Shade.red.color)
-            }
-            LookButton(title: texts("common_copy"), icon: .copy, kind: .link) {
-                UIPasteboard.general.string = code.filter { !$0.isWhitespace }
             }
         }
     }

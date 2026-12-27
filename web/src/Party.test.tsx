@@ -417,7 +417,7 @@ describe("The player in a party", () => {
 
   it("opens the invitation by itself when one was started on the title's page", async () => {
     await together(alone);
-    expect(document.querySelector(".party-code")?.textContent).toBe("ABCD 2345");
+    expect(document.querySelector(".player-party .scan-code")?.textContent).toBe("ABCD 2345");
   });
 
   it("names the device when one account is here twice", async () => {
@@ -435,9 +435,9 @@ describe("The player in a party", () => {
     await together();
     await click(button("Watch together"));
     expect([...document.querySelectorAll(".party-members strong")].map((entry) => entry.textContent)).toEqual(["Ann (you)", "Ben"]);
-    expect(document.querySelector(".party-code")).toBeNull();
+    expect(document.querySelector(".player-party .scan-code")).toBeNull();
     await click(button("Invite"));
-    expect(document.querySelector(".party-code")?.textContent).toBe("ABCD 2345");
+    expect(document.querySelector(".player-party .scan-code")?.textContent).toBe("ABCD 2345");
     expect(document.querySelector(".party-members")).toBeNull();
     await click(button("Back"));
     expect(document.querySelectorAll(".party-members li")).toHaveLength(2);

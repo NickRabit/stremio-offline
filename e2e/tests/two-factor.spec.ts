@@ -83,8 +83,8 @@ test("an account turns two-factor sign-in on, signs in with both kinds of code a
   const dialog = page.getByRole("dialog");
   await dialog.locator('input[autocomplete="current-password"]').fill(owner.password);
   await dialog.getByRole("button", { name: "Další" }).click();
-  await expect(dialog.locator("img.two-factor-qr")).toBeVisible();
-  const secret = (await dialog.locator(".two-factor-key code").innerText()).replace(/\s/g, "");
+  await expect(dialog.locator("img.scan-qr")).toBeVisible();
+  const secret = (await dialog.locator(".scan-code").innerText()).replace(/\s/g, "");
   const enabledStep = stepNow();
   await dialog.locator('input[autocomplete="one-time-code"]').fill(totp(secret, enabledStep));
   await dialog.getByRole("button", { name: "Další" }).click();

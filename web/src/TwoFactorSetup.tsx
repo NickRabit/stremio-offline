@@ -1,12 +1,12 @@
-import { FormEvent, ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
-import { renderSVG } from "uqr";
 import { api, ApiError, describeError } from "./api";
 import { copyText } from "./clipboard";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
 import { t } from "./i18n";
 import type { Session, TwoFactorApp, TwoFactorAppSetup, TwoFactorSetup as SetupSecret } from "./types";
+import { ScanCode } from "./ScanCode";
 import { TwoFactorCodeField } from "./TwoFactorCodeField";
 import { PasswordInput } from "./PasswordInput";
 
@@ -77,17 +77,8 @@ function TwoFactorDialog({ title, canClose, onDismiss, onSubmit, children, foot 
 function TwoFactorQrStep({ secret, otpauthUri, onError }: {
   secret: string; otpauthUri: string; onError: (message: string) => void;
 }) {
-  const qr = useMemo(() => renderSVG(otpauthUri, { ecc: "M", border: 1 }), [otpauthUri]);
-  const copyKey = async () => {
-    try { await copyText(groupSecret(secret)); }
-    catch (caught) { onError(describeError(caught)); }
-  };
-  return <div className="scan-block">
-    {qr && <img className="two-factor-qr" src={"data:image/svg+xml;utf8," + encodeURIComponent(qr)} alt=""/>}
-    <p className="identify-hint">{t("twoFactor.scan")}</p>
-    <p className="two-factor-key">{t("twoFactor.key")} <code>{groupSecret(secret)}</code></p>
-    <button type="button" onClick={() => void copyKey()}>{t("twoFactor.copyKey")}</button>
-  </div>;
+  return <ScanCode link={otpauthUri} alt="" code={groupSecret(secret)} label={t("twoFactor.key")} long copyLabel={t("twoFactor.copyKey")}
+    onError={(caught) => onError(describeError(caught))} lead={<p className="identify-hint">{t("twoFactor.scan")}</p>}/>;
 }
 
 function useSetupFlow(onFinished: () => void) {

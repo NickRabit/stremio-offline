@@ -139,8 +139,8 @@ const signIn = async (page: Page, account: Account) => {
 const startPhoneSignIn = async (page: Page) => {
   await page.locator("form.login-card button.login-phone").click();
   const panel = page.locator(".phone-sign-in");
-  await expect(panel.locator(".pair-device-code")).toHaveText(/^[0-9A-Z]{4} [0-9A-Z]{4}$/);
-  return { panel, code: (await panel.locator(".pair-device-code").innerText()).replace(" ", "") };
+  await expect(panel.locator(".scan-code")).toHaveText(/^[0-9A-Z]{4} [0-9A-Z]{4}$/);
+  return { panel, code: (await panel.locator(".scan-code").innerText()).replace(" ", "") };
 };
 
 const whoAmI = (page: Page) => page.evaluate(async () => {
@@ -167,7 +167,7 @@ test("behind a reverse-proxy prefix, a phone that needs 2FA approves the QR and 
     const page = await requester.newPage();
     await page.goto(proxy.url);
     const { panel, code } = await startPhoneSignIn(page);
-    const qr = panel.locator("img.phone-sign-in-qr");
+    const qr = panel.locator("img.scan-qr");
     await expect(qr).toBeVisible();
     const link = await qr.getAttribute("data-link");
     expect(link).toBe(`${proxy.url}?pair=${code}`);
@@ -185,7 +185,7 @@ test("behind a reverse-proxy prefix, a phone that needs 2FA approves the QR and 
     await factor.fill(totp(secret, stepNow()));
 
     const dialog = phone.page.locator(".pair-device-card");
-    await expect(dialog.locator(".pair-device-code")).toHaveText(`${code.slice(0, 4)} ${code.slice(4)}`);
+    await expect(dialog.locator(".scan-code")).toHaveText(`${code.slice(0, 4)} ${code.slice(4)}`);
     await expect(dialog.locator(".pair-facts")).toContainText(account.username);
     await expect(dialog.locator(".pair-facts")).toContainText("Chrome");
     expect(await sessionCookie(requester)).toBeUndefined();
@@ -216,7 +216,7 @@ test("on localhost there is no QR: the code is approved from a signed-in phone's
     const page = await requester.newPage();
     await page.goto(appUrl.replace("127.0.0.1", "localhost"));
     const { panel, code } = await startPhoneSignIn(page);
-    await expect(panel.locator("img.phone-sign-in-qr")).toHaveCount(0);
+    await expect(panel.locator("img.scan-qr")).toHaveCount(0);
     await expect(panel.locator(".phone-sign-in-local")).toContainText("localhost");
 
     await phone.page.goto("/");
@@ -417,8 +417,8 @@ test("expiry and denial end the request, and a fresh code still signs in", async
     expect((await phone.request.post("/api/auth/pair/inspect", { data: { code: expiring }, headers })).status()).toBe(410);
 
     await panel.locator("button.primary").click();
-    await expect(panel.locator(".pair-device-code")).not.toHaveText(`${expiring.slice(0, 4)} ${expiring.slice(4)}`);
-    const denied = (await panel.locator(".pair-device-code").innerText()).replace(" ", "");
+    await expect(panel.locator(".scan-code")).not.toHaveText(`${expiring.slice(0, 4)} ${expiring.slice(4)}`);
+    const denied = (await panel.locator(".scan-code").innerText()).replace(" ", "");
     const preview = await (await phone.request.post("/api/auth/pair/inspect", { data: { code: denied }, headers })).json() as { nonce: string };
     expect((await phone.request.post("/api/auth/pair/deny", { data: { code: denied, nonce: preview.nonce }, headers })).status()).toBe(204);
     await page.clock.runFor(5_000);
@@ -426,8 +426,8 @@ test("expiry and denial end the request, and a fresh code still signs in", async
     expect(await sessionCookie(requester)).toBeUndefined();
 
     await panel.locator("button.primary").click();
-    await expect(panel.locator(".pair-device-code")).not.toHaveText(`${denied.slice(0, 4)} ${denied.slice(4)}`);
-    const fresh = (await panel.locator(".pair-device-code").innerText()).replace(" ", "");
+    await expect(panel.locator(".scan-code")).not.toHaveText(`${denied.slice(0, 4)} ${denied.slice(4)}`);
+    const fresh = (await panel.locator(".scan-code").innerText()).replace(" ", "");
     const approval = await (await phone.request.post("/api/auth/pair/inspect", { data: { code: fresh }, headers })).json() as { nonce: string };
     expect((await phone.request.post("/api/auth/pair/approve", { data: { code: fresh, nonce: approval.nonce }, headers })).status()).toBe(204);
     await page.clock.runFor(5_000);

@@ -122,7 +122,7 @@ describe("TwoFactorAddAppDialog", () => {
     await flush();
 
     expect(appSetup).toHaveBeenCalledWith({ currentPassword: "current-secret", code: "123456" });
-    expect(host.querySelector("img.two-factor-qr")).not.toBeNull();
+    expect(host.querySelector("img.scan-qr")).not.toBeNull();
     const name = host.querySelector<HTMLInputElement>('input[maxlength="40"]')!;
     expect(name.value).toBe("App 3");
     await fill(name, "  Tablet  ");
@@ -151,7 +151,7 @@ describe("TwoFactorAddAppDialog", () => {
     await flush();
 
     expect(add).toHaveBeenCalledOnce();
-    expect(host.querySelector("img.two-factor-qr")).not.toBeNull();
+    expect(host.querySelector("img.scan-qr")).not.toBeNull();
     expect(host.querySelector<HTMLInputElement>('input[autocomplete="one-time-code"]')?.value).toBe("");
   });
 

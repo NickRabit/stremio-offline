@@ -1,4 +1,3 @@
-import CoreImage.CIFilterBuiltins
 import OfflineCore
 import OfflinePhone
 import SwiftUI
@@ -62,28 +61,9 @@ struct SecondFactorPage: View {
 
     private var scan: some View {
         VStack(alignment: .leading, spacing: 12) {
-            QrCanvas(text: model.otpauthURI)
-                .frame(width: 180, height: 180)
-                .frame(maxWidth: .infinity)
-            Text(texts("two_factor_scan"))
-                .font(Look.font(12, relativeTo: .caption))
-                .foregroundStyle(Shade.muted.color)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity)
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(texts("two_factor_key"))
-                    .font(Look.font(13))
-                    .foregroundStyle(Shade.text.color)
-                Text(model.groupedKey)
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(Shade.text.color)
-                    .textSelection(.enabled)
-            }
-            .frame(maxWidth: .infinity)
-            LookButton(title: texts("two_factor_copy_key"), icon: .copy, kind: .link) {
-                UIPasteboard.general.string = model.groupedKey
-            }
+            ScanCode(lead: texts("two_factor_scan"), link: model.otpauthURI, code: model.groupedKey,
+                     label: texts("two_factor_key"), long: true, copy: texts("two_factor_copy_key"),
+                     copied: texts("two_factor_copied")) {}
             LookField(label: texts("two_factor_app_name"), text: $model.name, focus: $focus,
                       spot: .name, autocorrection: false, submit: { focus = .code })
             Text(texts("two_factor_enter_code"))
@@ -137,30 +117,5 @@ private struct RecoveryDocument: FileDocument {
 
     func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
         FileWrapper(regularFileWithContents: Data(text.utf8))
-    }
-}
-
-struct QrCanvas: View {
-    let text: String
-
-    var body: some View {
-        if let picture {
-            Image(uiImage: picture)
-                .interpolation(.none)
-                .resizable()
-                .scaledToFit()
-                .padding(8)
-                .background(.white)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-                .accessibilityHidden(true)
-        }
-    }
-
-    private var picture: UIImage? {
-        let filter = CIFilter.qrCodeGenerator()
-        filter.message = Data(text.utf8)
-        guard let output = filter.outputImage,
-              let image = CIContext().createCGImage(output, from: output.extent) else { return nil }
-        return UIImage(cgImage: image)
     }
 }

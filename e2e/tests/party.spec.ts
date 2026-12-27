@@ -61,8 +61,8 @@ test("two accounts watch in step although one has a wrong clock and a slow line"
     await host.getByRole("button", { name: "Sledovat společně", exact: true }).click();
     await expect(host.locator("video")).toBeVisible();
     await expect(host.locator("video")).toHaveJSProperty("paused", true);
-    if (!await host.locator(".party-code").isVisible()) await host.locator(".player-party-toggle").click();
-    const code = (await host.locator(".party-code").textContent())!.replace(/\s/g, "");
+    if (!await host.locator(".player-party .scan-code").isVisible()) await host.locator(".player-party-toggle").click();
+    const code = (await host.locator(".player-party .scan-code").textContent())!.replace(/\s/g, "");
     await host.keyboard.press("Escape");
 
     const viewer = await context.newPage();

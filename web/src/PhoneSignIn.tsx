@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { renderSVG } from "uqr";
 import { announceAccountChange, api, ApiError, describeError } from "./api";
 import { deviceName } from "./device-name";
 import { useI18n } from "./i18n";
 import { viewerIdentity } from "./push-subscription";
 import { changeViewer, reconcileViewer } from "./push-viewer";
 import { withSignInLock } from "./sign-in-lock";
+import { ScanCode } from "./ScanCode";
 import type { PairingStart, Session } from "./types";
 
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
@@ -90,7 +90,6 @@ export function PhoneSignIn({ adding = false, onSession, onCancel }: {
   const [leaving, setLeaving] = useState(false);
 
   const link = useMemo(() => started ? phoneApprovalUrl(started.code, new URL(location.href), started.publicUrl) : null, [started]);
-  const qr = useMemo(() => link ? renderSVG(link, { ecc: "M", border: 1 }) : "", [link]);
 
   const stop = () => {
     generation.current += 1;
@@ -302,21 +301,19 @@ export function PhoneSignIn({ adding = false, onSession, onCancel }: {
   const waiting = phase === "waiting" && started;
   const code = started ? `${started.code.slice(0, 4)} ${started.code.slice(4)}` : "";
   return <div className="phone-sign-in" data-phase={phase}>
-    <p className="login-lead">{t("pair.phone")}</p>
+    <h2 className="login-title">{t("pair.phone")}</h2>
     {phase === "starting" && <p className="login-lead" role="status">{t("common.loading")}</p>}
-    {waiting && <>
-      {qr
-        ? <img className="two-factor-qr phone-sign-in-qr" src={"data:image/svg+xml;utf8," + encodeURIComponent(qr)} alt={t("phone.qrAlt")} data-link={link ?? undefined}/>
-        : <p className="login-warning phone-sign-in-local">{t("phone.localhost")}</p>}
-      {qr && <p className="login-lead">{t("phone.scan")}</p>}
-      <code className="pair-device-code" aria-label={t("pair.code")}>{code}</code>
-      {qr && <p className="login-lead">{t("phone.manual")}</p>}
+    {waiting && <ScanCode link={link} alt={t("phone.qrAlt")} code={code} label={t("pair.code")} copyLabel={t("common.copy")}
+      onError={(caught) => setBan(describeError(caught))}
+      lead={link
+        ? <p className="login-lead">{t("phone.scan")} {t("phone.manual")}</p>
+        : <p className="login-warning phone-sign-in-local">{t("phone.localhost")}</p>}>
       <dl className="pair-facts">
         <dt>{t("pair.validFor")}</dt><dd>{clock(remaining)}</dd>
       </dl>
       <p className="login-lead" role="status">{t("phone.waiting")}</p>
       {ban && <p className="login-lead" role="status">{ban}</p>}
-    </>}
+    </ScanCode>}
     {phase === "signingIn" && <p className="login-lead" role="status">{t("phone.signingIn")}</p>}
     {phase === "expired" && <p className="login-error" role="alert">{t("phone.expired")}</p>}
     {phase === "denied" && <p className="login-error" role="alert">{t("phone.denied")}</p>}

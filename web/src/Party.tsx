@@ -1,7 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronLeft, ChevronRight, Copy, Crown, Link2, LogOut, Play, Tv, UserPlus, Users, X } from "lucide-react";
-import { renderSVG } from "uqr";
 import { api, ApiError, describeError, partyReportsSent } from "./api";
 import { copyText } from "./clipboard";
 import { useDialogFocus } from "./dialog-focus";
@@ -10,6 +9,7 @@ import { t, useI18n } from "./i18n";
 import { commandId, followLive } from "./live-tv";
 import { sameTitle, ServerClock } from "./party-sync";
 import { isLoopbackHost } from "./PhoneSignIn";
+import { ScanCode } from "./ScanCode";
 import type { LiveTelevision, LiveTitle, PartyCommand, PartyMember, PartyPreview, PartyStatus, PartyTitle, PartyView } from "./types";
 
 export interface PartyRequest {
@@ -543,7 +543,6 @@ export function PartyPanel({ otherCut, onClose, onLeave }: { otherCut: boolean; 
     void api.liveTelevisions().then(({ targets }) => setTelevisions(targets.filter((entry) => entry.reachable)), () => undefined);
   }, [canInvite, party?.members.length]);
   const link = code ? partyLink(code.value) : null;
-  const qr = useMemo(() => link ? renderSVG(link, { border: 2 }) : "", [link]);
   if (!party) return null;
   const shares = typeof navigator.share === "function" && window.matchMedia("(pointer: coarse)").matches;
   const share = async () => {
@@ -595,13 +594,11 @@ export function PartyPanel({ otherCut, onClose, onLeave }: { otherCut: boolean; 
       {inviting && <section className="player-settings-group" aria-label={t("party.invite")}>
         <p className="party-hint">{t("party.inviteHint")}</p>
         {left > 0 && code ? <>
-          <div className="party-code-card">
-          {qr && <span className="party-qr" role="img" aria-label={t("party.qr")} dangerouslySetInnerHTML={{ __html: qr }}/>}
-          <code className="party-code">{spaced(code.value)}</code>
+          <ScanCode link={link} alt={t("party.qr")} code={spaced(code.value)}>
           <small className="party-hint">{t("party.codeValid", { time: clock(left) })}</small>
           {link && <button type="button" className="player-settings-row" onClick={() => void share()}>
             {copied ? <Check/> : shares ? <Link2/> : <Copy/>}<span>{t(copied ? "party.copied" : shares ? "party.share" : "party.copy")}</span></button>}
-          </div>
+          </ScanCode>
           {link && refused && <p className="party-hint" role="alert">{t("api.copyRefused")} <span className="party-link">{link}</span></p>}
         </> : <button type="button" className="player-settings-row" onClick={renewCode}><Link2/><span>{t("party.newCode")}</span></button>}
         {televisions.map((television) => <div key={television.id} className="party-tv">

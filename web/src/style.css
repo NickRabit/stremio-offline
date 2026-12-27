@@ -734,8 +734,15 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .pair-facts{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 16px;margin:0;font-size:14px;line-height:1.4}
 .pair-facts dt{color:var(--muted)}
 .pair-facts dd{margin:0;min-width:0;overflow-wrap:anywhere;font-weight:600}
-.pair-device-code{display:block;text-align:center;padding:16px 12px;border:1px solid var(--line);border-radius:10px;background:#0b1018;color:var(--text);font-size:clamp(22px,calc(7vw / var(--ui-scale, 1)),34px);font-weight:800;letter-spacing:.16em}
-.phone-sign-in{display:grid;gap:12px;min-width:0;text-align:center}.phone-sign-in-qr{justify-self:center;width:200px;height:200px}.phone-sign-in .pair-facts{justify-self:center}
+.scan-block{display:grid;gap:12px;justify-items:center;min-width:0;text-align:center}
+.scan-block>p,.scan-block .login-lead{margin:0}.scan-block a{color:var(--accent2);overflow-wrap:anywhere}
+.scan-block>.player-settings-row{width:100%}
+.scan-qr{display:block;width:180px;height:180px;padding:8px;border-radius:8px;background:#fff}
+.scan-code{display:block;width:min(360px,100%);text-align:center;padding:16px 12px;border:1px solid var(--line);border-radius:10px;background:#0b1018;color:var(--text);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:clamp(22px,calc(7vw / var(--ui-scale, 1)),34px);font-weight:800;letter-spacing:.16em;margin-inline:auto}
+.scan-code.long{padding-inline:calc((min(360px,100%) - 22ch) / 2);font-size:18px;line-height:1.5;letter-spacing:.06em}
+.scan-copy{display:inline-flex;align-items:center;gap:8px;min-height:44px;font-size:13px}.scan-copy svg{width:16px;height:16px}
+.login-title{margin:0;font-size:18px}
+.phone-sign-in{display:grid;gap:12px;min-width:0;text-align:center}
 .identify-row{display:grid;grid-template-columns:90px minmax(0,1fr);gap:10px;align-items:end}
 .identify-type{border:0;padding:0;margin:0;display:flex;gap:6px;min-width:0}
 .identify-type legend,.identify-field>span{font-size:10px;color:var(--muted);padding:0;margin-bottom:6px}
@@ -3779,10 +3786,6 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .two-factor-apps li>span,.two-factor-apps li>small{color:var(--muted);font-size:10px;line-height:1.4}
 .two-factor-app-details{display:flex;flex-wrap:wrap;gap:0 8px}
 .two-factor-apps li>button{grid-column:2;grid-row:1/4}
-.two-factor-key{margin:0;font-size:13px}
-.two-factor-key code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.04em;overflow-wrap:anywhere}
-.scan-block{display:grid;gap:12px;justify-items:center;text-align:center;font-size:13px}.scan-block>p{margin:0}.scan-block a{color:var(--accent2)}
-.two-factor-qr{display:block;width:180px;height:180px;padding:8px;border-radius:8px;background:#fff}
 
 /* Landscape tablet (catalog-tablet, ui-scale.ts): the detail runs the full height of the view
    beside the search and filters, which keep to the results column, one row each. */
@@ -4441,15 +4444,11 @@ body:has(>.live-tv-bar:not(.party-bar)) .party-bar{bottom:92px}
 .player-party-toggle.on{color:var(--accent2)}
 .player-party-toggle b{position:absolute;right:2px;top:2px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--accent);color:#fff;font-size:10px;line-height:16px;text-align:center}
 .party-hint{margin:0;font-size:12px;line-height:1.5;color:var(--muted)}
-.party-qr{justify-self:center;width:min(190px,60%);padding:6px;border-radius:10px;background:#fff}
-.party-qr svg{display:block;width:100%;height:auto}
-.party-code{justify-self:center;font-family:inherit;font-size:24px;font-weight:800;letter-spacing:3px;color:var(--text);background:none}
-.party-code+.party-hint{text-align:center}
-.party-code-card{display:grid;gap:8px}
 /* In a short window the code stands beside its picture, or the button under it would be out of sight. */
 @media(max-height:720px){
-  .party-code-card:has(.party-qr){grid-template-columns:auto minmax(0,1fr);column-gap:14px;align-items:center}
-  .party-code-card .party-qr{grid-row:1/4;width:122px}
+  .player-party .scan-block:has(.scan-qr){grid-template-columns:auto minmax(0,1fr);column-gap:14px;align-items:center}
+  .player-party .scan-qr{grid-row:1/4;width:122px;height:122px}
+  .player-party .scan-code{padding:8px;font-size:22px}
 }
 @media(max-height:560px){
   .player-party{width:min(460px,calc(100% - 32px))}
