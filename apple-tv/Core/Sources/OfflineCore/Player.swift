@@ -63,6 +63,8 @@ public final class PlayerModel {
     /// How far the remote is moving the film, shown for a moment.
     public private(set) var bubble: String?
     public private(set) var trouble: Trouble?
+    /// The source that played before the one chosen now, until the chosen one shows a picture.
+    public private(set) var previous: Source?
     /// Seconds from the beginning of the film. While the server prepares a move, the place asked for.
     public private(set) var position: Double
     public private(set) var duration = 0.0
@@ -109,7 +111,7 @@ public final class PlayerModel {
 
     private var streamStart = 0.0
     private var serverOffset = 0.0
-    private var addonTracks: [JSON] = []
+    private(set) var addonTracks: [JSON] = []
     private var askedAddons = false
     /// The addon's subtitle on screen before the lists were read again: its language, its addon and which of the same it was.
     private var wantedAgain: (language: String?, addon: String?, order: Int)?
@@ -151,7 +153,7 @@ public final class PlayerModel {
     private var forgotten = false
     private var switches = 0
     /// Grows with every place the person asks for.
-    private var wishes = 0
+    public private(set) var wishes = 0
     /// Changes of the server's playback follow one another; each answer describes the whole of it.
     private var changes: Task<Void, Never>?
     /// The subtitles asked for while the server still works on them.
@@ -328,6 +330,9 @@ public final class PlayerModel {
         if let better = addonTrack(languages) { Task { await take(subtitle: better) } }
     }
 
+    /// Goes from the source that will not play back to the one that did, where that one stopped.
+    public var canGoBack: Bool { trouble != nil && previous != nil && previous?.id != order.source.id }
+
     private func addonTrack(_ languages: [String]) -> String? {
         languages.lazy.compactMap { code in self.addonTracks.first { Words.code($0["lang"].text) == code }?["subtitleId"].text }.first
     }
@@ -453,7 +458,7 @@ public final class PlayerModel {
         switch event {
         case .time(let time):
             if moves != nil { return }
-            (moving, loading, shown, renewing) = (nil, false, true, false)
+            (moving, loading, shown, renewing, previous) = (nil, false, true, false, nil)
             position = time + streamStart
             passed()
         case .playing(let now):
@@ -921,7 +926,7 @@ public final class PlayerModel {
     private func take(_ order: PlayOrder, prepared: JSON? = nil, keeping: Bool, tracks: [JSON]? = nil) async {
         // A party starts its next title from the beginning, wherever this account once left it.
         let order = !keeping && seat?.isAdvancing == true ? order.with(start: 0, tracks: order.tracks) : order
-        let before = self.order.keeper, last = last
+        let before = self.order.keeper, last = last, replaced = self.order.source, played = shown
         shown = false
         turn += 1
         let mine = turn
@@ -933,8 +938,8 @@ public final class PlayerModel {
         (refills, self.before) = (0, order.start)
         (converted, repacked, restartedAt, renewing, forced, hasEnded, trigger) = (false, false, nil, false, false, false, UpNextTrigger())
         (timing, timings, again, spare, cues, cue) = (.none, [:], nil, (nil, Cues()), Cues(), "")
-        if !keeping {
-            (advancing, next) = (false, nil)
+        if keeping { if played { previous = replaced } } else {
+            (advancing, next, previous) = (false, nil, nil)
             (wants, automatic, carried, skipped, segments, delay) = (!held && !parked, true, order.tracks, [], Segments(), 0)
             if held { slept = true }
             (subtitle, descriptor, duration) = (.off, .null, 0)

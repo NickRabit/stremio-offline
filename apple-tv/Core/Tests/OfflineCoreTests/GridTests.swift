@@ -315,7 +315,7 @@ import XCTest
         let page = LibraryModel(client(server), Account([:]), english)
         await page.load()
         XCTAssertEqual(page.cards.map(\.name), ["Films", "Old disk", "First", "Second"])
-        XCTAssertEqual(page.cards.map(\.caption), ["12 files", english("library_unreachable"), "Emby", "Plex"])
+        XCTAssertEqual(page.cards.map(\.caption), ["12 files", english("library_unreachable"), "Emby · Read only", "Plex · Read only"])
         XCTAssertEqual(page.cards[0].poster, "/m?v=1&shape=poster")
         XCTAssertEqual(page.cards[2].poster, "/p1")
         XCTAssertTrue(page.away)
@@ -427,7 +427,7 @@ import XCTest
         server.on("GET /api/remote-libraries/s1/preview?parentId=f", ["mosaic": "/mix"])
         let shelf = Shelf(["id": "s1", "name": "Disk", "provider": "jellyfin", "type": "mixed", "mosaic": true]), page = ShelfModel(client(server), shelf, english)
         await page.load().value
-        XCTAssertEqual(page.grid.cards.map(\.caption), ["", "1999", "S01E02"])
+        XCTAssertEqual(page.grid.cards.map(\.caption), ["Read only", "1999", "S01E02"])
         await until("borrowed picture") { page.grid.cards.first?.poster == "/mix?shape=poster" }
         guard case .shelf(let inner)? = page.grid.cards.first?.way else { return XCTFail("a folder opens") }
         XCTAssertEqual([inner.parent, inner.mode, inner.trail.joined(separator: "/")], ["f", "folders", "Disk/Inside"])

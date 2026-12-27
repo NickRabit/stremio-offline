@@ -657,7 +657,7 @@ public final class TitleModel {
             if readingPosition { readPlace() } else { reads += 1 }
             await refresh()
         } catch {
-            say(texts("tv_err_generic"))
+            say(texts("episodes_mark_failed"))
         }
     }
 }

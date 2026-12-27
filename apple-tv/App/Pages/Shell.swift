@@ -75,6 +75,8 @@ struct Shell: View {
     @State private var left: Date?
     @State private var downloading = false
     @State private var titles = SentTitles()
+    /// The title the pictures of the idle screen led to.
+    @State private var chosen: Opening?
 
     enum Item: Hashable { case section(Account.Section), account }
 
@@ -110,7 +112,13 @@ struct Shell: View {
             }
         }
         .over($titles.sent, closed: { titles.closed() }) { PageOf(Opening(way: $0.way, asked: $0.asked)).environment(session).environment(entrance) }
+        .over($chosen, closed: { session.changes += 1 }) { PageOf($0).environment(session) }
         .modifier(Announces())
+        .modifier(ShowsIdle(session) { card in
+            guard let way = card.way else { return }
+            leave { chosen = Opening(way: way, card: card) }
+        })
+        .task { await tellCrash() }
         .onAppear { titles.take(session); if section != .home { entries += 1 } }
         .task(id: phase != .background && session.playsFromPhone) {
             if phase != .background, session.playsFromPhone { await session.live.run() } else { session.live.away(stopped: phase == .background) }
@@ -131,6 +139,15 @@ struct Shell: View {
                 if Date().timeIntervalSince(gone) > 60 { session.changes += 1 }
             }
         }
+    }
+
+    /// A crash of the previous run is worth one line, and one for the server's log.
+    private func tellCrash() async {
+        guard let crash = CrashNote.take() else { return }
+        session.client.journal.note("ERROR", "App crashed in the previous run", crash.context)
+        Curtain.say(session.texts("tv_crash_hint"), for: 4)
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        try? await session.client.tell("ERROR", "App crashed in the previous run", crash.context.merging(["app": version]) { $1 })
     }
 
     /// What stands under the accounts: a child has no settings, only its picture.

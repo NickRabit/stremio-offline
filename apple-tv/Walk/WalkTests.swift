@@ -50,6 +50,29 @@ import XCTest
         XCTFail("\(text) stays among \(shown)", line: line)
     }
 
+    /// Needs a server whose first idle row has wide pictures, TEST_RUNNER_ATV_ROWS.
+    func testPicturesComeWhenTheRemoteIsLeftAlone() throws {
+        guard let rows = ProcessInfo.processInfo.environment["ATV_ROWS"] else { throw XCTSkip("no server with pictures given") }
+        app.launchEnvironment["ATV_MINUTE"] = "0.6"
+        try open("home", server: rows)
+        func comes(line: UInt = #line) { XCTAssertTrue(says("OK opens the title").waitForExistence(timeout: 25), "no pictures among \(shown)", line: line) }
+        let before = card()
+        comes()
+        press(.down)
+        gone("OK opens the title")
+        stands(on: before)
+        comes()
+        press(.menu)
+        gone("OK opens the title")
+        stands(on: before)
+        comes()
+        press(.select)
+        see("Remove from favorites")
+        gone("OK opens the title")
+        press(.menu)
+        stands(on: before)
+    }
+
     func testHoldingAnEpisodeOffersItsMarks() throws {
         try open("series/tt7777100")
         see("To library")

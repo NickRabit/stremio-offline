@@ -276,7 +276,7 @@ public final class Client: @unchecked Sendable {
 /// What this device alone remembers.
 public final class DeviceChoices: @unchecked Sendable {
     public enum Key: String, CaseIterable, Sendable {
-        case deviceName, streamSort, streamSortAway, serverConversion, subtitleSize, playerSpeed, pictureFill, pictureZoom, playFromPhone
+        case deviceName, streamSort, streamSortAway, serverConversion, subtitleSize, playerSpeed, pictureFill, pictureZoom, playFromPhone, idleScreen
     }
 
     private let read: (String) -> String?
@@ -295,6 +295,9 @@ public final class DeviceChoices: @unchecked Sendable {
     public var name: String { self[.deviceName] ?? model }
     /// Whether a phone of the same account may play here. It may until somebody says no.
     public var playsFromPhone: Bool { self[.playFromPhone] != "0" }
+    public static let idleChoices = [0, 5, 10, 15, 30]
+    /// After how many minutes without the remote the pictures come; 0 for never.
+    public var idleMinutes: Int { self[.idleScreen].flatMap(Int.init) ?? 10 }
 }
 
 /// The last things worth knowing when something goes wrong, sent only when somebody asks for it. No names of titles and no addresses.

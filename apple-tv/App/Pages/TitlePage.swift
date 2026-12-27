@@ -278,7 +278,7 @@ struct TitlePage: View {
     @ViewBuilder private var extraSections: some View {
         let people = model.extras.people(texts)
         if !people.isEmpty {
-            section("people", texts("detail_people"), hint: texts("person_hint_tv"), gap: 16) {
+            section("people", texts("detail_people"), hint: texts(people.contains { $0.known != nil } ? "person_hint_tv" : "detail_people_hint_tv"), gap: 16) {
                 ForEach(people) { one in PersonCard(person: one) { opened = Opening(person: one, from: model.name) }.focused($focus, equals: .extra(Spot(row: "people", card: one.id))) }
             }
         }
@@ -475,7 +475,16 @@ private struct ScorePill: View {
         }
         .padding(.horizontal, 8.dp).padding(.vertical, 4.dp)
         .background(pill.tone == .age ? .clear : Tone.panel2.color, in: Capsule()).overlay { if pill.tone == .age { Capsule().strokeBorder(Tone.muted.color, lineWidth: 2) } }
-        .accessibilityElement().accessibilityLabel("\(pill.name) \(pill.value)")
+        .accessibilityElement().accessibilityLabel(spoken)
+    }
+
+    @Environment(Session.self) private var session
+    private var spoken: String {
+        switch pill.tone {
+        case .age: session.texts("detail_age_rating", pill.value)
+        case .fresh, .rotten: session.texts("detail_rating_rotten_tomatoes", pill.value)
+        default: "\(pill.name) \(pill.value)"
+        }
     }
 
     private var ink: Color {

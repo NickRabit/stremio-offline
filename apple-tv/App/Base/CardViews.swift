@@ -90,6 +90,7 @@ struct WideCard: View {
     /// Its own text, so that a long name of the episode gives way to it.
     var rating: String?
     let act: () -> Void
+    @Environment(Session.self) private var session
 
     var body: some View {
         Button(action: act) { Color.clear }
@@ -115,7 +116,7 @@ struct WideCard: View {
                 }
                 .lineLimit(1).frame(width: 190.dp, alignment: .leading)
             }
-            .accessibilityLabel([name, caption, rating ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
+            .accessibilityLabel([name, caption, rating.map { session.texts("episodes_rating", $0.trimmingCharacters(in: ["★", " "])) } ?? ""].filter { !$0.isEmpty }.joined(separator: ", "))
     }
 }
 

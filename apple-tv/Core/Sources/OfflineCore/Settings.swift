@@ -286,9 +286,14 @@ public final class SettingsModel {
 
     private var deviceRows: [Row] {
         let minor = { (version: String) in version.split(separator: ".").prefix(2).map(String.init) }, differs = !server.isEmpty && minor(server) != minor(about.version)
+        let idle = own(.idleScreen).flatMap(Int.init) ?? client.device.idleMinutes
         return [
             opens("deviceName", "settings_device_name", own(.deviceName) ?? texts("settings_device_name_placeholder")) { [self] in nameDevice() },
             Row(id: "phone", kind: .flips, name: texts("tv_play_from_phone"), value: texts(playsFromPhone ? "tv_on" : "tv_off"), note: texts("tv_play_from_phone_hint")) { [self] in set(.playFromPhone, playsFromPhone ? "0" : nil) },
+            Row(id: "idle", kind: .flips, name: texts("tv_idle_screen"), value: idle == 0 ? texts("tv_off") : texts("tv_idle_screen_after", idle), note: texts("tv_idle_screen_note")) { [self] in
+                let all = DeviceChoices.idleChoices
+                set(.idleScreen, String(all[((all.firstIndex(of: idle) ?? -1) + 1) % all.count]))
+            },
             Row(id: "version", kind: .tells, name: texts("tv_version"), value: server.isEmpty ? about.version : texts("tv_version_row", about.version, server),
                 note: differs ? texts("tv_version_mismatch", server, about.version) : "", warns: differs),
             Row(id: "device", kind: .tells, name: texts("tv_device"), value: about.device, note: about.plays),

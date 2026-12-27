@@ -29,6 +29,8 @@ public final class CardGrid {
     public private(set) var moreFailed = false
     /// The server rejected the cursor. The rows stay; retrying starts the list again.
     public private(set) var staleCursor = false
+    /// It failed because nobody answered, not because the answer was no.
+    public private(set) var unanswered = false
     /// What the page showed is gone or no longer allowed.
     public private(set) var gone = false
     public private(set) var asking = false
@@ -87,7 +89,7 @@ public final class CardGrid {
             phase = .ready
             if page.pending { Task { await lookAgain(mine) } }
             await fill(mine)
-        } catch { if mine == turn { phase = .failed } }
+        } catch { if mine == turn { (phase, unanswered) = (.failed, (error as? ApiError)?.key == "unreachable") } }
     }
 
     private func take(_ page: Page) {

@@ -42,6 +42,9 @@ extension Client {
     public func connectTrakt(_ method: String = "GET") async throws -> JSON { try await json("/api/trackers/trakt/connect", method == "POST" ? [:] : nil, method: method) }
     public func syncTrakt() async throws { _ = try await json("/api/trackers/trakt/sync", [:]) }
     public func leaveTrakt() async throws { _ = try await json("/api/trackers/trakt", method: "DELETE") }
+    public func tell(_ level: String, _ message: String, _ context: [String: String]) async throws {
+        _ = try await json("/api/client-log", ["client": "tv", "level": .string(level), "message": .string(message), "context": .object(context.mapValues(JSON.string))])
+    }
     /// Sends what the app noted and gives the number the server keeps it under.
     public func sendJournal(app: String, device: String) async throws -> String {
         try await json("/api/client-log/bundle", ["client": "tv", "app": .string(app), "device": .string(device), "lines": .array(journal.lines)], timeout: 30)["id"].words

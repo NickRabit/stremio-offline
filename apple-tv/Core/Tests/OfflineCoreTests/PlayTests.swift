@@ -302,6 +302,30 @@ private actor Waits {
         await until("the old one ends") { self.server.lines.contains("DELETE /api/playback/p1") }
     }
 
+    func testASourceThatWillNotPlayOffersTheOneBefore() async {
+        let player = await player()
+        engine.happened(.time(700))
+        func other(_ id: String) -> PlayOrder { PlayOrder(source: Source(OfflineCoreTests.stream(id))!, start: 700, name: "Film", line: "", poster: nil, key: player.order.key, kind: "movie", videoId: nil, keeper: PlayKeeper(client(server), .item, server: nil), episode: nil) }
+        server.on("POST /api/playback", Self.direct.with("id", "p2").with("url", ""))
+        _ = await player.change(to: other("s2"))
+        XCTAssertNotNil(player.trouble)
+        XCTAssertTrue(player.canGoBack)
+        XCTAssertEqual(player.previous?.id, "s1")
+        _ = await player.change(to: other("s3"))
+        XCTAssertEqual(player.previous?.id, "s1", "still the one that played")
+        server.on("POST /api/playback", Self.direct.with("id", "p3"))
+        _ = await player.change(to: other("s1"))
+        XCTAssertNil(player.trouble)
+        XCTAssertFalse(player.canGoBack)
+        engine.happened(.time(701))
+        XCTAssertNil(player.previous)
+    }
+
+    func testTheFactsNameTheAddonOfASubtitle() async {
+        let player = await player()
+        XCTAssertTrue([english("player_subtitles_off"), english("tv_subtitle_embedded")].contains(player.facts.first { $0.id == "subtitles" }?.value))
+    }
+
     func testTheAppInTheBackgroundLetsThePlaybackGo() async {
         let player = await player()
         engine.happened(.playing(true))

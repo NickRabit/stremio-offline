@@ -18,6 +18,7 @@ struct PlayerPage: View {
     @State private var finished = false
     @State private var port: LivePort?
     @State private var seat: PartySeat?
+    @State private var system: NowPlaying?
     @State private var fills: Bool
     @State private var zoom: Int
     @FocusState private var focus: Control?
@@ -87,12 +88,15 @@ struct PlayerPage: View {
                 port?.attach()
                 seat = PartySeat(session.room, player) { [player] in titleOf(player)?.titles(of: player.order) ?? [] }
                 seat?.attach()
+                system = NowPlaying(player, session.client)
             }
             await player.start()
         }
         .task(id: [seat?.cut?.description, String(cutIsFree)]) { await seat?.offerCut(seat?.cut, free: cutIsFree) }
         .onChange(of: seat?.party == nil) { _, alone in if alone, panel == .party { panel = nil } }
         .onChange(of: (player.wants || seat?.keepsAwake == true) && player.trouble == nil, initial: true) { _, watched in UIApplication.shared.isIdleTimerDisabled = watched }
+        .onChange(of: [player.heading, String(player.playing), String(player.speed), String(player.duration), String(player.wishes)], initial: true) { _, _ in system?.tell() }
+        .task { while (try? await Task.sleep(for: .seconds(5))) != nil { system?.tell() } }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didEnterBackgroundNotification)) { _ in park() }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             Task { await player.wake() }
@@ -180,6 +184,8 @@ struct PlayerPage: View {
         finished = true
         port?.detach()
         port = nil
+        system?.end()
+        system = nil
         engine.prepares = nil
         Display.rest()
         session.closing = Task { [player] in await player.close() }
@@ -350,6 +356,7 @@ struct PlayerPage: View {
                 Text(texts(words(trouble))).type(12, .regular, .muted)
                 HStack(spacing: 10.dp) {
                     FocusButton(texts("tv_try_again"), .primary) { Task { await player.retry() }; show() }
+                    if player.canGoBack, let source = player.previous { FocusButton(texts("tv_back_to_source")) { change(to: source); show() } }
                     FocusButton(texts("tv_back")) { close() }
                 }
             }.padding(.horizontal, 32.dp).padding(.vertical, 24.dp).background(Tone.panel.color, in: RoundedRectangle(cornerRadius: 12.dp))
