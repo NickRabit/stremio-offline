@@ -224,6 +224,17 @@ extension Client {
         do { return try await json("/api/source-profiles")["profiles"].items } catch let error as ApiError where error.status == 403 { return [] }
     }
     public func fileSource(_ path: String) async throws -> JSON { try await json("/api/library/source", ["path": .string(path)]) }
+    /// Whether the account has a star on this file or folder of ours.
+    func hasStar(own path: String) async throws -> Bool {
+        var skip = 0
+        while true {
+            let page = try await json("/api/library/favorites" + query(["limit": "120", "skip": String(skip)]), timeout: 40), items = page["items"].items
+            if items.contains(where: { $0["path"].string == path }) { return true }
+            skip += items.count
+            if items.isEmpty || skip >= page["total"].int ?? skip { return false }
+        }
+    }
+    func star(own path: String, _ wanted: Bool) async throws { _ = try await json("/api/library/favorite", ["path": .string(path), "favorite": .bool(wanted)]) }
     public func titleOf(file path: String) async throws -> JSON { try await json("/api/library/title" + query(["path": path])) }
     public func fileAfter(_ source: String) async throws -> JSON { try await json("/api/library/next" + at(source)) }
 

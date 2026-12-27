@@ -141,11 +141,42 @@ import XCTest
         let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin(path: "Films/A.mkv")))
         XCTAssertEqual(page.phase, .ready)
         XCTAssertEqual(page.name, "A")
-        XCTAssertFalse(page.canStar)
+        XCTAssertTrue(page.canStar)
         await until("source") { page.current != nil }
         page.start()
         XCTAssertEqual(orders.first?.key, "file:Films/A.mkv")
         XCTAssertNil(orders.first?.videoId)
+    }
+
+    func testAnOwnFileOutsideTheCatalogueCanHaveAStar() async {
+        server.on("GET /api/library/title?path=Films/A.mkv", .null)
+        server.on("GET /api/progress/file:Films/A.mkv", .null)
+        server.on("POST /api/library/source", ["id": "s1", "stableKey": "k"])
+        server.on("GET /api/library/favorites?limit=120&skip=0", ["items": [["path": "Films/B.mkv"]], "total": 2])
+        server.on("GET /api/library/favorites?limit=120&skip=1", ["items": [["path": "Films/A.mkv"]], "total": 2])
+        server.on("POST /api/library/favorite", ["path": "Films/A.mkv", "favorite": false])
+        let page = await page(.file("Films/A.mkv"))
+        await until("the star is known") { page.starred != nil }
+        XCTAssertEqual(page.starred, true)
+        await page.toggleStar()
+        XCTAssertEqual(page.starred, false)
+        XCTAssertEqual(server.bodies("POST /api/library/favorite").last, ["path": "Films/A.mkv", "favorite": false])
+    }
+
+    func testAFolderWithOneFileKeepsItsStarOnTheFolder() async throws {
+        server.on("GET /api/library/browse?groupSeries=1&limit=60&path=Films/A&skip=0", ["items": [["kind": "file", "path": "Films/A/A.mkv"]], "total": 1])
+        server.on("GET /api/library/title?path=Films/A", .null)
+        server.on("GET /api/library/favorites?limit=120&skip=0", ["items": [["path": "Films/A"]], "total": 1])
+        server.on("POST /api/library/favorite", ["path": "Films/A", "favorite": false])
+        var card = Card(id: "f", kind: "folder", name: "A", way: .file("Films/A"))
+        card.isFolder = true
+        let opened = try await Titles.open(client(server), .file("Films/A"), card: card)
+        let backend = try XCTUnwrap(opened?.backend)
+        XCTAssertTrue(backend.canStar)
+        let starred = try await backend.starred()
+        XCTAssertTrue(starred)
+        try await backend.star(false, name: "A", poster: nil)
+        XCTAssertEqual(server.bodies("POST /api/library/favorite").last, ["path": "Films/A", "favorite": false])
     }
 
     func testASeriesPlaysTheNextEpisodeAndGoesOn() async {

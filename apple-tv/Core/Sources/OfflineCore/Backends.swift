@@ -150,13 +150,15 @@ public struct FileBackend: TitleBackend {
     let client: Client
     let path: String
     let card: Card?
+    /// What the library lists for it: the file, or the folder it is alone in.
+    let listed: String
     public var title: TitleRef { TitleRef("movie", "local:" + path) }
     public var origin: Origin { Origin(path: path) }
     public var inCatalogue: Bool { false }
-    /// Nobody tells whether a single file has a star, so the page shows none.
-    public var canStar: Bool { false }
 
-    public init(_ client: Client, _ path: String, card: Card? = nil) { (self.client, self.path, self.card) = (client, path, card) }
+    public init(_ client: Client, _ path: String, card: Card? = nil, listed: String? = nil) {
+        (self.client, self.path, self.card, self.listed) = (client, path, card, listed ?? path)
+    }
 
     public static func name(_ path: String) -> String {
         (path.split(separator: "/").last.map(String.init) ?? path).replacing(#"\.(?:mkv|mp4|avi|m4v|mov|webm|ts|m2ts|wmv|flv|mpg|mpeg)$"#, with: "")
@@ -175,8 +177,8 @@ public struct FileBackend: TitleBackend {
     public func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched { Watched(["enabled": false]) }
     public func finish(_ at: Episode?, _ source: Source?, name: String, poster: String?) async throws { try await client.finish(key(at), name: name, poster: poster) }
     public func forget(_ at: Episode?, _ source: Source?, also keys: [String]) async throws { try await client.forget(Array(Set([key(at)] + keys)).sorted()) }
-    public func starred() async throws -> Bool { false }
-    public func star(_ wanted: Bool, name: String, poster: String?) async throws {}
+    public func starred() async throws -> Bool { try await client.hasStar(own: listed) }
+    public func star(_ wanted: Bool, name: String, poster: String?) async throws { try await client.star(own: listed, wanted) }
 
     public func sources(_ at: EpisodeInfo?, name: String) -> [SourceSearch.Question] {
         let client = client, path = path
@@ -225,7 +227,6 @@ struct LocalFolderBackend: TitleBackend {
     var title: TitleRef { TitleRef(isSeries ? "series" : "movie", "local:" + path) }
     var origin: Origin { Origin(path: isSeries ? path : file(nil)) }
     var inCatalogue: Bool { false }
-    var canStar: Bool { false }
 
     init(_ client: Client, _ path: String, files: [JSON], card: Card?) {
         self.client = client
@@ -300,8 +301,8 @@ struct LocalFolderBackend: TitleBackend {
     func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched { Watched(["enabled": false]) }
     func finish(_ at: Episode?, _ source: Source?, name: String, poster: String?) async throws { try await client.finish(key(at, source), name: name, poster: poster) }
     func forget(_ at: Episode?, _ source: Source?, also keys: [String]) async throws { try await client.forget(Array(Set([key(at, source)] + keys)).sorted()) }
-    func starred() async throws -> Bool { false }
-    func star(_ wanted: Bool, name: String, poster: String?) async throws {}
+    func starred() async throws -> Bool { try await client.hasStar(own: path) }
+    func star(_ wanted: Bool, name: String, poster: String?) async throws { try await client.star(own: path, wanted) }
 
     func sources(_ at: EpisodeInfo?, name: String) -> [SourceSearch.Question] {
         guard let entry = entry(at?.at) else { return [] }
@@ -384,7 +385,7 @@ public enum Titles {
             }
             if !show, let files = await Folder(path).files(client), !files.isEmpty {
                 if files.count == 1, let file = files.first?["path"].text {
-                    return Opened(backend: FileBackend(client, file, card: card), wanted: nil, season: nil)
+                    return Opened(backend: FileBackend(client, file, card: card, listed: path), wanted: nil, season: nil)
                 }
                 return folder(LocalFolderBackend(client, path, files: files, card: card))
             }
