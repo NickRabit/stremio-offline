@@ -46,6 +46,44 @@ reachable only through that proxy. A request whose client cannot be determined i
 by the proxy's address and logged as `unresolved`, and first-run setup and the desktop's
 local checks always use the real connection, never these headers.
 
+### Always HTTPS (HSTS)
+
+With the `Strict-Transport-Security` header a browser remembers that an address is opened
+only over HTTPS, even when somebody types `http://`. The app does not send it, because only
+you know what else runs on that name. Turn it on in the proxy, once HTTPS has worked for a
+while and the certificate renews itself.
+
+Before you do:
+
+- It covers the whole name, every port included. With `https://nas.example.net` protected,
+  the browser no longer opens `http://nas.example.net:8090` or anything else there that only
+  speaks HTTP. A name used by this app alone avoids that.
+- It can be taken back only over working HTTPS. When the certificate runs out, the browser
+  does not let you past the warning.
+- Addresses made of numbers, such as `192.168.1.20`, are not affected.
+
+Start with a day (`max-age=86400`). When nothing breaks, raise it to a year. Leave out
+`includeSubDomains` and `preload` unless every name under yours runs on HTTPS.
+
+| Proxy | Where |
+| --- | --- |
+| Synology DSM 7 | **Control Panel → Login Portal → Advanced → Reverse Proxy**, edit the rule, **Enable HSTS**. DSM chooses the time and the scope itself; see below. |
+| Caddy | `header Strict-Transport-Security "max-age=86400"` in the site block |
+| nginx | `add_header Strict-Transport-Security "max-age=86400" always;` in the HTTPS `server` block. A `location` with an `add_header` of its own needs the line too. |
+| Cloudflare | **SSL/TLS → Edge Certificates → HTTP Strict Transport Security**. The shortest time is a month, and it applies to every name of the domain that goes through Cloudflare. |
+
+To turn it off, send `max-age=0` over HTTPS first and keep HTTPS running until everybody has
+opened the app again. Removing the line alone leaves browsers with what they remember.
+
+DSM offers only the checkbox. Look at what it sends before you rely on it, above all
+whether it says `includeSubDomains`:
+
+```bash
+curl -sI https://nas.example.net | grep -i strict-transport
+```
+
+Unticking it stops the header, but browsers keep the rule until its time runs out.
+
 ## Home network
 
 Private addresses always count as home: loopback, RFC 1918, link-local and IPv6 ULA

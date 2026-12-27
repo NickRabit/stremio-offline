@@ -42,6 +42,7 @@ import { TitleChips } from "./TitleChips";
 import { titleActions } from "./title-actions";
 import { FollowChip } from "./title-follow";
 import { useTitleStatus } from "./title-status";
+import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { catalogueGalleryImages, mergeGallery, posterAndWide, type GalleryImage } from "./gallery-images";
 import { createCompactOnScroll } from "./scroll-fold";
 import { bytes } from "./settings-ui";
@@ -214,6 +215,8 @@ type ListingSnapshot = {
 
 const PAGE_SIZE = 60;
 const CATALOGUE_EPISODE_PAGE_LIMIT = 20;
+/** The shared history knows an episode by its season and number; any other has only its own mark. */
+const isNumbered = (episode: RemoteItem): boolean => typeof episode.season === "number" && typeof episode.episode === "number";
 const emptyStatus = (): Status => ({ items: [], total: 0, loading: false, error: "" });
 const aborted = (error: unknown) => error instanceof DOMException && error.name === "AbortError";
 const isStale = (error: unknown) => error instanceof ApiError && (error.status === 409 || error.messageKey === "err.mediaServerStale");
@@ -648,12 +651,15 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     const stored = catalogue
       ? api.progressList().catch(() => [])
       : Promise.resolve([]);
+    const history = catalogue
+      ? api.watchedTitle("series", catalogue.id).catch(() => null)
+      : Promise.resolve(null);
     api.remoteBrowse(library.id, { parentId: series.id, mode: "titles", type: "episode", limit: PAGE_SIZE, signal: controller.signal })
       .then(async (page) => {
         if (epoch !== episodeEpoch.current) return;
         // The list is drawn as soon as it is here; only the choice of an episode waits for the positions.
         setEpisodes({ items: page.items, cursor: page.cursor, total: page.total, loading: false, error: "" });
-        const [resumeItems, progressEntries] = await Promise.all([resume, stored]);
+        const [resumeItems, progressEntries, seen] = await Promise.all([resume, stored, history]);
         if (epoch !== episodeEpoch.current) return;
         if (!page.items.length || detailRef.current?.type !== "series" || detailRef.current.id !== series.id) return;
         const mine = resumeItems.filter((card) => card.libraryId === library.id);
@@ -671,6 +677,32 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             break;
           }
         }
+        const read = [...page.items];
+        let cursor = page.cursor;
+        let pagesLeft = CATALOGUE_EPISODE_PAGE_LIMIT;
+        /** The first episode that fits, on the pages read so far or on a later one, which joins the
+         *  list; nothing once the viewer left or chose an episode. */
+        const findEpisode = async (matches: (episode: RemoteItem) => boolean): Promise<RemoteItem | undefined> => {
+          let found = read.find(matches);
+          for (; !found && cursor && pagesLeft > 0 && detailRef.current?.type === "series"; pagesLeft -= 1) {
+            const next = await api.remoteBrowse(library.id, {
+              parentId: series.id, mode: "titles", type: "episode", limit: PAGE_SIZE, cursor, signal: controller.signal,
+            }).catch(() => null);
+            // The episodes already here stay; only the one looked for is not found.
+            if (epoch !== episodeEpoch.current || controller.signal.aborted || !next) return undefined;
+            const held = new Set(read.map((item) => item.id));
+            const added = next.items.filter((item) => !held.has(item.id));
+            read.push(...added);
+            // A page that brings nothing new ends the reading, as in the rest of the list.
+            cursor = added.length ? next.cursor : undefined;
+            // A chosen episode has the rest of the list read already, from where it stands.
+            if (detailRef.current?.type !== "series") return undefined;
+            const { total } = next;
+            setEpisodes({ items: [...read], cursor, total, loading: false, error: "" });
+            found = added.find(matches);
+          }
+          return found;
+        };
         const catalogueEntry = catalogue ? seriesEntry(progressEntries, catalogue.id) : undefined;
         const target = catalogueEntry?.series;
         const inProgress = Boolean(catalogueEntry && !catalogueEntry.pending && catalogueEntry.position > 30 &&
@@ -683,23 +715,19 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           const storedIsNewer = !resumedCard || !Number.isFinite(cardTime) ||
             (Number.isFinite(storedTime) && storedTime > cardTime);
           if (storedIsNewer) {
-            let catalogueEpisode = page.items.find(matches);
-            let cursor = page.cursor;
-            for (let pageNumber = 0; !catalogueEpisode && cursor && pageNumber < CATALOGUE_EPISODE_PAGE_LIMIT; pageNumber += 1) {
-              const next = await api.remoteBrowse(library.id, {
-                parentId: series.id, mode: "titles", type: "episode", limit: PAGE_SIZE, cursor, signal: controller.signal,
-              }).catch(() => null);
-              if (epoch !== episodeEpoch.current || controller.signal.aborted) return;
-              // The episodes already here stay; only the one in progress is not found.
-              if (!next) break;
-              catalogueEpisode = next.items.find(matches);
-              cursor = next.cursor;
-            }
+            const catalogueEpisode = await findEpisode(matches);
+            if (epoch !== episodeEpoch.current || controller.signal.aborted) return;
             if (catalogueEpisode) resumed = catalogueEpisode;
           }
         }
+        // The shared history knows every episode of a named show, this browser only those it opened.
+        const firstUnwatched = resumed ? undefined : seen?.enabled
+          ? await findEpisode((episode) => episode.type === "episode" && (episode.season ?? 0) > 0 && !(isNumbered(episode)
+            ? episodeWatched(seen, episode.season, episode.episode)
+            : itemStatesRef.current[stateKey(library.id, episode.id)]?.watched))
+          : page.items.find((episode) => !itemStatesRef.current[stateKey(library.id, episode.id)]?.watched);
+        if (epoch !== episodeEpoch.current || controller.signal.aborted) return;
         if (detailRef.current?.type !== "series" || detailRef.current.id !== series.id) return;
-        const firstUnwatched = page.items.find((episode) => !itemStatesRef.current[stateKey(library.id, episode.id)]?.watched);
         const first = resumed ?? firstUnwatched ?? page.items[0]!;
         needsDetailMeta.current = true;
         setDetail(first);
@@ -1371,11 +1399,21 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     const scope = titleScope;
     if (!await toggleState({ watched: next })) return;
     if (next && addonIdentity) {
-      await api.forgetProgress(genericProgressKey(addonIdentity)).catch(() => undefined);
+      // With a history the show stands where its marks put it; only the position goes.
+      await api.forgetProgress(genericProgressKey(addonIdentity), watchedTitle.answer?.enabled === false ? undefined : { seen: true }).catch(() => undefined);
       if (titleScopeRef.current === scope) setAlternativeProgress(null);
       onPersonalChange?.();
     }
     reloadTitleStatus();
+    reloadWatchedTitle();
+  };
+  /** Marks several episodes of the open show at once. What the open episode says is read again. */
+  const markEpisodes = async (request: Parameters<typeof watchedTitle.mark>[0]): Promise<void> => {
+    if (!await watchedTitle.mark(request)) return;
+    // An episode toggled meanwhile may have read the marks before these were saved.
+    reloadWatchedTitle();
+    reloadTitleStatus();
+    await refreshState();
   };
   const refreshState = async () => {
     const library = selectedRef.current;
@@ -1479,6 +1517,26 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   // nobody can name has none.
   const titleStatus = useTitleStatus(listIdentity?.type ?? "movie", listIdentity?.id, listIdentity !== null);
   const reloadTitleStatus = titleStatus.reload;
+  // Which episodes of a named show were seen, wherever they were played or marked.
+  const watchedTitle = useWatchedTitle("series", listIdentity?.type === "series" ? listIdentity.id : undefined, listIdentity?.type === "series");
+  const reloadWatchedTitle = watchedTitle.reload;
+  const episodeSeen = (episode: RemoteItem): boolean => watchedTitle.answer?.enabled && isNumbered(episode)
+    ? episodeWatched(watchedTitle.answer, episode.season, episode.episode)
+    : Boolean(itemStates[stateKey(selected?.id ?? "", episode.id)]?.watched);
+  // The tiles behind the detail draw the states this browser holds, so those follow the history.
+  useEffect(() => {
+    const library = selectedRef.current;
+    if (!library || !watchedTitle.answer?.enabled) return;
+    const changed = episodes.items.filter(isNumbered).flatMap((episode) => {
+      const key = stateKey(library.id, episode.id);
+      const held = itemStatesRef.current[key];
+      const seen = episodeWatched(watchedTitle.answer, episode.season, episode.episode);
+      return held && held.watched !== seen ? [[key, { ...held, watched: seen }] as const] : [];
+    });
+    if (!changed.length) return;
+    itemStatesRef.current = { ...itemStatesRef.current, ...Object.fromEntries(changed) };
+    setItemStates(itemStatesRef.current);
+  }, [watchedTitle.answer]);
   const listTitle: AddToListTitle | null = !child && detail && selected && listIdentity
     && (listIdentity.type === "movie" || listIdentity.type === "series") ? {
     type: listIdentity.type,
@@ -1654,11 +1712,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   // How far the viewer got in each episode, from the states this browser already holds.
   const rowProgress = (episode: RemoteItem): { progress?: number } => {
     const saved = itemStates[stateKey(selected?.id ?? "", episode.id)];
-    return saved && !saved.watched && saved.duration > 0 && saved.position > 0 ? { progress: Math.min(1, saved.position / saved.duration) } : {};
+    return saved && !episodeSeen(episode) && saved.duration > 0 && saved.position > 0 ? { progress: Math.min(1, saved.position / saved.duration) } : {};
   };
   const episodeSpoilersVisible = (episode: RemoteItem): boolean => {
     const stored = itemStates[stateKey(selected?.id ?? "", episode.id)];
-    return !hideSpoilers || Boolean(stored?.watched) || (stored?.position ?? 0) > 0;
+    return !hideSpoilers || episodeSeen(episode) || (stored?.position ?? 0) > 0;
   };
   const chosenEpisodeSpoilersVisible = detail?.type === "episode" && episodeSpoilersVisible(detail);
   const chosenEpisodeStill = chosenEpisodeSpoilersVisible ? detail.wide ?? detail.poster : undefined;
@@ -1674,6 +1732,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           ...(episode.episode != null ? { episode: episode.episode } : {}),
           title: episode.name,
           ...(episode.durationTicks ? { runtimeMinutes: episode.durationTicks / 600_000_000 } : {}),
+          watched: episodeSeen(episode),
           ...rowProgress(episode),
           ...(still ? { still } : {}),
           ...(spoilersVisible && episode.overview && episode.overview.trim() !== episode.name.trim() ? { overview: episode.overview } : {}),
@@ -1694,7 +1753,20 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           onSeason: (season: number) => { const request = seriesBulkRequest("season", season); if (request) onSeriesBulk(request); },
           onSeries: () => { const request = seriesBulkRequest("series"); if (request) onSeriesBulk(request); },
         },
+      } : {})}
+      {...(watchedTitle.answer?.enabled ? {
+        watchedMenu: {
+          onSeason: (season: number, watched: boolean) => void markEpisodes({ scope: "season", season, watched }),
+          onUpTo: (key: string) => {
+            const episode = pickerEpisodes.find((candidate) => candidate.id === key);
+            if (typeof episode?.season === "number" && typeof episode.episode === "number") {
+              void markEpisodes({ scope: "upTo", season: episode.season, episode: episode.episode, watched: true });
+            }
+          },
+          onShow: (watched: boolean) => void markEpisodes({ scope: "title", watched }),
+        },
       } : {})}/>
+    {watchedTitle.failed && <div className="remote-error" role="alert">{t("episodes.markFailed")}</div>}
     {episodes.error && <div className="remote-error" role="alert">
       <span>{episodes.error}</span>
       <button type="button" onClick={retryEpisodes}>{t("mediaServer.retry")}</button>
@@ -2091,8 +2163,9 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const refreshPlayedProgress = async (current: Playing) => {
     const owner = current.owner;
     const scope = current.scope;
-    // Playing a title changes what its status says, whichever of its versions was played.
+    // Playing a title changes what its status says and what was seen, whichever of its versions was played.
     reloadTitleStatus();
+    reloadWatchedTitle();
     try {
       if (owner.kind === "remote" && owner.item.libraryId === selectedRef.current?.id && owner.item.itemId === detailRef.current?.id) {
         // The read itself is scoped to the item on screen: it is refused there when the reader
@@ -2105,6 +2178,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           .then((value) => value && value.mediaSourceId === owner.item.mediaSourceId ? value : null)
         : await api.progressOf(owner.progressKey);
       if (titleScopeRef.current !== scope) return;
+      if (owner.kind === "catalogue") void refreshState();
       const shown = detailStreamRef.current;
       if (!shown || sourceIdentity(shown) !== sourceIdentity(current.stream)) return;
       setAlternativeProgress(entry && entry.position > 0

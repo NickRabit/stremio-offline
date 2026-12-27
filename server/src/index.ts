@@ -116,6 +116,7 @@ import { LiveHub } from "./live/hub.js";
 import { PartyRegistry } from "./live/party.js";
 import { registerSignedInDeviceRoutes } from "./routes/signed-in-devices.js";
 import { RepeatFilter } from "./access-log.js";
+import { refuseForeignChanges } from "./foreign-request.js";
 import { randomUUID } from "node:crypto";
 import type { MediaInfo } from "./naming.js";
 import { defaultDownloadSettings } from "./naming.js";
@@ -301,7 +302,11 @@ const mediaServerPersonal = new MediaServerPersonal(store, mediaServers, async (
   const records = metaStore.qualifiedMeta();
   const units = await libraryUnits();
   return (path) => { const title = titleOfPath(path, records, units); return title ? `${title.type}:${title.id}` : undefined; };
-}, (type, id) => { const identity = titleIdentity(type, id); return [identity.canonical, ...identity.aliases]; });
+}, (type, id) => { const identity = titleIdentity(type, id); return [identity.canonical, ...identity.aliases]; }, {
+  enabled: () => store.watchHistoryActive,
+  trackers: (userId) => linkedTrackers(userId),
+  queued: (userId) => trackerQueued(userId),
+});
 let markServerReady!: () => void;
 const serverReady = new Promise<void>((resolve) => { markServerReady = resolve; });
 let database: AppDatabase | undefined;
@@ -1406,6 +1411,8 @@ app.use("/api", (req, res, next) => {
   next();
 });
 app.use("/api", appVersionHeader());
+// Before any body is read and any session is looked at.
+app.use("/api", refuseForeignChanges());
 app.use("/api/auth", privateAuthResponses);
 // A client log bundle may carry up to 512 KB, more than an ordinary request. Its own parser
 // runs first, so the smaller limit below never sees the body. The parser sits a little above
@@ -3510,7 +3517,9 @@ const seriesIds = (metaId: string): string[] => {
   const identity = titleIdentity("series", metaId);
   return [identity.canonical, ...identity.aliases];
 };
-const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers: (userId) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []), trackerQueued: (userId) => { if (!testInstance()) trackerWorker.kick(userId); }, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); }, partyRecorder });
+const linkedTrackers = (userId: string) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []);
+const trackerQueued = (userId: string): void => { if (!testInstance()) trackerWorker.kick(userId); };
+const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers, trackerQueued, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); }, partyRecorder });
 
 /** The followed series: the daily check reads the owner's addons in the owner's language,
  *  past the cache, so a new episode is seen the day it appears. */
@@ -4284,7 +4293,7 @@ const libraryOps = new LibraryOps({
           .filter((file): file is string => Boolean(file && isPathWithin(file, resolved.key)));
         const unwatch = await personal.unwatchFiles([...new Set(files)]);
         await updateOneData(operation.ownerUserId, (data) => {
-          unwatch.apply(data);
+          unwatch.apply(data, operation.ownerUserId);
           data.progress = Object.fromEntries(Object.entries(progressOf(data)).filter(([key, record]) => {
             const stored = key.startsWith("file:") ? key.slice(5) : record.path;
             return !stored || !isPathWithin(stored, resolved.key);

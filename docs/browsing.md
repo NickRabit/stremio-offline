@@ -98,7 +98,8 @@ server.
   to it.
 - **Watched.** Mark a film or an episode, or take the mark back. **Watched marks**
   above the episodes does it for a season, the whole series, or everything up to
-  an episode.
+  an episode. A title of Jellyfin, Emby or Plex that the app can name shares its marks
+  with the catalogue and your library; any other keeps a mark of its own.
 - **Status.** Watching, Planned, Finished or Dropped; see
   [Status per title](users.md#status-per-title).
 - **Rate.** Your own rating from 1 to 10; see [Rating a title](users.md#rating-a-title).

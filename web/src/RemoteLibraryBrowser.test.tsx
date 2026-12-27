@@ -95,6 +95,8 @@ class FakeIntersectionObserver {
 let match: () => Response;
 let titleStatus: (url: URL, init?: RequestInit) => Response;
 const statusCalls: Array<{ method: string; path: string; body?: unknown }> = [];
+let watchedTitle: Handler;
+const watchedCalls: Array<{ method: string; path: string; body?: unknown }> = [];
 let root: Root;
 let host: HTMLDivElement;
 
@@ -129,6 +131,8 @@ beforeEach(() => {
   FakeIntersectionObserver.live = [];
   calls.libraries = []; calls.browse = []; calls.personal = []; calls.preview = []; calls.sources = []; calls.item = []; calls.state = []; calls.stateUrls = []; calls.title = [];
   statusCalls.length = 0;
+  watchedCalls.length = 0;
+  watchedTitle = () => json({ enabled: false });
   titleStatus = () => json({ enabled: true, status: null, explicit: false });
   downloadCalls.length = 0;
   deviceCalls.length = 0;
@@ -224,6 +228,10 @@ beforeEach(() => {
     if (path.startsWith("/api/title-status/")) {
       statusCalls.push({ method: init?.method ?? "GET", path: decodeURIComponent(path), ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) as unknown } : {}) });
       return Promise.resolve(titleStatus(url, init));
+    }
+    if (path.startsWith("/api/watched")) {
+      watchedCalls.push({ method: init?.method ?? "GET", path: decodeURIComponent(path), ...(typeof init?.body === "string" ? { body: JSON.parse(init.body) as unknown } : {}) });
+      return Promise.resolve(watchedTitle(url, init));
     }
     if (path.startsWith("/api/progress")) {
       addonCalls.progress.push({
@@ -903,15 +911,20 @@ describe("RemoteLibraryBrowser listing", () => {
     await flush();
   });
 
-  it("stops looking for the catalogue episode after twenty additional pages", async () => {
+  it.each([
+    ["after twenty additional pages", (at: number) => ({ id: `e${at}`, episode: at === 23 ? 4 : 100 + at }), 25],
+    ["on a page that brings nothing new", () => ({ id: "e0", episode: 100 }), 2],
+  ] as const)("stops looking for the catalogue episode %s", async (_when, part, pages) => {
     const show: RemoteItem = { id: "show", name: "Show", type: "series", providerIds: { imdb: "tt7000" } };
-    const pilot: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "show", providerIds: {} };
+    const at = (number: number): RemoteItem => ({ name: number ? `Part ${number}` : "Pilot", type: "episode", season: 1, seriesId: "show", providerIds: {}, ...part(number) });
+    const asked: number[] = [];
     browse = (url) => {
       if (url.searchParams.get("type") !== "episode") return json(page([show]));
-      const pageNumber = Number(url.searchParams.get("cursor")?.replace("page-", "") ?? 0);
-      return json(page([pilot], { cursor: `page-${pageNumber + 1}` }));
+      const number = Number(url.searchParams.get("cursor")?.replace("page-", "") ?? 0);
+      asked.push(number);
+      return json(page([at(number)], number < 24 ? { cursor: `page-${number + 1}` } : {}));
     };
-    item = () => json({ item: pilot, capabilities });
+    item = () => json({ item: at(0), capabilities });
     addonProgress = (url) => url.pathname === "/api/progress"
       ? json([{
         key: "series:tt7000:1:4", position: 600, duration: 1200, title: "Show · S01E04",
@@ -922,11 +935,11 @@ describe("RemoteLibraryBrowser listing", () => {
     await openRootLibrary();
 
     await click(tileButtons()[0]!);
-    await flush();
+    for (let step = 0; step < 6; step += 1) await flush();
 
+    // The list reads what the search left, so every page is asked for once.
     expect(host.querySelector(".episode-card")!.textContent).toContain("Pilot");
-    // Twenty pages of search, then one read by the list, which stops on a page with nothing new.
-    expect(calls.browse.filter((url) => url.searchParams.get("parentId") === "show" && url.searchParams.get("type") === "episode")).toHaveLength(22);
+    expect(asked).toEqual(Array.from({ length: pages }, (_, number) => number));
   });
 
   it("offers whole-series copying on a series page only when the caller authorizes it", async () => {
@@ -4019,5 +4032,195 @@ describe("the status of a media-server title", () => {
     await click(host.querySelector(".player-overlay .player-star")!);
     await flush();
     expect(reads()).toBe(2);
+  });
+});
+
+describe("the watched episodes of a media-server show", () => {
+  const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: { imdb: "tt900" } };
+  const episode = (season: number, number: number): RemoteItem => ({
+    id: `s${season}e${number}`, name: `Part ${season}-${number}`, type: "episode", season, episode: number, seriesId: "ser1", providerIds: {},
+    overview: `What happens in ${season}-${number}`,
+  });
+  const all = [episode(0, 1), episode(1, 1), episode(1, 2), episode(1, 3), episode(2, 1)];
+  let opened: RemoteItem;
+  let seen: string[];
+  /** A server that keeps the marks: `seen` holds `season:episode`. */
+  const answer = () => json({
+    enabled: true, type: "series", id: "tt900",
+    episodes: seen.map((key) => ({ season: Number(key.split(":")[0]), episode: Number(key.split(":")[1]), watched: true, plays: 1, source: "row" })),
+  });
+  beforeEach(() => {
+    opened = show;
+    seen = ["1:1"];
+    watchedTitle = (_url, init) => {
+      const asked = init?.method === "POST" ? JSON.parse(String(init.body)) as { scope: string; season?: number; watched: boolean } : undefined;
+      if (asked?.scope === "season") seen = all.filter((one) => one.season === asked.season).map((one) => `${one.season}:${one.episode}`);
+      return answer();
+    };
+    browse = (url) => json(page(url.searchParams.get("type") === "episode" ? all : [opened]));
+    item = (url) => json({ item: all.find((one) => url.pathname.endsWith(`/${one.id}`)) ?? opened, capabilities });
+    state = (url, init) => {
+      const at = /items\/s(\d)e(\d)\//.exec(url.pathname);
+      const key = at ? `${at[1]}:${at[2]}` : "";
+      const wanted = init?.method === "PATCH" ? (JSON.parse(String(init.body)) as { watched?: boolean }).watched : undefined;
+      if (wanted !== undefined) seen = wanted ? [...seen, key] : seen.filter((one) => one !== key);
+      return json({ key: "k", position: 0, duration: 0, favorite: false, watched: seen.includes(key) });
+    };
+  });
+  const open = async (over: Parameters<typeof render>[0] = {}, child = false) => {
+    await render(over, child);
+    await click(host.querySelector(".remote-libraries button.library-open")!);
+    await click(tileButtons()[0]!);
+    await flush();
+    await untilBrowser(() => host.querySelector(".episode-list button.selected"));
+  };
+  const rows = () => [...host.querySelectorAll<HTMLElement>(".episode-list button")];
+  const chosen = () => host.querySelector(".episode-list button.selected")?.textContent ?? "";
+  const ticked = () => rows().filter((node) => node.querySelector(".episode-watched")).map((node) => /Part \d-\d/.exec(node.textContent ?? "")?.[0]);
+  const menuButton = () => host.querySelector<HTMLButtonElement>(".episode-watched-menu");
+  const pick = async (label: string) => {
+    await click(menuButton()!);
+    await click([...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent?.includes(label))!);
+    await flush();
+  };
+  const toggle = () => host.querySelector<HTMLButtonElement>('.library-detail-actions button[aria-label^="Mark"]')!;
+
+  it("ticks what was seen anywhere and opens the first regular episode that was not", async () => {
+    await open();
+    expect(chosen()).toContain("Part 1-2");
+    expect(ticked()).toEqual(["Part 1-1"]);
+  });
+
+  it("looks for the first episode nobody saw past the first page", async () => {
+    seen = ["1:1", "1:2"];
+    browse = (url) => url.searchParams.get("type") !== "episode" ? json(page([opened]))
+      : url.searchParams.get("cursor") ? json(page(all.slice(3))) : json(page(all.slice(0, 3), { cursor: "more" }));
+    await open();
+    await untilBrowser(() => document.body.textContent?.includes("What happens in 1-3"));
+    expect(host.textContent).toContain("What happens in 1-3");
+  });
+
+  it("marks a season through the shared history and reads back what the open episode says", async () => {
+    await open();
+    expect(toggle().getAttribute("aria-label")).toBe("Mark watched");
+    const before = statusCalls.length;
+    await pick("Mark season 1 watched");
+    expect(watchedCalls.filter((call) => call.method === "POST")).toEqual([
+      { method: "POST", path: "/api/watched", body: { type: "series", id: "tt900", scope: "season", season: 1, watched: true } },
+    ]);
+    expect(ticked()).toEqual(["Part 1-1", "Part 1-2", "Part 1-3"]);
+    expect(toggle().getAttribute("aria-label")).toBe("Mark unwatched");
+    expect(statusCalls.length).toBe(before + 1);
+  });
+
+  it("marks up to the open episode and the whole show", async () => {
+    await open();
+    await pick("Mark watched up to");
+    await pick("Mark the whole series watched");
+    expect(watchedCalls.filter((call) => call.method === "POST").map((call) => call.body)).toEqual([
+      { type: "series", id: "tt900", scope: "upTo", season: 1, episode: 2, watched: true },
+      { type: "series", id: "tt900", scope: "title", watched: true },
+    ]);
+  });
+
+  it("keeps one episode's mark with its media-server item, and ticks it", async () => {
+    await open();
+    await click(toggle());
+    await flush();
+    expect(calls.state.filter((call) => call.method === "PATCH")).toEqual([{ method: "PATCH", body: { watched: true } }]);
+    expect(watchedCalls.some((call) => call.method === "POST")).toBe(false);
+    expect(ticked()).toEqual(["Part 1-1", "Part 1-2"]);
+  });
+
+  it("says when a mark could not be saved", async () => {
+    await open();
+    watchedTitle = (_url, init) => init?.method === "POST" ? json({ error: "no" }, 400) : answer();
+    await pick("Mark season 1 watched");
+    expect([...host.querySelectorAll('[role="alert"]')].map((node) => node.textContent)).toContain("The watched mark could not be saved.");
+    expect(ticked()).toEqual(["Part 1-1"]);
+  });
+
+  it("shows the picture and the story of an episode seen elsewhere while spoilers are hidden", async () => {
+    await open({ hideSpoilers: true });
+    expect(rows().find((node) => node.textContent?.includes("Part 1-1"))!.textContent).toContain("What happens in 1-1");
+    expect(rows().find((node) => node.textContent?.includes("Part 1-3"))!.textContent).not.toContain("What happens in 1-3");
+  });
+
+  it("reads each page of a long show once, and lists what it read on the way", async () => {
+    const list = all.filter((one) => one.season);
+    seen = list.map((one) => `${one.season}:${one.episode}`);
+    const asked: string[] = [];
+    browse = (url) => {
+      if (url.searchParams.get("type") !== "episode") return json(page([opened]));
+      const cursor = url.searchParams.get("cursor") ?? "0";
+      asked.push(cursor);
+      return json(page([list[Number(cursor)]!], { total: list.length, ...(Number(cursor) < list.length - 1 ? { cursor: String(Number(cursor) + 1) } : {}) }));
+    };
+    await open();
+    await flush();
+    expect(asked).toEqual(["0", "1", "2", "3"]);
+    expect(ticked()).toEqual(["Part 1-1", "Part 1-2", "Part 1-3"]);
+    expect(chosen()).toContain("Part 1-1");
+  });
+
+  it("leaves an episode without a number to its own mark", async () => {
+    const special = { ...episode(1, 4), id: "s9e9", name: "Part 9-9", episode: undefined };
+    const list = [all[1]!, special, all[2]!];
+    seen = ["1:1", "9:9"];
+    watchedTitle = () => json({ enabled: true, type: "series", id: "tt900", episodes: [{ season: 1, episode: 1, watched: true, plays: 1, source: "row" }] });
+    browse = (url) => json(page(url.searchParams.get("type") === "episode" ? list : [opened]));
+    item = (url) => json({ item: list.find((one) => url.pathname.endsWith(`/${one.id}`)) ?? opened, capabilities });
+    await open({ hideSpoilers: true });
+    expect(chosen()).toContain("Part 9-9");
+    expect(toggle().getAttribute("aria-label")).toBe("Mark unwatched");
+    expect(ticked()).toEqual(["Part 1-1", "Part 9-9"]);
+    expect(chosen()).toContain("What happens in 1-4");
+  });
+
+  it("drops only the position when an episode is marked, not the place of the show", async () => {
+    const forgotten: string[] = [];
+    forgetReply = (url) => { forgotten.push(decodeURIComponent(url.pathname + url.search)); return new Response(null, { status: 204 }); };
+    await open();
+    await click(toggle());
+    await flush();
+    expect(forgotten).toEqual(["/api/progress/series:tt900:1:2?seen=1"]);
+  });
+
+  it("ticks a whole season even when an episode is toggled while it is being saved", async () => {
+    await open();
+    let save!: () => void;
+    const saving = new Promise<void>((resolve) => { save = resolve; });
+    watchedTitle = async (_url, init) => {
+      if (init?.method === "POST") { await saving; seen = ["1:1", "1:2", "1:3"]; }
+      return answer();
+    };
+    await pick("Mark season 1 watched");
+    await click(toggle());
+    await flush();
+    expect(ticked()).toEqual(["Part 1-1", "Part 1-2"]);
+    await act(async () => { save(); });
+    await flush();
+    expect(ticked()).toEqual(["Part 1-1", "Part 1-2", "Part 1-3"]);
+  });
+
+  it("offers it to a child too, as the catalogue does", async () => {
+    await open({}, true);
+    expect(menuButton()).not.toBeNull();
+  });
+
+  it("offers no menu for a show nobody can name or without a history", async () => {
+    opened = { ...show, providerIds: {} };
+    await open();
+    expect(menuButton()).toBeNull();
+    expect(watchedCalls).toEqual([]);
+    expect(chosen()).toContain("Part 0-1");
+    await act(async () => { root.unmount(); });
+    host.replaceChildren();
+    root = createRoot(host);
+    opened = show;
+    watchedTitle = () => json({ enabled: false });
+    await open();
+    expect(menuButton()).toBeNull();
+    expect(ticked()).toEqual([]);
   });
 });
