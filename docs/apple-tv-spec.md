@@ -47,19 +47,20 @@ framework accepts, not how an Apple TV performs.
 | MP4, HEVC 10-bit HDR10 + E-AC-3 5.1 | Plays | – |
 | MP4, H.264 + FLAC 5.1 | Plays | – |
 | MP4 with two audio tracks | Plays, both can be chosen | – |
-| MPEG-TS, H.264 + AAC | Plays | Fails, see below |
+| MPEG-TS, H.264 + AAC | Plays | Remuxed (failed before 0.9.14) |
 | MKV, H.264 + AC-3 5.1 | Cannot open the container | Remuxed, sound stays 5.1 |
 | MKV, HEVC HDR10 + E-AC-3 | Cannot open | Remuxed, plays from the media playlist |
 | MKV, HEVC + DTS or TrueHD | Cannot open | Remuxed, sound becomes AAC stereo |
 | MKV or WebM, AV1 or VP9 | Cannot open | Transcoded to H.264 |
 | AVI, Xvid | Cannot open | Transcoded to H.264 |
-| MP4 with HEVC tagged `hev1` | Sound without a picture, and no error | A remuxed copy may be refused with `-12848`, see below, and is transcoded then |
+| MP4 with HEVC tagged `hev1` | Sound without a picture, and no error | Remuxed. Before 0.9.14 the copy could be refused with `-12848`, see below |
 
 What the client has to do because of it:
 
 - **Open the media playlist, not the master.** AVPlayer refuses our master playlist of a PQ film
   with `-12927`. It would want both `VIDEO-RANGE` and `FRAME-RATE`, and with them it still refuses
   the film on a screen without HDR (`-11868`). The media playlist next to it plays everywhere.
+  Since 0.9.14 the server answers Apple's player with it at the master's address too.
 - **Seek to the start explicitly.** The playlist of a running remux grows, and AVPlayer takes it
   for a live broadcast and starts near its end.
 - **Take the length from the server's answer.** The player reports none for a growing playlist.
@@ -67,6 +68,7 @@ What the client has to do because of it:
   seconds, the client asks the server for a conversion, once per play.
 - **Ask for a conversion after `-12848`.** It is not about the tag of the codec: FFmpeg 6.1 writes
   an empty `sdtp` box when the source marks disposable pictures, and AVPlayer refuses the copy.
+  The server hides that box since 0.9.14; an older one still needs the conversion.
 - **Switch the television itself.** A player that is not the system's own page has to ask for the
   picture mode. The range comes from the film once it is ready, the frame rate from the film or,
   for a playlist, from `playing.frameRate` of the server's answer. tvOS follows it only when
