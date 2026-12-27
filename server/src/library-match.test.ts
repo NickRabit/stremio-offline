@@ -692,6 +692,27 @@ test("a year written into the film name is name evidence rather than an offset",
   assert.equal(autoAccept([matrix])?.item.id, "tt-matrix");
 });
 
+test("an English name ranks a highly known localized film and preserves its part", () => {
+  const parasite = parseMediaPath("Parasite");
+  const known = scoreHit(parasite, {
+    id: "tmdb:762504", type: "movie", name: "Parazit", originalTitle: "기생충",
+    englishTitle: "Parasite", releaseInfo: "2019", voteCount: 19_000,
+  }, "movie");
+  const older = scoreHit(parasite, {
+    id: "tmdb:11541", type: "movie", name: "Parasite", releaseInfo: "1982", voteCount: 200,
+  }, "movie");
+  assert.equal(autoAccept([known, older])?.item.id, "tmdb:762504");
+  assert.equal(autoAccept([older])?.item.id, "tmdb:11541", "a namesake left alone still binds");
+
+  const sequel = parseMediaPath("The Godfather Part II");
+  const godfather = scoreHit(sequel, {
+    id: "tmdb:240", type: "movie", name: "Kmotr II", originalTitle: "Kmotr II",
+    englishTitle: "The Godfather: Part II", releaseInfo: "1974",
+  }, "movie");
+  assert.equal(godfather.partConflict, undefined, "the English name confirms the same installment");
+  assert.equal(autoAccept([godfather])?.item.id, "tmdb:240");
+});
+
 test("a candidate's subtitle does not hide a matching head", () => {
   const parsed = parseMediaPath("Borat Subsequent Moviefilm");
   const hit = scoreHit(parsed, {

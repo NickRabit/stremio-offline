@@ -1,6 +1,7 @@
 import { searchAll } from "./addons.js";
 import { parseMediaName, titleVariants, withYear, type ParsedMedia } from "./library-parse.js";
-import { AUTO_ACCEPT_MIN_SCORE, normalizeTitle, scoreHit, SUGGESTION_MIN_SCORE, type TitleKind } from "./library-match.js";
+import { AUTO_ACCEPT_MIN_SCORE, NAMESAKE_DOMINANCE, NAMESAKE_MIN_VOTES, normalizeTitle, scoreHit, SUGGESTION_MIN_SCORE, votesOf, type TitleKind } from "./library-match.js";
+import { normalizeLanguage } from "./language.js";
 import { log as serverLog } from "./logger.js";
 import type { MediaInfo } from "./naming.js";
 import { tmdbExternalIdResult, tmdbGallery, tmdbSearch, type TmdbConfig, type TmdbExternalIdResult } from "./tmdb.js";
@@ -145,10 +146,16 @@ export class LibraryCandidates implements LibraryCandidateSource {
 
     const config = this.tmdbConfig(language);
     if (config) {
-      const ask = async (text: string, when?: number): Promise<LibraryCandidate[]> => {
+      // The question that first brought each candidate, for asking the same one in English.
+      const sources = new Map<string, { text: string; year?: number }>();
+      const ask = async (
+        text: string,
+        when?: number,
+        searchConfig: TmdbConfig = config,
+      ): Promise<LibraryCandidate[]> => {
         const result: { failed: boolean; refused?: boolean } = { failed: false };
         try {
-          const items = await this.searchTmdbOf(kind, text, config, when, result);
+          const items = await this.searchTmdbOf(kind, text, searchConfig, when, result);
           if (result.refused) {
             if (options.outcome) options.outcome.refused = true;
           } else if (result.failed) {
@@ -167,14 +174,52 @@ export class LibraryCandidates implements LibraryCandidateSource {
         const text = query.text;
         const when = query.yearTitle ? undefined : searchYear;
         let found = when != null ? await ask(text, when) : await ask(text);
+        for (const candidate of found) {
+          if (!sources.has(candidate.item.id)) sources.set(candidate.item.id, { text, ...(when == null ? {} : { year: when }) });
+        }
         if (searchYear != null && !query.yearTitle
           && !found.some((candidate) => scoreHit(parsed, candidate.item, kind).score >= SUGGESTION_MIN_SCORE)) {
           // The year may be wrong, or belong to a different release of the same name.
-          found = dedupe([...found, ...await ask(text)]);
+          const withoutYear = await ask(text);
+          for (const candidate of withoutYear) {
+            if (!sources.has(candidate.item.id)) sources.set(candidate.item.id, { text });
+          }
+          found = dedupe([...found, ...withoutYear]);
         }
         merged = dedupe([...merged, ...found]);
         best = scoreOf(merged);
         if (best >= AUTO_ACCEPT_MIN_SCORE) break;
+      }
+      // TMDB finds a film by its English name and answers with the localized one, which then does
+      // not look like the file's. One more request, only where it can change the answer.
+      if (merged.length && normalizeLanguage(config.language) !== "en") {
+        let question: { text: string; year?: number } | undefined;
+        if (best < AUTO_ACCEPT_MIN_SCORE) {
+          question = sources.values().next().value;
+        } else if (parsed.year == null) {
+          const scored = merged.map((candidate) => ({ candidate, hit: scoreHit(parsed, candidate.item, kind) }));
+          const top = scored.reduce((known, entry) => entry.hit.score > known.hit.score ? entry : known);
+          const bestVotes = votesOf(top.candidate.item);
+          const betterKnown = scored
+            .filter((entry) => {
+              const votes = votesOf(entry.candidate.item);
+              return entry.candidate.item.id !== top.candidate.item.id
+                && entry.hit.score < AUTO_ACCEPT_MIN_SCORE
+                && votes >= NAMESAKE_MIN_VOTES && votes >= NAMESAKE_DOMINANCE * bestVotes;
+            })
+            .sort((left, right) => votesOf(right.candidate.item) - votesOf(left.candidate.item))[0];
+          question = betterKnown ? sources.get(betterKnown.candidate.item.id) : undefined;
+        }
+        if (question) {
+          const english = await ask(question.text, question.year, { ...config, language: "en-US" });
+          const names = new Map(english.map((candidate) => [candidate.item.id, candidate.item.name]));
+          merged = merged.map((candidate) => {
+            const name = names.get(candidate.item.id);
+            if (!name || name === candidate.item.name || name === candidate.item.originalTitle) return candidate;
+            return { ...candidate, item: { ...candidate.item, englishTitle: name } };
+          });
+          best = scoreOf(merged);
+        }
       }
       if (best >= SUGGESTION_MIN_SCORE) return ranked(merged);
       this.log("DEBUG", "TMDB offered no plausible candidate, trying Cinemeta", { provider: "tmdb", kind, ...(options.quiet ? {} : { query: trimmed }), best });

@@ -67,6 +67,8 @@ export interface MetaItem {
   /** The title in its original language, when the provider keeps one beside the localized
    *  name. Matching reads both, so a localized file still meets an English catalogue row. */
   originalTitle?: string;
+  /** The English catalog name when it differs from both localized names. */
+  englishTitle?: string;
   poster?: string;
   background?: string;
   description?: string;

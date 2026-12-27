@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { LibraryCandidates, type LibraryCandidate } from "./library-candidates.js";
 import { parseMediaName } from "./library-parse.js";
+import { autoAccept, scoreHit } from "./library-match.js";
 import type { AddonRecord, MetaItem } from "./types.js";
 import type { TmdbConfig } from "./tmdb.js";
 
@@ -21,6 +22,7 @@ const config: TmdbConfig = { apiKey: "key", language: "en" };
 interface Calls {
   tmdb: string[];
   tmdbYears: Array<number | undefined>;
+  tmdbLanguages: string[];
   cinemeta: string[];
   external: number[];
   gallery: string[];
@@ -30,23 +32,25 @@ interface Calls {
 const service = (options: {
   tmdb?: TmdbConfig | undefined;
   addons?: AddonRecord[];
-  tmdbItems?: (query: string, year?: number) => MetaItem[];
+  tmdbItems?: (query: string, year?: number, language?: string) => MetaItem[];
   cinemetaItems?: (query: string, kind: string) => MetaItem[];
   externalId?: string | null | ((kind: string, id: number) => string | null);
   externalIdFails?: boolean;
   gallery?: Array<{ url: string; kind: "poster" | "background" | "logo" }>;
   throwTmdb?: boolean;
+  failTmdbLanguage?: string;
   refuseTmdb?: boolean;
   throwCinemeta?: boolean;
 } = {}) => {
-  const calls: Calls = { tmdb: [], tmdbYears: [], cinemeta: [], external: [], gallery: [], logs: [] };
+  const calls: Calls = { tmdb: [], tmdbYears: [], tmdbLanguages: [], cinemeta: [], external: [], gallery: [], logs: [] };
   const candidates = new LibraryCandidates({
     tmdb: () => options.tmdb,
     addons: () => options.addons ?? [cinemeta, pornhub],
-    searchTmdb: async (_kind, query, _config: TmdbConfig, year?: number, outcome?: { failed: boolean; refused?: boolean }) => {
+    searchTmdb: async (_kind, query, tmdbConfig: TmdbConfig, year?: number, outcome?: { failed: boolean; refused?: boolean }) => {
       calls.tmdb.push(query);
       calls.tmdbYears.push(year);
-      if (options.throwTmdb) throw new Error(`TMDB is down for ${query}`);
+      calls.tmdbLanguages.push(tmdbConfig.language);
+      if (options.throwTmdb || options.failTmdbLanguage === tmdbConfig.language) throw new Error(`TMDB is down for ${query}`);
       if (options.refuseTmdb) {
         if (outcome) {
           outcome.failed = true;
@@ -54,7 +58,7 @@ const service = (options: {
         }
         return [];
       }
-      return options.tmdbItems?.(query, year) ?? [];
+      return options.tmdbItems?.(query, year, tmdbConfig.language) ?? [];
     },
     searchCinemeta: async (_addons, query, kind) => {
       calls.cinemeta.push(query);
@@ -343,4 +347,101 @@ test("a film named by a year reaches the provider as that title and its separate
   await candidates.searchLibraryCandidates("1917", "movie", 2019, "en", [], { parsed });
   assert.deepEqual(calls.tmdb, ["1917"]);
   assert.deepEqual(calls.tmdbYears, [2019]);
+});
+
+test("English names distinguish a well-known film from an exactly named namesake", async () => {
+  const { candidates, calls } = service({
+    tmdb: config,
+    tmdbItems: (query, _year, language) => query !== "Parasite" ? [] : language === "en-US"
+      ? [meta({
+        id: "tmdb:762504", name: "Parasite", originalTitle: "기생충", releaseInfo: "2019", voteCount: 19_000,
+      })]
+      : [
+        meta({ id: "tmdb:762504", name: "Parazit", originalTitle: "기생충", releaseInfo: "2019", voteCount: 19_000 }),
+        meta({ id: "tmdb:11541", name: "Parasite", originalTitle: "Parasite", releaseInfo: "1982", voteCount: 200 }),
+      ],
+  });
+  const parsed = parseMediaName("Parasite");
+  const found = await candidates.searchLibraryCandidates("Parasite", "movie", undefined, "cs", [], { parsed });
+  assert.deepEqual(calls.tmdbLanguages, ["cs", "en-US"], "one English question follows the localized answer");
+  assert.deepEqual(calls.tmdb, ["Parasite", "Parasite"]);
+  assert.deepEqual(calls.tmdbYears, [undefined, undefined]);
+  assert.equal(found.find((entry) => entry.item.id === "tmdb:762504")?.item.name, "Parazit", "the shown name stays localized");
+  assert.equal(found.find((entry) => entry.item.id === "tmdb:762504")?.item.englishTitle, "Parasite");
+  assert.equal(found.find((entry) => entry.item.id === "tmdb:11541")?.item.englishTitle, undefined);
+  assert.equal(autoAccept(found.map((entry) => scoreHit(parsed, entry.item, "movie")))?.item.id, "tmdb:762504");
+});
+
+test("an English dictionary name is added to the localized result without adding other films", async () => {
+  const { candidates, calls } = service({
+    tmdb: config,
+    tmdbItems: (_query, _year, language) => language === "en-US"
+      ? [
+        meta({ id: "tmdb:129", name: "Spirited Away", originalTitle: "千と千尋の神隠し", voteCount: 16_000 }),
+        meta({ id: "tmdb:999", name: "Only in English", voteCount: 16_000 }),
+      ]
+      : [meta({ id: "tmdb:129", name: "Cesta do fantazie", originalTitle: "千と千尋の神隠し", voteCount: 16_000 })],
+  });
+  const found = await candidates.searchLibraryCandidates("Spirited Away", "movie", undefined, "cs");
+  assert.deepEqual(calls.tmdbLanguages, ["cs", "en-US"]);
+  assert.equal(found.length, 1, "the English-only identity is ignored");
+  assert.equal(found[0]!.item.englishTitle, "Spirited Away");
+  assert.equal(found[0]!.item.name, "Cesta do fantazie");
+});
+
+test("an exact year-bearing match, an English configuration, and an empty answer skip the English request", async () => {
+  const exact = service({
+    tmdb: config,
+    tmdbItems: (query) => [meta({ id: "tmdb:950", name: "Heat", originalTitle: "Heat", releaseInfo: "1995", voteCount: 10_000 })],
+  });
+  await exact.candidates.searchLibraryCandidates("Heat 1995", "movie", undefined, "cs");
+  assert.deepEqual(exact.calls.tmdbLanguages, ["cs"]);
+
+  const english = service({
+    tmdb: config,
+    tmdbItems: () => [meta({ id: "tmdb:129", name: "Cesta do fantazie", voteCount: 16_000 })],
+  });
+  await english.candidates.searchLibraryCandidates("Spirited Away", "movie", undefined, "en");
+  assert.deepEqual(english.calls.tmdbLanguages, ["en"]);
+
+  const empty = service({ tmdb: config, tmdbItems: () => [] });
+  await empty.candidates.searchLibraryCandidates("Parasite", "movie", undefined, "cs");
+  assert.deepEqual(empty.calls.tmdbLanguages, ["cs"]);
+});
+
+test("a failed English request marks the search failed and leaves the candidates unchanged", async () => {
+  const { candidates, calls } = service({
+    tmdb: config,
+    failTmdbLanguage: "en-US",
+    tmdbItems: () => [
+      meta({ id: "tmdb:762504", name: "Parazit", originalTitle: "기생충", releaseInfo: "2019", voteCount: 19_000 }),
+      meta({ id: "tmdb:11541", name: "Parasite", originalTitle: "Parasite", releaseInfo: "1982", voteCount: 200 }),
+    ],
+  });
+  const outcome: { failed: boolean; refused?: boolean } = { failed: false };
+  const found = await candidates.searchLibraryCandidates("Parasite", "movie", undefined, "cs", [], { outcome });
+  assert.deepEqual(calls.tmdbLanguages, ["cs", "en-US"]);
+  assert.equal(outcome.failed, true);
+  assert.deepEqual(found.map((entry) => entry.item.id).sort(), ["tmdb:11541", "tmdb:762504"],
+    "the failed answer neither adds nor removes a candidate");
+  assert.equal(found.some((entry) => entry.item.englishTitle), false);
+});
+
+test("an English sequel name supplies the part the localized name hides", async () => {
+  const { candidates } = service({
+    tmdb: config,
+    tmdbItems: (_query, _year, language) => [meta({
+      id: "tmdb:693134",
+      name: language === "en-US" ? "Dune: Part Two" : "Duna: Část druhá",
+      originalTitle: "Duna: Část druhá",
+      releaseInfo: "2024",
+      voteCount: 12_000,
+    })],
+  });
+  const parsed = parseMediaName("Dune Part Two");
+  const found = await candidates.searchLibraryCandidates("Dune Part Two", "movie", undefined, "cs", [], { parsed });
+  assert.equal(found[0]!.item.englishTitle, "Dune: Part Two");
+  const hit = scoreHit(parsed, found[0]!.item, "movie");
+  assert.equal(hit.partConflict, undefined);
+  assert.equal(autoAccept([hit])?.item.id, "tmdb:693134");
 });

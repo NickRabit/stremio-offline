@@ -221,7 +221,7 @@ export function yearFromMeta(item: MetaItem): number | undefined {
 }
 
 /** How many people know the candidate, when the provider says. Nobody knows it otherwise. */
-function votesOf(item: MetaItem): number {
+export function votesOf(item: MetaItem): number {
   const count = item.voteCount;
   return typeof count === "number" && Number.isFinite(count) ? count : 0;
 }
@@ -233,10 +233,13 @@ export function releasedInFuture(item: MetaItem, now = Date.now()): boolean {
   return released > new Date(now).toISOString().slice(0, 10);
 }
 
-/** Every name a candidate is known by: the localized one and the original the provider
- *  kept beside it. A Czech file and an English catalogue entry still meet here. */
+/** Every name a candidate is known by: localized, original and the English one a second search adds. */
 export function candidateTitles(item: MetaItem): string[] {
-  const titles = [item.name, typeof item.originalTitle === "string" ? item.originalTitle : undefined]
+  const titles = [
+    item.name,
+    typeof item.originalTitle === "string" ? item.originalTitle : undefined,
+    typeof item.englishTitle === "string" ? item.englishTitle : undefined,
+  ]
     .filter((value): value is string => Boolean(value && value.trim()));
   return titles.length ? titles : [""];
 }
@@ -498,8 +501,8 @@ export function titlePartConflict(fileTitle: string, candidateTitle: string): bo
 
 /** How well known a namesake has to be before it wins without a person's word, and by how
  *  much it has to beat the other name of the same title. */
-const NAMESAKE_MIN_VOTES = 50;
-const NAMESAKE_DOMINANCE = 10;
+export const NAMESAKE_MIN_VOTES = 50;
+export const NAMESAKE_DOMINANCE = 10;
 
 /** `nowYear` stays for callers that pass it: which film is newer no longer decides anything. */
 export function autoAccept(

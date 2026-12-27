@@ -5,7 +5,7 @@ import { log } from "./logger.js";
 import { preserveDamaged, readStateFile } from "./state-file.js";
 import {
   againstFiles, autoAccept, cacheFieldsFromMeta, episodesFromMeta, knownTitleForUnit, lookupSkipped, needsRefresh, pickSuggestion, scanMiss,
-  scannedRecently, scanSkipReason, scoreHit, viewMeta, yearFromMeta, MATCH_RULE_VERSION, needsReevaluation, parseUnit,
+  scannedRecently, scanSkipReason, scoreHit, viewMeta, votesOf, yearFromMeta, MATCH_RULE_VERSION, needsReevaluation, parseUnit,
   runtimeRivals, isAutomaticRecord, isExtraName, wrongCountry, releasedInFuture, AUTO_ACCEPT_MIN_SCORE, SUGGESTION_MIN_SCORE,
   type LibraryEpisodeRecord, type LibraryMetaRecord, type LibrarySuggestion, type SuggestionReason, type TitleKind, type TitleUnit,
   type ScoredHit,
@@ -258,11 +258,6 @@ function catalogueEpisodes(meta: MetaItem | null | undefined): CatalogueEpisode[
     out.push({ season, episode, ...(typeof name === "string" && name.trim() ? { name: name.trim() } : {}) });
   }
   return out;
-}
-
-/** How many people know a candidate, when the provider said. Nobody knows it otherwise. */
-function votesOf(item: MetaItem): number {
-  return typeof item.voteCount === "number" && Number.isFinite(item.voteCount) ? item.voteCount : 0;
 }
 
 interface ScanStart {
