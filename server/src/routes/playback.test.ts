@@ -2993,35 +2993,70 @@ const heldFilm = async (t: TestContext, oneConnection: boolean | "strict") => {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.ok(parked < 40 * 1024 * 1024, `parked at ${parked}`);
+  const [player] = [...read!.readers];
+  let stopped: { at: number; player: number } | undefined;
+  const suspend = read!.suspend.bind(read);
+  read!.suspend = () => {
+    const letGo = suspend();
+    if (letGo) stopped = { at: read!.filled, player: player!.position };
+    return letGo;
+  };
+  /** What the source was asked for, without the one request that takes the paused read on from
+   *  where it stopped. The system may take more of what the player leaves unread at any time, on
+   *  Windows after longer than the wait above, and the read then rightly goes on. While the player
+   *  has taken nothing more, nothing is left out. */
+  const asked = () => {
+    const rest = { ranges: [...ranges], refused: [...refused] };
+    if (!stopped || player!.position === stopped.player) return rest;
+    const resume = `bytes=${stopped.at}-`;
+    const at = rest.ranges.lastIndexOf(resume);
+    if (at > 0 && rest.ranges.length > 2) rest.ranges.splice(at, 1);
+    rest.refused = rest.refused.filter((range) => range !== resume);
+    return rest;
+  };
   const get = (from: number) => fetch(`${harness.base}/api/media/${resourceId}`, { headers: { "x-user": "ada", range: `bytes=${from}-` }, signal: AbortSignal.timeout(5_000) });
-  return { file, ranges, refused, first, parked, get };
+  return { file, ranges, refused, asked, first, parked, get };
 };
 
 for (const oneConnection of [false, true]) {
   const source = oneConnection ? "a source that allows one connection" : "a source";
   test(`a second read just past where a paused one stopped gets its bytes from ${source}`, { timeout: 20_000 }, async (t) => {
-    const { file, ranges, refused, first, parked, get } = await heldFilm(t, oneConnection);
+    const { file, asked, first, parked, get } = await heldFilm(t, oneConnection);
     const from = parked + 512 * 1024;
     const second = await get(from);
     assert.equal(second.status, 206);
     assert.ok(Buffer.from(await second.arrayBuffer()).equals(file.subarray(from)));
-    assert.deepEqual(ranges, ["bytes=0-", `bytes=${from}-`]);
-    assert.deepEqual(refused, []);
+    assert.deepEqual(asked(), { ranges: ["bytes=0-", `bytes=${from}-`], refused: [] });
     const parts: Buffer[] = [];
     for await (const part of first) parts.push(part as Buffer);
     assert.ok(Buffer.concat(parts).equals(file), "the paused read still gets the whole film");
   });
 
   test(`a second read that catches up with a paused one goes on from ${source} without a gap`, { timeout: 20_000 }, async (t) => {
-    const { file, ranges, refused, first, parked, get } = await heldFilm(t, oneConnection);
+    const { file, ranges, asked, first, parked, get } = await heldFilm(t, oneConnection);
     const from = parked - 2 * 1024 * 1024;
     const second = await get(from);
     assert.equal(second.headers.get("content-length"), String(file.length - from));
     assert.ok(Buffer.from(await second.arrayBuffer()).equals(file.subarray(from)));
-    assert.equal(ranges.length, 2);
+    assert.deepEqual(asked(), { ranges: ["bytes=0-", ranges[1]], refused: [] });
     assert.ok(Number(/=(\d+)-/.exec(ranges[1]!)![1]) > from, "only the rest was asked for");
-    assert.deepEqual(refused, []);
     first.destroy();
+  });
+
+  test(`a paused read whose player takes more beside a second one goes on from where it stopped, from ${source}`, { timeout: 20_000 }, async (t) => {
+    const { file, ranges, asked, first, parked, get } = await heldFilm(t, oneConnection);
+    const from = parked - 2 * 1024 * 1024;
+    const parts: Buffer[] = [];
+    const whole = (async () => {
+      while (ranges.length < 2) await new Promise((resolve) => setTimeout(resolve, 10));
+      for await (const part of first) parts.push(part as Buffer);
+    })();
+    const second = await get(from);
+    assert.ok(Buffer.from(await second.arrayBuffer()).equals(file.subarray(from)), "the second read");
+    await whole;
+    assert.ok(Buffer.concat(parts).equals(file), "the paused read");
+    assert.deepEqual(ranges, ["bytes=0-", ranges[1], ranges[1]], "one request for the second read, one to go on");
+    assert.deepEqual(asked(), { ranges: ["bytes=0-", ranges[1]], refused: [] });
   });
 }
 
