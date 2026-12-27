@@ -316,6 +316,11 @@ struct BrandHeading: View {
     }
 }
 
+/// The system scrolls only the line of text above the keyboard; this shows the rest of its box.
+enum FieldRoom {
+    static let below: CGFloat = 18
+}
+
 struct FormScreen<Content: View>: View {
     let maxWidth: CGFloat
     let content: Content
@@ -334,9 +339,11 @@ struct FormScreen<Content: View>: View {
                     .frame(maxWidth: phone ? .infinity : maxWidth)
                     .panelChrome()
                     .padding(.horizontal, 24)
-                    .padding(.vertical, 24)
-                    .frame(maxWidth: .infinity, minHeight: geometry.size.height, alignment: .center)
+                    .padding(.top, 24)
+                    .padding(.bottom, 24 - FieldRoom.below)
+                    .frame(maxWidth: .infinity, minHeight: geometry.size.height - FieldRoom.below, alignment: .center)
             }
+            .safeAreaPadding(.bottom, FieldRoom.below)
             .scrollDismissesKeyboard(.interactively)
             .background { Look.pageBackground }
         }

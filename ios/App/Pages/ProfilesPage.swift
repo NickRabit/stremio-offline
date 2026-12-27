@@ -82,6 +82,7 @@ struct ProfilesPage: View {
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { bodyHeight = $0 }
             }
             .scrollBounceBehavior(.basedOnSize)
+            .safeAreaPadding(.bottom, cramped ? FieldRoom.below : 0)
             .frame(maxHeight: fill ? .infinity : bodyHeight)
             .scrollDismissesKeyboard(.interactively)
             .onGeometryChange(for: Bool.self) { $0.size.height < 250 } action: { cramped = $0 }
@@ -89,8 +90,10 @@ struct ProfilesPage: View {
                 .padding(.horizontal, fill ? 17 : 22)
                 .padding(.top, 14)
                 .padding(.bottom, 22)
-                .background(Color(rgb: 0x121721, alpha: 0.96), ignoresSafeAreaEdges: .bottom)
-                .overlay(alignment: .top) { Shade.line.color.frame(height: 1) }
+                .background(Color(rgb: 0x121721, alpha: 0.96), ignoresSafeAreaEdges: [.bottom, .horizontal])
+                .overlay(alignment: .top) {
+                    Shade.line.color.frame(height: 1).ignoresSafeArea(edges: .horizontal)
+                }
         }
         .modifier(CardEdge(radius: radius, whole: fill))
     }
