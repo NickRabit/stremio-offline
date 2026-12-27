@@ -39,7 +39,7 @@ Open **Xcode → Settings → Accounts**, choose the plus and sign in. Xcode mak
 ### 3. Get the source
 
 ```bash
-git clone --branch v0.9.14 https://github.com/NickRabit/stremio-offline.git
+git clone --branch v0.9.16 https://github.com/NickRabit/stremio-offline.git
 ```
 
 Use the tag of the version your server runs.
@@ -98,7 +98,7 @@ tvOS, so the app has none of its own.
 
 The Apple TV can be the television a [phone plays on](playback.md#playing-on-a-television),
 with the phone as its remote. The app has to be open on it. **Settings → This television →
-Play from the phone** turns it off.
+Play from the phone** turns it off. Both the app and the server have to be 0.9.16 or newer.
 
 It can also join others in [watching together](playback.md#watching-together), or invite them
 with a code on the screen.
