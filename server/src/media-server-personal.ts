@@ -358,15 +358,27 @@ const titleKeyForgotten = (record: RemoteMediaRecord, keys: ReadonlySet<string>)
 const watchlistOf = (data: UserData | undefined): Record<string, unknown> =>
   (data?.watchlist as Record<string, unknown> | undefined) ?? {};
 
-const starredShowsOf = (map: Record<string, unknown>, watchlist: Record<string, unknown>): Set<string> => {
-  const shows = new Set<string>();
+/** The shows with a star, each with the titles that gave it; an empty title is a record without one. */
+type StarredShows = ReadonlyMap<string, ReadonlySet<string>>;
+
+const starredShowsOf = (map: Record<string, unknown>, watchlist: Record<string, unknown>): StarredShows => {
+  const shows = new Map<string, Set<string>>();
   for (const [key, value] of Object.entries(map)) {
     const record = projectableRecord(key, value);
     const showKey = record && showKeyOf(record);
     if (!record || showKey === undefined) continue;
-    if (record.favorite || (record.title !== undefined && watchlist[titleKeyOf(record.title)] !== undefined)) shows.add(showKey);
+    const titleKey = record.title ? titleKeyOf(record.title) : "";
+    if (!record.favorite && watchlist[titleKey] === undefined) continue;
+    const titles = shows.get(showKey) ?? new Set<string>();
+    shows.set(showKey, titles.add(titleKey));
   }
   return shows;
+};
+
+/** A show the server identifies differently today does not take the star of its former title. */
+const showStarred = (shows: StarredShows, showKey: string | undefined, title: RemoteTitle | undefined): boolean => {
+  const titles = showKey === undefined ? undefined : shows.get(showKey);
+  return titles !== undefined && (title === undefined || titles.has("") || titles.has(titleKeyOf(title)));
 };
 
 const validSeries = (value: unknown): RemoteSeries | undefined => {
@@ -462,14 +474,14 @@ const stateOf = (
   record: RemoteMediaRecord,
   watchlist: Record<string, unknown> = {},
   ratings?: Record<string, unknown>,
-  starredShows: ReadonlySet<string> = new Set(),
+  starredShows: StarredShows = new Map(),
 ): RemoteItemState => ({
   key: record.key,
   position: record.position,
   duration: record.duration,
   favorite: record.favorite
     || (record.title !== undefined && watchlist[titleKeyOf(record.title)] !== undefined)
-    || starredShows.has(showKeyOf(record) ?? ""),
+    || showStarred(starredShows, showKeyOf(record), record.title),
   watched: record.watched,
   ...ratingAnswer(ratings, ratedAs(record)),
   ...(record.mediaSourceId === undefined ? {} : { mediaSourceId: record.mediaSourceId }),
@@ -546,28 +558,23 @@ const unstarTitle = (
   directShow?: string,
 ): { watchlist: Record<string, unknown>; favorites: string[] } => {
   const watchlist = { ...watchlistOf(data) };
-  const titleKeys = new Set<string>(title ? [titleKeyOf(title)] : []);
-  const showKeys = new Set<string>(directShow ? [directShow] : []);
-  for (const value of Object.values(map)) {
+  const records = Object.entries(map).flatMap(([key, value]) => {
     const record = validRecord(value);
-    const showKey = record && showKeyOf(record);
-    if (title && record?.title && titleKeyOf(record.title) === titleKeyOf(title) && showKey !== undefined) showKeys.add(showKey);
-  }
-  for (const value of Object.values(map)) {
-    const record = validRecord(value);
-    const showKey = record && showKeyOf(record);
-    if (record && ((record.title && titleKeys.has(titleKeyOf(record.title))) || (showKey !== undefined && showKeys.has(showKey)))) {
-      if (record.title) titleKeys.add(titleKeyOf(record.title));
-    }
+    return record ? [{ key, value, record, showKey: showKeyOf(record) }] : [];
+  });
+  // Without a title of its own the show reads the star of any title its records have.
+  const titleKeys = new Set(title ? [titleKeyOf(title)]
+    : records.flatMap(({ record, showKey }) => directShow !== undefined && showKey === directShow && record.title ? [titleKeyOf(record.title)] : []));
+  const showKeys = new Set(directShow === undefined ? [] : [directShow]);
+  for (const { record, showKey } of records) {
+    if (showKey !== undefined && record.title && titleKeys.has(titleKeyOf(record.title))) showKeys.add(showKey);
   }
   for (const titleKey of titleKeys) delete watchlist[titleKey];
   let favorites: string[] = Array.isArray(data.favorites) ? [...data.favorites] : [];
   if (pathTitle) favorites = favorites.filter((path) => !titleKeys.has(pathTitle(path) ?? ""));
-  for (const [key, value] of Object.entries(map)) {
-    const record = validRecord(value);
-    const showKey = record && showKeyOf(record);
-    if (!record?.favorite) continue;
-    if ((record.title && titleKeys.has(titleKeyOf(record.title))) || (showKey !== undefined && showKeys.has(showKey))) {
+  for (const { key, value, record, showKey } of records) {
+    if (!record.favorite) continue;
+    if (record.title ? titleKeys.has(titleKeyOf(record.title)) : showKey !== undefined && showKeys.has(showKey)) {
       map[key] = { ...(value as RemoteMediaRecord), favorite: false };
     }
   }
@@ -724,7 +731,7 @@ export class MediaServerPersonal {
         position: 0,
         duration: 0,
         favorite: (title !== undefined && watchlist[titleKeyOf(title)] !== undefined)
-          || (resolved.showKey !== undefined && starredShows.has(resolved.showKey)),
+          || showStarred(starredShows, resolved.showKey, title),
         watched,
         ...ratingAnswer(data.ratings, ratedAs({ key: resolved.key, type, ...(title ? { title } : {}) })),
       };
@@ -1187,7 +1194,7 @@ export class MediaServerPersonal {
     for (const [key, value] of Object.entries(map)) {
       const record = validRecord(value);
       const showKey = record && showKeyOf(record);
-      if (!record?.favorite || ((!record.title || titleKeyOf(record.title) !== typeId) && (showKey === undefined || !shows.has(showKey)))) continue;
+      if (!record?.favorite || !(record.title ? titleKeyOf(record.title) === typeId : showKey !== undefined && shows.has(showKey))) continue;
       map[key] = { ...(value as RemoteMediaRecord), favorite: false };
       touched = true;
     }

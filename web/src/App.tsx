@@ -35,6 +35,7 @@ import { TitleChips } from "./TitleChips";
 import { remoteMosaicArtwork } from "./remote-artwork";
 import { PosterMosaic, TileArt } from "./TileArt";
 import { MoveDialog } from "./MoveDialog";
+import { heldEpisodes } from "./catalogue-bulk";
 import { libraryOfPath, libraryRightsOf } from "./library-rights";
 import { SaveTargetDialog } from "./SaveTargetDialog";
 import { offeredLibraries, sourceTargetRule, type SaveTarget } from "./save-target";
@@ -5739,11 +5740,7 @@ export function App() {
                     : undefined;
                   setSeriesBulk({
                     ...request,
-                    held: localSeriesState.episodes.flatMap((file) =>
-                      typeof file.season === "number" && Number.isInteger(file.season)
-                      && typeof file.episode === "number" && Number.isInteger(file.episode)
-                        ? [{ season: file.season, episode: file.episode }]
-                        : []),
+                    held: heldEpisodes(localSeriesState.episodes),
                     ...(own ? { own } : {}),
                   });
                 },

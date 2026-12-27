@@ -78,3 +78,29 @@ test("an explicit show folder is not repeated and its season folders count as th
     new Set(["1:1", "2:1"]),
   );
 });
+
+test("a show folder whose name would be tidied is still the show's own", async (t) => {
+  for (const name of ["S.W.A.T.", "What If...", "Kdo  jak", ".hack", "CON"]) {
+    const root = await mkdtemp(path.join(tmpdir(), "bulk-target-tidied-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    await mkdir(path.join(root, "TV", name, "01 serie"), { recursive: true });
+    await writeFile(path.join(root, "TV", name, "01 serie", "S01E01.mkv"), "");
+    const settings = { subfolder: `TV/${name}`, layout: "structured" as const, explicit: true as const };
+    assert.equal(
+      targetPath({ kind: "episode", title: name, season: 2, episode: 1 }, name, ".mkv", settings).directory,
+      path.join("TV", name, "02 serie"),
+    );
+    assert.deepEqual(await episodesInTarget({ root, settings, seriesTitle: name }), new Set(["1:1"]), name);
+  }
+});
+
+test("a file with several episodes holds each of them", async (t) => {
+  const root = await mkdtemp(path.join(tmpdir(), "bulk-target-joined-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(path.join(root, "Show", "01 serie"), { recursive: true });
+  for (const file of ["Show S01E01E02.mkv", "Show S01E04-E06.mkv", "Show S01E08 1080p.mkv"]) await writeFile(path.join(root, "Show", "01 serie", file), "");
+  assert.deepEqual(
+    await episodesInTarget({ root, settings: { subfolder: "", layout: "structured" }, seriesTitle: "Show" }),
+    new Set(["1:1", "1:2", "1:4", "1:5", "1:6", "1:8"]),
+  );
+});

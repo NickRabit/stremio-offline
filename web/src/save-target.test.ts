@@ -168,3 +168,9 @@ it("does not name a flagged default that no download can land in", () => {
     expect(targetPreview(ruleTarget(undefined, "movie", libraries), libraries, "Elf", "movie")).toEqual(["Default library", "Elf"]);
   }
 });
+
+it("previews a picked show folder once even when the server would tidy its name", () => {
+  const libraries = [{ id: "lib_a", name: "Filmy" }] as unknown as LibraryView[];
+  expect(targetPreview({ libraryId: "lib_a", subfolder: "TV/S.W.A.T.", layout: "structured" }, libraries, "S.W.A.T.", "series"))
+    .toEqual(targetPreview({ libraryId: "lib_a", subfolder: "TV/S.W.A.T", layout: "structured" }, libraries, "S.W.A.T", "series").map((name) => name === "S.W.A.T" ? "S.W.A.T." : name));
+});

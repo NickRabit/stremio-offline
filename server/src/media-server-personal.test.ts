@@ -552,6 +552,26 @@ test("a known title in the watchlist stars an otherwise unknown remote item", as
   }
 });
 
+test("a show identified differently today neither shows nor clears the star of its former title", async () => {
+  for (const provider of providers) {
+    await withHarness(async (harness) => {
+      const libraryId = provider === "jellyfin" ? harness.libraryId : harness.embyLibraryId;
+      await harness.personal.patch(harness.admin, libraryId, "te1", { position: 10, duration: 100, final: true });
+      harness.server.detailOf.ts = { ...harness.server.detailOf.ts!, providerIds: { imdb: "tt0090605" } };
+      forgetMetadata(harness);
+      await harness.store.update((state) => {
+        state.userData![ADA]!.watchlist = {
+          "series:tt0903747": { type: "series", id: "tt0903747", name: "Former", addedAt: "2026-01-01T00:00:00.000Z" },
+        };
+      });
+      assert.equal((await harness.personal.read(harness.admin, libraryId, "ts")).favorite, false, provider);
+      await harness.personal.patch(harness.admin, libraryId, "ts", { favorite: true });
+      assert.equal((await harness.personal.patch(harness.admin, libraryId, "ts", { favorite: false })).favorite, false);
+      assert.deepEqual(Object.keys(harness.store.userData(ADA).watchlist ?? {}), ["series:tt0903747"]);
+    });
+  }
+});
+
 test("clearing a title's star also clears untitled records of the same show", async () => {
   for (const provider of providers) {
     await withHarness(async (harness) => {

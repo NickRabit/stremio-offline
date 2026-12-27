@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { catalogueBulkRequest } from "./catalogue-bulk";
+import { catalogueBulkRequest, heldEpisodes } from "./catalogue-bulk";
 
 describe("catalogueBulkRequest", () => {
   it("keeps a season scope and the catalogue's episode facts", () => {
@@ -35,5 +35,20 @@ describe("catalogueBulkRequest", () => {
       media: {},
       episodes: [{ id: "one", season: 1, episode: 2 }],
     });
+  });
+});
+
+describe("heldEpisodes", () => {
+  const numbers = (path: string, season: number | null = null, episode: number | null = null) =>
+    [...new Set(heldEpisodes([{ path, season, episode }]).map((held) => `${held.season}:${held.episode}`))];
+
+  it("counts every episode of a file that holds several", () => {
+    expect(numbers("lib/Show/Show S01E01E02.mkv")).toEqual(["1:1", "1:2"]);
+    expect(numbers("lib/Show/Show S01E01-E03.mkv", 1, 1)).toEqual(["1:1", "1:2", "1:3"]);
+  });
+
+  it("takes one episode from an ordinary name and none from a file without a number", () => {
+    expect(numbers("lib/Show/Show S01E04 1080p x264.mkv", 1, 4)).toEqual(["1:4"]);
+    expect(numbers("lib/Show/Extras.mkv")).toEqual([]);
   });
 });

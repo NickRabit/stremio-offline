@@ -134,10 +134,12 @@ const sameFolder = (left: string, right: string) => left.normalize("NFC").toLowe
 /** The title folders below a picked subfolder. When the folder picked already is the title's
  *  own -- or its season -- the part of the chain it covers is not made a second time inside it. */
 const below = (prefix: string, chain: string[], alias?: string) => {
+  // A folder somebody else made may have a name `safeName` would rewrite, such as "S.W.A.T.".
+  const covers = (segment: string, name: string) => sameFolder(segment, name) || sameFolder(safeName(segment), name);
   const segments = prefix.split("/").filter(Boolean);
   for (let covered = Math.min(chain.length, segments.length); covered > 0; covered -= 1) {
     const tail = segments.slice(segments.length - covered);
-    if (tail.every((segment, index) => sameFolder(segment, chain[index]) || (index === 0 && alias != null && sameFolder(segment, alias)))) {
+    if (tail.every((segment, index) => covers(segment, chain[index]) || (index === 0 && alias != null && covers(segment, alias)))) {
       return path.join(prefix, ...chain.slice(covered));
     }
   }

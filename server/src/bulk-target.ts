@@ -73,6 +73,15 @@ const listVideoFiles = async (
 const namesEpisodeOf = (file: string, series: string): boolean =>
   file.startsWith(series) && /^[\s._-]*(?:\(?(?:19|20)\d{2}\)?[\s._-]+)?[se]?\d/i.test(file.slice(series.length));
 
+/** Every episode of a file that holds several, such as "S01E01E02" or "S01E01-E03". */
+const joinedEpisodes = (file: string): Array<{ season: number; episode: number }> => {
+  const found = /(?:^|[^a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,3})(?:[ ._-]*e\d{1,3})*[ ._-]*e(\d{1,3})(?!\d)/i.exec(path.posix.basename(file));
+  if (!found) return [];
+  const [season, first, last] = [Number(found[1]), Number(found[2]), Number(found[3])];
+  return last > first && last - first < 20
+    ? Array.from({ length: last - first + 1 }, (_, index) => ({ season, episode: first + index })) : [];
+};
+
 export async function episodesInTarget(input: {
   root: string;
   settings: DownloadTargetSettings;
@@ -96,7 +105,7 @@ export async function episodesInTarget(input: {
   for (const file of files) {
     if (prefix !== undefined && !namesEpisodeOf(path.posix.basename(file), prefix)) continue;
     const numbered = episodeNumberOf(file, undefined);
-    if (numbered) numbers.add(episodeKey(numbered.season, numbered.episode));
+    for (const held of [...(numbered ? [numbered] : []), ...joinedEpisodes(file)]) numbers.add(episodeKey(held.season, held.episode));
   }
   return numbers;
 }
