@@ -25,12 +25,12 @@ Simkl was declined on 2026-12-19.
 
 | State | Item | What remains |
 | --- | --- | --- |
+| **Next** | iPhone and iPad app | The next feature, chosen by the owner on 2026-12-27. First a 1:1 copy of the web app, administration included. Then a library in the device that works without the server. It starts with trials on a real iPhone. [Specification](ios-app-spec.md). |
 | In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2, titles of Jellyfin, Emby and Plex have a status since 0.9.3, shared watched marks since 0.9.10 and episode ratings since 0.9.12. |
 | In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. The threat model is written and the clients and the release path were attacked against it. Left: the same for the server, a scan of the Kotlin code (waits for CodeQL), signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
 | Waiting | [Kodi client](#kodi-client) | A try on the Vero 4K+. Then the desktop builds and its tests on GitHub. |
 | In progress | Apple TV app | Shipped as source in 0.9.13. Left: a player that opens MKV itself (tried on a Mac and promising), HDR and frame-rate switching seen on a real television, a way to install it without Xcode. [Specification](apple-tv-spec.md). |
-| Proposed | iPhone and iPad app | First everything the web app on the Home Screen does, then a library in the device that works without the server. [Proposal](ios-app-spec.md). |
 | Proposed | [Quality gates](#platform-enforced-quality-gates-and-test-effectiveness), [architecture checks](#architecture-fitness-checks) | Not started. `main` has no required checks and the repository no rulesets. |
 | Proposed | Title detail | An unwatched count on series posters, quality chips, and the poster beside the title on Android TV ([specification](title-detail-poster-spec.md)). |
 | Proposed | [Home rows](#smarter-home-rows) | Jellyfin, Emby and Plex libraries in filter rows, automatic MDBList rows, a one-tap action for a missing next episode. |

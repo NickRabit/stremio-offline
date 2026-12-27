@@ -1,8 +1,8 @@
-# iPhone and iPad app: proposal
+# iPhone and iPad app
 
-Status: a proposal from 2026-12-27, nothing is built. It answers two wishes of the owner: an
-app that first does everything the web app on the Home Screen does and looks the same, and
-then an offline mode worked out better than in other apps, as a library that lives in the device.
+Status: written on 2026-12-27 and chosen as the next feature. Nothing is built, and the trials in
+step 0 may still change it. It answers two wishes of the owner: an app that first does everything
+the web app on the Home Screen does and looks the same, and then an offline mode worked out better than in other apps, as a library that lives in the device.
 
 ## Outcome
 

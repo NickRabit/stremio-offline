@@ -146,6 +146,7 @@ race by synchronising on events, never by adding a longer timeout or a retry.
 | Android TV client: machine setup, build, emulator | [docs/android-tv-development.md](docs/android-tv-development.md) |
 | Which client has which function, and why not | [docs/tv-clients.md](docs/tv-clients.md) |
 | Apple TV client: scope, player, differences, tests | [docs/apple-tv-spec.md](docs/apple-tv-spec.md), for users [docs/apple-tv.md](docs/apple-tv.md) |
+| iPhone and iPad app: scope, parity with the web, offline, steps | [docs/ios-app-spec.md](docs/ios-app-spec.md) |
 | Contributor workflow | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 Some working documents are deliberately untracked (see `.gitignore`). Read them
