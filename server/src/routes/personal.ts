@@ -35,7 +35,7 @@ import { applyPatch, parseViews } from "../views.js";
 import { WATCHED_FILM_ID, watchedFilmIds } from "../watched-films.js";
 import { markByHand } from "../watched-marks.js";
 import {
-  contiguousWatchedEnd, filmWatchState, remoteWatchedTitles, markItem, parseWatchedItemKey, recordFinishedPlay, seriesWatchState, watchedItemsOf, type WatchedTarget,
+  contiguousWatchedEnd, filmWatchState, remoteWatchedTitles, markItem, parseWatchedItemKey, recordFinishedPlay, seriesWatchState, watchedItemKey, watchedItemsOf, type WatchedTarget,
 } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 import { outboxOf, queueTrackerSend } from "../trackers/outbox.js";
@@ -56,6 +56,10 @@ const TITLE_STATUS_LIMIT = 10_000;
 const WATCHLIST_TYPE_MAX = 40;
 const WATCHLIST_ID_MAX = 300;
 const WATCHLIST_NAME_MAX = 300;
+const OFFLINE_PROGRESS_LIMIT = 500;
+const OFFLINE_EVENT_ID_MAX = 64;
+const OFFLINE_PROGRESS_MAX_AGE_MS = 180 * 24 * 60 * 60 * 1000;
+const OFFLINE_FINISH_WINDOW_MS = 5 * 60 * 1000;
 
 const savedTitlesLimit = (limit: number) =>
   new AppError(`An account can hold at most ${limit} saved titles.`, "err.watchlistLimit", 400, { n: limit });
@@ -209,7 +213,13 @@ export interface PersonalApi {
   /** Writes one position for the request's account, by the rules of `POST /api/progress`. With
    *  `trackers: false` a finished title is not passed on to the account's linked trackers;
    *  with `inheritAddon: false` a row names only the addon the body names. */
-  recordProgress(req: express.Request, body: ProgressReport, options?: { trackers?: boolean; inheritAddon?: boolean }): Promise<void>;
+  recordProgress(req: express.Request, body: ProgressReport, options?: {
+    trackers?: boolean;
+    inheritAddon?: boolean;
+    at?: Date;
+    scrobble?: boolean;
+    newestFirst?: boolean;
+  }): Promise<void>;
   progressRows(req: express.Request, options?: ProgressRowOptions): Promise<ProgressPage>;
   /** What marking library files as unwatched does to one account's rows, and the titles whose
    *  position a media server may hold as well. */
@@ -1018,12 +1028,25 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     }, (before, after) => before.ratings === after.ratings || isDeepStrictEqual(before.ratings, after.ratings));
     res.json({ enabled: true, rating: wanted });
   }));
-  app.post("/api/watched", asyncRoute(async (req, res) => {
+  type PreparedWatched = {
+    kind: "movie" | "series";
+    titleId: string;
+    targetScope: "title" | "episode" | "season" | "upTo";
+    markWatched: boolean;
+    ids: string[];
+    pointer: string;
+    local: boolean;
+    list: EpisodeRef[];
+    targets: EpisodeRef[];
+    meta: MetaItem | null;
+    userId: string;
+    queueMark: boolean;
+  };
+  const prepareWatched = async (req: express.Request, body: unknown): Promise<PreparedWatched> => {
     const invalid = (): never => {
       throw new AppError("The request is invalid.", "err.invalidRequest", 400);
     };
     if (!watchHistoryEnabled()) invalid();
-    const body: unknown = req.body;
     if (!body || typeof body !== "object" || Array.isArray(body)) invalid();
     const value = body as Record<string, unknown>;
     const { type, id, scope, watched } = value;
@@ -1057,23 +1080,10 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         return { season: entry.season as number, episode: entry.episode as number };
       });
     }
-    const now = new Date();
-    const userId = viewerOf(currentUser(req)).id;
-    const queueMark = prefsOf(req).trackProgress !== false;
-    if (kind === "movie") {
-      let queued = 0;
-      await updateData(req, (data) => {
-        queued = markByHand(data, ids, { kind: "movie" }, markWatched, now, queueMark ? linkedTrackers(userId) : []);
-        remotePersonal.noteWatched(data, "movie", ids, [], markWatched, userId);
-      });
-      if (queued) trackerQueued(userId);
-      res.set("Cache-Control", "no-store");
-      return void res.json(watchedTitleAnswer(dataOf(req), kind, titleId, ids));
-    }
-
     let meta: MetaItem | null = null;
     let list: EpisodeRef[];
-    if (local) {
+    if (kind === "movie") list = [];
+    else if (local) {
       const seen = new Set<string>();
       list = requestedEpisodes
         .sort(compareEpisodes)
@@ -1092,102 +1102,146 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     const season = typeof value.season === "number" ? value.season : 0;
     const episode = typeof value.episode === "number" ? value.episode : 0;
     const target = { season, episode };
-    if ((targetScope === "episode" || targetScope === "upTo") && !list.some((entry) => same(entry, target))) invalid();
-    const targets = targetScope === "title"
-      ? list
-      : targetScope === "season"
-        ? list.filter((entry) => entry.season === season)
-        : targetScope === "episode"
-          ? list.filter((entry) => same(entry, target))
-          : list.filter((entry) => season === 0
-            ? entry.season === 0 && compareEpisodes(entry, target) <= 0
-            : entry.season > 0 && compareEpisodes(entry, target) <= 0);
-    if (targets.length === 0) invalid();
-
+    if (kind === "series" && (targetScope === "episode" || targetScope === "upTo")
+      && !list.some((entry) => same(entry, target))) invalid();
+    const targets = kind === "movie"
+      ? []
+      : targetScope === "title"
+        ? list
+        : targetScope === "season"
+          ? list.filter((entry) => entry.season === season)
+          : targetScope === "episode"
+            ? list.filter((entry) => same(entry, target))
+            : list.filter((entry) => season === 0
+              ? entry.season === 0 && compareEpisodes(entry, target) <= 0
+              : entry.season > 0 && compareEpisodes(entry, target) <= 0);
+    if (kind === "series" && targets.length === 0) invalid();
+    return {
+      kind, titleId, targetScope, markWatched, ids, pointer, local, list, targets, meta,
+      userId: viewerOf(currentUser(req)).id,
+      queueMark: prefsOf(req).trackProgress !== false,
+    };
+  };
+  const applyWatched = (data: UserData, prepared: PreparedWatched, now: Date): number => {
+    const { kind, targetScope, markWatched, ids, pointer, local, list, targets, meta, userId, queueMark } = prepared;
+    if (kind === "movie") {
+      const queued = markByHand(data, ids, { kind: "movie" }, markWatched, now, queueMark ? linkedTrackers(userId) : []);
+      remotePersonal.noteWatched(data, "movie", ids, [], markWatched, userId);
+      return queued;
+    }
     let queued = 0;
-    await updateData(req, (data) => {
-      // Read inside the write: a disconnect that lands during the metadata fetch must win.
-      const providers = queueMark ? linkedTrackers(userId) : [];
-      for (const item of targets) {
-        queued += markByHand(data, ids, { kind: "episode", season: item.season, episode: item.episode }, markWatched, now, providers);
+    // Read inside the write: a disconnect that lands during the metadata fetch must win.
+    const providers = queueMark ? linkedTrackers(userId) : [];
+    for (const item of targets) {
+      queued += markByHand(data, ids, { kind: "episode", season: item.season, episode: item.episode }, markWatched, now, providers);
+    }
+    remotePersonal.noteWatched(data, "series", ids, targets, markWatched, userId);
+    const markers = { ...markersOf(data) };
+    const pointerId = ids.find((itemId) => Object.prototype.hasOwnProperty.call(markers, itemId));
+    const pointerKey = pointerId ?? pointer;
+    const marker = markers[pointerKey];
+    const same = (left: EpisodeRef, right: EpisodeRef) => left.season === right.season && left.episode === right.episode;
+    if (markWatched && targetScope !== "episode") {
+      const regular = list.filter((entry) => entry.season > 0);
+      const pointerAt = marker && marker.season > 0
+        ? regular.findIndex((entry) => same(entry, marker))
+        : -1;
+      let last = contiguousWatchedEnd(data, ids, regular, marker);
+      // A library list names only the files the detail holds, so it must reach back to where the
+      // show stands -- the pointer's own episode, or the very first one -- before it may move the
+      // pointer; and the pointer never passes an episode marked unwatched before it.
+      if (last && local && (marker && marker.season > 0
+        ? pointerAt < 0
+        : !(regular[0]?.season === 1 && regular[0]?.episode === 1))) last = undefined;
+      if (last && local) {
+        const stop = last;
+        const blocked = seriesWatchState(data, ids).episodes.some((row) => !row.watched && row.season > 0
+          && compareEpisodes(row, stop) <= 0 && !(marker && marker.season > 0 && compareEpisodes(row, marker) <= 0));
+        if (blocked) last = undefined;
       }
-      remotePersonal.noteWatched(data, "series", ids, targets, markWatched, userId);
-      const markers = { ...markersOf(data) };
-      const pointerId = ids.find((itemId) => Object.prototype.hasOwnProperty.call(markers, itemId));
-      const pointerKey = pointerId ?? pointer;
-      const marker = markers[pointerKey];
-
-      if (markWatched && targetScope !== "episode") {
-        const regular = list.filter((entry) => entry.season > 0);
-        const pointerAt = marker && marker.season > 0
-          ? regular.findIndex((entry) => same(entry, marker))
-          : -1;
-        let last = contiguousWatchedEnd(data, ids, regular, marker);
-        // A library list names only the files the detail holds, so it must reach back to where the
-        // show stands -- the pointer's own episode, or the very first one -- before it may move the
-        // pointer; and the pointer never passes an episode marked unwatched before it.
-        if (last && local && (marker && marker.season > 0
-          ? pointerAt < 0
-          : !(regular[0]?.season === 1 && regular[0]?.episode === 1))) last = undefined;
-        if (last && local) {
-          const stop = last;
-          const blocked = seriesWatchState(data, ids).episodes.some((row) => !row.watched && row.season > 0
-            && compareEpisodes(row, stop) <= 0 && !(marker && marker.season > 0 && compareEpisodes(row, marker) <= 0));
-          if (blocked) last = undefined;
-        }
-        if (last) {
-          const poster = marker?.poster ?? meta?.poster;
-          markers[pointerKey] = {
-            name: marker?.name ?? (local ? pointerKey.slice(pointerKey.lastIndexOf("/") + 1) : meta!.name),
-            ...(poster !== undefined ? { poster } : {}),
-            ...(marker?.addonKey !== undefined ? { addonKey: marker.addonKey } : {}),
-            season: last.season,
-            episode: last.episode,
-            updatedAt: now.toISOString(),
-          };
-        }
-        const markerIds = Object.keys(markers).sort((left, right) => markers[right]!.updatedAt.localeCompare(markers[left]!.updatedAt));
-        data.watchedSeries = Object.fromEntries(markerIds.slice(0, 60).map((itemId) => [itemId, markers[itemId]!]));
-      } else if (!markWatched && marker) {
-        const earliest = list.find((entry) =>
-          targets.some((item) => same(entry, item)) && markerCovers(marker, entry));
-        if (earliest) {
-          const ordered = earliest.season === 0
-            ? list.filter((entry) => entry.season === 0)
-            : list.filter((entry) => entry.season > 0);
-          const at = ordered.findIndex((entry) => same(entry, earliest));
-          const previous = at > 0 ? ordered[at - 1] : undefined;
-          if (previous) markers[pointerKey] = movedBack(marker, previous.season, previous.episode);
-          else delete markers[pointerKey];
-          data.watchedSeries = markers;
-        }
+      if (last) {
+        const poster = marker?.poster ?? meta?.poster;
+        markers[pointerKey] = {
+          name: marker?.name ?? (local ? pointerKey.slice(pointerKey.lastIndexOf("/") + 1) : meta!.name),
+          ...(poster !== undefined ? { poster } : {}),
+          ...(marker?.addonKey !== undefined ? { addonKey: marker.addonKey } : {}),
+          season: last.season,
+          episode: last.episode,
+          updatedAt: now.toISOString(),
+        };
       }
-    });
-    if (queued) trackerQueued(userId);
+      const markerIds = Object.keys(markers).sort((left, right) => markers[right]!.updatedAt.localeCompare(markers[left]!.updatedAt));
+      data.watchedSeries = Object.fromEntries(markerIds.slice(0, 60).map((itemId) => [itemId, markers[itemId]!]));
+    } else if (!markWatched && marker) {
+      const earliest = list.find((entry) =>
+        targets.some((item) => same(entry, item)) && markerCovers(marker, entry));
+      if (earliest) {
+        const ordered = earliest.season === 0
+          ? list.filter((entry) => entry.season === 0)
+          : list.filter((entry) => entry.season > 0);
+        const at = ordered.findIndex((entry) => same(entry, earliest));
+        const previous = at > 0 ? ordered[at - 1] : undefined;
+        if (previous) markers[pointerKey] = movedBack(marker, previous.season, previous.episode);
+        else delete markers[pointerKey];
+        data.watchedSeries = markers;
+      }
+    }
+    return queued;
+  };
+  app.post("/api/watched", asyncRoute(async (req, res) => {
+    const prepared = await prepareWatched(req, req.body);
+    let queued = 0;
+    await updateData(req, (data) => { queued = applyWatched(data, prepared, new Date()); });
+    if (queued) trackerQueued(prepared.userId);
     res.set("Cache-Control", "no-store");
-    res.json(watchedTitleAnswer(dataOf(req), kind, titleId, ids));
+    res.json(watchedTitleAnswer(dataOf(req), prepared.kind, prepared.titleId, prepared.ids));
   }));
-  const recordProgress: PersonalApi["recordProgress"] = async (req, body, { trackers = true, inheritAddon = true } = {}) => {
-    // With tracking switched off the position is written nowhere.
-    if (!prefsOf(req).trackProgress) return;
+  type PreparedProgress = {
+    sent: string;
+    resolved: ResolvedProgressKey;
+    key: string;
+    records: Record<string, LibraryMetaRecord>;
+    units: TitleUnit[];
+    userId: string;
+  };
+  const prepareProgress = async (req: express.Request, body: ProgressReport): Promise<PreparedProgress> => {
     const sent = storedProgressKey(String(body.key ?? "").trim());
+    if (!sent) throw new AppError("Missing title key.", "err.missingTitleKey");
+    if (isRemoteProgressKey(sent)) throw new AppError("The item was not found.", "err.itemNotFound", 404);
+    const resolved = await resolveProgressKey(sent, req);
+    return {
+      sent,
+      resolved,
+      key: resolved.key,
+      records: metaStore.qualifiedMeta(),
+      units: await libraryUnits(),
+      userId: viewerOf(currentUser(req)).id,
+    };
+  };
+  type ProgressRecordOptions = NonNullable<Parameters<PersonalApi["recordProgress"]>[2]> & {
+    data?: UserData;
+    prepared?: PreparedProgress;
+    onResult?: (result: { queued: number; outcome: "applied" | "older" }) => void;
+  };
+  const recordProgress = async (req: express.Request, body: ProgressReport, {
+    trackers = true, inheritAddon = true, at, scrobble = true, newestFirst = false,
+    data: target, prepared: supplied, onResult,
+  }: ProgressRecordOptions = {}): Promise<void> => {
+    // With tracking switched off the position is written nowhere.
+    if (!prefsOf(req).trackProgress && !target) return;
+    const prepared = supplied ?? await prepareProgress(req, body);
+    const { sent } = prepared;
     const position = Number(body.position) || 0;
     const duration = Number(body.duration) || 0;
     const shuffle = body.shuffle === true;
     // The source the position was played from, when the player named one it was handed.
     const stableKey = typeof body.stableKey === "string" && STABLE_SOURCE_KEY.test(body.stableKey) ? body.stableKey : undefined;
-    if (!sent) throw new AppError("Missing title key.", "err.missingTitleKey");
-    if (isRemoteProgressKey(sent)) throw new AppError("The item was not found.", "err.itemNotFound", 404);
     // A bound file is stored as its title, so one title keeps one position. The rows the write
     // replaces are read before the mutator, which stays synchronous.
-    const resolved = await resolveProgressKey(sent, req);
-    const key = resolved.key;
-    const records = metaStore.qualifiedMeta();
-    const units = await libraryUnits();
-    const current = key.startsWith("file:") ? undefined : dataOf(req);
+    const { resolved, key, records, units, userId } = prepared;
+    const current = target ?? (key.startsWith("file:") ? undefined : dataOf(req));
     const legacy = current ? legacyKeysFor(progressOf(current), key, records, units) : [];
-    const now = new Date();
-    const userId = viewerOf(currentUser(req)).id;
+    const now = at ?? new Date();
     const writer = reportedRemote(body.remote);
     const finished = duration > 0 && position / duration > PROGRESS_DONE;
     const historyTarget = (series: ProgressSeries | undefined): {
@@ -1240,7 +1294,8 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       title: titleAtRequest,
       series: reportedSeries(key, titleAtRequest, body.series) ?? boundSeriesAtRequest,
     });
-    if (watchHistoryEnabled()
+    if (scrobble
+      && watchHistoryEnabled()
       && trackers
       && !shuffle
       && writer === undefined
@@ -1265,10 +1320,75 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     // The very beginning says nothing: the row and the marker stay as they are, so a title opened for
     // a moment, or started over and left again, does not lose its place.
     const tooEarly = !finished && duration > 0 && position < PROGRESS_MIN_SECONDS;
+    let outcome: "applied" | "older" = "applied";
     const applyReport = (data: UserData): number => {
       let queued = 0;
+      outcome = "applied";
       if (tooEarly) return queued;
       const all = { ...progressOf(data) };
+      const currentTitle = String(body.title ?? all[key]?.title ?? "Video");
+      const currentBoundSeries = resolved.title?.type === "series"
+        ? {
+          id: resolved.title.id,
+          name: resolved.title.name || seriesOf(key, { title: currentTitle })?.name || currentTitle,
+          season: resolved.title.season!, episode: resolved.title.episode!,
+        }
+        : all[key]?.series;
+      const currentSeries = seriesOf(key, {
+        title: currentTitle,
+        series: reportedSeries(key, currentTitle, body.series) ?? currentBoundSeries,
+      });
+      const currentTarget = historyTarget(currentSeries);
+      const targetKey = currentTarget
+        ? watchedItemKey(currentTarget.target.kind, currentTarget.target.titleId, currentTarget.target.season, currentTarget.target.episode)
+        : undefined;
+      const targetRow = targetKey ? watchedItemsOf(data)[targetKey] : undefined;
+      const timeOf = (value: unknown) => typeof value === "string" ? Date.parse(value) : Number.NaN;
+      const markerId = currentSeries?.id
+        ?? (unboundEpisode(resolved) ? localSeriesId(resolved.file!, units) : undefined);
+      const markerTime = markerId && !shuffle ? timeOf(markersOf(data)[markerId]?.updatedAt) : Number.NaN;
+      const playTime = targetRow?.played === 1 ? timeOf(targetRow.lastPlayed ?? targetRow.updatedAt) : Number.NaN;
+      const forgotten = timeOf(data.watchHistoryClearedAt) >= now.getTime()
+        || (targetRow?.played === 0 && timeOf(targetRow.updatedAt) >= now.getTime());
+      const newer = newestFirst && (
+        forgotten
+        || standingKeys(resolved, all, records, units).some((item) => timeOf(all[item]?.updatedAt) >= now.getTime())
+        || markerTime >= now.getTime()
+        || playTime >= now.getTime()
+      );
+      if (newer) {
+        if (finished && !shuffle && !forgotten) {
+          let recorded = false;
+          if (currentTarget && watchHistoryEnabled()) {
+            recorded = recordFinishedPlay(data, currentTarget.target, now, OFFLINE_FINISH_WINDOW_MS);
+            if (recorded && writer === undefined && trackers) {
+              queued += queueTrackerSend(data, linkedTrackers(userId), {
+                ...currentTarget.target,
+                aliases: currentTarget.trackerAliases,
+              }, now.toISOString(), now);
+            }
+          }
+          const movieId = resolved.title
+            ? resolved.title.type === "movie" && WATCHED_FILM_ID.test(resolved.title.id) ? resolved.title.id : undefined
+            : /^movie:(.+)$/.exec(key)?.[1];
+          if (movieId && WATCHED_FILM_ID.test(movieId)
+            && (!watchHistoryEnabled() || !currentTarget || recorded)) {
+            const finishedAt = now.toISOString();
+            const titleKey = `movie:${movieId}`;
+            const existing = watchedOf(data)[titleKey]?.finishedAt;
+            if (!existing || Date.parse(existing) <= now.getTime()) {
+              const newest = Object.entries({
+                ...watchedOf(data),
+                [titleKey]: { finishedAt },
+              }).sort(([leftKey, left], [rightKey, right]) =>
+                right.finishedAt.localeCompare(left.finishedAt) || leftKey.localeCompare(rightKey));
+              data.watchedTitles = Object.fromEntries(newest.slice(0, 2_000));
+            }
+          }
+        }
+        outcome = "older";
+        return queued;
+      }
       for (const legacyKey of legacy) delete all[legacyKey];
       if (resolved.file && resolved.title) delete all[`file:${resolved.file}`];
       const previous = all[key];
@@ -1300,7 +1420,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
         series: reportedSeries(key, title, body.series) ?? boundSeries,
         ...(writer ? { remote: writer } : {}),
         ...(source ? { stableKey: source } : previous?.stableKey ? { stableKey: previous.stableKey } : {}),
-        updatedAt: new Date().toISOString(),
+        updatedAt: now.toISOString(),
       };
       const series = seriesOf(key, record);
       const markers = { ...markersOf(data) };
@@ -1332,20 +1452,25 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
           };
         }
       }
+      let duplicateFinished = false;
       if (finished && !shuffle && watchHistoryEnabled()) {
         const tracked = historyTarget(series);
-        if (tracked && recordFinishedPlay(data, tracked.target, now) && writer === undefined && trackers) {
-          queued += queueTrackerSend(data, linkedTrackers(userId), {
-            ...tracked.target,
-            aliases: tracked.trackerAliases,
-          }, now.toISOString(), now);
+        if (tracked) {
+          const recorded = recordFinishedPlay(data, tracked.target, now, newestFirst ? OFFLINE_FINISH_WINDOW_MS : undefined);
+          duplicateFinished = newestFirst && !recorded;
+          if (recorded && writer === undefined && trackers) {
+            queued += queueTrackerSend(data, linkedTrackers(userId), {
+              ...tracked.target,
+              aliases: tracked.trackerAliases,
+            }, now.toISOString(), now);
+          }
         }
       }
       // A film known by IMDb id or, matched straight to TMDB, by `tmdb:N`.
       const movieId = resolved.title
         ? resolved.title.type === "movie" && WATCHED_FILM_ID.test(resolved.title.id) ? resolved.title.id : undefined
         : /^movie:(.+)$/.exec(key)?.[1];
-      if (finished && !shuffle && movieId && WATCHED_FILM_ID.test(movieId)) {
+      if (finished && !shuffle && movieId && WATCHED_FILM_ID.test(movieId) && !duplicateFinished) {
         const newest = Object.entries({
           ...watchedOf(data),
           [`movie:${movieId}`]: { finishedAt: record.updatedAt },
@@ -1360,6 +1485,11 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       data.watchedSeries = Object.fromEntries(markerIds.slice(0, 60).map((id) => [id, markers[id]!]));
       return queued;
     };
+    if (target) {
+      const queued = applyReport(target);
+      onResult?.({ queued, outcome });
+      return;
+    }
     const unchanged = (before: UserData, after: UserData) =>
       progressMapsEqual(progressOf(before), progressOf(after), markersOf(before), markersOf(after))
       && isDeepStrictEqual(watchedOf(before), watchedOf(after))
@@ -1394,6 +1524,174 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (recorder?.final === false) delete req.body.final;
     await recordProgress(req, req.body);
     res.status(204).end();
+  }));
+  app.post("/api/progress/offline", asyncRoute(async (req, res) => {
+    const invalid = (): never => {
+      throw new AppError("The request is invalid.", "err.invalidRequest", 400);
+    };
+    const viewer = viewerOf(currentUser(req));
+    const raw = req.body as { events?: unknown } | undefined;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || !Array.isArray(raw.events)
+      || raw.events.length > OFFLINE_PROGRESS_LIMIT) invalid();
+    const events = (raw as { events: unknown[] }).events;
+    if (events.some((event) => !event || typeof event !== "object" || Array.isArray(event)
+      || typeof (event as { id?: unknown }).id !== "string"
+      || (event as { id: string }).id.length > OFFLINE_EVENT_ID_MAX)) invalid();
+    if (events.length === 0) return void res.json({ results: [] });
+
+    const now = Date.now();
+    const results: Array<{ id: string; outcome: "applied" | "older" | "invalid" }> = [];
+    const candidates: Array<{
+      index: number;
+      event: Record<string, unknown>;
+      at: Date;
+      atMs: number;
+    }> = [];
+    events.forEach((value, index) => {
+      const event = value as Record<string, unknown>;
+      const id = event.id as string;
+      results.push({ id, outcome: "invalid" });
+      const parsed = typeof event.at === "string" ? Date.parse(event.at) : Number.NaN;
+      if (!Number.isFinite(parsed) || parsed < now - OFFLINE_PROGRESS_MAX_AGE_MS) return;
+      if (event.kind !== "progress" && event.kind !== "forget" && event.kind !== "watched") return;
+      if (event.kind === "progress" && prefsOf(req).trackProgress === false) {
+        results[index] = { id, outcome: "applied" };
+        return;
+      }
+      const atMs = Math.min(parsed, now);
+      candidates.push({ index, event, at: new Date(atMs), atMs });
+    });
+    candidates.sort((left, right) => left.atMs - right.atMs || left.index - right.index);
+
+    type OfflineOperation =
+      | { index: number; event: Record<string, unknown>; at: Date; kind: "progress"; prepared: PreparedProgress; body: ProgressReport }
+      | { index: number; event: Record<string, unknown>; at: Date; kind: "forget"; prepared: PreparedProgressForget }
+      | { index: number; event: Record<string, unknown>; at: Date; kind: "watched"; prepared: PreparedWatched };
+    const operations: OfflineOperation[] = [];
+    for (const candidate of candidates) {
+      const { index, event, at } = candidate;
+      try {
+        if (event.kind === "progress") {
+          const body = event.body;
+          const key = event.key;
+          if (!body || typeof body !== "object" || Array.isArray(body)
+            || typeof key !== "string" || typeof (body as { key?: unknown }).key !== "string") invalid();
+          const report = body as ProgressReport;
+          if (storedProgressKey((key as string).trim()) !== storedProgressKey(String(report.key).trim())) invalid();
+          operations.push({
+            index, event, at, kind: "progress", body: report,
+            prepared: await prepareProgress(req, report),
+          });
+        } else if (event.kind === "forget") {
+          const body = event.body;
+          const key = event.key;
+          if (!body || typeof body !== "object" || Array.isArray(body)
+            || typeof key !== "string" || !key.trim()) invalid();
+          const value = body as { unwatched?: unknown; seen?: unknown };
+          if ((value.unwatched !== undefined && typeof value.unwatched !== "boolean")
+            || (value.seen !== undefined && typeof value.seen !== "boolean")) invalid();
+          const sent = storedProgressKey((key as string).trim());
+          if (isRemoteProgressKey(sent)) invalid();
+          const markUnwatched = value.unwatched === true && watchHistoryEnabled();
+          operations.push({
+            index, event, at, kind: "forget",
+            prepared: {
+              resolved: await resolveProgressKey(sent, req),
+              units: await libraryUnits(),
+              records: metaStore.qualifiedMeta(),
+              userId: viewer.id,
+              markUnwatched,
+              keepSeries: value.seen === true && !markUnwatched,
+            },
+          });
+        } else {
+          const body = event.body;
+          if (!body || typeof body !== "object" || Array.isArray(body)
+            || typeof event.key !== "string" || typeof (body as { type?: unknown }).type !== "string"
+            || typeof (body as { id?: unknown }).id !== "string"
+            || event.key !== `${(body as { type: string }).type}:${(body as { id: string }).id}`) invalid();
+          operations.push({
+            index, event, at, kind: "watched",
+            prepared: await prepareWatched(req, body),
+          });
+        }
+      } catch {
+        results[index] = { id: event.id as string, outcome: "invalid" };
+      }
+    }
+
+    if (operations.length === 0) return void res.json({ results });
+    let queued = 0;
+    let saved = false;
+    const titles = new Set<string>();
+    await updateDataUnlessUnchanged(req, (data) => {
+      queued = 0;
+      titles.clear();
+      for (const operation of operations) {
+        const id = operation.event.id as string;
+        try {
+          if (operation.kind === "progress") {
+            let result: { queued: number; outcome: "applied" | "older" } | undefined;
+            void recordProgress(req, operation.body, {
+              data,
+              prepared: operation.prepared,
+              at: operation.at,
+              scrobble: false,
+              newestFirst: true,
+              onResult: (answer) => { result = answer; },
+            }).catch(() => undefined);
+            if (!result) invalid();
+            const answer = result as { queued: number; outcome: "applied" | "older" };
+            queued += answer.queued;
+            results[operation.index] = { id, outcome: answer.outcome };
+          } else if (operation.kind === "forget") {
+            const answer = applyProgressForget(data, operation.prepared, operation.at, true);
+            for (const key of forgottenTitles(answer.keys)) titles.add(key);
+            results[operation.index] = { id, outcome: answer.outcome };
+          } else {
+            const keys = operation.prepared.kind === "movie"
+              ? [watchedItemKey("movie", operation.prepared.ids[0]!, 0, 0)]
+              : operation.prepared.targets.map((target) => watchedItemKey(
+                "episode", operation.prepared.ids[0]!, target.season, target.episode,
+              ));
+            const newer = keys.some((key) => {
+              const updatedAt = watchedItemsOf(data)[key]?.updatedAt;
+              return typeof updatedAt === "string" && Date.parse(updatedAt) >= operation.at.getTime();
+            });
+            if (newer) {
+              results[operation.index] = { id, outcome: "older" };
+              continue;
+            }
+            const before = {
+              watched: structuredClone(watchedItemsOf(data)),
+              markers: structuredClone(markersOf(data)),
+              titles: structuredClone(watchedOf(data)),
+              status: structuredClone(titleStatusOf(data)),
+              outbox: structuredClone(outboxOf(data)),
+              remote: structuredClone(data.remoteMedia ?? {}),
+            };
+            queued += applyWatched(data, operation.prepared, operation.at);
+            const changed = !isDeepStrictEqual(before.watched, watchedItemsOf(data))
+              || !isDeepStrictEqual(before.markers, markersOf(data))
+              || !isDeepStrictEqual(before.titles, watchedOf(data))
+              || !isDeepStrictEqual(before.status, titleStatusOf(data))
+              || !isDeepStrictEqual(before.outbox, outboxOf(data))
+              || !isDeepStrictEqual(before.remote, data.remoteMedia ?? {});
+            results[operation.index] = { id, outcome: changed ? "applied" : "older" };
+          }
+        } catch {
+          results[operation.index] = { id, outcome: "invalid" };
+        }
+      }
+    }, (before, after) => {
+      saved = !isDeepStrictEqual(before, after);
+      return !saved;
+    });
+    if (saved) {
+      if (queued) trackerQueued(viewer.id);
+      if (titles.size) await remotePersonal.forgetTitlePositions(viewer.id, titles);
+    }
+    res.json({ results });
   }));
   app.delete("/api/progress", asyncRoute(async (req, res) => {
     const clearedAt = new Date().toISOString();
@@ -1496,41 +1794,113 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       },
     };
   };
+  type PreparedProgressForget = {
+    resolved: ResolvedProgressKey;
+    units: TitleUnit[];
+    records: Record<string, LibraryMetaRecord>;
+    userId: string | undefined;
+    markUnwatched: boolean;
+    keepSeries: boolean;
+  };
+  const applyProgressForget = (
+    data: UserData,
+    prepared: PreparedProgressForget,
+    at: Date,
+    newestFirst: boolean,
+  ): { keys: Set<string>; outcome: "applied" | "older" } => {
+    const all = { ...progressOf(data) };
+    const markers = { ...markersOf(data) };
+    const keys = new Set(standingKeys(prepared.resolved, all, prepared.records, prepared.units));
+    const removedTitle = all[prepared.resolved.key];
+    if (newestFirst) {
+      const atMs = at.getTime();
+      const timeOf = (value: unknown) => typeof value === "string" ? Date.parse(value) : Number.NaN;
+      const markerId = unboundEpisode(prepared.resolved)
+        ? localSeriesId(prepared.resolved.file!, prepared.units)
+        : undefined;
+      const markerIds = new Set<string>();
+      if (markerId) markerIds.add(markerId);
+      for (const key of keys) {
+        const removed = all[key];
+        const series = seriesOf(key, { title: removed?.title ?? "", series: removed?.series });
+        if (series) markerIds.add(series.id);
+      }
+      const watchedKeys: string[] = [];
+      const movieId = prepared.resolved.title?.type === "movie"
+        ? prepared.resolved.title.id
+        : prepared.resolved.key.startsWith("movie:") ? prepared.resolved.key.slice("movie:".length) : "";
+      if (movieId) {
+        for (const id of catalogueTitleIds("movie", movieId)) {
+          watchedKeys.push(watchedItemKey("movie", id, 0, 0));
+        }
+      } else {
+        const titledSeries = prepared.resolved.title?.type === "series"
+          && typeof prepared.resolved.title.season === "number"
+          && typeof prepared.resolved.title.episode === "number"
+          ? prepared.resolved.title
+          : undefined;
+        const series = titledSeries ?? seriesOf(prepared.resolved.key, {
+          title: removedTitle?.title ?? "",
+          series: removedTitle?.series,
+        });
+        if (series && typeof series.season === "number" && typeof series.episode === "number") {
+          for (const id of catalogueTitleIds("series", series.id)) {
+            watchedKeys.push(watchedItemKey("episode", id, series.season, series.episode));
+          }
+        } else if (unboundEpisode(prepared.resolved)) {
+          watchedKeys.push(watchedItemKey(
+            "episode", localSeriesId(prepared.resolved.file!, prepared.units),
+            prepared.resolved.listed.season!, prepared.resolved.listed.episode!,
+          ));
+        }
+      }
+      const newer = timeOf(data.watchHistoryClearedAt) >= atMs
+        || [...keys].some((key) => timeOf(all[key]?.updatedAt) >= atMs)
+        || [...markerIds].some((id) => timeOf(markers[id]?.updatedAt) >= atMs)
+        || watchedKeys.some((key) => watchedItemsOf(data)[key]?.played === 0
+          && timeOf(watchedItemsOf(data)[key]?.updatedAt) >= atMs);
+      if (newer) return { keys: new Set(), outcome: "older" };
+    }
+    // Forgetting either key forgets the title: every row standing for it goes, and every
+    // key deleted takes the marker of the show it names with it.
+    for (const key of keys) {
+      const removed = all[key];
+      delete all[key];
+      const series = seriesOf(key, { title: removed?.title ?? "", series: removed?.series });
+      if (series && !prepared.keepSeries) delete markers[series.id];
+    }
+    if (unboundEpisode(prepared.resolved) && !prepared.keepSeries) {
+      const id = localSeriesId(prepared.resolved.file!, prepared.units);
+      const marker = markers[id];
+      const season = prepared.resolved.listed!.season!;
+      const episode = prepared.resolved.listed!.episode!;
+      if (marker && markerCovers(marker, { season, episode })) {
+        if (marker.season === season && episode > 1) markers[id] = movedBack(marker, marker.season, episode - 1);
+        else delete markers[id];
+      }
+    }
+    if (prepared.markUnwatched) {
+      markResolvedUnwatched(data, prepared.resolved, removedTitle, prepared.units, at, prepared.userId);
+    }
+    data.progress = all;
+    data.watchedSeries = markers;
+    return { keys, outcome: "applied" };
+  };
   app.delete("/api/progress/:key", asyncRoute(async (req, res) => {
     if (isRemoteProgressKey(String(req.params.key))) return void res.status(404).end();
     const resolved = await resolveProgressKey(storedProgressKey(String(req.params.key)), req);
     const units = await libraryUnits();
-    const keys = standingKeys(resolved, progressOf(dataOf(req)), metaStore.qualifiedMeta(), units);
     const markUnwatched = req.query.unwatched === "1" && watchHistoryEnabled();
     // A position dropped because the viewer has just marked the title seen leaves the show's
     // pointer where the mark put it; without the flag a forget takes the pointer along.
     const keepSeries = req.query.seen === "1" && !markUnwatched;
-    const now = new Date();
+    const prepared: PreparedProgressForget = {
+      resolved, units, records: metaStore.qualifiedMeta(),
+      userId: currentUser(req)?.id, markUnwatched, keepSeries,
+    };
+    let keys = new Set<string>();
     await updateData(req, (data) => {
-      const all = { ...progressOf(data) };
-      const markers = { ...markersOf(data) };
-      const removedTitle = all[resolved.key];
-      // Forgetting either key forgets the title: every row standing for it goes, and every
-      // key deleted takes the marker of the show it names with it.
-      for (const key of keys) {
-        const removed = all[key];
-        delete all[key];
-        const series = seriesOf(key, { title: removed?.title ?? "", series: removed?.series });
-        if (series && !keepSeries) delete markers[series.id];
-      }
-      if (unboundEpisode(resolved) && !keepSeries) {
-        const id = localSeriesId(resolved.file!, units);
-        const marker = markers[id];
-        const season = resolved.listed!.season!;
-        const episode = resolved.listed!.episode!;
-        if (marker && markerCovers(marker, { season, episode })) {
-          if (marker.season === season && episode > 1) markers[id] = movedBack(marker, marker.season, episode - 1);
-          else delete markers[id];
-        }
-      }
-      if (markUnwatched) markResolvedUnwatched(data, resolved, removedTitle, units, now, currentUser(req)?.id);
-      data.progress = all;
-      data.watchedSeries = markers;
+      keys = applyProgressForget(data, prepared, new Date(), false).keys;
     });
     const titles = forgottenTitles(keys);
     if (titles.size) await remotePersonal.forgetTitlePositions(currentUser(req)?.id, titles);

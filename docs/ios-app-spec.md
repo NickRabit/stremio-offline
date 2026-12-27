@@ -6,6 +6,10 @@ simulator only, and the trials in step 0 may still change the rest. It answers t
 the web app on the Home Screen does and looks the same, and then an offline mode worked out
 better than in other apps, as a library that lives in the device.
 
+On 2026-12-28 the owner changed the order: the offline part comes first, built from as much shared
+code as possible, and pages that need the server anyway may stay the web's. How it is built is in
+[The pocket](#the-pocket); it replaces what the older sections say about native pages.
+
 See the [technical analysis](ios-app-analysis.md) for what the current clients and server
 can do, the proposed contracts and the tests that decide the open questions.
 
@@ -140,6 +144,32 @@ From a short search on 2026-12-27. These are mostly reports of users, not our ow
 Everything its page and the player need: names and descriptions in the account's language,
 pictures, people, ratings, episodes of the season, chapters, intro and credits, all wanted
 subtitles as separate files, and the position. Related titles and trailers do not.
+
+## The pocket
+
+What the app keeps in the device is called the pocket in the code. The rule behind it: **offline
+looks the same as online, with only the saved titles in it**, not a separate list of downloads.
+
+- The app carries the same built web client that the server serves (`ios/take_web.sh`). Without a
+  server it opens that copy at `pocket://phone`. `PocketScheme` hands every request to `PocketServer`, a small server in
+  Swift that answers `/api` from what is kept. There is one set of pages to maintain.
+- `PocketStore` keeps the titles of one account of one server in its own folder. Another account, or another
+  server, never sees them. The folder is left out of the iCloud backup.
+- The session says `pocket: true`. The web then shows Home, Library and Downloads and leaves out what needs the server.
+- `PocketKeeper` saves titles: what the pages show of a title, its pictures and subtitles first, then
+  the file, carried by the system even with the phone locked. A title is *Ready* only after the file was opened and its
+  length checked.
+- A film or an episode saved from a catalogue is filed as if it had been saved into the server's library, so the
+  same library pages show it.
+- Files the system player cannot open are repacked **on the way** by the server (`fit: "apple"` of
+  `POST /api/device-download`): the picture is copied, the sound converted when needed, text subtitles
+  go inside. Nothing is written on the server, so such a transfer starts again when it is cut.
+- What was watched is written down with its time and sent through `POST /api/progress/offline` when the server answers.
+- Removing a title deletes its whole folder. Every start also clears what no title owns.
+
+Only the account used last opens without a server, and child accounts cannot save, as before.
+Not in it yet: rules that fill the device by themselves, trips, smaller copies, and removal after a
+right was taken away.
 
 ## Getting content into the device
 

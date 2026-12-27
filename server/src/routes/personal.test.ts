@@ -701,6 +701,373 @@ test("DELETE /api/progress clears watched rows and floors", async (t) => {
   assert.ok(Number.isFinite(Date.parse(harness.data(ALICE).watchHistoryClearedAt!)));
 });
 
+test("POST /api/progress/offline enforces the batch limits and reports bad events without stopping good ones", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+
+  for (const body of [
+    { events: Array.from({ length: 501 }, (_, index) => ({ id: String(index) })) },
+    { events: [{ id: "x".repeat(65) }] },
+  ]) {
+    const refused = await api(harness.base, "/api/progress/offline", { method: "POST", user: ALICE, body });
+    assert.equal(refused.status, 400);
+    assert.equal((await refused.json() as { messageKey?: string }).messageKey, "err.invalidRequest");
+  }
+
+  const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const expired = new Date(Date.now() - 181 * 24 * 60 * 60 * 1000).toISOString();
+  const response = await api(harness.base, "/api/progress/offline", {
+    method: "POST",
+    user: ALICE,
+    body: {
+      events: [
+        { id: "readable", kind: "progress", key: "movie:tt1", at: recent, body: { key: "movie:tt1", position: 120, duration: 600, title: "One" } },
+        { id: "missing-at", kind: "progress", key: "movie:tt0", body: { key: "movie:tt0", position: 120, duration: 600 } },
+        { id: "unreadable", kind: "progress", key: "movie:tt2", at: "not-a-date", body: { key: "movie:tt2", position: 120, duration: 600 } },
+        { id: "expired", kind: "progress", key: "movie:tt3", at: expired, body: { key: "movie:tt3", position: 120, duration: 600 } },
+        { id: "unknown", kind: "finished", key: "movie:tt4", at: recent, body: {} },
+        { id: "after", kind: "progress", key: "movie:tt5", at: recent, body: { key: "movie:tt5", position: 120, duration: 600, title: "Five" } },
+      ],
+    },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), {
+    results: [
+      { id: "readable", outcome: "applied" },
+      { id: "missing-at", outcome: "invalid" },
+      { id: "unreadable", outcome: "invalid" },
+      { id: "expired", outcome: "invalid" },
+      { id: "unknown", outcome: "invalid" },
+      { id: "after", outcome: "applied" },
+    ],
+  });
+  assert.equal((harness.data(ALICE).progress["movie:tt1"] as StoredProgress).updatedAt, recent);
+  assert.equal((harness.data(ALICE).progress["movie:tt5"] as StoredProgress).updatedAt, recent);
+});
+
+test("POST /api/progress/offline applies events by time and answers in request order with one write", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const earlier = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const later = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+
+  const response = await api(harness.base, "/api/progress/offline", {
+    method: "POST",
+    user: ALICE,
+    body: {
+      events: [
+        { id: "later", kind: "progress", key: "movie:tt1", at: later, body: { key: "movie:tt1", position: 240, duration: 600, title: "Heat" } },
+        { id: "earlier", kind: "progress", key: "movie:tt1", at: earlier, body: { key: "movie:tt1", position: 120, duration: 600, title: "Heat" } },
+      ],
+    },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { results: [
+    { id: "later", outcome: "applied" },
+    { id: "earlier", outcome: "applied" },
+  ] });
+  const stored = harness.data(ALICE).progress["movie:tt1"] as StoredProgress;
+  assert.equal(stored.position, 240);
+  assert.equal(stored.updatedAt, later);
+  assert.equal(harness.mutations, 1);
+});
+
+test("POST /api/progress/offline timestamps finished history and tracker work, without a live scrobble", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  const at = new Date(Date.now() - 90 * 60 * 1000).toISOString();
+  const request = {
+    method: "POST",
+    user: ALICE,
+    body: { events: [{
+      id: "play",
+      kind: "progress",
+      key: "movie:tt9",
+      at,
+      body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+    }] },
+  };
+
+  const first = await api(harness.base, "/api/progress/offline", request);
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { results: [{ id: "play", outcome: "applied" }] });
+  const watched = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
+  assert.equal(watched?.plays, 1);
+  assert.equal(watched?.lastPlayed, at);
+  assert.equal(watched?.updatedAt, at);
+  assert.deepEqual(harness.data(ALICE).watchedTitles["movie:tt9"], { finishedAt: at });
+  const queued = Object.values(harness.data(ALICE).trackerOutbox ?? {}) as OutboxEntry[];
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0]?.watchedAt, at);
+  assert.equal(queued[0]?.queuedAt, at);
+  assert.deepEqual(harness.scrobbles, []);
+  assert.equal(harness.mutations, 1);
+
+  const second = await api(harness.base, "/api/progress/offline", request);
+  assert.equal(second.status, 200);
+  assert.deepEqual(await second.json(), { results: [{ id: "play", outcome: "older" }] });
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)]?.plays, 1);
+  assert.equal(Object.keys(harness.data(ALICE).trackerOutbox ?? {}).length, 1);
+  assert.equal(harness.mutations, 1, "the replay changed nothing and skipped the save");
+});
+
+test("POST /api/progress/offline keeps newer positions and markers but still adds an older finished play", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  const newer = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+  const older = new Date(Date.now() - 90 * 60 * 1000).toISOString();
+  harness.data(ALICE).progress = {
+    "movie:tt9": { position: 500, duration: 600, title: "Heat", updatedAt: newer },
+  };
+  harness.data(ALICE).watchedSeries = {
+    tt1: { name: "Show", season: 1, episode: 3, updatedAt: newer },
+  };
+
+  const response = await api(harness.base, "/api/progress/offline", {
+    method: "POST",
+    user: ALICE,
+    body: { events: [
+      { id: "film", kind: "progress", key: "movie:tt9", at: older, body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" } },
+      { id: "episode", kind: "progress", key: "series:tt1:1:2", at: older, body: {
+        key: "series:tt1:1:2", position: 120, duration: 600, title: "Second",
+        series: { id: "tt1", name: "Show", season: 1, episode: 2 },
+      } },
+    ] },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { results: [
+    { id: "film", outcome: "older" },
+    { id: "episode", outcome: "older" },
+  ] });
+  assert.equal((harness.data(ALICE).progress["movie:tt9"] as StoredProgress).position, 500);
+  assert.equal(harness.data(ALICE).progress["series:tt1:1:2"], undefined);
+  assert.equal((harness.data(ALICE).watchedSeries.tt1 as WatchedMarker).updatedAt, newer);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)]?.lastPlayed, older);
+  assert.equal((Object.values(harness.data(ALICE).trackerOutbox ?? {})[0] as OutboxEntry).watchedAt, older);
+});
+
+test("POST /api/progress/offline deduplicates a finished play for five minutes", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  const first = new Date(Date.now() - 120 * 60 * 1000);
+  const close = new Date(first.getTime() + 4 * 60 * 1000);
+  const later = new Date(first.getTime() + 6 * 60 * 1000);
+
+  const response = await api(harness.base, "/api/progress/offline", {
+    method: "POST",
+    user: ALICE,
+    body: { events: [first, close, later].map((when, index) => ({
+      id: String(index),
+      kind: "progress",
+      key: "movie:tt9",
+      at: when.toISOString(),
+      body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+    })) },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { results: [
+    { id: "0", outcome: "applied" },
+    { id: "1", outcome: "applied" },
+    { id: "2", outcome: "applied" },
+  ] });
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)]?.plays, 2);
+  const queued = Object.values(harness.data(ALICE).trackerOutbox ?? {}) as OutboxEntry[];
+  assert.deepEqual(queued.map((entry) => entry.watchedAt), [first.toISOString(), later.toISOString()]);
+});
+
+test("POST /api/progress/offline counts plays once when an answer was lost and all of them come again", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const request = { method: "POST", user: ALICE, body: { events: [240, 60].map((minutes) => ({
+    id: String(minutes), kind: "progress", key: "movie:tt9", at: at(minutes),
+    body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+  })) } };
+  await api(harness.base, "/api/progress/offline", request);
+  await api(harness.base, "/api/progress/offline", request);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)]?.plays, 2);
+  assert.equal(Object.keys(harness.data(ALICE).trackerOutbox ?? {}).length, 2);
+});
+
+test("POST /api/progress/offline answers applied but stores no progress while tracking is off", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  harness.data(ALICE).prefs = { trackProgress: false };
+  const at = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+
+  const response = await api(harness.base, "/api/progress/offline", {
+    method: "POST",
+    user: ALICE,
+    body: { events: [{
+      id: "off", kind: "progress", key: "movie:tt9", at,
+      body: { key: "movie:tt9", position: 95, duration: 100, title: "Heat" },
+    }] },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { results: [{ id: "off", outcome: "applied" }] });
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  assert.deepEqual(watchedItemsOf(harness.data(ALICE)), {});
+  assert.deepEqual(harness.data(ALICE).trackerOutbox ?? {}, {});
+  assert.deepEqual(harness.scrobbles, []);
+  assert.equal(harness.mutations, 0);
+});
+
+test("POST /api/progress/offline forgets at its event time and replays without another write", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const watchedAt = new Date(Date.now() - 120 * 60 * 1000).toISOString();
+  const forgotAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  harness.data(ALICE).progress = {
+    "movie:tt9": { position: 90, duration: 600, title: "Heat", updatedAt: watchedAt },
+  };
+  harness.data(ALICE).watched = {
+    [watchedItemKey("movie", "tt9", 0, 0)]: {
+      played: 1, plays: 1, lastPlayed: watchedAt, origin: "manual", updatedAt: watchedAt,
+    },
+  };
+  const request = {
+    method: "POST",
+    user: ALICE,
+    body: { events: [{
+      id: "forget", kind: "forget", key: "movie:tt9", at: forgotAt, body: { unwatched: true },
+    }] },
+  };
+
+  const first = await api(harness.base, "/api/progress/offline", request);
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { results: [{ id: "forget", outcome: "applied" }] });
+  assert.deepEqual(harness.data(ALICE).progress, {});
+  const row = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
+  assert.equal(row?.played, 0);
+  assert.equal(row?.updatedAt, forgotAt);
+  const mutations = harness.mutations;
+
+  const replay = await api(harness.base, "/api/progress/offline", request);
+  assert.deepEqual(await replay.json(), { results: [{ id: "forget", outcome: "older" }] });
+  assert.equal(harness.mutations, mutations);
+});
+
+test("POST /api/progress/offline applies watched rules at event time and refuses a hidden local title", async (t) => {
+  const harness = await mount([]);
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  const at = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const hiddenId = "local:lib_00000003/Shows/Secret";
+  const response = await api(harness.base, "/api/progress/offline", {
+    method: "POST",
+    user: ALICE,
+    body: { events: [
+      {
+        id: "hidden", kind: "watched", key: `series:${hiddenId}`, at,
+        body: { type: "series", id: hiddenId, scope: "title", watched: true, episodes: [{ season: 1, episode: 1 }] },
+      },
+      {
+        id: "film", kind: "watched", key: "movie:tt9", at,
+        body: { type: "movie", id: "tt9", scope: "title", watched: true },
+      },
+    ] },
+  });
+
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { results: [
+    { id: "hidden", outcome: "invalid" },
+    { id: "film", outcome: "applied" },
+  ] });
+  const row = watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)];
+  assert.equal(row?.lastPlayed, at);
+  assert.equal(row?.updatedAt, at);
+  assert.deepEqual(harness.data(ALICE).watchedTitles["movie:tt9"], { finishedAt: at });
+  const queued = Object.values(harness.data(ALICE).trackerOutbox ?? {})[0] as OutboxEntry;
+  assert.equal(queued.queuedAt, at);
+  assert.equal(queued.watchedAt, "released");
+  assert.equal(harness.mutations, 1);
+});
+
+test("POST /api/progress/offline replays watched changes without queueing another tracker entry", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  harness.linkedProviders.push("trakt");
+  const markedAt = new Date(Date.now() - 90 * 60 * 1000).toISOString();
+  const unmarkedAt = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const request = {
+    method: "POST",
+    user: ALICE,
+    body: { events: [
+      {
+        id: "unwatch", kind: "watched", key: "movie:tt8", at: unmarkedAt,
+        body: { type: "movie", id: "tt8", scope: "title", watched: false },
+      },
+      {
+        id: "watch", kind: "watched", key: "movie:tt8", at: markedAt,
+        body: { type: "movie", id: "tt8", scope: "title", watched: true },
+      },
+    ] },
+  };
+
+  const first = await api(harness.base, "/api/progress/offline", request);
+  assert.deepEqual(await first.json(), { results: [
+    { id: "unwatch", outcome: "applied" },
+    { id: "watch", outcome: "applied" },
+  ] });
+  const queued = Object.values(harness.data(ALICE).trackerOutbox ?? {}) as OutboxEntry[];
+  assert.equal(queued.length, 1);
+  assert.equal(queued[0]?.action, "remove");
+  const outbox = structuredClone(harness.data(ALICE).trackerOutbox);
+  const mutations = harness.mutations;
+
+  const replay = await api(harness.base, "/api/progress/offline", request);
+  assert.deepEqual(await replay.json(), { results: [
+    { id: "unwatch", outcome: "older" },
+    { id: "watch", outcome: "older" },
+  ] });
+  assert.deepEqual(harness.data(ALICE).trackerOutbox, outbox);
+  assert.equal(Object.keys(harness.data(ALICE).trackerOutbox ?? {}).length, 1);
+  assert.equal(harness.mutations, mutations);
+});
+
+test("POST /api/progress/offline clamps a future event to now and does not restore history cleared after it", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const before = Date.now();
+  const future = await api(harness.base, "/api/progress/offline", {
+    method: "POST",
+    user: ALICE,
+    body: { events: [{
+      id: "future", kind: "progress", key: "movie:tt1", at: "2099-01-01T00:00:00.000Z",
+      body: { key: "movie:tt1", position: 120, duration: 600, title: "Heat" },
+    }] },
+  });
+  const after = Date.now();
+  assert.equal(future.status, 200);
+  const stored = harness.data(ALICE).progress["movie:tt1"] as StoredProgress;
+  assert.ok(Date.parse(stored.updatedAt) >= before && Date.parse(stored.updatedAt) <= after);
+
+  const cleared = new Date(Date.now() - 30 * 60 * 1000).toISOString();
+  const old = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  harness.data(ALICE).watchHistoryClearedAt = cleared;
+  const clearedResponse = await api(harness.base, "/api/progress/offline", {
+    method: "POST",
+    user: ALICE,
+    body: { events: [{
+      id: "old", kind: "progress", key: "movie:tt9", at: old,
+      body: { key: "movie:tt9", position: 95, duration: 100, title: "Old" },
+    }] },
+  });
+  assert.deepEqual(await clearedResponse.json(), { results: [{ id: "old", outcome: "older" }] });
+  assert.equal(harness.data(ALICE).progress["movie:tt9"], undefined);
+  assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)], undefined);
+});
+
 test("GET /api/watched/title reads films through aliases and series with their marker", async (t) => {
   const harness = await mount();
   t.after(harness.close);

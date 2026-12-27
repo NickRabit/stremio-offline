@@ -116,6 +116,7 @@ test("ALLOWED_MUTATIONS covers the demo writes and omits configuration", () => {
   assert.equal(isAllowedMutation("DELETE", "/search/catalog/cs_abc"), true);
   assert.equal(isAllowedMutation("DELETE", "/search/catalog/cs_abc/poll"), false);
   assert.equal(isAllowedMutation("POST", "/progress"), true);
+  assert.equal(isAllowedMutation("POST", "/progress/offline"), true);
   assert.equal(isAllowedMutation("POST", "/progress/forget"), true);
   assert.equal(isAllowedMutation("DELETE", "/progress/movie:tt1"), true);
   assert.equal(isAllowedMutation("POST", "/remote-libraries/rlib_00000000000000000000000000000001/items/item-1/playing"), true);
