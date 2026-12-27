@@ -11,6 +11,7 @@ import { internalUrl } from "./internal-url.js";
 import { log } from "./logger.js";
 import { ConversionMonitor, sourcePace } from "./conversion-pace.js";
 import { FirstFrameReader, firstFrameArgs } from "./first-frame.js";
+import { hideEmptySampleTables } from "./init-segment.js";
 import { pickByLanguage } from "./language.js";
 import { ffmpegPath, killMediaChild, mediaChildSuspended, mediaStopping, resumeMediaChild, runMedia, suspendMediaChild, trackMedia } from "./media-tools.js";
 import { playlistArgs, probe, type MediaInfo, type Track } from "./probe.js";
@@ -226,6 +227,8 @@ export function isPlaylistSource(stream: StreamItem, info?: MediaInfo): boolean 
     return false;
   }
 }
+
+const isTransportStream = (info?: MediaInfo) => (info?.container ?? "").toLowerCase().split(",").includes("mpegts");
 
 export const sourceTitle = (stream: StreamItem) => stream.behaviorHints?.filename ?? stream.title ?? stream.name;
 
@@ -1502,6 +1505,11 @@ export class PlaybackManager {
     return directory;
   }
 
+  /** Whether the picture carries the PQ curve. A conversion keeps the mark, so it holds for that too. */
+  pqPicture(id: string): boolean {
+    return this.playing(id)?.info?.video?.transfer === "smpte2084";
+  }
+
   fetched(id: string, generation: string, file: string): void {
     const index = Number(MEDIA_SEGMENT.exec(file)?.[1]);
     if (!Number.isInteger(index)) return;
@@ -2409,6 +2417,11 @@ export class PlaybackManager {
     const wanted = () => handoverSegments(session.mode,
       (firstFrame.seconds ?? 0) < -FIRST_FRAME_SLACK_S && Date.now() - startedAt < NEXT_SEGMENT_WAIT_MS);
     const output = await waitForHlsOutput(directory, () => finished, () => session.stopped, undefined, wanted).finally(() => clearTimeout(slow));
+    // Before the check below, which has to see a session closed while this ran.
+    if (output !== undefined) {
+      await hideEmptySampleTables(path.join(directory, "init.mp4"))
+        .catch((error) => log("WARN", "The init segment could not be checked", { id: session.id, reason: error instanceof Error ? error.message : String(error) }));
+    }
     if (session.stopped) {
       killMediaChild(child, "SIGTERM");
       log("DEBUG", "Conversion abandoned, the session is gone", { id: session.id, generation: session.generation, ms: Date.now() - startedAt });
@@ -2589,15 +2602,14 @@ export class PlaybackManager {
     // AAC is the most reliable for web clients and converting it costs the NAS almost nothing.
     const selectedAudioCodec = selectedAudio?.codec ?? "";
     const passthroughAudio = this.audioCopied(session, offset);
-    // AAC arrives from an HLS source in ADTS frames, and fMP4 wants it in ASC. Copied through
-    // unchanged the muxer refuses every packet -- "Malformed AAC bitstream detected", then
-    // "Error submitting a packet to the muxer" -- and FFmpeg dies before it writes the stream
+    // AAC arrives from an HLS source or a transport stream in ADTS frames, and fMP4 wants it in ASC.
+    // Copied through unchanged the muxer refuses every packet -- "Malformed AAC bitstream detected",
+    // then "Error submitting a packet to the muxer" -- and FFmpeg dies before it writes the stream
     // line of the master playlist. The client is then handed a master with no CODECS and no
     // variant at all, which Chrome reports as bufferAddCodecError and Safari as refusing the
     // source outright. The filter only rewrites ADTS, so AAC that is already ASC passes by.
-    // Only playlist sources carry ADTS; applying it to a file is unnecessary.
     const adtsToAsc = passthroughAudio && selectedAudioCodec === "aac"
-      && isPlaylistSource(session.stream, session.info)
+      && (isPlaylistSource(session.stream, session.info) || isTransportStream(session.info))
       ? ["-bsf:a", "aac_adtstoasc"] : [];
     if (hasAudio) args.push(...(passthroughAudio ? ["-c:a", "copy", ...adtsToAsc] : ["-c:a", "aac", "-ac", "2", "-b:a", "160k"]));
 

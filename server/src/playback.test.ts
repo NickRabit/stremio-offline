@@ -810,7 +810,48 @@ test("copied AAC is rewritten out of ADTS, which fMP4 will not take", () => {
   assert.equal(args[args.indexOf("-bsf:a") + 1], "aac_adtstoasc");
 });
 
-test("copied AAC from a file is left alone, ADTS only comes from a playlist", () => {
+test("copied AAC from a transport stream is rewritten out of ADTS too", () => {
+  const manager = new PlaybackManager(tmp("test-playback")) as any;
+  const session = {
+    stream: { url: "https://example.test/movie.ts" },
+    capabilities: { h264: true, aac: true },
+    info: {
+      container: "mpegts",
+      video: { codec: "h264" },
+      audio: { codec: "aac" },
+      audioTracks: [{ codec: "aac" }],
+      subtitleTracks: [],
+    },
+    quality: null,
+    audioTrack: 0,
+    subtitleTrack: null,
+  };
+
+  const args = manager.args(session, 0, tmp("output"), false) as string[];
+  assert.equal(args[args.indexOf("-c:a") + 1], "copy");
+  assert.equal(args[args.indexOf("-bsf:a") + 1], "aac_adtstoasc");
+});
+
+test("a PQ picture is known as one whether it is copied or converted", () => {
+  const manager = new PlaybackManager(tmp("test-pq-picture")) as any;
+  const add = (transfer?: string, over: Record<string, unknown> = {}) => {
+    const session = remuxSession(manager, {
+      info: { container: "matroska,webm", video: { codec: "hevc", ...(transfer ? { transfer } : {}) },
+        audio: { codec: "aac" }, audioTracks: [{ index: 0, codec: "aac" }], subtitleTracks: [] },
+      ...over,
+    });
+    manager.sessions.set(session.id, session);
+    return manager.pqPicture(session.id);
+  };
+  assert.equal(add("smpte2084"), true);
+  assert.equal(add("smpte2084", { mode: "transcode", copyRejected: true }), true);
+  assert.equal(add("arib-std-b67"), false);
+  assert.equal(add(), false);
+  assert.equal(add("smpte2084", { stopped: true }), false);
+  assert.equal(manager.pqPicture("nobody"), false);
+});
+
+test("copied AAC from a file is left alone, ADTS only comes from a playlist or a transport stream", () => {
   const manager = new PlaybackManager(tmp("test-playback")) as any;
   const session = {
     stream: { url: "https://example.test/movie.mkv" },
