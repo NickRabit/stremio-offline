@@ -50,6 +50,10 @@ jobs:
           git merge-base --is-ancestor "refs/tags/$TAG^{commit}" origin/main || { echo "::error::$TAG is not on main"; exit 1; }
           git checkout --quiet "refs/tags/$TAG"
           node scripts/check-versions.mjs "$TAG"
+      # The phone app carries the web in itself, for when the server is not there.
+      - name: Build the web
+        if: env.READY == 'true' && matrix.app == 'ios'
+        run: npm ci && npm run build
       - name: Build and send
         if: env.READY == 'true'
         env:

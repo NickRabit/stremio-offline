@@ -3,6 +3,12 @@ export interface ChildSession {
   catalogue: boolean;
 }
 
+/** An account that is shown Home and the library alone: a child's, and the one the phone app answers for
+ *  from its own storage, where nothing but the saved titles can be reached. */
+export function narrowSession(session: { child?: boolean; pocket?: boolean } | null | undefined): boolean {
+  return session?.child === true || session?.pocket === true;
+}
+
 type Rule = { method: string; pattern: RegExp };
 
 const rule = (method: string, pattern: RegExp): Rule => ({ method, pattern });

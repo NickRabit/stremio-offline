@@ -6,6 +6,7 @@ import UIKit
 
 @main
 struct StremioOffline: App {
+    @UIApplicationDelegateAdaptor private var delegate: Delegate
     @State private var entrance: Entrance
     private let choices: Choices
 
@@ -45,6 +46,10 @@ struct StremioOffline: App {
         _entrance = State(initialValue: Entrance(
             store: store, choices: choices,
             language: Locale.preferredLanguages.first ?? "en",
+            pockets: { client, account in
+                PocketKeeper(client, PocketStore(URL.applicationSupportDirectory.appending(path: "Pocket"), server: client.address.base, account: account),
+                             carrier: BackgroundCarrier.shared, plays: BackgroundCarrier.plays, room: BackgroundCarrier.room)
+            },
             make: { address in
                 Client(address, transport: Web(agent: agent), store: store, device: device)
             }))
@@ -97,5 +102,13 @@ private struct EntranceView: View {
         .onAppear {
             Task { await entrance.open() }
         }
+    }
+}
+
+/// Hears that files came while the app slept.
+final class Delegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        BackgroundCarrier.shared.finished = completionHandler
     }
 }

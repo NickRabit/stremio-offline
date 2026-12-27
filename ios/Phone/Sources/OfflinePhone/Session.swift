@@ -45,6 +45,12 @@ public struct ServerInfo: Equatable, Sendable {
     public private(set) var texts: Texts
     public private(set) var server: ServerInfo
     public let recoveryLeft: Int?
+    /// The pages are answered from this device, because the server did not answer.
+    public let pocket: Bool
+    /// The films of this account in this device.
+    public let keeper: PocketKeeper?
+    /// The server answers again while the pages still come from this device.
+    public private(set) var serverIsBack = false
     @ObservationIgnored public var cookiesChanged: () -> Void
 
     public var restricted: Bool { server.restricted }
@@ -61,7 +67,9 @@ public struct ServerInfo: Equatable, Sendable {
     private var readingServer = false
     private var serverMisses = 0
 
-    public init(_ client: Client, _ account: Account, _ texts: Texts, restricted: Bool = false, recoveryLeft: Int? = nil, serverInfo: ServerInfo? = nil) {
+    public init(_ client: Client, _ account: Account, _ texts: Texts, restricted: Bool = false, recoveryLeft: Int? = nil, serverInfo: ServerInfo? = nil,
+                keeper: PocketKeeper? = nil, pocket: Bool = false) {
+        (self.keeper, self.pocket) = (keeper, pocket)
         self.client = client
         self.account = account
         self.texts = texts
@@ -79,13 +87,14 @@ public struct ServerInfo: Equatable, Sendable {
 
     /// Reads the account's settings and, when they name one, its language.
     func readPreferences() async {
-        guard let raw = try? await client.settings() else { return }
+        guard let raw = pocket ? keeper?.store.read("settings") : try? await client.settings() else { return }
         preferences = Preferences(answer: raw)
         if let language = preferences.language { texts = Texts(language) }
     }
 
     /// The account's rights can change while the app is open. Only the server's answer changes it here.
     public func readAccount() async {
+        if pocket { return }
         if reading {
             pendingRead = true
             return
@@ -96,6 +105,7 @@ public struct ServerInfo: Equatable, Sendable {
     /// What the web page inside the app says about its session.
     /// The first word about the same account tells nothing new; a later one means that something about it changed.
     public func webSaid(_ said: String?, again: Bool = false) async {
+        if pocket { return }
         guard let said else { await readAccount(); return }
         guard said != account.name else {
             if again { await readAccount() }
@@ -110,7 +120,7 @@ public struct ServerInfo: Equatable, Sendable {
 
     /// The page inside the app shows this language now.
     public func webSpeaks(_ language: String) async {
-        if language != texts.language { await readPreferences() }
+        if !pocket, language != texts.language { await readPreferences() }
     }
 
     private func drain(restart: Bool) async {
@@ -159,6 +169,10 @@ public struct ServerInfo: Equatable, Sendable {
         guard !readingServer else { return }
         readingServer = true
         defer { readingServer = false }
+        if pocket {
+            serverIsBack = (try? await client.serverInfo()) != nil
+            return
+        }
         do {
             let next = ServerInfo(try await client.serverInfo()), changed = next.restricted != server.restricted
             serverMisses = 0

@@ -21,7 +21,7 @@ struct InsideFrame: View {
         self.session = session
         self.choices = choices
         let navigation = Navigation(account: session.account, preferences: session.preferences,
-                                    restricted: session.server.restricted)
+                                    restricted: session.server.restricted, pocket: session.pocket)
         let start = navigation.start
         let query: String?
         #if DEBUG
@@ -43,7 +43,7 @@ struct InsideFrame: View {
             let mode = LayoutMode(window), scale = browser.bars.scale
             let size = CGSize(width: geometry.size.width / scale, height: geometry.size.height / scale)
             let navigation = Navigation(account: session.account, preferences: session.preferences,
-                                        restricted: session.server.restricted)
+                                        restricted: session.server.restricted, pocket: session.pocket)
             ZStack(alignment: .topLeading) {
                 WebSurface(browser: browser)
                     .opacity(browser.offline ? 0 : 1)
@@ -71,11 +71,16 @@ struct InsideFrame: View {
         .persistentSystemOverlays(playing ? .hidden : .automatic)
         .task(id: phase) {
             guard phase == .active else { return }
+            #if DEBUG
+            if !session.pocket, let paths = ProcessInfo.processInfo.environment["ATV_KEEP"] {
+                for path in paths.components(separatedBy: "|") { await session.keeper?.keep(path) }
+            }
+            #endif
             await session.readAccount()
             await readProfiles()
             while !Task.isCancelled {
                 await session.readServer()
-                do { try await Task.sleep(for: Session.serverEvery) } catch { return }
+                do { try await Task.sleep(for: session.pocket ? .seconds(10) : Session.serverEvery) } catch { return }
             }
         }
         .sheet(item: $profileRequest) { request in

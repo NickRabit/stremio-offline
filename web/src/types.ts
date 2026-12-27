@@ -949,6 +949,8 @@ export interface UserAccount {
 export interface Session {
   id?: string; username: string; role: UserRole; language?: Locale; mustChangePassword?: boolean;
   child?: boolean; catalogue?: boolean;
+  /** The phone app answers from its own storage; there is no server behind this session. */
+  pocket?: boolean;
   avatar?: Avatar;
   canSwitch?: boolean; hasPin?: boolean;
   twoFactor?: boolean;

@@ -6,7 +6,7 @@ import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
 import { addonsSectionFor, openSettingsSection, visibleSettingsSections } from "./settings-sections";
 import { announceAccountChange, api, ApiError, ChildRefusedError, describeError, onAccountChange, saveToDevice } from "./api";
-import { childViewAllowed, setChildSession } from "./child-policy";
+import { childViewAllowed, narrowSession, setChildSession } from "./child-policy";
 import { ChildModeProvider } from "./child-mode";
 import { markSignedIn, takeLostSession } from "./signed-out-notice";
 import { LoginScreen, PasswordChangeRequired, TwoFactorSetupRequired } from "./Login";
@@ -557,13 +557,14 @@ export function App() {
   buildInfoRef.current = buildInfo;
   const [internet, setInternet] = useState<{ status: "online" | "offline"; offlineSince?: string }>({ status: "online" });
   const restricted = buildInfo?.restricted === true;
-  const child = session?.child === true;
-  const childCatalogue = child && session?.catalogue === true;
+  const pocket = session?.pocket === true;
+  const child = narrowSession(session);
+  const childCatalogue = child && !pocket && session?.catalogue === true;
   useLayoutEffect(() => {
-    setChildSession(session ? { child: session.child === true, catalogue: session.catalogue === true } : null);
+    setChildSession(session ? { child, catalogue: childCatalogue } : null);
     // A child always starts on Home, whatever this browser remembered for somebody else. Only
     // a child's session is touched here: everybody else keeps the view the first render chose.
-    if (!session?.child || initialViewResolved.current) return;
+    if (!child || initialViewResolved.current) return;
     initialViewResolved.current = true;
     firstView.current = "home";
     setViewState("home");
@@ -1952,8 +1953,8 @@ export function App() {
       && account === currentSession?.username
       && viewAllowed(target, {
         role: currentSession?.role,
-        child: currentSession?.child === true,
-        childCatalogue: currentSession?.child === true && currentSession.catalogue === true,
+        child: narrowSession(currentSession),
+        childCatalogue: narrowSession(currentSession) && !currentSession?.pocket && currentSession?.catalogue === true,
         restricted: buildInfoRef.current ? buildInfoRef.current.restricted === true : undefined,
       })
       && !interactions.player
@@ -2348,7 +2349,7 @@ export function App() {
           if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
           pendingOpenAddress.current = requested;
         }
-        if (!("setup" in status) && !status.child && pushSupport() === "supported") {
+        if (!("setup" in status) && !narrowSession(status) && pushSupport() === "supported") {
           try {
             const subscription = await currentSubscription();
             if (pushRefreshPending() || subscription) {
@@ -5319,8 +5320,8 @@ export function App() {
   const playerStreamKey = playingStream ? sourceIdentity(playingStream) : "none";
 
   return <ChildModeProvider child={child} catalogue={childCatalogue}>
-  <LiveTvProvider account={session!.username} enabled={!restricted}>
-  <PartyProvider account={session!.username} child={child} enabled={!restricted} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
+  <LiveTvProvider account={session!.username} enabled={!restricted && !pocket}>
+  <PartyProvider account={session!.username} child={child} enabled={!restricted && !pocket} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
   <PartyAddressBridge action={partyAddressRef}/>
   <TitleFollows.Provider value={{ known: titleFollows, learn: learnFollow, start: setFollowStart, manage: setFollowManaged }}>
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow, ...(bulkDownloadAllowed && !child ? { downloadFilmSeries: setFilmSeriesDownload } : {}) }}>

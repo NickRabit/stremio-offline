@@ -39,6 +39,8 @@ final class WebBrowser: NSObject, ObservableObject {
     /// What of the web lies over the whole page.
     @Published private(set) var cover: Cover?
 
+    /// The address the pages come from: the server's, or this device's own.
+    private let base: String
     private let session: Session
     private let start: Page
     private let store: WKWebsiteDataStore
@@ -56,7 +58,8 @@ final class WebBrowser: NSObject, ObservableObject {
         self.start = start
         activePage = start
         bars = BarState(selected: start, collapsed: collapsed)
-        let identifier = Self.identifier(session.client.address.base)
+        base = session.pocket ? PocketScheme.base : session.client.address.base
+        let identifier = Self.identifier(session.pocket ? session.client.address.base + "\n" + session.account.name : session.client.address.base)
         let dataStore = WKWebsiteDataStore(forIdentifier: identifier)
         store = dataStore
         let configuration = WKWebViewConfiguration()
@@ -70,6 +73,9 @@ final class WebBrowser: NSObject, ObservableObject {
         configuration.allowsAirPlayForMediaPlayback = true
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
+        if session.pocket, let store = session.keeper?.store {
+            configuration.setURLSchemeHandler(PocketScheme(PocketServer(store, version: version)), forURLScheme: PocketScheme.name)
+        }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
 
@@ -100,14 +106,16 @@ final class WebBrowser: NSObject, ObservableObject {
         webView.isInspectable = true
         #endif
 
-        session.cookiesChanged = { [weak self] in
-            Task { @MainActor in await self?.putCookies() }
+        if !session.pocket {
+            session.cookiesChanged = { [weak self] in
+                Task { @MainActor in await self?.putCookies() }
+            }
         }
         Task { await prepare(initialQuery: initialQuery) }
     }
 
     func open(_ target: WebAddress.Target) {
-        guard let url = WebAddress.url(session.client.address.base, target) else { return }
+        guard let url = address(target) else { return }
         lastRequested = url
         if case .page(let page) = target { (activePage, bars.selected) = (page, page) }
         if !prepared {
@@ -131,6 +139,12 @@ final class WebBrowser: NSObject, ObservableObject {
         }
     }
 
+    private func address(_ target: WebAddress.Target) -> URL? {
+        session.pocket ? URL(string: base + "/" + WebAddress.query(target)) : WebAddress.url(base, target)
+    }
+
+    private func stays(_ url: URL) -> Bool { session.pocket ? PocketScheme.holds(url) : WebAddress.stays(url, base) }
+
     /// A tap on the bars is a tap beside whatever menu the web has open.
     func closeMenus() {
         webView.evaluateJavaScript("document.body.click()")
@@ -146,7 +160,7 @@ final class WebBrowser: NSObject, ObservableObject {
             await prepare()
         } else {
             await putCookies()
-            load(webView.url ?? lastRequested ?? WebAddress.url(session.client.address.base, .page(activePage)))
+            load(webView.url ?? lastRequested ?? address(.page(activePage)))
         }
     }
 
@@ -157,13 +171,15 @@ final class WebBrowser: NSObject, ObservableObject {
     private func prepare(initialQuery: String? = nil) async {
         if prepared { return }
         let defaults = UserDefaults.standard
-        if defaults.string(forKey: ownerKey) == session.account.name {
+        if session.pocket {
+            // The store is the account's own, so there is nobody else's data to clear and no cookie to give.
+        } else if defaults.string(forKey: ownerKey) == session.account.name {
             await removeCookies()
         } else {
             await clearStore()
             defaults.set(session.account.name, forKey: ownerKey)
         }
-        await putCookies()
+        if !session.pocket { await putCookies() }
         prepared = true
         let target = pending ?? initialLoad(initialQuery)
         pending = nil
@@ -174,8 +190,8 @@ final class WebBrowser: NSObject, ObservableObject {
     private var ownerKey: String { "web-owner " + session.client.address.base }
 
     private func initialLoad(_ query: String?) -> URL? {
-        if let query, let url = URL(string: session.client.address.base + "?" + query) { return url }
-        return WebAddress.url(session.client.address.base, .page(start))
+        if let query, let url = URL(string: base + (session.pocket ? "/?" : "?") + query) { return url }
+        return address(.page(start))
     }
 
     private func load(_ url: URL?) {
@@ -193,6 +209,7 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     private func putCookies() async {
+        if session.pocket { return }
         for cookie in session.cookiesForWeb() {
             await withCheckedContinuation { continuation in
                 store.httpCookieStore.setCookie(cookie) { continuation.resume() }
@@ -225,6 +242,7 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     fileprivate func cookiesChanged() {
+        if session.pocket { return }
         Task { @MainActor in
             session.take(webCookies: await allCookies())
         }
@@ -233,17 +251,22 @@ final class WebBrowser: NSObject, ObservableObject {
     fileprivate func received(_ message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame,
               let url = webView.url ?? message.frameInfo.request.url,
-              WebAddress.stays(url, session.client.address.base),
+              stays(url),
               let body = message.body as? [String: Any],
               let type = body["type"] as? String else { return }
         switch type {
+        case "session" where session.pocket:
+            (reported, shown) = (true, true)
+        case "keep":
+            guard let path = body["path"] as? String, let keeper = session.keeper else { return }
+            Task { await keeper.keep(path) }
         case "session":
             let account = body["account"] as? String
             let again = reported
             Task { @MainActor in
                 let now = await allCookies()
                 let current = webView.url ?? url
-                guard WebAddress.stays(current, session.client.address.base) else { return }
+                guard stays(current) else { return }
                 session.take(webCookies: now)
                 reported = true
                 shown = true
@@ -348,7 +371,7 @@ extension WebBrowser: WKNavigationDelegate {
             decisionHandler(.download)
         } else if action.targetFrame?.isMainFrame == false {
             decisionHandler(.allow)
-        } else if let url = action.request.url, !WebAddress.stays(url, session.client.address.base) {
+        } else if let url = action.request.url, !stays(url) {
             external(url)
             decisionHandler(.cancel)
         } else {
@@ -386,7 +409,7 @@ extension WebBrowser: WKNavigationDelegate {
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         processEnded = true
-        let url = webView.url ?? lastRequested ?? WebAddress.url(session.client.address.base, .page(activePage))
+        let url = webView.url ?? lastRequested ?? address(.page(activePage))
         Task { @MainActor in
             await putCookies()
             load(url)
@@ -404,7 +427,7 @@ extension WebBrowser: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                  for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         guard let url = action.request.url else { return nil }
-        if WebAddress.stays(url, session.client.address.base) {
+        if stays(url) {
             webView.load(action.request)
         } else {
             external(url)

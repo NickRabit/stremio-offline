@@ -28,7 +28,11 @@ public struct Navigation: Equatable, Sendable {
     public let side: [Page]
     public let start: Page
 
-    public init(account: Account, preferences: Preferences, restricted: Bool) {
+    public init(account: Account, preferences: Preferences, restricted: Bool, pocket: Bool = false) {
+        if pocket {
+            (bar, more, side, start) = ([.home, .library], [], [.home, .library], .home)
+            return
+        }
         if account.isChild {
             let pages: [Page] = [.home] + (account.seesCatalogue ? [.catalog] : []) + [.library]
             (bar, more, side, start) = (pages, [], pages, .home)
