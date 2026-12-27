@@ -170,7 +170,10 @@ struct LookPasswordField<Spot: Hashable>: View {
                 .frame(minHeight: 44)
 
                 Button {
+                    // The other kind of field is a new one, and the keyboard would leave with the old.
+                    let typing = focus.wrappedValue == spot
                     visible.toggle()
+                    if typing { Task { focus.wrappedValue = spot } }
                 } label: {
                     IconView(icon: visible ? .eyeOff : .eye, size: 18, color: Shade.muted.color)
                         .frame(width: 44, height: 44)
