@@ -1,7 +1,8 @@
 # iPhone and iPad app
 
-Status: written on 2026-12-27 and chosen as the next feature. Nothing is built, and the trials in
-step 0 may still change it. It answers two wishes of the owner: an app that first does everything
+Status: written on 2026-12-27 and chosen as the next feature. The first of twelve slices is built:
+the app signs in by itself and shows the web's pages between its own bars. It has been tried in the
+simulator only, and the trials in step 0 may still change the rest. It answers two wishes of the owner: an app that first does everything
 the web app on the Home Screen does and looks the same, and then an offline mode worked out
 better than in other apps, as a library that lives in the device.
 
@@ -64,6 +65,28 @@ Every row of the web in [What each client can do](tv-clients.md) has to end as o
 | To decide in the trial | Styled ASS subtitles: the web draws them itself, the system player does not |
 
 The iPad has the web's wide layout and its keyboard shortcuts.
+
+### The web page inside the app
+
+Until a page is native, one web view shows the web's own. The web knows the app by
+`StremioOfflinePhone/` or `StremioOfflinePad/` in the User-Agent. It then hides its bars but keeps
+their room, and the app draws its own in the same place with the same measures. When you change
+the size of a bar on the web, change it in `ios/App/Pages/Frame.swift` too.
+
+The web says what the bars should show through the message handler `stremioOffline`. The messages are in
+`web/src/embedded.ts`:
+
+| Message | Says |
+| --- | --- |
+| `session` | The account, its picture or its rights changed, or it signed out |
+| `language` | The person chose another language |
+| `frame` | The lit destination, the numbers beside downloads and following, the size of the interface |
+| `fold` | The top bar slid away or came back with the scrolling |
+| `cover` | A player, a dialog or a question lies over the page, so the bars give way |
+
+The app opens a page with `?open=…` when the web starts and with the event `stremio-offline-open` when it
+runs. `web/src/open-address.ts` lists the addresses. An address can only open a page, never do
+anything on it.
 
 ### What is laid down at once
 

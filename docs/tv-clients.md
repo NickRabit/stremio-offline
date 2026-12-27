@@ -1,7 +1,7 @@
 # What each client can do
 
 The one list of functions across the clients: the web (also in the desktop apps and on a
-phone), Android TV, Apple TV and Kodi. The Android TV app is the model for the other two, so
+phone), Android TV, Apple TV and Kodi. The app for iPhone and iPad has [its own list](#iphone-and-ipad). The Android TV app is the model for the other two, so
 a difference from it needs a reason, and the reason is here.
 
 - **Yes**: it is there.
@@ -97,6 +97,19 @@ a difference from it needs a reason, and the reason is here.
 | Updating itself | With the server | Yes | No [12] | System |
 | Ten languages | Yes | Yes | Yes | Yes |
 | Administration: accounts, addons, servers, rules | Yes | No [1] | No [1] | No [1] |
+
+## iPhone and iPad
+
+The app shows the web's own pages between native bars, so it can do what the column of the web
+says. It gets a column of its own once its pages are native. Until then these are the differences:
+
+| Function | In the app |
+| --- | --- |
+| Sign-in, second factor, accounts and PIN, bars and menus | Native, copied from the web |
+| Notifications from the server | Not yet. Web Push does not work inside an app, and Apple's push needs a paid developer account. The web on the Home Screen has them |
+| Saving a film or a backup to the device | Through the share sheet of the system |
+| Films without the server | Not yet, see the [specification](ios-app-spec.md) |
+| Updating itself | No [12] |
 
 ## Reasons
 
