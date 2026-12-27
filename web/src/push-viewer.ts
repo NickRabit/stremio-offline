@@ -73,7 +73,7 @@ function withViewerLock<T>(task: () => Promise<T>): Promise<T> {
 
 /** Closes every notification this origin has on screen. */
 export async function closeNotifications(): Promise<void> {
-  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
   try {
     const registration = await navigator.serviceWorker.getRegistration();
     const shown = await registration?.getNotifications() ?? [];

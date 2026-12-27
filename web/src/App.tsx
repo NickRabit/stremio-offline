@@ -4,7 +4,7 @@ import { useCrumbsAtEnd } from "./crumbs";
 import { ArrowDown, BarChart3, BellRing, History, ArrowUp, Check, RectangleHorizontal, RectangleVertical, Copy, FolderInput, FolderOpen, Home as HomeIcon, ImageOff, Images, Info, LayoutGrid, Layers, Maximize2, PanelRight, List, ListPlus, ListVideo, MoreVertical, PanelLeftClose, PanelLeftOpen, Pencil, PenLine, RotateCcw, ShieldQuestion, Shuffle, SlidersHorizontal, Sparkles, Star, Link2, ChevronDown, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderCog, HardDrive, Library, PackagePlus, Play, Plus, RefreshCw, Search, SearchX, Settings, Subtitles, Trash2, X, WifiOff } from "lucide-react";
 import { preloadLibraryPosters, scheduleIdle } from "./library-preload";
 import { CLEARABLE_SETTINGS, SettingsSaves, withoutAccountSettings } from "./settings-merge";
-import { addonsSectionFor, openSettingsSection } from "./settings-sections";
+import { addonsSectionFor, openSettingsSection, visibleSettingsSections } from "./settings-sections";
 import { announceAccountChange, api, ApiError, ChildRefusedError, describeError, onAccountChange, saveToDevice } from "./api";
 import { childViewAllowed, setChildSession } from "./child-policy";
 import { ChildModeProvider } from "./child-mode";
@@ -111,7 +111,7 @@ import type { HomeCard } from "../../server/src/home";
 import { homeListRowId, parseHomeCatalogRowId } from "../../server/src/home";
 import { MoreMenu, type MoreItem } from "./MoreMenu";
 import { LiveTvProvider, PlayOnTvMenuItem } from "./LiveTv";
-import { PartyMenuItem, PartyProvider } from "./Party";
+import { PartyMenuItem, PartyProvider, useParty } from "./Party";
 import { sameTitle } from "./party-sync";
 import { namedTitle, targetTitle } from "./live-tv";
 import { MediaGallery } from "./MediaGallery";
@@ -133,6 +133,8 @@ import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
+import { insideApp, tellApp } from "./embedded";
+import { readOpenAddress, withoutOpenAddress, type OpenAddress } from "./open-address";
 import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, CatalogueBulkRequest, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
@@ -315,9 +317,16 @@ const namedControl = (control: Element | null) => {
   return () => alike()[place];
 };
 
+function PartyAddressBridge({ action }: { action: { current: (() => void) | null } }) {
+  const party = useParty();
+  action.current = party.canJoin ? party.askToJoin : null;
+  return null;
+}
+
 export function App() {
   useUiScale();
   const { t } = useI18n();
+  const embedded = insideApp();
   const updateResumeRef = useRef<ReturnType<typeof takeUpdateResume> | null>(null);
   if (updateResumeRef.current === null) updateResumeRef.current = takeFirstRenderResume();
   const updateResume = updateResumeRef.current;
@@ -491,6 +500,24 @@ export function App() {
   const [languages, setLanguages] = useState<Array<{ code: string; name: string }>>([]);
   const [inspection, setInspection] = useState<Inspection | null>(null);
   const [session, setSession] = useState<Session | null | undefined>(undefined);
+  const reportedAccount = session === undefined ? undefined : session?.username ?? null;
+  const lastReportedAccount = useRef<string | null | undefined>(undefined);
+  useEffect(() => {
+    if (reportedAccount === undefined || reportedAccount === lastReportedAccount.current) return;
+    lastReportedAccount.current = reportedAccount;
+    tellApp({ type: "session", account: reportedAccount });
+  }, [reportedAccount]);
+  const lastReportedView = useRef<{ account: string; view: View } | null>(null);
+  useEffect(() => {
+    if (!session) {
+      lastReportedView.current = null;
+      return;
+    }
+    const reported = lastReportedView.current;
+    if (reported?.account === session.username && reported.view === view) return;
+    lastReportedView.current = { account: session.username, view };
+    tellApp({ type: "view", view });
+  }, [reportedAccount, view]);
   const away = useNetworkAway();
   const [rememberedAccounts, setRememberedAccounts] = useState<ProfilesAnswer | null>(null);
   const [addAccount, setAddAccount] = useState<{ username?: string } | null>(null);
@@ -521,6 +548,9 @@ export function App() {
     });
   }, []);
   const requestViewRef = useRef<(target: View) => void>(() => undefined);
+  const openAddressRef = useRef<(address: OpenAddress) => boolean>(() => false);
+  const pendingOpenAddress = useRef<OpenAddress | null>(null);
+  const partyAddressRef = useRef<(() => void) | null>(null);
   const rememberedLibraryRootCount = useMemo(() => view === "library" ? rememberedRootCount(session?.username ?? "") : 0, [view, session?.username]);
   const remoteRootsFallback = rememberedLibraryRootCount > 0 ? <RemoteRootsPlaceholder count={rememberedLibraryRootCount}/> : null;
   useLayoutEffect(() => {
@@ -620,6 +650,7 @@ export function App() {
   /** The shared title detail, hosted over whichever page opened it, with the rows the catalogue
    *  panel already read for the selection it was opened on. */
   const [catalogueDetail, setCatalogueDetail] = useState<CatalogueDetailState | null>(null);
+  const [addressTitle, setAddressTitle] = useState<{ type: string; id: string } | null>(null);
   const [addToListTitle, setAddToListTitle] = useState<AddToListTitle | null>(null);
   const catalogueDetailScroll = useRef<HTMLDivElement | null>(null);
   const detailStack = useRef<DetailStackEntry[]>([]);
@@ -2029,7 +2060,8 @@ export function App() {
   };
   requestViewRef.current = requestView;
   useEffect(() => {
-    if (!("serviceWorker" in navigator)) return;
+    const serviceWorker = navigator.serviceWorker;
+    if (!serviceWorker || embedded) return;
     const onMessage = (event: MessageEvent) => {
       const message: unknown = event.data;
       if (typeof message !== "object" || message === null) return;
@@ -2038,8 +2070,8 @@ export function App() {
         || (target !== "home" && target !== "following" && target !== "downloads")) return;
       requestViewRef.current(target);
     };
-    navigator.serviceWorker.addEventListener("message", onMessage);
-    return () => navigator.serviceWorker.removeEventListener("message", onMessage);
+    serviceWorker.addEventListener("message", onMessage);
+    return () => serviceWorker.removeEventListener("message", onMessage);
   }, []);
   const toggleSidebar = () => setSidebarCollapsed((current) => {
     const next = !current;
@@ -2313,12 +2345,15 @@ export function App() {
         });
         if ("setup" in status) { setSetupNeeded(true); setRememberedAccounts(null); setSession(null); }
         else { setRememberedAccounts(null); setSession(status); }
-        const requested = new URLSearchParams(location.search).get("open");
-        if (requested === "following" || requested === "downloads") {
-          const url = new URL(location.href);
-          url.searchParams.delete("open");
-          history.replaceState(history.state, "", `${url.pathname}${url.search}${url.hash}`);
-          window.setTimeout(() => requestViewRef.current(requested), 0);
+        const requested = readOpenAddress(location.search);
+        const requestedView = requested?.kind === "view" ? requested.view : undefined;
+        const cleaned = withoutOpenAddress(location.href);
+        if (requestedView === "following" || requestedView === "downloads") {
+          if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
+          window.setTimeout(() => requestViewRef.current(requestedView), 0);
+        } else if (!("setup" in status) && (requested || cleaned !== location.href)) {
+          if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
+          pendingOpenAddress.current = requested;
         }
         if (!("setup" in status) && !status.child && pushSupport() === "supported") {
           try {
@@ -4288,8 +4323,8 @@ export function App() {
     initialSources?: Stream[],
     options?: { libraryFirst?: boolean; remoteFirst?: boolean; keepStack?: boolean },
   ) => {
-    if (target.type !== "movie" && target.type !== "series") return;
-    if (child && !childCatalogue) return;
+    if (target.type !== "movie" && target.type !== "series") return false;
+    if (child && !childCatalogue) return false;
     navigated.current = true;
     if (!catalogueDetail) {
       detailReturn.current = sectionPlace();
@@ -4307,6 +4342,7 @@ export function App() {
       ...(options?.libraryFirst ? { libraryFirst: true } : {}),
       ...(options?.remoteFirst ? { remoteFirst: true } : {}),
     });
+    return true;
   };
   /** Where Search stood when a card took the reader to the Library. Search's own scroll listener
    *  can still hear the offset the browser clamps to as the shorter Library page replaces it, so
@@ -4366,6 +4402,140 @@ export function App() {
     setCatalogueDetail(null);
     setDetailSource(null); setFollowManaged(null);
   };
+  const resetLibraryForAddress = () => {
+    navigated.current = true;
+    dropPersonLayer();
+    dropRowLayer();
+    if (catalogueDetail) closeCatalogueDetail();
+    setAddressTitle(null);
+    setSearchReturn(null);
+    scrollByView.current.library = 0;
+    folderScroll.forget();
+    resetLibrary();
+    setRemoteOpen(false);
+  };
+  const applyOpenAddress = (address: OpenAddress): boolean => {
+    if (!session || playerOpen) return false;
+    if (address.kind !== "avatar") setAvatarPickerOpen(false);
+    if (address.kind === "view") {
+      if (address.view === "home" && !buildKnown) return false;
+      if (viewAllowed(address.view, {
+        role: session.role,
+        child,
+        childCatalogue,
+        restricted: buildKnown ? restricted : undefined,
+      })) requestViewRef.current(address.view);
+      return true;
+    }
+    if (address.kind === "settings") {
+      if (address.section && !buildKnown) return false;
+      if (address.section && !child && visibleSettingsSections({
+        admin: session.role === "admin",
+        restricted,
+      }).some((section) => section.id === address.section)) openSettingsSection(address.section);
+      requestViewRef.current("settings");
+      return true;
+    }
+    if (address.kind === "title") {
+      dropPersonLayer();
+      dropRowLayer();
+      if (view === "library") {
+        scrollByView.current.library = 0;
+        folderScroll.forget();
+        resetLibrary();
+        setRemoteOpen(false);
+      }
+      setAddressTitle(null);
+      const opened = openCatalogueDetail({
+        type: address.type,
+        id: address.id,
+        name: address.id,
+        ...(address.season !== undefined ? { season: address.season } : {}),
+        ...(address.episode !== undefined ? { episode: address.episode } : {}),
+      });
+      if (opened) setAddressTitle({ type: address.type, id: address.id });
+      return true;
+    }
+    if (address.kind === "party") {
+      if (!buildKnown) return false;
+      partyAddressRef.current?.();
+      return true;
+    }
+    if (address.kind === "avatar") {
+      if (!buildKnown) return false;
+      if (!restricted) setAvatarPickerOpen(true);
+      return true;
+    }
+    resetLibraryForAddress();
+    if (address.kind === "item") {
+      openRemoteCard({ libraryId: address.libraryId, itemId: address.itemId });
+      return true;
+    }
+    if (address.kind === "file") {
+      const folder = parentFolder(address.path);
+      setBrowsePath(folder);
+      setView("library");
+      void libraryRow(address.path).then((row) => {
+        if (row?.kind !== "file" || viewRef.current !== "library" || libraryPlace.current?.browsePath !== folder) return;
+        openLocalDetail(row);
+      });
+      return true;
+    }
+    setBrowsePath(address.path);
+    setView("library");
+    void libraryRow(address.path).then((row) => {
+      if (row?.kind !== "folder" || row.match !== "matched" || row.titleType !== "series"
+        || viewRef.current !== "library" || libraryPlace.current?.browsePath !== address.path) return;
+      openLocalSeriesAt(row.path, row.name, { row });
+    });
+    return true;
+  };
+  openAddressRef.current = applyOpenAddress;
+  useEffect(() => {
+    const onOpen = (event: Event) => {
+      const detail = (event as CustomEvent<unknown>).detail;
+      if (typeof detail !== "string") return;
+      const address = readOpenAddress(detail);
+      if (!address) return;
+      pendingOpenAddress.current = address;
+      if (!sessionRef.current || !openAddressRef.current(address)) return;
+      pendingOpenAddress.current = null;
+      const cleaned = withoutOpenAddress(location.href);
+      if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
+    };
+    window.addEventListener("stremio-offline-open", onOpen);
+    return () => window.removeEventListener("stremio-offline-open", onOpen);
+  }, []);
+  useEffect(() => {
+    if (!session) return;
+    const queued = pendingOpenAddress.current;
+    if (queued) {
+      if (!openAddressRef.current(queued)) return;
+      pendingOpenAddress.current = null;
+      const cleaned = withoutOpenAddress(location.href);
+      if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
+      return;
+    }
+    const cleaned = withoutOpenAddress(location.href);
+    if (cleaned === location.href) return;
+    const address = readOpenAddress(location.search);
+    if (address?.kind === "view" && (address.view === "following" || address.view === "downloads")) return;
+    if (address && !openAddressRef.current(address)) return;
+    history.replaceState(history.state, "", cleaned);
+  }, [session?.username, buildKnown, playerOpen]);
+  useEffect(() => {
+    if (!addressTitle) return;
+    if (!catalogueDetail || catalogueDetail.type !== addressTitle.type || catalogueDetail.id !== addressTitle.id) {
+      setAddressTitle(null);
+      return;
+    }
+    if (!detailRead || detailRead.target.type !== addressTitle.type || detailRead.target.id !== addressTitle.id) return;
+    const name = detailRead.meta?.name.trim();
+    if (!name) return;
+    setCatalogueDetail((current) => current && current.type === addressTitle.type && current.id === addressTitle.id
+      ? { ...current, name } : current);
+    setAddressTitle(null);
+  }, [addressTitle, catalogueDetail?.type, catalogueDetail?.id, detailRead]);
   /** The title on screen, with the episode the detail last reported written over the one it was
    *  opened on. Back restores that episode; a film has none, so its target is stored as it is. */
   const detailOnScreen = () => {
@@ -5142,9 +5312,10 @@ export function App() {
   return <ChildModeProvider child={child} catalogue={childCatalogue}>
   <LiveTvProvider account={session!.username} enabled={!restricted}>
   <PartyProvider account={session!.username} child={child} enabled={!restricted} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
+  <PartyAddressBridge action={partyAddressRef}/>
   <TitleFollows.Provider value={{ known: titleFollows, learn: learnFollow, start: setFollowStart, manage: setFollowManaged }}>
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow, ...(bulkDownloadAllowed && !child ? { downloadFilmSeries: setFilmSeriesDownload } : {}) }}>
-  <div className={`app-shell${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
+  <div className={`app-shell${embedded ? " inside-app" : ""}${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
         ? <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
         : internet.status === "offline"

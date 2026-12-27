@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  currentSubscription,
   endpointId,
   pushRefreshPending,
   pushSupport,
@@ -97,6 +98,15 @@ afterEach(() => {
 });
 
 describe("pushSupport", () => {
+  it("does not offer web push inside the native app", () => {
+    browser({
+      ua: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 StremioOfflinePhone/0.9.18",
+      standalone: true,
+      serviceWorker: {},
+    });
+    expect(pushSupport()).toBe("desktopApp");
+  });
+
   it("hides the option in Electron", () => {
     browser({ ua: "Mozilla/5.0 Electron/39.0" });
     expect(pushSupport()).toBe("desktopApp");
@@ -127,6 +137,11 @@ describe("pushSupport", () => {
 });
 
 describe("web push subscriptions", () => {
+  it("reads no subscription when the browser exposes no service worker", async () => {
+    browser({ serviceWorker: undefined });
+    await expect(currentSubscription()).resolves.toBeNull();
+  });
+
   it("computes the same endpoint id as the server", async () => {
     expect(await endpointId(ENDPOINT)).toBe("5218e6319250807519e88d0d038257ef");
   });

@@ -5,7 +5,7 @@ import path from "node:path";
 import { test, type TestContext } from "node:test";
 import { createSession, readSession, rotatedSessionCookie, SESSION_COOKIE, type SessionInfo } from "./auth.js";
 import type { ClientAddress } from "./client-address.js";
-import { DeviceRegistry, readDeviceNameHeader, secretTag } from "./devices.js";
+import { DeviceRegistry, deviceKind, readDeviceNameHeader, secretTag } from "./devices.js";
 import { AppError } from "./errors.js";
 import { openAppDatabase, type AppDatabase, type SqlValue } from "./storage/app-database.js";
 import type { UserRecord } from "./users.js";
@@ -79,6 +79,11 @@ const seen = (registry: DeviceRegistry, info: SessionInfo, user: UserRecord, ide
     reportedName: extra.name ?? null,
     address: () => extra.address ?? home,
   });
+
+test("the iPhone and iPad apps are phones", () => {
+  assert.equal(deviceKind("iPhone app"), "phone");
+  assert.equal(deviceKind("iPad app"), "phone");
+});
 
 test("a device is listed from its first /me, and a media read alone creates nothing", async (t) => {
   const { registry } = await setup(t);
