@@ -80,7 +80,7 @@ struct ProfilesPage: View {
                 }.padding(.horizontal, 24.dp).padding(.vertical, 12.dp).frame(minWidth: 1920)
             }
             .scrollIndicators(.hidden).scrollClipDisabled().focusSection()
-            if model.profiles.isEmpty, model.failure == nil, !model.nobody { Spinner().focusable().focused($focus, equals: .waiting) }
+            if model.isLoading { Spinner().focusable().focused($focus, equals: .waiting) }
             HStack(spacing: 12.dp) {
                 ForEach(actions.filter { model.canSignOut || !$0.id.contains("sign_out") }) { one in FocusButton(texts(one.id), act: one.act).focused($focus, equals: .action(one.id)) }
             }.focusSection()

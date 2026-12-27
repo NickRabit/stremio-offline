@@ -82,6 +82,8 @@ public final class ProfilesModel {
         (self.client, self.texts, self.child, self.chooser, self.pause, self.empty, self.switched) = (client, texts, child, chooser, pause, empty, switched)
     }
 
+    /// Nothing is known about the accounts yet.
+    public var isLoading: Bool { answer.isNull && failure == nil }
     public var canAdd: Bool { answer["canAdd"].isTrue && !child }
     public var canSignOut: Bool { answer["canSignOut"].isTrue }
     private var canRemove: Bool { answer["canRemove"].isTrue && !child }

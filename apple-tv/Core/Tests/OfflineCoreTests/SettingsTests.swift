@@ -496,6 +496,15 @@ private final class Notes: @unchecked Sendable {
         XCTAssertEqual(server.bodies("POST /api/profiles/switch"), [["id": "ben"]])
     }
 
+    /// Somebody signed in without being remembered: there is only the button to add an account.
+    func testADeviceThatRemembersNobodyIsNotLoading() async {
+        XCTAssertTrue(ProfilesModel(client(server), english) {}.isLoading)
+        let model = await model([])
+        XCTAssertFalse(model.isLoading)
+        XCTAssertFalse(model.nobody)
+        XCTAssertEqual(model.start, ProfilesModel.adding)
+    }
+
     func testAPin() async {
         let model = await model([one("ben", "pin")])
         model.choose(model.profiles[0])
