@@ -20,6 +20,8 @@ final class Session {
     /// What a phone of the same account asks of this television.
     let live: LiveReceiver
     var playsFromPhone: Bool
+    /// Watching together with others.
+    let room: PartyRoom
 
     /// The language was just changed in the settings, so they open again at the same row.
     let returnsToLanguage: Bool
@@ -29,7 +31,10 @@ final class Session {
 
     init(_ client: Client, _ account: Account, _ texts: Texts, returnsToLanguage: Bool = false) {
         (self.client, self.account, self.texts, self.returnsToLanguage) = (client, account, texts, returnsToLanguage)
-        (live, playsFromPhone) = (LiveReceiver(client), client.device.playsFromPhone)
+        (live, playsFromPhone, room) = (LiveReceiver(client), client.device.playsFromPhone, PartyRoom(client, mayStart: !account.isChild))
+        (live.join, live.interrupted) = ({ [weak room] in room?.join($0) }, { [weak room] in room?.interrupted() })
+        room.open = { [weak live] in live?.openForParty($0, source: $1, at: $2, outcome: $3) }
+        room.stored = { [weak self] in await self?.closing?.value }
     }
 
     /// Whether the server answers again, once for each outage of a page.

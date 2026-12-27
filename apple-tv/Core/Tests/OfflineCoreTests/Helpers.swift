@@ -18,10 +18,13 @@ final class FakeServer: Transport, @unchecked Sendable {
     func on(_ line: String, _ answer: @escaping Answer) { lock.withLock { answers[line] = answer } }
 
     var lines: [String] { lock.withLock { log.map(\.line) } }
+    /// A header of the last such request.
+    func header(_ name: String, of line: String) -> String? { lock.withLock { sent[line]?.value(forHTTPHeaderField: name) } }
     func bodies(_ line: String) -> [JSON] { lock.withLock { log.filter { $0.line == line }.map(\.body) } }
     /// The answer to this waits for `release`, though it is made at once.
     func hold(_ line: String) { lock.withLock { _ = held.insert(line) } }
     func release(_ line: String) { lock.withLock { _ = held.remove(line) } }
+    private var sent: [String: URLRequest] = [:]
     func forgetLog() { lock.withLock { log = [] } }
 
     func send(_ request: URLRequest) async throws -> Reply {
@@ -29,6 +32,7 @@ final class FakeServer: Transport, @unchecked Sendable {
         let path = "\(method) \(url.path(percentEncoded: false))", full = path + (url.query(percentEncoded: false).map { "?" + $0 } ?? "")
         let answer = lock.withLock {
             log.append((full, request.httpBody.flatMap { try? JSON(data: $0) } ?? .null))
+            sent[full] = request
             return answers[full] ?? answers[path]
         }
         await Task.yield()
@@ -81,6 +85,13 @@ final class ManualTime: @unchecked Sendable {
             for _ in 0..<30 { await Task.yield() }
             try? await Task.sleep(for: .microseconds(600))
         }
+    }
+    /// A moment in which only those run whose time has come.
+    @MainActor func step(_ seconds: Double) async {
+        let due = lock.withLock { time += seconds; return asleep.filter { $0.value.until <= time + 1e-9 }.map(\.key).sorted().compactMap { asleep.removeValue(forKey: $0) } }
+        if due.isEmpty { return }
+        due.forEach { $0.wake.resume() }
+        await settle()
     }
     @MainActor func pass(_ seconds: Double) async {
         let end = now + seconds

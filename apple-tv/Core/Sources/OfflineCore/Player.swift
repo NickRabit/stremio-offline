@@ -9,12 +9,21 @@ public protocol Engine: AnyObject {
     func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool)
     func play()
     func pause()
-    func seek(_ at: Double)
+    /// `exact` where a fraction of a second matters.
+    func seek(_ at: Double, exact: Bool)
     func setSpeed(_ speed: Double)
     /// Takes the sound of the file at this place in its list; false when the engine cannot.
     func takeSound(_ index: Int) -> Bool
     func close()
+    /// Where the stream stands right now; nothing while it is on its way to a place.
+    var place: Double? { get }
+    /// The picture is there to be played, or plays.
+    var isReady: Bool { get }
+    /// How fast it really plays.
+    var realSpeed: Double { get }
 }
+
+extension Engine { func seek(_ at: Double) { seek(at, exact: false) } }
 
 public enum EngineEvent: Equatable, Sendable {
     /// Where the stream stands. Comes only once it has really reached the place it was opened at.
@@ -61,7 +70,9 @@ public final class PlayerModel {
     public private(set) var segments = Segments()
     public private(set) var subtitle = Track.Kind.off
     public private(set) var cue = ""
-    public private(set) var speed = 1.0
+    /// Everybody in a party plays at the speed of the film.
+    public var speed: Double { seat?.party == nil ? ownSpeed : 1 }
+    private var ownSpeed = 1.0
     /// A sentence shown for a moment.
     public private(set) var notice: String?
     /// The next episode is on offer.
@@ -71,8 +82,14 @@ public final class PlayerModel {
     /// Several episodes followed one another without a press.
     public private(set) var followed = 0
 
-    /// The next episode, when there is one.
-    public var next: EpisodeInfo?
+    /// The next episode, when there is one and the viewer may go on to it.
+    public var next: EpisodeInfo? {
+        get { seat.map { $0.next(ownNext) } ?? ownNext }
+        set { ownNext = newValue }
+    }
+    private var ownNext: EpisodeInfo?
+    /// The place in a party, when somebody watches along.
+    public internal(set) var seat: PartySeat?
     @ObservationIgnored public var goOn: () -> Void = {}
     /// Nothing follows: the player closes.
     @ObservationIgnored public var leave: () -> Void = {}
@@ -169,6 +186,7 @@ public final class PlayerModel {
     private var skipped: Set<Segments.Kind> = []
     private var trigger = UpNextTrigger()
     private var hasEnded = false
+    private var aheadBefore: [Bool] = []
     private var closed = false
     private var again: Repeat?
     private var spare: (id: String?, cues: Cues) = (nil, Cues())
@@ -178,8 +196,8 @@ public final class PlayerModel {
         (self.client, self.engine, self.order, self.preferences, self.texts, self.capabilities, self.clock, self.day) = (client, engine, order, preferences, texts, capabilities, clock, day)
         (position, carried) = (order.start, order.tracks)
         engine.happened = { [weak self] in self?.take($0) }
-        speed = Self.speeds.first { String($0) == client.device[.playerSpeed] } ?? 1
-        if speed != 1 { engine.setSpeed(speed) }
+        ownSpeed = Self.speeds.first { String($0) == client.device[.playerSpeed] } ?? 1
+        if ownSpeed != 1 { engine.setSpeed(ownSpeed) }
     }
 
     private var id: String { descriptor["id"].words }
@@ -368,6 +386,9 @@ public final class PlayerModel {
             // An addon fills only the gap the file left.
             if fresh, subtitle == .off, made["sidecarUrl"].text == nil, !understood, let own = addonTrack(wantedSubtitles ?? []) { subtitle = .addon(own) }
         }
+        // The time line starts it, or the viewer who paused only here.
+        if seat?.party != nil { wants = false }
+        seat?.opened()
         engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil, playing: wants)
         readSubtitles()
     }
@@ -459,7 +480,7 @@ public final class PlayerModel {
         let from = before
         before = position
         // Only a segment the film came to is skipped, not one the person went back into.
-        if preferences.skipsSegments, playing, let now = segments.at(position), now.kind != .outro, from < now.range.start + 1, skipped.insert(now.kind).inserted {
+        if preferences.skipsSegments, seat?.party == nil, playing, let now = segments.at(position), now.kind != .outro, from < now.range.start + 1, skipped.insert(now.kind).inserted {
             seek(min(now.range.end, duration > 0 ? duration - 1 : now.range.end))
         }
         if trigger.crossed(position, point: next == nil ? nil : segments.upNext(preferences.upNextAt, duration: duration), playing: playing), sleep != .atEnd, !asksStillWatching { offerNext() }
@@ -480,7 +501,7 @@ public final class PlayerModel {
                 await order.keeper.still(now: clock())
                 pinged = await order.keeper.pinged
                 if await order.keeper.lost, trouble == nil, !starting, !forgotten {
-                    if wants { await recover() } else { forgotten = true }
+                    if wants || seat?.party != nil { await recover() } else { forgotten = true }
                 }
             }
         }
@@ -541,7 +562,11 @@ public final class PlayerModel {
             leave()
             return
         }
-        if next != nil, !offersNext, !asksStillWatching { offerNext() } else if next == nil { leave() }
+        atEnd()
+    }
+
+    private func atEnd() {
+        if next != nil { if !offersNext, !asksStillWatching { offerNext() } } else if seat?.waitsForHost != true { leave() }
     }
 
     private func refill() async {
@@ -559,20 +584,31 @@ public final class PlayerModel {
 
     // What the person does
 
-    public func toggle() { wants ? pause() : resume() }
+    public func toggle() { isMeantToPlay ? pause() : resume() }
+    /// The viewer, or the party, wants it to play.
+    public var isMeantToPlay: Bool { seat.map { !$0.paused(!wants) } ?? wants }
+    /// The place the controls show: where the viewer is moving to, before the others hear of it.
+    public var onScreen: Double { seat?.shown(position) ?? position }
 
     /// Also the answer to the question whether anybody watches.
     public func resume() {
         touched()
-        (slept, wants) = (false, true)
+        slept = false
         if asksStillWatching {
             asksStillWatching = false
-            if hasEnded, next != nil { return advance() }
+            if hasEnded, next != nil { return goNext() }
         }
+        if seat?.resume() != true { go() }
+    }
+
+    private func go() {
+        wants = true
         if forgotten { Task { await recover() } } else { engine.play() }
     }
 
-    public func pause() {
+    public func pause() { if seat?.pause() != true { stand() } }
+
+    private func stand() {
         wants = false
         engine.pause()
     }
@@ -586,7 +622,8 @@ public final class PlayerModel {
     public func step(speed by: Int) { setSpeed(Self.speeds[min(max(0, (Self.speeds.firstIndex(of: speed) ?? 2) + by), Self.speeds.count - 1)]) }
 
     public func setSpeed(_ speed: Double) {
-        self.speed = speed
+        guard seat?.party == nil else { return }
+        ownSpeed = speed
         client.device[.playerSpeed] = String(speed)
         engine.setSpeed(speed)
     }
@@ -613,7 +650,7 @@ public final class PlayerModel {
                     self.sleep = .off
                     if asksStillWatching { return }
                     (slept, held, offersNext) = (playing, true, false)
-                    pause()
+                    stand()
                     return
                 }
                 try? await Task.sleep(for: .seconds(min(left, 1)))
@@ -681,21 +718,24 @@ public final class PlayerModel {
 
     /// Moves to a place in the film. The server has to prepare a converted one, so moves that follow one another make one.
     public func seek(_ place: Double) {
+        if seat?.seek(within(place)) == true { return }
         steppedFrom = nil
         go(to: place, after: isStream ? 0.4 : 0)
     }
+    private func within(_ place: Double) -> Double { min(max(0, place), duration > 0 ? max(0, duration - 1) : place) }
 
     /// An arrow of the remote. Nothing moves until the presses stop, so a held one makes one move.
     public func step(by seconds: Double) {
         guard trouble == nil, descriptor.isObject else { return }
-        let from = steppedFrom ?? position
-        go(to: position + seconds, after: 0.6)
+        let from = steppedFrom ?? onScreen
+        if seat?.seek(within(onScreen + seconds)) == true { if seat?.party?.canControl != true { return } } else { go(to: position + seconds, after: 0.6) }
         steppedFrom = from
-        bubble = Self.bubble(position - from)
+        bubble = Self.bubble(onScreen - from)
         fading?.cancel()
         fading = Task { [weak self] in
             do { try await Task.sleep(for: .seconds(1.5)) } catch { return }
             self?.bubble = nil
+            if self?.seat?.party != nil { self?.steppedFrom = nil }
         }
     }
 
@@ -706,7 +746,7 @@ public final class PlayerModel {
 
     private func go(to place: Double, after: Double) {
         guard trouble == nil, descriptor.isObject, !starting else { return }
-        let place = min(max(0, place), duration > 0 ? max(0, duration - 1) : place), from = moves == nil ? position : reached
+        let place = within(place), from = moves == nil ? position : reached
         reached = from
         (position, moving) = (place, place)
         wishes += 1
@@ -720,7 +760,7 @@ public final class PlayerModel {
             steppedFrom = nil
             if !isStream { return land(at: place) }
             (loading, hasEnded) = (true, false)
-            repeats(from: from, to: place)
+            if seat?.party == nil { repeats(from: from, to: place) }
             await move(to: place)
             if !Task.isCancelled { moves = nil }
         }
@@ -729,11 +769,11 @@ public final class PlayerModel {
     /// Moves in a file the player reads itself.
     private func land(at place: Double) {
         (moves, hasEnded) = (nil, false)
-        repeats(from: reached, to: place)
+        if seat?.party == nil { repeats(from: reached, to: place) }
         if stranded == .lost {
             Task { await recover() }
         } else {
-            engine.seek(place)
+            engine.seek(place, exact: seat?.party != nil)
             rereadSubtitles(from: place)
         }
         stranded = nil
@@ -815,9 +855,9 @@ public final class PlayerModel {
     // The next episode
 
     private func offerNext() {
-        if preferences.asksStillWatching(followed) {
+        if seat?.countsDown != false, preferences.asksStillWatching(followed) {
             asksStillWatching = true
-            pause()
+            if seat?.pause() != true || hasEnded { stand() }
             question?.cancel()
             question = Task { [weak self, wait] in
                 await wait(600)
@@ -834,11 +874,14 @@ public final class PlayerModel {
         followed = itself ? followed + 1 : 0
         if !itself { held = false }
         (offersNext, asksStillWatching) = (false, false)
-        advance()
+        goNext()
     }
 
+    /// For everybody, when others watch too.
+    private func goNext() { if seat?.next() != true { advance() } }
+
     /// Another press while the next film is on its way must not leave one out.
-    private func advance() {
+    func advance() {
         guard !advancing else { return }
         advancing = true
         goOn()
@@ -876,6 +919,8 @@ public final class PlayerModel {
     public func take(_ order: PlayOrder) async { await take(order, keeping: false) }
 
     private func take(_ order: PlayOrder, prepared: JSON? = nil, keeping: Bool, tracks: [JSON]? = nil) async {
+        // A party starts its next title from the beginning, wherever this account once left it.
+        let order = !keeping && seat?.isAdvancing == true ? order.with(start: 0, tracks: order.tracks) : order
         let before = self.order.keeper, last = last
         shown = false
         turn += 1
@@ -896,6 +941,7 @@ public final class PlayerModel {
         }
         if let tracks { addonTracks = tracks } else { (addonTracks, askedAddons) = ([], false) }
         if case .addon(let id) = subtitle, !addonTracks.contains(where: { $0["subtitleId"].string == id }) { subtitle = .off }
+        if !keeping { seat?.turned() }
         // An episode that comes while the app is away waits for its return.
         if parked {
             starting = false
@@ -1197,11 +1243,47 @@ public final class PlayerModel {
     }
 }
 
+// What the time line of a party asks and does.
+extension PlayerModel {
+    /// Seconds of the film on screen, to the frame.
+    var place: Double { moving ?? engine.place.map { $0 + streamStart } ?? position }
+    var isBusy: Bool { starting || parked || closed || !descriptor.isObject || moves != nil || moving != nil }
+    var isReady: Bool { engine.isReady }
+    var isOver: Bool { hasEnded }
+    var isDirect: Bool { descriptor["mode"].string == "direct" }
+    var playsAtOne: Bool { engine.realSpeed == 1 }
+    var hasNext: Bool { ownNext != nil }
+
+    func drive(_ on: Bool) { on ? go() : stand() }
+    func drive(to place: Double) {
+        steppedFrom = nil
+        go(to: place, after: isStream ? 0.01 : 0)
+    }
+    func drive(rate: Double) { engine.setSpeed(rate) }
+
+    func partyBegan() {
+        if sleep != .off { set(sleep: .off) }
+        (slept, held) = (false, false)
+        engine.setSpeed(1)
+    }
+    func partyEnded() { engine.setSpeed(ownSpeed) }
+
+    /// What the viewer may go on to can change while the film stands at its end.
+    func partyChanged() {
+        let ahead = [next != nil, seat?.waitsForHost == true]
+        if offersNext, next == nil { offersNext = false }
+        // Somebody moved the film on, so somebody watches.
+        if asksStillWatching, seat?.party?.line.state == .playing { asksStillWatching = false }
+        defer { aheadBefore = ahead }
+        if hasEnded, !advancing, trouble == nil, ahead != aheadBefore { atEnd() }
+    }
+}
+
 extension PlayerModel {
     /// The film as a phone draws it.
     var live: LiveState {
         var said = LiveState(livePhase, [order.name, order.line].joinedBy(" · "), poster: order.poster)
-        (said.position, said.duration, said.moving, said.speed, said.next) = (position, duration, moves != nil, speed, next?.line)
+        (said.position, said.duration, said.moving, said.speed, said.next) = (onScreen, duration, moves != nil, speed, next?.line)
         said.audio = descriptor["audioTracks"].items.enumerated().map { index, one in
             let shape = one["channels"].int.flatMap { [1: "mono", 2: "stereo", 6: "5.1", 8: "7.1"][$0] ?? ($0 > 0 ? "\($0)ch" : nil) }
             return .init(String(index), [language(one["language"].string), one["title"].text ?? "", shape ?? ""].joinedBy(" · "))
@@ -1218,7 +1300,7 @@ extension PlayerModel {
         if advancing || starting { return .buffering }
         // The countdown or the question before the next episode: the play goes on after it.
         if hasEnded { return next == nil ? .ended : .paused }
-        if !wants { return .paused }
+        if !isMeantToPlay { return .paused }
         return loading || moves != nil || !playing ? .buffering : .playing
     }
 
@@ -1237,11 +1319,11 @@ extension PlayerModel {
         touched()
         switch action {
         case .pause: pause()
-        case .resume: if hasEnded, next != nil, !asksStillWatching { takeNext() } else if !wants { resume() }
+        case .resume: if hasEnded, next != nil, !asksStillWatching { takeNext() } else if !isMeantToPlay || seat?.isApart == true { resume() }
         case .next:
             guard next != nil, !advancing else { return false }
             takeNext()
-        case .seek(let to): step(by: to - position)
+        case .seek(let to): step(by: to - onScreen)
         case .skip(let by): step(by: by)
         case .audio(let track):
             guard let index = Int(track), descriptor["audioTracks"].items.indices.contains(index) else { return false }

@@ -9,7 +9,10 @@ import XCTest
     var sounds: [Int?] = []
     func play() { log.append("play"); happened(.playing(true)) }
     func pause() { log.append("pause"); happened(.playing(false)) }
-    func seek(_ at: Double) { log.append("seek \(Int(at))") }
+    func seek(_ at: Double, exact: Bool) { log.append("seek \(Int(at))") }
+    var place: Double?
+    var isReady = true
+    var realSpeed = 1.0
     func setSpeed(_ speed: Double) { log.append("speed \(speed)") }
     func takeSound(_ index: Int) -> Bool { takesSound }
     func close() { log.append("close") }

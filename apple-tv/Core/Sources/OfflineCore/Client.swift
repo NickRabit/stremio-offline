@@ -70,6 +70,9 @@ public final class Client: @unchecked Sendable {
     private var epoch = 0
     private var outside = false
     private var left: (@Sendable () -> Void)?
+    /// The party what is watched from now on belongs to: the server records it from one device of an account.
+    private var party: String?
+    private var partyReports = 0
 
     public init(_ address: Address, transport: Transport, store: SessionStore? = nil, device: DeviceChoices = DeviceChoices()) {
         (self.address, self.transport, self.store, self.device) = (address, transport, store, device)
@@ -129,12 +132,13 @@ public final class Client: @unchecked Sendable {
     }
 
     /// The request with the account it goes out under. One that waited for its turn names the account it is meant for.
-    private func asked(_ path: String, _ body: JSON?, method: String?, timeout: TimeInterval, turn: Int? = nil) throws -> (request: URLRequest, turn: Int) {
+    private func asked(_ path: String, _ body: JSON?, method: String?, timeout: TimeInterval, turn: Int? = nil, party: String? = nil) throws -> (request: URLRequest, turn: Int) {
         guard let url = address.url(path) else { throw ApiError.foreign }
         var request = URLRequest(url: url, timeoutInterval: timeout)
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
         request.setValue(quoted(device.name), forHTTPHeaderField: "X-Device-Name")
         request.setValue("proxied", forHTTPHeaderField: "X-Artwork")
+        if let party { request.setValue(party, forHTTPHeaderField: "X-Party") }
         if let body {
             request.httpBody = body.data
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -147,8 +151,23 @@ public final class Client: @unchecked Sendable {
         return (request, now)
     }
 
-    public func data(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, turn: Int? = nil) async throws -> Data {
-        try await reply(path, body, method: method, timeout: timeout, turn: turn).body
+    public func data(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, turn: Int? = nil, party: String? = nil) async throws -> Data {
+        try await reply(path, body, method: method, timeout: timeout, turn: turn, party: party).body
+    }
+
+    func report(for party: String?) { lock.withLock { self.party = party } }
+
+    /// Sends what was watched, for the party when there is one.
+    func reporting<Value>(_ send: (_ party: String?) async throws -> Value) async throws -> Value {
+        guard let party = lock.withLock({ party }) else { return try await send(nil) }
+        lock.withLock { partyReports += 1 }
+        defer { lock.withLock { partyReports -= 1 } }
+        return try await send(party)
+    }
+
+    /// Waits until what was already on its way for a party has arrived.
+    func partyReportsSent() async {
+        while lock.withLock({ partyReports > 0 }), !Task.isCancelled { try? await Task.sleep(for: .milliseconds(20)) }
     }
 
     /// Subtitles the server is still reading out of the file, or the address they have moved to.
@@ -172,8 +191,8 @@ public final class Client: @unchecked Sendable {
         }
     }
 
-    private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = [], readingBody: Bool = true, turn: Int? = nil) async throws -> Reply {
-        let (request, asked) = try asked(path, body, method: method, timeout: timeout, turn: turn)
+    private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = [], readingBody: Bool = true, turn: Int? = nil, party: String? = nil) async throws -> Reply {
+        let (request, asked) = try asked(path, body, method: method, timeout: timeout, turn: turn, party: party)
         let reply: Reply
         do {
             reply = try await transport.send(request, readingBody: readingBody)
@@ -225,8 +244,8 @@ public final class Client: @unchecked Sendable {
         do { return try JSON(data: reply.body) } catch { throw ApiError.notTheApp }
     }
 
-    public func json(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, turn: Int? = nil) async throws -> JSON {
-        let data = try await data(path, body, method: method, timeout: timeout, turn: turn)
+    public func json(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, turn: Int? = nil, party: String? = nil) async throws -> JSON {
+        let data = try await data(path, body, method: method, timeout: timeout, turn: turn, party: party)
         if data.isEmpty { return .null }
         do { return try JSON(data: data) } catch {
             journal.note("WARN", "\(method ?? (body == nil ? "GET" : "POST")) \(Self.route(path)) answered something else", ["key": ApiError.notTheApp.key])

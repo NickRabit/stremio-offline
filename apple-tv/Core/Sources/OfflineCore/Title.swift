@@ -571,6 +571,13 @@ public final class TitleModel {
                          videoId: subtitleId, keeper: keeper, episode: episode)
     }
 
+    /// What the server can be asked to name for others who watch along, the best name first.
+    public func titles(of order: PlayOrder) -> [LiveTitle] {
+        guard let backend else { return [] }
+        return [backend.inCatalogue ? .title(TitleRef(backend.title.kind, backend.title.id), order.episode) : nil, order.source.path.map { .file($0) },
+                order.source.item.map { .remote(library: $0.library, item: $0.item) }].compactMap { $0 }
+    }
+
     /// The player plays this one now.
     public func took(_ source: Source) { (chosenId, picked) = (source.id, source) }
 

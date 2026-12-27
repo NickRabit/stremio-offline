@@ -115,6 +115,8 @@ struct Shell: View {
         .task(id: phase != .background && session.playsFromPhone) {
             if phase != .background, session.playsFromPhone { await session.live.run() } else { session.live.away(stopped: phase == .background) }
         }
+        .task(id: phase != .background) { if phase != .background { await session.room.run() } else { session.live.away() } }
+        .onChange(of: session.room.notice) { _, now in if let now { Curtain.say(now.text(session.texts), for: 5) } }
         .task(id: phase == .active && !session.isPlaying && !session.account.isChild) {
             guard phase == .active, !session.isPlaying, !session.account.isChild else { return }
             repeat { if let now = try? await session.client.isDownloading() { downloading = now } } while (try? await Task.sleep(for: .seconds(15))) != nil

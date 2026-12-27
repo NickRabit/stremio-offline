@@ -356,6 +356,36 @@ import XCTest
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "hasFocus == true")).firstMatch.frame.maxX < 200, "the results took the focus from the rail among \(shown)")
     }
 
+    func testWatchingTogetherStartsFromThePlayer() throws {
+        try open("series/tt7777100")
+        see("To library")
+        press(.select)
+        if says("Does not meet the rules").waitForExistence(timeout: 3) {
+            press(.select)
+            stands(on: "Play")
+            press(.select)
+        }
+        stands(on: "Pause")
+        for _ in 0..<9 where !focused("Watch together").exists { press(.right) }
+        stands(on: "Watch together")
+        press(.select)
+        see("Valid for")
+        see("Others open the link")
+        press(.down)
+        stands(on: "Leave")
+        press(.menu)
+        gone("Valid for")
+        stands(on: "Watch together")
+        press(.right, .left)
+        // The film waits for whoever is to come.
+        see("Play")
+        press(.select)
+        see("Leave")
+        press(.down, .select)
+        gone("Valid for")
+        stands(on: "Watch together")
+    }
+
     /// Presses the keys TEST_RUNNER_ATV_TOUR lists after the place to open and keeps a picture for every "=name":
     /// TEST_RUNNER_ATV_TOUR="home r r ok 3 =title back". Numbers are seconds to wait.
     func testTour() throws {
