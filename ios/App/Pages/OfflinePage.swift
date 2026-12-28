@@ -6,6 +6,7 @@ struct OfflinePage: View {
     let address: String
     let texts: Texts
     let retry: () -> Void
+    var watch: (() -> Void)?
     let changeServer: () -> Void
 
     var body: some View {
@@ -22,6 +23,10 @@ struct OfflinePage: View {
                 .fixedSize(horizontal: false, vertical: true)
             LookButton(title: texts("tv_try_again"), icon: .refreshCw, kind: .primary, action: retry)
                 .frame(maxWidth: 320)
+            if let watch {
+                LookButton(title: texts("pocket_watch_offline"), icon: .hardDrive, action: watch)
+                    .frame(maxWidth: 320)
+            }
             LookButton(title: texts("tv_change_server"), action: changeServer)
                 .frame(maxWidth: 320)
         }

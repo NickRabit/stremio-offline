@@ -1,3 +1,4 @@
+import { isDeviceStream } from "./device-library";
 import { sourceLanguages, sourceSize, sourceText } from "@stremio-offline/source-selection";
 import type { SourceProfile, Stream } from "./types";
 
@@ -98,6 +99,8 @@ export function pickDefaultStream(
   fallback?: () => Stream | undefined,
 ): Stream | undefined {
   const playable = streams.filter((stream) => stream.playable);
+  const here = playable.find(isDeviceStream);
+  if (here) return here;
   // Reopening a title resumes the version it was last played from, even when the active rule
   // would now choose another row. The key is only a preference; a source that has disappeared
   // still falls through to the ordinary default.

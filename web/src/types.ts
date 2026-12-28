@@ -299,7 +299,9 @@ export interface SearchMemberPage {
   canonical?: { type: "movie" | "series"; id: string; name: string; poster?: string };
 }
 export interface Video { id?: string; title?: string; name?: string; season?: number; episode?: number; released?: string; overview?: string; thumbnail?: string; [key: string]: unknown }
-export interface Subtitle { subtitleId: string; lang?: string; addonName?: string }
+export interface Subtitle { subtitleId: string; lang?: string; addonName?: string;
+  /** The phone app keeps the tracks of the film itself as files of their own. */
+  embedded?: boolean }
 /** One site worth checking before watching; the interface draws them in its own fixed order. */
 export interface SiteLink { site: "csfd" | "tmdb" | "imdb"; url: string }
 export interface Trailer { youtubeId: string; title?: string; provider: "cinemeta" | "tmdb" }
@@ -612,7 +614,7 @@ export interface CatalogueBulkRequest {
   media: Record<string, unknown>;
   episodes: Array<{ id: string; season?: number; episode?: number; title?: string; released?: string }>;
   /** Episodes the show in the viewer's library already has, wherever the download goes. */
-  held?: Array<{ season: number; episode: number }>;
+  held?: Array<{ season: number; episode: number; path: string }>;
   /** The show's own folder. `title` is the folder's name: the server puts nothing between the two then. */
   own?: { target: SaveTarget; title: string };
 }
@@ -634,6 +636,8 @@ export interface BulkDownloadOrigin {
 export interface DeviceTransfer {
   id: string; userId: string; username?: string; filename: string;
   source: "library" | "addon" | "hls"; addonName?: string;
+  /** Saved by the phone app. */
+  app?: true;
   state: "running" | "completed" | "interrupted";
   sent: number; total?: number; speed: number;
   startedAt: string; finishedAt?: string;
@@ -949,6 +953,8 @@ export interface UserAccount {
 export interface Session {
   id?: string; username: string; role: UserRole; language?: Locale; mustChangePassword?: boolean;
   child?: boolean; catalogue?: boolean;
+  /** The phone app answers from its own storage; there is no server behind this session. */
+  pocket?: boolean;
   avatar?: Avatar;
   canSwitch?: boolean; hasPin?: boolean;
   twoFactor?: boolean;
@@ -1067,6 +1073,8 @@ export interface BrowseMeta {
 }
 export interface BrowseFolder extends BrowseMeta {
   path: string; name: string; fileCount: number; size: number; poster?: string; wide?: string;
+  /** How many the server's folder held, when the phone app shows the part of it that is in the device. */
+  knownCount?: number;
   /** The distinct films this folder holds, when it is a collection of more than one: a poster
    *  mosaic instead of the folder's own picture. Absent on a folder that is one title. */
   posters?: string[];

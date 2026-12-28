@@ -145,7 +145,7 @@ test("addon rows map only supported addresses and use stable secret-free hashed 
   assert.equal(direct.providerClass, "addon");
   assert.equal(direct.sourceKind, "http");
   assert.equal(direct.providerResponseIndex, 7);
-  assert.deepEqual(direct.capabilities, ["downloadToLibrary"]);
+  assert.deepEqual(direct.capabilities, ["downloadToLibrary", "downloadToDevice"]);
   assert.match(direct.sourceId, /^[a-f0-9]{64}$/);
   assert.doesNotMatch(direct.sourceId, /private|token|top-secret|example/i);
   assert.equal(
@@ -571,7 +571,7 @@ test("adapter output keeps its identity in a fresh immutable copy and preserves 
   assert.notEqual(inspected.continuationIdentity, source.continuationIdentity);
   assert.equal(inspected.providerKey, source.providerKey);
   assert.equal(inspected.providerResponseIndex, source.providerResponseIndex);
-  assert.deepEqual(inspected.capabilities, ["downloadToLibrary"]);
+  assert.deepEqual(inspected.capabilities, ["downloadToLibrary", "downloadToDevice"]);
   assert.deepEqual(inspected.hints, { bytes: 4_000_000_000, heightPixels: 1080 });
   assert.deepEqual(inspected.facts.bytes, { evidence: "unknown" });
   assert.deepEqual(inspected.facts.sampleOrTrailer, { evidence: "unknown" });

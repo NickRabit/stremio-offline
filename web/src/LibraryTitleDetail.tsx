@@ -23,6 +23,8 @@ import { TitleStatusMenu } from "./TitleStatusMenu";
 import { useLiveTv } from "./LiveTv";
 import { partyTitle, type TvRequest } from "./live-tv";
 import { useParty } from "./Party";
+import { isDeviceStream } from "./device-library";
+import { pocketSaveAction, runPocketAction, usePocket, type PocketTarget } from "./pocket";
 import type { Inspection, SourceProfile, Stream, TitlePerson, Trailer, VideoFacts } from "./types";
 
 /** An action whose words belong to the library that keeps the title: its own, or a media server's. */
@@ -168,6 +170,8 @@ export interface LibraryTitleDetailProps {
   /** Saves the selected version to the device at the keyboard. Absent for a remote original and
    *  wherever the account may not do it. */
   onDownloadToDevice?: (stream: Stream) => void;
+  /** The pocket identity of the selected row when the detail knows more than its file path. */
+  pocketTarget?: PocketTarget | ((stream: Stream) => PocketTarget | undefined);
   /** What a television is asked to play for one row; absent, or null, offers nothing. */
   tvRequest?: (stream: Stream) => TvRequest | null;
   /** Whether one row may be copied at all; absent offers the action for every row. */
@@ -213,8 +217,9 @@ function factPieces(facts: string): ReactNode {
   return parts.map((fact, index) => <Fragment key={index}>{index > 0 ? " " : null}<span className="meta-fact">{fact}{index < parts.length - 1 ? " ·" : null}</span></Fragment>);
 }
 
-export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, onPosterFailed, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, actions, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, identify, onRefreshData, refreshDataDisabled, onMove, onRename, moveDisabled, remove, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
+export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, onPosterFailed, backdrops, gallery, onGallery, facts, factsExtra, originalLine, ratings, heroExtra, people, trailer, onTrailer, secureMode, extras, description, chips, age, actions, watched, onToggleWatched, watchedDisabled, watchedLabel, onOpenFolder, identify, onRefreshData, refreshDataDisabled, onMove, onRename, moveDisabled, remove, sources, initialSource, preferredSource, resumeStableKey, keepOrder, addonPriority, defaultSources, ownFallback = false, preferLocalCopy = false, sourceGroups, onOpenSources, nativeSourceLabel, preferredLanguage, inspect, sourceProfiles = null, defaultSort = "recommended", homeSort, sourceError, onRetry, placeholder, descriptionLoading, copyPending = false, trailerPending = false, progressPending = false, episodes, episodeCard, added, progress, onSourceChange, onClearProgress, onPlay, onSaveToLibrary, onSaveElsewhere, onDownloadToDevice, pocketTarget, saveSupported, sourceBadge, tvRequest }: LibraryTitleDetailProps) {
   useI18n();
+  const pocket = usePocket();
   const tv = useLiveTv();
   const party = useParty();
   const [partyBusy, setPartyBusy] = useState(false);
@@ -312,7 +317,9 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
   const stored = resumeStableKey ? pickable.find((row) => row.stableKey === resumeStableKey) : undefined;
   const preferred = preferredSource && preferredSource.playable
     ? pickable.find((row) => sourceRowKey(row) === sourceRowKey(preferredSource)) : undefined;
-  const selected = picked ?? seeded ?? stored ?? preferred ?? defaultPick;
+  // The copy in this device plays without a server and without data, so it comes before the rest.
+  const here = own.find((row) => row.playable && isDeviceStream(row));
+  const selected = picked ?? here ?? seeded ?? stored ?? preferred ?? defaultPick;
   const ruleRefusal = Boolean(ruleAware && !selected && pickable.some((stream) => stream.playable));
   const multiple = own.length > 1 || sourceGroups != null || ruleRefusal;
   const onTv = selected ? tvRequest?.(selected) ?? null : null;
@@ -327,11 +334,24 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
     onPlay(selected, false);
   };
   const canSave = selected !== null && (saveSupported?.(selected) ?? true);
+  const canSaveElsewhere = canSave || Boolean(
+    pocket && onDownloadToDevice && selected?.playable && selected.capabilities?.downloadToDevice !== false,
+  );
   // A device save is offered wherever the caller can hand the row to the server: a file of this
   // machine, an addon answer, and a media server's own original, whose projection carries the
   // account's own right the way its copy into a library does. Only a source that says no hides it.
   const canDownloadToDevice = Boolean(onDownloadToDevice && selected && selected.playable)
     && selected?.capabilities?.downloadToDevice !== false;
+  const selectedPocketTarget = selected
+    ? (typeof pocketTarget === "function" ? pocketTarget(selected) : pocketTarget)
+      ?? (selected.localPath ? { path: selected.localPath } : undefined)
+    : undefined;
+  const selectedPocketAction = pocket && selectedPocketTarget ? pocketSaveAction(pocket, selectedPocketTarget) : { kind: "save" as const };
+  const deviceDisabled = selectedPocketAction.kind === "saving"
+    || (selectedPocketAction.kind === "save" && !canDownloadToDevice);
+  const deviceLabel = selectedPocketAction.kind === "saving" ? t("downloads.pocket.saving")
+    : selectedPocketAction.kind === "remove" ? t("downloads.pocket.remove")
+      : t("library.downloadToDevice");
   // The tag a row wears: the transport the catalogue names it by (HTTP, RD, the provider, the local
   // chip), never the addon's own label, which travels as the row's caption instead. A caller's own
   // badge dresses a row that names no transport itself, and never overrides what the row's own
@@ -455,7 +475,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
   const releaseHeight = releaseText ? /\b(2160|1440|1080|720|576|480)[pi]\b/i.exec(releaseText)?.[1] ?? (/\b4k\b|\buhd\b/i.test(releaseText) ? "2160" : undefined) : undefined;
   const addonQuality = shown && (shown.addonName || shown.addonKey) ? streamBadge(shown) : "";
   const subtitleNames = shown ? (shown.subtitleLanguages ?? []).map((code) => languageName(code)).filter(Boolean) : [];
-  const addonSubtitleCount = shown?.subtitles?.length ?? 0;
+  const addonSubtitleCount = shown?.subtitles?.filter((subtitle) => !subtitle.embedded).length ?? 0;
   const fromFileTag = <span className="tag verified" title={t("detail.tech.fromFileHint")}><Check aria-hidden="true"/>{t("detail.tech.fromFile")}</span>;
   const fileName = shown?.behaviorHints?.filename;
   const placeName = shown ? sourcePlace(shown) : "";
@@ -679,8 +699,8 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
         ? <div className="split-button library-detail-save">
           <button type="button" aria-label={t("save.toLibrary")} title={t("save.toLibrary")} disabled={!canSave}
             onClick={() => selected && canSave && onSaveToLibrary(selected)}><HardDrive/> <span className="library-detail-action-label">{t("save.toLibrary")}</span></button>
-          <button type="button" className="split-button-toggle" aria-haspopup="dialog" aria-label={t("save.toLibraryElsewhere")} title={t("save.toLibraryElsewhere")} disabled={!canSave}
-            onClick={() => selected && canSave && onSaveElsewhere(selected)}><ChevronDown/></button>
+          <button type="button" className="split-button-toggle" aria-haspopup="dialog" aria-label={t("save.toLibraryElsewhere")} title={t("save.toLibraryElsewhere")} disabled={!canSaveElsewhere}
+            onClick={() => selected && canSaveElsewhere && onSaveElsewhere(selected)}><ChevronDown/></button>
         </div>
         : <button type="button" aria-label={t("save.toLibrary")} title={t("save.toLibrary")} disabled={!canSave}
           onClick={() => selected && canSave && onSaveToLibrary(selected)}><HardDrive/> <span className="library-detail-action-label">{t("save.toLibrary")}</span></button>)}
@@ -697,11 +717,20 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
           ? <DetailIcon icon={watched === undefined ? <RotateCcw/> : <Check/>} label={t("detail.action.watched")}
             {...(watched ? { className: "on" } : {})} aria-pressed={watched} disabled={watchedDisabled ?? false} aria-label={watchedName} title={watchedName} onClick={() => onToggleWatched()}/>
           : <DetailIcon icon={<Check/>} label={t("detail.action.watched")} disabled aria-label={progressPending ? t("common.loading") : t("mediaServer.markWatched")}/>}
-        {onDownloadToDevice && (canDownloadToDevice
-          ? <DetailIcon icon={<Download/>} label={t("detail.action.device")} aria-label={t("library.downloadToDevice")} title={t("library.downloadToDevice")}
-            onClick={() => selected && onDownloadToDevice(selected)}/>
-          : <DetailIcon icon={<Download/>} label={t("detail.action.device")} disabled
-            aria-label={deviceStandIn ? t("common.loading") : t("library.downloadToDevice")}/>)}
+        {onDownloadToDevice && (!deviceDisabled
+          ? <DetailIcon icon={selectedPocketAction.kind === "remove" ? <Trash2/> : <Download/>}
+            label={selectedPocketAction.kind === "remove" ? t("common.remove") : t("detail.action.device")}
+            aria-label={deviceLabel} title={deviceLabel}
+            onClick={() => {
+              if (!selected) return;
+              if (pocket && selectedPocketTarget) void runPocketAction(pocket, selectedPocketTarget, () => {
+                onDownloadToDevice(selected);
+                return true;
+              });
+              else onDownloadToDevice(selected);
+            }}/>
+          : <DetailIcon icon={<Download/>} label={selectedPocketAction.kind === "saving" ? t("downloads.pocket.saving") : t("detail.action.device")} disabled
+            aria-label={deviceStandIn ? t("common.loading") : deviceLabel} title={deviceLabel}/>)}
         {tv.available && tvRequest && <DetailIcon icon={<Tv/>} label={t("live.action")} aria-label={t("live.playOnTv")} title={t("live.playOnTv")}
           disabled={!onTv} onClick={() => { if (onTv) void tv.play(onTv); }}/>}
         {party.available && tvRequest && (!party.party || party.party.host) && <DetailIcon icon={<Users/>} label={t("party.action")} aria-label={t("party.title")} title={t("party.title")}

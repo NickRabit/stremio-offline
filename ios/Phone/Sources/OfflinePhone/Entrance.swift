@@ -27,18 +27,60 @@ public protocol Choices {
     private var client: Client?
     private var server: (base: String, info: ServerInfo)?
     private let webMemory = WebCookieMemory()
+    private let pockets: ((Client, _ account: String) -> PocketKeeper)?
+    private var keeper: (server: String, account: String, keeper: PocketKeeper)?
     private var opened = false
     private var turn = 0
     private var confirming = false
     private var pending: Pending?
     private var origin: Place?
 
-    public init(store: SessionStore, choices: any Choices, language: String, make: @escaping (Address) -> Client) {
-        (self.store, self.choices, texts, self.make) = (store, choices, Texts(language), make)
+    public init(store: SessionStore, choices: any Choices, language: String, pockets: ((Client, _ account: String) -> PocketKeeper)? = nil, make: @escaping (Address) -> Client) {
+        (self.store, self.choices, texts, self.pockets, self.make) = (store, choices, Texts(language), pockets, make)
     }
 
-    /// Starts, or asks again after the offline screen.
-    public func open() async {
+    /// How long the start waits for the server before it opens what is in this device.
+    static let patience: Duration = .seconds(2)
+
+    /// What is in this device for the account that was here last; nothing when there is nothing to play.
+    private func pocketSession(_ client: Client, serverIsBack: Bool = false) async -> Session? {
+        guard let account = choices["pocket"], let keeper = keeper(client, account), !keeper.store.ready.isEmpty else { return nil }
+        let known = Account(keeper.store.read("account").with("role", "user").with("canSwitch", false))
+        let session = Session(client, known, texts, serverInfo: ServerInfo(searchesEverywhere: true, away: true), keeper: keeper, pocket: true,
+                              serverIsBack: serverIsBack)
+        await session.readPreferences()
+        return session
+    }
+
+    /// Goes from the server's pages to what is in this device.
+    public func openPocket() async {
+        guard case .inside(let session) = place, !session.pocket, let pocket = await pocketSession(session.client, serverIsBack: !session.server.away),
+              case .inside(let now) = place, now === session else { return }
+        _ = step()
+        place = .inside(pocket)
+    }
+
+    /// Goes back to the pages of the server that answers again.
+    public func leavePocket() async {
+        guard case .inside(let session) = place, session.pocket else { return }
+        await open(patient: true)
+    }
+
+    private func keeper(_ client: Client, _ account: String) -> PocketKeeper? {
+        if let keeper, keeper.server == client.address.base, keeper.account == account { return keeper.keeper }
+        guard let made = pockets?(client, account) else { return nil }
+        keeper?.keeper.retire()
+        keeper = (client.address.base, account, made)
+        return made
+    }
+
+    private func retireKeeper() {
+        keeper?.keeper.retire()
+        keeper = nil
+    }
+
+    /// Starts, or asks again after the offline screen. A patient start waits for the server as long as it takes.
+    public func open(patient: Bool = false) async {
         let first = !opened
         opened = true
         let mine = step()
@@ -59,6 +101,15 @@ public protocol Choices {
             return
         }
         if client.signedIn {
+            // On a plane nobody waits for a server that is not there.
+            if !patient, let pocket = await pocketSession(client) {
+                Task { [weak self] in
+                    try? await Task.sleep(for: Self.patience)
+                    guard let self, mine == self.turn, case .opening = self.place else { return }
+                    _ = self.step()
+                    self.place = .inside(pocket)
+                }
+            }
             do {
                 let info = try await client.serverInfo()
                 guard mine == turn else { return }
@@ -78,7 +129,9 @@ public protocol Choices {
                 client.forgetSession()
                 await nobody(client, mine, signedOut: true)
             } catch {
-                if mine == turn { place = .offline(address.base) }
+                guard mine == turn else { return }
+                let pocket = await pocketSession(client)
+                if mine == turn { place = pocket.map(Place.inside) ?? .offline(address.base) }
             }
             return
         }
@@ -142,6 +195,8 @@ public protocol Choices {
     /// A server that is away hears about it on the next start, before anybody gets in.
     private func leave(_ client: Client, _ mine: Int) async {
         place = .opening
+        choices["pocket"] = nil
+        retireKeeper()
         let base = client.address.base
         var remaining: Int?
         do {
@@ -176,11 +231,15 @@ public protocol Choices {
         ask(server: client.address.base)
     }
 
+    /// Another account's session is about to be stored. The app may be closed right after that,
+    /// and the films of the account before must not open for it.
+    public func leaving() { choices["pocket"] = nil }
+
     /// Another account's session has arrived.
     public func switched() {
         _ = step()
         place = .opening
-        choices["forget"] = nil
+        (choices["forget"], choices["pocket"]) = (nil, nil)
         Task { [weak self] in await self?.open() }
     }
 
@@ -259,6 +318,7 @@ public protocol Choices {
         choices["server"] = staged.address.base
         choices["forget"] = remember ? nil : "1"
         if choices["leaving"] == staged.address.base { choices["leaving"] = nil }
+        choices["pocket"] = nil
         let base = client(staged.address)
         if base !== staged { base.adopt(staged) }
         pending = nil
@@ -316,7 +376,12 @@ public protocol Choices {
     private func enter(_ client: Client, _ account: Account, recoveryLeft: Int?, mine: Int) async {
         let info = await serverInfo(for: client.address, mine: mine)
         guard mine == turn else { return }
-        let session = Session(client, account, texts, restricted: info.restricted, recoveryLeft: recoveryLeft, serverInfo: info)
+        // A child's account may save nothing, so it has nothing here either.
+        let owner = account.raw["id"].text ?? account.name
+        let keeper = account.isChild ? nil : keeper(client, owner)
+        if keeper == nil { retireKeeper() }
+        choices["pocket"] = keeper == nil ? nil : owner
+        let session = Session(client, account, texts, restricted: info.restricted, recoveryLeft: recoveryLeft, serverInfo: info, keeper: keeper)
         session.use(webMemory)
         await session.readPreferences()
         guard mine == turn else { return }
@@ -332,11 +397,21 @@ public protocol Choices {
             guard let self, let session else { return }
             Task { @MainActor in await self.accountEnded(session, ending) }
         }
+        session.doubted = { [weak self, weak session] in
+            guard let self, let session, case .inside(let now) = self.place, now === session else { return }
+            self.choices["pocket"] = nil
+        }
+        session.confirmed = { [weak self, weak session] now in
+            guard let self, let session, case .inside(let shown) = self.place, shown === session, keeper != nil,
+                  (now.raw["id"].text ?? now.name) == owner else { return }
+            self.choices["pocket"] = owner
+        }
         client.onSignedOut { [weak self, weak session] in
             Task { @MainActor in if let session { await self?.refused(session) } }
         }
         if account.raw["deviceCredential"].isNull { Task { try? await client.rememberDevice() } }
         place = .inside(session)
+        if let keeper { Task { await keeper.meet() } }
     }
 
     private func refused(_ session: Session) async {
@@ -382,7 +457,7 @@ public protocol Choices {
         let model = ProfilesModel(client, texts, chooser: true, asksCode: true, empty: { [weak self] in
             guard let self, mine == self.turn else { return }
             self.ask(server: client.address.base, error: signedOut ? self.texts("auth_signed_out_remotely") : nil)
-        }, switched: { [weak self] in self?.switched() })
+        }, leaving: { [weak self] in self?.leaving() }, switched: { [weak self] in self?.switched() })
         place = .chooser(model)
         await model.load()
     }

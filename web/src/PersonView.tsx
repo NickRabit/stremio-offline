@@ -165,7 +165,7 @@ export function PersonView({ person, language, shape, initialScroll, fromTitle, 
       <form className="search-everywhere-form" role="search" onSubmit={submitSearch}>
         <div className="search-input">
           <Search/>
-          <input aria-label={t("searchAll.placeholder")} autoComplete="off" placeholder={t("searchAll.placeholder")}
+          <input autoCorrect="off" aria-label={t("searchAll.placeholder")} autoComplete="off" placeholder={t("searchAll.placeholder")}
             value={query} onChange={(event) => setQuery(event.target.value)}/>
         </div>
         <button className="primary" type="submit"><Search/> {t("searchAll.submit")}</button>

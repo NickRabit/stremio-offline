@@ -1,4 +1,3 @@
-import CoreImage.CIFilterBuiltins
 import OfflineCore
 import SwiftUI
 
@@ -14,10 +13,13 @@ struct SignInPage: View {
         VStack(alignment: .leading, spacing: 11.dp) {
             BrandMark(size: 38, corner: 10)
             Text(texts("auth_brand_eyebrow")).type(8, .bold, .accent, tracking: 1.5)
-            Text(texts(model.leave == nil ? "tv_connect_title" : "auth_add_account")).type(23, .heavy, tracking: -0.6)
-            VStack(alignment: .leading, spacing: 4.dp) {
-                Field(label: texts("tv_server_address"), text: $model.server, address: true) { Task { await model.look() } }.focused($focus, equals: .address)
-                status
+            Text(texts(model.pairing != .idle ? "pair_phone" : model.leave == nil ? "tv_connect_title" : "auth_add_account")).type(23, .heavy, tracking: -0.6)
+            // The code takes the room of the form it stands in for.
+            if model.pairing == .idle {
+                VStack(alignment: .leading, spacing: 4.dp) {
+                    Field(label: texts("tv_server_address"), text: $model.server, address: true) { Task { await model.look() } }.focused($focus, equals: .address)
+                    status
+                }
             }
             if model.pairing != .idle { pairing } else if model.asksCode { code } else { password }
         }
@@ -97,37 +99,18 @@ struct SignInPage: View {
     }
 
     @ViewBuilder private var pairing: some View {
-        Text(texts("pair_phone")).type(15, .bold)
         switch model.pairing {
         case .waiting(let code, let link, let seconds, let blocked):
-            HStack(spacing: 18.dp) {
-                VStack(alignment: .leading, spacing: 8.dp) {
-                    Text(code).font(.system(size: 30.dp, weight: .heavy, design: .monospaced)).tracking(3.dp).lineLimit(1).minimumScaleFactor(0.6)
-                    Text(texts("pair_expires", seconds)).type(9.5, .regular, .muted)
-                    if let blocked { Text(texts("err_sign_in_banned", blocked)).type(10, .regular, .red) }
-                }
-                Spacer(minLength: 0)
-                QrCode(text: link).frame(width: 112.dp, height: 112.dp)
+            ScanBlock(lead: texts("pair_instructions"), link: link, code: code) {
+                ScanNote(texts("pair_expires", seconds))
+                if let blocked { ScanNote(texts("err_sign_in_banned", blocked), .red) }
             }
-            Text(texts("pair_instructions")).type(10, .regular, .muted, line: 14).fixedSize(horizontal: false, vertical: true)
         case .failed(let why): Text(why).type(10, .regular, .red, line: 14).fixedSize(horizontal: false, vertical: true)
         default: Text(texts("common_loading")).type(11, .regular, .muted)
         }
         HStack(spacing: 10.dp) {
             FocusButton(texts("common_cancel")) { model.cancelPairing() }.focused($focus, equals: .cancel)
             if case .failed = model.pairing { FocusButton(texts("common_retry"), .primary) { model.startPairing() } }
-        }
-    }
-}
-
-struct QrCode: View {
-    let text: String
-    var body: some View {
-        if let picture { Image(uiImage: picture).interpolation(.none).resizable().padding(6.dp).background(.white, in: RoundedRectangle(cornerRadius: 6.dp)) }
-    }
-    private var picture: UIImage? {
-        let made = CIFilter.qrCodeGenerator()
-        made.message = Data(text.utf8)
-        return made.outputImage.flatMap { CIContext().createCGImage($0, from: $0.extent) }.map { UIImage(cgImage: $0) }
+        }.frame(maxWidth: .infinity)
     }
 }

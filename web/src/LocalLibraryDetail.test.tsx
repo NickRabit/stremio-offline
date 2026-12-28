@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LocalLibraryDetail, type LocalDetailItem } from "./LocalLibraryDetail";
 import { ChildModeProvider } from "./child-mode";
+import { DEVICE_ROOT } from "./device-library";
+import { listenToPocket } from "./pocket";
 import { EpisodePicker } from "./EpisodePicker";
 import { LocalEpisodePicker } from "./LocalEpisodePicker";
 import { clearSeasonRatingsCache } from "./episode-ratings";
@@ -137,11 +139,11 @@ afterEach(() => {
 });
 
 const flush = () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
-const render = async (item: LocalDetailItem, over: Partial<Parameters<typeof LocalLibraryDetail>[0]> = {}, child = false) => {
+const render = async (item: LocalDetailItem, over: Partial<Parameters<typeof LocalLibraryDetail>[0]> = {}, child = false, pocket = false) => {
   const onPlay = vi.fn();
   const onToggleFavorite = vi.fn();
   const props = { item, favorite: false, onPlay, onToggleFavorite, onResetProgress: vi.fn(), uiLanguage: "en", secureMode: true, onTrailer: vi.fn(), ...over };
-  await act(async () => { root.render(<ChildModeProvider child={child} catalogue={false}><LocalLibraryDetail {...props}/></ChildModeProvider>); });
+  await act(async () => { root.render(<ChildModeProvider child={child} catalogue={false} pocket={pocket}><LocalLibraryDetail {...props}/></ChildModeProvider>); });
   await flush();
   return { onPlay, onToggleFavorite, props };
 };
@@ -516,6 +518,15 @@ describe("LocalLibraryDetail chosen episode of a known show", () => {
     await flush();
     expect(card()).toEqual({ title: "01×02 Second", still: "/still.jpg", overview: "What happens.", facts: "★ 8.4" });
     expect(episodes).toHaveBeenLastCalledWith(expect.objectContaining({ id: "tt9", facts: true }));
+  });
+
+  it("tells it from what the phone app keeps, and not to a child", async () => {
+    await render(chosen, { episodes: <div/> }, true, true);
+    await flush();
+    expect(card().facts).toBe("★ 8.4");
+    await render({ ...chosen, path: "Other.mkv" }, { episodes: <div/> }, true);
+    await flush();
+    expect(card().facts).toBe("");
   });
 
   it("keeps the name but hides the rest under spoilers", async () => {
@@ -1091,6 +1102,91 @@ describe("LocalLibraryDetail saved position", () => {
     await click(startOver!);
     expect(onPlay.mock.calls.at(-1)![1]).toBe(true);
     expect(props.onResetProgress).not.toHaveBeenCalled();
+  });
+});
+
+describe("LocalLibraryDetail with a film that comes or goes while it opens", () => {
+  let kept: boolean;
+  let asked: string[];
+  let stop = () => undefined as void;
+  const say = (here: boolean) => act(async () => {
+    kept = here;
+    window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: here ? [{ id: "a", path: "Films/Heat.mkv", name: "Heat", state: "ready", received: 1 }] : [] }));
+  });
+  beforeEach(() => {
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    asked = [];
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: {
+      stremioOffline: { postMessage: () => undefined },
+      stremioPocket: { postMessage: async (message: unknown) => (asked.push(decodeURIComponent(JSON.stringify(message))), /identity/.test(asked.at(-1)!))
+        ? { status: 200, body: JSON.stringify(identity({ bound: { type: "movie", id: "tt1", name: "Heat" } })) } : kept
+        ? { status: 200, body: JSON.stringify({ sourceId: `${DEVICE_ROOT}/a`, kind: "library", playable: true, behaviorHints: { filename: "Heat.mkv" } }) } : { status: 404 } },
+    } } });
+    stop = listenToPocket();
+    source = () => json({ error: "away" }, 503);
+  });
+  afterEach(() => { stop(); Reflect.deleteProperty(window, "webkit"); });
+  const play = () => host.querySelector<HTMLButtonElement>(".library-detail-actions button")!;
+
+  it("offers the film that came while the server was still being asked", async () => {
+    await say(false);
+    const answer = deferred<Response>();
+    identityHandler = () => answer.promise;
+    await render(file());
+    await say(true);
+    await act(async () => { answer.resolve(json(identity())); });
+    await flush();
+    expect(play().disabled).toBe(false);
+  });
+
+  it("asks which title a file of the device's own library is, by a path marked once", async () => {
+    await say(true);
+    await render(file({ path: `${DEVICE_ROOT}/Films/Heat.mkv` }));
+    await flush();
+    expect(asked.some((message) => message.includes("identity"))).toBe(true);
+    expect(asked.filter((message) => message.split(DEVICE_ROOT).length > 2)).toEqual([]);
+  });
+
+  it("puts a star, a status and a rating of a title in the device where the server keeps them", async () => {
+    await say(true);
+    const toggle = vi.fn();
+    const deviceFavorite = vi.fn(() => ({ on: false, toggle }));
+    const requests: string[] = [];
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => { requests.push(decodeURIComponent(String(input))); return inner(input, init); }));
+    await render(file({ path: `${DEVICE_ROOT}/Films/Heat.mkv` }), { deviceFavorite });
+    await flush();
+    expect(deviceFavorite).toHaveBeenLastCalledWith(expect.objectContaining({ type: "movie", id: "tt1", name: "Heat" }));
+    await act(async () => { [...host.querySelectorAll("button")].find((button) => /favorite/i.test(button.getAttribute("aria-label") ?? ""))!.click(); });
+    expect(toggle).toHaveBeenCalledTimes(1);
+    const kept = requests.filter((url) => /title-(status|rating)/.test(url));
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.filter((url) => !/\/tt1$/.test(url))).toEqual([]);
+  });
+
+  it("offers neither a star nor a rating while no server could keep them", async () => {
+    await say(true);
+    const offered = () => [...host.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? "")
+      .filter((label) => /favorite|rating/i.test(label));
+    await render(file());
+    await flush();
+    expect(offered().length).toBeGreaterThan(0);
+    await act(async () => { root.render(null); });
+    vi.stubGlobal("location", { protocol: "pocket:", origin: "pocket://phone", href: "pocket://phone/", pathname: "/", search: "", hash: "" });
+    await render(file());
+    await flush();
+    expect(offered()).toEqual([]);
+  });
+
+  it("does not offer the film that went meanwhile", async () => {
+    await say(true);
+    const answer = deferred<Response>();
+    identityHandler = () => answer.promise;
+    await render(file());
+    await say(false);
+    await act(async () => { answer.resolve(json(identity())); });
+    await flush();
+    expect(play().disabled).toBe(true);
   });
 });
 

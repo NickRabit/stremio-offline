@@ -101,6 +101,17 @@ import XCTest
         XCTAssertNil(ended)
     }
 
+    func testAnotherAccountUnderTheSameNameStartsOver() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "ada", "id": "1"]), phoneTexts())
+        var restarted = 0
+        session.again = { _ in restarted += 1 }
+        server.on("GET /api/auth/me", ["username": "ada", "id": "2"])
+        await session.webSaid("ada", again: true)
+        XCTAssertEqual(restarted, 1)
+        XCTAssertEqual(session.account.raw["id"].string, "2")
+    }
+
     func testANewPictureOrLanguageChosenOnThePageReachesTheBars() async {
         store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
         let session = Session(makeClient(server, store: store), Account(["username": "ada"]), phoneTexts())
@@ -191,6 +202,67 @@ import XCTest
         XCTAssertEqual(changed, 2)
     }
 
+    func testTheOwnerIsInDoubtBeforeANewSessionIsWrittenDownAndSureOnceTheServerAnswers() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada", "id": "1"]), phoneTexts())
+        var said: [String] = []
+        session.doubted = { said.append("doubt " + (self.store.kept["http://tv.test:8090"]?["stremio_offline_session"] ?? "")) }
+        session.confirmed = { said.append("sure " + $0.name) }
+        server.on("GET /api/auth/me", ["username": "Ada", "id": "1"])
+        session.take(webCookies: [connection("renewed")])
+        XCTAssertEqual(said, ["doubt a"])
+        await session.webSaid("Ada", id: "1")
+        XCTAssertEqual(said, ["doubt a", "sure Ada"])
+        let asked = server.lines.count
+        await session.webSaid("Ada", id: "1")
+        XCTAssertEqual(server.lines.count, asked, "nothing is left to ask")
+    }
+
+    func testAnAnswerAboutAReplacedSessionNamesNobody() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada", "id": "1"]), phoneTexts())
+        var said: [String] = []
+        session.confirmed = { said.append($0.name) }
+        session.again = { _ in said.append("again as " + session.account.name) }
+        session.take(webCookies: [connection("b")])
+        server.on("GET /api/auth/me", ["username": "Ben", "id": "2"])
+        server.hold("GET /api/auth/me")
+        let reading = Task { await session.readAccount() }
+        await until("asked about Ben") { self.server.lines.last == "GET /api/auth/me" }
+        session.take(webCookies: [connection("c")])
+        server.on("GET /api/auth/me", ["username": "Cyd", "id": "3"])
+        server.release("GET /api/auth/me")
+        await reading.value
+        XCTAssertEqual(said, ["Cyd", "again as Cyd"])
+    }
+
+    func testAServerSettingDoesNotStartThePagesOverForAnAccountInDoubt() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada", "id": "1"]), phoneTexts())
+        var said: [String] = []
+        session.again = { _ in said.append(session.account.name) }
+        server.on("GET /api/status", ["status": "ok", "version": "1", "restricted": true])
+        server.fail("GET /api/auth/me")
+        session.take(webCookies: [connection("b")])
+        await session.readServer()
+        XCTAssertEqual(said, [])
+        server.on("GET /api/auth/me", ["username": "Ben", "id": "2"])
+        await session.readServer()
+        XCTAssertEqual(Set(said), ["Ben"])
+    }
+
+    func testTheAccountOfThePageIsKnownByItsIdAndNotByItsName() async {
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada", "id": "1"]), phoneTexts())
+        XCTAssertTrue(session.shows("Ada Renamed", id: "1"))
+        XCTAssertFalse(session.shows("Ada", id: "2"))
+        XCTAssertTrue(session.shows("Ada", id: nil), "a page of an older server says only the name")
+        var again: [Bool] = []
+        session.again = { again.append($0) }
+        server.on("GET /api/auth/me", ["username": "Ada", "id": "2"])
+        await session.webSaid("Ada", id: "2")
+        XCTAssertEqual(again.count, 1)
+    }
+
     func testServerStateTurnsLikeTheTopbarAndARestrictionChangeStartsOver() async {
         XCTAssertEqual(Session.serverEvery, .seconds(30))
         store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
@@ -224,6 +296,17 @@ import XCTest
         XCTAssertEqual(session.server.reachability, .offline)
         XCTAssertEqual(session.server.version, "3", "a miss keeps the last known server")
         XCTAssertTrue(session.server.internet)
+    }
+
+    func testAnOutageShowsSoonAndOneLostRequestDoesNot() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada"]), phoneTexts())
+        server.on("GET /api/status", ["status": "ok", "version": "2", "restricted": false, "internet": "online"])
+        await session.watchServer(again: .zero)
+        XCTAssertFalse(session.server.away)
+        server.fail("GET /api/status")
+        await session.watchServer(again: .zero)
+        XCTAssertTrue(session.server.away, "nobody waits for the next round")
     }
 
     func testOnlyTheServersAnswerEndsASessionThePageSaysItSignedOut() async {

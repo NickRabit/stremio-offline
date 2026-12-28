@@ -5,7 +5,7 @@ import threading
 import xbmc
 import xbmcgui
 
-from .side_rows import LINE_LETTERS, NOTE_LINE, ROOM, ROWS, TITLE_LETTERS, note_lines, title_words
+from .side_rows import LINE_LETTERS, NOTE_LINE, ROOM, ROWS, SCAN, TITLE_LETTERS, note_lines, title_words
 from .shell import list_item, tv
 
 LIST, HOLD = 90, 89
@@ -22,6 +22,7 @@ class Menu:
         self.title, self.options, self.note, self.left = title, options, note, left
         self.at = None
         self.focus = None
+        self.scan = None
 
 
 class Side:
@@ -46,8 +47,9 @@ class Side:
         self._draw_side(menu)
         return menu
 
-    def fill_side(self, menu, options, note=None, title=None):
-        """New choices for `menu`; the chosen row stays where it was."""
+    def fill_side(self, menu, options, note=None, title=None, scan=None):
+        """New choices for `menu`; the chosen row stays where it was. `scan` is a code to type in with its picture: `lead`, `picture`,
+        `code`, `link` and `after`."""
         with self._side_lock:
             if menu not in self._menus:
                 return False
@@ -57,6 +59,7 @@ class Side:
             menu.options = options
             menu.note = menu.note if note is None else note
             menu.title = title or menu.title
+            menu.scan = scan
             top = menu is self._menus[-1]
         if top:
             self._draw_side(menu)
@@ -83,7 +86,7 @@ class Side:
         return menu in self._menus if menu else bool(self._menus)
 
     def _hide_side(self):
-        for name in ("side", "side.ready", "side.busy", "side.note", "side.picture"):
+        for name in ("side", "side.ready", "side.busy", "side.note", "side.picture", "side.scan"):
             self.clearProperty(name)
         back, self._side_from = self._side_from, None
         if back:
@@ -100,7 +103,10 @@ class Side:
             self.setProperty("side.title", title_words(menu.title))
             self.setProperty("side.long", "1" if len(menu.title) > TITLE_LETTERS else "")
             self.setProperty("side.note", menu.note or "")
-            lines = note_lines(menu.note)
+            lines = 0 if menu.scan else note_lines(menu.note)
+            for name in ("lead", "picture", "code", "link", "after"):
+                self.setProperty("scan." + name, (menu.scan or {}).get(name) or "")
+            self.setProperty("side.scan", "1" if menu.scan else "")
             self.setProperty("side.lines", str(lines))
             tall = max((1 + (len(one["under"]) > LINE_LETTERS) if one["under"] else 0 for one in options), default=0)
             self.setProperty("side.tall", str(tall))
@@ -118,7 +124,7 @@ class Side:
                     item.setArt({"icon": one["art"]})
                 items.append(item)
             control = self.getControl(LIST)
-            control.setHeight((ROOM - lines * NOTE_LINE) // ROWS[tall] * ROWS[tall])
+            control.setHeight((ROOM - (SCAN if menu.scan else lines * NOTE_LINE)) // ROWS[tall] * ROWS[tall])
             control.reset()
             control.addItems(items)
             if items:

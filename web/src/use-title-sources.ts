@@ -1,7 +1,9 @@
-import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./api";
 import { report } from "./diagnostics";
 import { freshPrefetch } from "./next-prefetch";
+import { withDeviceCopies } from "./device-library";
+import { useHere } from "./pocket";
 import { isLocalStream } from "./streams";
 import type { Stream, Subtitle } from "./types";
 
@@ -86,6 +88,20 @@ export function useTitleSources(options: TitleSourcesOptions): TitleSources {
     setStreams([]); setLocalStreams([]); setLocalLoading(false); setSubtitles([]); setPendingSources(0);
   }, []);
 
+  // A film saved or removed while its sources are open changes their rows at once.
+  const here = useHere();
+  const hereRead = useRef(here);
+  const loadedRef = useRef<{ type: string; id: string; token: number } | null>(null);
+  useEffect(() => {
+    if (hereRead.current === here) return;
+    hereRead.current = here;
+    const loaded = loadedRef.current;
+    if (!loaded || !isCurrent(loaded.token)) return;
+    void api.deviceStreams(loaded.type, loaded.id).then((found) => {
+      if (hereRead.current === here && isCurrent(loaded.token)) setLocalStreams((current) => withDeviceCopies(current, found));
+    });
+  }, [here]);
+
   /** One addon's answer, with a failure turned into nothing. */
   const loadStreamPart = useCallback(async (type: string, id: string, source: { key: string; name: string }, onFailed?: () => void) => {
     try { return await api.streams(type, id, source.key); }
@@ -108,6 +124,7 @@ export function useTitleSources(options: TitleSourcesOptions): TitleSources {
   /** Each addon is asked separately, so results show up as they arrive instead of waiting for the slowest. */
   const load = useCallback(async (type: string, id: string, token: number) => {
     const stale = () => !isCurrent(token);
+    loadedRef.current = { type, id, token };
     sourcesBusyRef.current = true;
     setSourcesLoaded(false); setSourcesComplete(false); setSourcesFailed(false); optionsRef.current.setBusy(true);
     setStreams([]); setLocalStreams([]); setLocalLoading(false); setSubtitles([]); setPendingSources(0);

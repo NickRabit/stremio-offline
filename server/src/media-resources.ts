@@ -12,6 +12,8 @@ import {
 } from "./media-server-types.js";
 import type { PublicStream, StreamItem } from "./types.js";
 import type { MediaInfo } from "./naming.js";
+import type { DeviceCopyPlan } from "./device-copy.js";
+import type { MediaInfo as ProbeMediaInfo } from "./probe.js";
 
 /** Who holds a resource. `userId` answers permission and ownership questions; `sid` keeps
  *  one person's phone and their television apart, and is what a single device is signed
@@ -24,6 +26,8 @@ export interface DeviceDownloadTicket {
   owner: ResourceOwner;
   expiresAt: number;
   filename: string;
+  copyPlan?: DeviceCopyPlan;
+  copyInfo?: ProbeMediaInfo;
   source: { kind: "local"; path: string } | { kind: "remote"; stream: StreamItem; title: string; media?: MediaInfo };
 }
 export type ResourceScope = "source" | "media" | "subtitle";

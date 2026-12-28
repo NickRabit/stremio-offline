@@ -272,10 +272,17 @@ export class MediaServerSources {
     return this.listedWithRules(results, owner, type === "series" ? "episode" : "movie", secretStamp);
   }
 
-  private downloadAuthority(ownerUserId: string, libraryId: string): MediaServerAuthority | undefined {
+  private downloadAuthority(
+    ownerUserId: string,
+    libraryId: string,
+    operation: "downloadToLibrary" | "downloadToDevice" = "downloadToLibrary",
+  ): MediaServerAuthority | undefined {
     const initial = this.currentUser(ownerUserId);
     const library = this.store.remoteLibraries().find((candidate) => candidate.id === libraryId);
-    if (!initial || initial.disabled || initial.mustChangePassword || !mayDownloadToLibrary(initial)
+    const mayDownload = (user: UserRecord) => operation === "downloadToDevice"
+      ? mayDownloadToDevice(user)
+      : mayDownloadToLibrary(user);
+    if (!initial || initial.disabled || initial.mustChangePassword || !mayDownload(initial)
       || !library || !remoteLibraryVisibleTo(this.store.mediaConnections(), library, {
         id: initial.id,
         role: initial.role,
@@ -289,7 +296,7 @@ export class MediaServerSources {
       assertCurrent: () => {
         const current = this.currentUser(actor.id);
         if (!current || current.disabled || current.mustChangePassword
-          || current.secret !== actor.secret || !mayDownloadToLibrary(current)) {
+          || current.secret !== actor.secret || !mayDownload(current)) {
           throw new ResourceError(404, "RESOURCE_NOT_FOUND");
         }
       },
@@ -355,9 +362,10 @@ export class MediaServerSources {
     type: "movie" | "series";
     catalogId: string;
     nameHint?: string;
+    operation?: "downloadToLibrary" | "downloadToDevice";
     signal?: AbortSignal;
   }): Promise<MediaServerDownloadCandidate[]> {
-    const authority = this.downloadAuthority(input.ownerUserId, input.libraryId);
+    const authority = this.downloadAuthority(input.ownerUserId, input.libraryId, input.operation);
     if (!authority) return [];
 
     let results: MediaServerItemVersions[];
@@ -382,9 +390,10 @@ export class MediaServerSources {
     ownerUserId: string;
     libraryId: string;
     itemId: string;
+    operation?: "downloadToLibrary" | "downloadToDevice";
     signal?: AbortSignal;
   }): Promise<MediaServerDownloadCandidate[] | null> {
-    const authority = this.downloadAuthority(input.ownerUserId, input.libraryId);
+    const authority = this.downloadAuthority(input.ownerUserId, input.libraryId, input.operation);
     if (!authority) return null;
 
     let result: MediaServerItemVersions;

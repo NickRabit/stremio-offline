@@ -1,9 +1,27 @@
 import { useEffect, useRef } from "react";
 import type { View } from "./App";
 
+export type KeepProfile = { profileId: string; revision: number };
+export type CatalogueKeepRequest = {
+  kind: "catalogue";
+  type: "movie" | "series";
+  id?: string;
+  videoId?: string;
+  title: string;
+  year?: number;
+  season?: number;
+  episode?: number;
+  episodeTitle?: string;
+  poster?: string;
+  background?: string;
+} & ({ sourceId: string; profile?: never } | { profile: KeepProfile; sourceId?: never });
+export type KeepRequest = { kind: "library"; path: string } | CatalogueKeepRequest;
+
 export type AppMessage = {
   type: "session";
   account: string | null;
+  /** The name can change, and another account can take it. */
+  id?: string;
 } | {
   type: "language";
   language: string;
@@ -15,6 +33,20 @@ export type AppMessage = {
 } | {
   type: "cover";
   by: Cover | null;
+} | {
+  /** Asks what the app keeps in itself; see pocket.ts. */
+  type: "pocket";
+} | {
+  type: "keep";
+  titles: KeepRequest[];
+} | {
+  type: "drop";
+  ids: string[];
+  /** Leaves alone what is ready. */
+  unfinished?: boolean;
+} | {
+  type: "mobile";
+  allowed: boolean;
 };
 
 /** What the app's own bars show, all of it decided here. */

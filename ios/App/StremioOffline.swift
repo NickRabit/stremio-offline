@@ -6,12 +6,20 @@ import UIKit
 
 @main
 struct StremioOffline: App {
+    @UIApplicationDelegateAdaptor private var delegate: Delegate
     @State private var entrance: Entrance
     private let choices: Choices
 
     init() {
         Words.use()
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback)
+
+        // A file the last run had not handed over yet, or was closed over, belongs to nobody any more.
+        let leftovers = FileManager.default.temporaryDirectory
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: leftovers.path(percentEncoded: false))) ?? []
+        where name.hasPrefix("StremioOfflineDownloads-") || name.hasPrefix("WKFileUploadPanel-") {
+            try? FileManager.default.removeItem(at: leftovers.appending(path: name))
+        }
 
         let choices = Choices()
         let store = SessionKeys()
@@ -45,6 +53,13 @@ struct StremioOffline: App {
         _entrance = State(initialValue: Entrance(
             store: store, choices: choices,
             language: Locale.preferredLanguages.first ?? "en",
+            pockets: { client, account in
+                let keeper = PocketKeeper(
+                    client, PocketStore(URL.applicationSupportDirectory.appending(path: "Pocket"), server: client.address.base, account: account),
+                    carrier: BackgroundCarrier.shared, look: BackgroundCarrier.look, room: BackgroundCarrier.room)
+                BackgroundCarrier.shared.watch { [weak keeper] in keeper?.moved(onMobile: $0) }
+                return keeper
+            },
             make: { address in
                 Client(address, transport: Web(agent: agent), store: store, device: device)
             }))
@@ -97,5 +112,13 @@ private struct EntranceView: View {
         .onAppear {
             Task { await entrance.open() }
         }
+    }
+}
+
+/// Hears that files came while the app slept.
+final class Delegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
+                     completionHandler: @escaping () -> Void) {
+        BackgroundCarrier.shared.finished = completionHandler
     }
 }

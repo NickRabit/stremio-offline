@@ -54,11 +54,10 @@ struct ChoicePanel: View {
         case .button: FocusButton(one.text, one.main ? .primary : .normal, act: one.act).disabled(!one.enabled).focused($focus, equals: one.id).padding(.top, 6.dp)
         case .field: Field(label: one.text, text: Binding { one.under } set: { one.typed?($0) }).focused($focus, equals: one.id)
         case .code:
-            HStack(spacing: 16.dp) {
-                Text(one.text).font(.system(size: 28.dp, weight: .bold, design: .monospaced)).tracking(2.dp).lineLimit(1).minimumScaleFactor(0.6)
-                if !one.under.isEmpty { QrCode(text: one.under).frame(width: 112.dp, height: 112.dp) }
+            ScanBlock(lead: one.lead, link: one.under, code: one.text) {
+                if !one.under.isEmpty { ScanNote(one.under, .text) }
+                if !one.after.isEmpty { ScanNote(one.after) }
             }
-            if !one.under.isEmpty { Text(one.under).type(11) }
         case .notice: Text(one.text).type(11, .regular, .gold).padding(.horizontal, 12.dp)
         case .words: Text(one.text).type(13, .regular).padding(.horizontal, 12.dp)
         case .loud: Text(one.text).type(13, .bold).padding(.horizontal, 12.dp)

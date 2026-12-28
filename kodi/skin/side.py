@@ -1,8 +1,8 @@
 """The panel from the right that stands in for a dialog, on every page. `lib/side.py` fills it."""
 
-from lib.side_rows import NOTE_LINE, NOTE_LINES, ROOM, ROWS
+from lib.side_rows import NOTE_LINE, NOTE_LINES, ROOM, ROWS, SCAN
 
-from .base import ACCENT2, LINE, MUTED, PANEL, TEXT, image, label, tint, words
+from .base import ACCENT2, LINE, MUTED, PANEL, TEXT, image, label, scan, tint, words
 
 WIDTH, LEFT, INNER = 720, 1200, 624
 LIST, HOLD = 90, 89
@@ -46,6 +46,7 @@ def panel():
                     _option(focused, height, high, picture), tag)
     lower = "".join('<animation effect="slide" end="0,%d" time="0" condition="String.IsEqual(Window.Property(side.lines),%d)">Conditional</animation>' % (one * NOTE_LINE, one)
                     for one in range(1, NOTE_LINES + 1))
+    lower += '<animation effect="slide" end="0,%d" time="0" condition="!String.IsEmpty(Window.Property(side.scan))">Conditional</animation>' % SCAN
     listing = ('<control type="list" id="%d"><left>36</left><top>140</top><width>%d</width><height>%d</height><orientation>vertical</orientation>'
                '<scrolltime tween="quadratic">180</scrolltime><visible>!String.IsEmpty(Window.Property(side.ready))</visible>%s%s</control>') % (LIST, INNER + 24, ROOM, lower, layouts)
     # Holds the focus while there is nothing to choose from yet.
@@ -60,5 +61,9 @@ def panel():
         '<label>$INFO[Window.Property(side.title)]</label><visible>!%s</visible></control>') % (INNER, TEXT, long)
     empty = "String.IsEmpty(Window.Property(side.ready))"
     notes = note % (118, INNER, NOTE_LINE * NOTE_LINES + 8, MUTED, "!" + empty) + note % (150, INNER, 700, MUTED, empty + " + String.IsEmpty(Window.Property(side.busy))")
+    code, at = scan(48, 124, INNER, "$INFO[Window.Property(scan.lead)]", 2, "scan.{}".format)
+    code += label(48, at, INNER, 32, "font12", TEXT, "$INFO[Window.Property(scan.link)]", "<align>center</align>")
+    code += label(48, at + 36, INNER, 32, "font12", MUTED, "$INFO[Window.Property(scan.after)]", "<align>center</align>")
+    notes += '<control type="group"><visible>!String.IsEmpty(Window.Property(side.scan))</visible>%s</control>' % code
     return ('<control type="group"><left>%d</left><top>0</top><width>%d</width><height>1080</height><visible>!String.IsEmpty(Window.Property(side))</visible>%s%s%s%s%s%s</control>') % (
         LEFT, WIDTH, ground(), heading, hold, listing, more + waiting, notes)

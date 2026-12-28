@@ -81,13 +81,15 @@ const explicitItem = (
   return undefined;
 };
 
-export function recordFinishedPlay(data: UserData, target: WatchedTarget, now: Date): boolean {
+/** `gapMs` is shorter for a play told later, with the time it ended. One that ended before the last play known
+ *  is left out: a row keeps only its last time, so the same report sent again could not be told apart. */
+export function recordFinishedPlay(data: UserData, target: WatchedTarget, now: Date, gapMs = PLAY_GAP_MS): boolean {
   const watched = watchedItemsOf(data);
   const key = watchedItemKey(target.kind, target.titleId, target.season, target.episode);
   const previous = watched[key];
   if (previous?.played === 1 && typeof previous.lastPlayed === "string") {
     const playedAt = Date.parse(previous.lastPlayed);
-    if (Number.isFinite(playedAt) && now.getTime() - playedAt < PLAY_GAP_MS) return false;
+    if (Number.isFinite(playedAt) && now.getTime() - playedAt < gapMs) return false;
   }
   const at = now.toISOString();
   data.watched = {

@@ -8,6 +8,7 @@ struct SignInPage: View {
     let texts: Texts
     private enum Spot: Hashable { case address, username, password, signIn, phone, code, cancel, retry }
     @FocusState private var focus: Spot?
+    @Environment(\.scenePhase) private var phase
     @State private var recovery = false
     @State private var sentCode = ""
 
@@ -34,6 +35,15 @@ struct SignInPage: View {
         }
         .onChange(of: focus) { before, _ in
             if before == .address, model.knowsServer { Task { await model.look() } }
+        }
+        // The first question to a server at home fails while the system asks whether the app may; allowing it counts a moment later.
+        .task(id: phase) {
+            guard phase == .active, model.knowsServer else { return }
+            for wait in [0, 1, 2] {
+                try? await Task.sleep(for: .seconds(wait))
+                guard !Task.isCancelled, case .failed = model.check else { return }
+                await model.look()
+            }
         }
         .onChange(of: model.missing) { _, missing in
             if let missing { focus = missing == .username ? .username : .password }

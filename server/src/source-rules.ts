@@ -454,7 +454,8 @@ const sameInspectionIdentity = (
   && initial.providerClass === updated.providerClass
   && initial.sourceKind === updated.sourceKind
   && initial.providerResponseIndex === updated.providerResponseIndex
-  && initial.capabilities.includes("downloadToLibrary") === updated.capabilities.includes("downloadToLibrary");
+  && initial.capabilities.includes("downloadToLibrary") === updated.capabilities.includes("downloadToLibrary")
+  && initial.capabilities.includes("downloadToDevice") === updated.capabilities.includes("downloadToDevice");
 
 const selected = (
   entry: RankedCandidate,
@@ -530,7 +531,8 @@ export async function verifyRulesCandidates(
   } catch {
     return invalid();
   }
-  if (snapshot.profile.template !== "rules" || snapshot.operation !== "downloadToLibrary") return invalid();
+  if (snapshot.profile.template !== "rules"
+    || (snapshot.operation !== "downloadToLibrary" && snapshot.operation !== "downloadToDevice")) return invalid();
   const priorCursor = parseRulesContinuationCursorV1(input.cursor);
   for (const candidate of input.candidates) continuationIdentity(candidate);
 

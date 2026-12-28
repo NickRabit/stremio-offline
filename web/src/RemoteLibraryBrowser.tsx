@@ -3,7 +3,7 @@ import { placesOutdated, usePagePlace } from "./page-places";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderInput, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Pencil, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, RefreshCw, Sparkles, Star, Trash2 } from "lucide-react";
-import { ApiError, api, describeError, saveToDevice, type ShuffleItem } from "./api";
+import { ApiError, api, describeError, savedText, saveToDevice, type ShuffleItem } from "./api";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { useChildMode } from "./child-mode";
 import { relativeAge } from "./home-cards";
@@ -11,6 +11,7 @@ import { formatRuntime } from "./runtime-format";
 import { localeTag, t, useI18n } from "./i18n";
 import { clampMediaServerSort, mediaServerLabel, memberMediaServerSorts, type MediaServerSort } from "./media-server-kinds";
 import { LibraryItem, LibraryItemMenu } from "./library-item";
+import type { PocketTarget } from "./pocket";
 import { RemoteDeleteDialog, type RemoteDeleteTarget } from "./RemoteDeleteDialog";
 import { RemoteMoveDialog, type RemoteMoveKind } from "./RemoteMoveDialog";
 import { RemoteIdentifyDialog } from "./RemoteIdentifyDialog";
@@ -2201,7 +2202,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const saveAddonToDevice = async (request: { stream: Stream; media: Record<string, unknown>; title: string }) => {
     try {
       const filename = await saveToDevice({ title: request.title, stream: request.stream, media: request.media });
-      onNotify?.(t("save.startedViaServer", { filename }));
+      onNotify?.(savedText(filename, true));
       return true;
     } catch (error) { onError(error); return false; }
   };
@@ -2210,9 +2211,20 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const saveLibraryFileToDevice = async (path: string) => {
     try {
       const filename = await saveToDevice({ path });
-      onNotify?.(t("save.startedViaServer", { filename }));
+      onNotify?.(savedText(filename, true));
       return true;
     } catch (error) { onError(error); return false; }
+  };
+  const pocketTargetFor = (stream: Stream, item: RemoteItem, parent: RemoteItem | null): PocketTarget | undefined => {
+    if (stream.localPath) return { path: stream.localPath };
+    const ref = listTitleIdentity(item, parent);
+    if (!ref) return undefined;
+    return {
+      type: ref.type,
+      id: ref.id,
+      ...(item.type === "episode" && item.season != null ? { season: item.season } : {}),
+      ...(item.type === "episode" && item.episode != null ? { episode: item.episode } : {}),
+    };
   };
 
   /** Clears the selected row's own stores and nothing else: the title's key every version of a
@@ -2412,7 +2424,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           </nav>
           <div className="browse-tools">
             <div className={`fold browse-fold${compact ? " closed" : ""}`}><div className="browse-fold-inner">
-              {!detail && <div className="search-input"><Search/><input value={searchInput} aria-label={t("library.filter")} placeholder={t("library.filterPlaceholder")} onChange={(event) => setSearchInput(event.target.value)}/></div>}
+              {!detail && <div className="search-input"><Search/><input autoCorrect="off" value={searchInput} aria-label={t("library.filter")} placeholder={t("library.filterPlaceholder")} onChange={(event) => setSearchInput(event.target.value)}/></div>}
               {!detail && <select aria-label={t("common.sorting")} value={sort} onChange={(event) => changeSort(event.target.value as RemoteItemSort)}>
                 {memberMediaServerSorts(selected.provider).map((value) => <option key={value} value={value}>{t(SORT_LABEL[value])}</option>)}
               </select>}
@@ -2541,6 +2553,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             {...(!child ? { onDownloadToDevice: (stream: Stream) => void (isLocalStream(stream) && stream.localPath
               ? saveLibraryFileToDevice(stream.localPath)
               : saveAddonToDevice({ stream, media: addonMediaSubject(detail, series, addonArtwork()), title: detailTitle(detail) })) } : {})}
+            pocketTarget={(stream) => pocketTargetFor(stream, detail, series)}
             sourceBadge={() => mediaServerLabel(selected!.provider)}
             {...(titleChange("identify").offered ? {
               identify: {
@@ -2597,6 +2610,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         nextBusy={nextBusy}
         favorite={away ? undefined : playing.favorite}
         fromBeginning={playing.fromBeginning}
+        pocketTarget={pocketTargetFor(playing.stream, playing.item, series)}
         onToggleFavorite={away ? undefined : () => void togglePlayingFavorite()}
         progressKey={playing.owner.kind === "remote" ? undefined : playing.owner.progressKey}
         tvTitle={playing.stream.remoteItem ? null : namedTitle(addon?.identity)}

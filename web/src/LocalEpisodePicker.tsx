@@ -24,12 +24,14 @@ export function localEpisode(file: BrowseFile, known: EpisodeFacts, visible: boo
 }
 
 /** The episode list of a show in the viewer's own library. */
-export function LocalEpisodePicker({ files, catalogue, selectedPath, season, isWatched, hideSpoilers, ...rest }: {
+export function LocalEpisodePicker({ files, catalogue, selectedPath, season, isWatched, hideSpoilers, onKeep, ...rest }: {
   files: BrowseFile[];
   catalogue: CatalogueEpisodes | null;
   selectedPath: string;
   isWatched: (file: BrowseFile) => boolean;
   hideSpoilers: boolean;
+  /** Saves files of the show in the phone app, where the catalogue cannot say what the show has. */
+  onKeep?: (paths: string[]) => void;
 } & Pick<ComponentProps<typeof EpisodePicker>, "season" | "onSeason" | "onPick" | "watchedMenu">): JSX.Element {
   const rows: PickerEpisode[] = files.map((file) => ({
     key: file.path,
@@ -55,7 +57,11 @@ export function LocalEpisodePicker({ files, catalogue, selectedPath, season, isW
       ...(position > 0 && duration > 0 ? { progress: Math.min(1, position / duration) } : {}),
     };
   });
+  const bulk = catalogue?.bulk ?? (onKeep ? {
+    onSeason: (wanted: number) => onKeep(files.filter((file) => (file.season ?? 0) === wanted).map((file) => file.path)),
+    onSeries: () => onKeep(files.map((file) => file.path)),
+  } : undefined);
   return <EpisodePicker {...rest} episodes={episodes} cards selectedKey={selectedPath} loading={false} season={season} ratings={ratings}
-    {...(catalogue?.bulk ? { bulk: catalogue.bulk } : {})}
+    {...(bulk ? { bulk } : {})}
     {...(catalogue?.seasonPosters ? { seasonPosters: catalogue.seasonPosters } : {})}/>;
 }

@@ -14,6 +14,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.drm.DrmSessionManagerProvider
 import androidx.media3.exoplayer.source.MediaSource
@@ -29,6 +30,7 @@ import cz.stremiooffline.tv.ui.detail.PlayTarget
 import java.time.Duration
 import okhttp3.OkHttpClient
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,6 +56,22 @@ class PlayerSoundReloadTest {
   }
 
   private val players = mutableListOf<ExoPlayer>()
+  private var leftAt = 0L
+  private val startedAt = mutableListOf<Long>()
+
+  /** The player's clock runs by itself, so the places are read as they are handed over. */
+  private fun build(context: Context): ExoPlayer {
+    players.lastOrNull()?.let { leftAt = it.currentPosition }
+    startedAt.clear()
+    return TestExoPlayerBuilder(context).setMediaSourceFactory(FakeMedia()).build().also { player ->
+      players += player
+      player.addListener(object : Player.Listener {
+        override fun onPositionDiscontinuity(old: Player.PositionInfo, new: Player.PositionInfo, reason: Int) {
+          if (reason == Player.DISCONTINUITY_REASON_SEEK) startedAt += new.positionMs
+        }
+      })
+    }
+  }
 
   private fun advance(milliseconds: Long) {
     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(milliseconds))
@@ -83,9 +101,7 @@ class PlayerSoundReloadTest {
         api = api,
         target = PlayTarget(key = "movie:tt1", title = "It", resume = false, sourceId = "src1"),
         onExit = {},
-        createPlayer = { context: Context, _: OkHttpClient, _: NightAudioProcessor ->
-          TestExoPlayerBuilder(context).setMediaSourceFactory(FakeMedia()).build().also { players += it }
-        },
+        createPlayer = { context: Context, _: OkHttpClient, _: NightAudioProcessor -> build(context) },
       )
     }
     advanceUntil { players.single().mediaItemCount == 1 && runCatching { compose.onNodeWithTag(TAG_OSD_TRACKS).assertExists() }.isSuccess }
@@ -96,11 +112,13 @@ class PlayerSoundReloadTest {
     compose.onNodeWithTag(TAG_OSD_TRACKS).requestFocus()
     press(Key.DirectionCenter)
     compose.onNodeWithTag(row).requestFocus()
+    val pressedAt = players.single().currentPosition
     press(Key.DirectionCenter)
 
     advanceUntil { players.size == 2 && players.last().mediaItemCount == 1 }
     advance(200)
-    assertEquals(300_000.0, players.last().currentPosition.toDouble(), 3_000.0)
+    val start = startedAt.first()
+    assertTrue("pressed at $pressedAt, left at $leftAt, went on at $start", pressedAt >= 300_000 && start in pressedAt - 1..leftAt + 1)
     assertEquals(!paused, players.last().playWhenReady)
     compose.onNodeWithTag(row).assertIsFocused()
   }

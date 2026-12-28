@@ -2,6 +2,8 @@
 
 # The room for the rows and what one takes: without a line under it, with one, with two.
 ROOM, ROWS = 900, (72, 108, 148)
+# How far the rows go down for a code to scan.
+SCAN = 500
 # What fits on one line under a choice and on one line of the note above the list, and that line's height.
 LINE_LETTERS, NOTE_LETTERS, NOTE_LINE, NOTE_LINES = 44, 52, 32, 6
 

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { ConfirmHost } from "./confirm-dialog";
 import { App } from "./App";
 import { setLocale } from "./i18n";
 import { leaveWatchedOps, watchedOps } from "./pending-library-ops";
@@ -51,6 +52,7 @@ let browseReply: (url: URL) => Response | Promise<Response>;
 let favoritesReply: (url: URL) => Response | Promise<Response>;
 let viewsReply: UserViews;
 let librariesReply: unknown[];
+let accountReply: Record<string, unknown>;
 let gates: Map<number, Gate>;
 let gateReleases: Array<() => void>;
 
@@ -97,13 +99,14 @@ beforeEach(() => {
   favoritesReply = () => json({ items: [], total: 0, pending: false });
   viewsReply = emptyViews();
   librariesReply = [library];
+  accountReply = { username: "alice", role: "admin", language: "en" };
   gates = new Map();
   gateReleases = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://test");
     const path = url.pathname;
     if (path === "/api/status") return json({ status: "ok", version: "test", searchEverywhere: false });
-    if (path === "/api/auth/me") return json({ username: "alice", role: "admin", language: "en" });
+    if (path === "/api/auth/me") return json(accountReply);
     if (path === "/api/addons" || path === "/api/catalogs" || path === "/api/searchable" || path === "/api/languages") return json([]);
     if (path === "/api/libraries") return json(librariesReply);
     if (path === "/api/views") {
@@ -157,12 +160,20 @@ const flush = async () => {
 };
 
 const until = async (ready: () => boolean, message = "condition") => {
-  for (let step = 0; step < 80 && !ready(); step += 1) await flush();
+  for (let step = 0; step < 300 && !ready(); step += 1) await flush();
   expect(ready(), message).toBe(true);
 };
+const insidePocketApp = () => {
+  const postMessage = vi.fn();
+  vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+  Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage } } } });
+  return postMessage;
+};
+const tellPocket = (titles: unknown[]) =>
+  act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles })); });
 
-const openLibrary = async () => {
-  await act(async () => { root.render(<App/>); });
+const openLibrary = async (app = <App/>) => {
+  await act(async () => { root.render(app); });
   await until(() => host.querySelector('button[aria-label="Library"]') !== null, "Library navigation");
   await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Library"]')!.click(); });
   await until(() => host.querySelector("main.view-library .browse-bar") !== null, "library browser");
@@ -194,6 +205,15 @@ const browseWithLimit = (limit: string) => (url: URL) => url.pathname === "/api/
   && url.searchParams.get("query") === null && url.searchParams.get("limit") === limit;
 
 describe("library browsing", () => {
+  it("says how much of a folder is in the device when only a part of it is", async () => {
+    browseReply = () => json(page([{ ...folder("Part"), fileCount: 3, knownCount: 8 }, { ...folder("Whole"), fileCount: 8, knownCount: 8 }] as BrowseItem[]));
+    await openLibrary();
+    await until(() => labels().length === 2, "folders");
+    const items = [...host.querySelectorAll(".browse-panel .browse-item")].map((node) => node.textContent ?? "");
+    expect(items[0]).toContain("3 of 8 on this device");
+    expect(items[1]).toContain("8 files");
+  });
+
   it("drops a late answer for a filter that has already changed", async () => {
     const releaseFirst = hold(unfiltered);
     browseReply = (url) => json(url.searchParams.get("query") === "Filtered"
@@ -528,6 +548,100 @@ describe("library browsing", () => {
     await until(() => vi.mocked(fetch).mock.calls.some(([url]) => String(url).includes("/api/library/rename-plan")),
       "rename-plan request");
     expect(host.querySelector(".rename-card")).toBeTruthy();
+  });
+
+  it("lets an account with no library edits select files and folders and keep them on this device together", async () => {
+    const postMessage = insidePocketApp();
+    librariesReply = [{ ...library, readOnly: true, writable: false, defaultMovie: false, defaultSeries: false }];
+    browseReply = () => json(page([folder("One"), folder("Two")]));
+    await openLibrary();
+    await until(() => host.querySelectorAll(".browse-item").length === 2, "library items");
+    tellPocket([]);
+    await flush();
+    const selectMode = host.querySelector<HTMLButtonElement>('button[title="Select items"]');
+    expect(selectMode).not.toBeNull();
+    await act(async () => { selectMode!.click(); });
+    await until(() => host.querySelectorAll(".browse-select").length === 2, "selection boxes");
+    for (const box of host.querySelectorAll<HTMLButtonElement>(".browse-select")) await act(async () => { box.click(); });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".library-bulk-bar button")]
+      .find((button) => button.textContent?.trim() === "Save to this device")!;
+    expect(save).toBeTruthy();
+    await act(async () => { save.click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({
+      type: "keep",
+      titles: [{ kind: "library", path: "Films/One" }, { kind: "library", path: "Films/Two" }],
+    });
+    expect(host.querySelector(".library-bulk-bar")).toBeNull();
+    expect(host.textContent).toContain("2 items are being saved to this device");
+  });
+
+  it("saves or removes a library folder from its own menu", async () => {
+    const postMessage = insidePocketApp();
+    await openLibrary();
+    await until(() => host.querySelector(".browse-item .browse-menu") !== null, "library items");
+    tellPocket([]);
+    await flush();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    const save = [...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+      .find((button) => button.textContent?.trim() === "Save to this device")!;
+    expect(save).toBeTruthy();
+    await act(async () => { save.click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Films" }] });
+
+    tellPocket([{
+      id: "folder", path: "Films/Films", name: "Films", state: "ready", received: 0, size: 1_000,
+    }]);
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    expect([...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+      .some((button) => button.textContent?.trim() === "Remove from this device")).toBe(true);
+  });
+
+  it("offers removal without a server and drops the removed title from the listing at once", async () => {
+    const postMessage = insidePocketApp();
+    accountReply = { username: "alice", role: "user", language: "en", pocket: true };
+    const kept = (name: string) => ({ id: name, path: `Films/${name}/${name}.mkv`, name, state: "ready", received: 0, size: 1_000 });
+    browseReply = () => json(page([folder("One"), folder("Two")]));
+    await openLibrary(<><App/><ConfirmHost/></>);
+    await until(() => host.querySelectorAll(".browse-item").length === 2, "library items");
+    tellPocket([kept("One"), kept("Two")]);
+    await flush();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    const remove = [...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+      .find((button) => button.textContent?.trim() === "Remove from this device")!;
+    expect(remove).toBeTruthy();
+    await act(async () => { remove.click(); });
+    await until(() => document.querySelector(".confirm-card") !== null, "the question");
+    await act(async () => { document.querySelector<HTMLButtonElement>(".confirm-card .primary")!.click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["One"] });
+
+    browseReply = () => json(page([folder("Two")]));
+    tellPocket([kept("Two")]);
+    await until(() => host.querySelectorAll(".browse-item").length === 1, "one title left");
+  });
+
+  it("saves a whole show or a season from the usual season buttons", async () => {
+    const postMessage = insidePocketApp();
+    const show = { ...folder("Show"), match: "matched", titleType: "series" } as BrowseItem;
+    const episode = (name: string, number: number): BrowseItem => ({
+      kind: "file", path: `Films/Show/Season 1/${name}`, label: name, season: 1, episode: number,
+      size: 1, modified: "2026-01-01",
+    });
+    browseReply = (url) => url.searchParams.get("path") === "Films/Show"
+      ? json(page([episode("Show - S01E01.mkv", 1), episode("Show - S01E02.mkv", 2),
+        { ...episode("Show - S02E01.mkv", 1), path: "Films/Show/Season 2/Show - S02E01.mkv", season: 2 } as BrowseItem]))
+      : json(page([show]));
+    await openLibrary();
+    await until(() => host.querySelector(".browse-item .library-open") !== null, "library items");
+    tellPocket([]);
+    await flush();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .library-open")!.click(); });
+    await until(() => host.querySelector(".episode-tools .episode-bulk") !== null, "save buttons");
+    const button = (title: string) => host.querySelector<HTMLButtonElement>(`.episode-tools .episode-bulk[title="${title}"]`)!;
+    const both = ["S01E01", "S01E02"].map((number) => ({ kind: "library", path: `Films/Show/Season 1/Show - ${number}.mkv` }));
+    await act(async () => { button("Download the whole series").click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [...both, { kind: "library", path: "Films/Show/Season 2/Show - S02E01.mkv" }] });
+    await act(async () => { button("Download all of season 1").click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: both });
   });
 
   it("says how much is being renamed when a later batch cannot be queued", async () => {

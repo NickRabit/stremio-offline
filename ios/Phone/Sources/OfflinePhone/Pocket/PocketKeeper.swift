@@ -1,0 +1,1413 @@
+import Foundation
+import Observation
+import OfflineCore
+
+/// Carries whole files from the server. The app gives one that goes on while it sleeps.
+@MainActor public protocol PocketCarrier: AnyObject {
+    var told: ((_ id: String, _ news: PocketNews) -> Void)? { get set }
+    func carry(_ id: String, _ request: URLRequest, resume: Bool)
+    func stop(_ id: String)
+    /// What was on its way when the app started again, and whether it may come over mobile data. One transfer for a title.
+    func carried() async -> [String: Bool]
+}
+
+public enum PocketNews: Sendable {
+    case received(Int, of: Int?)
+    /// The file lies at the address until the call returns.
+    case arrived(URL, status: Int, length: Int?)
+    case failed(offline: Bool, resuming: Bool)
+}
+
+/// Puts films into this device: finds out what goes with them, has the file carried over and checks it before saying it is ready.
+@MainActor @Observable public final class PocketKeeper {
+    public private(set) var titles: [PocketTitle]
+    /// Bytes that came so far, by title.
+    public private(set) var received: [String: Int] = [:]
+    /// Whether films may come over mobile data, which many people pay for by the gigabyte.
+    public private(set) var mobileAllowed: Bool
+    /// Whether the device has nothing better than mobile data now.
+    public private(set) var onMobile = false
+    @ObservationIgnored public let store: PocketStore
+    @ObservationIgnored private let client: Client
+    @ObservationIgnored private let carrier: PocketCarrier
+    @ObservationIgnored private let look: (URL) async -> PocketLook?
+    @ObservationIgnored private let room: () -> Int
+    @ObservationIgnored private let now: () -> Date
+    @ObservationIgnored private var active: Set<String> = []
+    @ObservationIgnored private var pumping = false
+    @ObservationIgnored private var pumpAgain = false
+    @ObservationIgnored private var looking: Set<String> = []
+    @ObservationIgnored private var later: Task<Void, Never>?
+    @ObservationIgnored private var recent: [String: Data] = [:]
+    @ObservationIgnored private var meeting: Task<Bool, Never>?
+    @ObservationIgnored private var sending: Task<Void, Never>?
+    @ObservationIgnored private var turn: Int
+    @ObservationIgnored private var retired = false
+    /// How many seconds a film that arrived waits for the place the server knows.
+    @ObservationIgnored var placePatience = 5.0
+
+    /// Left free for the system and the person's own things.
+    public static let spare = 1 << 30
+    private static let handedLimit = 30
+    /// How many seconds a file may miss without a second look.
+    private static let slack = 20.0
+    /// How many people of a title are kept.
+    private static let faces = 14
+    /// How long to wait before a server that did not answer is asked again.
+    static let pause = Duration.seconds(30)
+    /// Posters of catalogues come from their own addresses and must not stay in a cache of the system.
+    private static let pictures: URLSession = {
+        let settings = URLSessionConfiguration.ephemeral
+        settings.urlCache = nil
+        settings.timeoutIntervalForRequest = 40
+        return URLSession(configuration: settings)
+    }()
+
+    public init(_ client: Client, _ store: PocketStore, carrier: PocketCarrier, look: @escaping (URL) async -> PocketLook?,
+                room: @escaping () -> Int, now: @escaping () -> Date = { Date() }) {
+        (self.client, self.store, self.carrier, self.look, self.room, self.now) = (client, store, carrier, look, room, now)
+        turn = client.cookiesTurn
+        mobileAllowed = store.read("mobile").isTrue
+        titles = store.titles
+        carrier.told = { [weak self] id, news in self?.heard(id, news) }
+    }
+
+    /// What the web's Downloads page lists.
+    public var listed: JSON {
+        .array(titles.map { title in
+            var row: [String: JSON] = [
+                "id": .string(title.id), "path": .string(title.path), "name": .string(title.name), "state": .string(title.state.rawValue),
+                "reason": title.reason.map(JSON.string) ?? .null, "received": .number(Double(received[title.id] ?? 0)),
+            ]
+            if title.size > 0 { row["size"] = .number(Double(title.size)) }
+            if let show = showName(title) { row["show"] = .string(show) }
+            if let folder = title.shelfFolder { row["folder"] = .string(folder) }
+            if let season = title.season { row["season"] = .number(Double(season)) }
+            if let episode = title.episode { row["episode"] = .number(Double(episode)) }
+            if let type = title["titleType"].text ?? title.subject?.type { row["titleType"] = .string(type) }
+            if let id = title["titleId"].text ?? title.subject?.id { row["titleId"] = .string(id) }
+            return .object(row)
+        })
+    }
+
+    /// What the web says about the network under that list.
+    public var network: JSON { ["mobileAllowed": .bool(mobileAllowed), "onMobile": .bool(onMobile)] }
+
+    public func allowMobile(_ allowed: Bool) {
+        guard allowed != mobileAllowed else { return }
+        mobileAllowed = allowed
+        store.write("mobile", .bool(allowed))
+        settle()
+    }
+
+    public func moved(onMobile now: Bool) {
+        guard now != onMobile else { return }
+        onMobile = now
+        settle()
+    }
+
+    /// A transfer keeps the permission it started with, so one that has to change it starts anew. A permission taken
+    /// back counts on Wi-Fi too: the system goes on carrying while the app sleeps and the person leaves the house.
+    private func settle() {
+        let wrong = titles.filter { title in
+            guard title.state == .loading, active.contains(title.id) else { return false }
+            return title["mobile"].isTrue ? !mobileAllowed : mobileAllowed && onMobile
+        }
+        guard !wrong.isEmpty else { return }
+        for title in wrong {
+            carrier.stop(title.id)
+            active.remove(title.id)
+            received[title.id] = nil
+        }
+        store.put(wrong.map { title in
+            var again = title
+            again.state = .waiting
+            return again
+        })
+        titles = store.titles
+        schedulePump()
+    }
+
+    public func title(at path: String) -> PocketTitle? { titles.first { $0.path == path } }
+
+    /// Queues every request before any of them goes to the server. What is here or on its way stays, what failed starts again.
+    public func keep(_ requests: [JSON]) {
+        let at = PocketServer.stamp(now())
+        var known = Dictionary(grouping: store.titles, by: \.path)
+        var same = Dictionary(grouping: store.titles.filter { identity($0) != nil }, by: { identity($0)! })
+        var fresh: [PocketTitle] = [], replaced: [String] = []
+        for request in requests {
+            switch request["kind"].string {
+            case "library":
+                guard let path = request["path"].text else { continue }
+                let here = known[path] ?? []
+                if here.contains(where: { $0.state != .failed }) { continue }
+                if !here.isEmpty {
+                    let again = here.map(retry)
+                    known[path] = again
+                    fresh.append(contentsOf: again)
+                    continue
+                }
+                var title = PocketTitle(path: path, addedAt: at)
+                title["wish"] = request
+                known[path] = [title]
+                fresh.append(title)
+            case "catalogue":
+                var title = catalogueWaiting(request, at: at)
+                title["wish"] = request
+                let here = (identity(title).flatMap { same[$0] } ?? []) + (known[title.path] ?? [])
+                if here.contains(where: { $0.state != .failed }) { continue }
+                replaced.append(contentsOf: here.map(\.id))
+                known[title.path] = [title]
+                if let identity = identity(title) { same[identity] = [title] }
+                fresh.append(title)
+            default:
+                continue
+            }
+        }
+        guard !fresh.isEmpty else { return }
+        if !replaced.isEmpty { store.remove(replaced) }
+        store.put(fresh)
+        titles = store.titles
+        schedulePump()
+    }
+
+    /// What a title is in the catalogue, the same for a file of the library and for a source of an add-on.
+    private func identity(_ title: PocketTitle) -> String? {
+        guard title.item["kind"].string == "file", let (type, id) = title.subject else { return nil }
+        if type == "movie" { return "movie|" + id }
+        guard let season = title.season, let episode = title.episode else { return nil }
+        return "series|\(id)|\(season)|\(episode)"
+    }
+
+    /// The server is there: what was kept about the account is refreshed and sent, then what was left unfinished goes on.
+    /// False when it went away before it said who is signed in.
+    @discardableResult public func meet() async -> Bool {
+        if let meeting { return await meeting.value }
+        let work = Task { () -> Bool in
+            defer { meeting = nil }
+            do { try await readServer() } catch { return (error as? ApiError)?.isAway != true }
+            await sendEvents()
+            for title in titles where title.isReady { await readPlace(of: title) }
+            await resume()
+            await mend()
+            return true
+        }
+        meeting = work
+        return await work.value
+    }
+
+    /// Tells the server at once what was watched here, when it can be told.
+    public func report() async {
+        guard !retired, !store.read("events").items.isEmpty else { return }
+        await sendEvents()
+    }
+
+    /// Goes on with what the last run of the app left unfinished.
+    public func resume() async {
+        _ = store.sweep()
+        titles = store.titles
+        let running = await carrier.carried()
+        // What was handed over while the system was asked is not in its answer.
+        for (id, mobile) in running {
+            guard var title = store.title(id), title.state == .loading else {
+                carrier.stop(id)
+                continue
+            }
+            active.insert(id)
+            guard title["mobile"].bool != mobile else { continue }
+            title["mobile"] = .bool(mobile)
+            store.put(title)
+        }
+        titles = store.titles
+        var changed: [PocketTitle] = []
+        for title in titles where title.state == .loading && !active.contains(title.id) {
+            var again = title
+            again.state = .waiting
+            changed.append(again)
+        }
+        if !changed.isEmpty {
+            store.put(changed)
+            titles = store.titles
+        }
+        for title in titles where title.state == .checking {
+            if FileManager.default.fileExists(atPath: store.file(title).path) {
+                Task { [weak self] in await self?.check(title.id) }
+            } else {
+                var again = title
+                again.state = .waiting
+                put(again)
+            }
+        }
+        // The choice or the network may have changed before it was known what is on its way.
+        settle()
+        await pump()
+    }
+
+    public func pump() async {
+        guard !retired else { return }
+        if pumping {
+            pumpAgain = true
+            return
+        }
+        titles = store.titles
+        pumping = true
+        defer { (pumping, recent) = (false, [:]) }
+        repeat {
+            pumpAgain = false
+            await drain()
+        } while pumpAgain
+    }
+
+    /// Only what is unfinished, when the queue asks: a film can get ready while the person decides.
+    public func remove(_ asked: [String], unfinished: Bool = false) {
+        let ids = unfinished ? asked.filter { store.title($0)?.isReady == false } : asked
+        for id in ids {
+            guard let title = store.title(id) else { continue }
+            carrier.stop(id)
+            active.remove(id)
+            received[id] = nil
+            // Another version of the same film still has its place here.
+            let others = store.titles.filter { !ids.contains($0.id) }.reduce(into: Set<String>()) { $0.formUnion(progressKeys($1)) }
+            let keys = progressKeys(title).subtracting(others)
+            let spoken = store.read("events").items.contains { event in
+                keys.contains(event["key"].words)
+            }
+            if spoken {
+                store.change("keep-progress") { rows in
+                    var known = rows.fields ?? [:]
+                    for key in keys { known[key] = true }
+                    return .object(known)
+                }
+            } else {
+                store.change("progress") { rows in
+                    guard case .object(var known) = rows else { return rows }
+                    for key in keys { known[key] = nil }
+                    return .object(known)
+                }
+            }
+            store.remove(id)
+        }
+        titles = store.titles
+        schedulePump()
+    }
+
+    public func remove(_ id: String) { remove([id]) }
+
+    // MARK: The queue
+
+    private func schedulePump() {
+        Task { [weak self] in await self?.pump() }
+    }
+
+    private func drain() async {
+        var away = false
+        while !away, active.count < Self.handedLimit, let asked = nextWaiting {
+            if !isVideo(asked.path) && isLibrary(asked) {
+                if await walk(asked) { continue }
+                if store.title(asked.id)?.state == .waiting { away = true }
+                continue
+            }
+            if asked["resume"].isTrue, !active.isEmpty, !fits(asked) { return }
+            if await handResumed(asked) != nil { continue }
+            guard store.title(asked.id) != nil else { continue }
+            do {
+                guard let title = try await prepared(asked), store.title(title.id) != nil else { continue }
+                guard fits(title) else {
+                    // What is on its way may turn out smaller than it was said to be.
+                    if !active.isEmpty { return }
+                    fail(title.id, "err.noSpace")
+                    continue
+                }
+                let placed = try await localized(title)
+                guard store.title(asked.id) != nil else { continue }
+                let place = try store.prepare(asked.id)
+                for (name, bytes) in placed.files {
+                    try bytes.write(to: place.appending(path: name), options: .atomic)
+                }
+                put(placed.title)
+                guard let request = request(for: placed.title) else {
+                    await waiting(asked.id)
+                    away = true
+                    continue
+                }
+                hand(placed.title.id, request, resume: false)
+            } catch let error as ApiError where error.isAway {
+                await waiting(asked.id)
+                away = true
+            } catch let error as ApiError where error.status == 409 && error.key == "err.pocketUnplayable" {
+                fail(asked.id, "err.pocketUnplayable")
+            } catch let error as ApiError where error.status == 404 && asked["wish"]["sourceId"].text != nil {
+                fail(asked.id, "err.downloadTicketExpired")
+            } catch let error as ApiError where error.key == "err.noMatchingSource" {
+                fail(asked.id, "err.noMatchingSource")
+            } catch is Gone {
+                continue
+            } catch where error is Stranger || error is CancellationError {
+                await waiting(asked.id)
+                away = true
+            } catch {
+                let reason = (error as? ApiError)?.key.nonEmpty ?? "err.downloadIncomplete"
+                await automatic(asked.id, reason)
+            }
+        }
+        if away { askLater() }
+    }
+
+    /// In the order they were asked for, a season from its first episode.
+    private var nextWaiting: PocketTitle? {
+        titles.filter { $0.state == .waiting }.min {
+            $0.addedAt == $1.addedAt ? $0.path.localizedStandardCompare($1.path) == .orderedAscending : $0.addedAt < $1.addedAt
+        }
+    }
+
+    private func askLater() {
+        guard later == nil, !retired else { return }
+        later = Task { [weak self] in
+            try? await Task.sleep(for: Self.pause)
+            guard !Task.isCancelled, let self else { return }
+            self.later = nil
+            await self.pump()
+        }
+    }
+
+    private func handResumed(_ title: PocketTitle) async -> Bool? {
+        guard title["resume"].isTrue, title["converted"].bool != true, title["mobile"].isTrue == mobileAllowed else {
+            if title["resume"].isTrue, var title = store.title(title.id) {
+                title["resume"] = .null
+                put(title)
+            }
+            return nil
+        }
+        var title = title
+        title["resume"] = .null
+        title.state = .loading
+        put(title)
+        guard let request = request(for: title) else {
+            await waiting(title.id)
+            return nil
+        }
+        if fits(title) {
+            hand(title.id, request, resume: true)
+            return false
+        }
+        fail(title.id, "err.noSpace")
+        return false
+    }
+
+    private func fits(_ title: PocketTitle) -> Bool {
+        let used = store.titles.filter { active.contains($0.id) }.reduce(0) { $0 + max(0, $1.size - (received[$1.id] ?? 0)) }
+        return room() - used >= title.size + Self.spare
+    }
+
+    private func hand(_ id: String, _ request: URLRequest, resume: Bool) {
+        guard store.title(id) != nil else { return }
+        active.insert(id)
+        if !resume, var title = store.title(id) {
+            title["mobile"] = .bool(request.allowsCellularAccess)
+            put(title)
+        }
+        carrier.carry(id, request, resume: resume)
+    }
+
+    private func request(for title: PocketTitle) -> URLRequest? {
+        guard !retired, client.cookiesTurn == turn, let address = title["ticket"]["url"].text else { return nil }
+        let full = address.hasPrefix("/") ? client.address.base + address : address
+        guard let url = URL(string: full) else { return nil }
+        var request = URLRequest(url: url)
+        request.allowsCellularAccess = mobileAllowed
+        for (name, value) in HTTPCookie.requestHeaderFields(with: client.playerCookies) {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
+        return request
+    }
+
+    // MARK: A request becomes something to transfer
+
+    private struct Prepared {
+        var title: PocketTitle
+        var files: [String: Data]
+    }
+
+    @MainActor private final class Assets {
+        var number = 0
+        var lacks = false
+        var pictures: [String: String] = [:]
+        var files: [String: Data] = [:]
+    }
+
+    private struct Draft {
+        var title: PocketTitle
+        var trail: [JSON]
+        var source: JSON
+        var inputs: [JSON]
+        var identity: JSON
+        var gallery: JSON
+        var libraryId: JSON
+        var about: JSON
+    }
+
+    private func prepared(_ asked: PocketTitle) async throws -> PocketTitle? {
+        var title = asked
+        var supplied: (source: JSON, subtitles: [JSON])?
+        if isCatalogue(title), title["wish"]["sourceId"].text == nil {
+            let profile = title["wish"]["profile"]
+            let answer: JSON
+            do {
+                answer = try await ask("/api/device-source", [
+                    "type": title["wish"]["type"], "videoId": title["wish"]["videoId"], "profile": profile,
+                ], timeout: 100)
+            } catch let error as ApiError where error.status == 404 {
+                throw ApiError(404, "err.noMatchingSource")
+            }
+            guard alive(title.id) else { throw Gone() }
+            if answer["kind"].string == "library" {
+                let path = answer["path"].words
+                if store.titles.contains(where: { $0.id != title.id && $0.path == path && $0.state != .failed }) {
+                    store.remove(title.id)
+                    titles = store.titles
+                    return nil
+                }
+                title["path"] = .string(path)
+                title["wish"] = ["kind": "library", "path": .string(path)]
+                put(title)
+                return try await prepared(title)
+            }
+            var stream = answer["stream"]
+            stream = stream.with("sourceId", .string(stream["sourceId"].text ?? title["wish"]["sourceId"].words))
+            supplied = (stream, answer["subtitles"].items)
+        }
+        let draft = try await draft(title, supplied: supplied)
+        guard alive(title.id) else { throw Gone() }
+        let sourceId = draft.source["sourceId"].words
+        let name = draft.trail.last?["label"].text ?? draft.title.name
+        let ticket = try await ask("/api/device-download", [
+            "sourceId": .string(sourceId), "title": .string(name), "fit": "apple",
+        ], timeout: 100)
+        guard alive(title.id) else { throw Gone() }
+        return saveTicket(ticket, to: draft)
+    }
+
+    private func draft(_ title: PocketTitle, supplied: (source: JSON, subtitles: [JSON])?) async throws -> Draft {
+        if isCatalogue(title) {
+            let request = title["wish"]
+            let meta = try await catalogueMeta(request)
+            let trail = syntheticTrail(request, meta: meta)
+            let source: JSON, inputs: [JSON]
+            if let supplied {
+                source = supplied.source
+                let own = subtitles(supplied.subtitles + source["subtitles"].items)
+                inputs = own.isEmpty ? subtitles(try await listedSubtitles(request)) : own
+            } else if let id = request["sourceId"].text {
+                source = ["sourceId": .string(id), "name": request["title"], "title": request["title"], "playable": true]
+                inputs = subtitles(try await listedSubtitles(request))
+            } else {
+                throw ApiError(404, "err.noMatchingSource")
+            }
+            return Draft(title: title, trail: trail, source: source, inputs: inputs, identity: catalogueIdentity(title, trail: trail, meta: meta),
+                         gallery: ["images": meta["images"].list == nil ? [] : meta["images"]], libraryId: libraryId(pointsTo: trail),
+                         about: try await about(catalogueIdentity(title, trail: trail, meta: meta), meta: meta))
+        }
+        let trail = try await self.trail(to: title.path)
+        let source = try await ask("/api/library/source", ["path": .string(title.path)])
+        let asking = "?path=" + Self.encoded(title.path)
+        let identity = (try? await ask("/api/library/identity" + asking))?.with("suggestion", .null) ?? .null
+        let gallery = (try? await ask("/api/library/gallery" + asking)) ?? ["images": []]
+        return Draft(title: title, trail: trail, source: source, inputs: source["subtitles"].items, identity: identity,
+                     gallery: gallery, libraryId: libraryId(of: title.path), about: try await about(identity))
+    }
+
+    /// An add-on that has no subtitles must not stand in the way of the film.
+    private func listedSubtitles(_ request: JSON) async throws -> [JSON] {
+        do { return try await ask("/api/subtitles" + Self.parts(request["type"].words, request["videoId"].text ?? request["id"].words)).items }
+        catch let error as ApiError where error.isAway { throw error }
+        catch { return [] }
+    }
+
+    private func saveTicket(_ ticket: JSON, to draft: Draft) -> PocketTitle {
+        var title = draft.title
+        let filename = ticket["filename"].text ?? String(title.path.split(separator: "/").last ?? "film.mp4")
+        let converted = ticket["converted"].bool ?? false
+        let playback = ticket["playback"]
+        let promised = ticket["duration"].double ?? playback["duration"].double ?? 0
+        let size = ticket["size"].int ?? draft.trail.last?["size"].int ?? 0
+        var trail = draft.trail
+        if !trail.isEmpty { trail[trail.count - 1] = trail[trail.count - 1].with("size", .number(Double(size))) }
+        title["trail"] = .array(trail)
+        title["libraryId"] = draft.libraryId
+        let hints = (draft.source["behaviorHints"].isObject ? draft.source["behaviorHints"] : .object([:])).with("filename", .string(filename))
+        title["source"] = draft.source.with("behaviorHints", hints)
+        title["identity"] = draft.identity
+        title["gallery"] = draft.gallery
+        title["about"] = draft.about
+        title["playback"] = playback
+        title["download"] = ticket
+        title["ticket"] = ticket
+        title["size"] = .number(Double(size))
+        title["duration"] = .number(promised)
+        title["promised"] = .number(promised)
+        title["converted"] = .bool(converted)
+        title["texts"] = ticket["texts"]
+        title["extension"] = .string(filename.split(separator: ".").last.map(String.init) ?? "mp4")
+        title["subtitles"] = .array(inputDrafts(draft.inputs))
+        title.state = .loading
+        title.reason = nil
+        return title
+    }
+
+    private func inputDrafts(_ inputs: [JSON]) -> [JSON] {
+        inputs.enumerated().compactMap { number, input in
+            guard input["subtitleId"].text != nil || input["id"].text != nil else { return nil }
+            return input.with("file", .string("subtitle-\(number).vtt"))
+        }
+    }
+
+    /// Fetches the pictures the rows name and points the rows at them.
+    private func pictured(_ prepared: PocketTitle, from first: Int = 0) async -> Prepared {
+        var title = prepared
+        let assets = Assets()
+        assets.number = first
+        title["lacks"] = .null
+        func saved(_ row: JSON, addresses: Bool = false) async -> JSON {
+            switch row {
+            case .object(var fields):
+                for (name, value) in fields {
+                    if ["poster", "wide", "mosaic", "url", "background", "thumbnail", "photo", "logo"].contains(name), let address = value.text {
+                        if assets.pictures[address] == nil {
+                            if let data = await shared(address), !data.isEmpty {
+                                assets.files[PocketServer.pictureFile(assets.number)] = data
+                                assets.pictures[address] = PocketServer.pictureAddress(title.id, assets.number)
+                                assets.number += 1
+                            } else {
+                                assets.lacks = true
+                                fields[name] = .null
+                                continue
+                            }
+                        }
+                        fields[name] = assets.pictures[address].map(JSON.string) ?? .null
+                    } else if value.isObject || value.list != nil {
+                        fields[name] = await saved(value, addresses: name == "images" || name == "mosaic")
+                    }
+                }
+                return .object(fields)
+            case .array(let rows):
+                var done: [JSON] = []
+                for row in rows {
+                    if addresses, let address = row.text {
+                        done.append(await saved(["url": .string(address)])["url"])
+                    } else {
+                        done.append(await saved(row))
+                    }
+                }
+                return .array(done.filter { !$0.isNull })
+            default:
+                return row
+            }
+        }
+        var trail: [JSON] = []
+        for row in title.trail { trail.append(await saved(row.with("suggestion", .null))) }
+        title["trail"] = .array(trail)
+        title["gallery"] = await saved(title["gallery"])
+        title["about"] = await saved(title["about"])
+        if assets.lacks { title["lacks"] = true }
+        return Prepared(title: title, files: assets.files)
+    }
+
+    private func localized(_ prepared: PocketTitle) async throws -> Prepared {
+        var placed = await pictured(prepared)
+        let title = placed.title
+        var subtitles: [JSON] = []
+        for (number, input) in title["subtitles"].items.enumerated() {
+            guard let id = input["subtitleId"].text ?? input["subtitleId"].idText ?? input["id"].text else { continue }
+            let lang = input["lang"].words
+            guard let data = try await subtitle("/api/subtitle/" + Self.encoded(id) + (lang.isEmpty ? "" : "?lang=" + Self.encoded(lang))) else { continue }
+            let file = "subtitle-\(number).vtt"
+            placed.files[file] = data
+            subtitles.append(input.with("file", .string(file)).with("subtitleId", .null).with("id", .null))
+        }
+        placed.title["subtitles"] = .array(subtitles)
+        guard alive(title.id) else { throw Gone() }
+        return placed
+    }
+
+    /// Asked twice: the add-on may only be slow the first time.
+    private func subtitle(_ address: String) async throws -> Data? {
+        for _ in 0..<2 {
+            do {
+                let data = try await bytes(address)
+                if !data.isEmpty { return data }
+            } catch let error as ApiError where error.isAway {
+                throw error
+            } catch { continue }
+        }
+        return nil
+    }
+
+    /// What the title page tells about a title besides its file: the synopsis, the names of its episodes, the cast and the ratings.
+    private func about(_ identity: JSON, meta known: JSON = .null) async throws -> JSON {
+        let bound = identity["bound"]
+        guard identity["match"].string == "matched", let type = bound["type"].text, let id = bound["id"].text else { return [:] }
+        let season = identity["parsed"]["season"].int ?? bound["season"].int, episode = identity["parsed"]["episode"].int ?? bound["episode"].int
+        let language = store.read("settings")["uiLanguage"].text.map { "?language=" + Self.encoded($0) } ?? ""
+        func asked(_ address: String) async throws -> JSON {
+            do { return try await ask(address + language) }
+            catch let error as ApiError where error.isAway { throw error }
+            catch { return .null }
+        }
+        var meta = known.isNull || !language.isEmpty ? try await asked("/api/meta" + Self.parts(type, id)) : known
+        if meta.isNull { meta = known }
+        let extras = try await asked("/api/meta" + Self.parts(type, id) + "/extras")
+        var about: [String: JSON] = [:]
+        if case .object(let fields) = meta {
+            // Only what is shown, and of the episodes only this one: the others bring their own.
+            var kept = fields.filter { name, value in
+                name != "url" && !value.isObject && !(value.list?.contains { $0.isObject || $0.list != nil } ?? false)
+            }
+            kept["videos"] = .array(fields["videos"]?.items.filter { $0["season"].int == season && $0["episode"].int == episode } ?? [])
+            about["meta"] = .object(kept)
+        }
+        if case .object(let fields) = extras {
+            // Similar titles, trailers and what comes next need the server.
+            var kept = fields.filter { !["rows", "relatedMore", "relatedShape", "videos", "nextEpisode"].contains($0.key) }
+            kept["people"] = .array(Array(extras["people"].items.prefix(Self.faces)))
+            kept["related"] = []
+            kept["seasons"] = .array(extras["seasons"].items.filter { $0["season"].int == season })
+            about["extras"] = .object(kept)
+        }
+        if type == "series", let season, let episode, !extras.isNull {
+            let facts = try await asked("/api/meta" + Self.parts(type, id) + "/seasons/\(season)/ratings")
+            about["facts"] = Self.facts(facts, of: episode, among: meta["videos"].items.filter { $0["season"].int == season })
+        }
+        return .object(about)
+    }
+
+    /// The rating and the translated words of one episode. The page matches a season by its numbers and dates;
+    /// here only a part of the season is left, so the numbers are compared while the whole of it is known.
+    static func facts(_ answer: JSON, of episode: Int, among videos: [JSON]) -> JSON? {
+        guard answer.isObject else { return nil }
+        let mine = { (name: String) in JSON.array(answer[name].items.filter { $0["episode"].int == episode }) }
+        let told = videos.compactMap { $0["episode"].int }, numbers = answer["episodeNumbers"].items.compactMap(\.int)
+        let alike = told.count == Set(told).count && Set(told) == Set(numbers)
+        let dated = videos.first { $0["episode"].int == episode }?["released"].text != nil && mine("seasonAirDates").items.first?["airDate"].text != nil
+        guard numbers.contains(episode), alike || dated else { return nil }
+        var kept: [String: JSON] = ["episodes": mine("episodes"), "seasonAirDates": mine("seasonAirDates"), "episodeNumbers": [.number(Double(episode))]]
+        if answer["texts"].list != nil { kept["texts"] = mine("texts") }
+        return .object(kept)
+    }
+
+    /// Pictures the server did not have yet when a title was saved are asked for again.
+    private func mend() async {
+        var mended = false
+        defer {
+            recent = [:]
+            if mended {
+                _ = store.sweep()
+                titles = store.titles
+            }
+        }
+        for title in titles where title.isReady && (title["about"].isNull || title["lacks"].isTrue && (title["mended"].int ?? 0) < 3) {
+            var fresh = title
+            fresh["mended"] = .number(Double((title["mended"].int ?? 0) + 1))
+            if isCatalogue(title) {
+                guard let meta = try? await catalogueMeta(title["wish"]), !meta.isNull else { continue }
+                fresh["trail"] = .array(syntheticTrail(title["wish"], meta: meta))
+            } else {
+                guard let trail = try? await trail(to: title.path) else { continue }
+                fresh["trail"] = .array(trail)
+                if let gallery = try? await ask("/api/library/gallery?path=" + Self.encoded(title.path)) { fresh["gallery"] = gallery }
+            }
+            guard let about = try? await about(fresh["identity"]) else { continue }
+            fresh["about"] = about
+            fresh["trail"] = .array(fresh.trail.enumerated().map { at, row in
+                at == fresh.trail.count - 1 ? row.with("size", .number(Double(title.size))) : row
+            })
+            // New pictures take new names, so the old ones serve until the record names the new.
+            let old = store.pictures(of: title)
+            let placed = await pictured(fresh, from: (old.max() ?? -1) + 1)
+            guard store.title(title.id)?.isReady == true, let place = try? store.prepare(title.id) else { continue }
+            guard store.pictures(of: placed.title).count >= old.count,
+                  placed.files.allSatisfy({ name, bytes in (try? bytes.write(to: place.appending(path: name), options: .atomic)) != nil }) else {
+                var same = title
+                same["mended"] = fresh["mended"]
+                put(same)
+                continue
+            }
+            put(placed.title)
+            mended = true
+        }
+    }
+
+    /// The episodes of a show share most of their pictures.
+    private func shared(_ address: String) async -> Data? {
+        if let known = recent[address] { return known }
+        let data = await picture(address)
+        if recent.count < 80 { recent[address] = data }
+        return data
+    }
+
+    private func picture(_ address: String) async -> Data? {
+        if address.hasPrefix("/") { return try? await bytes(address, timeout: 40) }
+        guard let url = URL(string: address), url.scheme == "http" || url.scheme == "https",
+              let (data, answer) = try? await Self.pictures.data(from: url),
+              (answer as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return data
+    }
+
+    // MARK: Library folders and rows
+
+    private func walk(_ placeholder: PocketTitle) async -> Bool {
+        do {
+            var rows: [String: JSON] = [:]
+            var visited: Set<String> = []
+            try await browse(placeholder.path, into: &rows, visited: &visited)
+            guard alive(placeholder.id) else { return true }
+            var fresh: [PocketTitle] = []
+            var restarted: [PocketTitle] = []
+            for path in rows.keys.sorted() {
+                let same = store.titles.filter { $0.path == path }
+                if same.contains(where: { $0.state != .failed }) { continue }
+                if !same.isEmpty {
+                    restarted.append(contentsOf: same.map(retry))
+                    continue
+                }
+                var title = PocketTitle(path: path, addedAt: placeholder.addedAt)
+                title["wish"] = ["kind": "library", "path": .string(path)]
+                if let row = rows[path] { title["trail"] = [row] }
+                fresh.append(title)
+            }
+            store.remove(placeholder.id)
+            if !fresh.isEmpty { store.put(fresh) }
+            if !restarted.isEmpty { store.put(restarted) }
+            titles = store.titles
+            return true
+        } catch let error as ApiError where error.isAway {
+            await waiting(placeholder.id)
+            return false
+        } catch let error as ApiError {
+            fail(placeholder.id, error.key.nonEmpty ?? "err.libraryUnavailable")
+            return false
+        } catch where error is Stranger || error is CancellationError {
+            await waiting(placeholder.id)
+            return false
+        } catch {
+            fail(placeholder.id, "err.libraryUnavailable")
+            return false
+        }
+    }
+
+    private func browse(_ path: String, into found: inout [String: JSON], visited: inout Set<String>) async throws {
+        guard visited.insert(path).inserted else { return }
+        var skip = 0
+        var total = 0
+        repeat {
+            let query = "limit=120&skip=\(skip)&path=" + Self.encoded(path)
+            let page = try await ask("/api/library/browse?" + query)
+            let items = page["items"].items
+            total = page["total"].int ?? 0
+            for row in items {
+                switch row["kind"].string {
+                case "file":
+                    if let own = row["path"].text, isVideo(own) { found[own] = row }
+                case "folder", "library":
+                    if let own = row["path"].text, !own.isEmpty { try await browse(own, into: &found, visited: &visited) }
+                default:
+                    break
+                }
+            }
+            skip += items.count
+            guard !items.isEmpty else { break }
+        } while skip < total
+    }
+
+    private func trail(to path: String) async throws -> [JSON] {
+        let parts = path.split(separator: "/").map(String.init)
+        var rows: [JSON] = []
+        for depth in parts.indices {
+            let parent = parts[..<depth].joined(separator: "/")
+            let own = parts[...depth].joined(separator: "/")
+            var skip = 0
+            while true {
+                let page = try await ask("/api/library/browse?limit=120&skip=\(skip)" + (parent.isEmpty ? "" : "&path=" + Self.encoded(parent)))
+                if var row = page["items"].items.first(where: { $0["path"].string == own }) {
+                    if row["kind"].string == "folder", let known = row["knownCount"].int ?? row["fileCount"].int {
+                        row = row.with("knownCount", .number(Double(known)))
+                    }
+                    rows.append(row)
+                    break
+                }
+                skip += page["items"].items.count
+                guard !page["items"].items.isEmpty, skip < (page["total"].int ?? 0) else { throw ApiError(404, "err.libraryFileMissing") }
+            }
+        }
+        return rows
+    }
+
+    private func catalogueMeta(_ request: JSON) async throws -> JSON {
+        guard let id = request["id"].text else { return .null }
+        let type = request["type"].text ?? "movie"
+        do { return try await ask("/api/meta" + Self.parts(type, id)) }
+        catch let error as ApiError where error.isAway { throw error }
+        catch { return .null }
+    }
+
+    private func syntheticTrail(_ request: JSON, meta: JSON) -> [JSON] {
+        let type = request["type"].text ?? "movie"
+        let name = request["title"].text ?? meta["name"].text ?? "Video"
+        let catalogueId = request["id"].text ?? request["videoId"].text ?? ""
+        let modified = PocketServer.stamp(now())
+        let prefix = catalogueLibrary(type)
+        let above = libraryRow(prefix)
+        let description = meta["description"]
+        let poster = meta["poster"].text ?? request["poster"].text
+        let wide = meta["background"].text ?? request["background"].text
+        if type == "movie" {
+            let year = request["year"].words.nonEmpty ?? meta["year"].words.nonEmpty
+            let folder = Self.safeName(year.map { "\(name) (\($0))" } ?? name)
+            let folderPath = Self.join(prefix, folder)
+            let file = folder + ".mp4"
+            let path = Self.join(folderPath, file)
+            let common: [String: JSON] = [
+                "catalogName": .string(name), "titleType": "movie", "titleId": .string(catalogueId), "description": description,
+                "poster": poster.map(JSON.string) ?? .null, "wide": wide.map(JSON.string) ?? .null,
+                "year": year.map(JSON.string) ?? .null, "match": "matched",
+            ]
+            return above + [
+                JSON.object(["kind": "folder", "path": .string(folderPath), "name": .string(folder), "label": .string(folder),
+                             "fileCount": 1, "knownCount": 1, "size": 0, "modified": .string(modified)].merging(common) { $1 }),
+                JSON.object(["kind": "file", "path": .string(path), "label": .string(folder), "name": .string(folder),
+                             "season": .null, "episode": .null, "size": 0, "modified": .string(modified)].merging(common) { $1 }),
+            ]
+        }
+        let season = request["season"].int ?? 1
+        let episode = request["episode"].int ?? 1
+        let show = Self.safeName(name)
+        let seasonName = String(format: "Season %02d", season)
+        let episodeName = request["episodeTitle"].text ?? episodeTitle(meta, videoId: request["videoId"].text, season: season, episode: episode)
+        let file = String(format: "%@ S%02dE%02d.mp4", show, season, episode)
+        let fallbackName = String(file.dropLast(4))
+        let showPath = Self.join(prefix, show)
+        let seasonPath = Self.join(showPath, seasonName)
+        let path = Self.join(seasonPath, file)
+        let picture = episodeStill(meta, videoId: request["videoId"].text, season: season, episode: episode), still = picture ?? poster
+        let showCommon: [String: JSON] = [
+            "catalogName": .string(name), "titleType": "series", "titleId": .string(catalogueId), "description": description,
+            "poster": poster.map(JSON.string) ?? .null, "wide": wide.map(JSON.string) ?? .null, "year": meta["year"],
+        ]
+        // As in the server's listing, an episode says its own name and what happens in it, never the show's.
+        let episodeCommon: [String: JSON] = [
+            "titleType": "series", "titleId": .string(catalogueId),
+            "description": episodeRow(meta, videoId: request["videoId"].text, season: season, episode: episode)?["overview"] ?? .null,
+            "poster": still.map(JSON.string) ?? .null, "wide": (picture ?? wide).map(JSON.string) ?? .null,
+        ]
+        let aired = meta["videos"].items.filter { video in
+            (video["season"].int ?? 0) > 0 && (video["released"].text.map { $0 <= modified } ?? true)
+        }
+        let all = max(1, aired.count), inSeason = max(1, aired.filter { $0["season"].int == season }.count)
+        return above + [
+            JSON.object(["kind": "folder", "path": .string(showPath), "name": .string(show), "label": .string(show),
+                         "fileCount": 1, "knownCount": .number(Double(all)), "size": 0, "modified": .string(modified)].merging(showCommon) { $1 }),
+            JSON.object(["kind": "folder", "path": .string(seasonPath), "name": .string(seasonName), "label": .string(seasonName),
+                         "fileCount": 1, "knownCount": .number(Double(inSeason)), "size": 0, "modified": .string(modified)].merging(showCommon) { $1 }),
+            JSON.object(["kind": "file", "path": .string(path), "label": .string(fallbackName), "name": .string(fallbackName),
+                         "catalogName": episodeName.map(JSON.string) ?? .null, "season": .number(Double(season)), "episode": .number(Double(episode)),
+                         "episodeName": episodeName.map(JSON.string) ?? .null, "size": 0, "modified": .string(modified)]
+                .merging(episodeCommon) { $1 }),
+        ]
+    }
+
+    private func catalogueIdentity(_ title: PocketTitle, trail: [JSON], meta: JSON) -> JSON {
+        let item = trail.last ?? .null
+        let series = item["titleType"].string == "series"
+        let id = item["titleId"].words
+        let request = title["wish"]
+        let bound: JSON = [
+            "type": series ? "series" : "movie", "id": .string(id), "name": series ? request["title"] : item["catalogName"],
+            "season": series ? item["season"] : .null, "episode": series ? item["episode"] : .null,
+        ]
+        let key = series ? (title.showFolder?["path"] ?? item["path"]) : item["path"]
+        let parsed: JSON = [
+            "title": request["title"], "year": request["year"], "season": request["season"], "episode": request["episode"],
+            "episodeTitle": request["episodeTitle"],
+        ]
+        return [
+            "path": .string(title.path), "key": key, "file": true,
+            "label": .string(String(title.path.split(separator: "/").last ?? "")), "kind": series ? "series" : "movie",
+            "parsed": parsed, "match": "matched", "bound": bound,
+        ]
+    }
+
+    private func catalogueWaiting(_ request: JSON, at: String) -> PocketTitle {
+        let type = request["type"].text ?? "movie"
+        let meta: JSON = ["name": request["title"]]
+        let trail = syntheticTrail(request, meta: meta)
+        var title = PocketTitle(path: trail.last?["path"].words ?? "", addedAt: at)
+        title["trail"] = .array(trail)
+        title["titleType"] = type == "movie" ? "movie" : "series"
+        title["titleId"] = request["id"]
+        return title
+    }
+
+    private func catalogueLibrary(_ type: String) -> String {
+        let libraries = store.read("libraries").items
+        guard libraries.count > 1 else { return "" }
+        let wanted = type == "movie" ? "movie" : "series"
+        let picked = libraries.first { ($0["kind"].text ?? $0["type"].text) == wanted } ?? libraries.first
+        return picked?["id"].text ?? ""
+    }
+
+    /// With more libraries than one the first level lists them.
+    private func libraryRow(_ id: String) -> [JSON] {
+        guard !id.isEmpty, let library = store.read("libraries").items.first(where: { $0["id"].text == id }) else { return [] }
+        return [["kind": "library", "libraryId": .string(id), "name": library["name"], "label": library["name"], "type": library["type"],
+                 "enabled": true, "path": .string(id), "posters": [], "size": 0]]
+    }
+
+    private func libraryId(pointsTo trail: [JSON]) -> JSON {
+        libraryId(of: trail.first?["path"].words ?? "")
+    }
+
+    private func libraryId(of path: String) -> JSON {
+        let libraries = store.read("libraries").items
+        return (libraries.first { path == $0["id"].words || path.hasPrefix($0["id"].words + "/") } ?? libraries.first)?["id"] ?? .null
+    }
+
+    private func episodeTitle(_ meta: JSON, videoId: String?, season: Int, episode: Int) -> String? {
+        let video = episodeRow(meta, videoId: videoId, season: season, episode: episode)
+        return video?["title"].text ?? video?["name"].text
+    }
+
+    private func episodeStill(_ meta: JSON, videoId: String?, season: Int, episode: Int) -> String? {
+        episodeRow(meta, videoId: videoId, season: season, episode: episode)?["thumbnail"].text
+    }
+
+    private func episodeRow(_ meta: JSON, videoId: String?, season: Int, episode: Int) -> JSON? {
+        let videos = meta["videos"].items
+        return videos.first { videoId != nil && $0["id"].string == videoId }
+            ?? videos.first { $0["season"].int == season && $0["episode"].int == episode }
+    }
+
+    // MARK: The file arrives
+
+    private func heard(_ id: String, _ news: PocketNews) {
+        guard let title = store.title(id) else {
+            if case .arrived(let file, _, _) = news { try? FileManager.default.removeItem(at: file) }
+            return
+        }
+        switch news {
+        case .received(let bytes, _):
+            received[id] = bytes
+        case .failed(let offline, let resuming):
+            active.remove(id)
+            if resuming, title["converted"].bool != true, title["ticket"]["url"].text != nil {
+                var waiting = title
+                waiting.state = .waiting
+                waiting.reason = nil
+                waiting["resume"] = true
+                put(waiting)
+                schedulePump()
+            } else {
+                Task { [weak self] in await self?.automatic(id, "err.downloadIncomplete", tries: offline ? 10 : 3) }
+            }
+        case .arrived(let file, let status, let length):
+            active.remove(id)
+            if status == 401 || status == 404 {
+                try? FileManager.default.removeItem(at: file)
+                if title["renewed"].isTrue {
+                    Task { [weak self] in await self?.automatic(id, "err.downloadTicketExpired") }
+                } else {
+                    var again = title
+                    again.state = .waiting
+                    again.reason = nil
+                    again["renewed"] = true
+                    put(again)
+                    schedulePump()
+                }
+                return
+            }
+            guard status == 200 || status == 206 else {
+                try? FileManager.default.removeItem(at: file)
+                Task { [weak self] in await self?.automatic(id, "err.downloadIncomplete") }
+                return
+            }
+            let whole = (try? FileManager.default.attributesOfItem(atPath: file.path(percentEncoded: false)))?[.size] as? Int ?? 0
+            // An add-on's word about the size of its file is only a word.
+            let exact = isCatalogue(title) ? 0 : title["download"]["size"].int ?? 0
+            let converted = title["converted"].bool ?? false
+            guard whole > 0,
+                  length.map({ status != 200 || $0 == whole }) ?? true,
+                  converted || exact == 0 || exact == whole else {
+                try? FileManager.default.removeItem(at: file)
+                Task { [weak self] in await self?.automatic(id, "err.downloadIncomplete") }
+                return
+            }
+            let place = store.file(title)
+            do {
+                _ = try store.prepare(id)
+                try? FileManager.default.removeItem(at: place)
+                try FileManager.default.moveItem(at: file, to: place)
+            } catch {
+                try? FileManager.default.removeItem(at: file)
+                Task { [weak self] in await self?.automatic(id, "err.downloadIncomplete") }
+                return
+            }
+            guard store.title(id) != nil else {
+                try? FileManager.default.removeItem(at: place)
+                return
+            }
+            var checking = title
+            checking.state = .checking
+            checking.reason = nil
+            checking["size"] = .number(Double(whole))
+            received[id] = whole
+            put(checking)
+            schedulePump()
+            Task { [weak self] in await self?.check(id) }
+        }
+    }
+
+    private func check(_ id: String) async {
+        guard let title = store.title(id), looking.insert(id).inserted else { return }
+        defer { looking.remove(id) }
+        let file = store.file(title)
+        let whole = await Task.detached { PocketFile.isWhole(file) }.value
+        guard store.title(id) != nil else { return }
+        guard whole else {
+            try? FileManager.default.removeItem(at: file)
+            return await automatic(id, "err.downloadIncomplete")
+        }
+        let found = await look(file)
+        guard store.title(id) != nil else { return }
+        guard let found, found.playable else {
+            try? FileManager.default.removeItem(at: store.file(title))
+            return fail(id, "err.pocketUnplayable")
+        }
+        let promised = title["promised"].double ?? 0
+        let short = promised - found.duration
+        // Some files say they are a little longer than they are, and such a one comes as long the second time.
+        let expected = promised <= 0 || short <= promised * 0.03
+            && (short <= Self.slack || abs((title["measured"].double ?? 0) - found.duration) < 2)
+        guard expected else {
+            try? FileManager.default.removeItem(at: file)
+            var again = title
+            again["measured"] = .number(found.duration)
+            put(again)
+            return await automatic(id, "err.downloadIncomplete")
+        }
+        var ready = title
+        var texts: [JSON] = []
+        let metadata = title["texts"].items
+        let folder = store.folder(of: id)
+        for (number, cues) in found.texts.enumerated() where number < metadata.count {
+            let words = PocketVTT.write(cues)
+            guard !words.isEmpty else { continue }
+            let name = "text-\(number).vtt"
+            do { try Data(words.utf8).write(to: folder.appending(path: name), options: .atomic) }
+            catch { fail(id, "err.downloadIncomplete"); return }
+            var row: [String: JSON] = ["lang": metadata[number]["lang"], "file": .string(name)]
+            if !metadata[number]["title"].isNull { row["title"] = metadata[number]["title"] }
+            if metadata[number]["forced"].isTrue { row["forced"] = true }
+            texts.append(.object(row))
+        }
+        ready["subtitles"] = .array(ready["subtitles"].items + texts)
+        ready["duration"] = .number(found.duration)
+        ready["picture"] = found.picture
+        ready.state = .ready
+        ready.reason = nil
+        ready["readyAt"] = .string(PocketServer.stamp(now()))
+        ready["tries"] = .null
+        ready["renewed"] = .null
+        ready["resume"] = .null
+        ready["measured"] = .null
+        active.remove(id)
+        // Known before the first start, or a film begun elsewhere would start over here and win as the newer one.
+        await Self.wait(seconds: placePatience) { await self.readPlace(of: ready, timeout: 5) }
+        received[id] = nil
+        guard store.title(id) != nil else { return }
+        put(ready)
+    }
+
+    private func waiting(_ id: String) async {
+        guard var title = store.title(id) else { return }
+        title.state = .waiting
+        title.reason = nil
+        received[id] = nil
+        put(title)
+    }
+
+    private func automatic(_ id: String, _ reason: String, tries most: Int = 3) async {
+        guard var title = store.title(id) else { return }
+        let tries = (title["tries"].int ?? 0) + 1
+        if tries >= most {
+            fail(id, reason)
+            return
+        }
+        title["tries"] = .number(Double(tries))
+        title.state = .waiting
+        title.reason = nil
+        received[id] = nil
+        put(title)
+        await pump()
+    }
+
+    private func fail(_ id: String, _ reason: String) {
+        guard var title = store.title(id) else { return }
+        title.state = .failed
+        title.reason = reason
+        title["resume"] = .null
+        received[id] = nil
+        active.remove(id)
+        put(title)
+        schedulePump()
+    }
+
+    // MARK: Server catch-up
+
+    /// One sending at a time, so that nothing is told twice.
+    private func sendEvents() async {
+        while let sending { await sending.value }
+        let work = Task {
+            await deliverEvents()
+            sending = nil
+        }
+        sending = work
+        await work.value
+    }
+
+    private func deliverEvents() async {
+        let snapshot = store.read("events").items
+        var at = 0
+        while at < snapshot.count {
+            let batch = snapshot[at..<min(at + 500, snapshot.count)].map { event in
+                JSON.object(["id": event["id"], "kind": event["kind"], "key": event["key"], "at": event["at"], "body": event["body"]])
+            }
+            at += batch.count
+            do {
+                let answer = try await ask("/api/progress/offline", ["events": .array(batch), "now": .string(PocketServer.stamp(now()))])
+                let answered = Set(answer["results"].items.compactMap { $0["id"].text })
+                store.change("events") { rows in
+                    .array(rows.items.filter { !answered.contains($0["id"].words) })
+                }
+                // The server has these places or something newer, so its silence about one later means that it was cleared.
+                let taken = Set(answer["results"].items.filter { ["applied", "older"].contains($0["outcome"].words) }.compactMap { $0["id"].text })
+                let places = Set(batch.filter { $0["kind"].string == "progress" && taken.contains($0["id"].words) }.map { $0["at"].words })
+                if !places.isEmpty {
+                    store.change("progress") { rows in
+                        guard case .object(let known) = rows else { return rows }
+                        return .object(known.mapValues { row in
+                            places.contains(row["updatedAt"].words) && !row["finished"].isTrue ? row.with("served", true) : row
+                        })
+                    }
+                }
+                for key in store.read("keep-progress").fields?.keys.sorted() ?? [] {
+                    let stillSpoken = store.read("events").items.contains { $0["key"].words == key }
+                    guard !stillSpoken else { continue }
+                    let used = store.titles.contains { progressKeys($0).contains(key) }
+                    if !used { store.change("progress") { rows in
+                        guard case .object(var known) = rows else { return rows }
+                        known[key] = nil
+                        return .object(known)
+                    } }
+                    store.change("keep-progress") { rows in
+                        guard case .object(var known) = rows else { return rows }
+                        known[key] = nil
+                        return .object(known)
+                    }
+                }
+            } catch {
+                return
+            }
+        }
+    }
+
+    /// The place the server knows, read just before a film of this device starts while the server is there.
+    public func refreshPlace(_ key: String) async {
+        guard !retired, let title = store.spoken(key)?.title else { return }
+        await report()
+        await readPlace(of: title, timeout: 5)
+    }
+
+    private func readPlace(of title: PocketTitle, timeout: TimeInterval = 20) async {
+        let key = title.progressKey, before = store.read("progress")[key]
+        var rows: [JSON] = [], whole = true
+        for asked in Set([key, "file:" + title.path]) {
+            guard let row = try? await ask("/api/progress/" + Self.encoded(asked), timeout: timeout) else { whole = false; continue }
+            if !row.isNull { rows.append(row) }
+        }
+        guard store.title(title.id) != nil else { return }
+        let row = rows.max { $0["updatedAt"].words < $1["updatedAt"].words }
+        let mine = progressKeys(title)
+        let told = store.read("events").items.filter { mine.contains($0["key"].words) }.map { $0["at"].words }.max(), waits = told != nil
+        store.change("progress") { rows in
+            let known = rows.isObject ? rows : .object([:])
+            // What was watched here meanwhile is newer than the answer.
+            guard known[key] == before else { return known }
+            if let row {
+                // The server has not heard yet what was done here after this place.
+                if let told, row["updatedAt"].words < told { return known }
+                return row["updatedAt"].words >= before["updatedAt"].words || before["served"].isTrue && !waits
+                    ? known.with(key, row.with("key", .string(key)).with("served", true)) : known
+            }
+            // The server had it and has it no more: it was finished or cleared elsewhere.
+            guard whole, before["served"].isTrue, !waits, case .object(var left) = known else { return known }
+            left[key] = nil
+            return .object(left)
+        }
+    }
+
+    /// The account and what surrounds the films. Read whenever the server is there.
+    public func readServer() async throws {
+        let account = try await ask("/api/auth/me")
+        guard mine(account) else { throw Stranger() }
+        store.write("account", account)
+        store.forgetReplaced(by: account)
+        store.write("settings", try await ask("/api/settings"))
+        store.write("libraries", try await ask("/api/libraries"))
+        for name in ["languages", "views"] {
+            if let value = try? await ask("/api/" + name) { store.write(name, value) }
+        }
+    }
+
+    // MARK: Helpers
+
+    /// Lets the work go on by itself when it takes longer.
+    public static func wait(seconds: Double, for work: @escaping @MainActor () async -> Void) async {
+        await withCheckedContinuation { waiting in
+            var waits = true
+            let go = { if waits { waits = false; waiting.resume() } }
+            Task { @MainActor in await work(); go() }
+            Task { @MainActor in try? await Task.sleep(for: .seconds(seconds)); go() }
+        }
+    }
+
+    private struct Gone: Error {}
+    /// Somebody else is signed in now, and this device's things of one account are none of theirs.
+    private struct Stranger: Error {}
+
+    /// Another account came. What the system already carries still arrives, nothing new is asked for.
+    public func retire() {
+        retired = true
+        later?.cancel()
+        later = nil
+    }
+
+    private func mine(_ account: JSON) -> Bool {
+        let known = store.read("account")["id"]
+        return known.isNull || known == account["id"]
+    }
+
+    /// The session cookie belongs to whoever is signed in, so after every change of it the server is asked who that is.
+    private func session() async throws -> Int {
+        guard !retired else { throw Stranger() }
+        let now = client.cookiesTurn
+        guard now != turn else { return now }
+        guard mine(try await client.json("/api/auth/me", turn: now)), !retired else { throw Stranger() }
+        turn = now
+        return now
+    }
+
+    private func ask(_ path: String, _ body: JSON? = nil, timeout: TimeInterval = 20) async throws -> JSON {
+        try await client.json(path, body, timeout: timeout, turn: try await session())
+    }
+
+    private func bytes(_ path: String, timeout: TimeInterval = 20) async throws -> Data {
+        try await client.data(path, timeout: timeout, turn: try await session())
+    }
+
+    private func alive(_ id: String) -> Bool { store.title(id) != nil }
+
+    private func put(_ title: PocketTitle) {
+        store.put(title)
+        titles = store.titles
+    }
+
+    private func retry(_ title: PocketTitle) -> PocketTitle {
+        var retry = title
+        retry.state = .waiting
+        retry.reason = nil
+        retry["tries"] = .null
+        retry["renewed"] = .null
+        retry["resume"] = .null
+        return retry
+    }
+
+    private func isCatalogue(_ title: PocketTitle) -> Bool { title.isCatalogue }
+    private func isLibrary(_ title: PocketTitle) -> Bool { title["wish"]["kind"].string == "library" }
+
+    private func progressKeys(_ title: PocketTitle) -> Set<String> {
+        var keys: Set<String> = [title.progressKey, "file:" + title.path]
+        if let (type, id) = title.subject { keys.insert(type + ":" + id) }
+        return keys
+    }
+
+    private func showName(_ title: PocketTitle) -> String? {
+        guard title.episode != nil else { return nil }
+        return title.showFolder?["catalogName"].text ?? title.showFolder?["label"].text ?? title.showFolder?["name"].text
+    }
+
+    static func encoded(_ words: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-_.~")
+        return words.addingPercentEncoding(withAllowedCharacters: allowed) ?? words
+    }
+
+    private static func parts(_ parts: String...) -> String {
+        parts.map { "/" + encoded($0) }.joined()
+    }
+
+    private static func join(_ first: String, _ second: String) -> String {
+        first.isEmpty ? second : first + "/" + second
+    }
+
+    private static func safeName(_ value: String) -> String {
+        let forbidden = CharacterSet(charactersIn: "\u{00}\u{01}\u{02}\u{03}\u{04}\u{05}\u{06}\u{07}\u{08}\u{09}\u{0a}\u{0b}\u{0c}\u{0d}\u{0e}\u{0f}\u{10}\u{11}\u{12}\u{13}\u{14}\u{15}\u{16}\u{17}\u{18}\u{19}\u{1a}\u{1b}\u{1c}\u{1d}\u{1e}\u{1f}/:*?\"<>|\\")
+        let cleaned = value.precomposedStringWithCanonicalMapping
+            .components(separatedBy: forbidden).joined(separator: " ")
+            .split(whereSeparator: \.isWhitespace).filter { !$0.allSatisfy { $0 == "." } }.joined(separator: " ")
+            .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return String(cleaned.prefix(150)).trimmingCharacters(in: .whitespaces).nonEmpty ?? "video"
+    }
+
+    private func isVideo(_ path: String) -> Bool {
+        let suffix = path.split(separator: ".").last.map { $0.lowercased() } ?? ""
+        return ["mkv", "mp4", "avi", "m4v", "mov", "webm", "ts", "m2ts", "wmv", "flv", "mpg", "mpeg"].contains(suffix)
+    }
+
+    private func subtitles(_ listed: [JSON]) -> [JSON] {
+        let raw = Preferences(answer: store.read("settings")).raw
+        let wanted = [raw["subtitleLanguage"].words, raw["secondSubtitleLanguage"].words]
+            .compactMap(languageCode)
+            .reduce(into: [String]()) { rows, code in if !rows.contains(code) { rows.append(code) } }
+        var picked: [JSON] = []
+        var used = Set<Int>()
+        for code in wanted {
+            if let (index, row) = listed.enumerated().first(where: { !used.contains($0.offset) && languageCode($0.element["lang"].words) == code }) {
+                used.insert(index)
+                picked.append(row)
+            }
+        }
+        return picked
+    }
+
+    private func languageCode(_ raw: String?) -> String? {
+        guard let short = raw?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            .split(whereSeparator: { $0 == "-" || $0 == "_" }).first.map(String.init), short != "none" else { return nil }
+        let known = ["cz": "cs", "ces": "cs", "cze": "cs", "czech": "cs", "eng": "en", "english": "en",
+                     "ger": "de", "deu": "de", "german": "de", "deutsch": "de", "spa": "es", "spanish": "es", "espanol": "es",
+                     "fre": "fr", "fra": "fr", "french": "fr", "francais": "fr", "ita": "it", "italian": "it",
+                     "pol": "pl", "polish": "pl", "por": "pt", "portuguese": "pt", "rus": "ru", "russian": "ru",
+                     "slo": "sk", "slk": "sk", "slovak": "sk", "ukr": "uk", "ukrainian": "uk"]
+        if let code = known[short] { return code }
+        return Locale.LanguageCode(short).identifier(.alpha2)?.lowercased() ?? short
+    }
+}
+
+private extension JSON {
+    var idText: String? { self == .null ? nil : words }
+}
+
+private extension String {
+    var nonEmpty: String? {
+        let value = trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+}

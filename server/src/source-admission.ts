@@ -431,8 +431,8 @@ const availableProviderKeys = (
 
   if (kinds.has("mediaServerOriginal")
     && (operation === "play"
-      || operation === "downloadToDevice"
-      || (operation === "downloadToLibrary" && template === "rules" && mayDownloadToLibrary(context.viewer)))) {
+      || (template === "rules" && operation === "downloadToLibrary" && mayDownloadToLibrary(context.viewer))
+      || (template === "rules" && operation === "downloadToDevice" && mayDownloadToDevice(context.viewer)))) {
     for (const library of [...context.remoteLibraries].sort((left, right) => left.order - right.order)) {
       if (remoteLibraryVisibleTo(context.mediaConnections, library, viewer)) {
         keys.push(`remote:${library.id}`);

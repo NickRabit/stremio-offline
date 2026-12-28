@@ -80,7 +80,7 @@ draws its own windows (`WindowXML`). They are the largest part of the work.
 
 1. Server address, typed with Kodi's keyboard. The add-on asks `GET /api/status`
    and says plainly when nothing answers.
-2. An eight-character code with a QR code beside it. The phone opens
+2. An eight-character code under its QR code. The phone opens
    `<server>/?pair=<code>` and the person approves the box there.
 3. A name and password are the fallback.
 

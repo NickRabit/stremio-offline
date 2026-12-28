@@ -44,7 +44,8 @@ import cz.stremiooffline.tv.party.PartyNotice
 import cz.stremiooffline.tv.party.PartyRoom
 import cz.stremiooffline.tv.ui.catalog.PanelOption
 import cz.stremiooffline.tv.ui.catalog.SidePanel
-import cz.stremiooffline.tv.ui.components.QrCode
+import cz.stremiooffline.tv.ui.components.ScanBlock
+import cz.stremiooffline.tv.ui.components.ScanNote
 import cz.stremiooffline.tv.ui.components.outlineIcon
 import cz.stremiooffline.tv.ui.shell.Hint
 import cz.stremiooffline.tv.ui.signin.messageRes
@@ -158,29 +159,18 @@ private fun PartyPanel(seat: PartySeat, party: PartyDto, room: PartyRoom, link: 
   ) {
     if (otherCut) Note(stringResource(R.string.party_other_cut))
     if (party.canInvite) {
-      Note(stringResource(R.string.party_invite_hint))
       val code = room.code?.value
       if (code != null && left > 0) {
-        Row(
-          Modifier.readable(first).padding(10.dp),
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(16.dp),
-        ) {
-          QrCode(link(code), Modifier.size(124.dp).testTag(TagPartyQr))
-          Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-              code.chunked(4).joinToString("\n"),
-              color = Tokens.Text,
-              fontSize = 24.sp,
-              lineHeight = 30.sp,
-              fontWeight = FontWeight.ExtraBold,
-              letterSpacing = 3.sp,
-              modifier = Modifier.testTag(TagPartyCode),
-            )
-            Note(stringResource(R.string.party_code_valid, playbackClock(left.toDouble())))
-          }
-        }
+        ScanBlock(
+          lead = stringResource(R.string.party_invite_hint),
+          link = link(code),
+          code = code.chunked(4).joinToString(" "),
+          pictureTag = TagPartyQr,
+          codeTag = TagPartyCode,
+          modifier = Modifier.readable(first).padding(10.dp),
+        ) { ScanNote(stringResource(R.string.party_code_valid, playbackClock(left.toDouble()))) }
       } else {
+        Note(stringResource(R.string.party_invite_hint))
         PanelOption(
           text = stringResource(R.string.party_new_code),
           onClick = { scope.launch { room.renewCode() } },

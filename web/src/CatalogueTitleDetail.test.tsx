@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { CatalogueTitleDetail, catalogueStreamId, type CatalogueDetailTarget, type CatalogueTitleDetailProps } from "./CatalogueTitleDetail";
 import { ChildModeProvider } from "./child-mode";
+import { DEVICE_ROOT } from "./device-library";
+import { listenToPocket } from "./pocket";
 import { setLocale, t } from "./i18n";
 import { clearSeasonRatingsCache } from "./episode-ratings";
 import { clearTitleExtras } from "./title-extras";
@@ -920,6 +922,35 @@ describe("CatalogueTitleDetail series", () => {
     await click(playButton());
     expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "a1" }),
       expect.objectContaining({ season: 1, episode: 2, videoId: "tt-series:1:2" }), false);
+  });
+
+  it("offers no copy of the episode just left when the device answers late", async () => {
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    const copy = { status: 200, body: JSON.stringify([{ sourceId: `${DEVICE_ROOT}/one`, kind: "library", playable: true, localPath: `${DEVICE_ROOT}/One.mp4` }]) };
+    let late = false;
+    const answers: Array<(value: unknown) => void> = [];
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: {
+      stremioOffline: { postMessage: () => undefined },
+      stremioPocket: { postMessage: (message: { address: string }) => late && message.address.includes("%3A1%3A1")
+        ? new Promise((resolve) => { answers.push(resolve); }) : Promise.resolve({ status: 200, body: "[]" }) },
+    } } });
+    const stop = listenToPocket();
+    try {
+      const { onPlay } = await render({ target: { type: "series", id: "tt-series", name: "A show", initialMeta: series(videos) }, continueEpisode: { season: 1, episode: 1 } });
+      await until(() => !playButton().disabled);
+      late = true;
+      await act(async () => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: [{ id: "one", path: "One.mp4", name: "One", state: "ready", received: 1 }] })); });
+      await until(() => answers.length > 0);
+      await click(episodeRows()[1]!);
+      for (const answer of answers) answer(copy);
+      await flush();
+      await until(() => !playButton().disabled);
+      await click(playButton());
+      expect(onPlay).toHaveBeenCalledWith(expect.objectContaining({ sourceId: "a1" }), expect.objectContaining({ season: 1, episode: 2 }), false);
+    } finally {
+      stop();
+      Reflect.deleteProperty(window, "webkit");
+    }
   });
 
   it("keeps the episode it opened on when the progress list changes underneath", async () => {

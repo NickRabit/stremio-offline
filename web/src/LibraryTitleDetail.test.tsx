@@ -9,6 +9,7 @@ import type { LibrarySourceGroup } from "./library-sources";
 import type { GalleryImage } from "./gallery-images";
 import { sourceIdentity } from "./library-detail-sources";
 import { setLocale } from "./i18n";
+import { listenToPocket } from "./pocket";
 import type { Inspection, MediaServerProvider, SourceProfile, Stream, TitleStatusAnswer, Track } from "./types";
 
 const poster = (url: string): GalleryImage => ({ url, label: "Poster", shape: "poster", kind: "poster" });
@@ -991,6 +992,39 @@ describe("LibraryTitleDetail device download", () => {
     expect(deviceButton()!.disabled).toBe(true);
     rerender({ sources: [{ ...local, capabilities: capabilities(true) }], onDownloadToDevice });
     expect(deviceButton()).not.toBeNull();
+  });
+
+  it("follows the pocket state of the selected file and removes a ready one through the same action", async () => {
+    const postMessage = vi.fn();
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage } } } });
+    const stop = listenToPocket();
+    const pocketDeviceButton = () => [...host.querySelectorAll<HTMLButtonElement>(".library-detail-actions button")]
+      .find((button) => ["Saving to this device…", "Remove from this device", "Save to this device"].includes(button.getAttribute("aria-label") ?? ""))!;
+    const say = (state: "loading" | "ready") => act(() => {
+      window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: [{
+        id: "pocket-heat", path: "Films/Heat.mkv", name: "Heat", state, received: 10, size: 20,
+      }] }));
+    });
+    try {
+      say("loading");
+      render({
+        sources: [local], onDownloadToDevice: vi.fn(), onSaveToLibrary: vi.fn(), onSaveElsewhere: vi.fn(),
+        saveSupported: () => false,
+      });
+      expect(pocketDeviceButton().disabled).toBe(true);
+      expect(pocketDeviceButton().getAttribute("aria-label")).toBe("Saving to this device…");
+      expect(host.querySelector<HTMLButtonElement>(".library-detail-save .split-button-toggle")!.disabled).toBe(false);
+      say("ready");
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      expect(pocketDeviceButton().getAttribute("aria-label")).toBe("Remove from this device");
+      await act(async () => { pocketDeviceButton().click(); await Promise.resolve(); });
+      expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["pocket-heat"] });
+    } finally {
+      stop();
+      Reflect.deleteProperty(window, "webkit");
+      vi.unstubAllGlobals();
+    }
   });
 });
 

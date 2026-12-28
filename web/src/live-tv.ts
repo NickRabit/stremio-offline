@@ -1,4 +1,5 @@
 import { api } from "./api";
+import { isDeviceStream } from "./device-library";
 import type { LiveTarget, LiveTitle, Stream } from "./types";
 
 export interface TvRequest {
@@ -17,7 +18,9 @@ export interface TvRequest {
  *  anything else is its title with the row as the preferred source. */
 export function tvRequest(stream: Stream | null | undefined, named: LiveTitle | null): TvRequest | null {
   if (!stream) return null;
-  if (stream.localPath) return { title: { kind: "file", path: stream.localPath } };
+  // A television sees the server's copies; the one in this device stands for its title.
+  const here = isDeviceStream(stream);
+  if (stream.localPath && !here) return { title: { kind: "file", path: stream.localPath } };
   const remote = stream.remoteItem;
   const title = named ?? (remote ? { kind: "remote" as const, libraryId: remote.libraryId, itemId: remote.itemId } : null);
   return title && { title, ...(stream.stableKey ? { source: stream.stableKey } : {}) };
@@ -34,7 +37,7 @@ export function namedTitle(ref: { type: string; id: string } | null | undefined)
 
 /** A title a party can be about: the named one whatever row plays it, with the file to fall back on. */
 export function partyTitle(stream: Stream, ask: (stream: Stream) => TvRequest | null): (TvRequest & { fallback?: LiveTitle }) | null {
-  if (!stream.localPath) return ask(stream);
+  if (!stream.localPath || isDeviceStream(stream)) return ask(stream);
   const file = { kind: "file" as const, path: stream.localPath };
   const { localPath: _file, ...row } = stream;
   const named = ask(row as Stream);

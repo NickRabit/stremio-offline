@@ -198,6 +198,17 @@ export function peopleInStripOrder(people: TitlePerson[]): TitlePerson[] {
 
 /** Cast, crew, videos, film series and similar titles under the actions. Nothing while there is
  *  nothing to show, and never an error: a failed read looks the same as an empty one. */
+function PersonCard({ person }: { person: TitlePerson }) {
+  const { t: translate } = useI18n();
+  return <>
+    <PersonFace name={person.name} photo={person.photo}/>
+    <strong>{person.name}</strong>
+    {person.role === "cast"
+      ? person.character ? <small>{person.character}</small> : null
+      : <small>{translate(`detail.role.${person.role}`)}</small>}
+  </>;
+}
+
 export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = false, onTrailer, remoteFirst = false, titleName, currentTitle }: {
   extras: TitleExtras | null;
   loading: boolean;
@@ -212,8 +223,8 @@ export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = fals
 }) {
   const { t: translate } = useI18n();
   const actions = useContext(TitleExtrasActions);
-  const { child } = useChildMode();
-  if (child) return null;
+  const { child, pocket } = useChildMode();
+  if (child && (!pocket || loading)) return null;
   if (loading) return <section className="title-extras" aria-busy="true">
     <div className="extras-row extras-skeleton">
       <h3>{translate("detail.people")} <small>{translate("detail.peopleHint")}</small></h3>
@@ -263,7 +274,13 @@ export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = fals
     else onTrailer?.(action.trailer);
   };
   return <section className="title-extras">
-    {people.length > 0 && <div className="extras-row">
+    {people.length > 0 && pocket && <div className="extras-row">
+      <h3>{translate("detail.people")}</h3>
+      <ExtrasStrip>{strip.map((person, index) => <div className="person" key={`${person.name}:${person.role}:${index}`}>
+        <PersonCard person={person}/>
+      </div>)}</ExtrasStrip>
+    </div>}
+    {people.length > 0 && !pocket && <div className="extras-row">
       <h3>{translate("detail.people")} <small>{translate(strip.some((person) => person.id != null) ? "person.hint" : "detail.peopleHint")}</small></h3>
       <ExtrasStrip>{strip.map((person, index) => <button type="button" className="person" key={`${person.name}:${person.role}:${index}`}
         title={translate(person.id != null ? "person.label" : "detail.searchPerson", { name: person.name })} onClick={() => {
@@ -271,11 +288,7 @@ export function TitleExtrasRows({ extras, loading, filmSeries, secureMode = fals
           if (titleName) actions.searchPerson(target, titleName);
           else actions.searchPerson(target);
         }}>
-        <PersonFace name={person.name} photo={person.photo}/>
-        <strong>{person.name}</strong>
-        {person.role === "cast"
-          ? person.character ? <small>{person.character}</small> : null
-          : <small>{translate(`detail.role.${person.role}`)}</small>}
+        <PersonCard person={person}/>
       </button>)}</ExtrasStrip>
     </div>}
     {videos.length > 0 && <div className="extras-row">

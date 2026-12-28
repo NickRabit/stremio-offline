@@ -1,0 +1,71 @@
+name: TestFlight
+
+# Sends the apps for iPhone, iPad and Apple TV to TestFlight with every release tag. The devices
+# then update by themselves. Without the Apple secrets the tag passes and nothing is sent.
+# See docs/apple-testflight.md.
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to send (vMAJOR.MINOR.PATCH)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testflight-${{ inputs.tag || github.ref_name }}
+
+jobs:
+  send:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [ios, tvos]
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      READY: ${{ secrets.APPLE_API_KEY != '' && secrets.APPLE_API_KEY_ID != '' && secrets.APPLE_API_ISSUER_ID != '' && secrets.APPLE_TEAM_ID != '' }}
+    steps:
+      - name: Say that nothing is sent
+        if: env.READY != 'true'
+        run: echo "::notice::No App Store Connect key is set, so nothing goes to TestFlight."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.READY == 'true'
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The key is only for what main holds.
+      - name: Check the tag
+        if: env.READY == 'true'
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::'$TAG' is not vMAJOR.MINOR.PATCH"; exit 1; }
+          git fetch --force origin main:refs/remotes/origin/main
+          git merge-base --is-ancestor "refs/tags/$TAG^{commit}" origin/main || { echo "::error::$TAG is not on main"; exit 1; }
+          git checkout --quiet "refs/tags/$TAG"
+          node scripts/check-versions.mjs "$TAG"
+      # The phone app carries the web in itself, for when the server is not there.
+      - name: Build the web
+        if: env.READY == 'true' && matrix.app == 'ios'
+        run: npm ci && npm run build
+      - name: Build and send
+        if: env.READY == 'true'
+        env:
+          APP: ${{ matrix.app }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          export APPLE_API_KEY_PATH="$RUNNER_TEMP/key.p8"
+          trap 'rm -f "$APPLE_API_KEY_PATH"' EXIT
+          (umask 077; printf '%s\n' "$APPLE_API_KEY" > "$APPLE_API_KEY_PATH")
+          unset APPLE_API_KEY
+          scripts/testflight.sh "$APP"

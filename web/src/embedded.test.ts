@@ -40,6 +40,18 @@ describe("embedded app bridge", () => {
     expect(postMessage).toHaveBeenCalledWith(viewMessage);
   });
 
+  it("sends a pocket keep as a list and a drop as ids", () => {
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/0.9.18" });
+    const postMessage = vi.fn();
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage } } } });
+    tellApp({ type: "keep", titles: [{ kind: "library", path: "Films/Sintel.mp4" }] });
+    tellApp({ type: "drop", ids: ["one", "two"] });
+    expect(postMessage.mock.calls.map(([message]) => message)).toEqual([
+      { type: "keep", titles: [{ kind: "library", path: "Films/Sintel.mp4" }] },
+      { type: "drop", ids: ["one", "two"] },
+    ]);
+  });
+
   it("names the strongest thing over the page, and says it only when it changes", () => {
     vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/0.9.18" });
     const postMessage = vi.fn();

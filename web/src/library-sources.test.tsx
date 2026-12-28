@@ -3,7 +3,9 @@ import { act } from "react";
 import { flushSync } from "react-dom";
 import { createRoot, type Root } from "react-dom/client";
 import { useLibrarySources, librarySourceEntries, librarySourceRows, librarySourceChoices, ORIGIN_SOURCE, ADDONS_DISCOVERY, LIBRARIES_DISCOVERY, type LibrarySourcesOptions, type LibrarySourcesState, type LibrarySourceGroup } from "./library-sources";
+import { DEVICE_ROOT } from "./device-library";
 import { setLocale } from "./i18n";
+import { listenToPocket } from "./pocket";
 import type { CatalogueRef } from "./title-enrichment";
 import type { RemoteLibrary, Stream } from "./types";
 
@@ -119,6 +121,49 @@ const mountSubscriber = () => {
 };
 const groupsOf = (kind: LibrarySourceGroup["kind"]) => (latest?.groups ?? []).filter((group) => group.kind === kind);
 const ids = (streams: Stream[]) => streams.map((row) => row.sourceId).sort();
+
+describe("the copy in this device", () => {
+  it("is offered when the server could not say what it has", async () => {
+    copies = [];
+    localCopies = () => json({ error: "away" }, 503);
+    await render({ open: true });
+    expect(latest!.groups.find((group) => group.key === "local")!.status).toBe("error");
+    copies = [stream(`${DEVICE_ROOT}/a`, { kind: "library", localPath: `${DEVICE_ROOT}/One.mp4` })];
+    await say([{ id: "a", path: "One.mp4", name: "One", state: "ready", received: 1 }]);
+    await flush();
+    expect(latest!.groups.find((group) => group.key === "local")).toMatchObject({ status: "loaded", streams: [{ sourceId: `${DEVICE_ROOT}/a` }] });
+    localCopies = () => json([stream("local-1", { kind: "library", localPath: "Films/One.mp4" })]);
+    await act(async () => { latest!.renew(); });
+    await flush();
+    expect(latest!.groups.find((group) => group.key === "local")!.streams.map((entry) => entry.sourceId)).toEqual([`${DEVICE_ROOT}/a`, "local-1"]);
+  });
+
+  const say = (titles: unknown) => act(async () => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles })); });
+  let copies: Stream[];
+  let stop = () => undefined as void;
+  beforeEach(() => {
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    copies = [stream(`${DEVICE_ROOT}/a`, { kind: "library", localPath: `${DEVICE_ROOT}/One.mp4` })];
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: {
+      stremioOffline: { postMessage: () => undefined },
+      stremioPocket: { postMessage: async () => ({ status: 200, body: JSON.stringify(copies) }) },
+    } } });
+    stop = listenToPocket();
+  });
+  afterEach(() => { stop(); Reflect.deleteProperty(window, "webkit"); });
+
+  it("comes and goes with the file while the sources are listed", async () => {
+    await say([{ id: "a", path: "One.mp4", name: "One", state: "ready", received: 1 }]);
+    await render({ open: true });
+    const listed = () => latest!.groups.find((group) => group.key === "local")!.streams.map((entry) => entry.sourceId);
+    expect(listed()).toEqual([`${DEVICE_ROOT}/a`, "local-1"]);
+    copies = [];
+    await say([]);
+    await flush();
+    expect(listed()).toEqual(["local-1"]);
+    expect(calls.local).toHaveLength(1);
+  });
+});
 
 describe("useLibrarySources", () => {
   it("reads nothing at all until the chooser opens", async () => {

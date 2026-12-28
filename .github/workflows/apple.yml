@@ -1,0 +1,56 @@
+# The apps for iPhone, iPad and Apple TV: the tests of what they share and an unsigned build of each,
+# made the same way as for TestFlight. The generated colours and texts are checked in ci.yml.
+name: Apple apps
+
+on:
+  pull_request:
+    paths:
+      - "apple-core/**"
+      - "apple-tv/**"
+      - "ios/**"
+      - "scripts/testflight.sh"
+      - ".github/workflows/apple.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apple-core/**"
+      - "apple-tv/**"
+      - "ios/**"
+      - "scripts/testflight.sh"
+      - ".github/workflows/apple.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  # One job after another on one machine: GitHub often has no second one free.
+  apps:
+    name: Apple apps
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+          cache: npm
+      - name: Test what the apps share
+        run: swift test
+        working-directory: apple-core
+      - name: Test the phone app
+        if: ${{ !cancelled() }}
+        run: swift test
+        working-directory: ios/Phone
+      - name: Build for Apple TV
+        if: ${{ !cancelled() }}
+        run: scripts/testflight.sh tvos archive
+      # The phone app carries the web in itself, for when the server is not there.
+      - name: Build for iPhone and iPad
+        if: ${{ !cancelled() }}
+        run: npm ci && npm run build && scripts/testflight.sh ios archive

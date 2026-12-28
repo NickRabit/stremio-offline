@@ -86,6 +86,13 @@ describe("childRefuses", () => {
     expect(childRefuses(method, path, true)).toBe(false);
   });
 
+  it("lets the phone app read what it keeps about a title, and nothing more", () => {
+    expect(childRefuses("GET", "/api/meta/series/tt1", false, true)).toBe(false);
+    expect(childRefuses("GET", "/api/meta/series/tt1/extras", false, true)).toBe(false);
+    expect(childRefuses("GET", "/api/meta/series/tt1/film-series", false, true)).toBe(true);
+    expect(childRefuses("GET", "/api/search", false, true)).toBe(true);
+  });
+
   it("distinguishes the singular subtitle route from the addon subtitle list", () => {
     expect(childRefuses("GET", "/api/subtitle/x", false)).toBe(false);
     expect(childRefuses("GET", "/api/subtitles/movie/tt1", false)).toBe(true);

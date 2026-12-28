@@ -53,6 +53,7 @@ flowchart LR
         DESK["Desktop app"]
         TV["Android TV"]
         KODI["Kodi"]
+        PHONE["iPhone, iPad<br/>saved films"]
         PRIV["Stremio, Nuvio<br/>private addon link"]
     end
     PROXY["Reverse proxy<br/>HTTPS"]
@@ -252,6 +253,14 @@ every signed-in account that knows it.
 What remains: the data folder and the server's own backups hold addon addresses
 and the vault with its key. Whoever can read them has the secrets. Kodi keeps its
 cookie in an ordinary file of its profile, readable by other Kodi add-ons.
+
+- The app for iPhone and iPad keeps its session in the Keychain of the device. Films saved in
+  it belong to one account and stay out of the iCloud backup:
+  [`PocketTests.swift`](../ios/Phone/Tests/OfflinePhoneTests/PocketTests.swift) "testAnotherAccountOnTheSameDeviceSeesNothing",
+  [`EntranceTests.swift`](../ios/Phone/Tests/OfflinePhoneTests/EntranceTests.swift) "testFilmsOfTheAccountBeforeAreNobodysBeforeANewSessionIsStored".
+
+What remains: a film already in the device keeps playing after an
+administrator took the right to it away, until somebody removes it from the device.
 
 ### A malicious manifest or answer
 

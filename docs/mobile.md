@@ -62,7 +62,8 @@ an open menu or dialog first and then return through the pages of the app.
 
 Adding the app to your Home Screen does not copy your library to the device.
 Downloads saved to the library remain on your NAS or Docker host, and playback
-still requires a connection to it.
+still requires a connection to it. The [app for iPhone and iPad](ios-app.md) can
+save films into the device and play them without the server.
 
 At home, use the server's local network address. For access away from home,
 follow the [security guidance](../README.md#security) and use a VPN or an HTTPS

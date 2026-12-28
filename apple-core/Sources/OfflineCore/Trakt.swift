@@ -195,7 +195,7 @@ public final class TraktModel: ChoiceModel {
         }
         switch connection {
         case "pending":
-            return [.says(texts("trakt_code_lead"), .quiet), ChoiceRow(id: "code", kind: .code, text: pending["userCode"].words, under: pending["verificationUrl"].words), .says(texts("trakt_waiting"), .quiet),
+            return [ChoiceRow(id: "code", kind: .code, text: pending["userCode"].words, under: pending["verificationUrl"].words, lead: texts("trakt_code_lead"), after: texts("trakt_waiting")),
                     .button("cancel", texts("common_cancel"), enabled: !busy, main: false) { [self] in cancel() }]
         case "denied", "expired", "failed": return [.says(texts("trakt_" + connection), .wrong), start]
         default: break
