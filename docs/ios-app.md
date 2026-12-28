@@ -77,7 +77,8 @@ items or a whole folder, and from a catalogue a season or a whole show.
 - It is the same right as saving a file to a device on the web. An administrator gives it to an
   account, and child accounts can't save.
 - What the iPhone can't open as it is, an MKV for example, the server repacks on the way. The
-  picture stays the same and the sound is converted when needed.
+  picture stays the same and the sound is converted when needed. Such a copy has one sound track,
+  the one in your language. The other languages stay on the server.
 - Films are saved over Wi-Fi only. **Save over mobile data too** in **Downloads** changes that.
 - Saving goes on with the phone locked. If you throw the app out of the app switcher, it stops
   and goes on when you open the app again.

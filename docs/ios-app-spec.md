@@ -228,7 +228,13 @@ The first of the rules below, for a show the catalogue knows.
   is open.
 - A watched episode goes 24 hours after its end, or after it was last played. Only marked titles
   go. One asked for by hand loses the mark, one removed by hand is remembered and not fetched again.
-- An episode no source was found for rests for six hours, one that did not fit for one hour.
+- An episode is known by its show, season and number, not by its file. One that is here from another
+  source, in another version or saved by hand is not fetched again, also when the show goes by more ids.
+- What the person asked for is theirs whatever the rule does with it later. One taken out by hand does not
+  come back, and neither does the other episode of the same file.
+- An episode that was only opened moves the place. What lies before it stays here until it is finished or marked.
+- An episode no source was found for rests for six hours, one that did not fit for one hour. Other failures rest
+  six hours and then twice as long each time, a week at the most, and a file this device cannot play rests for a week.
 - Two episodes in one file leave together.
 - The web shows it only when the app says it can do it (the event `stremio-offline-pocket-next`).
 
