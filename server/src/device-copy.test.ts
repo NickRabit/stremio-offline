@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import test from "node:test";
 import {
   DeviceConversionLimiter,
@@ -216,7 +217,7 @@ test("local conversion input is absolute, pinned by demuxer, and has no network 
     path: "/library/Show/Episode.mkv",
   });
   assert.deepEqual(args, [
-    "-f", "matroska", "-protocol_whitelist", "file,pipe", "-i", "/library/Show/Episode.mkv",
+    "-f", "matroska", "-protocol_whitelist", "file,pipe", "-i", resolve("/library/Show/Episode.mkv"),
   ]);
   assert.throws(() => deviceCopyInput(info({ container: "hls" }), { kind: "local", path: "/library/Film.mkv" }));
   assert.deepEqual(deviceCopyInput(info({ container: "matroska,webm" }), { kind: "remote", url: "http://127.0.0.1/api/media/1" }),
