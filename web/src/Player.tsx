@@ -9,7 +9,7 @@ import { ApiError, api, describeError, guardChildRequest, styledSubtitleUrl, sub
 import { useChildMode } from "./child-mode";
 import { useDialogFocus } from "./dialog-focus";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
-import { pickOnlineTracks, type OnlineChoice } from "./online-playback";
+import { pickOnlineTracks, sameTrack } from "./online-playback";
 import { sidecarFrom, styledSidecarOf, watchSidecar } from "./player-sidecar";
 import { styledSubtitlesSupported } from "./ass-canvas";
 import { StyledSubtitles } from "./StyledSubtitles";
@@ -563,7 +563,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const leavingRef = useRef<Promise<void> | null>(null);
   const onlineFailedRef = useRef<(failure: ProtectedFailure) => void>(() => undefined);
   /** The tracks an online film plays with, for the playback that takes over from a lost one. */
-  const onlineChoiceRef = useRef<Partial<OnlineChoice>>({});
+  const onlineChoiceRef = useRef<{ audio?: Track; subtitle?: Track | null }>({});
   /** Bumped by every attach, so one still waiting for hls.js knows a later one replaced it. */
   const attachSeqRef = useRef(0);
   const sessionRef = useRef<string | null>(null);
@@ -1174,10 +1174,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         addonLanguages: addonSubtitles.flatMap((item) => item.lang ?? []),
       });
       const auto = autoSubtitleRef.current;
-      spoken = kept.audioTrack !== undefined && audio[kept.audioTrack] ? kept.audioTrack : own.audioTrack;
+      spoken = (kept.audio && sameTrack(audio, kept.audio)) ?? own.audioTrack;
       if (spoken !== audioTrack) engine.selectAudio(spoken);
-      const wanted = auto ? own.subtitleTrack : kept.subtitleTrack ?? null;
-      shown = wanted !== null && subtitles[wanted] ? wanted : null;
+      shown = auto ? own.subtitleTrack : (kept.subtitle && sameTrack(subtitles, kept.subtitle)) ?? null;
       engine.selectSubtitle(shown);
       if (auto) setAddonSubtitle((held) => shown !== null ? null : held ?? (subtitlePreferenceRef.current === null ? null : pickAddonSubtitle(
         addonSubtitles, subtitlePreferenceRef.current ?? subtitleLanguage,
@@ -1928,7 +1927,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   };
   skipBackRef.current = skipBack;
 
-  const restartHere = (autoplay: boolean) => seekTo(timeRef.current, true, autoplay);
+  // Until the film is loaded the clock still says zero, not where it was to start.
+  const restartHere = (autoplay: boolean) => seekTo(directStartRef.current || timeRef.current, true, autoplay);
 
   const sessionGone = async () => {
     const id = sessionRef.current;
@@ -2055,7 +2055,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (subtitle !== null) subtitlePreferenceRef.current = language ?? subtitlePreferenceRef.current;
       onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
       protectedRef.current?.selectSubtitle(subtitle);
-      onlineChoiceRef.current = { ...onlineChoiceRef.current, subtitleTrack: subtitle };
+      onlineChoiceRef.current = { ...onlineChoiceRef.current, subtitle: subtitle === null ? null : currentSessionRef.current.subtitleTracks[subtitle] };
       setSession((current) => current?.id === id ? { ...current, subtitleTrack: subtitle } : current);
       return;
     }
@@ -2135,7 +2135,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       protectedRef.current?.selectAudio(audio);
       audioPreferenceRef.current = online.audioTracks[audio].language ?? audioPreferenceRef.current;
       onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
-      onlineChoiceRef.current = { ...onlineChoiceRef.current, audioTrack: audio };
+      onlineChoiceRef.current = { ...onlineChoiceRef.current, audio: online.audioTracks[audio] };
       setSession((current) => current?.id === id ? { ...current, audioTrack: audio } : current);
       return;
     }

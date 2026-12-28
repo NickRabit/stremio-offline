@@ -200,6 +200,9 @@ test("a protection the film or the player does not have starts nothing", async (
   assert.equal((await h.start("ada-phone", only, "fairplay")).status, 409);
   for (const drm of ["none", "", 1, ["fairplay"]]) assert.equal((await h.start("ada-phone", h.list("ada-phone"), drm)).status, 400);
   assert.equal(h.asked.length, 0, "the addon is not asked");
+  const { drm: _, ...older } = HANDLE;
+  assert.equal((await h.start("ada-phone", h.list("ada-phone", { onlineSource: older }), "fairplay")).status, 409, "a film that names none comes under Widevine");
+  assert.equal(h.asked.length, 0);
   // An addon that answers with the other one is not believed.
   assert.equal((await h.start("ada-phone", h.list("ada-phone"), "fairplay")).status, 409);
   h.upstream.addon = () => Response.json({ ...FAIRPLAY_ANSWER, license: ANSWER.license });
@@ -436,4 +439,32 @@ test("a piece the source refuses answers with its status alone", async (t) => {
   }
   h.upstream.public = () => new Response("<script>", { headers: { "content-type": "text/html" } });
   assert.equal((await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`)).headers.get("content-type"), "application/octet-stream");
+});
+
+test("what the addon named for one host does not go to another", async (t) => {
+  const h = await mount(t);
+  h.upstream.addon = () => Response.json({ ...ANSWER, headers: { Authorization: "Bearer media-cookie", Cookie: "media-cookie", "X-Media": "media-cookie", Referer: "https://demo.example/", "User-Agent": "Demo", "Sec-Fetch-Site": "cross-site" } });
+  h.upstream.public = (url) => new Response(url.endsWith(".mpd") ? MANIFEST.replace("<Period>", "<BaseURL>https://other.example/</BaseURL><Period>") : "encrypted");
+  const { id } = await h.started("ada-phone");
+  assert.equal((h.asked.at(-1)!.init.headers as Record<string, string>).authorization, "Bearer media-cookie");
+  await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`);
+  assert.equal(h.asked.at(-1)!.url, "https://other.example/1080p/7.m4s");
+  assert.deepEqual(h.asked.at(-1)!.init.headers, { referer: "https://demo.example/", "user-agent": "Demo", "sec-fetch-site": "cross-site", "accept-encoding": "identity" });
+});
+
+test("a refusal counts whatever status the addon sends it with", async (t) => {
+  const h = await mount(t);
+  for (const status of [200, 409]) {
+    h.upstream.addon = () => Response.json({ error: "not-entitled" }, { status });
+    const response = await h.start("ada-phone");
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).messageKey, "err.onlineNotEntitled", String(status));
+  }
+  h.upstream.addon = () => Response.json({ ...ANSWER, expiresAt: new Date(h.state.now + 1_000).toISOString() });
+  const { id } = await h.started("ada-phone");
+  h.state.now += 2_000;
+  h.upstream.addon = () => Response.json({ error: "sign-in" });
+  const asked = h.asked.length;
+  for (let attempt = 0; attempt < 3; attempt += 1) assert.equal((await h.license("ada-phone", id)).status, 409);
+  assert.equal(h.asked.length, asked + 1, "the addon is asked once, the licence server not at all");
 });

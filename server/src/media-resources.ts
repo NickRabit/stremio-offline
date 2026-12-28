@@ -3,7 +3,7 @@ import { domainToUnicode } from "node:url";
 import { INTERNAL_TOKEN } from "./auth.js";
 import { normalizeLanguage } from "./language.js";
 import { isRemoteMediaStream, openRemoteContent } from "./media-server-reference.js";
-import { onlineSourceOf } from "./online-source.js";
+import { claimsOnline, onlineSourceOf } from "./online-source.js";
 import {
   MediaServerError,
   READ_ONLY_MEDIA_CAPABILITIES,
@@ -224,7 +224,7 @@ export const isRemoteSubtitleStream = (stream: Pick<StreamItem, "url">): boolean
 };
 
 export function streamKind(stream: StreamItem): PublicStream["kind"] {
-  if (onlineSourceOf(stream)) return "unsupported";
+  if (claimsOnline(stream)) return "unsupported";
   if (isRemoteMediaStream(stream)) return openRemoteContent(stream.url) ? "remote" : "unsupported";
   if (stream.url?.startsWith("file://")) return "library";
   if (/^https?:\/\//i.test(stream.url ?? "")) return "remote";
@@ -264,10 +264,10 @@ export function proxyRequestHeaders(request: Record<string, string> | undefined)
 
 /** An online source without anything else an addon sent that could be downloaded or opened. */
 export function onlineOnly(input: StreamItem): StreamItem {
+  if (!claimsOnline(input)) return input;
   const online = onlineSourceOf(input);
-  if (!online) return input;
   return {
-    onlineSource: online,
+    ...(online ? { onlineSource: online } : {}),
     name: safeSourceText(input.name, input),
     title: safeSourceText(input.title, input),
     description: safeSourceText(input.description, input),
@@ -279,7 +279,7 @@ export function onlineOnly(input: StreamItem): StreamItem {
 
 function normalizedStream(input: StreamItem): StreamItem {
   if (isRemoteMediaStream(input) && !openRemoteContent(input.url)) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
-  if (onlineSourceOf(input)) return onlineOnly(input);
+  if (claimsOnline(input)) return onlineOnly(input);
   const headers = proxyRequestHeaders(input.behaviorHints?.proxyHeaders?.request);
   const infoHash = infoHashOf(input);
   const fileIdx = Number.isInteger(input.fileIdx) && (input.fileIdx as number) >= 0 ? input.fileIdx : undefined;

@@ -12,6 +12,8 @@ const MAX_DEPTH = 24;
 const MAX_ELEMENTS = 100_000;
 const MAX_VARIANTS = 2_000;
 const MAX_ADDRESS = 4_096;
+/** A template repeats these, so they have to stay short. */
+const MAX_NAME = 1_024;
 
 const WIDEVINE = "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed";
 const COMMON_ENCRYPTION = "urn:mpeg:dash:mp4protection:2011";
@@ -144,6 +146,7 @@ function clean(element: Element): Element | undefined {
 }
 
 function templateOf(reference: string): { parts: Part[]; tags: string[] } {
+  if (reference.length > MAX_ADDRESS) throw new ManifestRefused("The description names an address that is too long.");
   const pieces = reference.split("$");
   if (pieces.length % 2 === 0) throw new ManifestRefused("An address template is not complete.");
   const tags: string[] = [];
@@ -158,6 +161,14 @@ function templateOf(reference: string): { parts: Part[]; tags: string[] } {
     return { from: "player" };
   });
   return { parts, tags };
+}
+
+/** Whether any picture is marked as encrypted. An introduction, sound and subtitles may be clear. */
+function protectedPicture(mpd: Element): boolean {
+  const marked = (element: Element) => childrenOf(element, "ContentProtection").length > 0;
+  const other = (element: Element) => /^(?:audio|text|image)\b|ttml|vtt/i.test(element.attrs.get("contentType") ?? element.attrs.get("mimeType") ?? "");
+  return childrenOf(mpd, "Period").flatMap((period) => childrenOf(period, "AdaptationSet")).filter((group) => !other(group))
+    .some((group) => childrenOf(group, "Representation").some((variant) => !other(variant) && (marked(group) || marked(variant))));
 }
 
 export interface RewrittenManifest {
@@ -188,7 +199,9 @@ export function rewriteDashManifest(xml: string, address: string, prefix: string
     if (element.local === "Representation") {
       if (variants >= MAX_VARIANTS) throw new ManifestRefused("The description is too complex.");
       const name = `r${variants++}`;
-      reach.set(name, { id: element.attrs.get("id") ?? "", bandwidth: element.attrs.get("bandwidth") ?? "", base });
+      const id = element.attrs.get("id") ?? "", bandwidth = element.attrs.get("bandwidth") ?? "";
+      if (id.length > MAX_NAME || bandwidth.length > MAX_NAME) throw new ManifestRefused("The description is too complex.");
+      reach.set(name, { id, bandwidth, base });
       element.attrs.set("id", name);
       return reach;
     }
@@ -211,6 +224,7 @@ export function rewriteDashManifest(xml: string, address: string, prefix: string
   };
   walk(mpd, address);
   if (!variants) throw new ManifestRefused("The description holds nothing to play.");
+  if (!protectedPicture(mpd)) throw new ManifestRefused("The description names no protection.");
 
   const segments = (element: Element, base: string, reach: Reach, shared: boolean) => {
     for (const [name, value] of element.attrs) {

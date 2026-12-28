@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { drmFor, forgetBrowserDrm, offerOnline, onlineRefusal, pickOnlineTracks } from "./online-playback";
+import { drmFor, forgetBrowserDrm, offerOnline, onlineRefusal, pickOnlineTracks, sameTrack } from "./online-playback";
 import { setLocale } from "./i18n";
 import { en } from "./i18n/en";
 import { canQueue, isAddonNotice, noticeText, streamBadge } from "./streams";
@@ -91,5 +91,15 @@ describe("the tracks a film starts with", () => {
   });
   it("keeps the sound the film starts with when it already speaks the language", () => {
     expect(pickOnlineTracks([track(0, "cs"), track(1, "cs")], 1, [], { audio: "cs" }).audioTrack).toBe(1);
+  });
+});
+
+describe("finding a track again", () => {
+  it("goes by what it is, not by where it stood", () => {
+    const wide = { ...track(0, "cs"), channels: 6 } as Track, stereo = { ...track(1, "cs"), channels: 2 } as Track;
+    expect(sameTrack([track(0, "en"), wide, stereo], stereo)).toBe(2);
+    expect(sameTrack([track(0, "en"), wide], stereo)).toBe(1);
+    expect(sameTrack([track(0, "cs", true), track(1, "cs")], track(0, "cs"))).toBe(1);
+    expect(sameTrack([track(0, "en")], stereo)).toBeUndefined();
   });
 });

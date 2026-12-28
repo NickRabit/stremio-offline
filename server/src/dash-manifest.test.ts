@@ -7,7 +7,8 @@ const PREFIX = "/api/online/abc/media";
 const rewrite = (body: string, attrs = "") => rewriteDashManifest(
   `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013" xmlns:xlink="http://www.w3.org/1999/xlink" type="static"${attrs}>${body}</MPD>`,
   SOURCE, PREFIX);
-const set = (body: string) => `<Period><AdaptationSet mimeType="video/mp4">${body}</AdaptationSet></Period>`;
+const MARK = '<ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/>';
+const set = (body: string) => `<Period><AdaptationSet mimeType="video/mp4">${MARK}${body}</AdaptationSet></Period>`;
 /** The address behind the path a player would build. */
 const reach = (manifest: ReturnType<typeof rewrite>, path: string) => {
   assert.ok(path.startsWith(`${PREFIX}/`), path);
@@ -141,4 +142,24 @@ test("a description made to exhaust the server is dealt with at once", () => {
   rewrite(set(`<SegmentTemplate media="$Number$.m4s" initialization="i" index="x"/>${variants.repeat(1999)}<Representation bandwidth="1"><SegmentList>${`<SegmentURL media="m" index="i"/>`.repeat(90_000)}</SegmentList></Representation>`));
   assert.ok(performance.now() - startedAt < 5_000, `${performance.now() - startedAt} ms`);
   assert.ok(process.memoryUsage().rss - before < 600 * 1024 * 1024);
+});
+
+test("a description without a protected picture is refused, clear parts beside one are not", () => {
+  const variant = (id: string) => `<Representation id="${id}" bandwidth="1"><BaseURL>${id}.mp4</BaseURL></Representation>`;
+  const group = (type: string, body: string) => `<AdaptationSet mimeType="${type}">${body}</AdaptationSet>`;
+  const other = '<ContentProtection schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95"/>';
+  for (const [why, body] of Object.entries({
+    "nothing marked": group("video/mp4", variant("a")),
+    "only the sound marked": group("video/mp4", variant("a")) + group("audio/mp4", MARK + variant("b")),
+    "only another protection": group("video/mp4", other + variant("a")),
+  })) assert.throws(() => rewrite(`<Period>${body}</Period>`), { message: "The description names no protection." }, why);
+  rewrite(`<Period>${group("video/mp4", variant("intro"))}</Period><Period>${group("video/mp4", MARK + variant("a")) + group("audio/mp4", variant("b")) + group("text/vtt", variant("c"))}</Period>`);
+  rewrite(`<Period><AdaptationSet contentType="video"><Representation id="a" bandwidth="1">${MARK}<BaseURL>a.mp4</BaseURL></Representation></AdaptationSet></Period>`);
+});
+
+test("a template cannot be made to grow without end", () => {
+  const long = "x".repeat(2_000);
+  assert.throws(() => rewrite(set(`<SegmentTemplate media="$Number$"/><Representation id="${long}" bandwidth="1"/>`)), ManifestRefused);
+  assert.throws(() => rewrite(set(`<SegmentTemplate media="$Number$"/><Representation id="a" bandwidth="${long}"/>`)), ManifestRefused);
+  assert.throws(() => rewrite(set(`<SegmentTemplate media="${"$RepresentationID$".repeat(300)}"/><Representation id="a" bandwidth="1"/>`)), ManifestRefused);
 });

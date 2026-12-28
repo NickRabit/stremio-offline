@@ -77,13 +77,17 @@ test("an addon that names an address beside an online source gets it dropped bef
   setDnsLookup((_host, options, callback) => options.all ? callback(null, [{ address: "93.184.216.34", family: 4 }]) : callback(null, "93.184.216.34", 4));
   setFetchTransport(async () => Response.json({ streams: [
     { onlineSource: reference, name: "secret.example 1080p", url: "https://secret.example/film.mp4", infoHash: "59e11cef8c2152ac73681092844ebd3db19025bc", externalUrl: "https://secret.example/", ytId: "x", subtitles: [{ url: "https://secret.example/a.srt" }], behaviorHints: { proxyHeaders: { request: { Cookie: "secret" } } } },
+    { onlineSource: { ...reference, version: 2 }, name: "Newer", url: "https://secret.example/film.mp4", behaviorHints: { proxyHeaders: { request: { Cookie: "secret" } } } },
     { name: "Ordinary", url: "https://film.example/a.mp4" },
   ] }));
   t.after(() => { setDnsLookup(); setFetchTransport(); });
   const addon = { key: "online-beside", enabled: true, role: "both", manifestUrl: "https://addon.example/manifest.json", manifest: { id: "a", name: "Films", version: "1", types: ["movie"], resources: ["stream"], catalogs: [] } } as unknown as AddonRecord;
-  const [online, ordinary] = await streams([addon], "movie", "tt0000001");
+  const [online, newer, ordinary] = await streams([addon], "movie", "tt0000001");
   assert.deepEqual(online.onlineSource, reference);
   assert.equal(JSON.stringify(online).includes("secret"), false);
   for (const field of ["url", "infoHash", "externalUrl", "ytId", "subtitles"]) assert.equal(field in online, false, field);
+  assert.equal(newer.onlineSource, undefined);
+  assert.equal(streamKind(newer), "unsupported");
+  assert.equal(JSON.stringify(newer).includes("secret"), false, "a handle nobody can read does not make an ordinary source");
   assert.equal(ordinary.url, "https://film.example/a.mp4");
 });

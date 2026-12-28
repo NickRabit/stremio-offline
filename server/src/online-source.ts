@@ -5,6 +5,9 @@ export const ONLINE_DRM: readonly OnlineDrm[] = ["widevine", "fairplay"];
 const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 const ASSET = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$/;
 
+/** Whether an addon named an online source at all, readable or not. Such a row is never an ordinary one. */
+export const claimsOnline = (stream: { onlineSource?: unknown }): boolean => stream.onlineSource !== undefined && stream.onlineSource !== null;
+
 export function onlineSourceOf(stream: { onlineSource?: unknown } | undefined): OnlineSourceRef | undefined {
   const value = stream?.onlineSource;
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;

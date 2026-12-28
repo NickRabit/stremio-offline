@@ -2361,6 +2361,28 @@ test("a write that names another source stops claiming the file the title used t
   assert.equal(stored.path, undefined, "and no longer claims the library file it came from");
 });
 
+test("an online source takes a row over from a library file", async (t) => {
+  const ONLINE_KEY = `o:${"b".repeat(24)}`;
+  const harness = await mount();
+  t.after(harness.close);
+  harness.data(ALICE).progress = {
+    [FILM_KEY]: {
+      position: 60, duration: 3600, title: "Heat", path: FILM_FILE,
+      stableKey: `f:${"a".repeat(24)}`, updatedAt: "2024-01-01T00:00:00.000Z",
+    },
+  };
+
+  const response = await api(harness.base, "/api/progress", {
+    method: "POST", user: ALICE,
+    body: { key: FILM_KEY, position: 120, duration: 3600, title: "Heat", stableKey: ONLINE_KEY },
+  });
+
+  assert.equal(response.status, 204);
+  const stored = harness.data(ALICE).progress[FILM_KEY] as StoredProgress;
+  assert.equal(stored.stableKey, ONLINE_KEY, "the row now names the source it is played from");
+  assert.equal(stored.path, undefined, "and no longer claims the library file it came from");
+});
+
 test("a file played without a source key names the file, never the source it was played from before", async (t) => {
   const harness = await mount();
   t.after(harness.close);

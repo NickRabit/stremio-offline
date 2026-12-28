@@ -218,6 +218,26 @@ describe("an online film in the player", () => {
     expect(select(en["player.subtitles"])!.value).toBe("addon:0");
   });
 
+  it("starts again where it was to start when it is lost before it loads", async () => {
+    await render({ startAtSeconds: 600 });
+    expect(engine().options.startAt).toBe(600);
+    await act(async () => engine().options.onFailure({ kind: "network", code: 1002 }));
+    await settle();
+    expect(starts).toHaveLength(2);
+    expect(engine().options.startAt).toBe(600);
+  });
+
+  it("keeps the tracks picked by hand when a new playback lists them in another order", async () => {
+    await render();
+    await pick(select(en["player.audioTrack"])!, "0");
+    await pick(select(en["player.subtitles"])!, "embedded:1");
+    state.tracks = { audio: [track(0, "cs"), track(1, "en")], audioTrack: 0, subtitles: [track(0, "cs"), track(1, "en")] };
+    await act(async () => engine().options.onFailure({ kind: "network", code: 1002 }));
+    await settle();
+    expect(engine().selectAudio).toHaveBeenLastCalledWith(1);
+    expect(engine().selectSubtitle).toHaveBeenLastCalledWith(0);
+  });
+
   it("does not ask again after the service refused the licence", async () => {
     await render();
     await act(async () => engine().options.onFailure({ kind: "license", code: 6007, messageKey: "err.onlineLicenseRefused" }));

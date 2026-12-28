@@ -10,6 +10,8 @@ import { ManifestRefused, resolveAddress } from "./dash-manifest.js";
 const MAX_LINES = 200_000;
 const MAX_PLAYLISTS = 500;
 const MAX_PIECES = 200_000;
+/** What one film may keep in memory, in characters read and written. */
+const MAX_TEXT = 64 * 1024 * 1024;
 
 const FAIRPLAY = "com.apple.streamingkeydelivery";
 const KEY = ["METHOD", "URI", "IV", "KEYFORMAT", "KEYFORMATVERSIONS"];
@@ -23,11 +25,13 @@ const KEPT: Record<string, readonly string[]> = {
 };
 const NUMBERS = new Set(["EXT-X-VERSION", "EXT-X-TARGETDURATION", "EXT-X-MEDIA-SEQUENCE", "EXT-X-DISCONTINUITY-SEQUENCE"]);
 const FLAGS = new Set(["EXT-X-ENDLIST", "EXT-X-DISCONTINUITY", "EXT-X-GAP", "EXT-X-INDEPENDENT-SEGMENTS"]);
+/** The codecs that make a variant one with a picture. */
+const PICTURE = /(?:^|,)\s*(?:avc|hvc|hev|dva|dvh|av01|vp0?[89])/i;
 const ENDING = /\.(ts|m4s|mp4|m4v|m4a|m4f|cmf[vatm]|aac|ac3|ec3|vtt|webvtt)$/i;
 
 interface Address { reference: string; base: string }
 interface Piece extends Address { name: string }
-interface Playlist extends Address { text?: Promise<string> }
+interface Playlist extends Address { picture: boolean; text?: Promise<string> }
 
 function attributesOf(value: string): Map<string, string> {
   const found = new Map<string, string>();
@@ -47,30 +51,36 @@ export class HlsFilm {
   readonly text: string;
   private readonly playlists: Playlist[] = [];
   private readonly pieces: Piece[] = [];
+  private size = 0;
 
   /** `prefix` is where this server answers for the film. */
   constructor(text: string, address: string, private readonly prefix: string) {
-    this.text = this.rewrite(text, address, true);
+    this.text = this.rewrite(text, address, true, true);
   }
 
-  private piece(reference: string, base: string): string {
+  /** `named` holds one list's pieces: ranges of one file have to stay ranges of one file. */
+  private piece(reference: string, base: string, named: Map<string, string>): string {
+    const address = resolveAddress(reference, base);
+    const known = named.get(address);
+    if (known) return known;
     if (this.pieces.length >= MAX_PIECES) throw new ManifestRefused("The list is too long.");
-    const ending = ENDING.exec(new URL(resolveAddress(reference, base)).pathname)?.[0].toLowerCase() ?? "";
-    const name = `f${ending}`;
-    return `${this.prefix}/media/${this.pieces.push({ reference, base, name }) - 1}/${name}`;
+    const name = `f${ENDING.exec(new URL(address).pathname)?.[0].toLowerCase() ?? ""}`;
+    const path = `${this.prefix}/media/${this.pieces.push({ reference, base, name }) - 1}/${name}`;
+    named.set(address, path);
+    return path;
   }
 
-  private playlist(reference: string, base: string): string {
+  private playlist(reference: string, base: string, picture: boolean): string {
     if (this.playlists.length >= MAX_PLAYLISTS) throw new ManifestRefused("The list is too long.");
     resolveAddress(reference, base);
-    return `${this.prefix}/playlist/${this.playlists.push({ reference, base }) - 1}.m3u8`;
+    return `${this.prefix}/playlist/${this.playlists.push({ reference, base, picture }) - 1}.m3u8`;
   }
 
   /** The line without what the player has no use for, or nothing when none of it is kept. */
-  private tag(name: string, value: string, base: string): string | undefined {
-    const attributes = attributesOf(value);
+  private tag(name: string, attributes: Map<string, string>, base: string, named: Map<string, string>): string | undefined {
     const key = KEPT[name] === KEY;
-    if (key && attributes.get("METHOD") !== "NONE") {
+    if (key) {
+      if (attributes.get("METHOD") === "NONE") return name === "EXT-X-KEY" ? "#EXT-X-KEY:METHOD=NONE" : undefined;
       // The same piece may carry keys of several protections; the player has this one.
       if (unquoted(attributes.get("KEYFORMAT")).toLowerCase() !== FAIRPLAY) return undefined;
       if (!/^(?:SAMPLE-AES(?:-CTR)?|AES-128)$/.test(attributes.get("METHOD") ?? "")
@@ -82,14 +92,30 @@ export class HlsFilm {
       if (attribute === "URI") {
         if (key) return [`URI=${given}`];
         const address = unquoted(given);
-        return [`URI="${name === "EXT-X-MAP" ? this.piece(address, base) : this.playlist(address, base)}"`];
+        return [`URI="${name === "EXT-X-MAP" ? this.piece(address, base, named) : this.playlist(address, base, attributes.get("TYPE") === "VIDEO")}"`];
       }
       return given.includes("://") || given.length > 1024 ? [] : [`${attribute}=${given}`];
     });
     return `#${name}:${kept.join(",")}`;
   }
 
-  private rewrite(text: string, base: string, top: boolean): string {
+  /** A list that is refused leaves nothing behind that could be asked for. */
+  private rewrite(text: string, base: string, top: boolean, picture: boolean): string {
+    const { size, playlists, pieces } = this;
+    const before = [playlists.length, pieces.length];
+    try {
+      const output = this.rewritten(text, base, top, picture);
+      this.size += text.length + output.length;
+      if (this.size > MAX_TEXT) throw new ManifestRefused("The list is too long.");
+      return output;
+    } catch (error) {
+      this.size = size;
+      [playlists.length, pieces.length] = before;
+      throw error;
+    }
+  }
+
+  private rewritten(text: string, base: string, top: boolean, picture: boolean): string {
     const lines = text.replace(/^\ufeff/, "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     if (lines[0] !== "#EXTM3U") throw new ManifestRefused("The list is not HLS.");
     if (lines.length > MAX_LINES) throw new ManifestRefused("The list is too long.");
@@ -98,9 +124,11 @@ export class HlsFilm {
     if (!master && !lines.includes("#EXT-X-ENDLIST")) throw new ManifestRefused("A live broadcast is not supported.");
     let keyed = false;
     let dropped = false;
+    let variantPicture = true;
+    const named = new Map<string, string>();
     const output = lines.flatMap((line): string[] => {
       if (line.includes("{$") || /[\u0000-\u001f]/.test(line)) throw new ManifestRefused("The list is not valid HLS.");
-      if (!line.startsWith("#")) return [master ? this.playlist(line, base) : this.piece(line, base)];
+      if (!line.startsWith("#")) return [master ? this.playlist(line, base, variantPicture) : this.piece(line, base, named)];
       const colon = line.indexOf(":");
       const name = line.slice(1, colon < 0 ? undefined : colon);
       const value = colon < 0 ? "" : line.slice(colon + 1);
@@ -114,11 +142,14 @@ export class HlsFilm {
       if (name === "EXT-X-BYTERANGE" && /^\d+(?:@\d+)?$/.test(value)) return [line];
       if (name === "EXT-X-PLAYLIST-TYPE" && /^(?:VOD|EVENT)$/.test(value)) return [line];
       if (!Object.hasOwn(KEPT, name)) return [];
-      const kept = this.tag(name, value, base);
-      if (name === "EXT-X-KEY") { if (kept) keyed = true; else dropped = true; }
+      const attributes = attributesOf(value);
+      if (name === "EXT-X-STREAM-INF") variantPicture = !attributes.has("CODECS") || PICTURE.test(unquoted(attributes.get("CODECS")));
+      const kept = this.tag(name, attributes, base, named);
+      if (name === "EXT-X-KEY") { if (!kept) dropped = true; else if (attributes.get("METHOD") !== "NONE") keyed = true; }
       return kept ? [kept] : [];
     });
-    if (dropped && !keyed) throw new ManifestRefused("The list has no key for FairPlay.");
+    // Sound and subtitles may come in the clear; a picture that does is not the protected film.
+    if (!keyed && (dropped || (picture && !master))) throw new ManifestRefused("The list has no key for FairPlay.");
     return `${output.join("\n")}\n`;
   }
 
@@ -127,7 +158,7 @@ export class HlsFilm {
     const playlist = /^\d{1,6}$/.test(index) ? this.playlists[Number(index)] : undefined;
     if (!playlist) return undefined;
     playlist.text ??= read(resolveAddress(playlist.reference, playlist.base))
-      .then(({ text, address }) => this.rewrite(text, address, false))
+      .then(({ text, address }) => this.rewrite(text, address, false, playlist.picture))
       .catch((error: unknown) => { playlist.text = undefined; throw error; });
     return playlist.text;
   }

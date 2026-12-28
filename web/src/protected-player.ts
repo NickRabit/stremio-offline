@@ -33,8 +33,7 @@ let loading: Promise<ShakaModule> | undefined;
 export function loadShaka(): Promise<ShakaModule> {
   loading ??= import("shaka-player/dist/shaka-player.compiled.js").then(
     ({ default: shaka }) => { shaka.polyfill.installAll(); return shaka; },
-    (error: unknown) => { loading = undefined; throw error; },
-  );
+  ).catch((error: unknown) => { loading = undefined; throw error; });
   return loading;
 }
 
@@ -141,7 +140,11 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
   onTracks: () => void; onFailure: (failure: ProtectedFailure) => void; signal: AbortSignal;
 }): Promise<ProtectedPlayer> {
   const left = () => { if (options.signal.aborted) throw new DOMException("The player was closed.", "AbortError"); };
-  const shaka = await loadShaka();
+  const shaka = await loadShaka().catch((error: unknown) => {
+    // Gone after an update of the server, or the connection dropped.
+    if (!options.signal.aborted) options.onFailure({ kind: "network", code: 0 });
+    throw error;
+  });
   left();
   const cues = new TextTrackCues(video);
   const native = access.drm === "fairplay" ? new NativeSubtitles(video, cues, () => { if (!over) options.onTracks(); }) : undefined;

@@ -29,6 +29,7 @@ seg-1.m4s?signed=secret
 https://other.example/seg-2
 #EXT-X-ENDLIST
 `;
+const KEY = '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://k",KEYFORMAT="com.apple.streamingkeydelivery"';
 const film = (text = MASTER) => new HlsFilm(text, SOURCE, PREFIX);
 const reads = (text: string, address = "https://cdn.example/films/one/video/1080.m3u8") => async () => ({ text, address });
 
@@ -85,7 +86,7 @@ test("a film without a list of variants plays from its one list", () => {
 });
 
 test("what cannot be carried safely is refused", async () => {
-  const list = (body: string) => `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${body}\n#EXT-X-ENDLIST\n`;
+  const list = (body: string) => `#EXTM3U\n#EXT-X-TARGETDURATION:6\n${body.includes("EXT-X-KEY") ? "" : `${KEY}\n`}${body}\n#EXT-X-ENDLIST\n`;
   for (const text of [
     "<html>", "#EXTM3U\n#EXTINF:4,\na.ts\n",
     list("#EXTINF:4,\nhttp://cdn.example/a.ts"), list("#EXTINF:4,\nfile:///etc/passwd"), list("#EXTINF:4,\n{$base}/a.ts"),
@@ -100,4 +101,45 @@ test("what cannot be carried safely is refused", async () => {
 test("clear pieces between protected ones stay marked as clear", () => {
   const one = film('#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:4,\na.ts\n#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://k",KEYFORMAT="com.apple.streamingkeydelivery"\n#EXTINF:4,\nb.ts\n#EXT-X-ENDLIST\n');
   assert.match(one.text, /#EXT-X-KEY:METHOD=NONE\n#EXTINF:4,\n.*0\/f\.ts\n#EXT-X-DISCONTINUITY\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd:\/\/k"/);
+});
+
+test("a picture without a key is refused, clear sound and subtitles are not", async () => {
+  const clear = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:4,\na.ts\n#EXT-X-ENDLIST\n";
+  const unkeyed = { message: "The list has no key for FairPlay." };
+  assert.throws(() => film(clear), unkeyed);
+  assert.throws(() => film(clear.replace("#EXTINF", "#EXT-X-KEY:METHOD=NONE\n#EXTINF")), unkeyed);
+  await assert.rejects(film().list("2", reads(clear))!, unkeyed);
+  await film().list("0", reads(clear));
+  await film().list("1", reads(clear));
+  const sound = film('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="mp4a.40.2"\na.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nb.m3u8\n');
+  await sound.list("0", reads(clear));
+  await assert.rejects(sound.list("1", reads(clear))!, unkeyed);
+});
+
+test("a clear stretch does not carry the address of a key", () => {
+  const one = film(LIST.replace("#EXTINF:4,", '#EXT-X-KEY:METHOD=NONE,URI="https://keys.example/k?token=T",KEYFORMAT="https://keys.example/"\n#EXTINF:4,'));
+  assert.match(one.text, /\n#EXT-X-KEY:METHOD=NONE\n/);
+  assert.doesNotMatch(one.text, /keys\.example|token/);
+  assert.doesNotMatch(film(MASTER.replace('SAMPLE-AES,URI="skd://key-1"', 'NONE,URI="https://keys.example/k"')).text, /SESSION-KEY|keys\.example/);
+});
+
+test("a list that is refused leaves none of its pieces behind", async () => {
+  const one = film();
+  await assert.rejects(one.list("2", reads(LIST.replace("https://other.example/seg-2", "http://other.example/seg-2")))!, ManifestRefused);
+  assert.equal(one.addressOf("0", ["f.mp4"]), undefined);
+  await one.list("2", reads(LIST));
+  assert.equal(one.addressOf("0", ["f.mp4"]), "https://cdn.example/films/one/video/init.mp4");
+});
+
+test("ranges of one file stay ranges of one file", () => {
+  const one = film(`#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-MAP:URI="f.mp4",BYTERANGE="100@0"\n${KEY}\n#EXTINF:4,\n#EXT-X-BYTERANGE:50@100\nf.mp4\n#EXTINF:4,\n#EXT-X-BYTERANGE:60\nf.mp4\n#EXT-X-ENDLIST\n`);
+  assert.deepEqual([...one.text.matchAll(/media\/\d+\/f\.mp4/g)].map(([path]) => path), Array(3).fill("media/0/f.mp4"));
+});
+
+test("one film cannot fill the memory with lists", async () => {
+  const one = film(`#EXTM3U\n${"#EXT-X-STREAM-INF:BANDWIDTH=1\nv.m3u8\n".repeat(40)}`);
+  const large = `${LIST}#${"x".repeat(4_000_000)}\n`;
+  let read = 0;
+  await assert.rejects(async () => { for (; read < 40; read += 1) await one.list(String(read), reads(large)); }, ManifestRefused);
+  assert.ok(read > 5 && read < 20, String(read));
 });

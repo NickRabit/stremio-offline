@@ -82,8 +82,14 @@ POST <addon>/online/resolve
 ```
 
 `headers` go with the manifest and every segment, `license.headers` with the
-licence request. Both are optional, and so is `expiresAt`: once it has passed, the
-server asks the addon again before the next licence.
+licence request. A segment, playlist or certificate on another host than
+`manifestUrl` gets only what a browser would send anywhere (`User-Agent`, `Referer`,
+`Origin`, `Accept`, `Sec-*`), never a cookie, a token or another header of your own.
+Both are optional, and so is `expiresAt`: once it has passed, the server asks the
+addon again before the next licence.
+
+The picture has to be encrypted: a description or a variant list that marks no picture
+as protected is refused. A clear introduction, clear sound and clear subtitles are fine.
 
 Widevine comes as DASH. For FairPlay the answer has `"drm": "fairplay"`,
 `"protocol": "hls"`, a master playlist in `manifestUrl` and the service's certificate

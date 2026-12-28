@@ -4,7 +4,7 @@ import type { OnlineAccess } from "./types";
 
 interface Displayer { append(items: TimedText[]): void; remove(start: number, end: number): boolean; setTextVisibility(on: boolean): void }
 const shaka = vi.hoisted(() => {
-  const state = { players: [] as FakePlayer[], loadError: undefined as unknown, loading: undefined as Promise<void> | undefined, audio: [] as Record<string, unknown>[], text: [] as Record<string, unknown>[] };
+  const state = { players: [] as FakePlayer[], loadError: undefined as unknown, loading: undefined as Promise<void> | undefined, attaching: undefined as Promise<void> | undefined, installed: vi.fn(), audio: [] as Record<string, unknown>[], text: [] as Record<string, unknown>[] };
   class FakePlayer {
     config: Record<string, never> = {};
     calls: string[] = [];
@@ -15,7 +15,7 @@ const shaka = vi.hoisted(() => {
     configure(value: Record<string, never>) { this.config = value; }
     addEventListener(name: string, listener: (event: unknown) => void) { this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]); }
     emit(name: string, detail?: unknown) { for (const listener of this.listeners.get(name) ?? []) listener({ detail }); }
-    async attach() { this.calls.push("attach"); }
+    async attach() { this.calls.push("attach"); await state.attaching; }
     async load(...args: unknown[]) { this.calls.push(`load ${JSON.stringify(args)}`); await state.loading; if (state.loadError) throw state.loadError; }
     async destroy() { this.calls.push("destroy"); }
     getAudioTracks() { return state.audio; }
@@ -24,7 +24,7 @@ const shaka = vi.hoisted(() => {
   return { state, FakePlayer };
 });
 vi.mock("shaka-player/dist/shaka-player.compiled.js", () => ({
-  default: { Player: shaka.FakePlayer, polyfill: { installAll: vi.fn() }, util: { Error: { Severity: { CRITICAL: 2, RECOVERABLE: 1 } } } },
+  default: { Player: shaka.FakePlayer, polyfill: { installAll: shaka.state.installed }, util: { Error: { Severity: { CRITICAL: 2, RECOVERABLE: 1 } } } },
 }));
 import { failureOf, openProtected } from "./protected-player";
 
@@ -52,7 +52,7 @@ const fairplay: Partial<OnlineAccess> = { drm: "fairplay", protocol: "hls", mani
 const lines = (engine: { textTrack: TextTrack }) => (engine.textTrack as unknown as FakeTrack).cues.map((cue) => [cue.startTime, cue.endTime, cue.text]);
 
 beforeEach(() => {
-  shaka.state.players.length = 0; shaka.state.loadError = undefined; shaka.state.loading = undefined; shaka.state.audio = []; shaka.state.text = [];
+  shaka.state.players.length = 0; shaka.state.loadError = undefined; shaka.state.loading = undefined; shaka.state.attaching = undefined; shaka.state.audio = []; shaka.state.text = [];
   vi.stubGlobal("VTTCue", class { constructor(public startTime: number, public endTime: number, public text: string) {} });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -64,6 +64,16 @@ describe("opening a protected film", () => {
     expect(player.calls).toEqual(["attach", 'load ["/m.mpd",90,"application/dash+xml"]']);
   });
 
+  it("says so when the engine itself does not arrive", async () => {
+    vi.resetModules();
+    shaka.state.installed.mockImplementationOnce(() => { throw new TypeError("Failed to fetch dynamically imported module"); });
+    const fresh = await import("./protected-player");
+    const onFailure = vi.fn();
+    await expect(fresh.openProtected(element() as unknown as HTMLVideoElement, { drm: "widevine", protocol: "dash", manifestUrl: "/m", licenseUrl: "/l" }, { startAt: 0, onTracks: vi.fn(), onFailure, signal: new AbortController().signal })).rejects.toThrow();
+    expect(onFailure.mock.calls).toEqual([[{ kind: "network", code: 0 }]]);
+    expect(shaka.state.players).toHaveLength(0);
+  });
+
   it("gives Safari the certificate and leaves the lists to it", async () => {
     const { player } = await open(fairplay);
     expect(player.config).toMatchObject({
@@ -73,12 +83,15 @@ describe("opening a protected film", () => {
   });
 
   it("closes everything when the film was left while it opened", async () => {
+    let attached = () => {};
+    shaka.state.attaching = new Promise((resolve) => { attached = resolve; });
     const left = new AbortController();
-    const video = element();
-    const opening = open({}, video, left.signal);
+    const opening = open({}, element(), left.signal);
+    await vi.waitFor(() => expect(shaka.state.players[0]?.calls).toEqual(["attach"]));
     left.abort();
+    attached();
     await expect(opening).rejects.toMatchObject({ name: "AbortError" });
-    for (const player of shaka.state.players) expect(player.calls.at(-1)).toBe("destroy");
+    expect(shaka.state.players.map((player) => player.calls)).toEqual([["attach", "destroy"]]);
   });
 
   it("does not wait for a film that never loads once the player is closed", async () => {

@@ -87,6 +87,15 @@ const OWN_HEADERS = new Set([
   "content-length", "content-type", "content-encoding", "accept-encoding", "range", "if-range", "expect",
 ]);
 
+/** What a browser would tell any address. The rest an addon names is meant for the one it named. */
+const BROWSER_HEADERS = /^(?:accept|accept-language|user-agent|referer|origin|dnt|priority|sec-(?:ch-ua|fetch)(?:-[a-z-]+)?)$/;
+
+/** The media headers for `address`. A manifest may send the player to other hosts, and those are not the ones a credential is for. */
+function mediaHeaders({ manifestUrl, headers }: Resolved, address: string): Record<string, string> {
+  if (new URL(address).origin === new URL(manifestUrl).origin) return headers;
+  return Object.fromEntries(Object.entries(headers).filter(([name]) => BROWSER_HEADERS.test(name)));
+}
+
 function headersOf(value: unknown): Record<string, string> | undefined {
   if (value === undefined) return {};
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
@@ -174,9 +183,10 @@ export class OnlinePlaybacks {
       const body = await readUpTo(response, ANSWER_MAX);
       let answer: unknown;
       try { answer = JSON.parse(body.toString("utf8")); } catch { throw unavailable(); }
-      if (response.ok) return resolvedOf(answer, drm);
       const code = String((answer as { error?: unknown } | null)?.error);
-      throw (Object.hasOwn(REFUSALS, code) ? REFUSALS[code] : unavailable)();
+      if (Object.hasOwn(REFUSALS, code)) throw REFUSALS[code]();
+      if (response.ok) return resolvedOf(answer, drm);
+      throw unavailable();
     } catch (error) { throw this.failed("resolve", addonKey, error); }
   }
 
@@ -185,13 +195,13 @@ export class OnlinePlaybacks {
   async prepare(addonKey: string, value: unknown, drm: OnlineDrm, signal: AbortSignal): Promise<Prepared> {
     if (!this.deps.enabled()) throw onlineDisabled();
     const source = onlineSourceOf({ onlineSource: value });
-    if (source?.kind !== "online-drm" || (source.drm && !source.drm.includes(drm))) throw notAvailable();
+    if (source?.kind !== "online-drm" || !(source.drm ?? ["widevine"]).includes(drm)) throw notAvailable();
     const resolved = await this.ask(addonKey, source, drm, signal);
     try {
       const [{ body, address }, certificate] = await Promise.all([
-        this.read(resolved.manifestUrl, resolved.headers, MANIFEST_MAX, signal),
+        this.read(resolved.manifestUrl, resolved, MANIFEST_MAX, signal),
         resolved.license.certificateUrl === undefined ? undefined
-          : this.read(resolved.license.certificateUrl, resolved.headers, CERTIFICATE_MAX, signal).then((answer) => answer.body),
+          : this.read(resolved.license.certificateUrl, resolved, CERTIFICATE_MAX, signal).then((answer) => answer.body),
       ]);
       if (certificate?.length === 0) throw unavailable();
       return { source, drm, resolved, text: body.toString("utf8"), address, certificate };
@@ -199,8 +209,8 @@ export class OnlinePlaybacks {
   }
 
   /** A short document of the service's, whole. */
-  private async read(url: string, headers: Record<string, string>, max: number, signal: AbortSignal): Promise<{ body: Buffer; address: string }> {
-    const { response, url: address } = await this.fetchPublic(url, { headers, signal: AbortSignal.any([signal, AbortSignal.timeout(HEADERS_MS)]) });
+  private async read(url: string, resolved: Resolved, max: number, signal: AbortSignal): Promise<{ body: Buffer; address: string }> {
+    const { response, url: address } = await this.fetchPublic(url, { headers: mediaHeaders(resolved, url), signal: AbortSignal.any([signal, AbortSignal.timeout(HEADERS_MS)]) });
     if (!response.ok) {
       void response.body?.cancel().catch(() => undefined);
       throw response.status >= 500 ? unavailable() : notAvailable();
@@ -265,7 +275,7 @@ export class OnlinePlaybacks {
     const session = this.session(id, sid);
     // Not tied to the request that came first: another may be waiting for the same list.
     const list = session.film instanceof HlsFilm ? session.film.list(index, async (url) => {
-      const { body, address } = await this.read(url, session.resolved.headers, MANIFEST_MAX, session.stop.signal);
+      const { body, address } = await this.read(url, session.resolved, MANIFEST_MAX, session.stop.signal);
       return { text: body.toString("utf8"), address };
     }) : undefined;
     if (!list) throw gone();
@@ -285,7 +295,7 @@ export class OnlinePlaybacks {
     const timer = setTimeout(() => late.abort(new Error("timeout")), HEADERS_MS);
     try {
       const { response } = await this.fetchPublic(address, {
-        headers: { ...session.resolved.headers, "accept-encoding": "identity", ...(range ? { range } : {}) },
+        headers: { ...mediaHeaders(session.resolved, address), "accept-encoding": "identity", ...(range ? { range } : {}) },
         signal: AbortSignal.any([signal, session.stop.signal, late.signal]),
       });
       return response;
@@ -298,7 +308,7 @@ export class OnlinePlaybacks {
   /** Passes one licence request to the address the addon named, and to no other. */
   async license(id: string, sid: string | undefined, request: unknown, signal: AbortSignal): Promise<Buffer> {
     const session = this.session(id, sid);
-    if (!Buffer.isBuffer(request) || !request.length || request.length > LICENSE_REQUEST_MAX) throw new AppError("The licence request is not valid.", "err.onlineLicenseRefused", 400);
+    if (!Buffer.isBuffer(request) || !request.byteLength || request.byteLength > LICENSE_REQUEST_MAX) throw new AppError("The licence request is not valid.", "err.onlineLicenseRefused", 400);
     if (session.refused) throw licenseRefused();
     const now = this.now();
     session.licensedAt = session.licensedAt.filter((at) => at + 60_000 > now);

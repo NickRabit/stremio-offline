@@ -47,6 +47,13 @@ export const onlineRefusal = (stream: Stream): string | undefined => {
   return t(globalThis.isSecureContext === false ? "sources.onlineNeedsHttps" : "sources.onlineNoProtection");
 };
 
+/** Where a track picked by hand is now: a new playback may list the same ones in another order. */
+export function sameTrack(tracks: readonly Track[], wanted: Track): number | undefined {
+  const alike = (track: Track) => track.language === wanted.language && Boolean(track.forced) === Boolean(wanted.forced);
+  const found = tracks.find((track) => alike(track) && track.title === wanted.title && track.channels === wanted.channels) ?? tracks.find(alike);
+  return found && tracks.indexOf(found);
+}
+
 export interface OnlineChoice { audioTrack: number; subtitleTrack: number | null }
 
 /** The tracks an online film starts with, by the rules the server has for a file it has read:
