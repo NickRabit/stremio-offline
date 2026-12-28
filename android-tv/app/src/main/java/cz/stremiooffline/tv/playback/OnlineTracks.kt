@@ -27,7 +27,8 @@ fun onlineRows(groups: List<OnlineTrackGroup>): List<OnlineTrack> =
 /** Where a track picked by hand is now: a new playback may list the same ones in another order. */
 fun sameOnlineTrack(tracks: List<DescriptorTrack>, wanted: DescriptorTrack): Int? {
   fun alike(track: DescriptorTrack) = normalizeLanguage(track.language) == normalizeLanguage(wanted.language) && track.forced == wanted.forced
-  val exact = tracks.indexOfFirst { alike(it) && it.title == wanted.title && it.channels == wanted.channels }
+  val exact = tracks.indexOfFirst { alike(it) && it.title == wanted.title && it.channels == wanted.channels && it.roles == wanted.roles }
+    .takeIf { it >= 0 } ?: tracks.indexOfFirst { alike(it) && it.roles == wanted.roles }
   return (if (exact >= 0) exact else tracks.indexOfFirst(::alike)).takeIf { it >= 0 }
 }
 

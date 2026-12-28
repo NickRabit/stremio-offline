@@ -180,4 +180,25 @@ class OnlineControllerTest {
     assertEquals(C.TIME_UNSET, delay(answer(409, "err.onlineLicenseRefused")))
     assertNotEquals(C.TIME_UNSET, delay(answer(502, null)))
   }
+
+  @Test
+  fun `subtitles asked for by a phone or kept from the source before are shown`() = runTest {
+    val controller = PlaybackController(api, backgroundScope, { 0L }, ClientCapabilitiesDto())
+    controller.start("online:s", "movie:tt1", "It", null, resume = false, audioPreference = "cs", subtitlePreference = "cs", trackChoice = TrackPreferences(audio = null, subtitle = "en", subtitleOff = false))
+    runCurrent()
+    controller.onOnlineTracks(listOf(cs), 0, listOf(cs, en))
+    assertEquals(SubtitleChoice.Embedded(1), controller.state.value.subtitle)
+  }
+
+  @Test
+  fun `a licence is asked for from the server alone, and not after a redirect`() {
+    val server = okhttp3.mockwebserver.MockWebServer()
+    server.enqueue(okhttp3.mockwebserver.MockResponse().setResponseCode(302).setHeader("Location", "https://licence.example/"))
+    server.start()
+    val http = onlyServerOf(okhttp3.OkHttpClient(), server.url("/l").toString())
+    fun ask(url: String) = http.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { it.code }
+    assertEquals(302, ask(server.url("/l").toString()))
+    org.junit.Assert.assertThrows(java.io.IOException::class.java) { ask("https://licence.example/") }
+    server.shutdown()
+  }
 }

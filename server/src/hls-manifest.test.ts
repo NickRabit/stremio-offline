@@ -111,6 +111,7 @@ test("a picture without a key is refused, clear sound and subtitles are not", as
   const key = '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://k",KEYFORMAT="com.apple.streamingkeydelivery"\n';
   assert.throws(() => film(clear.replace("#EXTINF", `${key}#EXT-X-KEY:METHOD=NONE\n#EXTINF`)), unkeyed, "taken back before the first piece");
   assert.throws(() => film(clear.replace("#EXT-X-ENDLIST", `${key}#EXT-X-ENDLIST`)), unkeyed, "after the last one");
+  assert.throws(() => film(clear.replace("#EXT-X-ENDLIST", `${key}#EXT-X-GAP\n#EXTINF:4,\nb.ts\n#EXT-X-ENDLIST`)), unkeyed, "only on a piece that is missing");
   film(clear.replace("#EXT-X-ENDLIST", `${key}#EXTINF:4,\nb.ts\n#EXT-X-ENDLIST`));
   await assert.rejects(film().list("2", reads(clear))!, unkeyed);
   await film().list("0", reads(clear));

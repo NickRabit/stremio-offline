@@ -1400,7 +1400,7 @@ class PlaybackController(
       addonLanguages = addons.mapNotNull { it.lang },
     )
     val spoken = heard?.let { sameOnlineTrack(audio, it) } ?: own.audio
-    val embedded = if (read != null) sameOnlineTrack(subtitles, read) else own.subtitle.takeIf { !known && autoSubtitle }
+    val embedded = if (read != null) sameOnlineTrack(subtitles, read) else own.subtitle.takeIf { !known && (autoSubtitle || choice?.subtitle != null) }
     subtitle = when {
       subtitle is SubtitleChoice.Addon -> subtitle
       embedded != null -> SubtitleChoice.Embedded(embedded)

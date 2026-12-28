@@ -27,6 +27,14 @@ test("only a protected picture counts, not protected subtitles beside a clear on
   for (const attrs of ['contentType="video"', 'mimeType="video/mp4" codecs="hvc1.2"', 'codecs="avc1.64001f"']) rewrite(period(group(attrs, MARK)));
 });
 
+test("a clear form beside the protected picture is left out, a clear introduction stays", () => {
+  const group = (id: string, mark = "") => `<AdaptationSet mimeType="video/mp4">${mark}<Representation id="${id}" bandwidth="1"><BaseURL>${id}.mp4</BaseURL></Representation></AdaptationSet>`;
+  const manifest = rewrite(`<Period>${group("intro")}</Period><Period>${group("film", MARK)}${group("clear")}<AdaptationSet mimeType="audio/mp4"><Representation id="sound" bandwidth="1"><BaseURL>s.mp4</BaseURL></Representation></AdaptationSet></Period>`);
+  const found = [0, 1, 2, 3].map((entry) => manifest.addressOf(String(entry), ["f"])?.replace(/.*\//, ""));
+  assert.deepEqual(found, ["intro.mp4", "film.mp4", "s.mp4", undefined]);
+  assert.equal(manifest.xml.match(/<AdaptationSet/g)?.length, 3);
+});
+
 test("a segment template leads back here and to exactly the addresses it named", () => {
   const manifest = rewrite(set(`
     <SegmentTemplate timescale="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/b$Bandwidth%08d$/seg-$Number%05d$.m4s?t=$$1" startNumber="1"/>

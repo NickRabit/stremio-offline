@@ -163,16 +163,35 @@ function templateOf(reference: string): { parts: Part[]; tags: string[] } {
   return { parts, tags };
 }
 
-/** Whether any picture is marked as encrypted. An introduction, sound and subtitles may be clear. */
-function protectedPicture(mpd: Element): boolean {
+/**
+ * Leaves out clear forms of a picture that also comes encrypted, and says whether any is encrypted.
+ * An introduction, a period of its own, may be clear, and so may sound and subtitles.
+ */
+function keepProtected(mpd: Element): boolean {
   const marked = (element: Element) => childrenOf(element, "ContentProtection").length > 0;
   const picture = (group: Element, variant: Element) => {
     const of = (name: string) => variant.attrs.get(name) ?? group.attrs.get(name) ?? "";
     if (/^\s*(?:stpp|wvtt|mp4a|[ae]c-[34]|opus)/i.test(of("codecs"))) return false;
     return /^video\b/i.test(of("contentType") || of("mimeType")) || (!of("contentType") && /^\s*(?:avc|hvc|hev|dva|dvh|av01|vp0?[89])/i.test(of("codecs")));
   };
-  return childrenOf(mpd, "Period").flatMap((period) => childrenOf(period, "AdaptationSet"))
-    .some((group) => childrenOf(group, "Representation").some((variant) => picture(group, variant) && (marked(group) || marked(variant))));
+  let any = false;
+  for (const period of childrenOf(mpd, "Period")) {
+    const groups = childrenOf(period, "AdaptationSet");
+    const clear = new Set<Element | string>();
+    let encrypted = false;
+    for (const group of groups) for (const variant of childrenOf(group, "Representation")) {
+      if (!picture(group, variant)) continue;
+      if (marked(group) || marked(variant)) encrypted = true; else clear.add(variant);
+    }
+    if (!encrypted) continue;
+    any = true;
+    for (const group of groups) {
+      const before = childrenOf(group, "Representation").length;
+      group.children = group.children.filter((child) => !clear.has(child));
+      if (before && !childrenOf(group, "Representation").length) period.children = period.children.filter((child) => child !== group);
+    }
+  }
+  return any;
 }
 
 export interface RewrittenManifest {
@@ -184,6 +203,7 @@ export interface RewrittenManifest {
 export function rewriteDashManifest(xml: string, address: string, prefix: string): RewrittenManifest {
   const mpd = clean(parse(xml))!;
   if (mpd.attrs.get("type") === "dynamic") throw new ManifestRefused("A live broadcast is not supported.");
+  const encrypted = keepProtected(mpd);
   const entries: Entry[] = [];
   const add = (entry: Entry): string => `${prefix}/${entries.push(entry) - 1}`;
   const fixed = (reference: string, base: string) => {
@@ -228,7 +248,7 @@ export function rewriteDashManifest(xml: string, address: string, prefix: string
   };
   walk(mpd, address);
   if (!variants) throw new ManifestRefused("The description holds nothing to play.");
-  if (!protectedPicture(mpd)) throw new ManifestRefused("The description names no protection.");
+  if (!encrypted) throw new ManifestRefused("The description names no protection.");
 
   const segments = (element: Element, base: string, reach: Reach, shared: boolean) => {
     for (const [name, value] of element.attrs) {

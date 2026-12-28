@@ -621,8 +621,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
    *  then starts there too, not at zero. */
   const directStartRef = useRef(0);
   const lostRecoveredRef = useRef(false);
-  /** Where an online film went on after a recovery; another is allowed only once it has played on. */
-  const lostRecoveredAtRef = useRef<number | null>(null);
+  /** Seconds an online film has played since a recovery; another is allowed only after some of them. */
+  const lostPlayedRef = useRef(0);
   const lostWhilePausedRef = useRef(false);
   /** Writes the title's position now. A media-server version without a title reports its own. */
   const saveNowRef = useRef<() => Promise<void>>(async () => undefined);
@@ -2044,7 +2044,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const message = failure.messageKey ? serverText(failure.messageKey, "", undefined)
       : failure.kind === "media" ? t("player.browserRefused")
         : t("player.playbackFailed", { details: failure.code, type: failure.kind });
-    if (failure.kind === "media" || (failure.kind === "license" && failure.messageKey === "err.onlineLicenseRefused")) { abandon(message); return; }
+    const refused = failure.messageKey?.startsWith("err.online") && failure.messageKey !== "err.onlineUnavailable";
+    if (failure.kind === "media" || refused) { abandon(message); return; }
     const again = () => recoverLostSession(`online ${failure.kind}`, message);
     const id = sessionRef.current;
     if (!id) { abandon(message); return; }
@@ -2576,7 +2577,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   useEffect(() => {
     if (!open) return;
     const checkSession = async () => {
-      if (abandonedRef.current || lostRecoveredRef.current || lostWhilePausedRef.current || recoveryInFlightRef.current) return;
+      // An online film stays recovered for a while, and still has to be kept alive.
+      if (abandonedRef.current || (lostRecoveredRef.current && !currentSessionRef.current?.online) || lostWhilePausedRef.current || recoveryInFlightRef.current) return;
       const id = sessionRef.current;
       if (!id) return;
       try {
@@ -3436,12 +3438,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             cutShortAtRef.current = lastTickRef.current.position;
             return;
           }
+          // A jump, by hand or to where a new playback goes on, is not playing.
+          const playedFor = absolute - lastTickRef.current.position;
           lastTickRef.current = tick;
           if (replayRef.current) updateReplay(replayAtPosition(replayRef.current, absolute));
-          if (!lostRecoveredRef.current) lostRecoveredAtRef.current = null;
-          else {
-            lostRecoveredAtRef.current = Math.min(lostRecoveredAtRef.current ?? absolute, absolute);
-            if (absolute >= lostRecoveredAtRef.current + SHORT_END_PROGRESS_S) lostRecoveredRef.current = false;
+          if (!lostRecoveredRef.current) lostPlayedRef.current = 0;
+          else if (playedFor > 0 && playedFor < 5) {
+            lostPlayedRef.current += playedFor;
+            if (lostPlayedRef.current >= SHORT_END_PROGRESS_S) lostRecoveredRef.current = false;
           }
           if (shortRestartFromRef.current !== null && absolute >= shortRestartFromRef.current + SHORT_END_PROGRESS_S) {
             shortEndsRef.current = 0;

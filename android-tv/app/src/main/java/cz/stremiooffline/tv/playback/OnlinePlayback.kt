@@ -12,8 +12,10 @@ import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.drm.DefaultDrmSessionManager
+import androidx.media3.exoplayer.drm.ExoMediaDrm
 import androidx.media3.exoplayer.drm.FrameworkMediaDrm
 import androidx.media3.exoplayer.drm.HttpMediaDrmCallback
+import androidx.media3.exoplayer.drm.MediaDrmCallback
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy
 import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy
@@ -21,7 +23,10 @@ import cz.stremiooffline.tv.data.ApiJson
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
+import java.io.IOException
+import java.util.UUID
 
 /**
  * An encrypted film from this server. The picture is decrypted by the television's own Widevine,
@@ -36,8 +41,28 @@ internal fun onlineMediaSource(http: OkHttpClient, manifestUrl: String, licenseU
     .setMultiSession(true)
     .setPlayClearSamplesWithoutKeys(true)
     .setLoadErrorHandlingPolicy(RefusalsAreFinal)
-    .build(HttpMediaDrmCallback(licenseUrl, network))
+    .build(LicenceDesk(http, licenseUrl))
   return DashMediaSource.Factory(network).setDrmSessionManagerProvider { drm }.createMediaSource(MediaItem.fromUri(manifestUrl))
+}
+
+/** Licences come from this server alone, whatever address the film names or an answer points to. */
+@UnstableApi
+internal class LicenceDesk(http: OkHttpClient, licenseUrl: String) : MediaDrmCallback {
+  private val licences = HttpMediaDrmCallback(licenseUrl, true, OkHttpDataSource.Factory(onlyServerOf(http, licenseUrl)))
+  // The television's own certificate comes from the maker of the protection.
+  private val certificates = HttpMediaDrmCallback(null, OkHttpDataSource.Factory(http))
+
+  override fun executeKeyRequest(uuid: UUID, request: ExoMediaDrm.KeyRequest) = licences.executeKeyRequest(uuid, request)
+  override fun executeProvisionRequest(uuid: UUID, request: ExoMediaDrm.ProvisionRequest) = certificates.executeProvisionRequest(uuid, request)
+}
+
+internal fun onlyServerOf(http: OkHttpClient, address: String): OkHttpClient {
+  val server = address.toHttpUrl()
+  return http.newBuilder().followRedirects(false).followSslRedirects(false).addInterceptor { chain ->
+    val url = chain.request().url
+    if (url.scheme != server.scheme || url.host != server.host || url.port != server.port) throw IOException("A licence is asked for from this server only")
+    chain.proceed(chain.request())
+  }.build()
 }
 
 /** The server has already said no: asking the same again would only be refused again. */
@@ -87,11 +112,15 @@ internal fun PlaybackController.nameOnlineTracks(tracks: Tracks) {
 @UnstableApi
 internal fun onlineTracksOf(tracks: Tracks): OnlineTracks {
   fun rows(type: Int) = onlineRows(tracks.groups.withIndex().filter { (_, group) -> group.type == type && group.isSupported }.map { (position, group) ->
-    val format = group.getTrackFormat((0 until group.length).firstOrNull { group.isTrackSelected(it) } ?: 0)
+    val format = group.getTrackFormat((0 until group.length).firstOrNull { group.isTrackSelected(it) } ?: playableIn(group).first())
     OnlineTrackGroup(position, trackOf(format), format.roleFlags, group.isSelected)
   })
   return OnlineTracks(rows(C.TRACK_TYPE_AUDIO), rows(C.TRACK_TYPE_TEXT))
 }
+
+/** The bitrates of a track this television can play; one group may hold others too. */
+@UnstableApi
+private fun playableIn(group: Tracks.Group): List<Int> = (0 until group.length).filter { group.isTrackSupported(it) }
 
 @UnstableApi
 private fun trackOf(format: Format) = DescriptorTrack(
@@ -101,6 +130,7 @@ private fun trackOf(format: Format) = DescriptorTrack(
   title = format.label,
   forced = format.selectionFlags and C.SELECTION_FLAG_FORCED != 0,
   default = format.selectionFlags and C.SELECTION_FLAG_DEFAULT != 0,
+  roles = format.roleFlags,
 )
 
 /** Plays the chosen sound and subtitles in whatever bitrate the connection carries. */
@@ -109,7 +139,7 @@ internal fun TrackSelectionParameters.Builder.chooseOnline(tracks: Tracks, state
   val online = onlineTracksOf(tracks)
   fun choose(type: Int, position: Int?) {
     if (position == null) clearOverridesOfType(type)
-    else tracks.groups[position].let { group -> setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, (0 until group.length).toList())) }
+    else tracks.groups[position].let { group -> setOverrideForType(TrackSelectionOverride(group.mediaTrackGroup, playableIn(group))) }
   }
   choose(C.TRACK_TYPE_AUDIO, online.group(online.audio, state.audioTrackIndex).takeIf { state.audioTracks.isNotEmpty() })
   val subtitle = subtitleIndex?.let { online.group(online.subtitles, it) }

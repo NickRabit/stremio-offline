@@ -180,11 +180,11 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
     accessibility: { handleForcedSubtitlesAutomatically: false },
     textDisplayFactory: () => ({
       configure: () => undefined,
-      append: (items: TimedText[]) => { if (!native) cues.append(items); },
-      remove: (start: number, end: number) => { if (!native) cues.remove(start, end); return true; },
+      append: (items: TimedText[]) => { if (!native && !over) cues.append(items); },
+      remove: (start: number, end: number) => { if (!native && !over) cues.remove(start, end); return true; },
       destroy: () => Promise.resolve(),
       isTextVisible: () => cues.visible,
-      setTextVisibility: (on: boolean) => { cues.visible = on; },
+      setTextVisibility: (on: boolean) => { if (!over) cues.visible = on; },
       setTextLanguage: () => undefined,
     }),
   });
@@ -206,8 +206,9 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
     left();
   } catch (error) {
     if (!options.signal.aborted) fail(error);
-    // Shaka takes the element away only after the step it is in, which may be the one that hangs.
-    await Promise.race([destroy().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 2_000))]);
+    // Shaka lets go of the element only after the step it is in, which may be the one that hangs.
+    // Two engines on one element are worse than a wait, so the next film gets it early only then.
+    await Promise.race([destroy().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 10_000))]);
     throw error;
   } finally {
     options.signal.removeEventListener("abort", leave);
