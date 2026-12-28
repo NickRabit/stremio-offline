@@ -268,7 +268,9 @@ Every film of a list, and the next episodes of each of its shows. The switch is 
   stays. What is still on its way does not come. A show taken off the list leaves with its episodes after a day.
 - A show the person asked for keeps its own number of episodes and rules, and the list never ends it. A title on two lists
   stays while one of them has it.
-- A film taken out by hand, and a show stopped by hand, do not come back while they stay on the list.
+- A film taken out by hand, and a show stopped by hand, do not come back while they stay on the list,
+  also when the number of episodes or the rules change. Once watched, a title is no longer remembered. To have them
+  again at once, stop the list and keep it anew.
 - When the list is stopped, deleted or no longer shared, what is ready stays as if it was saved by hand.
   Any other error or an answer without titles changes nothing.
 - The web shows it only when the app says it can do it (the event `stremio-offline-pocket-lists`).

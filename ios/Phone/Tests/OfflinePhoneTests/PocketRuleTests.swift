@@ -644,6 +644,61 @@ final class PocketRuleTests: XCTestCase {
         XCTAssertEqual(episodes, [])
     }
 
+    func testAShowOfThePersonsTurnedOffIsNotBroughtBackByAList() async {
+        answers([row(1)])
+        await follow()
+        holds([showRow])
+        holds([showRow], in: "lst_2")
+        await keepList()
+        await keepList(["id": "lst_2", "title": "Trip", "count": 2, "profile": "best"])
+        keeper.unfollow("tt5")
+        await later(Self.hour)
+        XCTAssertEqual(keeper.followed, [])
+        XCTAssertEqual(episodes, [])
+    }
+
+    func testKeepingAListAnotherWayDoesNotBringBackWhatWasTakenOut() async {
+        holds([film(1), film(2)])
+        await keepList()
+        finish()
+        keeper.drop([store.titles.first { $0.subject?.id == "tt101" }!.id])
+        await keepList(Self.weekend.with("count", 5))
+        XCTAssertEqual(films, ["tt102"])
+
+        keeper.dropList("lst_1")
+        await keepList()
+        XCTAssertEqual(films, ["tt101", "tt102"])
+    }
+
+    func testAShowOfAListAskedForUnderAnotherIdIsThePersons() async {
+        server.on("GET /api/device-next/tt5", ["next": [row(1)], "watched": [], "ids": ["tt5", "tmdb:5"], "profile": ["profileId": "best", "revision": 7]])
+        server.on("GET /api/device-next/tmdb:5", ["next": [row(1)], "watched": [], "ids": ["tt5", "tmdb:5"], "profile": ["profileId": "best", "revision": 7]])
+        holds([showRow.with("ids", ["tt5", "tmdb:5"])])
+        await keepList()
+        finish()
+        await follow(["id": "tmdb:5", "title": "Show", "count": 3, "profile": "best"])
+        XCTAssertEqual(keeper.followed.items.count, 1)
+        holds([])
+        await later(Self.hour)
+        await later(25 * Self.hour)
+
+        XCTAssertEqual(episodes, [1])
+        XCTAssertEqual(store.titles.first?.rule?.id, "tmdb:5")
+        XCTAssertEqual(keeper.followed.items.map { $0["id"] }, ["tmdb:5"])
+    }
+
+    func testAFilmFarDownAnotherListStaysToo() async {
+        holds([film(1)])
+        holds([film(1, wanted: false)], in: "lst_2")
+        await keepList()
+        finish()
+        await keepList(["id": "lst_2", "title": "Trip", "count": 2, "profile": "best"])
+        holds([])
+        await later(Self.hour)
+        await later(25 * Self.hour)
+        XCTAssertEqual(films, ["tt101"])
+    }
+
     func testAFilmOnTwoListsStaysWhileOneOfThemHasIt() async {
         holds([film(1)])
         holds([film(1)], in: "lst_2")
@@ -710,7 +765,7 @@ final class PocketRuleTests: XCTestCase {
         holds([film(1)])
         await keepList()
         finish()
-        for (answer, status) in [(JSON.object(["name": "Weekend"]), 200), (["messageKey": "err.notFound"], 404), (["messageKey": "err.listsUnavailable"], 503)] {
+        for (answer, status) in [(JSON.object(["name": "Weekend"]), 200), (["name": "Weekend", "titles": [["type": "movie"]]], 200), (["messageKey": "err.notFound"], 404), (["messageKey": "err.listsUnavailable"], 503)] {
             server.on("GET /api/device-list/lst_1", answer, status: status)
             await later(Self.hour)
             await later(25 * Self.hour)

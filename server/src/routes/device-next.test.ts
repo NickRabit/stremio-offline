@@ -21,7 +21,7 @@ const mount = async (t: { after(done: () => Promise<void>): void }, options: { v
     cachedMeta: async () => options.videos === null ? null : { id: "tt1", type: "series", name: "Show", videos: options.videos ?? [video(1, 1), video(1, 2), video(1, 3), video(1, 4)] },
     dataOf: () => (options.data ?? {}) as UserData,
     localCopyForDevice: async (_type: string, id: string) => id === "tt1:1:3" ? { path: "shows/Show/S01E03.mkv", libraryId: "shows" }
-      : id === "tt7" ? { path: "films/Film.mkv", libraryId: "films" } : undefined,
+      : id === "tt7" || id === "tmdb:6" ? { path: "films/Film.mkv", libraryId: "films" } : undefined,
     filmIds: (id: string) => id === "tt7" ? [id, "tmdb:7"] : [id],
     listTitles: async (_req: express.Request, id: string) => {
       if (id !== "lst_1") throw new AppError("This list does not exist.", "err.listNotFound", 404);
@@ -120,4 +120,9 @@ test("GET /api/device-list needs the right to save to a device and a list the ac
   assert.equal((await list(await mount(t, { allowed: false }))).status, 403);
   const gone = await fetch(`${(await mount(t)).replace("device-next", "device-list")}/lst_2`);
   assert.deepEqual([gone.status, await gone.json()], [404, { messageKey: "err.listNotFound" }]);
+});
+
+test("GET /api/device-list finds the library's copy of a film whose other id is not known yet", async (t) => {
+  const answer = await (await list(await mount(t, { list: { local: ["movie:tt6"], items: [{ type: "movie", id: "tmdb:6", name: "Film" }] } }))).json() as { titles: Array<{ path?: string }> };
+  assert.equal(answer.titles[0]!.path, "films/Film.mkv");
 });

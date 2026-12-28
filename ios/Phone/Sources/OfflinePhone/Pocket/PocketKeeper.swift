@@ -191,10 +191,23 @@ public enum PocketNews: Sendable {
     /// Keeps the next episodes of a show here from now on, or changes how many.
     public func follow(_ asked: JSON) {
         guard let id = asked["id"].text else { return }
-        let known = rules.firstIndex { $0.id == id }
+        let known = rules.firstIndex { $0.ids.contains(id) }
         // Asked for anew, so what was once taken out is wanted again.
         guard let rule = PocketRule(["refused", "from", "offAt"].reduce(asked) { $0.with($1, .null) }) else { return }
-        if let known { rules[known] = rule } else { rules.append(rule) }
+        if let known {
+            let before = rules[known].id
+            rules[known] = rule
+            if before != id {
+                store.put(store.titles.filter { $0.rule?.id == before }.map { title in
+                    var title = title
+                    title["rule"] = title["rule"].with("id", .string(id))
+                    return title
+                })
+                titles = store.titles
+            }
+        } else {
+            rules.append(rule)
+        }
         saveRules()
         tendNow()
     }
@@ -206,8 +219,9 @@ public enum PocketNews: Sendable {
 
     /// Keeps what a list holds here from now on, or changes how.
     public func keepList(_ asked: JSON) {
-        guard let list = PocketList(asked.with("refused", .null)) else { return }
-        if let known = lists.firstIndex(where: { $0.id == list.id }) { lists[known] = list } else { lists.append(list) }
+        let known = lists.firstIndex { $0.id == asked["id"].text }
+        guard let list = PocketList(asked.with("refused", known.map { lists[$0].record["refused"] } ?? .null)) else { return }
+        if let known { lists[known] = list } else { lists.append(list) }
         saveLists()
         tendNow()
     }
@@ -230,12 +244,13 @@ public enum PocketNews: Sendable {
         guard let rule = rules.first(where: { $0.id == id }) else { return }
         rules.removeAll { $0.id == id }
         saveRules()
-        if let list = rule.list { refuse("series:" + id, in: list) }
+        refuse(rule.ids.map { "series:" + $0 })
         release(id)
     }
 
-    private func refuse(_ name: String, in list: String? = nil) {
-        for at in lists.indices where list == nil || lists[at].id == list { lists[at].refuse(name) }
+    private func refuse(_ names: [String]) {
+        guard !lists.isEmpty, !names.isEmpty else { return }
+        for at in lists.indices { for name in names { lists[at].refuse(name) } }
         saveLists()
     }
 
@@ -265,11 +280,9 @@ public enum PocketNews: Sendable {
             rules[at] = rule
             saveRules()
         }
-        guard !lists.isEmpty else { return }
-        for title in wanted {
-            let film = title["rule"]["film"].text ?? title.subject.flatMap { $0.type == "movie" ? $0.id : nil }
-            if let film { refuse("movie:" + film) }
-        }
+        refuse(wanted.compactMap { title in
+            (title["rule"]["film"].text ?? title.subject.flatMap { $0.type == "movie" ? $0.id : nil }).map { "movie:" + $0 }
+        })
     }
 
     /// Asks the server what comes next in every show kept here, fetches it and lets the watched go. One round at a time.
@@ -330,6 +343,7 @@ public enum PocketNews: Sendable {
     private func tend(_ asked: PocketList, _ answer: JSON) {
         guard let rows = answer["titles"].list, let place = lists.firstIndex(of: asked) else { return }
         let items = rows.compactMap(PocketList.Item.init), at = now()
+        guard items.count == rows.count else { return }
         var list = asked
         list.read(answer["name"].text, items)
         if list != asked {
@@ -352,8 +366,7 @@ public enum PocketNews: Sendable {
         store.put(changed)
         titles = store.titles
         remove(gone)
-        for item in films where item.wanted && !list.refuses(item) {
-            guard let request = list.request(item, answer) else { continue }
+        for item in films where !item.watched && !list.refuses(item) {
             let path = item.row["path"].text, mark = list.mark(item)
             let same = store.titles.filter { title in
                 title.path == path || title.subject.map { $0.type == "movie" && item.ids.contains($0.id) } ?? false
@@ -368,6 +381,7 @@ public enum PocketNews: Sendable {
                 })
                 continue
             }
+            guard item.wanted, let request = list.request(item, answer) else { continue }
             store.remove(same.filter { $0.path != path }.map(\.id))
             keep([request], by: (same.contains { $0.rule == nil } ? .null : mark, same.compactMap { $0["failures"].int }.max() ?? 0))
         }

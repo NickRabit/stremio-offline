@@ -76,7 +76,8 @@ export function registerDeviceNextRoutes(app: express.Application, deps: DeviceN
       const film = item.type === "movie", ids = film ? filmIds(item.id) : seriesIds(item.id);
       const watched = film && isFilmWatched(data, ids);
       const wanted = film ? !watched && films++ < LIST_FILMS : shows++ < LIST_SHOWS;
-      const copy = film && wanted && ids.some((id) => local.has(`movie:${id}`)) ? await localCopyForDevice("movie", item.id, viewer) : undefined;
+      // With one id only, the library may hold it under the other, which is then looked up.
+      const copy = film && wanted && local.size && (ids.length < 2 || ids.some((id) => local.has(`movie:${id}`))) ? await localCopyForDevice("movie", item.id, viewer) : undefined;
       return {
         type: item.type, id: item.id, ids: [...new Set([item.id, ...ids])], title: item.name,
         ...(item.year ? { year: Number.parseInt(item.year, 10) || undefined } : {}), ...(item.poster ? { poster: item.poster } : {}),
