@@ -6,6 +6,7 @@ import express from "express";
 import { messageKeyOf } from "../errors.js";
 import type { Store } from "../store.js";
 import type { UserData, UserRecord } from "../users.js";
+import { watchedItemKey } from "../watch-history.js";
 import { registerDeviceNextRoutes, type DeviceNextDeps } from "./device-next.js";
 
 const video = (season: number, episode: number) => ({ id: `tt1:${season}:${episode}`, season, episode, name: `Episode ${episode}`, released: "2026-01-01T00:00:00Z" });
@@ -31,7 +32,7 @@ const mount = async (t: { after(done: () => Promise<void>): void }, options: { v
 };
 
 test("GET /api/device-next answers what comes next, with the library's own copy and the newest rules", async (t) => {
-  const base = await mount(t, { data: { watchedSeries: { "tmdb:1": { name: "Show", season: 1, episode: 1, updatedAt: "2026-12-01T00:00:00Z" } } } as Partial<UserData> });
+  const base = await mount(t, { data: { watchedSeries: { "tmdb:1": { name: "Show", season: 1, episode: 1, updatedAt: "2026-12-01T00:00:00Z" } }, watched: { [watchedItemKey("episode", "tmdb:1", 1, 1)]: { played: 1 } } } as unknown as Partial<UserData> });
   const response = await fetch(`${base}/tt1?count=2&profile=best`);
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), {
@@ -52,6 +53,16 @@ test("GET /api/device-next calls nothing watched because a later episode was ope
   const answer = await (await fetch(`${base}/tt1?count=1`)).json() as { next: Array<{ episode: number }>; watched: unknown[] };
   assert.deepEqual(answer.next.map((row) => row.episode), [3]);
   assert.deepEqual(answer.watched, []);
+});
+
+test("GET /api/device-next calls nothing watched before an episode that was finished out of turn", async (t) => {
+  const data = {
+    watchedSeries: { tt1: { name: "Show", season: 1, episode: 3, updatedAt: "2026-12-28T10:00:00Z" } },
+    watched: { [watchedItemKey("episode", "tt1", 1, 3)]: { played: 1 } },
+  };
+  const answer = await (await fetch(`${await mount(t, { data: data as unknown as Partial<UserData> })}/tt1?count=3`)).json() as { next: Array<{ episode: number }>; watched: unknown[] };
+  assert.deepEqual(answer.next.map((row) => row.episode), [4]);
+  assert.deepEqual(answer.watched, [{ season: 1, episode: 3 }]);
 });
 
 test("GET /api/device-next needs the right to save to a device and a sensible count", async (t) => {

@@ -199,6 +199,9 @@ export class DeviceConversions {
   /** Whether bytes from `at` on can go out without another conversion. */
   holds(key: string, at: number): boolean { return this.running.get(key)?.reaches(at) === true; }
 
+  /** Ends what is made under a name, for a source nobody can tell from another one. */
+  drop(key: string): void { this.running.get(key)?.stop(); }
+
   async slot(signal: AbortSignal): Promise<() => void> {
     if (this.slots.full) [...this.running.values()].find((conversion) => conversion.idle)?.stop();
     return this.slots.acquire(signal);

@@ -35,6 +35,8 @@ final class FakeServer: Transport, @unchecked Sendable {
             return answers[full] ?? answers[path]
         }
         await Task.yield()
+        // The keeper asks whose the session is before anything else; a test that does not care gets the usual account.
+        if answer == nil, path == "GET /api/auth/me" { return Reply(body: Data(#"{"username":"ada"}"#.utf8)) }
         guard let answer else { return Reply(status: 404, body: Data(#"{"error":"missing","messageKey":"err.notFound"}"#.utf8)) }
         let made = try answer(request)
         while lock.withLock({ held.contains(full) || held.contains(path) }) { try await Task.sleep(for: .milliseconds(2)) }

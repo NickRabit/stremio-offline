@@ -195,7 +195,9 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       return answer.ok ? versionOf(answer) : null;
     } catch (error) {
       const { cause, status } = error as { cause?: unknown; status?: unknown };
-      const silent = isMediaServerError(cause) ? SILENCE.has(cause.code) : status === undefined;
+      const silent = isMediaServerError(cause)
+        ? SILENCE.has(cause.code) && !(cause.status && cause.status < 500 && ![408, 429].includes(cause.status))
+        : status === undefined;
       if (isRemoteMediaStream(stream) && !silent) throw error;
       return null;
     } finally {
@@ -329,6 +331,8 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     ticket: DeviceDownloadTicket;
     /** What the bytes were made of; another file under the same name starts from its beginning, and so does an unknown one. Null when the source did not answer. */
     stamp: string | null | undefined;
+    /** Looks at the file once more. */
+    look(): Promise<string | null | undefined>;
     total: number;
     transfer: DeviceTransferMeta;
     countMeta: TrafficMeta;
@@ -348,54 +352,80 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     const asked = /^bytes=(\d+)-$/.exec(req.headers.range ?? "");
     const tagOf = (stamp: string | null | undefined) => stamp == null ? undefined : sealed([ticketId, String(total), stamp]);
     const keyOf = (tag: string | undefined) => `${ticketId}\n${tag ?? ""}`;
-    if (input.stamp != null) ticket.stamp = input.stamp;
-    // A source that does not answer just now takes nothing from what is already made of it.
-    const last = asked && input.stamp === null ? tagOf(ticket.stamp) : undefined;
-    const goesOn = last && [undefined, last].includes(req.headers["if-range"] as string | undefined) && conversions.holds(keyOf(last), Number(asked![1]));
-    const tag = goesOn ? last : tagOf(input.stamp);
-    const fresh = tag === undefined || req.headers["if-range"] !== undefined && req.headers["if-range"] !== tag;
-    const at = asked && !fresh ? Number(asked[1]) : 0;
-    res.attachment(ticket.filename).setHeader("content-type", "video/mp4");
-    if (tag) {
-      res.setHeader("etag", tag);
-      res.setHeader("accept-ranges", "bytes");
-    }
-    if (at >= total) {
-      res.removeHeader("content-disposition");
-      res.setHeader("content-range", `bytes */${total}`);
-      return void res.status(416).end();
-    }
-    res.status(asked && !fresh ? 206 : 200).setHeader("content-length", total - at);
-    if (res.statusCode === 206) res.setHeader("content-range", `bytes ${at}-${total - 1}/${total}`);
+    /** Says what goes out of this version of the file. Undefined when that was the whole answer. */
+    const announce = (stamp: string | null | undefined): { tag?: string; key: string; at: number } | undefined => {
+      if (stamp != null) ticket.stamp = stamp;
+      // A source that does not answer just now takes nothing from what is already made of it.
+      const last = asked && stamp === null ? tagOf(ticket.stamp) : undefined;
+      const goesOn = last && [undefined, last].includes(req.headers["if-range"] as string | undefined) && conversions.holds(keyOf(last), Number(asked![1]));
+      const tag = goesOn ? last : tagOf(stamp);
+      const fresh = tag === undefined || req.headers["if-range"] !== undefined && req.headers["if-range"] !== tag;
+      const at = asked && !fresh ? Number(asked[1]) : 0;
+      bare(res);
+      res.attachment(ticket.filename).setHeader("content-type", "video/mp4");
+      if (tag) {
+        res.setHeader("etag", tag);
+        res.setHeader("accept-ranges", "bytes");
+      }
+      if (at >= total) {
+        res.removeHeader("content-disposition");
+        res.setHeader("content-range", `bytes */${total}`);
+        res.status(416).end();
+        return undefined;
+      }
+      res.status(asked && !fresh ? 206 : 200).setHeader("content-length", total - at);
+      if (res.statusCode === 206) res.setHeader("content-range", `bytes ${at}-${total - 1}/${total}`);
+      return { ...(tag ? { tag } : {}), key: keyOf(tag), at };
+    };
+    let announced = announce(input.stamp);
+    if (!announced) return;
     if (req.method === "HEAD") return void res.end();
 
-    const key = keyOf(tag);
     const failed = () => {
       if (res.headersSent) return void res.destroy();
       bare(res);
       res.status(502).json({ error: "The stream could not be assembled.", messageKey: "err.deviceAssemblyFailed" });
     };
-    const reader = { out: res, at, done: input.record, fail: failed };
-    const open = () => {
+    const open = (at: number) => {
       res.off("close", gone);
       countBytes(res, input.countMeta);
       deviceTransfers.attach(ticketId, input.transfer, res);
       // Getting back to the middle of a long film takes a while, and a silent answer looks like none.
       if (at) res.flushHeaders();
+      return { out: res, at, done: input.record, fail: failed };
     };
-    if (conversions.holds(key, at)) {
-      open();
-      return conversions.send(key, reader);
-    }
+    /** Without a version nobody knows whether what is held is still the same film. */
+    const goOn = ({ tag, key, at }: { tag?: string; key: string; at: number }) => {
+      if (!tag || !conversions.holds(key, at)) return false;
+      conversions.send(key, open(at));
+      return true;
+    };
+    if (goOn(announced)) return;
     let releaseSlot: () => void;
+    let waited = false;
     try {
-      releaseSlot = await conversions.slot(client.signal);
+      const turn = conversions.slot(client.signal);
+      waited = conversionSlots.waited;
+      releaseSlot = await turn;
     } catch {
       return;
     }
     let claim: { release(): void } | undefined;
     const released = () => { releaseSlot(); claim?.release(); };
     try {
+      // The turn can take minutes, long enough for another film to lie there.
+      if (waited) {
+        const stamp = await input.look();
+        if (client.signal.aborted) return released();
+        if (expired()) {
+          released();
+          bare(res);
+          return void expiredAnswer();
+        }
+        announced = announce(stamp);
+        if (!announced || goOn(announced)) return released();
+      }
+      const { tag, key, at } = announced;
       const { args, claim: made } = await input.prepare();
       claim = made;
       const { spawn } = await import("node:child_process");
@@ -406,8 +436,8 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         bare(res);
         return void expiredAnswer();
       }
-      open();
-      conversions.send(key, reader, {
+      if (!tag) conversions.drop(key);
+      conversions.send(key, open(at), {
         spawn: () => trackProcess(spawn(ffmpegPath(), args, { stdio: ["ignore", "pipe", "pipe"] })),
         total,
         ...(ticket.source.kind === "local" ? {} : { sourceStallMs: HLS_STALL_MS }),
@@ -586,7 +616,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         return void res.end();
       }
       const ffmpegArgs = (input: string[]) => ["-hide_banner", "-loglevel", "error", "-nostdin", ...input, ...copyPlan.args];
-      let stamp: string | null | undefined;
+      let look: () => Promise<string | null | undefined>;
       let countMeta: TrafficMeta;
       let transfer: DeviceTransferMeta;
       let prepare: () => Promise<{ args: string[]; claim?: { path: string; release(): void } }>;
@@ -595,7 +625,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         const file = target ? await stat(target).catch(() => undefined) : undefined;
         if (!target || !file) return res.status(404).json({ error: "The file was not found in the library.", messageKey: "err.libraryFileMissing" });
         if (expired()) return expiredAnswer();
-        stamp = `${file.size} ${file.mtimeMs}`;
+        look = () => stat(target).then((now) => `${now.size} ${now.mtimeMs}`, () => null);
         prepare = async () => ({ args: ffmpegArgs(deviceCopyInput(info, { kind: "local", path: target })) });
         countMeta = { source: "library", provider: "knihovna", title: ticket.filename, kind: "other" };
         transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: true, source: "library" };
@@ -617,13 +647,15 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         };
         // Asked again at hand-over, as for a file that goes out unchanged.
         if (isRemoteMediaStream(stream)) await fromMediaServer(() => mediaSources.authorize(stream, ticket.owner, undefined, { download: true }));
-        if (total !== undefined) stamp = await sourceVersion(stream, ticket.owner, res);
+        look = () => sourceVersion(stream, ticket.owner, res);
         if (expired()) return expiredAnswer();
         countMeta = statMeta({ source: "download", url: stream.url, title, addonKey: stream.addonKey, addonName: stream.addonName, kind: media?.kind });
         transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: true, source: "addon", addonName: stream.addonName };
       }
       if (total !== undefined) {
-        return sendCopy({ req, res, ticketId, ticket, stamp, total, transfer, countMeta, expired, expiredAnswer, record, prepare });
+        const stamp = await look();
+        if (expired()) return expiredAnswer();
+        return sendCopy({ req, res, ticketId, ticket, stamp, look, total, transfer, countMeta, expired, expiredAnswer, record, prepare });
       }
       const { args, claim } = await prepare();
       return pipeFfmpeg({

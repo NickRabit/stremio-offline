@@ -47,7 +47,7 @@ public struct PocketRule: Equatable, Sendable {
             + parts.sorted { ($0.season, $0.episode) < ($1.season, $1.episode) }.map { $0.json.with("path", path.map(JSON.string) ?? .null) }
     }
 
-    /// What was watched after all needs no remembering.
+    /// What was watched after all needs no remembering: started again later, the show is wanted whole.
     mutating func forget(_ seen: Set<Part>) {
         let left = refused.filter { row in Part(row).map { !seen.contains($0) } ?? false }
         if left.count != refused.count { refused = left }
@@ -85,7 +85,7 @@ public struct PocketRule: Equatable, Sendable {
         if let path = row["path"].text { return ["kind": "library", "path": .string(path)] }
         guard !answer["profile"].isNull else { return nil }
         return [
-            "kind": "catalogue", "type": "series", "id": .string(id), "videoId": row["videoId"], "title": record["title"],
+            "kind": "catalogue", "type": "series", "id": .string(id), "ids": .array(ids.sorted().map(JSON.string)), "videoId": row["videoId"], "title": record["title"],
             "season": row["season"], "episode": row["episode"], "episodeTitle": row["title"],
             "poster": record["poster"], "background": record["background"], "profile": answer["profile"],
         ]

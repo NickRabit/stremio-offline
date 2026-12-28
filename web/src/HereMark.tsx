@@ -23,7 +23,7 @@ export function HereMark(subject: HereSubject) {
 
 export function hereOf(card: HomeCard): HereSubject {
   switch (card.kind) {
-    case "remote": return { ...card.identity, season: card.season, episode: card.episode };
+    case "remote": return { remote: `${card.libraryId}/${card.itemId}`, ...card.identity, season: card.season, episode: card.episode };
     case "resume-file": return { path: card.path, ...card.identity, season: card.season, episode: card.episode };
     case "resume-catalogue": return { path: card.path, type: card.type, id: card.id, season: card.season, episode: card.episode };
     case "favorite": case "tonight": return { path: card.path, ...card.title };

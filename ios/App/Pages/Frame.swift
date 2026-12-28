@@ -65,7 +65,10 @@ struct InsideFrame: View {
         .ignoresSafeArea(.keyboard)
         .background { if playing { Color.black.ignoresSafeArea() } else { Look.pageBackground } }
         .onChange(of: collapsed) { _, collapsed in choices["sidebar-collapsed"] = collapsed ? "1" : "0" }
-        .onChange(of: moreOpen || accountOpen) { _, open in if open { browser.closeMenus() } }
+        .onChange(of: moreOpen || accountOpen) { _, open in
+            // The bars take a tap for a moment more while the player is opening over them.
+            if open, playing { (moreOpen, accountOpen) = (false, false) } else if open { browser.closeMenus() }
+        }
         .onChange(of: browser.cover) { _, cover in
             if cover != nil { (moreOpen, accountOpen) = (false, false) }
         }

@@ -503,7 +503,7 @@ export const cs: Catalog = {
   "save.startedViaServer": "{filename} se stahuje přes server.",
   "save.started": "{filename} se stahuje.",
   "save.startedInApp": "{filename} se ukládá do aplikace. Až bude hotovo, najdete ho v Knihovně, v části V tomto zařízení.",
-  "save.startedCount": { one: "Ukládá se {count} položka do tohoto zařízení. Najdete je ve Stahování.", few: "Ukládají se {count} položky do tohoto zařízení. Najdete je ve Stahování.", other: "Ukládá se {count} položek do tohoto zařízení. Najdete je ve Stahování." },
+  "save.startedCount": { one: "Ukládá se {count} položka do tohoto zařízení. Najdete ji ve Stahování.", few: "Ukládají se {count} položky do tohoto zařízení. Najdete je ve Stahování.", other: "Ukládá se {count} položek do tohoto zařízení. Najdete je ve Stahování." },
   "saveTarget.title": "Uložit „{name}“ do…",
   "saveTarget.where": "Kam uložit",
   "saveTarget.whereHint": "Kam se soubory uloží. Pokud nevyberete jiné místo, platí nastavení ukládání.",

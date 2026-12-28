@@ -43,7 +43,7 @@ export function groupSeriesProgress<T extends { key: string; title: string; upda
 }
 
 /** The last finished episode of a show. */
-export const finishedUpTo = (data: { watchedSeries?: unknown }, id: string): { season: number; episode: number; updatedAt?: string } | undefined =>
+const finishedUpTo = (data: { watchedSeries?: unknown }, id: string): { season: number; episode: number; updatedAt?: string } | undefined =>
   (data.watchedSeries as Record<string, { season: number; episode: number; updatedAt?: string }> | undefined)?.[id];
 
 /** How far into a show the account has got. The marker of the last finished episode gives way to the

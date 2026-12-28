@@ -1030,6 +1030,32 @@ describe("RemoteLibraryBrowser listing", () => {
     } finally { stop(); Reflect.deleteProperty(window, "webkit"); }
   });
 
+  it("keeps a film picked while a long show is still being read", async () => {
+    const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
+    const film: RemoteItem = { id: "m1", name: "Film", type: "movie", providerIds: {} };
+    const part: RemoteItem = { id: "e1", name: "Part 1", type: "episode", season: 1, episode: 1, seriesId: "ser1", providerIds: {} };
+    const reading = deferred<Response>();
+    browse = (url) => url.searchParams.get("type") === "episode" ? reading.promise : json(page([show, film]));
+    const post = vi.fn();
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage: post } } } });
+    const stop = listenToPocket();
+    try {
+      window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: [] }));
+      await render();
+      await click(host.querySelector(".remote-libraries button.library-open")!);
+      await click(host.querySelector('button[aria-label="Select items"]')!);
+      await click(tileButtons()[0]!);
+      await click(byText(".library-bulk-bar button", "Save to this device")!);
+      await click(tileButtons()[1]!);
+      reading.resolve(json(page([part])));
+      await flush();
+      const kept = post.mock.calls.map(([message]) => message).find((message) => message.type === "keep");
+      expect(kept.titles.map((title: { title: string }) => title.title)).toEqual(["Show"]);
+      expect(host.querySelector(".library-bulk-bar strong")!.textContent).toBe("1 selected");
+    } finally { stop(); Reflect.deleteProperty(window, "webkit"); }
+  });
+
   it("offers whole-series copying on a series page only when the caller authorizes it", async () => {
     const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
     const episode: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "ser1", providerIds: {} };

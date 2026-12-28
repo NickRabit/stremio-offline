@@ -46,7 +46,8 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var tending: Task<Void, Never>?
     @ObservationIgnored private var tended: Date?
     @ObservationIgnored private var tendAgain = false
-    @ObservationIgnored private var turn: Int
+    /// The session the server said is this account's. None at the start, since nobody has said it yet.
+    @ObservationIgnored private var turn = Int.min
     @ObservationIgnored private var retired = false
     /// Hears when there is something the app should not be put to sleep in the middle of.
     @ObservationIgnored public var working: ((Bool) -> Void)?
@@ -88,7 +89,6 @@ public enum PocketNews: Sendable {
     public init(_ client: Client, _ store: PocketStore, carrier: PocketCarrier, look: @escaping (URL) async -> PocketLook?,
                 room: @escaping () -> Int, now: @escaping () -> Date = { Date() }) {
         (self.client, self.store, self.carrier, self.look, self.room, self.now) = (client, store, carrier, look, room, now)
-        turn = client.cookiesTurn
         mobileAllowed = store.read("mobile").isTrue
         titles = store.titles
         rules = store.read("rules").items.compactMap(PocketRule.init)
@@ -401,14 +401,14 @@ public enum PocketNews: Sendable {
 
     /// Which film or show from a catalogue or a media server lies in which folder here.
     private struct Held {
-        private var folders: [String: JSON] = [:], names: [String: JSON] = [:]
+        private var folders: [String: [JSON]] = [:], names: [String: JSON] = [:]
 
         init(_ titles: [(path: String, wish: JSON)]) { for title in titles { add(title.path, title.wish) } }
 
         mutating func add(_ path: String, _ wish: JSON) {
             let own = Self.names(wish)
             guard !own.isEmpty else { return }
-            folders[Self.folder(path, wish)] = wish
+            folders[Self.folder(path, wish), default: []].append(wish)
             for name in own { names[name] = wish }
         }
 
@@ -416,9 +416,21 @@ public enum PocketNews: Sendable {
 
         /// Whether another film or show lies where this one would. The same one can go by the number of another catalogue.
         func taken(_ path: String, _ wish: JSON) -> Bool {
-            guard let other = folders[Self.folder(path, wish)], Self.names(other).isDisjoint(with: Self.names(wish)) else { return false }
-            guard let one = wish["id"].text, let two = other["id"].text, wish["remote"].isNull || other["remote"].isNull else { return true }
-            return Self.catalogue(one) == Self.catalogue(two)
+            let here = folders[Self.folder(path, wish)] ?? []
+            return here.allSatisfy { Self.names($0).isDisjoint(with: Self.names(wish)) } && here.contains { Self.differ(wish, $0) }
+        }
+
+        private static func differ(_ wish: JSON, _ other: JSON) -> Bool {
+            let one = ids(wish), two = ids(other)
+            guard !one.isEmpty, !two.isEmpty, wish["remote"].isNull || other["remote"].isNull else { return true }
+            if !Set(one.map(catalogue)).isDisjoint(with: two.map(catalogue)) { return true }
+            guard let year = wish["year"].int, let known = other["year"].int else { return false }
+            return year != known
+        }
+
+        /// Every number the title is known to go by.
+        private static func ids(_ wish: JSON) -> Set<String> {
+            Set((wish["ids"].items + [wish["id"]]).compactMap(\.text))
         }
 
         private static func catalogue(_ id: String) -> Substring { id.hasPrefix("tt") ? "tt" : id.prefix { $0 != ":" } }
@@ -428,8 +440,7 @@ public enum PocketNews: Sendable {
         }
 
         private static func names(_ wish: JSON) -> Set<String> {
-            var own: Set<String> = []
-            if let id = wish["id"].text { own.insert(wish["type"].words + ":" + id) }
+            var own = Set(ids(wish).map { wish["type"].words + ":" + $0 })
             if let library = wish["remote"]["libraryId"].text, let item = wish["remote"]["itemId"].text {
                 own.insert(library + "/" + (wish["type"].string == "movie" ? item : wish["remote"]["seriesId"].text ?? item))
             }
@@ -603,6 +614,13 @@ public enum PocketNews: Sendable {
 
     private func drain() async {
         var away = false
+        // Before anything loses what it could go on with. Refused, the queue waits for the next meeting with the server.
+        if turn != client.cookiesTurn, nextWaiting != nil {
+            do { _ = try await session() } catch {
+                if let error = error as? ApiError, error.isAway || error.status >= 500 || error.status == 429 { askLater() }
+                return
+            }
+        }
         while !away, active.count < Self.handedLimit, let asked = nextWaiting {
             if !isVideo(asked.path) && isLibrary(asked) {
                 if await walk(asked) { continue }

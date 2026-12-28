@@ -2795,7 +2795,7 @@
 "save_started": "%1$s se stahuje.",
 "save_started_count#few": "Ukládají se %1$s položky do tohoto zařízení. Najdete je ve Stahování.",
 "save_started_count#many": "Ukládá se %1$s položek do tohoto zařízení. Najdete je ve Stahování.",
-"save_started_count#one": "Ukládá se %1$s položka do tohoto zařízení. Najdete je ve Stahování.",
+"save_started_count#one": "Ukládá se %1$s položka do tohoto zařízení. Najdete ji ve Stahování.",
 "save_started_count#other": "Ukládá se %1$s položek do tohoto zařízení. Najdete je ve Stahování.",
 "save_started_in_app": "%1$s se ukládá do aplikace. Až bude hotovo, najdete ho v Knihovně, v části V tomto zařízení.",
 "save_started_via_server": "%1$s se stahuje přes server.",

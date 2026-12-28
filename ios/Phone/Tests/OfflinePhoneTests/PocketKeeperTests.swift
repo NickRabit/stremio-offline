@@ -422,6 +422,51 @@ final class PocketKeeperTests: XCTestCase {
             "Show [2]/Season 01/Show [2] S01E01.mp4", "Show [2]/Season 01/Show [2] S01E02.mp4"])
     }
 
+    func testNumbersOfTwoCataloguesAreOneShowUnlessSomethingSaysOtherwise() {
+        let part = { (id: String, more: JSON) -> JSON in
+            JSON.object(["kind": "catalogue", "type": "series", "id": .string(id), "title": "Show", "season": 1, "episode": 2, "sourceId": "s"]
+                .merging(more.fields ?? [:]) { $1 })
+        }
+        let first = part("tt1", ["year": 2001, "episode": 1])
+        let folder = { (asked: JSON) -> String? in
+            let store = PocketStore(self.root.appending(path: UUID().uuidString), server: "http://tv.test:8090", account: "ada")
+            let keeper = self.keeper(store, FakeServer(), Carrier())
+            keeper.keep([first])
+            keeper.keep([asked])
+            return store.titles.first { $0.episode == 2 }?.path.split(separator: "/").first.map(String.init)
+        }
+        XCTAssertEqual(folder(part("tmdb:3", [:])), "Show")
+        XCTAssertEqual(folder(part("tmdb:3", ["year": 2001])), "Show")
+        XCTAssertEqual(folder(part("tmdb:3", ["year": 2015])), "Show [2]")
+        XCTAssertEqual(folder(part("tmdb:3", ["ids": ["tmdb:3", "tt1"]])), "Show")
+        XCTAssertEqual(folder(part("tmdb:3", ["ids": ["tmdb:3", "tt9"]])), "Show [2]", "the server knows it under another number")
+
+        let store = store(), keeper = keeper(store, FakeServer(), Carrier())
+        for one in [first, part("tmdb:3", ["episode": 3]), part("tt9", [:])] { keeper.keep([one]) }
+        XCTAssertEqual(store.titles.first { $0.episode == 2 }?.path.hasPrefix("Show [2]/"), true, "the first show there still counts")
+    }
+
+    func testAMomentWithoutAWindowSendsNothingOfOneAccountInTheNameOfAnother() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        store.write("account", ["id": "ada-1", "username": "ada"])
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("GET /api/auth/me", ["id": "bob-1", "username": "bob"])
+        var waiting = PocketTitle(path: "Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        waiting["wish"] = ["kind": "library", "path": "Film.mp4"]
+        store.put(waiting)
+        let other = keeper(store, server, carrier)
+        await other.wake()
+        XCTAssertTrue(server.lines.allSatisfy { $0.contains("/api/auth/me") }, "\(server.lines)")
+        XCTAssertTrue(carrier.handed.isEmpty)
+        XCTAssertEqual(store.titles.first?.state, .waiting)
+        other.retire()
+
+        server.on("GET /api/auth/me", ["id": "ada-1", "username": "ada"])
+        let own = keeper(store, server, carrier)
+        await own.wake()
+        await until("the film is handed over") { carrier.handed.count == 1 }
+    }
+
     func testTheSameTitleOfTwoLibrariesStaysOne() {
         let store = store(), keeper = keeper(store, FakeServer(), Carrier())
         for library in ["a", "b"] {

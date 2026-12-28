@@ -247,8 +247,9 @@ The first of the rules below, for a show the catalogue knows.
 - An episode is known by its show, season and number, not by its file. One that is here from another
   source, in another version or saved by hand is not fetched again, also when the show goes by more ids.
 - What the person asked for is theirs whatever the rule does with it later. One taken out by hand does not
-  come back, and neither does the other episode of the same file.
-- An episode that was only opened moves the place. What lies before it stays here until it is finished or marked.
+  come back, and neither does the other episode of the same file. Once it was watched it is no longer remembered:
+  a show started again is brought whole.
+- An episode that was opened or finished out of turn moves the place. What lies before it stays here until it is finished or marked.
 - An episode no source was found for rests for six hours, one that did not fit for one hour. Other failures rest
   six hours and then twice as long each time, a week at the most, and a file this device cannot play rests for a week.
 - Two episodes in one file leave together.

@@ -2228,6 +2228,14 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     } catch (error) { onError(error); return false; }
     finally { setKeeping(false); }
   };
+  /** Reading a long show takes a while. What was picked meanwhile was not sent, so it stays picked. */
+  const keepPicked = async (sent: ReadonlyMap<string, RemoteItem>) => {
+    if (!await keepRemote([...sent.values()])) return;
+    setPicks((current) => {
+      const left = new Map([...current ?? []].filter(([id, item]) => sent.get(id) !== item));
+      return left.size ? left : null;
+    });
+  };
   const saveAddonToDevice = async (request: { stream: Stream; media: Record<string, unknown>; title: string; item?: RemoteItem }) => {
     const library = selectedRef.current;
     try {
@@ -2496,7 +2504,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         </div>
         {picks && !detail && <div className="library-bulk-bar" role="toolbar" aria-label={t("library.bulkActions")}>
           <strong>{t("library.selectedCount", { count: picks.size })}</strong>
-          <button disabled={!picks.size || keeping} aria-busy={keeping} onClick={() => void keepRemote([...picks.values()]).then((sent) => { if (sent) setPicks(null); })}>
+          <button disabled={!picks.size || keeping} aria-busy={keeping} onClick={() => void keepPicked(picks)}>
             <Download/> {t("library.downloadToDevice")}</button>
           <button onClick={() => setPicks(null)}><X/> {t("common.cancel")}</button>
         </div>}
