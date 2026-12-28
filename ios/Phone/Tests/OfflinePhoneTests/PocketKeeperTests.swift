@@ -744,6 +744,11 @@ final class PocketKeeperTests: XCTestCase {
             "source": "tmdb", "people": [["name": "Somebody", "role": "cast", "photo": "/api/image/wide"]], "related": [["id": "tt10"]],
             "seasons": [["season": 1, "poster": "/api/image/poster"], ["season": 2, "poster": "/api/image/poster"]],
         ])
+        server.on("GET /api/meta/series/tt9/seasons/1/ratings", [
+            "episodes": [["episode": 1, "rating": 8, "votes": 20], ["episode": 2, "rating": 7, "votes": 20], ["episode": 3, "rating": 6, "votes": 20]],
+            "texts": [["episode": 1, "title": "První"], ["episode": 3, "title": "Třetí"]],
+            "seasonAirDates": [], "episodeNumbers": [1, 2, 3],
+        ])
         let keeper = keeper(store, server, carrier)
         keeper.keep((1...2).map { number -> JSON in ["kind": "catalogue", "type": "series", "id": "tt9", "videoId": .string("tt9:1:\(number)"), "title": "Show",
                                                      "season": 1, "episode": .number(Double(number)), "sourceId": .string("s\(number)")] })
@@ -768,7 +773,20 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertTrue(extras["people"].items.first?["photo"].words.hasPrefix("/api/library/thumb?kept=") ?? false)
         XCTAssertEqual(extras["related"].items.count, 0)
         XCTAssertEqual(extras["seasons"].items.count, 1)
+        let facts = json(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/tt9/seasons/1/ratings")!)))
+        XCTAssertEqual(Set(facts["episodes"].items.compactMap { $0["rating"].int }), [8, 7])
+        XCTAssertEqual(facts["texts"].items.map { $0["title"].words }, ["První"])
+        XCTAssertEqual(Set(facts["episodeNumbers"].items.compactMap(\.int)), [1, 2])
+        XCTAssertEqual(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/tt9/seasons/2/ratings")!)).status, 503)
         XCTAssertEqual(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/other")!)).status, 503)
+    }
+
+    func testFactsOfAnotherNumberingAreNotKeptForAnEpisode() {
+        let answer: JSON = ["episodes": [["episode": 1, "rating": 8]], "seasonAirDates": [["episode": 1, "airDate": "2024-02-01"]], "episodeNumbers": [1, 2]]
+        XCTAssertNil(PocketKeeper.facts(answer, of: 1, among: [["episode": 1], ["episode": 2], ["episode": 3]]))
+        XCTAssertNotNil(PocketKeeper.facts(answer, of: 1, among: [["episode": 1], ["episode": 2]]))
+        XCTAssertNotNil(PocketKeeper.facts(answer, of: 1, among: [["episode": 1, "released": "2024-02-01"], ["episode": 3]]), "the page compares the dates")
+        XCTAssertNil(PocketKeeper.facts(.null, of: 1, among: []))
     }
 
     func testNothingIsSweptWhileTheRecordsCannotBeReadYet() throws {

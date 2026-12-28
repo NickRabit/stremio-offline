@@ -1530,7 +1530,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       throw new AppError("The request is invalid.", "err.invalidRequest", 400);
     };
     const viewer = viewerOf(currentUser(req));
-    const raw = req.body as { events?: unknown } | undefined;
+    const raw = req.body as { events?: unknown; now?: unknown } | undefined;
     if (!raw || typeof raw !== "object" || Array.isArray(raw) || !Array.isArray(raw.events)
       || raw.events.length > OFFLINE_PROGRESS_LIMIT) invalid();
     const events = (raw as { events: unknown[] }).events;
@@ -1540,6 +1540,10 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     if (events.length === 0) return void res.json({ results: [] });
 
     const now = Date.now();
+    // The device says what its clock shows, so one that is ahead or behind does not reorder what was watched.
+    const theirs = typeof raw!.now === "string" ? Date.parse(raw!.now) : Number.NaN;
+    // Less than a minute may be the way here, and an event sent twice has to keep its time.
+    const ahead = Math.abs(theirs - now) >= 60_000 ? theirs - now : 0;
     const results: Array<{ id: string; outcome: "applied" | "older" | "invalid" }> = [];
     const candidates: Array<{
       index: number;
@@ -1551,7 +1555,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       const event = value as Record<string, unknown>;
       const id = event.id as string;
       results.push({ id, outcome: "invalid" });
-      const parsed = typeof event.at === "string" ? Date.parse(event.at) : Number.NaN;
+      const parsed = (typeof event.at === "string" ? Date.parse(event.at) : Number.NaN) - ahead;
       if (!Number.isFinite(parsed) || parsed < now - OFFLINE_PROGRESS_MAX_AGE_MS) return;
       if (event.kind !== "progress" && event.kind !== "forget" && event.kind !== "watched") return;
       if (event.kind === "progress" && prefsOf(req).trackProgress === false) {

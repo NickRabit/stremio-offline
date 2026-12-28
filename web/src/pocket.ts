@@ -58,6 +58,12 @@ export function listenToPocket(): () => void {
   };
 }
 
+const pad = (value: number) => String(value).padStart(2, "0");
+/** A title in a list under its show; `whole` names the show too. */
+export const pocketName = (title: PocketTitle, whole = false): string =>
+  title.show && title.season !== undefined && title.episode !== undefined
+    ? `${whole ? `${title.show} · ` : ""}S${pad(title.season)}E${pad(title.episode)} · ${title.name}` : title.name;
+
 /** What the app keeps, null where films are saved the browser's way. */
 export const pocketTitles = (): readonly PocketTitle[] | null => titles;
 
@@ -123,7 +129,7 @@ export async function removePocketTitles(
 ): Promise<boolean> {
   if (!titles.length) return false;
   const asked = confirmation ?? (titles.length === 1 && titles[0]!.state === "ready"
-    ? { text: t("downloads.pocket.removeConfirm", { title: titles[0]!.name }), action: t("common.remove") }
+    ? { text: t("downloads.pocket.removeConfirm", { title: pocketName(titles[0]!, true) }), action: t("common.remove") }
     : titles.length > 1
       ? { text: t("downloads.pocket.removeAllConfirm", { count: titles.length }), action: t("common.remove") }
       : undefined);

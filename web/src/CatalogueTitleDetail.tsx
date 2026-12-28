@@ -159,7 +159,7 @@ const clockTime = (seconds: number): string => {
 export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched: appWatched, watchedLabel: appWatchedLabel, onToggleWatched: appOnToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", homeSort, playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode, continueKnown = true, watchHistory } = props;
   const { locale } = useI18n();
-  const { child } = useChildMode();
+  const { child, pocket } = useChildMode();
   const { type, id, name } = target;
   const watched = useWatchedTitle(type, id, watchHistory === true);
   const titleStatus = useTitleStatus(type, id, true);
@@ -557,7 +557,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     watched: episodeWatched(watched.answer, episode.season, episode.episode),
   }, ...catalogueEpisodes] : catalogueEpisodes;
   const activeSeason = episodePickerSeason(pickerEpisodes, selectedKey, pickerSeason);
-  const { ratings: seasonRatings, texts: episodeTexts } = useSeasonFacts(id, videos, type === "series" ? activeSeason : null, !child && Boolean(titleExtras.extras));
+  const { ratings: seasonRatings, texts: episodeTexts } = useSeasonFacts(id, videos, type === "series" ? activeSeason : null, (!child || pocket === true) && Boolean(titleExtras.extras));
   const seasonPosters = useSeasonPosters(titleExtras.extras);
   const episodeRatings = useMemo(() => {
     if (!seasonRatings || !hideSpoilers) return seasonRatings;

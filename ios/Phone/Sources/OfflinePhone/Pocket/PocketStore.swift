@@ -292,6 +292,12 @@ public struct PocketTitle: Equatable, Sendable, Identifiable {
         return folders.first { $0["titleType"].string == "series" } ?? folders.first { $0["path"].text == known } ?? folders.first
     }
 
+    /// The episode's own picture. The library lists every episode with the picture of its show.
+    var still: JSON? {
+        guard episode != nil, let row = record["about"]["meta"]["videos"].items.first, !row["thumbnail"].isNull else { return nil }
+        return row["thumbnail"]
+    }
+
     /// Saved from an add-on's source: the server has no such file and knows only the title.
     var isCatalogue: Bool { record["wish"]["kind"].string == "catalogue" }
     /// The key the server knows a position by.

@@ -623,7 +623,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers:
     {jobs.length === 0 && deviceTransfers.length === 0
       ? pocket?.length ? null : !known ? failed
         ? <Empty icon={<Download/>} title={t("tv.downloads.loadError")} onRetry={() => void refresh()}/>
-        : <div className="loading">{t("common.loading")}</div> : <Empty icon={<Download/>} title={t("downloads.emptyTitle")} text={t("downloads.emptyText")}/>
+        : <div className="loading">{t("common.loading")}</div> : <Empty icon={<Download/>} title={t("downloads.emptyTitle")} text={pocket ? t("downloads.pocket.empty", { save: t("library.downloadToDevice") }) : t("downloads.emptyText")}/>
       : <>
         {jobs.length > 0 && filtered.length === 0 && <div className="dl-empty"><h3>{t("downloads.noMatches")}</h3><button type="button" onClick={() => { setQuery(""); setFrom(""); setTo(""); onPrefs({ ...prefs, status: "" }); }}>{t("downloads.reset")}</button></div>}
         {SECTIONS.map(({ key, heading }) => {

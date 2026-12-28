@@ -471,7 +471,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const description = episode && episodes ? seriesSynopsis : synopsisOf(item.description, titleExtras.extras);
   // The season read whole, so the numbers match even where the library holds only a part of it.
   const catalogueVideos = enrichment.meta?.videos ?? NO_VIDEOS;
-  const seasonFactsWanted = !child && Boolean(episodes) && bound?.type === "series" && Boolean(titleExtras.extras);
+  const seasonFactsWanted = (!child || pocket === true) && Boolean(episodes) && bound?.type === "series" && Boolean(titleExtras.extras);
   const seasonFacts = useSeasonFacts(bound?.id, catalogueVideos, episode ? item.season : null, seasonFactsWanted);
   const seasonPosters = useSeasonPosters(titleExtras.extras);
   const catalogueBulk = onBulkDownload && !child && episodes !== undefined && bound?.type === "series"
@@ -644,7 +644,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     // row to the server, which downloads it on the viewer's behalf. It is the row on screen that
     // decides, so a detail standing for a title offers it for the copy the viewer has chosen exactly
     // as a detail standing for one file does.
-    {...(!child && downloadToDevice ? { onDownloadToDevice: (stream: Stream) => downloadToDevice(stream) } : {})}
+    {...((!child || pocket) && downloadToDevice ? { onDownloadToDevice: (stream: Stream) => downloadToDevice(stream) } : {})}
     pocketTarget={pocketTarget}
     {...(preferredLanguage ? { preferredLanguage } : {})}
     tvRequest={(stream) => tvRequest(stream, namedTitle(catalogue))}

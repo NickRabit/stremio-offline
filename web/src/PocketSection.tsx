@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight, RefreshCw, Trash2 } from "lucide-react";
 import { bytes } from "./download-format";
 import { serverText, t } from "./i18n";
-import { isComing, removePocketTitles, retryInPocket, type PocketTitle } from "./pocket";
+import { isComing, pocketName, removePocketTitles, retryInPocket, type PocketTitle } from "./pocket";
 
 const WORDS = {
   waiting: "downloads.pocket.waiting", loading: "downloads.device.state.running", checking: "downloads.status.checking",
@@ -33,9 +33,6 @@ const groupsOf = (titles: readonly PocketTitle[]): PocketGroup[] => {
   return groups;
 };
 
-const pad = (value: number) => String(value).padStart(2, "0");
-const nameOf = (title: PocketTitle) => title.show && title.season !== undefined && title.episode !== undefined
-  ? `S${pad(title.season)}E${pad(title.episode)} · ${title.name}` : title.name;
 /** How much of a title is here, 0 to 100. */
 const shareOf = (title: PocketTitle) => title.state === "ready" || title.state === "checking" ? 100
   : title.size ? Math.min(100, title.received / title.size * 100) : 0;
@@ -57,7 +54,7 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
   // While something is coming the server is there, and the rest only waits for its turn.
   const words = titles.some((title) => title.state === "loading") ? { ...WORDS, waiting: "downloads.status.queued" as const } : WORDS;
   const kept = titles.reduce((sum, title) => sum + (title.state === "ready" ? title.size ?? 0 : 0), 0);
-  const remove = (title: PocketTitle) => { void removePocketTitles([title], title.state === "ready" ? { text: t("downloads.pocket.removeConfirm", { title: nameOf(title) }) } : undefined); };
+  const remove = (title: PocketTitle) => { void removePocketTitles([title]); };
   const removeGroup = async (group: PocketGroup) => {
     await removePocketTitles(group.titles, { text: t("downloads.pocket.removeConfirm", { title: group.name }) });
   };
@@ -72,7 +69,7 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
     return <div className="dl-row dl-device-row" data-id={title.id} data-status={look} data-kind="pocket" key={title.id}>
       <div className="dl-title">
         <div className="dl-title-text">
-          <div className="dl-name"><button type="button" className="link-button job-link" title={t("downloads.showInLibrary")} onClick={() => onReveal(title.path)}>{nameOf(title)}</button></div>
+          <div className="dl-name"><button type="button" className="link-button job-link" title={t("downloads.showInLibrary")} onClick={() => onReveal(title.path)}>{pocketName(title)}</button></div>
           {title.state === "failed" && <small className="dl-sub err">{serverText(title.reason, t("err.downloadIncomplete"))}</small>}
         </div>
       </div>

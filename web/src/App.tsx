@@ -533,6 +533,18 @@ export function App() {
     else if (ready) notify(t("downloads.pocket.readyNotice", { title: done[0]!.name }), true);
     else notify(`${done[0]!.name}: ${serverText(done[0]!.reason, t("err.downloadIncomplete"))}`, true, true);
   }, [kept]);
+  const keptPaths = useRef<readonly string[]>([]);
+  useEffect(() => {
+    const paths = (kept ?? []).map((title) => title.path);
+    const gone = keptPaths.current.filter((path) => !paths.includes(path));
+    keptPaths.current = paths;
+    // Without a server the library is what the app keeps, so a removed title is gone from it.
+    if (!pocket || !kept || !gone.length) return;
+    void (async () => {
+      if (!await leaveDeleted(gone, undefined)) await loadBrowse(browsePath);
+      setResume(await api.progressList());
+    })().catch(() => undefined);
+  }, [kept]);
   const away = useNetworkAway();
   const [rememberedAccounts, setRememberedAccounts] = useState<ProfilesAnswer | null>(null);
   const [addAccount, setAddAccount] = useState<{ username?: string } | null>(null);
@@ -6073,12 +6085,14 @@ export function App() {
                       {libraryRights.at("editMetadata", item.path) && matchActions(item)}
                       <button onClick={() => void toggleFavorite(item.path, !item.favorite)}><Star/> {t(item.favorite ? "favorite.remove" : "favorite.add")}</button>
                       {!child && item.match === "matched" && <button onClick={() => void addLibraryItemToList(item)}><ListPlus/> {t("detail.action.list")}</button>}
-                      {pocketDevice && (() => {
+                      {(pocketDevice || pocket) && (() => {
                         const target: PocketTarget = { path: item.path, files: item.fileCount };
                         const action = pocketSaveAction(kept, target);
+                        if (pocket && action.kind !== "remove") return null;
                         return <button disabled={action.kind === "saving"} onClick={() => {
                           setMenuFor(null);
-                          void runPocketAction(kept, target, () => downloadLibraryFile(item.path));
+                          void runPocketAction(kept, target, () => downloadLibraryFile(item.path),
+                            { text: t("downloads.pocket.removeConfirm", { title: item.catalogName ?? item.name }) });
                         }}>{action.kind === "remove" ? <Trash2/> : <Download/>} {pocketLabel(action, "library.downloadToDevice")}</button>;
                       })()}
                       {fileActions(item, item.name)}
@@ -6114,8 +6128,9 @@ export function App() {
                       <PlayOnTvMenuItem title={{ kind: "file", path: item.path }} onSelect={() => setMenuFor(null)}/>
                       <PartyMenuItem title={{ kind: "file", path: item.path }} position={item.progress?.position ?? 0} onSelect={() => setMenuFor(null)}
                         onStarted={() => void playLocal(item.label, item.path, item.poster, item.season != null)}/>
-                      {!child && (() => {
+                      {(!child || pocket) && (() => {
                         const action = pocketSaveAction(kept, { path: item.path });
+                        if (pocket && action.kind !== "remove") return null;
                         return <button disabled={action.kind === "saving"} onClick={() => {
                           setMenuFor(null);
                           void runPocketAction(kept, { path: item.path }, () => downloadLibraryFile(item.path));

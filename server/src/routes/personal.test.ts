@@ -1068,6 +1068,24 @@ test("POST /api/progress/offline clamps a future event to now and does not resto
   assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)], undefined);
 });
 
+test("POST /api/progress/offline reads the times by the clock of the device", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const at = (hours: number) => new Date(Date.now() + hours * 3_600_000).toISOString();
+  const send = async (now: string, when: string, position: number) => {
+    const answer = await api(harness.base, "/api/progress/offline", {
+      method: "POST", user: ALICE,
+      body: { now, events: [{ id: "e", kind: "progress", key: "movie:tt1", at: when, body: { key: "movie:tt1", position, duration: 6000, title: "Heat" } }] },
+    });
+    return (await answer.json() as { results: Array<{ outcome: string }> }).results[0]!.outcome;
+  };
+  assert.equal(await send(at(0), at(-1), 4000), "applied");
+  // Eight hours ahead: what it calls "in six hours" was two hours ago.
+  assert.equal(await send(at(8), at(6), 100), "older");
+  assert.equal((harness.data(ALICE).progress["movie:tt1"] as StoredProgress).position, 4000);
+  assert.equal(await send(at(-8), at(-8.1), 200), "applied");
+});
+
 test("POST /api/progress/offline leaves what was finished or cleared after the event", async (t) => {
   const harness = await mount();
   t.after(harness.close);

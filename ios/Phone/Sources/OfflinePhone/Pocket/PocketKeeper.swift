@@ -597,7 +597,25 @@ public enum PocketNews: Sendable {
             kept["seasons"] = .array(extras["seasons"].items.filter { $0["season"].int == season })
             about["extras"] = .object(kept)
         }
+        if type == "series", let season, let episode, !extras.isNull {
+            let facts = try await asked("/api/meta" + Self.parts(type, id) + "/seasons/\(season)/ratings")
+            about["facts"] = Self.facts(facts, of: episode, among: meta["videos"].items.filter { $0["season"].int == season })
+        }
         return .object(about)
+    }
+
+    /// The rating and the translated words of one episode. The page matches a season by its numbers and dates;
+    /// here only a part of the season is left, so the numbers are compared while the whole of it is known.
+    static func facts(_ answer: JSON, of episode: Int, among videos: [JSON]) -> JSON? {
+        guard answer.isObject else { return nil }
+        let mine = { (name: String) in JSON.array(answer[name].items.filter { $0["episode"].int == episode }) }
+        let told = videos.compactMap { $0["episode"].int }, numbers = answer["episodeNumbers"].items.compactMap(\.int)
+        let alike = told.count == Set(told).count && Set(told) == Set(numbers)
+        let dated = videos.first { $0["episode"].int == episode }?["released"].text != nil && mine("seasonAirDates").items.first?["airDate"].text != nil
+        guard numbers.contains(episode), alike || dated else { return nil }
+        var kept: [String: JSON] = ["episodes": mine("episodes"), "seasonAirDates": mine("seasonAirDates"), "episodeNumbers": [.number(Double(episode))]]
+        if answer["texts"].list != nil { kept["texts"] = mine("texts") }
+        return .object(kept)
     }
 
     /// Pictures the server did not have yet when a title was saved are asked for again.
@@ -1072,7 +1090,7 @@ public enum PocketNews: Sendable {
             }
             at += batch.count
             do {
-                let answer = try await ask("/api/progress/offline", ["events": .array(batch)])
+                let answer = try await ask("/api/progress/offline", ["events": .array(batch), "now": .string(PocketServer.stamp(now()))])
                 let answered = Set(answer["results"].items.compactMap { $0["id"].text })
                 store.change("events") { rows in
                     .array(rows.items.filter { !answered.contains($0["id"].words) })

@@ -3,7 +3,7 @@ import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, suppor
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Tv, Users, Volume2, Moon, VolumeX, X, ZoomIn } from "lucide-react";
+import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Trash2, Tv, Users, Volume2, Moon, VolumeX, X, ZoomIn } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, styledSubtitleUrl, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { useDialogFocus } from "./dialog-focus";
@@ -3534,7 +3534,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         {showsDeviceDownload && <button className="player-action" disabled={deviceDownloadBusy || devicePocketAction.kind === "saving"} onClick={() => void downloadToDevice()}
           title={devicePocketAction.kind === "remove" ? t("downloads.pocket.remove") : devicePocketAction.kind === "saving" ? t("downloads.pocket.saving") : t("save.toDeviceHint")}
           aria-label={devicePocketAction.kind === "remove" ? t("downloads.pocket.remove") : devicePocketAction.kind === "saving" ? t("downloads.pocket.saving") : t("save.toDeviceHint")}>
-          <Download /> <span>{devicePocketAction.kind === "saving" ? t("downloads.pocket.saving") : devicePocketAction.kind === "remove" ? t("downloads.pocket.remove") : deviceDownloadBusy ? t("save.preparing") : t("save.toDevice")}</span>
+          {devicePocketAction.kind === "remove" ? <Trash2 /> : <Download />} <span>{devicePocketAction.kind === "saving" ? t("downloads.pocket.saving") : devicePocketAction.kind === "remove" ? t("downloads.pocket.remove") : deviceDownloadBusy ? t("save.preparing") : t("save.toDevice")}</span>
         </button>}
       </div>}
       </>}

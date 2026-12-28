@@ -137,11 +137,11 @@ afterEach(() => {
 });
 
 const flush = () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
-const render = async (item: LocalDetailItem, over: Partial<Parameters<typeof LocalLibraryDetail>[0]> = {}, child = false) => {
+const render = async (item: LocalDetailItem, over: Partial<Parameters<typeof LocalLibraryDetail>[0]> = {}, child = false, pocket = false) => {
   const onPlay = vi.fn();
   const onToggleFavorite = vi.fn();
   const props = { item, favorite: false, onPlay, onToggleFavorite, onResetProgress: vi.fn(), uiLanguage: "en", secureMode: true, onTrailer: vi.fn(), ...over };
-  await act(async () => { root.render(<ChildModeProvider child={child} catalogue={false}><LocalLibraryDetail {...props}/></ChildModeProvider>); });
+  await act(async () => { root.render(<ChildModeProvider child={child} catalogue={false} pocket={pocket}><LocalLibraryDetail {...props}/></ChildModeProvider>); });
   await flush();
   return { onPlay, onToggleFavorite, props };
 };
@@ -516,6 +516,15 @@ describe("LocalLibraryDetail chosen episode of a known show", () => {
     await flush();
     expect(card()).toEqual({ title: "01×02 Second", still: "/still.jpg", overview: "What happens.", facts: "★ 8.4" });
     expect(episodes).toHaveBeenLastCalledWith(expect.objectContaining({ id: "tt9", facts: true }));
+  });
+
+  it("tells it from what the phone app keeps, and not to a child", async () => {
+    await render(chosen, { episodes: <div/> }, true, true);
+    await flush();
+    expect(card().facts).toBe("★ 8.4");
+    await render({ ...chosen, path: "Other.mkv" }, { episodes: <div/> }, true);
+    await flush();
+    expect(card().facts).toBe("");
   });
 
   it("keeps the name but hides the rest under spoilers", async () => {

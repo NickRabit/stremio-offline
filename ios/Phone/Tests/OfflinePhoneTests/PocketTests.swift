@@ -214,6 +214,13 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(home("resume")[0]["series"], "Show")
     }
 
+    func testAnEpisodeOnHomeShowsItsOwnPicture() throws {
+        var title = try episode("Show", 1, 1)
+        title["about"] = ["meta": ["videos": [["season": 1, "episode": 1, "thumbnail": "/api/library/thumb?kept=x.still.jpg"]]]]
+        store.put(title)
+        XCTAssertEqual(home("recent").map { $0["wide"].words }, ["/api/library/thumb?kept=x.still.jpg"])
+    }
+
     func testAnUnknownShowKeepsItsEpisodesByTheirFiles() throws {
         try episode("Show", 1, 1, id: nil)
         try episode("Show", 1, 2, id: nil)

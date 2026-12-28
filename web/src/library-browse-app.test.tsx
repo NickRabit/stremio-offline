@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { ConfirmHost } from "./confirm-dialog";
 import { App } from "./App";
 import { setLocale } from "./i18n";
 import { leaveWatchedOps, watchedOps } from "./pending-library-ops";
@@ -51,6 +52,7 @@ let browseReply: (url: URL) => Response | Promise<Response>;
 let favoritesReply: (url: URL) => Response | Promise<Response>;
 let viewsReply: UserViews;
 let librariesReply: unknown[];
+let accountReply: Record<string, unknown>;
 let gates: Map<number, Gate>;
 let gateReleases: Array<() => void>;
 
@@ -97,13 +99,14 @@ beforeEach(() => {
   favoritesReply = () => json({ items: [], total: 0, pending: false });
   viewsReply = emptyViews();
   librariesReply = [library];
+  accountReply = { username: "alice", role: "admin", language: "en" };
   gates = new Map();
   gateReleases = [];
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), "http://test");
     const path = url.pathname;
     if (path === "/api/status") return json({ status: "ok", version: "test", searchEverywhere: false });
-    if (path === "/api/auth/me") return json({ username: "alice", role: "admin", language: "en" });
+    if (path === "/api/auth/me") return json(accountReply);
     if (path === "/api/addons" || path === "/api/catalogs" || path === "/api/searchable" || path === "/api/languages") return json([]);
     if (path === "/api/libraries") return json(librariesReply);
     if (path === "/api/views") {
@@ -169,8 +172,8 @@ const insidePocketApp = () => {
 const tellPocket = (titles: unknown[]) =>
   act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles })); });
 
-const openLibrary = async () => {
-  await act(async () => { root.render(<App/>); });
+const openLibrary = async (app = <App/>) => {
+  await act(async () => { root.render(app); });
   await until(() => host.querySelector('button[aria-label="Library"]') !== null, "Library navigation");
   await act(async () => { host.querySelector<HTMLButtonElement>('button[aria-label="Library"]')!.click(); });
   await until(() => host.querySelector("main.view-library .browse-bar") !== null, "library browser");
@@ -591,6 +594,29 @@ describe("library browsing", () => {
     await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
     expect([...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
       .some((button) => button.textContent?.trim() === "Remove from this device")).toBe(true);
+  });
+
+  it("offers removal without a server and drops the removed title from the listing at once", async () => {
+    const postMessage = insidePocketApp();
+    accountReply = { username: "alice", role: "user", language: "en", pocket: true };
+    const kept = (name: string) => ({ id: name, path: `Films/${name}/${name}.mkv`, name, state: "ready", received: 0, size: 1_000 });
+    browseReply = () => json(page([folder("One"), folder("Two")]));
+    await openLibrary(<><App/><ConfirmHost/></>);
+    await until(() => host.querySelectorAll(".browse-item").length === 2, "library items");
+    tellPocket([kept("One"), kept("Two")]);
+    await flush();
+    await act(async () => { host.querySelector<HTMLButtonElement>(".browse-item .browse-menu")!.click(); });
+    const remove = [...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+      .find((button) => button.textContent?.trim() === "Remove from this device")!;
+    expect(remove).toBeTruthy();
+    await act(async () => { remove.click(); });
+    await until(() => document.querySelector(".confirm-card") !== null, "the question");
+    await act(async () => { document.querySelector<HTMLButtonElement>(".confirm-card .primary")!.click(); });
+    expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["One"] });
+
+    browseReply = () => json(page([folder("Two")]));
+    tellPocket([kept("Two")]);
+    await until(() => host.querySelectorAll(".browse-item").length === 1, "one title left");
   });
 
   it("saves a whole show or a season from the usual season buttons", async () => {

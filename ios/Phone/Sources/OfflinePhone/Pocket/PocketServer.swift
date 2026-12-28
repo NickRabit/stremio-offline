@@ -67,6 +67,7 @@ public final class PocketServer: @unchecked Sendable {
         case ("GET", "languages"), ("GET", "views"): return .json(store.read(parts[0]))
         case ("GET", "home") where rest.isEmpty: return .json(home(request))
         case ("GET", "local-streams") where rest.count == 2: return .json(.array(copies(rest[0], rest[1])))
+        case ("GET", "meta") where rest.count == 5 && rest[2] == "seasons" && rest[4] == "ratings": return facts(rest)
         case ("GET", "meta") where rest.count == 2 || (rest.count == 3 && rest[2] == "extras"): return about(rest)
         case (_, "library"): return library(request, rest)
         case ("POST", "playback") where rest.isEmpty: return play(request)
@@ -112,6 +113,17 @@ public final class PocketServer: @unchecked Sendable {
         let videos = told.flatMap { $0["meta"]["videos"].items }
             .sorted { ($0["season"].int ?? 0, $0["episode"].int ?? 0) < ($1["season"].int ?? 0, $1["episode"].int ?? 0) }
         return .json(meta.with("videos", .array(videos)))
+    }
+
+    /// What the catalogue knows about the episodes of a season that are here.
+    private func facts(_ rest: [String]) -> PocketAnswer {
+        let told = store.ready.filter { title in
+            title.season == Int(rest[3]) && title.subject.map { $0 == (rest[0], rest[1]) } ?? false
+        }.map { $0["about"]["facts"] }.filter(\.isObject)
+        guard !told.isEmpty else { return .away }
+        return .json(.object(Dictionary(uniqueKeysWithValues: ["episodes", "texts", "seasonAirDates", "episodeNumbers"].map { name in
+            (name, .array(told.flatMap { $0[name].items }))
+        })))
     }
 
     // MARK: library
@@ -435,7 +447,7 @@ public final class PocketServer: @unchecked Sendable {
     }
 
     private func card(_ title: PocketTitle, _ kind: String) -> JSON {
-        var card: JSON = ["kind": .string(kind), "key": .string(title.progressKey), "path": .string(title.path), "poster": title.item["poster"], "wide": title.item["wide"]]
+        var card: JSON = ["kind": .string(kind), "key": .string(title.progressKey), "path": .string(title.path), "poster": title.item["poster"], "wide": title.still ?? title.item["wide"]]
         for name in ["season", "episode"] where !title.item[name].isNull { card = card.with(name, title.item[name]) }
         if let show = title.showFolder {
             card = card.with("seriesPath", show["path"]).with("series", .string(label(show))).with("episodeName", .string(title.item["episodeName"].text ?? title.name))
