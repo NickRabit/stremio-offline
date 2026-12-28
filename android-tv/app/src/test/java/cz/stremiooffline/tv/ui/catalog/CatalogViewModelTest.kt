@@ -121,7 +121,99 @@ class CatalogViewModelTest {
     advanceUntilIdle()
 
     assertEquals("Drama", viewModel.state.genre)
-    assertEquals(listOf(null, "Drama"), api.catalogRequests.map { it.genre })
+    assertEquals(listOf("Drama", "Drama"), api.catalogRequests.map { it.genre })
+  }
+
+  @Test
+  fun `a catalogue that needs a genre opens on its first one without coming from Home`() = runTest(dispatcher) {
+    val api = api(listOf(meta("tt1")))
+    api.catalogsValue = listOf(api.catalogsValue.single().copy(
+      extra = listOf(CatalogExtraDto(name = "genre", isRequired = true, options = listOf("Drama", "Comedy"))),
+    ))
+    val viewModel = CatalogViewModel(api)
+
+    viewModel.start()
+    advanceUntilIdle()
+
+    assertEquals("Drama", viewModel.state.genre)
+    assertEquals(listOf("Drama"), api.catalogRequests.map { it.genre })
+  }
+
+  @Test
+  fun `switching to a catalogue that needs a genre picks its first one`() = runTest(dispatcher) {
+    val api = FakeTvApi()
+    api.catalogsValue = listOf(
+      CatalogDto(addonKey = "a", addonName = "A", type = "movie", id = "top"),
+      CatalogDto(
+        addonKey = "b",
+        addonName = "B",
+        type = "movie",
+        id = "genre",
+        extra = listOf(CatalogExtraDto(name = "genre", isRequired = true, options = listOf("Comedy", "Drama"))),
+      ),
+    )
+    api.catalogPages["a"] = listOf(listOf(meta("tt1")))
+    api.catalogPages["b"] = listOf(listOf(meta("tt2")))
+    val viewModel = CatalogViewModel(api)
+    viewModel.start()
+    advanceUntilIdle()
+
+    viewModel.select(1)
+    advanceUntilIdle()
+
+    assertEquals("Comedy", viewModel.state.genre)
+    assertEquals(listOf(null, "Comedy"), api.catalogRequests.map { it.genre })
+  }
+
+  @Test
+  fun `a catalogue that needs a named extra is not offered`() = runTest(dispatcher) {
+    val api = api(listOf(meta("tt1")))
+    val normal = api.catalogsValue.single()
+    api.catalogsValue = listOf(
+      normal,
+      normal.copy(
+        id = "studio",
+        extra = listOf(CatalogExtraDto(name = "studio", isRequired = true)),
+      ),
+    )
+    val viewModel = CatalogViewModel(api)
+
+    viewModel.start()
+    advanceUntilIdle()
+
+    assertEquals(listOf("top"), viewModel.state.catalogs.map { it.id })
+    assertEquals(listOf("top"), api.catalogRequests.map { it.id })
+  }
+
+  @Test
+  fun `a catalogue whose required genre has no choices is not offered`() = runTest(dispatcher) {
+    val api = api(listOf(meta("tt1")))
+    api.catalogsValue = listOf(api.catalogsValue.single().copy(
+      extra = listOf(CatalogExtraDto(name = "genre", isRequired = true)),
+    ))
+    val viewModel = CatalogViewModel(api)
+
+    viewModel.start()
+    advanceUntilIdle()
+
+    assertTrue(viewModel.state.catalogs.isEmpty())
+    assertTrue(api.catalogRequests.isEmpty())
+  }
+
+  @Test
+  fun `a catalogue that needs only a search query is still offered, as the web offers it`() = runTest(dispatcher) {
+    val api = api(listOf(meta("tt1")))
+    api.catalogsValue = listOf(api.catalogsValue.single().copy(
+      id = "search",
+      extra = listOf(CatalogExtraDto(name = "search", isRequired = true)),
+    ))
+    val viewModel = CatalogViewModel(api)
+
+    viewModel.start()
+    advanceUntilIdle()
+
+    assertEquals(listOf("search"), viewModel.state.catalogs.map { it.id })
+    assertEquals(listOf("search"), api.catalogRequests.map { it.id })
   }
 
   @Test

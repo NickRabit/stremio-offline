@@ -76,6 +76,7 @@ import cz.stremiooffline.tv.ui.catalog.voiceSearchAvailable
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.TvTextField
+import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.RemoteDetailData
 import cz.stremiooffline.tv.ui.theme.Tokens
 import kotlinx.coroutines.android.awaitFrame
@@ -118,6 +119,7 @@ fun GlobalSearchScreen(
   modifier: Modifier = Modifier,
   voiceAvailable: Boolean = voiceSearchAvailable(),
   voiceLauncher: VoiceLauncher? = null,
+  onOpenDetail: (DetailData) -> Unit = {},
 ) {
   val lifecycle = LocalLifecycleOwner.current.lifecycle
   val viewModel = viewModel<GlobalSearchViewModel>(
@@ -420,6 +422,7 @@ fun GlobalSearchScreen(
         onOpenCatalog = onOpenCatalog,
         onOpenRemote = onOpenRemote,
         onOpenLibrary = onOpenLibrary,
+        onOpenDetail = onOpenDetail,
         onOpenPerson = onOpenPerson,
         imageUrl = imageUrl,
         modifier = Modifier.weight(1f),

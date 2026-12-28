@@ -286,14 +286,16 @@ fun CatalogScreen(
           modifier = Modifier.testTag(TagCatalogPanel),
           initialFocus = entry,
         ) {
-          PanelOption(
-            text = stringResource(R.string.catalog_all_genres),
-            selected = state.genre.isEmpty(),
-            onClick = { viewModel.setGenre(""); closePanel() },
-            modifier = Modifier
-              .testTag(TagGenreAll)
-              .then(if (focusIndex < 0) Modifier.focusRequester(entry) else Modifier),
-          )
+          if (state.current?.needsGenre != true) {
+            PanelOption(
+              text = stringResource(R.string.catalog_all_genres),
+              selected = state.genre.isEmpty(),
+              onClick = { viewModel.setGenre(""); closePanel() },
+              modifier = Modifier
+                .testTag(TagGenreAll)
+                .then(if (focusIndex < 0) Modifier.focusRequester(entry) else Modifier),
+            )
+          }
           state.genres.forEachIndexed { index, genre ->
             PanelOption(
               text = genreLabel(genre),

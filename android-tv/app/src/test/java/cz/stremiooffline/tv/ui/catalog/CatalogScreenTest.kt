@@ -414,7 +414,7 @@ class CatalogScreenTest {
   }
 
   @Test
-  fun `a required genre still opens on All, as the web does`() {
+  fun `a required genre opens on its first one and does not offer All`() {
     val api = FakeTvApi()
     api.catalogsValue = listOf(
       CatalogDto(
@@ -431,13 +431,25 @@ class CatalogScreenTest {
     compose.waitForIdle()
 
     compose.onNodeWithTag(TagCatalogGenreChip)
-      .assertTextContains(context.getString(cz.stremiooffline.tv.R.string.catalog_all_genres), substring = true)
-    assertEquals(null, api.catalogRequests.first().genre)
+      .assertTextContains("Drama", substring = true)
+    assertEquals("Drama", api.catalogRequests.first().genre)
 
     press(Key.DirectionRight)
     compose.onNodeWithTag(TagCatalogGenreChip).assertIsFocused()
     press(Key.DirectionCenter)
-    compose.onNodeWithTag(TagGenreAll).assertIsFocused()
+    compose.onNodeWithTag(genreOptionTag(0)).assertIsFocused()
+    compose.onNodeWithTag(TagGenreAll).assertDoesNotExist()
+  }
+
+  @Test
+  fun `an empty catalogue shows nothing under the chips`() {
+    val api = FakeTvApi()
+    api.catalogsValue = listOf(feature("Open Movies"))
+    api.catalogPages["a"] = listOf(emptyList())
+    mount(api)
+    compose.waitForIdle()
+
+    compose.onNodeWithText(context.getString(cz.stremiooffline.tv.R.string.detail_row_empty)).assertDoesNotExist()
   }
 
   @Test

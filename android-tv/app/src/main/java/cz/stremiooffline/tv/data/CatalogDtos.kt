@@ -20,8 +20,15 @@ data class CatalogDto(
   val label: String get() = "$addonName · ${name ?: id}"
   val genreExtra: CatalogExtraDto? get() = extra?.firstOrNull { it.name == "genre" }
   val genreOptions: List<String> get() = genreExtra?.options.orEmpty()
+  val needsGenre: Boolean get() = genreExtra?.isRequired == true
+  val isBrowsable: Boolean
+    get() {
+      val required = extra.orEmpty().filter { it.isRequired }.map { it.name }.toSet()
+      return required.all { it == "search" || it == "skip" || it == "genre" } &&
+        (!needsGenre || genreOptions.isNotEmpty())
+    }
   /** The genre the server fills a Home row with when the catalogue needs one. */
-  val homeGenre: String get() = if (genreExtra?.isRequired == true) genreOptions.firstOrNull().orEmpty() else ""
+  val homeGenre: String get() = if (needsGenre) genreOptions.firstOrNull().orEmpty() else ""
 }
 
 @Serializable

@@ -837,7 +837,7 @@ class ApiClient(
     val query = "?filter=${filter.wire}&limit=$limit&skip=$skip"
     val page = request(Request.Builder().url(address.resolve("/api/resume$query")).get().build())
       .decode<ResumePageDto>() ?: throw ApiError(ApiFailure.Generic)
-    return ResumePage(resumeCards(page), page.total, page.pending, page.items.size)
+    return ResumePage(resumeCards(page), page.total, page.pending, page.partial, page.items.size)
   }
 
   /** Forgets every stored key behind one card in a single owner-scoped write. */

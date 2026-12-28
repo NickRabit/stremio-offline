@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.requestFocus
+import cz.stremiooffline.tv.data.ApiFailure
 import cz.stremiooffline.tv.data.DownloadTargetSettingsDto
 import cz.stremiooffline.tv.data.LibraryTitleDto
 import cz.stremiooffline.tv.data.NextFileDto
@@ -52,9 +53,14 @@ class PlayerShuffleTest {
     libraryNextValue = NextFileDto(path = "Films/Wrong.mkv", title = "Wrong")
   }
 
-  private fun mount(api: FakeTvApi, target: PlayTarget, sources: List<StreamDto> = emptyList()) {
+  private fun mount(
+    api: FakeTvApi,
+    target: PlayTarget,
+    sources: List<StreamDto> = emptyList(),
+    onExit: () -> Unit = {},
+  ) {
     compose.setContent {
-      PlayerScreen(api = api, target = target, sources = sources, onExit = {})
+      PlayerScreen(api = api, target = target, sources = sources, onExit = { onExit() })
     }
     compose.waitForIdle()
   }
@@ -109,10 +115,11 @@ class PlayerShuffleTest {
   }
 
   @Test
-  fun `an exhausted shuffle removes the next offer`() {
+  fun `an exhausted shuffle closes the player instead of leaving the last frame`() {
     val api = api().apply {
       shuffleNextValue = ShuffleNextDto(item = null, exhausted = true)
     }
+    var exited = 0
     mount(
       api,
       PlayTarget(
@@ -122,11 +129,56 @@ class PlayerShuffleTest {
         path = "Films/Last.mkv",
         shuffle = ShuffleRun("run2", "Only once"),
       ),
+      onExit = { exited += 1 },
     )
     compose.waitUntil(5_000) { compose.onAllNodesWithTag(TAG_OSD_NEXT).fetchSemanticsNodes().isNotEmpty() }
     pressNext()
-    compose.waitUntil(5_000) { api.shuffleNextRequests.isNotEmpty() }
+    compose.waitUntil(5_000) { exited == 1 }
     compose.onNodeWithTag(TAG_OSD_NEXT).assertDoesNotExist()
+  }
+
+  @Test
+  fun `a failed shuffle request closes the player instead of leaving the last frame`() {
+    val api = api().apply { shuffleNextFailure = ApiFailure.Generic }
+    var exited = 0
+    mount(
+      api,
+      PlayTarget(
+        key = Progress.libraryKey("Films/Last.mkv"),
+        title = "Last",
+        resume = false,
+        path = "Films/Last.mkv",
+        shuffle = ShuffleRun("run-failure", "Next"),
+      ),
+      onExit = { exited += 1 },
+    )
+    compose.waitUntil(5_000) { compose.onAllNodesWithTag(TAG_OSD_NEXT).fetchSemanticsNodes().isNotEmpty() }
+
+    pressNext()
+
+    compose.waitUntil(5_000) { exited == 1 }
+  }
+
+  @Test
+  fun `a shuffle item without a playable target closes the player`() {
+    val api = api().apply { shuffleNextValue = ShuffleNextDto(item = ShuffleItemDto(title = "Nowhere")) }
+    var exited = 0
+    mount(
+      api,
+      PlayTarget(
+        key = Progress.libraryKey("Films/Last.mkv"),
+        title = "Last",
+        resume = false,
+        path = "Films/Last.mkv",
+        shuffle = ShuffleRun("run-missing", "Next"),
+      ),
+      onExit = { exited += 1 },
+    )
+    compose.waitUntil(5_000) { compose.onAllNodesWithTag(TAG_OSD_NEXT).fetchSemanticsNodes().isNotEmpty() }
+
+    pressNext()
+
+    compose.waitUntil(5_000) { exited == 1 }
   }
 
   @Test

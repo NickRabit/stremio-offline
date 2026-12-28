@@ -798,6 +798,7 @@ fun Shell(
                 libraryPush = path
                 shellState.pick(Section.Library)
               },
+              onOpenDetail = ::openLibraryDetail,
               onOpenPerson = ::openPerson,
               imageUrl = { path -> path?.let(api::url) },
               overlayOpen = overlayOpen,

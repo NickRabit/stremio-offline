@@ -143,6 +143,7 @@ import cz.stremiooffline.tv.ui.catalog.RemoteSourcesFailure
 import cz.stremiooffline.tv.ui.catalog.sourceFilterChips
 import cz.stremiooffline.tv.ui.detail.PlayTarget
 import cz.stremiooffline.tv.ui.detail.ShuffleRun
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -494,7 +495,6 @@ fun PlayerScreen(
   }
 
   fun startNext() {
-    val next = currentNext ?: return
     val catalogue = currentCatalogueNext
     if (catalogue != null && currentTarget.catalogue && currentTarget.shuffle == null) {
       nextCard = false
@@ -503,21 +503,41 @@ fun PlayerScreen(
       catalogue.advance()
       return
     }
-    forgetEpisode()
     val run = currentTarget.shuffle
     if (run != null) {
+      forgetEpisode()
       nextEpisode = null
       scope.launch {
-        val answer = runCatching { api.shuffleNext(run.id) }.getOrNull() ?: return@launch
-        val item = answer.item ?: return@launch
+        val answer = try {
+          api.shuffleNext(run.id)
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          leave()
+          return@launch
+        }
+        val item = answer.item ?: run {
+          leave()
+          return@launch
+        }
         fileReplaced = true
         title = item.title
         val shuffle = ShuffleRun(run.id, answer.upcoming?.title)
-        val nextTarget = if (item.remote != null) {
-          remoteShufflePlayTarget(api, item, shuffle)
-        } else {
-          localShufflePlayTarget(api, item, shuffle)
-        } ?: return@launch
+        val nextTarget = try {
+          if (item.remote != null) {
+            remoteShufflePlayTarget(api, item, shuffle)
+          } else {
+            localShufflePlayTarget(api, item, shuffle)
+          }
+        } catch (cancelled: CancellationException) {
+          throw cancelled
+        } catch (_: Exception) {
+          null
+        }
+        if (nextTarget == null) {
+          leave()
+          return@launch
+        }
         currentTarget = nextTarget
         nextEpisode = answer.upcoming?.title?.let { NextEpisode("", it) }
         controller.playNext(
@@ -537,6 +557,8 @@ fun PlayerScreen(
       }
       return
     }
+    val next = currentNext ?: return
+    forgetEpisode()
     fileReplaced = true
     title = next.title
     val nextTarget = PlayTarget(

@@ -732,6 +732,17 @@ class ApiClientTest {
   }
 
   @Test
+  fun `continue watching keeps the partial marker from the server`() = runTest {
+    server.enqueue(
+      MockResponse().setBody("""{"items":[],"total":0,"pending":false,"partial":true}"""),
+    )
+    val result = client(start()).resume(ResumeFilter.All, limit = 60, skip = 0)
+
+    assertEquals("/api/resume?filter=all&limit=60&skip=0", server.takeRequest().path)
+    assertTrue(result.partial)
+  }
+
+  @Test
   fun `a relative url resolves under the configured prefix`() {
     val address = ServerAddress.parse("http://nas:8090/stremio")!!
     val api = ApiClient(address, CookieStore(address.origin, Memory()))

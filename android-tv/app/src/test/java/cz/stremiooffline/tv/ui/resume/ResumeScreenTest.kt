@@ -171,6 +171,25 @@ class ResumeScreenTest {
   }
 
   @Test
+  fun `a partial answer says some items could not be loaded above the titles`() {
+    val api = FakeTvApi()
+    api.resumeValue = ResumePage(listOf(fileCard()), 1, false, partial = true)
+    mount(api)
+
+    compose.onNodeWithText("Some items could not be loaded.").assertExists()
+    compose.onNodeWithTag(resumeCardTag(fileCard().key)).assertExists()
+  }
+
+  @Test
+  fun `an empty partial answer still says some items could not be loaded`() {
+    val api = FakeTvApi()
+    api.resumeValue = ResumePage(emptyList(), 0, false, partial = true)
+    mount(api)
+
+    compose.onNodeWithText("Some items could not be loaded.").assertExists()
+  }
+
+  @Test
   fun `up from the grid reaches the chips and narrows the list`() {
     val api = FakeTvApi()
     api.resumeValue = ResumePage(listOf(fileCard()), 1, false)
