@@ -27,7 +27,7 @@ test("a listed online source keeps its opaque handle and loses every media addre
   const listed = registry.listing([{
     url: "https://secret.example/film.mp4?token=secret",
     infoHash: "59e11cef8c2152ac73681092844ebd3db19025bc",
-    name: "Prima+ 1080p",
+    name: "Example 1080p",
     onlineSource: reference,
   }], owner)[0]!;
   assert.equal(listed.kind, "unsupported");
@@ -40,7 +40,7 @@ test("a listed online source keeps its opaque handle and loses every media addre
   const stored = registry.get(listed.sourceId, owner.sid, "source").stream;
   assert.deepEqual(stored, {
     onlineSource: reference,
-    name: "Prima+ 1080p",
+    name: "Example 1080p",
     title: undefined,
     description: undefined,
     addonKey: undefined,
