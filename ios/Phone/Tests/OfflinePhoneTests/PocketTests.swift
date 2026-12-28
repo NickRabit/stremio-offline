@@ -320,4 +320,16 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(shelf("GET", watched).said["id"].string, "local:\(PocketShelf.mark)/Films/Home video.mp4")
         XCTAssertEqual(shelf("GET", "https://elsewhere/api/libraries").status, 404)
     }
+
+    func testTheKeptFileSaysWhatItHolds() throws {
+        var title = try film("Films/Arrival.mp4", id: "tt1")
+        title["playback"] = ["duration": 100, "video": "h264", "audioTracks": [["index": 0, "codec": "aac", "language": "cs"]]]
+        title["subtitles"] = [["lang": "cs", "file": "text-0.vtt"], ["lang": "en", "file": "subtitle-1.vtt"]]
+        store.put(title)
+        let said = shelf("POST", "/api/inspect", ["sourceId": .string("\(PocketShelf.mark)/\(title.id)")]).said
+        XCTAssertEqual(said["video"]["codec"].string, "h264")
+        XCTAssertEqual(said["audioTracks"].items[0]["language"].string, "cs")
+        XCTAssertEqual(said["subtitleTracks"].items.compactMap { $0["language"].text }, ["cs"])
+        XCTAssertEqual(shelf("POST", "/api/inspect", ["sourceId": "x"]).status, 404)
+    }
 }

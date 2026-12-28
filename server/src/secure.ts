@@ -1,4 +1,4 @@
-import type { RequestHandler } from "express";
+import type { Request, RequestHandler } from "express";
 
 /**
  * Secure mode keeps every third-party byte on the server side: the browser talks
@@ -34,7 +34,12 @@ export const contentSecurityPolicy = (): string => [...POLICY, imgSrc(), frameSr
 
 /** The iPhone and iPad app shows the films and pictures it keeps in itself, from an address only it answers. */
 const APP = /\bStremioOffline(Phone|Pad)\//;
-const withDeviceMedia = (policy: string) => policy.replace(/(^|; )(media-src|img-src) /g, "$1$2 pocket: ");
+
+/** What the page may load, as asked for by this client. */
+export const pagePolicy = (req: Request): string => {
+  const policy = contentSecurityPolicy();
+  return APP.test(req.get("user-agent") ?? "") ? policy.replace(/(^|; )(media-src|img-src) /g, "$1$2 pocket: ") : policy;
+};
 
 /** The one script that may compile WebAssembly: the worker that draws ASS subtitles. A worker
  *  follows the policy of its own response, so the page itself never gets the permission. */
@@ -52,8 +57,7 @@ export const subtitleRendererPolicy = (): RequestHandler => (req, res, next) => 
  * known leaks, this stops the ones nobody thought of.
  */
 export const securityHeaders = (): RequestHandler => (req, res, next) => {
-  const policy = contentSecurityPolicy();
-  res.setHeader("content-security-policy", APP.test(req.get("user-agent") ?? "") ? withDeviceMedia(policy) : policy);
+  res.setHeader("content-security-policy", pagePolicy(req));
   res.setHeader("referrer-policy", "no-referrer");
   res.setHeader("x-content-type-options", "nosniff");
   next();

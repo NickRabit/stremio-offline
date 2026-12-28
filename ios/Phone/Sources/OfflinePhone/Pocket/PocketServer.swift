@@ -76,6 +76,7 @@ public final class PocketServer: @unchecked Sendable {
         case (_, "library"): return library(request, rest)
         case ("POST", "playback") where rest.isEmpty: return play(request)
         case (_, "playback"): return request.method == "GET" && rest.last != "preview" ? .missing : .done
+        case ("POST", "inspect"): return inspect(request)
         case ("GET", "media"): return media(rest)
         case ("GET", "subtitle"): return subtitle(rest)
         case (_, "progress"): return progress(request, rest)
@@ -268,6 +269,17 @@ public final class PocketServer: @unchecked Sendable {
         guard let cut = name.lastIndex(of: "-"), let number = Int(name[name.index(after: cut)...]), store.title(String(name[..<cut])) != nil else { return .missing }
         let file = store.folder(of: String(name[..<cut])).appending(path: Self.pictureFile(number))
         return FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) ? .file(file, "image/jpeg") : .missing
+    }
+
+    /// The picture, sound and subtitles of the kept file, as the server found them when it was made.
+    private func inspect(_ request: PocketRequest) -> PocketAnswer {
+        guard let title = store.ready.first(where: { $0.id == request.body["sourceId"].string }) else { return .missing }
+        let made = title["playback"]
+        let texts = title["subtitles"].items.filter { $0["file"].text?.hasPrefix("text-") == true }.enumerated().map { at, one -> JSON in
+            ["index": .number(Double(at)), "codec": "webvtt", "language": one["lang"], "forced": .bool(one["forced"].isTrue)]
+        }
+        return .json(["duration": made["duration"], "video": made["video"].text.map { ["codec": .string($0)] } ?? .null,
+                      "audioTracks": .array(made["audioTracks"].items), "subtitleTracks": .array(texts)])
     }
 
     static func pictureFile(_ number: Int) -> String { "picture-\(number)" }

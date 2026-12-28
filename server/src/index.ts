@@ -44,7 +44,7 @@ import { isDeviceAllowed, OPEN_PATHS, passwordChangeMiddleware, roleMiddleware, 
 import { GuardRejection, guardedFetch, outbound } from "./outbound.js";
 import { deadArtwork } from "./dead-artwork.js";
 import { artworkAsked, artworkRequests, images } from "./images.js";
-import { configureSecureMode, contentSecurityPolicy, secureMode, securityHeaders, subtitleRendererPolicy } from "./secure.js";
+import { configureSecureMode, pagePolicy, secureMode, securityHeaders, subtitleRendererPolicy } from "./secure.js";
 import { SCHEMA_VERSION, Store, type State, type UserPrefs, type WatchlistEntry, type StoredProgress, type WatchedMarker } from "./store.js";
 import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-database.js";
 import { MIGRATIONS } from "./storage/migrations.js";
@@ -4600,10 +4600,10 @@ app.get("/calendar/:token.ics", calendarFeedHandler({
   languageOf: (id) => store.prefs(id).uiLanguage,
 }));
 const pageLimit = pageRequestLimiter();
-const sendPage = (_req: express.Request, res: express.Response) => {
+const sendPage = (req: express.Request, res: express.Response) => {
   res.setHeader("Cache-Control", "no-store");
   // It also answers for a missing script, whose own policy the page must not get.
-  res.setHeader("content-security-policy", contentSecurityPolicy());
+  res.setHeader("content-security-policy", pagePolicy(req));
   res.sendFile("index.html", { root: webRoot });
 };
 registerKodiRoutes(app, path.resolve(webRoot, "../kodi/dist"), pageLimit);
