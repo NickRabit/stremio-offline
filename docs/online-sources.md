@@ -26,6 +26,7 @@ current clients. Inspection and download admission refuse it. It cannot enter a
 download queue, a library or a travel package.
 
 The first contract carries no authentication or licence exchange. Those belong
-in an explicitly authorized provider integration and temporary playback
-sessions. Media files and licence responses must not be persisted in the ordinary
-download stores or backups.
+in a provider integration and temporary playback sessions. The integration uses
+the user's own account and the service's ordinary licence exchange. Media files
+and licence responses must not be persisted in the ordinary download stores or
+backups.
