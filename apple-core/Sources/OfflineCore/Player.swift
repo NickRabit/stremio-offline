@@ -447,7 +447,10 @@ public final class PlayerModel {
         wants = true
         (converted, repacked, restartedAt, forced, refills, renewing) = (false, false, nil, false, 0, false)
         forgetAddons()
+        let mine = turn
         await order.keeper.drop()
+        // Another film may have taken over meanwhile.
+        guard mine == turn, !closed else { return }
         await begin(at: position)
     }
 
@@ -590,7 +593,9 @@ public final class PlayerModel {
         let place = moving ?? position
         (restartedAt, starting, loading) = (place, true, true)
         carry()
+        let mine = turn
         await order.keeper.drop()
+        guard mine == turn, !closed else { return }
         await begin(at: place, waits: Self.lostWaits)
     }
 

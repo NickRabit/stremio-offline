@@ -84,6 +84,7 @@ import XCTest
         Thread.sleep(forTimeInterval: 8)
         press(.down)
         see("ONLINE")
+        XCTAssertFalse(says("00:00").exists, "the film does not play")
         keep("playing")
         press(.right, .right, .select)
         see("Audio and subtitles")

@@ -68,6 +68,8 @@ extension Client {
     func startOnline(_ source: String) async throws -> JSON {
         let made = try await json("/api/online", ["sourceId": .string(source), "drm": .string(Online.drm)], timeout: 90)
         return made.with("id", .string(Online.prefix + made["id"].words)).with("mode", .string(Online.kind)).with("url", made["manifestUrl"])
+            // Addon subtitles are asked for by their own ids, not by those of the playback before.
+            .with("subtitleIds", .object([:]))
     }
 
     func licence(_ made: JSON) -> OnlineLicence {

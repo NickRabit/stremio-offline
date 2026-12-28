@@ -99,16 +99,18 @@ public final class SystemEngine: Engine {
 
     private func begin(_ item: AVPlayerItem, _ asset: AVURLAsset, at: Double, sound: Int?, _ mine: Int) async {
         if names {
-            sounds = try? await asset.loadMediaSelectionGroup(for: .audible)
-            written = (try? await asset.loadMediaSelectionGroup(for: .legible)).map { ($0, $0.options.filter { $0.mediaType != .closedCaption }) }
+            let audible = try? await asset.loadMediaSelectionGroup(for: .audible)
+            let legible = (try? await asset.loadMediaSelectionGroup(for: .legible)).map { ($0, $0.options.filter { $0.mediaType != .closedCaption }) }
             if mine != turn { return }
+            (sounds, written) = (audible, legible)
             let heard = sounds.flatMap { item.currentMediaSelection.selectedMediaOption(in: $0) }
             happened(.tracks(OnlineTracks(sounds: Self.named(sounds?.options ?? []), sound: heard.flatMap { sounds?.options.firstIndex(of: $0) } ?? 0,
                                           subtitles: Self.named(written?.options ?? []), duration: item.duration.seconds.isFinite ? item.duration.seconds : nil)))
         } else if asset.url.pathExtension != "m3u8" {
             if await Self.hidesPicture(asset) { if mine == turn { happened(.unreadable) }; return }
-            sounds = try? await asset.loadMediaSelectionGroup(for: .audible)
+            let audible = try? await asset.loadMediaSelectionGroup(for: .audible)
             if mine != turn { return }
+            sounds = audible
             if let sound, !takeSound(sound), sound > 0 { happened(.soundMissing(sound)) }
         }
         if prepares != nil, let (format, rate) = await Self.picture(item, while: { mine == self.turn }), mine == turn { await prepares?(format, rate) }
