@@ -60,12 +60,12 @@ export interface OnlineChoice { audioTrack: number; subtitleTrack: number | null
  *  the viewer's language, and subtitles only for dialogue they do not follow. A language the
  *  film has no subtitles in is left to the addons. */
 export function pickOnlineTracks(audio: readonly Track[], active: number, subtitles: readonly Track[], wanted: {
-  audio?: string; understood?: string; subtitles?: string | null; secondSubtitles?: string; addonLanguages?: readonly string[];
+  audio?: string; secondAudio?: string; understood?: string; subtitles?: string | null; secondSubtitles?: string; addonLanguages?: readonly string[];
 }): OnlineChoice {
   const code = (value: string | null | undefined) => languageCode(value ?? undefined);
-  const preferredAudio = code(wanted.audio);
-  const found = preferredAudio ? audio.findIndex((track) => code(track.language) === preferredAudio) : -1;
-  const audioTrack = found >= 0 && code(audio[active]?.language) !== preferredAudio ? found : active;
+  const heard = [code(wanted.audio), wanted.secondAudio === "none" ? "" : code(wanted.secondAudio)]
+    .find((language) => language && audio.some((track) => code(track.language) === language));
+  const audioTrack = heard && code(audio[active]?.language) !== heard ? audio.findIndex((track) => code(track.language) === heard) : active;
   if (wanted.subtitles === null) return { audioTrack, subtitleTrack: null };
   const inLanguage = (language: string, forced: boolean) =>
     language ? subtitles.find((track) => code(track.language) === language && Boolean(track.forced) === forced)?.index : undefined;

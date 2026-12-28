@@ -654,6 +654,8 @@ export const api = {
     return {
       id: `${ONLINE_SESSION}${id}`, mode: "direct", url: online.manifestUrl, offset: 0, hardware: false, acceleration: false,
       audioTracks: [], subtitleTracks: [], audioTrack: 0, subtitleTrack: null, quality: null, online,
+      // An addon's subtitles are asked for by their own ids, not by those of the playback before.
+      subtitleIds: {},
     };
   },
   setTrack: (id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; maxAudioChannels?: number | null; note?: true; time: number }) => request<PlaybackSession>(`/api/playback/${id}/track`, { method: "POST", body: JSON.stringify(changes), timeoutMs: PLAYBACK_RESTART_MS }),

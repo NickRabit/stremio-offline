@@ -17,9 +17,9 @@ import type { UserRecord } from "../users.js";
 import { registerOnlineRoutes, type OnlineDeps } from "./online.js";
 
 const SECRETS = ["cdn.example", "licence.example", "licence-token", "media-cookie", "install-secret"];
-const MANIFEST = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"><Period><AdaptationSet mimeType="video/mp4">
+const MANIFEST = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static" mediaPresentationDuration="PT60S"><Period><AdaptationSet mimeType="video/mp4">
   <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/>
-  <SegmentTemplate media="$RepresentationID$/$Number$.m4s" initialization="$RepresentationID$/init.mp4"/>
+  <SegmentTemplate timescale="1" duration="6" media="$RepresentationID$/$Number$.m4s" initialization="$RepresentationID$/init.mp4"/>
   <Representation id="1080p" bandwidth="1"/></AdaptationSet></Period></MPD>`;
 const HANDLE = { version: 1 as const, kind: "online-drm" as const, provider: "demo", assetId: "film-1", sourceId: "film", drm: ["widevine" as const, "fairplay" as const] };
 const ANSWER = {
@@ -467,4 +467,21 @@ test("a refusal counts whatever status the addon sends it with", async (t) => {
   const asked = h.asked.length;
   for (let attempt = 0; attempt < 3; attempt += 1) assert.equal((await h.license("ada-phone", id)).status, 409);
   assert.equal(h.asked.length, asked + 1, "the addon is asked once, the licence server not at all");
+});
+
+test("a list that comes in place of a piece is not passed on", async (t) => {
+  const h = await mount(t);
+  const { id, manifestUrl } = await h.started("ada-phone");
+  await h.call("ada-phone", "GET", manifestUrl);
+  const plain = h.upstream.public;
+  for (const [body, type] of [[MANIFEST, "video/mp4"], [`\ufeff\n${MASTER}`, "video/mp4"], ["anything", "application/vnd.apple.mpegurl"], ["anything", "application/dash+xml"]]) {
+    h.upstream.public = () => new Response(body, { headers: { "content-type": type } });
+    const answer = await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`);
+    assert.equal(answer.status, 502, type);
+    assert.equal((await answer.text()).includes(body.trim().slice(0, 7)), false);
+  }
+  const long = "x".repeat(200_000);
+  h.upstream.public = () => new Response(long, { headers: { "content-type": "video/mp4" } });
+  assert.equal(await (await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`)).text(), long);
+  h.upstream.public = plain;
 });

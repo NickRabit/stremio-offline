@@ -94,6 +94,15 @@ describe("opening a protected film", () => {
     expect(shaka.state.players.map((player) => player.calls)).toEqual([["attach", "destroy"]]);
   });
 
+  it("does not wait for an element that is never taken once the player is closed", async () => {
+    shaka.state.attaching = new Promise(() => {});
+    const left = new AbortController();
+    const opening = open({}, element(), left.signal);
+    await vi.waitFor(() => expect(shaka.state.players[0]?.calls).toEqual(["attach"]));
+    left.abort();
+    await expect(opening).rejects.toMatchObject({ name: "AbortError" });
+  });
+
   it("does not wait for a film that never loads once the player is closed", async () => {
     shaka.state.loading = new Promise(() => {});
     const left = new AbortController();
