@@ -36,6 +36,9 @@ that often keeps the apps alive.
 
 ## Sending
 
+Every pull request that touches the apps already builds both of them without a signature
+([`apple.yml`](../.github/workflows/apple.yml)), so a build that cannot be made shows before the release.
+
 - A tag `vX.Y.Z` starts [the workflow](../.github/workflows/testflight.yml). It can be started again by
   hand from `main` for a tag that already exists.
 - `scripts/testflight.sh ios|tvos` does the same on a Mac, with the key's details in the environment.

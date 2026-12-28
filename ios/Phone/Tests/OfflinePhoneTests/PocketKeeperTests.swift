@@ -1259,6 +1259,27 @@ final class PocketKeeperTests: XCTestCase {
         await until("it was told after the outage") { sent() == [60] && server.lines.contains("GET /api/libraries") }
     }
 
+    func testAnOutageDuringTheComparisonIsFollowedByAnother() async {
+        let server = FakeServer(), store = store()
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.on("GET /api/settings", .object([:]))
+        server.on("GET /api/libraries", .object([:]))
+        let status: JSON = ["status": "ok", "version": "2"]
+        let pocket = Session(makeClient(server), Account(["username": "ada"]), phoneTexts(), keeper: keeper(store, server, Carrier()), pocket: true)
+        let compared = { server.lines.filter { $0 == "GET /api/libraries" }.count }
+        server.on("GET /api/status", status)
+        server.hold("GET /api/libraries")
+        await pocket.readServer()
+        await until("the first comparison runs") { compared() == 1 }
+        server.fail("GET /api/status")
+        await pocket.readServer()
+        server.release("GET /api/libraries")
+        try? await Task.sleep(for: .milliseconds(200))
+        server.on("GET /api/status", status)
+        await pocket.readServer()
+        await until("the account is compared again") { compared() == 2 }
+    }
+
     func testAFilmIsReadyEvenWhenTheServerHangs() async {
         let server = FakeServer(), carrier = Carrier(), store = store()
         libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])

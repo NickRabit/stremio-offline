@@ -390,7 +390,7 @@ The App Store is a question of its own and is not planned here.
    pages; then administration, the sections used most on a phone first. Done when no web page is
    left inside, the comparison with the web has no unexplained gap and the owner deletes the
    Home Screen icon. It is cut into [twelve slices](ios-app-analysis.md#order-of-work).
-2. **The device library** (built as [the pocket](#the-pocket), not yet tried on a real iPhone)**:** download by hand, start without a server, playing, events sent after
+2. **The device library** (built as [the pocket](#the-pocket), tried on one real iPhone)**:** download by hand, start without a server, playing, events sent after
    the return. Start with compatible local files. Enforce space and access limits from the first save.
 3. **It fills itself:** Keep offline, cleanup rules, Send to iPhone for eligible accounts.
 4. **Trips** and preparation on the server ahead of time.

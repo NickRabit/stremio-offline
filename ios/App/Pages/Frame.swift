@@ -337,7 +337,8 @@ struct InsideFrame: View {
 
     /// Something in this device plays without the server.
     private var savedHere: Bool {
-        !session.pocket && session.keeper?.titles.contains(where: \.isReady) == true
+        guard !session.pocket, let keeper = session.keeper else { return false }
+        return keeper.titles.contains(where: keeper.store.plays)
     }
 
     private func watchOffline() {

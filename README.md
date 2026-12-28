@@ -33,9 +33,10 @@ You can run it
 The desktop apps can run the server themselves or open one that runs elsewhere,
 such as the NAS.
 
-For the TV there is **an Android TV app** and **an add-on for Kodi**. New in 0.9.13 is **an
-Apple TV app**, which you build yourself on a Mac for now. On a phone or tablet, open it in
-the browser and add it to the Home Screen.
+For the TV there is **an Android TV app** and **an add-on for Kodi**. There are also **an
+Apple TV app** and, new in 0.9.21, **an app for iPhone and iPad** that plays saved films without
+the server. Both you build yourself on a Mac for now. Otherwise, on a phone or tablet, open it
+in the browser and add it to the Home Screen.
 
 > Unofficial. Not affiliated with Stremio or Smart Code Ltd.
 > There is no content in the app. Everything you see in it comes from the addons
@@ -111,6 +112,8 @@ public domain ones. No films or addons come with the app.
   [Kodi add-on](docs/kodi.md), which your server installs and keeps up to date.
 - The [Apple TV app](docs/apple-tv.md) works like the Android one. It isn't in the App
   Store, so you need a Mac with Xcode to put it on the television.
+- The [app for iPhone and iPad](docs/ios-app.md) saves films and whole shows into the device
+  and plays them on a plane. It needs a Mac with Xcode too.
 - Neither of them? A private link puts your library and addons
   [into Stremio or Nuvio](docs/tv-addon.md), on a Samsung TV for example. The TV
   doesn't see the addresses or sign-ins behind it.
@@ -280,6 +283,9 @@ the browser's address bar. On Android, Chrome offers app installation or a Home
 Screen shortcut. See **[Phones and tablets](docs/mobile.md)** for the steps and
 network requirements.
 
+To watch without the server, on a plane for example, there is an
+**[app for iPhone and iPad](docs/ios-app.md)**. Like the one for Apple TV, you build it on a Mac.
+
 ### Adding addons
 
 In **Settings → Addons**, paste a full `manifest.json` URL. A catalog manifest supplies
@@ -320,6 +326,7 @@ access. The TV plays the original file with its own supported codecs.
 | [What each client can do](docs/tv-clients.md) | The web, Android TV, Apple TV and Kodi function by function |
 | [Trakt](docs/trakt.md) | Setting up the Trakt app, connecting an account, what is sent and taken over |
 | [Notifications](docs/notifications.md) | Browser notifications and ntfy, what is sent, quiet hours |
+| [App for iPhone and iPad](docs/ios-app.md) | Building it on a Mac, saving films into the device, watching without the server |
 | [Phones and tablets](docs/mobile.md) | iPhone, iPad and Android, Home Screen setup, server access |
 | [Playback](docs/playback.md) | Direct play vs. remux vs. transcode, the player, tracks and subtitles, play on TV, watching together |
 | [Trailers](docs/trailers.md) | Where the trailer comes from, and how secure mode plays it |

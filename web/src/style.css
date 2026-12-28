@@ -4280,6 +4280,8 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   /* A long row of scores takes the full width under the poster rather than wrapping in the narrow column. */
   .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4)){grid-template-areas:"poster text" "ratings ratings";grid-template-rows:auto auto}
   .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings{align-self:start;gap:6px}
+  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(6))>.detail-ratings{gap:3px}
+  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(6))>.detail-ratings .detail-rate{font-size:12px}
 }
 
 .meta-line .meta-fact{white-space:nowrap}

@@ -33,7 +33,11 @@ public final class PocketStore: @unchecked Sendable {
 
     /// Only what can be played now. A file that went missing takes its title out until it is fetched again.
     public var ready: [PocketTitle] {
-        titles.filter { $0.isReady && FileManager.default.fileExists(atPath: file($0).path(percentEncoded: false)) }
+        titles.filter(plays)
+    }
+
+    public func plays(_ title: PocketTitle) -> Bool {
+        title.isReady && FileManager.default.fileExists(atPath: file(title).path(percentEncoded: false))
     }
 
     public func title(_ id: String) -> PocketTitle? { titles.first { $0.id == id } }

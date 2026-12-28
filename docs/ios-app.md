@@ -1,0 +1,130 @@
+# App for iPhone and iPad
+
+New in 0.9.21. The app connects to the server you already have and shows the same pages as
+the web on a phone or a tablet. What it adds is watching without the server: you save films
+and episodes into the iPhone or iPad, and they play on a plane or with the NAS switched off.
+
+It is not in the App Store. For now you build it on a Mac and send it to the device yourself.
+Offline it has been tried on one iPhone. On an iPad it has only run in the simulator.
+
+If you don't need films offline, the web on the Home Screen does the job without a Mac. See
+[Phones and tablets](mobile.md).
+
+## What you need
+
+- An iPhone or iPad with iOS or iPadOS 17.4 or newer.
+- A Mac with [Xcode](https://apps.apple.com/app/xcode/id497799835) and an Apple ID. A paid
+  developer account is not needed.
+- [Node.js](https://nodejs.org) on the Mac. The app carries a copy of the web pages, and
+  Node.js builds them.
+- Stremio Offline 0.9.21 or newer on the server. With an older one saving into the app does
+  not work properly.
+
+## Installing it
+
+### 1. Add your Apple ID to Xcode
+
+Open **Xcode → Settings → Accounts**, choose the plus and sign in.
+
+### 2. Get the source and build the pages
+
+```bash
+git clone --branch v0.9.21 https://github.com/NickRabit/stremio-offline.git
+cd stremio-offline
+npm ci
+npm run build
+```
+
+Use the tag of the version your server runs.
+
+### 3. Prepare the device
+
+Connect the iPhone or iPad with a cable and confirm that you trust the computer. Then turn on
+**Settings → Privacy & Security → Developer Mode** on it. It restarts. Xcode has to see the
+device once before the switch appears.
+
+### 4. Build and install
+
+1. Open `ios/StremioOffline.xcodeproj`.
+2. Choose the project on the left, the target **StremioOffline**, then **Signing &
+   Capabilities**, and pick your team. If Xcode says that the bundle identifier is taken,
+   change it to one of your own.
+3. Choose your device at the top of the window and press **Run**.
+
+With a free Apple ID the device may ask you to trust the developer first, in **Settings →
+General → VPN & Device Management**.
+
+### 5. Sign in
+
+Start **Stremio Offline** and type the server's address, for example
+`http://192.168.1.20:8090`. Allow access to the local network when it asks. Then sign in with
+your name and password, or with the code of another device.
+
+## Updates
+
+The app cannot update itself. After you update the server, get the new source and repeat steps
+2 and 4. Your sign-in and the saved films stay.
+
+An app installed with a free Apple ID stops opening after about 7 days, by Apple's own words,
+and has to be installed again. **Think of it before a trip.** With a paid developer account it
+lasts up to a year, or you can send it to your devices through [TestFlight](apple-testflight.md).
+
+## Saving films
+
+Choose **To device** on the page of a film or an episode. In the library you can also pick more
+items or a whole folder, and from a catalogue a season or a whole show.
+
+- It is the same right as saving a file to a device on the web. An administrator gives it to an
+  account, and child accounts can't save.
+- What the iPhone can't open as it is, an MKV for example, the server repacks on the way. The
+  picture stays the same and the sound is converted when needed.
+- Films are saved over Wi-Fi only. **Save over mobile data too** in **Downloads** changes that.
+- Saving goes on with the phone locked. If you throw the app out of the app switcher, it stops
+  and goes on when you open the app again.
+- A torrent has to be downloaded into the server's library first.
+
+**Downloads** shows only what is still on its way. **Remove unfinished** clears that and leaves
+the films you already have.
+
+## Watching without the server
+
+What you saved is a library called **In this device**. It is the first one in **Library**, it
+has a row on Home, the search finds it, and **Play** uses the copy in the device whenever there
+is one. Home videos keep their folders.
+
+- Start the app without the server and it opens the saved films by itself.
+- When the server goes away while the app is open, **Watch offline** appears at the top. It is
+  also in the account menu, for when you want to check everything before you leave.
+- **Back to the server** appears in the same place once the server answers again.
+
+Offline you see the same pages with only the saved titles in them. Stars, ratings and settings
+need the server, so they are not there. The app remembers where you stopped and tells the
+server as soon as it can reach it.
+
+To free some space, choose **Remove from this device** on the title. The file is deleted from
+the iPhone right away. Nothing changes on the server.
+
+## Before a flight
+
+1. Open **Downloads** and check that nothing is waiting.
+2. Turn on airplane mode, open the app and start one of the films.
+3. If you use a free Apple ID, install the app again shortly before you leave.
+
+## What it does not do yet
+
+- Save the next episodes by itself, or remove the ones you have seen.
+- Save a smaller version of a film.
+- Notifications. The [web on the Home Screen](notifications.md) has them.
+- Styled subtitles and switching quality in a saved film. It plays the way it was saved.
+
+## When something goes wrong
+
+| What you see | What to do |
+| --- | --- |
+| The app no longer opens | Its signature has run out. Repeat step 4 |
+| The server cannot be reached | Enter the address with the port. In **Settings → Privacy & Security → Local Network** the app has to be allowed |
+| A film waits in Downloads | It waits for Wi-Fi, or for free space in the device |
+| Without the server the app shows no films | Only the account you used last opens offline. Check online that something is in **In this device** |
+
+[What each client can do](tv-clients.md) compares the apps function by function. How the app is
+built and why is in the [specification](ios-app-spec.md).

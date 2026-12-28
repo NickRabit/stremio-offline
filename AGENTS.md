@@ -152,7 +152,7 @@ race by synchronising on events, never by adding a longer timeout or a retry.
 | Which client has which function, and why not | [docs/tv-clients.md](docs/tv-clients.md) |
 | TestFlight for iPhone, iPad and Apple TV | [docs/apple-testflight.md](docs/apple-testflight.md) |
 | Apple TV client: scope, player, differences, tests | [docs/apple-tv-spec.md](docs/apple-tv-spec.md), for users [docs/apple-tv.md](docs/apple-tv.md) |
-| iPhone and iPad app: scope, parity with the web, offline, steps | [docs/ios-app-spec.md](docs/ios-app-spec.md) |
+| iPhone and iPad app: scope, parity with the web, offline, steps | [docs/ios-app-spec.md](docs/ios-app-spec.md), for users [docs/ios-app.md](docs/ios-app.md) |
 | Contributor workflow | [CONTRIBUTING.md](CONTRIBUTING.md) |
 
 Some working documents are deliberately untracked (see `.gitignore`). Read them

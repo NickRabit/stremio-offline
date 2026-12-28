@@ -72,6 +72,7 @@ public struct ServerInfo: Equatable, Sendable {
     private var serverMisses = 0
     /// What was kept in this device was compared with the server since it was last away.
     @ObservationIgnored private var met: Bool
+    @ObservationIgnored private var outages = 0
 
     public init(_ client: Client, _ account: Account, _ texts: Texts, restricted: Bool = false, recoveryLeft: Int? = nil, serverInfo: ServerInfo? = nil,
                 keeper: PocketKeeper? = nil, pocket: Bool = false, serverIsBack: Bool = false) {
@@ -199,7 +200,7 @@ public struct ServerInfo: Equatable, Sendable {
         defer { readingServer = false }
         if pocket {
             serverIsBack = (try? await client.serverInfo()) != nil
-            if serverIsBack { catchUp() } else { met = false }
+            if serverIsBack { catchUp() } else { lost() }
             return
         }
         do {
@@ -213,7 +214,10 @@ public struct ServerInfo: Equatable, Sendable {
             if changed { again(false) } else { catchUp() }
         } catch let error as ApiError where error.isAway {
             serverMisses += 1
-            if serverMisses >= 2 { (server, met) = (server.away(true), false) }
+            if serverMisses >= 2 {
+                server = server.away(true)
+                lost()
+            }
         } catch {}
     }
 
@@ -222,8 +226,16 @@ public struct ServerInfo: Equatable, Sendable {
         guard let keeper else { return }
         Task {
             if met { return await keeper.report() }
-            met = await keeper.meet()
+            let before = outages
+            let done = await keeper.meet()
+            // The server may have gone again while the two were compared.
+            if outages == before { met = done }
         }
+    }
+
+    private func lost() {
+        met = false
+        outages += 1
     }
 
     /// Both cookies as the server itself sets them, out of reach of scripts in the page.
