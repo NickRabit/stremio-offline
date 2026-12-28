@@ -2,7 +2,7 @@ import { cloneElement, Fragment, useEffect, useLayoutEffect, useMemo, useRef, us
 import { createPortal } from "react-dom";
 import { useDialogFocus } from "./dialog-focus";
 import { useDialogViewport } from "./dialog-viewport";
-import { Check, ChevronDown, CirclePlay, Download, FolderInput, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Pencil, Play, RefreshCw, RotateCcw, Sparkles, Star, Trash2, Tv, Users, X } from "lucide-react";
+import { Check, ChevronDown, CirclePlay, Download, FolderInput, FolderOpen, HardDrive, Images, ListPlus, ListRestart, Pencil, Play, RefreshCw, RotateCcw, Smartphone, Sparkles, Star, Trash2, Tv, Users, X } from "lucide-react";
 import { ClampedDescription, CrewLine, DetailFavoriteButton, DetailIcon, DetailTrailerButton } from "./detail-copy";
 import { DetailBackdrop, DetailHero, LIBRARY_HERO_EMPTY_GRADIENT, useBackdrop } from "./DetailHero";
 import type { GalleryImage } from "./gallery-images";
@@ -718,7 +718,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
             {...(watched ? { className: "on" } : {})} aria-pressed={watched} disabled={watchedDisabled ?? false} aria-label={watchedName} title={watchedName} onClick={() => onToggleWatched()}/>
           : <DetailIcon icon={<Check/>} label={t("detail.action.watched")} disabled aria-label={progressPending ? t("common.loading") : t("mediaServer.markWatched")}/>}
         {onDownloadToDevice && (!deviceDisabled
-          ? <DetailIcon icon={selectedPocketAction.kind === "remove" ? <Trash2/> : <Download/>}
+          ? <DetailIcon icon={selectedPocketAction.kind === "remove" ? <Smartphone/> : <Download/>} {...(selectedPocketAction.kind === "remove" ? { className: "on" } : {})}
             label={selectedPocketAction.kind === "remove" ? t("common.remove") : t("detail.action.device")}
             aria-label={deviceLabel} title={deviceLabel}
             onClick={() => {

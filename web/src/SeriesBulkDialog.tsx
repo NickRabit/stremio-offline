@@ -44,11 +44,12 @@ const episodeOrder = (left: PreparedBulkEpisode, right: PreparedBulkEpisode) =>
 const sameTarget = (left: SaveTarget | null, right: SaveTarget) => left !== null
   && left.libraryId === right.libraryId && left.subfolder === right.subfolder && left.layout === right.layout;
 
-export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, onQueued, onKept, onClose }: {
+export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, onQueued, onNext, onKept, onClose }: {
   request: SeriesBulkRequest;
   libraries: LibraryView[];
   downloadSourceProfileId?: string;
   onQueued: (added: number, skipped: number) => void;
+  onNext?: () => void;
   onKept?: (count: number) => void;
   onClose: () => void;
 }) {
@@ -365,6 +366,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
         id: deviceCatalogueId!, title: catalogueText(deviceMedia.title) ?? request.title, count: ahead,
         ...(profile ? { profile: profile.id } : {}), ...(poster ? { poster } : {}), ...(background ? { background } : {}),
       });
+      onNext?.();
       onClose();
       return;
     }

@@ -122,12 +122,13 @@ const settlePrepare = async () => {
 const renderDialog = async (request: CatalogueBulkRequest | RemoteBulkRequest = catalogueRequest(), libraries: LibraryView[] = []) => {
   const onQueued = vi.fn();
   const onKept = vi.fn();
+  const onNext = vi.fn();
   const onClose = vi.fn();
   await act(async () => {
-    root.render(<SeriesBulkDialog request={request} libraries={libraries} onQueued={onQueued} onKept={onKept} onClose={onClose}/>);
+    root.render(<SeriesBulkDialog request={request} libraries={libraries} onQueued={onQueued} onNext={onNext} onKept={onKept} onClose={onClose}/>);
   });
   await settlePrepare();
-  return { onQueued, onKept, onClose };
+  return { onQueued, onNext, onKept, onClose };
 };
 const usePocket = (titles: unknown[] = []) => {
   vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
@@ -365,12 +366,13 @@ describe("SeriesBulkDialog", () => {
     sayShows([]);
     window.localStorage.setItem("stremio-offline-save-place", "server");
     vi.mocked(api.sourceProfiles).mockResolvedValue([profile, deviceProfile]);
-    const { onClose } = await renderDialog();
+    const { onNext, onClose } = await renderDialog();
     await click(scopeOf("next")!);
     expect(host.querySelector('input[name="save-place"]')).toBeNull();
     expect(host.querySelector<HTMLInputElement>('input[name="series-bulk-rules"]:checked')?.value).toBe("device");
     await click(primary());
     expect(pocketPost).toHaveBeenLastCalledWith({ type: "next", show: { id: "tt-show", title: "Show", count: 3, profile: "device", poster: "/show.jpg" } });
+    expect(onNext).toHaveBeenCalledOnce();
     expect(onClose).toHaveBeenCalledOnce();
   });
 

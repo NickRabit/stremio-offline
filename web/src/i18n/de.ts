@@ -949,6 +949,7 @@ export const de: Catalog = {
   "seriesBulk.nextHint": "Hält die Folgen bereit, die als Nächstes dran sind. Gesehene verschwinden nach einem Tag.",
   "seriesBulk.nextCount": "Wie viele im Voraus",
   "seriesBulk.nextFoot": "Neue Folgen kommen, wenn die App offen und im WLAN ist. Was du selbst speicherst, bleibt.",
+  "seriesBulk.nextStarted": "Die nächsten Folgen kommen jetzt von selbst. Unter Downloads lässt sich das beenden.",
   "tv.seriesBulk.seasonPicker": "Staffel…",
   "tv.seriesBulk.seasonsTitle": "Staffeln",
   "tv.seriesBulk.skippedRow": "Übersprungen ({count})",

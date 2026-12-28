@@ -951,6 +951,7 @@ export const ru: Catalog = {
   "seriesBulk.nextHint": "Держит на устройстве серии, которые на очереди. Просмотренные исчезают через день.",
   "seriesBulk.nextCount": "Сколько серий вперёд",
   "seriesBulk.nextFoot": "Новые серии появляются, когда приложение открыто и есть Wi‑Fi. Сохранённое вручную остаётся.",
+  "seriesBulk.nextStarted": "Следующие серии будут сохраняться сами. Остановить это можно в разделе «Загрузки».",
   "tv.seriesBulk.seasonPicker": "Сезон…",
   "tv.seriesBulk.seasonsTitle": "Сезоны",
   "tv.seriesBulk.skippedRow": "Пропущенные ({count})",

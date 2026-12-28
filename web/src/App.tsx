@@ -52,9 +52,9 @@ import { mergeUnfinished, sameJobs } from "./downloads-poll";
 import { report } from "./diagnostics";
 import { label, titleLanguage } from "./languages";
 import { askConfirm } from "./confirm-dialog";
-import { DEVICE_ROOT, deviceAnswers, devicePath, inDevice, serverPath } from "./device-library";
+import { DEVICE_ROOT, deviceAnswers, devicePath, inDevice, isDeviceStream, serverPath } from "./device-library";
 import { useDeviceLibrary, useHomeWithDevice } from "./use-device-library";
-import { isComing, keepInPocket, listenToPocket, pocketSaveAction, runPocketAction, usePocket, type PocketTarget, type PocketTitle } from "./pocket";
+import { isComing, keepInPocket, listenToPocket, pocketName, pocketSaveAction, runPocketAction, usePocket, type PocketTarget, type PocketTitle } from "./pocket";
 import { locale, localeTag, setLocale, t, useI18n, type Key, serverText } from "./i18n";
 import { changeViewer, reconcileViewer } from "./push-viewer";
 import { linkPushAfterSignIn } from "./DeviceList";
@@ -485,7 +485,7 @@ export function App() {
   const [libraryReset, setLibraryReset] = useState(0);
   const [episodesOpen, setEpisodesOpen] = useState(true);
   const [season, setSeason] = useState<number | null>(null);
-  const [bulkDownload, setBulkDownload] = useState<{ label: string; title: string; type: string; episodes: Array<{ id: string; season?: number; episode?: number; title?: string }>; media: Record<string, unknown>; exactSource?: { stream: Stream; label: string; preferred: boolean }; detail?: CatalogueDetailTarget } | null>(null);
+  const [bulkDownload, setBulkDownload] = useState<{ label: string; title: string; type: string; episodes: Array<{ id: string; season?: number; episode?: number; title?: string }>; media: Record<string, unknown>; exactSource?: { stream: Stream; label: string; preferred: boolean; queueable: boolean }; detail?: CatalogueDetailTarget } | null>(null);
   const [seriesBulk, setSeriesBulk] = useState<SeriesBulkRequest | null>(null);
   const [filmSeriesDownload, setFilmSeriesDownload] = useState<FilmSeriesDownloadRequest | null>(null);
   const [downloads, setDownloads] = useState<DownloadJob[]>([]); const [queueHalt, setQueueHalt] = useState<QueueHalt | null>(null); const [queueWindow, setQueueWindow] = useState<DownloadWindowState | null>(null); const [speedLimitMbps, setSpeedLimitMbps] = useState<number | null>(null); const [busy, setBusy] = useState(false); const [message, setMessage] = useState(""); const [messageWarns, setMessageWarns] = useState(false); const [error, setError] = useState(""); const [playerOpen, setPlayerOpen] = useState(false);
@@ -522,7 +522,7 @@ export function App() {
   useEffect(() => {
     for (const title of kept ?? []) {
       const before = keptStates.current.get(title.id);
-      if (before && before !== title.state) {
+      if (before && before !== title.state && !title.byItself) {
         if (title.state === "ready" || title.state === "failed") settled.current.set(title.id, title);
         else settled.current.delete(title.id);
       }
@@ -533,8 +533,8 @@ export function App() {
     settled.current.clear();
     const ready = done.filter((title) => title.state === "ready").length;
     if (done.length > 1) notify(t("downloads.pocket.batchNotice", { ready, count: done.length }), true, ready < done.length);
-    else if (ready) notify(t("downloads.pocket.readyNotice", { title: done[0]!.name }), true);
-    else notify(`${done[0]!.name}: ${serverText(done[0]!.reason, t("err.downloadIncomplete"))}`, true, true);
+    else if (ready) notify(t("downloads.pocket.readyNotice", { title: pocketName(done[0]!, true) }), true);
+    else notify(`${pocketName(done[0]!, true)}: ${serverText(done[0]!.reason, t("err.downloadIncomplete"))}`, true, true);
   }, [kept]);
   const keptPaths = useRef<readonly string[]>([]);
   useEffect(() => {
@@ -4081,7 +4081,7 @@ export function App() {
         ? { id: selected.id }
         : { id: episodeId!, season: selectedVideo!.season, episode: selectedVideo!.episode, title: selectedVideo!.title || selectedVideo!.name }],
       media: selectedMedia(),
-      exactSource: { stream: selectedStream, label: streamLabel(selectedStream), preferred: playing || pickedRef.current },
+      ...(isDeviceStream(selectedStream) ? {} : { exactSource: { stream: selectedStream, label: streamLabel(selectedStream), preferred: playing || pickedRef.current, queueable: canQueue(selectedStream, settings.realDebridConfigured) } }),
       detail,
     });
     return true;
@@ -4999,7 +4999,7 @@ export function App() {
         ? { id: detail.id }
         : { id: detail.videoId!, season: detail.season, episode: detail.episode, ...(detail.episodeTitle ? { title: detail.episodeTitle } : {}) }],
       media,
-      exactSource: { stream, label: streamLabel(stream), preferred },
+      ...(isDeviceStream(stream) ? {} : { exactSource: { stream, label: streamLabel(stream), preferred, queueable: canQueue(stream, settings.realDebridConfigured) } }),
       detail,
     });
   };
@@ -5786,10 +5786,11 @@ export function App() {
                 const action = selectedPocketAction;
                 const disabled = action.kind === "saving" || (action.kind === "save"
                   && (!canSaveToDevice || (!kept && Boolean(selectedStream && isRemoteStream(selectedStream)))));
-                return <button disabled={disabled} onClick={() => {
+                const label = pocketLabel(action, "save.toDevice");
+                return <button disabled={disabled} aria-label={label} title={label} onClick={() => {
                   const save = () => selectedLocalPath ? downloadLibraryFile(selectedLocalPath) : downloadStreamToDevice();
                   void (selectedPocketTarget ? runPocketAction(kept, selectedPocketTarget, save) : save());
-                }}>{action.kind === "remove" ? <Trash2/> : <Download/>} {pocketLabel(action, "save.toDevice")}</button>;
+                }}>{action.kind === "remove" ? <Trash2/> : <Download/>} {action.kind === "save" ? label : t(action.kind === "saving" ? "common.saving" : "common.remove")}</button>;
               })()}</div></div></div>
             </div>}
             </div>
@@ -6388,7 +6389,7 @@ export function App() {
       return queueCatalogueStream(bulkDownload.detail, bulkDownload.exactSource.stream, target);
     }} onClose={() => setBulkDownload(null)} onSubmit={submitBulkDownload}/>}
     {seriesBulk && <SeriesBulkDialog request={seriesBulk} libraries={libraries} {...(settings.downloadSourceProfile ? { downloadSourceProfileId: settings.downloadSourceProfile } : {})}
-      onQueued={seriesBulkQueued} onKept={(count) => notify(t("save.startedCount", { count }))} onClose={() => setSeriesBulk(null)}/>}
+      onQueued={seriesBulkQueued} onNext={() => notify(t("seriesBulk.nextStarted"))} onKept={(count) => notify(t("save.startedCount", { count }))} onClose={() => setSeriesBulk(null)}/>}
     {filmSeriesDownload && <FilmSeriesDownloadDialog request={filmSeriesDownload} libraries={libraries} {...(settings.downloadSourceProfile ? { downloadSourceProfileId: settings.downloadSourceProfile } : {})}
       onQueued={filmSeriesQueued} onKept={(count) => notify(t("save.startedCount", { count }))} onClose={() => setFilmSeriesDownload(null)}/>}
     {followManaged && managedFollow && <FollowDialog follow={managedFollow} videos={followManaged.videos} libraries={libraries} canRetain={session!.role === "admin"} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={(updated) => applyFollowChange(managedFollow.id, updated)} onClose={() => setFollowManaged(null)} onNotify={notify}/>}

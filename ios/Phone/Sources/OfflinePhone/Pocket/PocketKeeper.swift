@@ -94,6 +94,7 @@ public enum PocketNews: Sendable {
                 "reason": title.reason.map(JSON.string) ?? .null, "received": .number(Double(received[title.id] ?? 0)),
             ]
             if title.size > 0 { row["size"] = .number(Double(title.size)) }
+            if title.rule != nil { row["byItself"] = true }
             if let show = showName(title) { row["show"] = .string(show) }
             if let folder = title.shelfFolder { row["folder"] = .string(folder) }
             if let season = title.season { row["season"] = .number(Double(season)) }

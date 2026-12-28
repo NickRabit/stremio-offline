@@ -949,6 +949,7 @@ export const es: Catalog = {
   "seriesBulk.nextHint": "Mantiene aquí los episodios que tocan. Los vistos se van al cabo de un día.",
   "seriesBulk.nextCount": "Cuántos por adelantado",
   "seriesBulk.nextFoot": "Los episodios nuevos llegan con la aplicación abierta y con Wi‑Fi. Lo que guardas a mano se queda.",
+  "seriesBulk.nextStarted": "Los próximos episodios se guardarán solos. Puedes detenerlo en Descargas.",
   "tv.seriesBulk.seasonPicker": "Temporada…",
   "tv.seriesBulk.seasonsTitle": "Temporadas",
   "tv.seriesBulk.skippedRow": "Omitidos ({count})",

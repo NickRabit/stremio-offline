@@ -20,6 +20,8 @@ export interface PocketTitle {
   state: "waiting" | "loading" | "checking" | "ready" | "failed";
   /** The key of the text that says why it failed. */
   reason?: string;
+  /** Brought by a show that keeps its next episodes, so nobody waits for word of it. */
+  byItself?: boolean;
   received: number;
   size?: number;
 }

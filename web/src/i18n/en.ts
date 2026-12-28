@@ -1011,6 +1011,7 @@ export const en = {
   "seriesBulk.nextHint": "Keeps the episodes you are about to watch here. Watched ones go after a day.",
   "seriesBulk.nextCount": "How many ahead",
   "seriesBulk.nextFoot": "New episodes come when the app is open and on Wi‑Fi. What you save by hand stays.",
+  "seriesBulk.nextStarted": "The next episodes will come by themselves. You can stop it in Downloads.",
   "tv.seriesBulk.seasonPicker": "Season…",
   "tv.seriesBulk.seasonsTitle": "Seasons",
   "tv.seriesBulk.skippedRow": "Skipped ({count})",
