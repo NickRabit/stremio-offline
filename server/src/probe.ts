@@ -14,6 +14,8 @@ export interface Track {
   channels?: number;
   default?: boolean;
   forced?: boolean;
+  /** What the track takes up in the file, where the file says so. */
+  bytes?: number;
 }
 
 export interface MediaChapter { start: number; end: number; title?: string }
@@ -23,8 +25,12 @@ export interface MediaInfo {
   duration?: number;
   /** The whole file's bitrate in bits per second, picture and sound together. */
   bitrate?: number;
+  /** The whole file in bytes, as whoever serves it says. */
+  size?: number;
   video?: {
     codec: string;
+    /** What the picture takes up in the file, where the file says so. */
+    bytes?: number;
     codecTag?: string;
     width?: number;
     height?: number;
@@ -63,6 +69,8 @@ interface ProbeStream {
   width?: number;
   height?: number;
   channels?: number;
+  bit_rate?: string;
+  duration?: string;
   extradata_size?: number;
   disposition?: Record<string, number>;
   tags?: Record<string, string>;
@@ -84,6 +92,14 @@ export function pickVariant(streams: ProbeStream[]): { video: ProbeStream; audio
 
 // The browser cannot show image subtitles and they cannot be converted to WebVTT.
 const BITMAP_SUBTITLES = new Set(["dvd_subtitle", "hdmv_pgs_subtitle", "dvb_subtitle", "xsub"]);
+
+/** Matroska tools write the size of a track into its tags, the MP4 reader counts it from the index. */
+export const streamBytes = (stream: ProbeStream, container: string): number | undefined => {
+  const said = Object.entries(stream.tags ?? {}).find(([name]) => /^NUMBER_OF_BYTES(?:-|$)/i.test(name))?.[1];
+  const counted = /mov|mp4/.test(container) ? Math.ceil(Number(stream.bit_rate) / 8 * Number(stream.duration) * 1.001) : Number.NaN;
+  const bytes = said === undefined ? counted : Number(said);
+  return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined;
+};
 
 const toTrack = (stream: ProbeStream, index: number): Track => ({
   index,
@@ -233,32 +249,41 @@ async function inspect(input: string, limits: string[], timeout: number, stage: 
       "-show_format", "-show_streams", "-show_chapters", input,
     ], { timeout, maxBuffer: 8 * 1024 * 1024, signal });
     const data = JSON.parse(stdout) as {
-      format?: { format_name?: string; duration?: string; bit_rate?: string };
+      format?: { format_name?: string; duration?: string; bit_rate?: string; size?: string };
       streams?: ProbeStream[];
       chapters?: unknown;
     };
     const streams = data.streams ?? [];
     const variant = pickVariant(streams);
+    const container = data.format?.format_name ?? "";
+    const measured = (stream: ProbeStream) => {
+      const bytes = streamBytes(stream, container);
+      return bytes === undefined ? {} : { bytes };
+    };
     const video = variant?.video ?? streams.find((item) => item.codec_type === "video" && !item.disposition?.attached_pic);
     const videoStreams = variant
       ? 1
       : streams.filter((item) => item.codec_type === "video" && !item.disposition?.attached_pic).length;
     // One rendition's audio, not six copies of the same track in the picker.
-    const audioTracks = variant ? (variant.audio ? [toTrack(variant.audio, 0)] : []) : streams.filter((item) => item.codec_type === "audio").map(toTrack);
+    const audioTracks = variant ? (variant.audio ? [toTrack(variant.audio, 0)] : []) : streams.filter((item) => item.codec_type === "audio")
+      .map((item, index) => ({ ...toTrack(item, index), ...measured(item) }));
     const subtitleTracks = streams.filter((item) => item.codec_type === "subtitle").map(toTrack)
       .filter((track) => !BITMAP_SUBTITLES.has(track.codec));
     const audio = variant ? variant.audio : streams.find((item) => item.codec_type === "audio");
     const fonts = subtitleTracks.some((track) => track.codec === "ass") ? fontAttachments(streams) : [];
     const duration = Number(data.format?.duration);
     const bitrate = Number(data.format?.bit_rate);
+    const size = Number(data.format?.size);
     return {
       unreachable: false,
       info: {
-        container: data.format?.format_name ?? "",
+        container,
         duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
         bitrate: Number.isFinite(bitrate) && bitrate > 0 ? bitrate : undefined,
+        ...(Number.isSafeInteger(size) && size > 0 ? { size } : {}),
         video: video?.codec_name ? {
           codec: video.codec_name,
+          ...measured(video),
           codecTag: codecTag(video.codec_tag_string),
           width: video.width,
           height: video.height,

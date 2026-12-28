@@ -220,6 +220,22 @@ describe("SeriesDownloadDialog", () => {
     expect(host.querySelector(".dialog-foot")!.textContent).not.toContain("This is already on this device.");
   });
 
+  it("offers a file the server has only for the device, and rules for its library", async () => {
+    usePocket();
+    setupFetch([balanced, deviceProfile]);
+    const onExactSave = vi.fn();
+    await renderDialog({
+      exactSource: { stream: selectedStream, label: "Pilot.mkv", preferred: true, queueable: false }, onExactSave,
+    });
+    const exact = () => host.querySelector<HTMLInputElement>('input[value="exact-source"]');
+    expect(exact()?.checked).toBe(true);
+    await act(async () => { host.querySelector<HTMLInputElement>('input[name="save-place"][value="server"]')!.click(); });
+    expect(exact()).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('input[name="download-rules"]:checked')?.value).toBe(balanced.id);
+    await act(async () => { primary().click(); await Promise.resolve(); });
+    expect(onExactSave).not.toHaveBeenCalled();
+  });
+
   it("remembers the save place for the next dialog and hides server rules without the library right", async () => {
     usePocket();
     setupFetch([balanced, deviceProfile]);

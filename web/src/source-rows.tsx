@@ -77,7 +77,7 @@ export function SourceSortOptions({ profiles, value }: { profiles: SourceProfile
     options.push({
       value: resolved,
       label: ruleId
-        ? sourceProfileName(rules.find((profile) => profile.id === ruleId)?.nameKey, rules.find((profile) => profile.id === ruleId)?.name) || ruleId
+        ? sourceProfileName(rules.find((profile) => profile.id === ruleId)?.nameKey, rules.find((profile) => profile.id === ruleId)?.name) || t("sources.sortRecommended")
         : t("sources.sortRecommended"),
     });
   }

@@ -1,5 +1,5 @@
 export interface EpisodeRef { season: number; episode: number }
-export interface ShowVideo { id?: string; name?: string; title?: string; season?: unknown; episode?: unknown; number?: unknown }
+export interface ShowVideo { id?: string; name?: string; title?: string; season?: unknown; episode?: unknown; number?: unknown; released?: unknown }
 
 /** Read the numbers the way `episodesFromMeta` does: an episode number is `episode`
  *  first, its older spelling `number` second, and anything else is skipped. */
@@ -13,10 +13,10 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
  *  every other season instead of before season 1. */
 const seasonOrder = (season: number) => (season === 0 ? Number.POSITIVE_INFINITY : season);
 
-interface NumberedEpisode extends EpisodeRef { video: ShowVideo }
+export interface NumberedEpisode extends EpisodeRef { video: ShowVideo }
 
 /** The videos that carry both numbers, in watching order. */
-function orderedEpisodes(videos: ShowVideo[] | undefined): NumberedEpisode[] {
+export function orderedEpisodes(videos: ShowVideo[] | undefined): NumberedEpisode[] {
   const out: NumberedEpisode[] = [];
   for (const video of videos ?? []) {
     const season = number(video.season);

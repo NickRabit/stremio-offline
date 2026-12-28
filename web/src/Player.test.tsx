@@ -165,6 +165,7 @@ let playbackStatusGate: Promise<void> | undefined;
 let playbackStartGate: Promise<void> | undefined;
 let seekRequests: Array<{ path: string; time: number; body?: Record<string, unknown> }>;
 let seekGone: boolean;
+let playbackFails: boolean;
 let heldSeek: Promise<void> | null = null;
 let sidecarSeekRequests: Array<{ path: string; position: number; seekId: number }>;
 let sidecarPolls: string[];
@@ -256,6 +257,7 @@ beforeEach(() => {
   playbackStatusGate = undefined;
   seekRequests = [];
   seekGone = false;
+  playbackFails = false;
   heldSeek = null;
   sidecarSeekRequests = [];
   sidecarPolls = [];
@@ -299,6 +301,7 @@ beforeEach(() => {
     if (path === "/api/playback" && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       playbackPosts.push(body);
+      if (playbackFails) return Promise.resolve(json({ error: "broken" }, 500));
       if (playbackStartGate) return playbackStartGate.then(() => json(session()));
       return Promise.resolve(json(session()));
     }
@@ -762,6 +765,34 @@ describe("Player sound off", () => {
     expect(track()).toBeNull();
   });
 
+  it("turns subtitles on with one tap, in the viewer's language and whole ones before forced", async () => {
+    sessionShape = { subtitleTrack: null, subtitleTracks: [
+      { index: 0, codec: "subrip", language: "de" }, { index: 1, codec: "subrip", language: "en", forced: true },
+    ] };
+    await render({ subtitles, subtitleLanguage: "en" });
+    await turnSubtitlesOff();
+    const button = () => host.querySelector<HTMLButtonElement>('.player-controls button[aria-label="Show subtitles"], .player-controls button[aria-label="Hide subtitles"]')!;
+    expect(button().getAttribute("aria-label")).toBe("Show subtitles");
+    expect(button().disabled).toBe(false);
+    act(() => button().click());
+    await settle();
+    expect(track()).toContain("/api/subtitle/sub-en");
+    expect(button().getAttribute("aria-label")).toBe("Hide subtitles");
+    act(() => button().click());
+    expect(button().getAttribute("aria-label")).toBe("Show subtitles");
+  });
+
+  it("turns on whole subtitles of a kept film before forced ones and the film's own before an addon's", async () => {
+    sessionShape = { subtitleTrack: null, subtitleTracks: [] };
+    await render({ subtitles: [
+      { subtitleId: "forced", lang: "en", embedded: true, forced: true }, { subtitleId: "addon", lang: "en" }, { subtitleId: "own", lang: "en", embedded: true },
+    ], subtitleLanguage: "en" });
+    await turnSubtitlesOff();
+    act(() => host.querySelector<HTMLButtonElement>('.player-controls button[aria-label="Show subtitles"]')!.click());
+    await settle();
+    expect(track()).toContain("/api/subtitle/own");
+  });
+
   it("lets C hide what muting brought up", async () => {
     await render({ subtitles, subtitleLanguage: "en" });
     await turnSubtitlesOff();
@@ -983,6 +1014,29 @@ describe("Player subtitle languages", () => {
     await openSettings();
     expect([...subtitleSelect()!.options].slice(1).map((option) => option.text))
       .toEqual(["Embedded · Czech · forced (subrip)", "Embedded · Czech · Signs · forced (subrip)"]);
+  });
+
+  it("puts subtitles right under the picture only where there is room for them", async () => {
+    await render();
+    await settle();
+    const overlay = host.querySelector<HTMLElement>(".player-overlay")!, video = host.querySelector("video")!;
+    const shape = (width: number, height: number) => {
+      vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ width, height }));
+      Object.defineProperty(video, "videoWidth", { configurable: true, value: 1920 });
+      Object.defineProperty(video, "videoHeight", { configurable: true, value: 1080 });
+      act(() => { video.dispatchEvent(new Event("resize")); });
+    };
+    shape(400, 865);
+    expect(overlay.hasAttribute("data-subtitles-below")).toBe(true);
+    expect(overlay.style.getPropertyValue("--picture-gap")).toBe("320px");
+    const bottom = host.querySelector<HTMLElement>(".player-bottom")!;
+    expect(overlay.hasAttribute("data-subtitles-above-controls")).toBe(true);
+    vi.spyOn(bottom, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ width: 400, height: 260 }));
+    shape(400, 865);
+    expect(overlay.hasAttribute("data-subtitles-below"), "with the controls gone they fit").toBe(true);
+    expect(overlay.hasAttribute("data-subtitles-above-controls")).toBe(false);
+    shape(865, 400);
+    expect(overlay.hasAttribute("data-subtitles-below")).toBe(false);
   });
 
   it("does not report an automatically chosen second language as the subtitle preference", async () => {
@@ -3072,6 +3126,31 @@ describe("Player sound adjustments", () => {
     expect(playbackPosts[1]!.capabilities).toMatchObject({ maxAudioChannels: 6 });
   });
 
+  it.each(["pocket-one", "--this-device--pocket-one"])("switches the sound inside a copy kept in the phone without asking for a conversion (%s)", async (id) => {
+    sessionShape = {
+      id, mode: "direct",
+      audioTracks: [{ index: 0, codec: "aac", language: "cs" }, { index: 1, codec: "aac", language: "en" }],
+    };
+    const sounds = [{ enabled: true }, { enabled: false }];
+    Object.defineProperty(HTMLMediaElement.prototype, "audioTracks", { configurable: true, get: () => sounds });
+    try {
+      await render();
+      await openSettings();
+      const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+      await act(async () => { audio.value = "1"; audio.dispatchEvent(new Event("change", { bubbles: true })); });
+      await settle();
+      expect(sounds.map((sound) => sound.enabled)).toEqual([false, true]);
+      expect(audio.value).toBe("1");
+      expect(trackRequests).toHaveLength(0);
+
+      sounds.forEach((sound, index) => { sound.enabled = index === 0; });
+      await act(async () => { host.querySelector("video")!.dispatchEvent(new Event("loadedmetadata")); });
+      expect(sounds.map((sound) => sound.enabled)).toEqual([false, true]);
+    } finally {
+      delete (HTMLMediaElement.prototype as { audioTracks?: unknown }).audioTracks;
+    }
+  });
+
   it("sends the channel cap on track changes only while switched on or connected, then clears it once", async () => {
     sessionShape = {
       audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }],
@@ -4345,6 +4424,54 @@ describe("Player lost playback session", () => {
     expect(hlsMock.instances[0]!.startLoadCalls).toBe(2);
     expect(playbackPosts).toHaveLength(1);
     expect(host.querySelector(".player-error")?.textContent).toBe("Playback failed: manifestLoadError (networkError)");
+  });
+
+  it("starts the film again from its place when Play is pressed after a failure, and says so when it fails again", async () => {
+    await render();
+    await fatalHlsError();
+    await at(42);
+    await fatalHlsError();
+    expect(host.querySelector(".player-error")).not.toBeNull();
+    const button = () => host.querySelector<HTMLButtonElement>(".play-toggle")!;
+    expect(button().getAttribute("aria-label")).toBe("Play");
+
+    playbackFails = true;
+    await act(async () => { button().click(); });
+    await flushAll();
+    expect(playbackPosts).toHaveLength(3);
+    expect(host.querySelector(".player-error")).not.toBeNull();
+
+    playbackFails = false;
+    await act(async () => { button().click(); });
+    await flushAll();
+    expect(playbackPosts).toHaveLength(4);
+    expect(playbackPosts.slice(2).map((post) => post.time)).toEqual([42, 42]);
+    expect(host.querySelector(".player-error")).toBeNull();
+    expect(hlsMock.instances.at(-1)!.destroyed).toBe(false);
+  });
+
+  it("can be started again after a Play the server did not hear, and never starts by itself meanwhile", async () => {
+    await render();
+    await fatalHlsError();
+    await at(42);
+    await fatalHlsError();
+    const base = globalThis.fetch;
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => down ? Promise.reject(new TypeError("Failed to fetch")) : base(input, init)));
+    const press = async () => { await act(async () => { host.querySelector<HTMLButtonElement>(".play-toggle")!.click(); }); await flushAll(); };
+    await press();
+    expect(host.querySelector(".player-error")).not.toBeNull();
+
+    down = false;
+    const posts = playbackPosts.length;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flushAll();
+    expect(playbackPosts).toHaveLength(posts);
+    expect(host.querySelector(".player-error")).not.toBeNull();
+
+    await press();
+    expect(playbackPosts).toHaveLength(posts + 1);
+    expect(host.querySelector(".player-error")).toBeNull();
   });
 
   it("recovers direct play once at the position, then uses the ordinary refusal", async () => {

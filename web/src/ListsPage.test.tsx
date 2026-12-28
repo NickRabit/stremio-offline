@@ -5,7 +5,8 @@ import { ListsPage, TRAKT_POLL_MS } from "./ListsPage";
 import { readPlace, showPlace } from "./page-places";
 import { api } from "./api";
 import { setLocale } from "./i18n";
-import type { ListItemView, ListSummary } from "./types";
+import { listenToPocket } from "./pocket";
+import type { ListItemView, ListSummary, SourceProfile } from "./types";
 
 const list = (over: Partial<ListSummary> = {}): ListSummary => ({
   id: "lst_own", name: "Weekend", sort: "manual", own: true, owner: { id: "me", name: "Ada" },
@@ -47,8 +48,8 @@ afterEach(() => {
 });
 
 const flush = async () => act(async () => { await new Promise((done) => setTimeout(done, 0)); });
-const render = async (onPinned = () => undefined, covered = false) => {
-  await act(async () => { root.render(<ListsPage covered={covered} shape="poster" onToggleShape={() => undefined} onOpenTitle={() => undefined} onPinned={onPinned}/>); });
+const render = async (onPinned = () => undefined, covered = false, sourceProfiles?: SourceProfile[]) => {
+  await act(async () => { root.render(<ListsPage covered={covered} sourceProfiles={sourceProfiles} shape="poster" onToggleShape={() => undefined} onOpenTitle={() => undefined} onPinned={onPinned}/>); });
   await flush();
 };
 const tile = (name: string) => [...host.querySelectorAll<HTMLButtonElement>(".list-tile .browse-open")]
@@ -591,5 +592,73 @@ describe("ListsPage", () => {
     expect(api.deleteList).toHaveBeenCalledWith("lst_own");
     expect(host.querySelector(".lists-view:not(.list-detail-view)")).not.toBeNull();
     expect(host.querySelector(".list-detail-view")).toBeNull();
+  });
+
+  describe("inside the phone app", () => {
+    const postMessage = vi.fn();
+    let stop = () => undefined as void;
+    const rules = (id: string, operations: SourceProfile["operations"] = ["downloadToDevice"]): SourceProfile =>
+      ({ id, name: id, template: "rules", revision: 1, operations, policy: {
+        schemaVersion: 1, scope: { mode: "allAvailable" }, criteria: [{ kind: "providerOrder", from: "viewer" }], nextEpisode: "profile", existingLocalCopy: "meetsRequirements",
+        constraints: { sourceKinds: ["http", "torrent"], audio: { mode: "preferred", preferred: { preference: "audio" } }, subtitles: { mode: "optional", preferred: { preference: "subtitle" } } },
+      } });
+    const sayLists = (lists: unknown) => act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-lists", { detail: lists })); });
+    const button = (name: string) => [...host.querySelectorAll("button")].find((candidate) => candidate.textContent?.trim() === name);
+    const click = (name: string) => act(async () => { button(name)!.click(); });
+
+    beforeEach(() => {
+      vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+      Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage } } } });
+      vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
+      vi.spyOn(api, "list").mockResolvedValue({ list: list(), items: [item("movie", "tt1", "Film")], total: 1 });
+      stop = listenToPocket();
+    });
+    afterEach(() => { stop(); postMessage.mockReset(); Reflect.deleteProperty(window, "webkit"); });
+
+    it("offers to keep a list only when the app can", async () => {
+      await render();
+      await open("Weekend");
+      expect(button("Keep in this device")).toBeUndefined();
+      sayLists([]);
+      expect(button("Keep in this device")).toBeDefined();
+    });
+
+    it("keeps a list by the chosen rules and count", async () => {
+      sayLists([]);
+      await render(undefined, false, [rules("server only", ["downloadToLibrary"]), rules("small"), rules("big")]);
+      await open("Weekend");
+      await click("Keep in this device");
+      expect([...host.querySelectorAll('input[name="keep-list-rules"]')].map((input) => (input as HTMLInputElement).value)).toEqual(["small", "big"]);
+      await act(async () => { host.querySelector<HTMLInputElement>('input[value="big"]')!.click(); });
+      const count = host.querySelector<HTMLSelectElement>('select[aria-label="Next episodes of each show"]')!;
+      await act(async () => { count.value = "5"; count.dispatchEvent(new Event("change", { bubbles: true })); });
+      await click("Save");
+      expect(postMessage).toHaveBeenCalledWith({ type: "list", list: { id: "lst_own", title: "Weekend", count: 5, profile: "big" } });
+      expect(host.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it("waits for the rules, and does without them when there are none", async () => {
+      sayLists([]);
+      await render();
+      await open("Weekend");
+      await click("Keep in this device");
+      expect(button("Save")!.disabled).toBe(true);
+      await render(undefined, false, []);
+      expect(host.textContent).toContain("Only what your library has will come.");
+      await click("Save");
+      expect(postMessage).toHaveBeenCalledWith({ type: "list", list: { id: "lst_own", title: "Weekend", count: 3 } });
+    });
+
+    it("shows a list that is kept and stops it", async () => {
+      vi.spyOn(window, "confirm").mockReturnValue(true);
+      sayLists([{ id: "lst_own", title: "Weekend", count: 5, profile: "big" }]);
+      await render(undefined, false, [rules("small"), rules("big")]);
+      await open("Weekend");
+      await click("Kept in this device");
+      expect(host.querySelector<HTMLInputElement>('input[value="big"]')!.checked).toBe(true);
+      expect(host.querySelector<HTMLSelectElement>('[role="dialog"] select')!.value).toBe("5");
+      await click("Stop keeping");
+      expect(postMessage).toHaveBeenCalledWith({ type: "listOff", id: "lst_own" });
+    });
   });
 });

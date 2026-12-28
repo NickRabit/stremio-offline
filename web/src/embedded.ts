@@ -14,8 +14,21 @@ export type CatalogueKeepRequest = {
   episodeTitle?: string;
   poster?: string;
   background?: string;
-} & ({ sourceId: string; profile?: never } | { profile: KeepProfile; sourceId?: never });
-export type KeepRequest = { kind: "library"; path: string } | CatalogueKeepRequest;
+} & KeepSource;
+export interface KeepRemote { libraryId: string; itemId: string; seriesId?: string }
+/** A chosen source, the rules that find one, or a film of a media server, whose version is asked for when its turn comes.
+ *  A source chosen on the page of a media server's title says which title it is, so that its tile can be marked. */
+export type KeepSource = { sourceId: string; remote?: KeepRemote } | { profile: KeepProfile } | { remote: KeepRemote };
+/** `again` repeats what failed, whoever asked for it first. */
+export type KeepRequest = { kind: "library"; path: string; again?: true } | CatalogueKeepRequest;
+
+/** A show whose next episodes the app keeps in itself, with the rules that choose what the library does not have. */
+export interface PocketShow { id: string; title: string; count: number; profile?: string; poster?: string; background?: string;
+  /** The list that brought it, when the show itself was not asked for. */
+  list?: string }
+
+/** A list whose films the app keeps in itself, and so many next episodes of each of its shows. */
+export interface PocketList { id: string; title: string; count: number; profile?: string }
 
 export type AppMessage = {
   type: "session";
@@ -47,6 +60,18 @@ export type AppMessage = {
 } | {
   type: "mobile";
   allowed: boolean;
+} | {
+  type: "next";
+  show: PocketShow;
+} | {
+  type: "nextOff";
+  id: string;
+} | {
+  type: "list";
+  list: PocketList;
+} | {
+  type: "listOff";
+  id: string;
 };
 
 /** What the app's own bars show, all of it decided here. */
