@@ -4374,6 +4374,30 @@ describe("Player lost playback session", () => {
     expect(hlsMock.instances.at(-1)!.destroyed).toBe(false);
   });
 
+  it("can be started again after a Play the server did not hear, and never starts by itself meanwhile", async () => {
+    await render();
+    await fatalHlsError();
+    await at(42);
+    await fatalHlsError();
+    const base = globalThis.fetch;
+    let down = true;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => down ? Promise.reject(new TypeError("Failed to fetch")) : base(input, init)));
+    const press = async () => { await act(async () => { host.querySelector<HTMLButtonElement>(".play-toggle")!.click(); }); await flushAll(); };
+    await press();
+    expect(host.querySelector(".player-error")).not.toBeNull();
+
+    down = false;
+    const posts = playbackPosts.length;
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flushAll();
+    expect(playbackPosts).toHaveLength(posts);
+    expect(host.querySelector(".player-error")).not.toBeNull();
+
+    await press();
+    expect(playbackPosts).toHaveLength(posts + 1);
+    expect(host.querySelector(".player-error")).toBeNull();
+  });
+
   it("recovers direct play once at the position, then uses the ordinary refusal", async () => {
     hlsMock.enabled = false;
     sessionShape = {};

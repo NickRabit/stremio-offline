@@ -261,7 +261,7 @@ public enum PocketNews: Sendable {
                 continue
             }
             // Two episodes in one file leave together.
-            guard !stays, own.parts.isSubset(of: seen) else {
+            guard !stays, !own.parts.isEmpty, own.parts.isSubset(of: seen) else {
                 title["seenAt"] = .null
                 continue
             }

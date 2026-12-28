@@ -517,12 +517,12 @@ export function App() {
   useEffect(() => { if (savedLanguage) tellApp({ type: "language", language: savedLanguage }); }, [savedLanguage]);
   const kept = usePocket();
   const keptStates = useRef<Map<string, string> | null>(null);
+  const settled = useRef(new Map<string, PocketTitle>());
   useEffect(() => {
     if (!session) return undefined;
     const stop = listenToPocket();
-    return () => { stop(); keptStates.current = null; };
+    return () => { stop(); keptStates.current = null; settled.current.clear(); };
   }, [session?.username]);
-  const settled = useRef(new Map<string, PocketTitle>());
   useEffect(() => {
     for (const title of kept ?? []) {
       const before = keptStates.current?.get(title.id);
