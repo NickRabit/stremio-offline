@@ -304,6 +304,19 @@ it("lists the shows kept by themselves, also with nothing saved, and stops one",
   expect(postMessage).toHaveBeenLastCalledWith({ type: "nextOff", id: "tt-show" });
 });
 
+it("lists the lists kept by themselves, leaves their shows out, and stops one", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  stop = listenToPocket();
+  await act(async () => {
+    window.dispatchEvent(new CustomEvent("stremio-offline-pocket-next", { detail: [{ id: "tt-show", title: "Show", count: 2, list: "lst_1" }] }));
+    window.dispatchEvent(new CustomEvent("stremio-offline-pocket-lists", { detail: [{ id: "lst_1", title: "Weekend", count: 2 }] }));
+  });
+  await render(<PocketSection titles={[]} onOpen={() => undefined}/>);
+  expect([...host.querySelectorAll(".dl-pocket-shows li")].map((row) => row.textContent)).toEqual(["WeekendFilms, and next episodes of each show: 2"]);
+  await press("Stop keeping Weekend");
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "listOff", id: "lst_1" });
+});
+
 it("removes picked shows and films of the device, each title once", () => {
   const titles = [film(), episode({ id: "2", path: "Show/Season 01/a.mp4" }), episode({ id: "3", path: "Show/Season 01/b.mp4" }), film({ id: "4", path: "Show 2/a.mp4" })];
   expect(pocketTitlesUnder(titles, ["--this-device--/Show", "--this-device--/Show/Season 01/a.mp4", "Films/Sintel.mp4"]).map(({ id }) => id)).toEqual(["2", "3", "1"]);

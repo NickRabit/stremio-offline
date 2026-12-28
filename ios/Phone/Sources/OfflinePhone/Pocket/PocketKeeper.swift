@@ -23,6 +23,8 @@ public enum PocketNews: Sendable {
     public private(set) var titles: [PocketTitle]
     /// The shows whose next episodes come by themselves, in the order they were turned on.
     public private(set) var rules: [PocketRule]
+    /// The lists whose titles come by themselves.
+    public private(set) var lists: [PocketList]
     /// Bytes that came so far, by title.
     public private(set) var received: [String: Int] = [:]
     /// Whether films may come over mobile data, which many people pay for by the gigabyte.
@@ -92,6 +94,7 @@ public enum PocketNews: Sendable {
         mobileAllowed = store.read("mobile").isTrue
         titles = store.titles
         rules = store.read("rules").items.compactMap(PocketRule.init)
+        lists = store.read("lists").items.compactMap(PocketList.init)
         carrier.told = { [weak self] id, news in self?.heard(id, news) }
     }
 
@@ -128,7 +131,15 @@ public enum PocketNews: Sendable {
 
     /// The shows the web says are kept by themselves.
     public var followed: JSON {
-        .array(rules.map { ["id": .string($0.id), "title": $0.record["title"], "count": .number(Double($0.count)), "profile": $0.record["profile"]] })
+        .array(rules.filter { $0.offAt == nil }.map {
+            let show: JSON = ["id": .string($0.id), "title": $0.record["title"], "count": .number(Double($0.count)), "profile": $0.record["profile"]]
+            return $0.list == nil ? show : show.with("list", $0.record["from"])
+        })
+    }
+
+    /// The lists the web says are kept by themselves.
+    public var keptLists: JSON {
+        .array(lists.map { ["id": .string($0.id), "title": $0.record["title"], "count": $0.record["count"], "profile": $0.record["profile"]] })
     }
 
     /// What the web says about the network under that list.
@@ -182,18 +193,53 @@ public enum PocketNews: Sendable {
         guard let id = asked["id"].text else { return }
         let known = rules.firstIndex { $0.id == id }
         // Asked for anew, so what was once taken out is wanted again.
-        guard let rule = PocketRule(asked.with("refused", .null)) else { return }
+        guard let rule = PocketRule(["refused", "from", "offAt"].reduce(asked) { $0.with($1, .null) }) else { return }
         if let known { rules[known] = rule } else { rules.append(rule) }
         saveRules()
+        tendNow()
+    }
+
+    private func tendNow() {
         (tended, tendAgain) = (nil, tending != nil)
         Task { [weak self] in await self?.tend() }
     }
 
+    /// Keeps what a list holds here from now on, or changes how.
+    public func keepList(_ asked: JSON) {
+        guard let list = PocketList(asked.with("refused", .null)) else { return }
+        if let known = lists.firstIndex(where: { $0.id == list.id }) { lists[known] = list } else { lists.append(list) }
+        saveLists()
+        tendNow()
+    }
+
+    /// What is ready stays as if it was saved by hand, what is still on its way does not come.
+    public func dropList(_ id: String) {
+        guard let list = lists.first(where: { $0.id == id }) else { return }
+        lists.removeAll { $0.id == id }
+        saveLists()
+        let shows = rules.filter { $0.list == id }.map(\.id)
+        rules.removeAll { $0.list == id }
+        saveRules()
+        for rule in [list.ruleId] + shows { release(rule) }
+    }
+
+    private func saveLists() { store.write("lists", lists.isEmpty ? .null : .array(lists.map(\.record))) }
+
     /// What is ready stays as if it was saved by hand, what is still on its way does not come.
     public func unfollow(_ id: String) {
-        guard rules.contains(where: { $0.id == id }) else { return }
+        guard let rule = rules.first(where: { $0.id == id }) else { return }
         rules.removeAll { $0.id == id }
         saveRules()
+        if let list = rule.list { refuse("series:" + id, in: list) }
+        release(id)
+    }
+
+    private func refuse(_ name: String, in list: String? = nil) {
+        for at in lists.indices where list == nil || lists[at].id == list { lists[at].refuse(name) }
+        saveLists()
+    }
+
+    private func release(_ id: String) {
         let mine = store.titles.filter { $0.rule?.id == id }
         store.put(mine.filter(\.isReady).map { $0.byHand })
         remove(mine.filter { !$0.isReady }.map(\.id))
@@ -219,6 +265,11 @@ public enum PocketNews: Sendable {
             rules[at] = rule
             saveRules()
         }
+        guard !lists.isEmpty else { return }
+        for title in wanted {
+            let film = title["rule"]["film"].text ?? title.subject.flatMap { $0.type == "movie" ? $0.id : nil }
+            if let film { refuse("movie:" + film) }
+        }
     }
 
     /// Asks the server what comes next in every show kept here, fetches it and lets the watched go. One round at a time.
@@ -227,7 +278,7 @@ public enum PocketNews: Sendable {
     /// Counted as work from its very start to what it put into the queue, or the system would let the app sleep in between.
     @discardableResult private func startTending() -> Task<Void, Never>? {
         if let tending { return tending }
-        guard !retired, !rules.isEmpty, tended.map({ now().timeIntervalSince($0) >= Self.tendRests }) ?? true else { return nil }
+        guard !retired, !rules.isEmpty || !lists.isEmpty, tended.map({ now().timeIntervalSince($0) >= Self.tendRests }) ?? true else { return nil }
         work += 1
         let round = Task {
             repeat {
@@ -249,7 +300,20 @@ public enum PocketNews: Sendable {
 
     /// False when the server went away.
     private func tendAll() async -> Bool {
-        for rule in rules {
+        for list in lists {
+            do {
+                let answer = try await ask(list.address, timeout: 60)
+                if lists.contains(list) { tend(list, answer) }
+            } catch let error as ApiError where error.isAway {
+                return false
+            } catch is Stranger {
+                return false
+            } catch let error as ApiError where error.key == "err.listNotFound" {
+                // Deleted, or no longer shared. What it brought is not lost with it.
+                if lists.contains(list) { dropList(list.id) }
+            } catch { continue }
+        }
+        for rule in rules where rule.offAt == nil {
             do {
                 let answer = try await ask(rule.address, timeout: 60)
                 // Changed or turned off while the server was thinking.
@@ -261,6 +325,92 @@ public enum PocketNews: Sendable {
             } catch { continue }
         }
         return true
+    }
+
+    private func tend(_ asked: PocketList, _ answer: JSON) {
+        guard let rows = answer["titles"].list, let place = lists.firstIndex(of: asked) else { return }
+        let items = rows.compactMap(PocketList.Item.init), at = now()
+        var list = asked
+        list.read(answer["name"].text, items)
+        if list != asked {
+            lists[place] = list
+            saveLists()
+        }
+        tendShows(list, items.filter { !$0.isFilm }, at)
+        let films = items.filter(\.isFilm)
+        var gone: [String] = [], changed: [PocketTitle] = []
+        for known in store.titles where known.rule?.id == list.ruleId {
+            var title = known
+            defer { if title != known { changed.append(title) } }
+            let film = title["rule"]["film"].words
+            if films.contains(where: { $0.ids.contains(film) && !$0.watched && !list.refuses($0) }) {
+                title["seenAt"] = .null
+            } else if !title.isReady || dayPassed(&title, at) {
+                gone.append(title.id)
+            }
+        }
+        store.put(changed)
+        titles = store.titles
+        remove(gone)
+        for item in films where item.wanted && !list.refuses(item) {
+            guard let request = list.request(item, answer) else { continue }
+            let path = item.row["path"].text, mark = list.mark(item)
+            let same = store.titles.filter { title in
+                title.path == path || title.subject.map { $0.type == "movie" && item.ids.contains($0.id) } ?? false
+                    || title["rule"]["film"].text.map(item.ids.contains) ?? false
+            }
+            guard same.allSatisfy({ $0.state == .failed && !rests($0, path, at) }) else {
+                // On two lists, and the one that brought it wants it no more.
+                store.put(same.filter { !$0["rule"]["film"].isNull && !$0["seenAt"].isNull }.map { title in
+                    var title = title
+                    (title["rule"], title["seenAt"]) = (mark, .null)
+                    return title
+                })
+                continue
+            }
+            store.remove(same.filter { $0.path != path }.map(\.id))
+            keep([request], by: (same.contains { $0.rule == nil } ? .null : mark, same.compactMap { $0["failures"].int }.max() ?? 0))
+        }
+        titles = store.titles
+    }
+
+    /// Every show of a list has a rule of its own, unless the person made one.
+    private func tendShows(_ list: PocketList, _ shows: [PocketList.Item], _ at: Date) {
+        let before = rules
+        for show in shows where !list.refuses(show) {
+            guard let wish = list.rule(for: show) else { continue }
+            if let known = rules.firstIndex(where: { !$0.ids.isDisjoint(with: show.ids) }) {
+                if rules[known].list == list.id || rules[known].offAt != nil { rules[known].follow(wish) }
+            } else if show.wanted {
+                rules.append(wish)
+            }
+        }
+        var gone: [String] = []
+        for rule in rules where rule.list == list.id && !shows.contains(where: { !$0.ids.isDisjoint(with: rule.ids) }) {
+            guard let place = rules.firstIndex(of: rule) else { continue }
+            guard let since = rule.offAt else {
+                rules[place].offAt = PocketServer.stamp(at)
+                continue
+            }
+            let mine = store.titles.filter { $0.rule?.id == rule.id }, progress = store.read("progress")
+            let played = mine.map { progress[$0.progressKey]["updatedAt"].words }.max() ?? ""
+            guard let last = PocketServer.date(max(since, played)), at.timeIntervalSince(last) >= Self.seenStays else { continue }
+            rules.remove(at: place)
+            gone.append(contentsOf: mine.map(\.id))
+        }
+        if rules != before { saveRules() }
+        remove(gone)
+    }
+
+    /// Whether a day passed since a title was last wanted or played.
+    private func dayPassed(_ title: inout PocketTitle, _ at: Date) -> Bool {
+        let place = store.read("progress")[title.progressKey], played = place["updatedAt"].words
+        guard let since = title["seenAt"].text else {
+            title["seenAt"] = .string(place["finished"].isTrue ? played : PocketServer.stamp(at))
+            return false
+        }
+        // Played once more meanwhile, so the day starts again.
+        return PocketServer.date(max(since, played)).map { at.timeIntervalSince($0) >= Self.seenStays } ?? false
     }
 
     private func tend(_ asked: PocketRule, _ answer: JSON) {
@@ -296,13 +446,7 @@ public enum PocketNews: Sendable {
                 title["seenAt"] = .null
                 continue
             }
-            let place = store.read("progress")[title.progressKey], played = place["updatedAt"].words
-            guard let since = title["seenAt"].text else {
-                title["seenAt"] = .string(place["finished"].isTrue ? played : PocketServer.stamp(at))
-                continue
-            }
-            // Played once more meanwhile, so the day starts again.
-            if let last = PocketServer.date(max(since, played)), at.timeIntervalSince(last) >= Self.seenStays { gone.append(title.id) }
+            if dayPassed(&title, at) { gone.append(title.id) }
         }
         store.put(changed)
         titles = store.titles
@@ -502,7 +646,7 @@ public enum PocketNews: Sendable {
     }
 
     /// Whether a moment without a window would have anything to do.
-    public var expects: Bool { !rules.isEmpty || titles.contains { $0.state == .waiting || $0.state == .loading } }
+    public var expects: Bool { !rules.isEmpty || !lists.isEmpty || titles.contains { $0.state == .waiting || $0.state == .loading } }
 
     /// Tells the server at once what was watched here, when it can be told.
     public func report() async {

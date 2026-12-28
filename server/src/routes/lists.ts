@@ -126,7 +126,12 @@ const sourceForSummary = (source: ListSource): NonNullable<ListSummary["source"]
   };
 };
 
-export function registerListRoutes(app: express.Application, deps: ListRouteDeps): void {
+export interface ListRoutes {
+  /** The titles of a list as the account sees them, in the list's order, and those the library may hold. */
+  titlesOf(req: express.Request, id: string): Promise<{ name: string; items: ListItemView[]; local: ReadonlyMap<string, string> }>;
+}
+
+export function registerListRoutes(app: express.Application, deps: ListRouteDeps): ListRoutes {
   const nowOf = () => deps.now?.() ?? new Date();
   const newId = () => deps.newId?.() ?? newListId();
   const mdblistKey = () => deps.mdblistKey?.()?.trim() || undefined;
@@ -682,4 +687,14 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
       .sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: "base" }));
     res.json({ accounts });
   });
+
+  return {
+    titlesOf: async (req, id) => {
+      const { user, viewer } = actor(req);
+      const { list, own } = readable(user, id);
+      deps.listSync?.scheduleIfDue(list);
+      const view = await viewing(req, user, viewer);
+      return { name: list.name, items: visibleItems(list, view).map((item) => itemView(item, view, own)), local: view.local };
+    },
+  };
 }

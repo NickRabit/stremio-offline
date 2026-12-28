@@ -227,7 +227,7 @@ rules are chosen instead. A torrent has to
 be in the server's library first. A show from a catalogue is limited by the right to save to a device, as a film is.
 
 Only the account used last opens without a server, and child accounts cannot save, as before.
-Not in it yet: rules for Continue watching, lists and folders, trips, smaller copies, and removal
+Not in it yet: rules for Continue watching, Favourites and folders, trips, smaller copies, and removal
 after a right was taken away.
 
 ### The next episodes of a show
@@ -254,6 +254,24 @@ The first of the rules below, for a show the catalogue knows.
   six hours and then twice as long each time, a week at the most, and a file this device cannot play rests for a week.
 - Two episodes in one file leave together.
 - The web shows it only when the app says it can do it (the event `stremio-offline-pocket-next`).
+
+### A list
+
+Every film of a list, and the next episodes of each of its shows. The switch is on the page of the list.
+
+- `GET /api/device-list/<list>?profile=` names all titles the account sees on the list, with their other ids and
+  whether a film was watched. It marks as wanted the first 50 films nobody watched and the first 20 shows;
+  the rest comes as those are watched. A film the library has carries its path.
+- The app keeps the list in `lists.json` of the account. Each show gets a rule of its own in `rules.json`
+  that names the list, and from there it goes like any other show.
+- A film goes a day after it was watched or taken off the list, or after it was last played. One put back in time
+  stays. What is still on its way does not come. A show taken off the list leaves with its episodes after a day.
+- A show the person asked for keeps its own number of episodes and rules, and the list never ends it. A title on two lists
+  stays while one of them has it.
+- A film taken out by hand, and a show stopped by hand, do not come back while they stay on the list.
+- When the list is stopped, deleted or no longer shared, what is ready stays as if it was saved by hand.
+  Any other error or an answer without titles changes nothing.
+- The web shows it only when the app says it can do it (the event `stremio-offline-pocket-lists`).
 
 ## Getting content into the device
 

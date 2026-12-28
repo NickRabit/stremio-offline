@@ -117,6 +117,20 @@ It is offered only for a show the catalogue knows. **Downloads** lists the shows
 turns each of them off. Episodes that are already in the device then stay. Taking out all the
 unwatched episodes of a show turns it off too.
 
+### A whole list
+
+New in 0.9.23. Open a list, choose **Keep in this device** and say how many episodes of each show
+you want ahead. Then put a film on the list on the television or on the computer, and the phone
+brings it when you next open the app.
+
+- Films come whole, shows by their next episodes. Of a long list come the first 50 films you have
+  not seen and the first 20 shows, the rest as you watch.
+- A film you finished or took off the list goes a day later. One you saved by hand stays.
+- A film you take out of the device does not come back while it is on the list.
+- **Downloads** and the page of the list turn it off. What is already in the device then stays.
+
+Favourites and Continue watching cannot be kept this way yet.
+
 ## Watching without the server
 
 What you saved is a library called **In this device**. It is the first one in **Library**, it

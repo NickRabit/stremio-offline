@@ -487,4 +487,235 @@ final class PocketRuleTests: XCTestCase {
         await keeper.tend()
         XCTAssertEqual(episodes, [1, 2])
     }
+
+    // MARK: Lists
+
+    nonisolated private static let weekend: JSON = ["id": "lst_1", "title": "Weekend", "count": 2, "profile": "best"]
+
+    private func film(_ number: Int, wanted: Bool = true, watched: Bool = false, path: String? = nil) -> JSON {
+        let id = "tt\(100 + number)"
+        var row: JSON = ["type": "movie", "id": .string(id), "ids": [.string(id), .string("tmdb:\(number)")], "title": .string("Film \(number)"), "year": 1999]
+        if wanted, !watched { row = row.with("wanted", true) }
+        if watched { row = row.with("watched", true) }
+        return path.map { row.with("path", .string($0)) } ?? row
+    }
+
+    private let showRow: JSON = ["type": "series", "id": "tt5", "ids": ["tt5"], "title": "Show", "wanted": true]
+
+    private func holds(_ titles: [JSON], in list: String = "lst_1", name: String = "Weekend") {
+        server.on("GET /api/device-list/\(list)", ["name": .string(name), "titles": .array(titles), "profile": ["profileId": "best", "revision": 7]])
+    }
+
+    private func keepList(_ list: JSON = PocketRuleTests.weekend) async {
+        keeper.keepList(list)
+        await keeper.tend()
+        await settle()
+    }
+
+    private var films: [String] { store.titles.filter { $0.episode == nil }.compactMap { $0.subject?.id }.sorted() }
+
+    func testAListBringsItsFilmsAndTheNextEpisodesOfItsShows() async {
+        answers([row(1), row(2)])
+        holds([film(1), film(2, wanted: false), film(3, watched: true), showRow])
+        await keepList()
+
+        XCTAssertEqual(films, ["tt101"])
+        XCTAssertEqual(episodes, [1, 2])
+        XCTAssertTrue(server.lines.contains("GET /api/device-list/lst_1?profile=best"))
+        XCTAssertTrue(server.lines.contains("GET /api/device-next/tt5?count=2&profile=best"))
+        XCTAssertEqual(keeper.keptLists, [["id": "lst_1", "title": "Weekend", "count": 2, "profile": "best"]])
+        XCTAssertEqual(keeper.followed.items.first?["list"], "lst_1")
+    }
+
+    func testAFilmPutOnTheListLaterComesAndTheListOutlivesTheApp() async {
+        holds([film(1)])
+        await keepList()
+        holds([film(1), film(2)], name: "Holiday")
+        open()
+        await later(Self.hour)
+
+        XCTAssertEqual(films, ["tt101", "tt102"])
+        XCTAssertEqual(keeper.keptLists.items.first?["title"], "Holiday")
+    }
+
+    func testAFilmWatchedOrTakenOffTheListGoesAfterADay() async {
+        holds([film(1), film(2), film(3)])
+        await keepList()
+        finish()
+        holds([film(1, watched: true), film(3)])
+
+        await later(Self.hour)
+        XCTAssertEqual(films, ["tt101", "tt102", "tt103"])
+        await later(25 * Self.hour)
+        XCTAssertEqual(films, ["tt103"])
+    }
+
+    func testAFilmPutBackOnTheListStays() async {
+        holds([film(1)])
+        await keepList()
+        finish()
+        holds([])
+        await later(Self.hour)
+        holds([film(1)])
+        await later(20 * Self.hour)
+        await later(20 * Self.hour)
+        XCTAssertEqual(films, ["tt101"])
+    }
+
+    func testAFilmStillOnItsWayDoesNotComeOnceItLeavesTheList() async {
+        holds([film(1)])
+        await keepList()
+        holds([])
+        await later(Self.hour)
+        XCTAssertEqual(films, [])
+    }
+
+    func testAFilmOfTheLibraryIsTakenFromItEvenWithoutRules() async {
+        server.on("GET /api/device-list/lst_1", ["name": "Weekend", "titles": [film(1, path: "lib/Film.mkv"), film(2)]])
+        await keepList(["id": "lst_1", "title": "Weekend", "count": 2])
+        XCTAssertEqual(store.titles.map { $0["wish"] }, [["kind": "library", "path": "lib/Film.mkv"]])
+    }
+
+    func testAFilmSavedByHandIsNeitherFetchedAgainNorTakenAway() async {
+        keeper.keep([["kind": "catalogue", "type": "movie", "id": "tmdb:1", "videoId": "tmdb:1", "title": "Film 1", "profile": ["profileId": "best", "revision": 7]]])
+        await settle()
+        finish()
+        holds([film(1)])
+        await keepList()
+        XCTAssertEqual(store.titles.count, 1)
+
+        holds([])
+        await later(Self.hour)
+        await later(25 * Self.hour)
+        XCTAssertEqual(store.titles.count, 1)
+    }
+
+    func testAFilmTakenOutByHandComesOnlyAfterItWasOffTheList() async {
+        holds([film(1), film(2)])
+        await keepList()
+        finish()
+        keeper.drop([store.titles.first { $0.subject?.id == "tt101" }!.id])
+        await later(Self.hour)
+        XCTAssertEqual(films, ["tt102"])
+
+        holds([film(2)])
+        await later(Self.hour)
+        holds([film(1), film(2)])
+        await later(Self.hour)
+        XCTAssertEqual(films, ["tt101", "tt102"])
+    }
+
+    func testAShowTakenOffTheListLeavesWithItsEpisodesAfterADay() async {
+        answers([row(1)])
+        holds([showRow])
+        await keepList()
+        finish()
+        holds([])
+
+        await later(Self.hour)
+        XCTAssertEqual(episodes, [1])
+        XCTAssertEqual(keeper.followed, [])
+        await later(25 * Self.hour)
+        XCTAssertEqual(episodes, [])
+        XCTAssertEqual(store.read("rules").items, [])
+    }
+
+    func testAShowThePersonAskedForIsNotTheListsToEnd() async {
+        answers([row(1)])
+        await follow()
+        finish()
+        holds([showRow])
+        await keepList()
+        holds([])
+        await later(Self.hour)
+        await later(25 * Self.hour)
+
+        XCTAssertEqual(episodes, [1])
+        XCTAssertEqual(keeper.followed.items.first?["count"], 3)
+    }
+
+    func testAShowOfTheListTurnedOffByHandDoesNotComeBack() async {
+        answers([row(1)])
+        holds([showRow])
+        await keepList()
+        keeper.unfollow("tt5")
+        await later(Self.hour)
+        XCTAssertEqual(keeper.followed, [])
+        XCTAssertEqual(episodes, [])
+    }
+
+    func testAFilmOnTwoListsStaysWhileOneOfThemHasIt() async {
+        holds([film(1)])
+        holds([film(1)], in: "lst_2")
+        await keepList()
+        finish()
+        await keepList(["id": "lst_2", "title": "Trip", "count": 2, "profile": "best"])
+        XCTAssertEqual(store.titles.count, 1)
+
+        holds([])
+        await later(Self.hour)
+        await later(25 * Self.hour)
+        await later(25 * Self.hour)
+        XCTAssertEqual(films, ["tt101"])
+        holds([], in: "lst_2")
+        await later(Self.hour)
+        await later(25 * Self.hour)
+        XCTAssertEqual(films, [])
+    }
+
+    func testAShowOnTwoListsStaysWhileOneOfThemHasIt() async {
+        answers([row(1)])
+        holds([showRow])
+        holds([showRow], in: "lst_2")
+        await keepList()
+        finish()
+        await keepList(["id": "lst_2", "title": "Trip", "count": 2, "profile": "best"])
+        holds([])
+        await later(Self.hour)
+        await later(25 * Self.hour)
+        await later(25 * Self.hour)
+        XCTAssertEqual(episodes, [1])
+        XCTAssertEqual(keeper.followed.items.first?["list"], "lst_2")
+    }
+
+    func testStoppingAListKeepsWhatIsReadyAndStopsTheRest() async {
+        answers([row(1)])
+        holds([film(1), film(2), showRow])
+        await keepList()
+        store.put(store.titles.filter { $0.subject?.id == "tt101" }.map { title in
+            var ready = title
+            ready.state = .ready
+            return ready
+        })
+        keeper.dropList("lst_1")
+
+        XCTAssertEqual(store.titles.map { $0.subject?.id }, ["tt101"])
+        XCTAssertNil(store.titles.first?.rule)
+        XCTAssertEqual(keeper.keptLists, [])
+        XCTAssertEqual(keeper.followed, [])
+    }
+
+    func testAListThatWasDeletedLeavesItsFilmsHere() async {
+        holds([film(1)])
+        await keepList()
+        finish()
+        server.on("GET /api/device-list/lst_1", ["messageKey": "err.listNotFound"], status: 404)
+        await later(Self.hour)
+        await later(25 * Self.hour)
+        XCTAssertEqual(keeper.keptLists, [])
+        XCTAssertEqual(films, ["tt101"])
+    }
+
+    func testAnOddAnswerAboutAListTakesNothingAway() async {
+        holds([film(1)])
+        await keepList()
+        finish()
+        for (answer, status) in [(JSON.object(["name": "Weekend"]), 200), (["messageKey": "err.notFound"], 404), (["messageKey": "err.listsUnavailable"], 503)] {
+            server.on("GET /api/device-list/lst_1", answer, status: status)
+            await later(Self.hour)
+            await later(25 * Self.hour)
+            XCTAssertEqual(films, ["tt101"])
+            XCTAssertEqual(keeper.keptLists.items.count, 1)
+        }
+    }
 }

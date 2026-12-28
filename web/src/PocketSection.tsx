@@ -1,8 +1,8 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { ChevronRight, HardDrive, RefreshCw, Repeat, Trash2, X } from "lucide-react";
+import { ChevronRight, HardDrive, ListVideo, RefreshCw, Repeat, Trash2, X } from "lucide-react";
 import { bytes } from "./download-format";
 import { serverText, t } from "./i18n";
-import { allowMobileData, cancelPocketTitles, isComing, pocketName, retryInPocket, stopNextInPocket, type PocketTitle, usePocketNetwork, usePocketShows } from "./pocket";
+import { allowMobileData, cancelPocketTitles, isComing, pocketName, retryInPocket, stopListInPocket, stopNextInPocket, type PocketTitle, usePocketLists, usePocketNetwork, usePocketShows } from "./pocket";
 
 const WORDS = {
   waiting: "downloads.pocket.waiting", loading: "downloads.device.state.running", checking: "downloads.status.checking",
@@ -75,9 +75,10 @@ const groupState = (titles: readonly PocketTitle[]): PocketTitle["state"] => {
 export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle[]; onOpen: () => void }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const network = usePocketNetwork();
-  const shows = usePocketShows() ?? [];
+  const shows = (usePocketShows() ?? []).filter((show) => !show.list);
+  const lists = usePocketLists() ?? [];
   const moving = useMoving(titles);
-  if (!titles.length && !shows.length) return null;
+  if (!titles.length && !shows.length && !lists.length) return null;
   const held = network?.onMobile === true && !network.mobileAllowed;
   // While something is coming the server is there, and the rest only waits for its turn.
   const waits = held ? "downloads.pocket.waitingWifi" as const : titles.some(moving) ? "downloads.status.queued" as const : WORDS.waiting;
@@ -165,6 +166,11 @@ export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle
     <div className="dl-section-body">
       {queue.map((group) => group.show ? groupRow(group) : row(group.titles[0]!))}
     </div>
+    {lists.length > 0 && <ul className="dl-pocket-shows" aria-label={t("downloads.pocket.lists")}>{lists.map((list) => <li key={list.id}>
+      <ListVideo aria-hidden="true"/>
+      <span><strong>{list.title}</strong><small>{t("downloads.pocket.listOf", { count: list.count })}</small></span>
+      <button type="button" className="dl-stop" title={t("downloads.pocket.nextOff")} aria-label={t("downloads.pocket.nextOffOf", { title: list.title })} onClick={() => void stopListInPocket(list)}><X aria-hidden="true"/></button>
+    </li>)}</ul>}
     {shows.length > 0 && <ul className="dl-pocket-shows" aria-label={t("downloads.pocket.next")}>{shows.map((show) => <li key={show.id}>
       <Repeat aria-hidden="true"/>
       <span><strong>{show.title}</strong><small>{t("downloads.pocket.nextOf", { count: show.count })}</small></span>

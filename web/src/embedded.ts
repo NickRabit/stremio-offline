@@ -23,7 +23,12 @@ export type KeepSource = { sourceId: string; remote?: KeepRemote } | { profile: 
 export type KeepRequest = { kind: "library"; path: string; again?: true } | CatalogueKeepRequest;
 
 /** A show whose next episodes the app keeps in itself, with the rules that choose what the library does not have. */
-export interface PocketShow { id: string; title: string; count: number; profile?: string; poster?: string; background?: string }
+export interface PocketShow { id: string; title: string; count: number; profile?: string; poster?: string; background?: string;
+  /** The list that brought it, when the show itself was not asked for. */
+  list?: string }
+
+/** A list whose films the app keeps in itself, and so many next episodes of each of its shows. */
+export interface PocketList { id: string; title: string; count: number; profile?: string }
 
 export type AppMessage = {
   type: "session";
@@ -60,6 +65,12 @@ export type AppMessage = {
   show: PocketShow;
 } | {
   type: "nextOff";
+  id: string;
+} | {
+  type: "list";
+  list: PocketList;
+} | {
+  type: "listOff";
   id: string;
 };
 
