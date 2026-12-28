@@ -18,6 +18,8 @@ data class DescriptorTrack(
   val title: String? = null,
   val forced: Boolean = false,
   val default: Boolean = false,
+  /** What else tells two tracks of an online film apart, such as sound for the blind. */
+  val roles: Int = 0,
 )
 
 /** One track the player offers, in the player's own order. */

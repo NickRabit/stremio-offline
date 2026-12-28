@@ -23,6 +23,14 @@ class OnlineTracksTest {
   }
 
   @Test
+  fun `sound for the blind is found again among tracks in another order`() {
+    val plain = track("cs")
+    val described = track("cs").copy(roles = 512)
+    assertEquals(1, sameOnlineTrack(listOf(plain, described), described))
+    assertEquals(0, sameOnlineTrack(listOf(described, plain), described))
+  }
+
+  @Test
   fun `without the first language the second is heard`() {
     val sounds = listOf(track("de"), track("en"))
     fun heard(second: String?) = pickOnlineTracks(sounds, 0, emptyList(), "cs", "cs", false, "cs", "en", emptyList(), second).audio
