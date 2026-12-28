@@ -211,6 +211,7 @@
 "backup_file_uploaded": "La copia está en la lista. Desde ahí puede restaurarla.",
 "backup_file_uploading": "Subiendo y comprobando el archivo. Deje esta página abierta.",
 "bulk_add": "Añadir a la cola",
+"bulk_already_in_device": "Esto ya está en este dispositivo.",
 "bulk_episode_count#one": "1 episodio",
 "bulk_episode_count#other": "%1$s episodios",
 "bulk_queue_hint": "Cada episodio se verifica solo cuando llega al principio de la cola.",

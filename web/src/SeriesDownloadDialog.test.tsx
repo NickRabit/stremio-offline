@@ -200,6 +200,26 @@ describe("SeriesDownloadDialog", () => {
     });
   });
 
+  it("says that an episode is already on this device instead of a dead button alone", async () => {
+    usePocket([{
+      id: "pocket-one", path: "Show/S01E01.mkv", name: "Pilot", show: "Show", season: 1, episode: 1,
+      titleType: "series", titleId: "tt1", state: "ready", received: 0, size: 1_000_000,
+    }]);
+    setupFetch([balanced, deviceProfile]);
+    await renderDialog({
+      media: { kind: "episode", title: "Show", id: "tt1" },
+      episodes: [{ id: "tt1:1:1", season: 1, episode: 1, title: "Pilot" }],
+      exactSource: { stream: selectedStream, label: "1080p · English", preferred: true },
+      onExactSave: vi.fn(),
+    });
+    expect(primary().disabled).toBe(true);
+    expect(host.querySelector(".dialog-foot")!.textContent).toContain("This is already on this device.");
+    expect(host.querySelector(".dialog-foot")!.textContent).not.toContain("Sources are");
+    await act(async () => { host.querySelector<HTMLInputElement>('input[name="save-place"][value="server"]')!.click(); });
+    expect(primary().disabled).toBe(false);
+    expect(host.querySelector(".dialog-foot")!.textContent).not.toContain("This is already on this device.");
+  });
+
   it("remembers the save place for the next dialog and hides server rules without the library right", async () => {
     usePocket();
     setupFetch([balanced, deviceProfile]);

@@ -900,6 +900,7 @@ export const ru: Catalog = {
   "bulk.title": "Скачать сериал",
   "bulk.titleMovie": "Загрузка фильма",
   "bulk.titleEpisode": "Загрузка эпизода",
+  "bulk.alreadyInDevice": "Это уже есть на этом устройстве.",
   "rules.selectedSource": "Выбранный источник",
   "bulk.episodeCount": { one: "{count} серия", other: "{count} серий", few: "{count} серии", many: "{count} серий" },
   "bulk.queueHint": "Каждый эпизод проверяется только тогда, когда он достигает начала очереди.",

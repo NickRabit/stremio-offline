@@ -898,6 +898,7 @@ export const ptBR: Catalog = {
   "bulk.title": "Baixar série",
   "bulk.titleMovie": "Baixar filme",
   "bulk.titleEpisode": "Baixar episódio",
+  "bulk.alreadyInDevice": "Isto já está neste dispositivo.",
   "rules.selectedSource": "Fonte selecionada",
   "bulk.episodeCount": { one: "{count} episódio", other: "{count} episódios" },
   "bulk.queueHint": "Cada episódio é verificado apenas quando chega ao início da fila.",

@@ -219,6 +219,7 @@
 "backup_file_uploaded": "Kopia jest na liście. Stamtąd można ją przywrócić.",
 "backup_file_uploading": "Przesyłanie i sprawdzanie pliku. Nie zamykaj tej strony.",
 "bulk_add": "Dodaj do kolejki",
+"bulk_already_in_device": "To już jest na tym urządzeniu.",
 "bulk_episode_count#few": "%1$s odcinki",
 "bulk_episode_count#many": "%1$s odcinków",
 "bulk_episode_count#one": "1 odcinek",

@@ -211,6 +211,7 @@
 "backup_file_uploaded": "Il backup è nell’elenco. Da lì può ripristinarlo.",
 "backup_file_uploading": "Caricamento e controllo del file. Tenga aperta questa pagina.",
 "bulk_add": "Aggiungi alla coda",
+"bulk_already_in_device": "È già su questo dispositivo.",
 "bulk_episode_count#one": "1 episodio",
 "bulk_episode_count#other": "%1$s episodi",
 "bulk_queue_hint": "Ogni episodio viene controllato solo quando arriva in cima alla coda.",

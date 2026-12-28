@@ -219,6 +219,7 @@
 "backup_file_uploaded": "Копия в списке. Оттуда её можно восстановить.",
 "backup_file_uploading": "Файл загружается и проверяется. Не закрывайте эту страницу.",
 "bulk_add": "Добавить в очередь",
+"bulk_already_in_device": "Это уже есть на этом устройстве.",
 "bulk_episode_count#few": "%1$s серии",
 "bulk_episode_count#many": "%1$s серий",
 "bulk_episode_count#one": "%1$s серия",

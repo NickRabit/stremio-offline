@@ -900,6 +900,7 @@ export const sk: Catalog = {
   "bulk.title": "Stiahnuť seriál",
   "bulk.titleMovie": "Stiahnutie filmu",
   "bulk.titleEpisode": "Stiahnutie epizódy",
+  "bulk.alreadyInDevice": "Toto už v tomto zariadení je.",
   "rules.selectedSource": "Vybraný zdroj",
   "bulk.episodeCount": { one: "1 epizóda", other: "{count} epizód", few: "{count} epizódy", many: "{count} epizódy" },
   "bulk.queueHint": "Každá epizóda sa kontroluje iba vtedy, keď sa dostane na začiatok frontu.",

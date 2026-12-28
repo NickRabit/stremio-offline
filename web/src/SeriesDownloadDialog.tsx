@@ -293,6 +293,8 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
     });
   })();
 
+  const allKept = usingDevice && episodes.length > 0 && !deviceRequests.length && (exactSelected ? Boolean(exactSource) : Boolean(selectedProfile));
+
   const submit = async () => {
     if (downloading && (usingDevice ? !deviceRequests.length : !exactSelected && !selectedProfile)) return;
     setBusy(true); setError("");
@@ -396,7 +398,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
         </>}
         {error && <p className="login-error" role="alert">{error}</p>}
       </div>
-      <footer className="dialog-foot">{(!isMovie || (creating && !downloading)) && <p className="identify-hint">{creating && !downloading ? t(isMovie ? "follow.movieNotifyHint" : "follow.modeNotifyHint") : follow ? t("follow.setupHint") : t(usingDevice ? "seriesBulk.sourcesLater" : "bulk.queueHint")}</p>}<button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button><button type="button" className="primary" disabled={busy || (downloading && (startMissing || (usingDevice ? !deviceRequests.length : exactSelected ? !onExactSave : profilesState !== "ready" || !selectedProfile)))} onClick={() => void submit()}>{busy ? t("save.adding") : usingDevice ? t("common.save") : creating ? t(downloading ? "follow.followAndDownload" : "follow.followSave") : follow ? t("follow.setupSave") : t("bulk.add")}</button></footer>
+      <footer className="dialog-foot">{allKept ? <p className="identify-hint" role="status">{t("bulk.alreadyInDevice")}</p> : (!isMovie || (creating && !downloading)) && !(usingDevice && exactSelected) && <p className="identify-hint">{creating && !downloading ? t(isMovie ? "follow.movieNotifyHint" : "follow.modeNotifyHint") : follow ? t("follow.setupHint") : t(usingDevice ? "seriesBulk.sourcesLater" : "bulk.queueHint")}</p>}<button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button><button type="button" className="primary" disabled={busy || (downloading && (startMissing || (usingDevice ? !deviceRequests.length : exactSelected ? !onExactSave : profilesState !== "ready" || !selectedProfile)))} onClick={() => void submit()}>{busy ? t("save.adding") : usingDevice ? t("common.save") : creating ? t(downloading ? "follow.followAndDownload" : "follow.followSave") : follow ? t("follow.setupSave") : t("bulk.add")}</button></footer>
     </div>
   </div>;
 }

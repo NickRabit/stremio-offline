@@ -219,6 +219,7 @@
 "backup_file_uploaded": "Záloha je v seznamu. Odtud ji můžete obnovit.",
 "backup_file_uploading": "Soubor se nahrává a kontroluje. Nechte stránku otevřenou.",
 "bulk_add": "Přidat do fronty",
+"bulk_already_in_device": "Tohle už v tomto zařízení je.",
 "bulk_episode_count#few": "%1$s epizody",
 "bulk_episode_count#many": "%1$s epizody",
 "bulk_episode_count#one": "1 epizoda",

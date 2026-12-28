@@ -211,6 +211,7 @@
 "backup_file_uploaded": "O backup está na lista. Dali você pode restaurá-lo.",
 "backup_file_uploading": "Enviando e verificando o arquivo. Deixe esta página aberta.",
 "bulk_add": "Adicionar à fila",
+"bulk_already_in_device": "Isto já está neste dispositivo.",
 "bulk_episode_count#one": "%1$s episódio",
 "bulk_episode_count#other": "%1$s episódios",
 "bulk_queue_hint": "Cada episódio é verificado apenas quando chega ao início da fila.",

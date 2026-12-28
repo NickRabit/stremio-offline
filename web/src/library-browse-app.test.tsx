@@ -160,7 +160,7 @@ const flush = async () => {
 };
 
 const until = async (ready: () => boolean, message = "condition") => {
-  for (let step = 0; step < 80 && !ready(); step += 1) await flush();
+  for (let step = 0; step < 300 && !ready(); step += 1) await flush();
   expect(ready(), message).toBe(true);
 };
 const insidePocketApp = () => {

@@ -898,6 +898,7 @@ export const de: Catalog = {
   "bulk.title": "Serie herunterladen",
   "bulk.titleMovie": "Film herunterladen",
   "bulk.titleEpisode": "Folge herunterladen",
+  "bulk.alreadyInDevice": "Das ist bereits auf diesem Gerät.",
   "rules.selectedSource": "Ausgewählte Quelle",
   "bulk.episodeCount": { one: "1 Folge", other: "{count} Episoden" },
   "bulk.queueHint": "Jede Episode wird erst überprüft, wenn sie den Anfang der Warteschlange erreicht.",

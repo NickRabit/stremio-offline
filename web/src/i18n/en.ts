@@ -960,6 +960,7 @@ export const en = {
   "bulk.title": "Download series",
   "bulk.titleMovie": "Download film",
   "bulk.titleEpisode": "Download episode",
+  "bulk.alreadyInDevice": "This is already on this device.",
   "rules.selectedSource": "Selected source",
   "bulk.episodeCount": { one: "1 episode", other: "{count} episodes" },
   "bulk.queueHint": "Each episode is checked only when it reaches the front of the queue.",

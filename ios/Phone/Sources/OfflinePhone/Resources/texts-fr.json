@@ -211,6 +211,7 @@
 "backup_file_uploaded": "La sauvegarde est dans la liste. Vous pouvez la restaurer à partir de là.",
 "backup_file_uploading": "Envoi et vérification du fichier. Laissez cette page ouverte.",
 "bulk_add": "Ajouter à la file d'attente",
+"bulk_already_in_device": "C’est déjà sur cet appareil.",
 "bulk_episode_count#one": "%1$s épisode",
 "bulk_episode_count#other": "%1$s épisodes",
 "bulk_queue_hint": "Chaque épisode est vérifié uniquement lorsqu'il arrive en tête de la file d'attente.",

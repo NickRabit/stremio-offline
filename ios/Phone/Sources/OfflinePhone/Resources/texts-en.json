@@ -211,6 +211,7 @@
 "backup_file_uploaded": "The backup is in the list. You can restore it from there.",
 "backup_file_uploading": "Uploading and checking the file. Keep this page open.",
 "bulk_add": "Add to queue",
+"bulk_already_in_device": "This is already on this device.",
 "bulk_episode_count#one": "1 episode",
 "bulk_episode_count#other": "%1$s episodes",
 "bulk_queue_hint": "Each episode is checked only when it reaches the front of the queue.",

@@ -211,6 +211,7 @@
 "backup_file_uploaded": "Die Sicherung steht in der Liste. Von dort können Sie sie wiederherstellen.",
 "backup_file_uploading": "Die Datei wird hochgeladen und geprüft. Lassen Sie diese Seite geöffnet.",
 "bulk_add": "Zur Warteschlange hinzufügen",
+"bulk_already_in_device": "Das ist bereits auf diesem Gerät.",
 "bulk_episode_count#one": "1 Folge",
 "bulk_episode_count#other": "%1$s Episoden",
 "bulk_queue_hint": "Jede Episode wird erst überprüft, wenn sie den Anfang der Warteschlange erreicht.",
