@@ -100,7 +100,7 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
         ? <button onClick={() => { setMenuOpen(false); actions.open(card); }}><Maximize2/> {t("home.openDetail")}</button>
         : (card.kind === "completed" || card.kind === "recent" || resuming) && <button onClick={() => { setMenuOpen(false); actions.play(card); }}><CirclePlay/> {t("player.play")}</button>}
       {hasPath(card) && <button onClick={() => { setMenuOpen(false); actions.reveal(card.path); }}><HardDrive/> {t("library.showInLibrary")}</button>}
-      {(card.kind === "resume-file" || card.kind === "resume-catalogue" || card.kind === "remote") && <button onClick={() => { setMenuOpen(false); actions.forget(card); }}><RotateCcw/> {t("home.forget")}</button>}
+      {(card.kind === "resume-file" || card.kind === "resume-catalogue" ? card.forgetKeys.length > 0 : card.kind === "remote") && <button onClick={() => { setMenuOpen(false); actions.forget(card); }}><RotateCcw/> {t("home.forget")}</button>}
     </TileMenu>}
   </article>;
 });

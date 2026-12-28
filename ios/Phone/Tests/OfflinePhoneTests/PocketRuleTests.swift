@@ -78,6 +78,10 @@ final class PocketRuleTests: XCTestCase {
             ready.state = .ready
             return ready
         })
+        for title in store.titles {
+            try? FileManager.default.createDirectory(at: store.folder(of: title.id), withIntermediateDirectories: true)
+            FileManager.default.createFile(atPath: store.file(title).path(percentEncoded: false), contents: Data([1]))
+        }
     }
 
     private var episodes: [Int] { store.titles.compactMap(\.episode).sorted() }
@@ -112,6 +116,29 @@ final class PocketRuleTests: XCTestCase {
         XCTAssertEqual(episodes, [1, 2, 3, 4])
         await later(2 * Self.hour)
         XCTAssertEqual(episodes, [2, 3, 4])
+    }
+
+    func testHomeWithoutTheServerOffersTheEpisodeTheShowHasGotTo() async {
+        let home = { () -> [JSON] in
+            let server = PocketServer(self.store, version: "1", now: { [clock = self.clock!] in clock.now })
+            guard case .json(let answer) = server.answer(PocketRequest("GET", URL(string: "pocket://phone/api/home")!, body: nil)).body else { return [] }
+            return answer["rows"]["resume"]["items"].items
+        }
+        answers([row(1), row(2), row(3)])
+        await follow()
+        finish()
+        XCTAssertEqual(home().map { $0["episode"] }, [1])
+
+        answers([row(2), row(3)], watched: [1])
+        await later(Self.hour)
+        XCTAssertEqual(home().map { $0["episode"] }, [2])
+        await later(25 * Self.hour)
+        XCTAssertEqual(episodes, [2, 3])
+        XCTAssertEqual(home().map { $0["episode"] }, [2])
+        XCTAssertEqual(home().map { $0["progress"]["position"] }, [0])
+
+        store.write("progress", ["series:tt5:1:3": ["position": 5, "duration": 100, "updatedAt": .string(PocketServer.stamp(clock.now))]])
+        XCTAssertEqual(home().map { $0["episode"] }, [3])
     }
 
     func testAnEpisodePlayedAgainStaysForAnotherDay() async {

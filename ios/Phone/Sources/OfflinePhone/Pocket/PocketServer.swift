@@ -541,6 +541,12 @@ public final class PocketServer: @unchecked Sendable {
             found.append((at, card(shown, "resume-file").with("title", .string(shown.showFolder.map(label) ?? label(shown.item)))
                 .with("progress", place).with("updatedAt", .string(at)).with("forgetKeys", [.string(title.progressKey)])))
         }
+        // Of a show that keeps its next episodes here the watched one is gone, and what it led to is known by being kept.
+        let kept = Dictionary(grouping: ready.filter { $0.rule != nil && $0["seenAt"].isNull && positions[$0.progressKey].isNull && !shows.contains($0.unit) }, by: \.unit)
+        for title in kept.values.compactMap({ $0.min { ($0.season ?? 0, $0.episode ?? 0) < ($1.season ?? 0, $1.episode ?? 0) } }).sorted(by: { $0.addedAt > $1.addedAt }) {
+            found.append((title.addedAt, card(title, "resume-file").with("title", .string(title.showFolder.map(label) ?? label(title.item)))
+                .with("progress", shownPlace(.null)).with("updatedAt", .string(title.addedAt)).with("forgetKeys", [])))
+        }
         return found.map(\.card)
     }
 
