@@ -165,6 +165,7 @@ let playbackStatusGate: Promise<void> | undefined;
 let playbackStartGate: Promise<void> | undefined;
 let seekRequests: Array<{ path: string; time: number; body?: Record<string, unknown> }>;
 let seekGone: boolean;
+let playbackFails: boolean;
 let heldSeek: Promise<void> | null = null;
 let sidecarSeekRequests: Array<{ path: string; position: number; seekId: number }>;
 let sidecarPolls: string[];
@@ -256,6 +257,7 @@ beforeEach(() => {
   playbackStatusGate = undefined;
   seekRequests = [];
   seekGone = false;
+  playbackFails = false;
   heldSeek = null;
   sidecarSeekRequests = [];
   sidecarPolls = [];
@@ -299,6 +301,7 @@ beforeEach(() => {
     if (path === "/api/playback" && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       playbackPosts.push(body);
+      if (playbackFails) return Promise.resolve(json({ error: "broken" }, 500));
       if (playbackStartGate) return playbackStartGate.then(() => json(session()));
       return Promise.resolve(json(session()));
     }
@@ -4345,6 +4348,30 @@ describe("Player lost playback session", () => {
     expect(hlsMock.instances[0]!.startLoadCalls).toBe(2);
     expect(playbackPosts).toHaveLength(1);
     expect(host.querySelector(".player-error")?.textContent).toBe("Playback failed: manifestLoadError (networkError)");
+  });
+
+  it("starts the film again from its place when Play is pressed after a failure, and says so when it fails again", async () => {
+    await render();
+    await fatalHlsError();
+    await at(42);
+    await fatalHlsError();
+    expect(host.querySelector(".player-error")).not.toBeNull();
+    const button = () => host.querySelector<HTMLButtonElement>(".play-toggle")!;
+    expect(button().getAttribute("aria-label")).toBe("Play");
+
+    playbackFails = true;
+    await act(async () => { button().click(); });
+    await flushAll();
+    expect(playbackPosts).toHaveLength(3);
+    expect(host.querySelector(".player-error")).not.toBeNull();
+
+    playbackFails = false;
+    await act(async () => { button().click(); });
+    await flushAll();
+    expect(playbackPosts).toHaveLength(4);
+    expect(playbackPosts.slice(2).map((post) => post.time)).toEqual([42, 42]);
+    expect(host.querySelector(".player-error")).toBeNull();
+    expect(hlsMock.instances.at(-1)!.destroyed).toBe(false);
   });
 
   it("recovers direct play once at the position, then uses the ordinary refusal", async () => {

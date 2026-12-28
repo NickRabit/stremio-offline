@@ -1128,6 +1128,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     clearBuffering();
     setError(message);
     setPlaybackFailed(true);
+    setPaused(true);
     const id = sessionRef.current;
     if (id) void api.stopPlayback(id).catch(() => undefined);
   };
@@ -1673,6 +1674,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     // Keep the last frame. The previous HLS generation stays served for a few
     // seconds, so destroying it here only produced a black screen and bufferStalledError.
     seekInFlightRef.current = true; seekingRef.current = true; setBuffering(true); setError(""); setPlaybackFailed(false); setSeekKept(false);
+    // Asked to go on after giving up: a new failure has to be told again.
+    abandonedRef.current = false;
     video.pause();
     // A session started to recover from one the server had forgotten. If the viewer closes the
     // film or moves on before it is taken up, nothing else knows about it, and it would convert
@@ -2418,6 +2421,13 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     // Nothing is attached after a failed start, so playing the element would do nothing at all.
     if (playbackFailed && !sessionRef.current) {
       setStartAttempt((attempt) => attempt + 1);
+      return;
+    }
+    if (abandonedRef.current) {
+      setUserPaused(false);
+      userPausedRef.current = false;
+      lostRecoveredRef.current = false;
+      void restartHere(true);
       return;
     }
     if (seatRef.current.party) { seatRef.current.toggle(); return; }
