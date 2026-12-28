@@ -46,6 +46,7 @@ struct InsideFrame: View {
             let navigation = Navigation(account: session.account, preferences: session.preferences,
                                         restricted: session.server.restricted, pocket: session.pocket)
             ZStack(alignment: .topLeading) {
+                WindowButtons { browser.windowButtons = $0 }.ignoresSafeArea().accessibilityHidden(true)
                 WebSurface(browser: browser)
                     .opacity(browser.offline || !browser.shown ? 0 : 1)
                     .allowsHitTesting(!browser.offline)
@@ -231,7 +232,7 @@ struct InsideFrame: View {
                 .accessibilityValue(session.account.name)
             }
         }
-        .padding(.leading, max(inset - safe.leading, 0))
+        .padding(.leading, max(inset - safe.leading, browser.windowButtons / browser.bars.scale, 0))
         .padding(.trailing, max(inset - safe.trailing, 0))
         .frame(height: mode.top)
         .background(Color(rgb: 0x0b0e13, alpha: 0.91))

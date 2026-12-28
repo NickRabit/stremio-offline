@@ -63,6 +63,7 @@ import { currentSubscription, meIdentity, pushRefreshPending, pushSupport, refre
 import { runtimeLabel } from "./runtime-format";
 import { addonNotices, canQueue, catalogAddonCounts, catalogPlaybackChoice, catalogSourceRows, filmHasNoSource, homeFallback, isLocalStream, isRemoteStream, LOCAL_SOURCE, noticeText, offeredStreams, pickDefaultStream, pickNextEpisodeStream, remoteFilterId, remoteSourceFilter, repickStream, sortRuleId, streamLanguages, visibleCatalogStreams, type StreamOrder, pendingAcrossSettle } from "./streams";
 import { deviceStreamSort, deviceStreamSortAway, effectiveStreamOrders, rememberDeviceStreamSort, rememberDeviceStreamSortAway } from "./device-stream-sort";
+import { FailedLibraries } from "./FailedLibraries";
 import { freshPrefetch, NEXT_PREFETCH_FRESH_MS } from "./next-prefetch";
 import { providerLabel, sourceSortLabel, SourceFilters, SourceRows, streamLabel } from "./source-rows";
 import { refreshNetwork, useNetworkAway } from "./network-place";
@@ -5791,7 +5792,7 @@ export function App() {
               {Boolean(offered.length) && !sourceRows.length && !sourcesPending && !localSelected && !(hiddenTorrents && !addonFilter && !streamLanguage) && <div className="no-sources">{t("sources.noneMatchFilter", { count: offered.length })} <button className="link-button" onClick={() => { setStreamAddon(""); setStreamLanguage(""); }}>{t("sources.clearFilters")}</button></div>}
               {notices.map((notice) => <p className="notice" key={notice.sourceId}><b>{notice.addonName}</b> {noticeText(notice)}</p>)}
               {remoteDiscoveryError && <p className="notice" role="alert"><b>{t("mediaServer.remoteTitle")}</b> {remoteDiscoveryError} <button className="link-button" onClick={() => retryRemoteGroups()}>{t("home.retry")}</button></p>}
-              {remoteGroups.filter((group) => group.error).map((group) => <p className="notice" role="alert" key={group.libraryId}><b>{remoteProviderLabel(group.provider)} · {group.name}</b> {t("sources.remoteFailed")} <button className="link-button" onClick={() => retryRemoteLibrary(group.libraryId)}>{t("home.retry")}</button></p>)}
+              <FailedLibraries failed={remoteGroups.filter((group) => group.error)} retry={retryRemoteLibrary}/>
               {selectedStream?.kind === "torrent" && <p className="notice">{t("sources.torrentNotice")}</p>}
               <div className="source-footer"><div className="source-info"><Subtitles/> {t("sources.subtitleCount", { count: selectedLocalPath ? 0 : subtitles.length + (selectedStream?.subtitles?.length || 0) })}
                 {inspection && <> · <b>{t("sources.audioInFile")}</b> {inspection.audioTracks.length ? inspection.audioTracks.map((track, index) => <em className="lang-badge" key={index}>{label(track.language)}</em>) : "—"}

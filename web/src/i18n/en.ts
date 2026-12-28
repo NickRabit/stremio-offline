@@ -3386,6 +3386,7 @@ export const en = {
   "favorites.remotePartial": "Some media servers could not be reached.",
   "sources.remoteHint": "Read-only source from a connected media server.",
   "sources.remoteFailed": "Sources from this library could not be loaded.",
+  "sources.remoteFailedMany": "Sources from these libraries could not be loaded.",
   "sources.remoteUnavailable": "Connected media servers could not be reached.",
   "mediaServer.tabFiles": "Files",
   "mediaServer.tabServers": "Media servers",

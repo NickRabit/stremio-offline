@@ -41,6 +41,10 @@ final class WebBrowser: NSObject, ObservableObject {
     private var watch: Task<Void, Never>?
     /// What of the web lies over the whole page.
     @Published private(set) var cover: Cover?
+    /// How much of the top left corner the buttons of an iPad window take.
+    @Published var windowButtons: CGFloat = 0 {
+        didSet { if windowButtons != oldValue { tellButtons() } }
+    }
 
     /// The address the pages come from: the server's, or this device's own.
     private let base: String
@@ -161,6 +165,10 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     private func stays(_ url: URL) -> Bool { session.pocket ? PocketScheme.holds(url) : WebAddress.stays(url, base) }
+
+    private func tellButtons() {
+        webView.evaluateJavaScript("document.documentElement.style.setProperty(\"--window-buttons\", \"\(Int(windowButtons))px\")")
+    }
 
     /// A tap on the bars is a tap beside whatever menu the web has open.
     func closeMenus() {
@@ -495,6 +503,7 @@ extension WebBrowser: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         offline = false
         shown = true
+        if windowButtons > 0 { tellButtons() }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

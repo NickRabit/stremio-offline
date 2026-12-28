@@ -923,7 +923,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 /* Controls share a fixed video stage; only the cue clearance changes. */
 .player-overlay,.player-overlay.mobile-landscape,.player-overlay.controls-hidden{display:block;padding:0;grid-template-rows:none}
 .player-overlay .player-host{position:absolute;inset:0;border-radius:0}
-.player-overlay .player-head{position:absolute;z-index:10;inset:0 0 auto;display:flex;gap:16px;height:auto;min-height:64px;padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 24px max(16px,env(safe-area-inset-left));background:linear-gradient(#000b,transparent)}
+.player-overlay .player-head{position:absolute;z-index:10;inset:0 0 auto;display:flex;gap:16px;height:auto;min-height:64px;padding:max(12px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) 24px max(16px,env(safe-area-inset-left),var(--window-buttons,0px));background:linear-gradient(#000b,transparent)}
 .player-overlay .player-head>div{display:block;min-width:0}
 .player-head strong{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .player-overlay .player-head button{flex-shrink:0;width:44px;height:44px}
@@ -1032,7 +1032,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
   .player-overlay .player-controls{gap:4px}
   .player-overlay .player-controls>.volume,.player-overlay .player-controls>svg{display:none}
   .player-bottom{padding:16px max(8px,env(safe-area-inset-right)) max(8px,env(safe-area-inset-bottom)) max(8px,env(safe-area-inset-left))}
-  .player-overlay .player-head{padding-top:max(8px,env(safe-area-inset-top));padding-right:max(8px,env(safe-area-inset-right));padding-left:max(12px,env(safe-area-inset-left))}
+  .player-overlay .player-head{padding-top:max(8px,env(safe-area-inset-top));padding-right:max(8px,env(safe-area-inset-right));padding-left:max(12px,env(safe-area-inset-left),var(--window-buttons,0px))}
   .player-overlay .player-head strong{font-size:13px}
   .player-overlay .player-subtitles{font-size:min(calc(clamp(15px,calc(3vw / var(--ui-scale, 1)),22px) * var(--sub-scale, 1)),30px)}
   .player-settings{right:max(8px,env(safe-area-inset-right));max-height:calc(100% - var(--player-bottom-height,120px) - 16px - env(safe-area-inset-top,0px))}
@@ -1361,7 +1361,7 @@ img.broken{visibility:hidden}
 @media(max-width:700px) and (orientation:portrait){
   .detail-panel .stream-filters{grid-template-columns:repeat(3,minmax(0,1fr))}
   .detail-panel .stream-filters label{min-width:0}
-  .detail-panel .stream-filters select{width:100%;max-width:100%;padding:6px}
+  .detail-panel .stream-filters select{width:100%;max-width:100%;padding:6px;padding-right:24px!important;background-position:right 6px center!important;background-size:14px!important}
 }
 @media(max-width:700px) and (orientation:portrait){
   .detail-panel .stream-filters label:last-child:nth-child(odd){grid-column:auto}
@@ -4599,3 +4599,7 @@ body:has(.player-party-says) .toast{top:calc(132px + env(safe-area-inset-top,0px
 /* The iPhone and iPad app lays its own bars over these, in the same places and sizes, so the page
    keeps clear of them exactly as in a browser. */
 .inside-app>:is(.topbar,.sidebar){visibility:hidden}
+.libraries-away{display:flex;align-items:center;gap:12px}
+.libraries-away>span{flex:1;min-width:0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.libraries-away>.link-button{flex:0 0 auto}
+@media(max-width:700px){.libraries-away{margin:6px 0 0;padding:6px 10px}}

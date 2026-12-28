@@ -3290,6 +3290,7 @@ export const it: Catalog = {
   "favorites.remotePartial": "Impossibile raggiungere alcuni server multimediali.",
   "sources.remoteHint": "Sorgente di sola lettura da un server multimediale collegato.",
   "sources.remoteFailed": "Non è stato possibile caricare le sorgenti di questa libreria.",
+  "sources.remoteFailedMany": "Non è stato possibile caricare le sorgenti di queste librerie.",
   "sources.remoteUnavailable": "Impossibile raggiungere i server multimediali collegati.",
   "mediaServer.tabFiles": "File",
   "mediaServer.tabServers": "Server multimediali",

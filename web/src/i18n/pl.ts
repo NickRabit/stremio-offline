@@ -3292,6 +3292,7 @@ export const pl: Catalog = {
   "favorites.remotePartial": "Nie można połączyć się z niektórymi serwerami multimedialnymi.",
   "sources.remoteHint": "Źródło tylko do odczytu z podłączonego serwera multimedialnego.",
   "sources.remoteFailed": "Nie udało się wczytać źródeł z tej biblioteki.",
+  "sources.remoteFailedMany": "Nie udało się wczytać źródeł z tych bibliotek.",
   "sources.remoteUnavailable": "Nie można połączyć się z podłączonymi serwerami multimedialnymi.",
   "mediaServer.tabFiles": "Pliki",
   "mediaServer.tabServers": "Serwery multimediów",

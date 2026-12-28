@@ -3290,6 +3290,7 @@ export const ptBR: Catalog = {
   "favorites.remotePartial": "Não foi possível acessar alguns servidores de mídia.",
   "sources.remoteHint": "Fonte somente leitura de um servidor de mídia conectado.",
   "sources.remoteFailed": "Não foi possível carregar as fontes desta biblioteca.",
+  "sources.remoteFailedMany": "Não foi possível carregar as fontes destas bibliotecas.",
   "sources.remoteUnavailable": "Não foi possível acessar os servidores de mídia conectados.",
   "mediaServer.tabFiles": "Arquivos",
   "mediaServer.tabServers": "Servidores de mídia",

@@ -3384,6 +3384,7 @@ export const cs: Catalog = {
   "favorites.remotePartial": "Některé mediální servery nejsou dostupné.",
   "sources.remoteHint": "Zdroj jen pro čtení z připojeného mediálního serveru.",
   "sources.remoteFailed": "Zdroje z této knihovny se nepodařilo načíst.",
+  "sources.remoteFailedMany": "Zdroje z těchto knihoven se nepodařilo načíst.",
   "sources.remoteUnavailable": "Připojené mediální servery nejsou dostupné.",
   "mediaServer.tabFiles": "Soubory",
   "mediaServer.tabServers": "Mediální servery",

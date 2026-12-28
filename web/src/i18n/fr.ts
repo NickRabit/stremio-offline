@@ -3290,6 +3290,7 @@ export const fr: Catalog = {
   "favorites.remotePartial": "Certains serveurs multimédias sont injoignables.",
   "sources.remoteHint": "Source en lecture seule d'un serveur multimédia connecté.",
   "sources.remoteFailed": "Les sources de cette bibliothèque n'ont pas pu être chargées.",
+  "sources.remoteFailedMany": "Les sources de ces bibliothèques n'ont pas pu être chargées.",
   "sources.remoteUnavailable": "Les serveurs multimédias connectés sont injoignables.",
   "mediaServer.tabFiles": "Fichiers",
   "mediaServer.tabServers": "Serveurs multimédia",

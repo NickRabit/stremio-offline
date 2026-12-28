@@ -3290,6 +3290,7 @@ export const de: Catalog = {
   "favorites.remotePartial": "Einige Medienserver waren nicht erreichbar.",
   "sources.remoteHint": "Schreibgeschützte Quelle von einem verbundenen Medienserver.",
   "sources.remoteFailed": "Quellen aus dieser Bibliothek konnten nicht geladen werden.",
+  "sources.remoteFailedMany": "Quellen aus diesen Bibliotheken konnten nicht geladen werden.",
   "sources.remoteUnavailable": "Verbundene Medienserver waren nicht erreichbar.",
   "mediaServer.tabFiles": "Dateien",
   "mediaServer.tabServers": "Medienserver",

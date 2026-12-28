@@ -3290,6 +3290,7 @@ export const es: Catalog = {
   "favorites.remotePartial": "No se pudo contactar con algunos servidores multimedia.",
   "sources.remoteHint": "Fuente de solo lectura de un servidor multimedia conectado.",
   "sources.remoteFailed": "No se pudieron cargar las fuentes de esta biblioteca.",
+  "sources.remoteFailedMany": "No se pudieron cargar las fuentes de estas bibliotecas.",
   "sources.remoteUnavailable": "No se pudo contactar con los servidores multimedia conectados.",
   "mediaServer.tabFiles": "Archivos",
   "mediaServer.tabServers": "Servidores multimedia",

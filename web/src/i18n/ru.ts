@@ -3292,6 +3292,7 @@ export const ru: Catalog = {
   "favorites.remotePartial": "Не удалось связаться с некоторыми медиасерверами.",
   "sources.remoteHint": "Источник только для чтения с подключённого медиасервера.",
   "sources.remoteFailed": "Не удалось загрузить источники из этой библиотеки.",
+  "sources.remoteFailedMany": "Не удалось загрузить источники из этих библиотек.",
   "sources.remoteUnavailable": "Не удалось связаться с подключёнными медиасерверами.",
   "mediaServer.tabFiles": "Файлы",
   "mediaServer.tabServers": "Медиасерверы",
