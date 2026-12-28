@@ -365,14 +365,17 @@ public final class PocketServer: @unchecked Sendable {
         // The very beginning says nothing, as on the server.
         guard done || duration <= 0 || position >= 30 else { return }
         let key = key(asked), at = time
+        let title = store.titles.first { $0.progressKey == key }
+        // A removed film has no place here any more, but the server learns where it ended.
+        let left = title == nil ? store.removed(key) : nil
         // What the server must hear is written first: the app can be closed between the two.
         defer {
-            store.change("progress") { rows in
+            if left == nil { store.change("progress") { rows in
                 let row: JSON = done ? ["finished": true, "updatedAt": .string(at), "path": said["path"], "title": said["title"]] : said.with("key", .string(key)).with("final", .null).with("updatedAt", .string(at))
                 return (rows.isObject ? rows : .object([:])).with(key, row)
-            }
+            } }
         }
-        guard let title = store.titles.first(where: { $0.progressKey == key }) else { return later("progress", key: key, at: at, body: said) }
+        guard let title = title ?? left else { return later("progress", key: key, at: at, body: said) }
         // The pictures' addresses mean nothing outside this device, nor does the path of a title that came from a source.
         var body = said.with("key", .string(title.serverKey)).with("poster", .null)
         if title.isCatalogue {

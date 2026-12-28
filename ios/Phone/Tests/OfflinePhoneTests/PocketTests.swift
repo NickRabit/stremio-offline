@@ -338,4 +338,24 @@ final class PocketTests: XCTestCase {
         store.put(title)
         XCTAssertEqual(copy()["videoFacts"]["range"].string, "hdr")
     }
+
+    func testAFilmRemovedWhileItPlaysStillTellsTheServerWhereItEnded() throws {
+        var title = try film("Films/Arrival.mp4", id: "tt1")
+        title["wish"] = ["kind": "catalogue", "title": "Arrival", "poster": "https://server.example/a.jpg"]
+        store.put(title)
+        store.remove(title.id)
+        _ = shelf("POST", "/api/progress", ["key": .string("file:\(PocketShelf.mark)/Films/Arrival.mp4"), "path": "x", "poster": "pocket://phone/x", "title": "Arrival", "position": 50, "duration": 100])
+        let event = store.read("events").items.last ?? .null
+        XCTAssertEqual(event["key"].string, "movie:tt1")
+        XCTAssertTrue(event["body"]["path"].isNull)
+        XCTAssertEqual(event["body"]["poster"].string, "https://server.example/a.jpg")
+        XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
+    }
+
+    func testOnlyTheBeginningOfAPathIsTheMark() {
+        XCTAssertEqual(PocketShelf.plain("file:\(PocketShelf.mark)/Films/\(PocketShelf.mark)/A.mp4"), "file:Films/\(PocketShelf.mark)/A.mp4")
+        XCTAssertEqual(PocketShelf.plain(PocketShelf.mark), "")
+        XCTAssertEqual(PocketShelf.plain("\(PocketShelf.mark)pocket-1"), "pocket-1")
+        XCTAssertEqual(PocketShelf.plain("a \(PocketShelf.mark)"), "a \(PocketShelf.mark)")
+    }
 }

@@ -31,7 +31,11 @@ public struct PocketShelf: Sendable {
     // MARK: What the page says, without the mark
 
     static func plain(_ words: String) -> String {
-        words.replacingOccurrences(of: mark + "/", with: "").replacingOccurrences(of: mark, with: "")
+        for start in ["", "file:", "local:"] where words.hasPrefix(start + mark) {
+            let rest = words.dropFirst((start + mark).count)
+            return start + (rest.hasPrefix("/") ? rest.dropFirst() : rest)
+        }
+        return words
     }
 
     static func plain(_ value: JSON) -> JSON {

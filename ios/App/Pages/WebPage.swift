@@ -52,6 +52,9 @@ final class WebBrowser: NSObject, ObservableObject {
     private var processEnded = false
     private var pending: URL?
     private var lastRequested: URL?
+    /// The account the page last said it shows; nil when it has none, unknown before it speaks.
+    private var said: String??
+    private var foreign: Bool { if case .some(let name) = said { !session.pocket && name != session.account.name } else { false } }
     private var pocketWaits = false
     private var downloads: [ObjectIdentifier: (file: URL, folder: URL)] = [:]
 
@@ -260,6 +263,13 @@ final class WebBrowser: NSObject, ObservableObject {
               stays(url),
               let body = message.body as? [String: Any],
               let type = body["type"] as? String else { return }
+        // Another account in the page gets nothing of this one's until the app has followed it.
+        if type == "session" { said = .some(body["account"] as? String) }
+        switch type {
+        case "pocket", "drop", "mobile", "keep":
+            if foreign { return }
+        default: break
+        }
         switch type {
         case "session" where session.pocket:
             (reported, shown) = (true, true)
@@ -314,7 +324,7 @@ final class WebBrowser: NSObject, ObservableObject {
 
     /// Tells the web what is in this device, and again after every change, though not oftener than it can be read.
     private func tellPocket() {
-        guard let keeper = session.keeper else { return }
+        guard !foreign, let keeper = session.keeper else { return }
         let words = withObservationTracking {
             String(decoding: JSON.object(["titles": keeper.listed, "network": keeper.network]).data, as: UTF8.self)
         } onChange: { [weak self] in
@@ -337,7 +347,7 @@ final class WebBrowser: NSObject, ObservableObject {
 
     /// Whether a message comes from the server's own page and nothing inside or instead of it.
     fileprivate func trusts(_ message: WKScriptMessage) -> Bool {
-        guard message.frameInfo.isMainFrame, let url = webView.url ?? message.frameInfo.request.url else { return false }
+        guard !foreign, message.frameInfo.isMainFrame, let url = webView.url ?? message.frameInfo.request.url else { return false }
         return stays(url)
     }
 

@@ -7,6 +7,8 @@ public final class PocketStore: @unchecked Sendable {
     public let folder: URL
     private let lock = NSRecursiveLock()
     private var known: [PocketTitle]?
+    /// Removed since the app started: one of them can still be playing and say where it stopped.
+    private var removed: [PocketTitle] = []
     private var lists: [String: JSON] = [:]
     private let root: URL
     private let server: String
@@ -51,6 +53,11 @@ public final class PocketStore: @unchecked Sendable {
         }
     }
 
+    /// The removed title a page still speaks of by its file or by its name.
+    func removed(_ key: String) -> PocketTitle? {
+        lock.withLock { removed.last { $0.progressKey == key || "file:" + $0.path == key } }
+    }
+
     public func remove(_ id: String) {
         remove([id])
     }
@@ -58,6 +65,7 @@ public final class PocketStore: @unchecked Sendable {
     public func remove(_ ids: [String]) {
         let gone = Set(ids)
         lock.withLock {
+            removed = Array((removed + all().filter { gone.contains($0.id) }).suffix(20))
             known = all().filter { !gone.contains($0.id) }
             for id in ids { try? FileManager.default.removeItem(at: folder(of: id)) }
             removeEmptyTitlesDirectory()
@@ -66,7 +74,7 @@ public final class PocketStore: @unchecked Sendable {
 
     public func removeAll() {
         lock.withLock {
-            (known, lists) = ([], [:])
+            (known, lists, removed) = ([], [:], [])
             try? FileManager.default.removeItem(at: folder)
         }
     }
