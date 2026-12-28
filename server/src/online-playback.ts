@@ -47,6 +47,8 @@ interface OnlineSession {
   renewal?: Promise<void>;
   lastAccess: number;
   stop: AbortController;
+  /** Files seen from their beginning, so a part from their middle is known to be no list. */
+  seen: Set<string>;
 }
 
 /** Everything a playback needs before it exists. */
@@ -147,30 +149,38 @@ async function readUpTo(response: Response, max: number): Promise<Buffer> {
   }
 }
 
-const LIST_HEAD = 512;
+const LIST_HEAD = 4096;
+const SEEN_MAX = 5_000;
+const notAPiece = () => new ManifestRefused("A list came in place of a piece.");
+
+/** Whether these first bytes open a list. Text that hides what it is for this long is taken for one. */
+function opensList(head: Buffer, whole: boolean): boolean {
+  const text = head.toString("utf8").replace(/^[\s\ufeff]+/, "");
+  if (!text) return head.length > 0 && !whole;
+  if (!text.startsWith("<")) return text.startsWith("#EXTM3U");
+  const root = text.replace(/^(?:\s+|<\?[^]*?\?>|<!--[^]*?-->|<![A-Z][^>]*>)+/, "");
+  return /^<(?:\w+:)?MPD[\s>]/.test(root) || ((!root || /^<[?!]/.test(root)) && !whole);
+}
 
 /** A piece of the film as it came. A list in its place would show the player where the film really is. */
 async function withoutLists(response: Response, address: string): Promise<Response> {
-  const refuse = (): never => { throw new ManifestRefused("A list came in place of a piece."); };
   if (/mpegurl|dash\+xml/i.test(response.headers.get("content-type") ?? "") || /\.(?:m3u8?|mpd)$/i.test(new URL(address).pathname)) {
     void response.body?.cancel().catch(() => undefined);
-    refuse();
+    throw notAPiece();
   }
   if (!response.body) return response;
   const reader = response.body.getReader();
   const head: Uint8Array[] = [];
   let ended = false;
-  let text = "";
-  // A list opens with one of two characters; anything else goes on with its first bytes.
-  while (!ended && text.length < LIST_HEAD && /^(?:[#<]|$)/.test(text)) {
+  // Only text needs a longer look; a piece of video goes on with its first bytes.
+  for (let size = 0; !ended && size < LIST_HEAD && (!size || /^[\s\ufeff]*(?:[#<]|$)/.test(Buffer.concat(head).toString("utf8")));) {
     const { done, value } = await reader.read();
     ended = done;
-    if (value) head.push(value);
-    text = Buffer.concat(head).subarray(0, 4 * LIST_HEAD).toString("utf8").replace(/^[\s\ufeff]+/, "");
+    if (value) { head.push(value); size += value.byteLength; }
   }
-  if (/^#EXTM3U|<(?:\w+:)?MPD[\s>]/.test(text)) {
+  if (opensList(Buffer.concat(head).subarray(0, LIST_HEAD), ended && response.status === 200)) {
     void reader.cancel().catch(() => undefined);
-    refuse();
+    throw notAPiece();
   }
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
@@ -262,16 +272,18 @@ export class OnlinePlaybacks {
     const { source, drm, resolved, text, address, certificate } = prepared;
     const fairplay = drm === "fairplay";
     let film: OnlineSession["film"];
-    try { film = fairplay ? new HlsFilm(text, address, base) : rewriteDashManifest(text, address, `${base}/media`); }
+    // Relative, for a server that answers under a path of a proxy. In DASH a piece may be the base of
+    // another, so the description lies as deep as the pieces do.
+    try { film = fairplay ? new HlsFilm(text, address, ".", "..") : rewriteDashManifest(text, address, "../../media"); }
     catch (error) { throw this.failed("manifest", addonKey, error); }
     const mine = [...this.sessions.values()].filter((session) => session.owner.sid === owner.sid);
     for (const old of mine.slice(0, Math.max(0, mine.length - SESSIONS_PER_SIGN_IN + 1))) this.stop(old.id);
     this.sessions.set(id, {
       id, owner: { ...owner }, resourceId, addonKey, source, drm, resolved, film, certificate,
-      refused: false, licensedAt: [], lastAccess: this.now(), stop: new AbortController(),
+      refused: false, licensedAt: [], lastAccess: this.now(), stop: new AbortController(), seen: new Set(),
     });
     return {
-      id, drm, protocol: fairplay ? "hls" : "dash", manifestUrl: `${base}/manifest.${fairplay ? "m3u8" : "mpd"}`, licenseUrl: `${base}/license`,
+      id, drm, protocol: fairplay ? "hls" : "dash", manifestUrl: fairplay ? `${base}/manifest.m3u8` : `${base}/dash/film/manifest.mpd`, licenseUrl: `${base}/license`,
       ...(fairplay ? { certificateUrl: `${base}/certificate` } : {}),
     };
   }
@@ -330,12 +342,26 @@ export class OnlinePlaybacks {
     if (!address) throw new AppError("The source no longer exists.", "err.playbackSessionGone", 404);
     const late = new AbortController();
     const timer = setTimeout(() => late.abort(new Error("timeout")), HEADERS_MS);
-    try {
+    const ask = async (part?: string) => {
       const { response, url } = await this.fetchPublic(address, {
-        headers: { ...mediaHeaders(session.resolved, address), "accept-encoding": "identity", ...(range ? { range } : {}) },
+        headers: { ...mediaHeaders(session.resolved, address), "accept-encoding": "identity", ...(part ? { range: part } : {}) },
         signal: AbortSignal.any([signal, session.stop.signal, late.signal]),
       });
       return response.ok ? await withoutLists(response, String(url)) : response;
+    };
+    try {
+      const fromStart = !range || /^bytes=0-(?:$|\d{4,}$)/.test(range);
+      if (!fromStart && !session.seen.has(address)) {
+        const start = await ask(`bytes=0-${LIST_HEAD - 1}`);
+        void start.body?.cancel().catch(() => undefined);
+        if (!start.ok) return start;
+      }
+      const response = await ask(range);
+      if (response.ok && range) {
+        if (session.seen.size >= SEEN_MAX) session.seen.clear();
+        session.seen.add(address);
+      }
+      return response;
     } catch (error) {
       if (session.stop.signal.aborted) throw gone();
       throw this.failed("media", session.addonKey, error);

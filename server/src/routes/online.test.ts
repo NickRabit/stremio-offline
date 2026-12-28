@@ -131,12 +131,12 @@ test("a film plays through this server and the player never learns where it come
   assert.equal(response.headers.get("cache-control"), "private, no-store");
   const text = await response.text();
   const { id, ...rest } = JSON.parse(text);
-  assert.deepEqual(rest, { manifestUrl: `/api/online/${id}/manifest.mpd`, licenseUrl: `/api/online/${id}/license`, drm: "widevine", protocol: "dash" });
+  assert.deepEqual(rest, { manifestUrl: `/api/online/${id}/dash/film/manifest.mpd`, licenseUrl: `/api/online/${id}/license`, drm: "widevine", protocol: "dash" });
 
   const manifest = await h.call("ada-phone", "GET", rest.manifestUrl);
   assert.match(manifest.headers.get("content-type") ?? "", /^application\/dash\+xml/);
   const xml = await manifest.text();
-  assert.match(xml, new RegExp(`media="/api/online/${id}/media/0/\\$RepresentationID\\$/\\$Number\\$"`));
+  assert.match(xml, new RegExp(`media="../../media/0/\\$RepresentationID\\$/\\$Number\\$"`));
 
   const segment = await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`, undefined, { range: "bytes=0-8" });
   assert.equal(await segment.text(), "encrypted");
@@ -181,9 +181,9 @@ test("Safari gets FairPlay: its own lists, the certificate and the licence, all 
 
   const master = await h.call("ada-phone", "GET", rest.manifestUrl);
   assert.match(master.headers.get("content-type") ?? "", /^application\/vnd\.apple\.mpegurl/);
-  assert.ok((await master.text()).includes(`\n${base}/playlist/0.m3u8\n`));
+  assert.ok((await master.text()).includes("\n./playlist/0.m3u8\n"));
   const list = await h.call("ada-phone", "GET", `${base}/playlist/0.m3u8`);
-  assert.ok((await list.text()).includes(`#EXTINF:6,\n${base}/media/0/f.m4s\n`));
+  assert.ok((await list.text()).includes(`#EXTINF:6,\n../media/0/f.m4s\n`));
   assert.equal(await (await h.call("ada-phone", "GET", `${base}/media/0/f.m4s`)).text(), "encrypted");
   assert.equal(h.asked.at(-1)!.url, "https://cdn.example/one/1080/1.m4s");
   assert.equal(await (await h.call("ada-phone", "GET", rest.certificateUrl)).text(), "certificate");
@@ -215,7 +215,7 @@ test("a playback answers only the sign-in that started it", async (t) => {
   const h = await mount(t);
   const { id } = await h.started("ada-phone");
   for (const sid of ["bob-phone", "ada-television"]) {
-    for (const [method, path] of [["GET", "manifest.mpd"], ["GET", SEGMENT], ["POST", "ping"]]) assert.equal((await h.call(sid, method, `/api/online/${id}/${path}`)).status, 404, `${sid} ${path}`);
+    for (const [method, path] of [["GET", "dash/film/manifest.mpd"], ["GET", SEGMENT], ["POST", "ping"]]) assert.equal((await h.call(sid, method, `/api/online/${id}/${path}`)).status, 404, `${sid} ${path}`);
     assert.equal((await h.license(sid, id)).status, 404);
     await h.call(sid, "DELETE", `/api/online/${id}`);
   }
@@ -238,7 +238,7 @@ test("the switch is off by default and switching it off ends what is playing", a
   const h = await mount(t);
   const { id } = await h.started("ada-phone");
   delete h.settings.protectedPlayback;
-  assert.equal((await h.call("ada-phone", "GET", `/api/online/${id}/manifest.mpd`)).status, 404);
+  assert.equal((await h.call("ada-phone", "GET", `/api/online/${id}/dash/film/manifest.mpd`)).status, 404);
   assert.equal(h.online.size, 0);
   const asked = h.asked.length;
   const refused = await h.start("ada-phone");
@@ -303,7 +303,7 @@ test("a playback nobody watches any more is forgotten, one that pings is not", a
   const other = await h.started("ada-phone");
   assert.equal((await h.call("ada-phone", "DELETE", `/api/online/${other.id}`)).status, 204);
   assert.equal(h.online.size, 0);
-  assert.equal((await h.call("ada-phone", "GET", `/api/online/${other.id}/manifest.mpd`)).status, 404);
+  assert.equal((await h.call("ada-phone", "GET", `/api/online/${other.id}/dash/film/manifest.mpd`)).status, 404);
 });
 
 test("one sign-in keeps at most four playbacks, the oldest makes room", async (t) => {
@@ -480,6 +480,19 @@ test("a list that comes in place of a piece is not passed on", async (t) => {
     assert.equal(answer.status, 502, type);
     assert.equal((await answer.text()).includes(body.trim().slice(0, 7)), false);
   }
+  // A part from the middle does not say what it is a part of, so the beginning is asked for first.
+  const text = `<?xml version="1.0"?><!-- ${"-".repeat(900).replace(/--/g, "- ")} -->${MANIFEST}`;
+  h.upstream.public = (_, init) => {
+    const [, from, to] = /bytes=(\d+)-(\d*)/.exec(String((init.headers as Record<string, string>).range))!;
+    return new Response(text.slice(Number(from), to ? Number(to) + 1 : undefined), { status: 206, headers: { "content-type": "video/mp4" } });
+  };
+  for (const range of ["bytes=1000-", "bytes=0-10", "bytes=0-2000"]) assert.equal((await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`, undefined, { range })).status, 502, range);
+  let sent = 0;
+  h.upstream.public = () => new Response(new ReadableStream({ pull(controller) { sent += 1; controller.enqueue(new Uint8Array(1024).fill(32)); } }), { headers: { "content-type": "video/mp4" } });
+  assert.equal((await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`)).status, 502, "blanks without an end");
+  assert.ok(sent < 20);
+  h.upstream.public = () => new Response('<?xml version="1.0"?><tt xmlns="x">MPD </tt>', { headers: { "content-type": "application/mp4" } });
+  assert.equal((await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`)).status, 200, "subtitles are text too");
   const long = "x".repeat(200_000);
   h.upstream.public = () => new Response(long, { headers: { "content-type": "video/mp4" } });
   assert.equal(await (await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`)).text(), long);

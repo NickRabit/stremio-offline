@@ -70,7 +70,7 @@ export function registerOnlineRoutes(app: express.Application, deps: OnlineDeps)
     } finally { disconnect.dispose(); }
   }));
 
-  app.get(["/api/online/:id/manifest.mpd", "/api/online/:id/manifest.m3u8"], (req, res) => {
+  app.get(["/api/online/:id/dash/film/manifest.mpd", "/api/online/:id/manifest.m3u8"], (req, res) => {
     const { text, type } = online.manifest(String(req.params.id), sidOf(req));
     res.type(type).send(text);
   });
