@@ -3541,8 +3541,6 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 .dl-mobile-meta{display:none}
 .dl-cell-menu{grid-area:menu;justify-self:end}
 .dl-pair{display:flex;gap:4px}
-.dl-kept{color:var(--muted);font-size:12px;white-space:nowrap}
-@container dl-page (max-width:740px){.dl-section-device .dl-kept{flex-basis:100%}}
 .dl-menu-btn,.dl-stop{display:grid;place-items:center;width:36px;height:36px;padding:0;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--muted)}
 .dl-menu-btn:hover,.dl-menu-btn[aria-expanded="true"]{border-color:var(--line);background:var(--panel2);color:var(--text)}
 .dl-menu-btn svg,.dl-stop svg{width:18px;height:18px}
@@ -4507,6 +4505,11 @@ body:has(.player-party-says) .toast{top:calc(132px + env(safe-area-inset-top,0px
 .remote-move-notes{display:grid;gap:8px;overflow-wrap:anywhere}
 .remote-move-notes p{margin:0;line-height:1.5}
 .remote-move-notes .notice{padding:10px 12px;font-size:13px}
+.dl-pocket-stored{display:flex;width:100%;align-items:center;gap:12px;padding:12px 14px;border:0;border-top:1px solid #29313e99;border-radius:0;background:transparent;text-align:left}
+.dl-pocket-stored>span{flex:1 1 auto;min-width:0}
+.dl-pocket-stored strong{display:block;font-size:13px}
+.dl-pocket-stored small{display:block;margin-top:2px;color:var(--muted);font-size:12px}
+.dl-pocket-stored>svg{flex:0 0 auto;width:18px;height:18px;color:var(--muted)}
 .dl-pocket-mobile{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 14px;border-top:1px solid #29313e99;cursor:pointer}
 .dl-pocket-mobile strong{display:block;font-size:13px}
 .dl-pocket-mobile small{display:block;margin-top:2px;color:var(--muted);font-size:12px}

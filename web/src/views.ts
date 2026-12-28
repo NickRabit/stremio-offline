@@ -1,3 +1,4 @@
+import { inDevice } from "./device-library";
 import type {
   CatalogRef, CatalogViewPrefs, DownloadsViewPrefs, ExtraView, LibraryViewPrefs, RecentCatalogCount, UserViews,
 } from "./types";
@@ -73,6 +74,8 @@ export const withCatalog = (views: UserViews, patch: Partial<CatalogViewPrefs>):
 /** A library list is not a bucket. A single-library install speaks relative
  *  paths (`Films`, not `lib_xxxxxxxx/Films`); those still belong to that library. */
 export function scopeOf(path: string, libraryIds: string[]): ViewScope {
+  // The server knows nothing of the device's own library, so it keeps no order for it.
+  if (inDevice(path)) return { kind: "none" };
   if (path === ":favorites") return { kind: "extra", id: path };
   if (!path) return libraryIds.length === 1 ? { kind: "library", id: libraryIds[0]! } : { kind: "none" };
   const id = path.split("/")[0]!;

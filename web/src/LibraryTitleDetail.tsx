@@ -23,6 +23,7 @@ import { TitleStatusMenu } from "./TitleStatusMenu";
 import { useLiveTv } from "./LiveTv";
 import { partyTitle, type TvRequest } from "./live-tv";
 import { useParty } from "./Party";
+import { isDeviceStream } from "./device-library";
 import { pocketSaveAction, runPocketAction, usePocket, type PocketTarget } from "./pocket";
 import type { Inspection, SourceProfile, Stream, TitlePerson, Trailer, VideoFacts } from "./types";
 
@@ -316,7 +317,9 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
   const stored = resumeStableKey ? pickable.find((row) => row.stableKey === resumeStableKey) : undefined;
   const preferred = preferredSource && preferredSource.playable
     ? pickable.find((row) => sourceRowKey(row) === sourceRowKey(preferredSource)) : undefined;
-  const selected = picked ?? seeded ?? stored ?? preferred ?? defaultPick;
+  // The copy in this device plays without a server and without data, so it comes before the rest.
+  const here = own.find((row) => row.playable && isDeviceStream(row));
+  const selected = picked ?? here ?? seeded ?? stored ?? preferred ?? defaultPick;
   const ruleRefusal = Boolean(ruleAware && !selected && pickable.some((stream) => stream.playable));
   const multiple = own.length > 1 || sourceGroups != null || ruleRefusal;
   const onTv = selected ? tvRequest?.(selected) ?? null : null;

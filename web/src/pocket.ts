@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 import { askConfirm } from "./confirm-dialog";
 import { insideApp, tellApp, type CatalogueKeepRequest, type KeepProfile, type KeepRequest } from "./embedded";
+import { deviceAnswers, serverPath } from "./device-library";
 import { t } from "./i18n";
 
 /** A film or an episode the phone app keeps in itself, to be played without the server. */
@@ -9,6 +10,8 @@ export interface PocketTitle {
   path: string;
   name: string;
   show?: string;
+  /** The folder of its show. */
+  folder?: string;
   season?: number;
   episode?: number;
   titleType?: string;
@@ -108,7 +111,10 @@ export function pocketTitleOf(
   target: PocketTarget,
 ): PocketTitle | undefined {
   if (!titles) return undefined;
-  if ("path" in target) return titles.find((title) => title.path === target.path);
+  if ("path" in target) {
+    const path = serverPath(target.path);
+    return titles.find((title) => title.path === path);
+  }
   if (!target.id) return undefined;
   return titles.find((title) =>
     title.titleType === target.type
@@ -125,9 +131,13 @@ export const isKept = (titles: readonly PocketTitle[] | null, target: PocketTarg
   return title !== undefined && title.state !== "failed";
 };
 
+/** Whether the server's file has a copy in this device that the open page can play. */
+export const isHere = (path: string): boolean => deviceAnswers() && pocketTitleOf(titles, { path })?.state === "ready";
+
 const titlesOf = (titles: readonly PocketTitle[], target: PocketTarget): PocketTitle[] => {
   if ("path" in target && target.files !== undefined) {
-    return titles.filter((title) => title.path === target.path || title.path.startsWith(`${target.path}/`));
+    const path = serverPath(target.path);
+    return titles.filter((title) => title.path === path || title.path.startsWith(`${path}/`));
   }
   const title = pocketTitleOf(titles, target);
   return title ? [title] : [];

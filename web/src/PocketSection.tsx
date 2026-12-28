@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ChevronRight, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronRight, HardDrive, RefreshCw, Trash2 } from "lucide-react";
 import { bytes } from "./download-format";
 import { serverText, t } from "./i18n";
 import { allowMobileData, isComing, pocketName, removePocketTitles, retryInPocket, type PocketTitle, usePocketNetwork } from "./pocket";
@@ -33,6 +33,8 @@ const groupsOf = (titles: readonly PocketTitle[]): PocketGroup[] => {
   return groups;
 };
 
+const unfinished = (title: PocketTitle) => title.state !== "ready";
+
 /** How much of a title is here, 0 to 100. */
 const shareOf = (title: PocketTitle) => title.state === "ready" || title.state === "checking" ? 100
   : title.size ? Math.min(100, title.received / title.size * 100) : 0;
@@ -47,8 +49,8 @@ const groupState = (titles: readonly PocketTitle[]): PocketTitle["state"] => {
   return "ready";
 };
 
-/** The films this phone or tablet keeps in the app: the place a saved one is found, watched arriving and removed. */
-export function PocketSection({ titles, onReveal }: { titles: readonly PocketTitle[]; onReveal: (path: string) => void }) {
+/** What is on its way into this phone or tablet. A film that is here belongs to the library, so only their number is told. */
+export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle[]; onOpen: () => void }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const network = usePocketNetwork();
   if (!titles.length) return null;
@@ -57,10 +59,11 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
   const words = held ? { ...WORDS, waiting: "downloads.pocket.waitingWifi" as const, loading: "downloads.pocket.waitingWifi" as const }
     : titles.some((title) => title.state === "loading") ? { ...WORDS, waiting: "downloads.status.queued" as const } : WORDS;
   const lookOf = (state: PocketTitle["state"]) => held && state === "loading" ? LOOK.waiting : LOOK[state];
-  const kept = titles.reduce((sum, title) => sum + (title.state === "ready" ? title.size ?? 0 : 0), 0);
+  const ready = titles.filter((title) => title.state === "ready");
+  const queue = groupsOf(titles).filter((group) => group.titles.some(unfinished));
   const remove = (title: PocketTitle) => { void removePocketTitles([title]); };
   const removeGroup = async (group: PocketGroup) => {
-    await removePocketTitles(group.titles, { text: t("downloads.pocket.removeConfirm", { title: group.name }) });
+    await removePocketTitles(group.titles.filter(unfinished), { text: t("downloads.pocket.removeConfirm", { title: group.name }) });
   };
   const removeAll = () => { void removePocketTitles(titles, { text: t("downloads.pocket.removeAllConfirm", { count: titles.length }) }); };
   const row = (title: PocketTitle) => {
@@ -73,7 +76,7 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
     return <div className="dl-row dl-device-row" data-id={title.id} data-status={look} data-kind="pocket" key={title.id}>
       <div className="dl-title">
         <div className="dl-title-text">
-          <div className="dl-name"><button type="button" className="link-button job-link" title={t("downloads.showInLibrary")} onClick={() => onReveal(title.path)}>{pocketName(title)}</button></div>
+          <div className="dl-name"><span>{pocketName(title)}</span></div>
           {title.state === "failed" && <small className="dl-sub err">{serverText(title.reason, t("err.downloadIncomplete"))}</small>}
         </div>
       </div>
@@ -126,19 +129,24 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
           <button type="button" className="dl-stop" title={t("downloads.pocket.remove")} aria-label={t("downloads.pocket.remove")} onClick={() => void removeGroup(group)}><Trash2 aria-hidden="true"/></button>
         </div>
       </div>
-      {expanded && <div className="dl-pocket-episodes" id={`dl-pocket-${group.key}`}>{group.titles.map(row)}</div>}
+      {expanded && <div className="dl-pocket-episodes" id={`dl-pocket-${group.key}`}>{group.titles.filter(unfinished).map(row)}</div>}
     </div>;
   };
   return <section id="dl-pocket" className="dl-section dl-section-device" aria-labelledby="dl-heading-pocket">
     <div className="dl-sec-head">
-      <h2 id="dl-heading-pocket"><span className="dl-dot"/><span>{t("downloads.section.pocket")}</span><span className="dl-count">{titles.length}</span></h2>
+      <h2 id="dl-heading-pocket"><span className="dl-dot"/><span>{t("downloads.section.pocket")}</span>{queue.length > 0 && <span className="dl-count">{titles.filter(unfinished).length}</span>}</h2>
       <span className="dl-spacer"/>
       {titles.length > 1 && <button type="button" className="dl-sec-action danger" onClick={removeAll}>{t("downloads.pocket.removeAll")}</button>}
-      {kept > 0 && <span className="dl-kept">{bytes(kept)}</span>}
     </div>
     <div className="dl-section-body">
-      {groupsOf(titles).map((group) => group.show ? groupRow(group) : row(group.titles[0]!))}
+      {queue.map((group) => group.show ? groupRow(group) : row(group.titles[0]!))}
     </div>
+    {ready.length > 0 && <button type="button" className="dl-pocket-stored" onClick={onOpen}>
+      <HardDrive aria-hidden="true"/>
+      <span><strong>{t("downloads.pocket.stored", { count: ready.length, size: bytes(ready.reduce((sum, title) => sum + (title.size ?? 0), 0)) })}</strong>
+        <small>{t("downloads.pocket.open")}</small></span>
+      <ChevronRight aria-hidden="true"/>
+    </button>}
     {network && <label className="dl-pocket-mobile">
       <span><strong>{t("downloads.pocket.mobile")}</strong><small>{t("downloads.pocket.mobileHint")}</small></span>
       <span className="switch"><input type="checkbox" checked={network.mobileAllowed} onChange={(event) => allowMobileData(event.target.checked)}/><span/></span>

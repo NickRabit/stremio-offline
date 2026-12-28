@@ -30,7 +30,8 @@ import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 import { titleActions, type StatusControl } from "./title-actions";
 import { useTitleStatus } from "./title-status";
-import type { PocketTarget } from "./pocket";
+import { devicePath, inDevice } from "./device-library";
+import { isHere, type PocketTarget } from "./pocket";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import type { LibraryDeleteTarget } from "./library-delete";
 import type { BrowseFile, BrowseFolder, CatalogueBulkRequest, IdentityPreview, SourceProfile, Stream, Trailer, Video } from "./types";
@@ -268,6 +269,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
             setIdentity(preview);
             const id = preview.bound ? episodeId(preview, item) : null;
             if (id) copies = await api.localStreams(preview.bound!.type, id, controller.signal);
+            else if (isHere(item.path)) copies = [{ ...await api.librarySource(devicePath(item.path), controller.signal), localPath: devicePath(item.path) }];
           } catch { /* the extra copies are best effort; the exact file still plays */ }
           window.clearTimeout(enough);
           if (!live()) return;
@@ -543,7 +545,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const actions = titleActions({
     // A file of an opened show may have no number and still stands for the show here.
     child, name: (titleStatus && isFile && item.series?.name) || title,
-    favorite: { on: favorite, toggle: onToggleFavorite },
+    // A star belongs to the server's file or title, not to the copy in this device.
+    favorite: inDevice(item.path) ? "not-offered" : { on: favorite, toggle: onToggleFavorite },
     openLists: listTitle ? () => setAddToListOpen(true) : "unknown-title",
     rated: ratedSeries ? { type: "series", id: `local:${ratedSeries}` }
       : ownKind === "series" || (ownKind && bound) ? { type: ownKind, id: `local:${item.path}` } : "unknown-title",

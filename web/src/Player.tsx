@@ -24,6 +24,7 @@ import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
 import { initialPlaybackPosition, progressToSave } from "./player-progress";
 import { remoteVersionKey, versionSavedRow } from "./source-progress";
 import { SourceChooser } from "./SourceChooser";
+import { inDevice, keptSubtitle } from "./device-library";
 import { pocketSaveAction, runPocketAction, usePocket, type PocketTarget } from "./pocket";
 import type { StreamOrder } from "./streams";
 import type { LibrarySourceGroup, LibrarySourcePanel } from "./library-sources";
@@ -187,10 +188,27 @@ const trackLabel = (track: Track) => {
 };
 
 /** React does not listen on a `track`, so whether its file arrived is asked of the element itself. */
-function SubtitleTrack({ src, srcLang, label: name, onSettled }: { src: string; srcLang?: string; label: string; onSettled: (loaded: boolean) => void }) {
+function SubtitleTrack({ src: address, kept, srcLang, label: name, onSettled }: {
+  src: string;
+  /** The film is in this device, and its subtitles with it. */
+  kept: boolean;
+  srcLang?: string; label: string; onSettled: (loaded: boolean) => void;
+}) {
+  const [src, setSrc] = useState(kept ? "" : address);
   const element = useRef<HTMLTrackElement>(null);
   const settled = useRef(onSettled);
   settled.current = onSettled;
+  useEffect(() => {
+    if (!kept) return;
+    let live = true, made = "";
+    void keptSubtitle(address).then((text) => {
+      if (!live) return;
+      if (text === undefined) { settled.current(false); return; }
+      made = URL.createObjectURL(new Blob([text], { type: "text/vtt" }));
+      setSrc(made);
+    });
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+  }, []);
   useEffect(() => {
     const track = element.current;
     if (!track) return;
@@ -199,8 +217,8 @@ function SubtitleTrack({ src, srcLang, label: name, onSettled }: { src: string; 
     track.addEventListener("load", loaded);
     track.addEventListener("error", failed);
     return () => { track.removeEventListener("load", loaded); track.removeEventListener("error", failed); };
-  }, []);
-  return <track ref={element} kind="subtitles" src={src} srcLang={srcLang} label={name} default />;
+  }, [src]);
+  return src ? <track ref={element} kind="subtitles" src={src} srcLang={srcLang} label={name} default /> : null;
 }
 
 const SUBTITLE_DELAY_STEP_S = 0.25;
@@ -3265,7 +3283,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         }}>
         {sidecarReady && session?.sidecarUrl
           ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${sidecarFrom(session)}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />
-          : shownAddonSubtitle && <SubtitleTrack key={`${subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}${subtitleCorrection ? `:${subtitleCorrection.sync}:${subtitleCorrection.stretch}` : ""}`} src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage, subtitleCorrection?.sync, subtitleCorrection?.stretch)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)}
+          : shownAddonSubtitle && <SubtitleTrack key={`${subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}${subtitleCorrection ? `:${subtitleCorrection.sync}:${subtitleCorrection.stretch}` : ""}`} src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage, subtitleCorrection?.sync, subtitleCorrection?.stretch)} kept={withoutServer || inDevice(shownAddonSubtitle.subtitleId)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)}
             onSettled={(loaded) => setFailedSubtitle(loaded ? null : shownAddonSubtitle.subtitleId)} />}
       </video>
       {styledTrack && <StyledSubtitles key={styledTrack.key} video={videoRef} url={styledTrack.url} revision={styledTrack.revision} fonts={styledTrack.fonts}

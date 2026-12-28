@@ -159,62 +159,57 @@ it("sends more than one title in one keep message", () => {
 });
 
 it("shows how much of a film has come and why another one failed", async () => {
-  const onReveal = vi.fn();
-  await render(<PocketSection onReveal={onReveal} titles={[film({ state: "loading", received: 1_000_000 }), film({ id: "2", name: "Tears", state: "failed", reason: "err.pocketUnplayable" })]}/>);
+  await render(<PocketSection onOpen={() => undefined} titles={[film({ state: "loading", received: 1_000_000 }), film({ id: "2", name: "Tears", state: "failed", reason: "err.pocketUnplayable" })]}/>);
   expect(host.textContent).toContain("Downloading");
   expect(host.textContent).toContain("This device cannot play this file.");
   await press("Try again");
   expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Sintel.mp4" }] });
-  await act(async () => { [...host.querySelectorAll("button")].find((button) => button.textContent === "Tears")!.click(); });
-  expect(onReveal).toHaveBeenCalledWith("Films/Sintel.mp4");
 });
 
-it("asks before a ready film leaves the device, and drops an unfinished one at once", async () => {
-  const sure = vi.spyOn(window, "confirm").mockReturnValue(false);
-  await render(<PocketSection onReveal={() => undefined} titles={[film()]}/>);
-  const remove = () => press("Remove from this device");
-  await remove();
-  expect(postMessage).not.toHaveBeenCalled();
-  sure.mockReturnValue(true);
-  await remove();
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1"] });
-  sure.mockClear();
-  await render(<PocketSection onReveal={() => undefined} titles={[film({ id: "3", state: "loading" })]}/>);
-  await remove();
+it("keeps only the queue: a finished film is in the library, and one that is coming is dropped at once", async () => {
+  const onOpen = vi.fn();
+  await render(<PocketSection onOpen={onOpen} titles={[film(), film({ id: "3", name: "Tears", state: "loading" })]}/>);
+  expect([...host.querySelectorAll(".dl-row")].map((row) => row.getAttribute("data-id"))).toEqual(["3"]);
+  expect(host.querySelector(".dl-pocket-stored")!.textContent).toContain("Saved titles: 1 (2.0\u00a0MB)");
+  await act(async () => { host.querySelector<HTMLElement>(".dl-pocket-stored")!.click(); });
+  expect(onOpen).toHaveBeenCalledTimes(1);
+  const sure = vi.spyOn(window, "confirm");
+  await press("Remove from this device");
   expect(sure).not.toHaveBeenCalled();
   expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["3"] });
 });
 
-it("groups one show's episodes, opens them, and removes the group at once", async () => {
+it("groups one show's coming episodes, opens them, and calls off only those that are not here yet", async () => {
   const sure = vi.spyOn(window, "confirm").mockReturnValue(true);
   const titles = [
     episode({ state: "ready", size: 2_000_000 }),
     episode({ id: "e2", path: "Show/S01E02.mkv", name: "Second", season: 1, episode: 2, state: "loading", received: 500_000, size: 2_000_000 }),
     film({ id: "film", path: "Films/Other.mkv", name: "Other" }),
   ];
-  await render(<PocketSection onReveal={() => undefined} titles={titles}/>);
+  await render(<PocketSection onOpen={() => undefined} titles={titles}/>);
   const group = host.querySelector<HTMLElement>(".dl-pocket-group")!;
   expect(group.textContent).toContain("Show");
   expect(group.textContent).toContain("1 of 2 ready");
   expect(group.textContent).toContain("4.0\u00a0MB");
   expect(group.querySelector<HTMLElement>(".dl-bar i")!.style.width).toBe("62.5%");
   expect([...host.querySelectorAll(".dl-section-body > *")].map((node) => node.getAttribute("data-id") ?? node.querySelector(".dl-row")?.getAttribute("data-id")))
-    .toEqual(["show:series:tt-show", "film"]);
+    .toEqual(["show:series:tt-show"]);
   const disclose = group.querySelector<HTMLButtonElement>(".dl-disclose")!;
   expect(disclose.getAttribute("aria-expanded")).toBe("false");
   expect(host.textContent).not.toContain("Second");
   await act(async () => { disclose.click(); });
   expect(group.querySelector(".dl-disclose")!.getAttribute("aria-expanded")).toBe("true");
   expect(host.textContent).toContain("Second");
+  expect(host.textContent).not.toContain("Pilot");
   await act(async () => { group.querySelector<HTMLButtonElement>(".dl-stop")!.click(); });
   await act(async () => { await Promise.resolve(); });
   expect(sure).toHaveBeenCalledTimes(1);
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["e1", "e2"] });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["e2"] });
 });
 
 it("removes every pocket title after one confirmation", async () => {
   const sure = vi.spyOn(window, "confirm").mockReturnValue(true);
-  await render(<PocketSection onReveal={() => undefined} titles={[film(), episode()]}/>);
+  await render(<PocketSection onOpen={() => undefined} titles={[film(), episode()]}/>);
   const removeAll = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove all")!;
   await act(async () => { removeAll.click(); });
   await act(async () => { await Promise.resolve(); });
@@ -226,7 +221,7 @@ it("waits for Wi-Fi in words and lets mobile data be allowed", async () => {
   stop = listenToPocket();
   const network = (detail: unknown) => act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail })); });
   const coming = film({ state: "loading" });
-  await render(<PocketSection titles={[coming]} onReveal={() => undefined}/>);
+  await render(<PocketSection titles={[coming]} onOpen={() => undefined}/>);
   expect(host.querySelector(".dl-pocket-mobile"), "an app that does not say").toBeNull();
   network({ mobileAllowed: false, onMobile: true });
   expect(host.querySelector(".dl-pill")!.textContent).toBe("Waiting for Wi‑Fi");

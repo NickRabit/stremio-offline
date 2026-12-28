@@ -9,6 +9,7 @@ import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
+import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice } from "./device-library";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
 export class ApiError extends Error {
@@ -219,7 +220,7 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
   try {
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = forDevice(url, init.body) ? await askDevice(url, init) : await fetch(url, {
         ...init,
         signal: controller.signal,
         headers: { "content-type": "application/json", ...deviceNameHeader(url), ...init.headers },
@@ -287,6 +288,8 @@ function postOnce<T>(url: string, body?: string): Promise<T> {
   postsUnderWay.set(key, sent);
   return sent;
 }
+
+const namedDevice = (stream: Stream): Stream => ({ ...stream, libraryName: t("downloads.section.pocket") });
 
 export const api = {
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
@@ -479,7 +482,19 @@ export const api = {
   deleteAdminSourceProfile: (id: string, revision: number) =>
     request<void>(`/api/admin/source-profiles/${encodeURIComponent(id)}?revision=${revision}`, { method: "DELETE" }),
   streams: (type: string, id: string, addon?: string, signal?: AbortSignal) => request<Stream[]>(`/api/streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}${addon ? `?addon=${encodeURIComponent(addon)}` : ""}`, { signal }),
-  localStreams: (type: string, id: string, signal?: AbortSignal) => request<Stream[]>(`/api/local-streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal }),
+  /** The copies in the libraries, those in this device first: they need no server and no data. */
+  localStreams: async (type: string, id: string, signal?: AbortSignal): Promise<Stream[]> => {
+    const asked = request<Stream[]>(`/api/local-streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal });
+    if (!deviceAnswers()) return asked;
+    const here = deviceCopies(type, id).then((copies) => copies.map(namedDevice));
+    try {
+      return [...await here, ...await asked];
+    } catch (error) {
+      const copies = await here;
+      if (signal?.aborted || !copies.length) throw error;
+      return copies;
+    }
+  },
   subtitles: (type: string, id: string, signal?: AbortSignal) => request<Subtitle[]>(`/api/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal }),
   /** `active` answers with the running jobs alone, without building the finished history. */
   downloads: (timeoutMs?: number, active = false) => request<DownloadSnapshot>(`/api/downloads${active ? "?active=1" : ""}`, { timeoutMs }),
@@ -645,7 +660,10 @@ export const api = {
   nextShuffle: (id: string) => request<ShuffleStep | { item: null; exhausted: true }>(`/api/shuffle/${encodeURIComponent(id)}/next`, { method: "POST" }),
   previousShuffle: (id: string) => request<ShuffleStep | { item: null }>(`/api/shuffle/${encodeURIComponent(id)}/previous`, { method: "POST" }),
   deleteShuffle: (id: string) => request<void>(`/api/shuffle/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  librarySource: (path: string, signal?: AbortSignal) => request<Stream>("/api/library/source", { method: "POST", body: JSON.stringify({ path }), signal }),
+  librarySource: async (path: string, signal?: AbortSignal) => {
+    const source = await request<Stream>("/api/library/source", { method: "POST", body: JSON.stringify({ path }), signal });
+    return inDevice(path) ? namedDevice(source) : source;
+  },
   library: () => request<LibrarySummary[]>("/api/library"),
   deleteLibraryItem: (path: string) => request<void>(`/api/library/item?${q({ path })}`, { method: "DELETE" }),
   renameLibraryItem: (path: string, name: string) => request<{ path: string }>("/api/library/rename", { method: "POST", body: JSON.stringify({ path, name }) }),
@@ -722,12 +740,15 @@ export const api = {
   stopPlaybackOnUnload: (id: string) => {
     const url = `/api/playback/${id}`;
     if (childBlocks("DELETE", url)) return;
+    if (forDevice(url)) { void askDevice(url, { method: "DELETE" }).catch(() => undefined); return; }
     void fetch(url, { method: "DELETE", keepalive: true }).catch(() => undefined);
   },
   saveProgressOnUnload: (payload: ProgressPayload) => {
     if (childBlocks("POST", "/api/progress")) return;
+    const body = JSON.stringify(payload);
+    if (forDevice("/api/progress", body)) { void askDevice("/api/progress", { method: "POST", body }).catch(() => undefined); return; }
     void fetch("/api/progress", {
-      method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body: JSON.stringify(payload),
+      method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body,
     }).catch(() => undefined);
   },
   progressOf: (key: string, signal?: AbortSignal) => request<ProgressEntry | null>(`/api/progress/${encodeURIComponent(key)}`, { signal }),

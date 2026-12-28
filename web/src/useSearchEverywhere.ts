@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, describeError } from "./api";
+import { deviceMembers, searchDevice, withDevice } from "./device-search";
 import { createLiveSearch, type LiveSearch } from "./live-search";
 import { t } from "./i18n";
 import { useUnsavedDraft } from "./unsaved-drafts";
@@ -158,6 +159,17 @@ export function useSearchEverywhere(options: {
 
   activeRef.current = options.active;
   coveredRef.current = options.covered;
+
+  // The films in this device are asked for beside the server's search and stand among its results.
+  const [found, setFound] = useState<Awaited<ReturnType<typeof searchDevice>>>([]);
+  const deviceAsked = !library && !scope && (!sources.length || sources.includes("local"));
+  useEffect(() => {
+    if (!committed || !deviceAsked) { setFound([]); return; }
+    let live = true;
+    void searchDevice(committed, kind).then((items) => { if (live) setFound(items); });
+    return () => { live = false; };
+  }, [committed, kind, deviceAsked]);
+  const shown = useMemo(() => snapshot ? withDevice(snapshot, order, found) : { snapshot, order }, [snapshot, order, found]);
 
   const canPoll = () =>
     activeRef.current
@@ -525,6 +537,8 @@ export function useSearchEverywhere(options: {
   };
 
   const members = async (memberKey: string, from = 0): Promise<SearchMemberPage> => {
+    const here = deviceMembers(found, memberKey);
+    if (here) return here;
     const id = sessionIdRef.current;
     if (!id) throw new ApiError(t("err.searchNotFound"), 404, "search-not-found", "err.searchNotFound");
     const generation = generationRef.current;
@@ -610,9 +624,9 @@ export function useSearchEverywhere(options: {
     clearLibrary,
     kind,
     setKind,
-    snapshot,
+    snapshot: shown.snapshot,
     previousQuery,
-    order,
+    order: shown.order,
     unidentifiedOrder,
     loadMore,
     retry,
