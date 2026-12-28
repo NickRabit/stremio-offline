@@ -1,12 +1,14 @@
 import type { ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import type express from "express";
+import { DeviceConversions } from "../device-conversions.js";
 import {
   DeviceConversionLimiter,
+  deviceCopyBound,
   deviceCopyFilename,
   deviceCopyInput,
   deviceCopyPlan,
@@ -115,6 +117,25 @@ const setCopyHeaders = (res: express.Response, filename: string) => {
   res.removeHeader("accept-ranges");
 };
 
+/** A name for one version of a file, the same as long as its bytes are. */
+const sealed = (parts: string[]) => `"${createHash("sha256").update(parts.join("\n")).digest("base64url").slice(0, 27)}"`;
+
+/** A media server that is away for a moment. Anything else it says is a refusal. */
+const SILENCE = new Set(["timeout", "unavailable", "busy", "rate-limited", "cancelled", "closed", "invalid-response"]);
+
+/** Which version of a file a source hands out: its length and whatever else it says of it. Undefined without a length. */
+const versionOf = (answer: Response): string | undefined => {
+  const total = answer.status === 206
+    ? /\/(\d+)$/.exec(answer.headers.get("content-range") ?? "")?.[1]
+    : answer.headers.get("content-length");
+  return total ? [total, answer.headers.get("etag") ?? "", answer.headers.get("last-modified") ?? ""].join("\n") : undefined;
+};
+
+/** Takes back what was said about the file before an answer of another kind. */
+const bare = (res: express.Response) => {
+  for (const name of ["content-disposition", "content-length", "content-range", "accept-ranges", "etag"]) res.removeHeader(name);
+};
+
 export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps): void {
   const {
     store, currentUser, stats, countBytes, deviceDownloadTickets, deviceTransfers,
@@ -123,6 +144,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     deviceSourceDeadlineMs, ownerOf, pruneDeviceDownloadTickets, requireAccess, statMeta, trackMedia,
   } = deps;
   const conversionSlots = new DeviceConversionLimiter(3);
+  const conversions = new DeviceConversions(conversionSlots);
 
   /** Saving to the device is a right an administrator hands out, and it is read at every use:
    *  taking it away stops a ticket that was minted while it was still there. This governs the
@@ -146,6 +168,41 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       return { info, layout };
     } finally {
       if (bound) mediaResources.remove(bound.resourceId);
+    }
+  };
+
+  const openSource = (stream: StreamItem, owner: ResourceOwner, method: "GET" | "HEAD", range: string | undefined, signal: AbortSignal): Promise<Response> =>
+    isRemoteMediaStream(stream)
+      // A media server's own original leaves through the same scoped transport a playback of it uses.
+      ? fromMediaServer(async () => {
+        // Asked again at hand-over: a permission taken away between minting the ticket and
+        // asking for its bytes stops here.
+        await mediaSources.authorize(stream, owner, signal, { download: true });
+        return mediaSources.open(stream, owner, { method, ...(range ? { range } : {}) }, signal, { download: true });
+      })
+      : safeFetch(stream.url!, { method, headers: { ...(stream.behaviorHints?.proxyHeaders?.request ?? {}), ...(range ? { range } : {}) }, signal });
+
+  /** Looks at the first byte only, so that a conversion never goes on in the middle of another film.
+   *  Null when the source does not answer just now; a refusal of a media server is passed on. */
+  const sourceVersion = async (stream: StreamItem, owner: ResourceOwner, res: express.Response): Promise<string | null | undefined> => {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    const timer = setTimeout(stop, 30_000);
+    res.once("close", stop);
+    try {
+      const answer = await openSource(stream, owner, "GET", "bytes=0-0", controller.signal);
+      await answer.body?.cancel();
+      return answer.ok ? versionOf(answer) : null;
+    } catch (error) {
+      const { cause, status } = error as { cause?: unknown; status?: unknown };
+      const silent = isMediaServerError(cause)
+        ? SILENCE.has(cause.code) && !(cause.status && cause.status < 500 && ![408, 429].includes(cause.status))
+        : status === undefined;
+      if (isRemoteMediaStream(stream) && !silent) throw error;
+      return null;
+    } finally {
+      clearTimeout(timer);
+      res.off("close", stop);
     }
   };
 
@@ -265,6 +322,135 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       if (!res.writableEnded) res.end();
     });
     child.stdout?.pipe(res, { end: false });
+  };
+
+  interface CopyResponse {
+    req: express.Request;
+    res: express.Response;
+    ticketId: string;
+    ticket: DeviceDownloadTicket;
+    /** What the bytes were made of; another file under the same name starts from its beginning, and so does an unknown one. Null when the source did not answer. */
+    stamp: string | null | undefined;
+    /** Looks at the file once more. */
+    look(): Promise<string | null | undefined>;
+    total: number;
+    transfer: DeviceTransferMeta;
+    countMeta: TrafficMeta;
+    expired(): boolean;
+    expiredAnswer(): void;
+    record(): void;
+    prepare(): Promise<{ args: string[]; claim?: { release(): void } }>;
+  }
+
+  /** A converted copy with a length and ranges, so that a broken transfer goes on where it stopped. */
+  const sendCopy = async (input: CopyResponse): Promise<void> => {
+    const { req, res, ticketId, ticket, total, expired, expiredAnswer } = input;
+    const client = new AbortController();
+    const gone = () => client.abort();
+    res.once("close", gone);
+    if (res.destroyed) return;
+    const asked = /^bytes=(\d+)-$/.exec(req.headers.range ?? "");
+    const tagOf = (stamp: string | null | undefined) => stamp == null ? undefined : sealed([ticketId, String(total), stamp]);
+    const keyOf = (tag: string | undefined) => `${ticketId}\n${tag ?? ""}`;
+    /** Says what goes out of this version of the file. Undefined when that was the whole answer. */
+    const announce = (stamp: string | null | undefined): { tag?: string; key: string; at: number } | undefined => {
+      if (stamp != null) ticket.stamp = stamp;
+      // A source that does not answer just now takes nothing from what is already made of it.
+      const last = asked && stamp === null ? tagOf(ticket.stamp) : undefined;
+      const goesOn = last && [undefined, last].includes(req.headers["if-range"] as string | undefined) && conversions.holds(keyOf(last), Number(asked![1]));
+      const tag = goesOn ? last : tagOf(stamp);
+      const fresh = tag === undefined || req.headers["if-range"] !== undefined && req.headers["if-range"] !== tag;
+      const at = asked && !fresh ? Number(asked[1]) : 0;
+      bare(res);
+      res.attachment(ticket.filename).setHeader("content-type", "video/mp4");
+      if (tag) {
+        res.setHeader("etag", tag);
+        res.setHeader("accept-ranges", "bytes");
+      }
+      if (at >= total) {
+        res.removeHeader("content-disposition");
+        res.setHeader("content-range", `bytes */${total}`);
+        res.status(416).end();
+        return undefined;
+      }
+      res.status(asked && !fresh ? 206 : 200).setHeader("content-length", total - at);
+      if (res.statusCode === 206) res.setHeader("content-range", `bytes ${at}-${total - 1}/${total}`);
+      return { ...(tag ? { tag } : {}), key: keyOf(tag), at };
+    };
+    let announced = announce(input.stamp);
+    if (!announced) return;
+    if (req.method === "HEAD") return void res.end();
+
+    const failed = () => {
+      if (res.headersSent) return void res.destroy();
+      bare(res);
+      res.status(502).json({ error: "The stream could not be assembled.", messageKey: "err.deviceAssemblyFailed" });
+    };
+    const open = (at: number) => {
+      res.off("close", gone);
+      countBytes(res, input.countMeta);
+      deviceTransfers.attach(ticketId, input.transfer, res);
+      // Getting back to the middle of a long film takes a while, and a silent answer looks like none.
+      if (at) res.flushHeaders();
+      return { out: res, at, done: input.record, fail: failed };
+    };
+    /** Without a version nobody knows whether what is held is still the same film. */
+    const goOn = ({ tag, key, at }: { tag?: string; key: string; at: number }) => {
+      if (!tag || !conversions.holds(key, at)) return false;
+      conversions.send(key, open(at));
+      return true;
+    };
+    if (goOn(announced)) return;
+    let releaseSlot: () => void;
+    let waited = false;
+    try {
+      const turn = conversions.slot(client.signal);
+      waited = conversionSlots.waited;
+      releaseSlot = await turn;
+    } catch {
+      return;
+    }
+    let claim: { release(): void } | undefined;
+    const released = () => { releaseSlot(); claim?.release(); };
+    try {
+      // The turn can take minutes, long enough for another film to lie there.
+      if (waited) {
+        const stamp = await input.look();
+        if (client.signal.aborted) return released();
+        if (expired()) {
+          released();
+          bare(res);
+          return void expiredAnswer();
+        }
+        announced = announce(stamp);
+        if (!announced || goOn(announced)) return released();
+      }
+      const { tag, key, at } = announced;
+      const { args, claim: made } = await input.prepare();
+      claim = made;
+      const { spawn } = await import("node:child_process");
+      const { ffmpegPath, trackMedia: trackProcess } = await import("../media-tools.js");
+      if (client.signal.aborted) return released();
+      if (expired()) {
+        released();
+        bare(res);
+        return void expiredAnswer();
+      }
+      if (!tag) conversions.drop(key);
+      conversions.send(key, open(at), {
+        spawn: () => trackProcess(spawn(ffmpegPath(), args, { stdio: ["ignore", "pipe", "pipe"] })),
+        total,
+        ...(ticket.source.kind === "local" ? {} : { sourceStallMs: HLS_STALL_MS }),
+        clientStallMs: CLIENT_STALL_MS,
+        expired,
+        released,
+        outgrown: () => { ticket.outgrown = true; },
+      });
+    } catch (error) {
+      released();
+      if (!res.headersSent) bare(res);
+      throw error;
+    }
   };
 
   /** Keep the external address out of the download link by exchanging it for a short-lived ticket. */
@@ -421,56 +607,60 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
 
     const copyPlan = ticket.copyPlan;
     if (copyPlan?.fit === "convert") {
+      const info = ticket.copyInfo;
+      if (!info) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
       if (expired()) return expiredAnswer();
-      if (req.method === "HEAD") {
+      const total = deviceCopyBound(info, copyPlan, ticket.outgrown);
+      if (req.method === "HEAD" && total === undefined) {
         res.status(200).attachment(ticket.filename).setHeader("content-type", "video/mp4");
         return void res.end();
       }
-      let args: string[];
-      let claim: { path: string; release(): void } | undefined;
-      let calculateSize: TrafficMeta;
+      const ffmpegArgs = (input: string[]) => ["-hide_banner", "-loglevel", "error", "-nostdin", ...input, ...copyPlan.args];
+      let look: () => Promise<string | null | undefined>;
+      let countMeta: TrafficMeta;
       let transfer: DeviceTransferMeta;
+      let prepare: () => Promise<{ args: string[]; claim?: { path: string; release(): void } }>;
       if (ticket.source.kind === "local") {
         const target = await libraryTarget(ticket.source.path, currentUser(req));
-        if (!target) return res.status(404).json({ error: "The file was not found in the library.", messageKey: "err.libraryFileMissing" });
+        const file = target ? await stat(target).catch(() => undefined) : undefined;
+        if (!target || !file) return res.status(404).json({ error: "The file was not found in the library.", messageKey: "err.libraryFileMissing" });
         if (expired()) return expiredAnswer();
-        if (!ticket.copyInfo) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
-        args = [
-          "-hide_banner", "-loglevel", "error", "-nostdin",
-          ...deviceCopyInput(ticket.copyInfo, { kind: "local", path: target }),
-          ...copyPlan.args,
-        ];
-        calculateSize = { source: "library", provider: "knihovna", title: ticket.filename, kind: "other" };
-        transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: ticket.copyPlan !== undefined, source: "library" };
+        look = () => stat(target).then((now) => `${now.size} ${now.mtimeMs}`, () => null);
+        prepare = async () => ({ args: ffmpegArgs(deviceCopyInput(info, { kind: "local", path: target })) });
+        countMeta = { source: "library", provider: "knihovna", title: ticket.filename, kind: "other" };
+        transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: true, source: "library" };
       } else {
         const { stream, title, media } = ticket.source;
-        let input: string[];
-        if (isPlaylist(stream.url!)) {
-          const { playlistArgs } = await import("../probe.js");
-          claim = mediaResources.claimInternal(stream, 24 * 60 * 60_000);
-          input = proxiedPlaylistInput(internalUrl(claim.path), await playlistArgs("ffmpeg"));
-        } else {
-          let source = stream;
-          if (isRemoteMediaStream(stream)) {
-            // Asked again at hand-over, as for a file that goes out unchanged.
-            await fromMediaServer(() => mediaSources.authorize(stream, ticket.owner, undefined, { download: true }));
-            const bound = mediaResources.mediaStream(stream, ticket.owner);
-            source = bound.stream;
-            claim = { path: `/api/media/${bound.resourceId}`, release: () => mediaResources.remove(bound.resourceId) };
+        prepare = async () => {
+          if (isPlaylist(stream.url!)) {
+            const { playlistArgs } = await import("../probe.js");
+            const flags = await playlistArgs("ffmpeg");
+            const claim = mediaResources.claimInternal(stream, 24 * 60 * 60_000);
+            return { args: ffmpegArgs(proxiedPlaylistInput(internalUrl(claim.path), flags)), claim };
           }
-          input = deviceCopyInput(ticket.copyInfo!, { kind: "remote", url: playback.deviceInput(source) });
-        }
-        if (expired()) {
-          claim?.release();
-          return expiredAnswer();
-        }
-        args = ["-hide_banner", "-loglevel", "error", "-nostdin", ...input, ...copyPlan.args];
-        calculateSize = statMeta({ source: "download", url: stream.url, title, addonKey: stream.addonKey, addonName: stream.addonName, kind: media?.kind });
-        transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: ticket.copyPlan !== undefined, source: "addon", addonName: stream.addonName };
+          if (!isRemoteMediaStream(stream)) return { args: ffmpegArgs(deviceCopyInput(info, { kind: "remote", url: playback.deviceInput(stream) })) };
+          const bound = mediaResources.mediaStream(stream, ticket.owner);
+          return {
+            args: ffmpegArgs(deviceCopyInput(info, { kind: "remote", url: playback.deviceInput(bound.stream) })),
+            claim: { path: `/api/media/${bound.resourceId}`, release: () => mediaResources.remove(bound.resourceId) },
+          };
+        };
+        // Asked again at hand-over, as for a file that goes out unchanged.
+        if (isRemoteMediaStream(stream)) await fromMediaServer(() => mediaSources.authorize(stream, ticket.owner, undefined, { download: true }));
+        look = () => sourceVersion(stream, ticket.owner, res);
+        if (expired()) return expiredAnswer();
+        countMeta = statMeta({ source: "download", url: stream.url, title, addonKey: stream.addonKey, addonName: stream.addonName, kind: media?.kind });
+        transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: true, source: "addon", addonName: stream.addonName };
       }
+      if (total !== undefined) {
+        const stamp = await look();
+        if (expired()) return expiredAnswer();
+        return sendCopy({ req, res, ticketId, ticket, stamp, look, total, transfer, countMeta, expired, expiredAnswer, record, prepare });
+      }
+      const { args, claim } = await prepare();
       return pipeFfmpeg({
         res, ticketId, args, filename: ticket.filename, local: ticket.source.kind === "local",
-        transfer, countMeta: calculateSize, ...(claim ? { claim } : {}), queued: true, expired, expiredAnswer, record,
+        transfer, countMeta, ...(claim ? { claim } : {}), queued: true, expired, expiredAnswer, record,
       });
     }
 
@@ -489,10 +679,6 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     }
 
     const { stream, title, media } = ticket.source;
-    // The client only requests the ticket URL; the server handles debrid headers and ranges from its own IP.
-    const headers: Record<string, string> = { ...(stream.behaviorHints?.proxyHeaders?.request ?? {}) };
-    if (req.headers.range) headers.range = req.headers.range;
-
     // A playlist is not the media, it is a list of it. Passed on as-is the browser saves a few
     // hundred bytes of text named like a film. The output goes straight down the response, which
     // cannot be seeked back into: no index at the front (+faststart), a fragmented file instead.
@@ -525,19 +711,24 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     const controller = new AbortController();
     const headerTimeout = setTimeout(() => controller.abort(), 30_000);
     res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+    if (res.destroyed) return clearTimeout(headerTimeout);
     let upstream: Response;
-    const init = { method: req.method === "HEAD" ? ("HEAD" as const) : ("GET" as const), ...(req.headers.range ? { range: String(req.headers.range) } : {}) };
+    // The client only requests the ticket URL; the server handles debrid headers and ranges from its own IP.
+    const openUpstream = (range?: string) => openSource(stream, ticket.owner, req.method === "HEAD" ? "HEAD" : "GET", range, controller.signal);
+    // Few sources say which version of a file they hand out, and without that the system starts a broken transfer over.
+    const tagOf = (answer: Response) => {
+      const ranges = answer.status === 206 || answer.headers.get("accept-ranges")?.toLowerCase() === "bytes";
+      const version = ranges ? versionOf(answer) : undefined;
+      return version ? sealed([ticketId, "original", version]) : undefined;
+    };
     try {
-      upstream = isRemoteMediaStream(stream)
-        // A media server's own original leaves through the same scoped transport a playback of it
-        // uses, and the range the browser asked for travels unchanged.
-        ? await fromMediaServer(async () => {
-          // Asked again at hand-over: a permission taken away between minting the ticket and
-          // asking for its bytes stops here.
-          await mediaSources.authorize(stream, ticket.owner, controller.signal, { download: true });
-          return mediaSources.open(stream, ticket.owner, init, controller.signal, { download: true });
-        })
-        : await safeFetch(stream.url!, { ...init, headers, signal: controller.signal });
+      upstream = await openUpstream(req.headers.range);
+      // A range past the end of a file that got shorter is another file as well.
+      if (req.headers.range && (upstream.status === 416
+        || upstream.status === 206 && req.headers["if-range"] !== undefined && req.headers["if-range"] !== tagOf(upstream))) {
+        await upstream.body?.cancel();
+        upstream = await openUpstream();
+      }
     } finally { clearTimeout(headerTimeout); }
     if (!upstream.ok) { await upstream.body?.cancel(); throw new Error("Download source unavailable."); }
     if (expired()) { await upstream.body?.cancel(); return expiredAnswer(); }
@@ -548,6 +739,8 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     for (const name of ["content-type", "content-length", "content-range", "accept-ranges"]) {
       const value = upstream.headers.get(name); if (value) res.setHeader(name, value);
     }
+    const tag = tagOf(upstream);
+    if (tag) res.setHeader("etag", tag);
     if (!upstream.body) return void res.end();
     try { await pipeline(Readable.fromWeb(upstream.body as never), res, { signal: controller.signal }); record(); }
     catch (error) { if (!res.destroyed && !res.writableEnded) throw error; }

@@ -11,8 +11,6 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
     static let session = "cz.stremiooffline.phone.pocket"
 
     var told: ((String, PocketNews) -> Void)?
-    /// What the system wants to hear once the app has taken everything that came while it slept.
-    var finished: (() -> Void)?
     private var resumeData: [String: Data] = [:]
     private var discarded: Set<String> = []
     private var paths: NWPathMonitor?
@@ -27,6 +25,8 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
         settings.sessionSendsLaunchEvents = true
         settings.isDiscretionary = false
         settings.timeoutIntervalForResource = 7 * 24 * 3600
+        // A conversion that starts over is silent until it gets back to where the transfer broke.
+        settings.timeoutIntervalForRequest = 15 * 60
         return URLSession(configuration: settings, delegate: self, delegateQueue: .main)
     }()
 
@@ -195,7 +195,6 @@ extension BackgroundCarrier: @preconcurrency URLSessionDownloadDelegate {
     }
 
     func urlSessionDidFinishEvents(forBackgroundURLSession session: URLSession) {
-        finished?()
-        finished = nil
+        Awake.shared.allCame()
     }
 }

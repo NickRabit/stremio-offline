@@ -25,7 +25,7 @@ Simkl was declined on 2026-12-19.
 
 | State | Item | What remains |
 | --- | --- | --- |
-| In progress | iPhone and iPad app | The app and its library in the device are in the source since 0.9.21 and were tried on one iPhone. The pages stay those of the web inside the app; the player and the library in the device are native. Left: the [proofs of offline](ios-app-spec.md#how-offline-is-proven) on a real iPad and with long downloads, TestFlight, and then filling the device by itself and trips. [Specification](ios-app-spec.md), [guide](ios-app.md). |
+| In progress | iPhone and iPad app | The app and its library in the device are in the source since 0.9.21 and were tried on one iPhone. The pages stay those of the web inside the app; the player and the library in the device are native. Left: the [proofs of offline](ios-app-spec.md#how-offline-is-proven) on a real iPad and with long downloads, and then trips. The next episodes of a show come by themselves since 0.9.22, lists and Continue watching do not yet. [Specification](ios-app-spec.md), [guide](ios-app.md). |
 | In progress | [One title detail](#one-title-detail) | The own library shows the catalogue's episode data since 0.9.2, titles of Jellyfin, Emby and Plex have a status since 0.9.3, shared watched marks since 0.9.10 and episode ratings since 0.9.12. Matching and deleting in the own-library detail came in 0.9.17, downloading missing episodes in 0.9.18. |
 | In progress | [Security assurance](#security-assurance-and-release-supply-chain) | The release path is built and used. The threat model is written and the clients and the release path were attacked against it. Left: the same for the server, a scan of the Kotlin code (waits for CodeQL), signed desktop packages. |
 | Waiting | [Styled subtitles on Android TV](#subtitles) | A stable library for our Media3 1.11. Checked on 2026-12-26: 0.6.0 is still a release candidate. |
@@ -149,6 +149,8 @@ proposed changes.
 
 Shipped in `main`; implementation details live in the linked guides.
 
+- **Next episodes in the iPhone and iPad by themselves** (0.9.22): the app keeps the episodes you
+  are about to watch and removes the watched ones a day later. [Guide](ios-app.md#the-next-episodes-by-themselves).
 - **App for iPhone and iPad** (0.9.21): the pages of the web, and films and shows saved into
   the device that play without the server. Built from the source on a Mac.
   [Guide](ios-app.md).

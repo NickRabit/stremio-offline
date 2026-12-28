@@ -41,7 +41,9 @@ test("player keeps its picture stable and its overlay controls reachable", async
   const raised = await cues.boundingBox();
   await expect(overlay).toHaveClass(/controls-hidden/, { timeout: 8000 });
   expect(await video.boundingBox()).toEqual(before);
-  await expect.poll(async () => (await cues.boundingBox())!.y).toBeGreaterThan(raised!.y);
+  // Right under the picture with room to spare above the controls, they have nothing to make way for.
+  if (await overlay.getAttribute("data-subtitles-above-controls") !== null) expect(await cues.boundingBox()).toEqual(raised);
+  else await expect.poll(async () => (await cues.boundingBox())!.y).toBeGreaterThan(raised!.y);
   await overlay.dispatchEvent("pointermove", { pointerType: "mouse" });
   await overlay.getByRole("button", { name: "Nastavení přehrávání", exact: true }).click();
   await expect(overlay.locator(".player-settings")).toBeVisible();
@@ -319,7 +321,7 @@ test("fill-screen toggle is presentation-only, reversible and resets when the pl
   await expect(video).toHaveCSS("object-fit", "contain");
   await expect(fillScreen).toHaveAttribute("aria-pressed", "false");
 
-  // Subtitles sit on their own layer and must not move when the picture zooms.
+  // Subtitles sit on their own layer and must not move when the picture zooms, unless they lie right under it.
   await video.evaluate((element: HTMLVideoElement) => {
     const track = element.addTextTrack("subtitles", "Layout", "cs");
     track.addCue(new VTTCue(0, 3600, "First subtitle line\nSecond subtitle line"));
@@ -343,7 +345,7 @@ test("fill-screen toggle is presentation-only, reversible and resets when the pl
   await expect(cues).toBeVisible();
   await overlay.dispatchEvent("pointermove", { pointerType: "mouse" });
   await expect(overlay).not.toHaveClass(/controls-hidden/);
-  expect(await cues.boundingBox()).toEqual(cueBox);
+  if (await overlay.getAttribute("data-subtitles-above-controls") === null) expect(await cues.boundingBox()).toEqual(cueBox);
 
   await fillScreen.click();
   await expect(video).toHaveCSS("object-fit", "contain");

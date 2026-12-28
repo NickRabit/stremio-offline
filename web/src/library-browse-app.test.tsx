@@ -553,7 +553,7 @@ describe("library browsing", () => {
   it("lets an account with no library edits select files and folders and keep them on this device together", async () => {
     const postMessage = insidePocketApp();
     librariesReply = [{ ...library, readOnly: true, writable: false, defaultMovie: false, defaultSeries: false }];
-    browseReply = () => json(page([folder("One"), folder("Two")]));
+    browseReply = () => json(page([{ ...folder("One"), fileCount: 3 } as BrowseItem, folder("Two")]));
     await openLibrary();
     await until(() => host.querySelectorAll(".browse-item").length === 2, "library items");
     tellPocket([]);
@@ -572,7 +572,7 @@ describe("library browsing", () => {
       titles: [{ kind: "library", path: "Films/One" }, { kind: "library", path: "Films/Two" }],
     });
     expect(host.querySelector(".library-bulk-bar")).toBeNull();
-    expect(host.textContent).toContain("2 items are being saved to this device");
+    expect(host.textContent).toContain("4 items are being saved to this device");
   });
 
   it("saves or removes a library folder from its own menu", async () => {
@@ -617,6 +617,31 @@ describe("library browsing", () => {
     browseReply = () => json(page([folder("Two")]));
     tellPocket([kept("Two")]);
     await until(() => host.querySelectorAll(".browse-item").length === 1, "one title left");
+  });
+
+  it("says when a title is saved, but not when an episode came by itself", async () => {
+    insidePocketApp();
+    await openLibrary();
+    const episode = (state: string, more: object) => ({
+      id: "e", path: "Show/S01E02.mp4", name: "Two", show: "Show", season: 1, episode: 2, state, received: 0, ...more,
+    });
+    const said = "Show · S01E02 · Two is in this device";
+    for (const state of ["loading", "ready"]) { tellPocket([episode(state, { byItself: true })]); await flush(); }
+    expect(host.textContent).not.toContain(said);
+    for (const state of ["loading", "ready"]) { tellPocket([episode(state, {})]); await flush(); }
+    expect(host.textContent).toContain(said);
+  });
+
+  it("names a film in the device by its title and its versions by their files", async () => {
+    insidePocketApp();
+    accountReply = { username: "alice", role: "user", language: "en", pocket: true };
+    const film = (label: string, titleId: string): BrowseItem => ({
+      kind: "file", path: `Films/${label}.mkv`, label, season: null, episode: null, size: 1, modified: "2026-01-01", titleType: "movie", titleId, catalogName: `Title ${titleId}`,
+    });
+    browseReply = () => json(page([film("a.1080p", "tt1"), film("b.720p", "tt2"), film("b.1080p", "tt2")]));
+    await openLibrary();
+    await until(() => labels().length === 3, "films");
+    expect(labels()).toEqual(["Title tt1", "b.720p", "b.1080p"]);
   });
 
   it("saves a whole show or a season from the usual season buttons", async () => {

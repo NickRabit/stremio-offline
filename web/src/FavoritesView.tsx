@@ -4,6 +4,7 @@ import { Empty, LoadMore, ShapeToggle } from "./app-chrome";
 import { OverviewCard } from "./OverviewCard";
 import { FilterTabs } from "./FilterTabs";
 import { t } from "./i18n";
+import { HereMark } from "./HereMark";
 import { TileArt } from "./TileArt";
 import type { FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, TileShape } from "./types";
 
@@ -89,6 +90,7 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
                   <span className="browse-art">
                     <TileArt shape={shape} poster={item.poster} wide={item.wide} fallback={item.itemKind === "folder" ? <FolderOpen/> : <Film/>}/>
                     <i className="fav-mark"><Star/></i>
+                    <HereMark path={item.path} {...item.title}/>
                     {percent(item) != null && <i className="resume-bar"><i style={{ width: `${percent(item)}%` }}/></i>}
                   </span>
                   <strong>{item.label}</strong>
@@ -97,7 +99,7 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
               : item.kind === "catalog"
                 ? <button className="browse-open" data-catalog-key={`${item.type}:${item.id}`} data-kind="favorite-catalog"
                     onClick={() => onOpenCatalog(item)}>
-                    <span className="browse-art"><TileArt shape={shape} poster={item.poster} wide={item.wide} fallback={<Film/>}/><i className="fav-mark"><Star/></i></span>
+                    <span className="browse-art"><TileArt shape={shape} poster={item.poster} wide={item.wide} fallback={<Film/>}/><i className="fav-mark"><Star/></i><HereMark type={item.type} id={item.id}/></span>
                     <strong>{item.name}</strong>
                     <small>{item.year ?? ""}</small>
                   </button>

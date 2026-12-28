@@ -3,11 +3,12 @@ import { Bell, CalendarClock, FolderOpen, HardDrive, ListFilter, Trash2, X } fro
 import { api, describeError } from "./api";
 import { useChildMode } from "./child-mode";
 import { useDialogFocus } from "./dialog-focus";
+import { bytes } from "./download-format";
 import { inlineLanguageName, t, useI18n } from "./i18n";
 import { SaveTargetFields } from "./SaveTargetFields";
 import { readRememberedTarget, rememberTarget, type SaveTarget } from "./save-target";
 import { profileAudioLanguage, profileAudioMode, profileSummary, sourceProfileName } from "./source-profile-copy";
-import { catalogueKeepRequest, isKept, keepInPocket, readSavePlace, rememberSavePlace, usePocket, type SavePlace } from "./pocket";
+import { catalogueKeepRequest, isKept, keepInPocket, readSavePlace, rememberSavePlace, usePocket, usePocketNetwork, type SavePlace } from "./pocket";
 import type { FollowAutoDownload, FollowPreview, FollowStartMode, FollowView, LibraryView, ProfileSelection, SourceProfile, Stream } from "./types";
 
 interface Episode { id: string; season?: number; episode?: number; title?: string; released?: string }
@@ -70,12 +71,13 @@ export function SavePlaceChoice({ place, onChange, serverAvailable }: {
   onChange: (place: SavePlace) => void;
   serverAvailable: boolean;
 }) {
+  const free = usePocketNetwork()?.free;
   return <section className="bulk-section">
     <div className="bulk-section-head"><HardDrive/><div><h3>{t("saveTarget.whereTo")}</h3></div></div>
     <div className="bulk-strategy save-place" role="radiogroup" aria-label={t("saveTarget.whereTo")}>
       <label className={place === "device" ? "selected" : ""}>
         <input type="radio" name="save-place" value="device" checked={place === "device"} onChange={() => onChange("device")}/>
-        <span><strong>{t("saveTarget.thisDevice")}</strong></span>
+        <span><strong>{t("saveTarget.thisDevice")}</strong>{free !== undefined && <small>{t("downloads.pocket.free", { size: bytes(free) })}</small>}</span>
       </label>
       {serverAvailable && <label className={place === "server" ? "selected" : ""}>
         <input type="radio" name="save-place" value="server" checked={place === "server"} onChange={() => onChange("server")}/>
@@ -95,7 +97,8 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   onRememberDownloadSourceProfile?: (profileId: string | null) => Promise<void>;
   onRememberFollowSourceProfile?: (profileId: string | null) => Promise<void>;
   follow?: { followId?: string; initial?: FollowAutoDownload; create?: { metaId: string; name: string; poster?: string; addonKey?: string }; onFollowed?: (follow: FollowView) => void };
-  exactSource?: { stream: Stream; label: string; preferred: boolean };
+  /** `queueable` false: a file of the server's library, which can go to the device but not to that library again. */
+  exactSource?: { stream: Stream; label: string; preferred: boolean; queueable?: boolean };
   onExactSave?: (target?: SaveTarget) => Promise<boolean>;
   media?: Record<string, unknown>;
   onKept?: (count: number) => void;
@@ -120,7 +123,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   const userChosePlace = useRef(false);
   // The arrow's dialog opens on what was last used there; the first time, on the selected source.
   const [singleChoice] = useState(() => (exactSource ? readSingleChoice() : null));
-  const [exactSelected, setExactSelected] = useState(Boolean(exactSource && (exactSource.preferred || singleChoice === null || singleChoice === EXACT_CHOICE)));
+  const [exactPicked, setExactSelected] = useState(Boolean(exactSource && (exactSource.preferred || singleChoice === null || singleChoice === EXACT_CHOICE)));
   const [rememberProfile, setRememberProfile] = useState(false);
   const [graceDays, setGraceDays] = useState(initial?.graceDays ?? (follow ? 2 : 0));
   const [retentionDays, setRetentionDays] = useState<number>(initial?.retention?.afterWatchedDays ?? 0);
@@ -145,6 +148,8 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   const deviceProfiles = !follow && pocket ? (profiles ?? []).filter(usableDeviceProfile) : [];
   const libraryProfiles = (profiles ?? []).filter(usableProfile);
   const usingDevice = downloading && !follow && place === "device" && Boolean(pocket) && deviceProfiles.length > 0;
+  const exactOffered = exactSource && (usingDevice || exactSource.queueable !== false) ? exactSource : undefined;
+  const exactSelected = exactPicked && Boolean(exactOffered);
   const offeredProfiles = usingDevice ? deviceProfiles : libraryProfiles;
   const selectedProfile = offeredProfiles.find((profile) => profile.id === profileId);
   const waitsForAudio = selectedProfile !== undefined && profileAudioMode(selectedProfile) === "prefer";
@@ -385,8 +390,8 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
             {profilesState === "loading" && <p className="identify-hint">{t("common.loading")}</p>}
             {profilesError && <><p className="login-error" role="alert">{profilesError}</p><button type="button" className="secondary" onClick={readProfiles}>{t("common.retry")}</button></>}
             {profilesState === "unavailable" && <p className="identify-hint follow-warning">{t("rules.unavailable")}</p>}
-            {(exactSource || profilesState === "ready") && <div className="bulk-strategy rules-choice" role="radiogroup" aria-label={t("rules.title")}>
-              {exactSource && <label className={exactSelected ? "selected" : ""}><input type="radio" name="download-rules" value="exact-source" checked={exactSelected} onChange={() => { setExactSelected(true); setRememberProfile(false); }}/><span><strong>{t("rules.selectedSource")}</strong><small>{exactSource.label}</small></span></label>}
+            {(exactOffered || profilesState === "ready") && <div className="bulk-strategy rules-choice" role="radiogroup" aria-label={t("rules.title")}>
+              {exactOffered && <label className={exactSelected ? "selected" : ""}><input type="radio" name="download-rules" value="exact-source" checked={exactSelected} onChange={() => { setExactSelected(true); setRememberProfile(false); }}/><span><strong>{t("rules.selectedSource")}</strong><small>{exactOffered.label}</small></span></label>}
               {profilesState === "ready" && offeredProfiles.map((profile) => <label key={profile.id} className={!exactSelected && profileId === profile.id ? "selected" : ""}><input type="radio" name="download-rules" value={profile.id} checked={!exactSelected && profileId === profile.id} onChange={() => { setExactSelected(false); setProfileId(profile.id); setRememberProfile(false); }}/><span><strong>{sourceProfileName(profile.nameKey, profile.name)}</strong><small>{profileSummary(profile, isMovie ? "movie" : "episode")}</small></span></label>)}
             </div>}
             {follow && waitsForAudio && <div className="bulk-language-grid rules-grace"><label><span>{graceLabel}</span><select aria-label={graceLabel} value={graceDays} onChange={(event) => setGraceDays(Number(event.target.value))}><option value={0}>{t("rules.waitNone")}</option>{[1, 2, 3, 7, 14].map((days) => <option key={days} value={days}>{t("rules.waitDays", { count: days })}</option>)}</select></label></div>}

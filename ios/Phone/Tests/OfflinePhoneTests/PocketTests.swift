@@ -30,6 +30,18 @@ final class PocketTests: XCTestCase {
     }
 
     @discardableResult
+    func testEpisodesInAFolderGoByTheirNumbersAndShowTheirOwnPicture() throws {
+        for (number, name) in [(2, "Alpha"), (1, "Zulu"), (3, "Mike")] {
+            var title = try episode("Show", 1, number)
+            title["trail"] = .array(title.trail.dropLast() + [title.item.with("catalogName", .string(name))])
+            title["about"] = ["meta": ["videos": [["season": 1, "episode": .number(Double(number)), "thumbnail": .string("/still-\(number)")]]]]
+            store.put(title)
+        }
+        let rows = read("/api/library/browse?path=Show/Season%201")["items"].items
+        XCTAssertEqual(rows.map { $0["episode"] }, [1, 2, 3])
+        XCTAssertEqual(rows.map { $0["poster"] }, ["/still-1", "/still-2", "/still-3"])
+    }
+
     private func episode(_ show: String, _ season: Int, _ episode: Int, id: String? = "tt9") throws -> PocketTitle {
         let folder = "\(show)/Season \(season)"
         return try keep("\(folder)/S\(season)E\(episode).mp4",
@@ -177,6 +189,20 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(ask("GET", source["subtitles"].items[0]["url"].words + "?offset=1").type, "text/vtt; charset=utf-8")
         XCTAssertEqual(ask("POST", "/api/playback/\(session["id"].words)/ping").status, 204)
         XCTAssertEqual(ask("POST", "/api/playback", ["sourceId": "other"]).status, 404)
+    }
+
+    func testAKeptCopyStartsWithTheSoundThatIsAskedFor() throws {
+        var title = try film("Sintel/Sintel.mp4")
+        title["playback"] = ["duration": 100, "audioTrack": 0, "audioTracks": [["index": 0, "language": "cs"], ["index": 1, "language": "en"]]]
+        store.put(title)
+        func sound(_ asked: JSON) -> Int? {
+            guard case .json(let session) = ask("POST", "/api/playback", asked.with("sourceId", .string(title.id))).body else { return nil }
+            return session["audioTrack"].int
+        }
+        XCTAssertEqual(sound([:]), 0)
+        XCTAssertEqual(sound(["audioLanguage": "en"]), 1)
+        XCTAssertEqual(sound(["audioLanguage": "de"]), 0)
+        XCTAssertEqual(sound(["audioLanguage": "en", "audioTrack": 0]), 0)
     }
 
     func testAPlaceIsKeptOnceUnderTheTitleAndWaitsForTheServer() throws {

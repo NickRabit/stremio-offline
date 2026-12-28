@@ -200,7 +200,7 @@ describe("plural catalogues", () => {
 
   it("uses the formal Czech forms for a bulk pocket save", () => {
     const forms = cs["save.startedCount"] as { one: string; few: string; other: string };
-    expect(pluralForm("cs", 1, forms)).toBe("Ukládá se {count} položka do tohoto zařízení. Najdete je ve Stahování.");
+    expect(pluralForm("cs", 1, forms)).toBe("Ukládá se {count} položka do tohoto zařízení. Najdete ji ve Stahování.");
     expect(pluralForm("cs", 2, forms)).toBe("Ukládají se {count} položky do tohoto zařízení. Najdete je ve Stahování.");
     expect(pluralForm("cs", 5, forms)).toBe("Ukládá se {count} položek do tohoto zařízení. Najdete je ve Stahování.");
   });

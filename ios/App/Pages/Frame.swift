@@ -47,7 +47,7 @@ struct InsideFrame: View {
                                         restricted: session.server.restricted, pocket: session.pocket)
             ZStack(alignment: .topLeading) {
                 WebSurface(browser: browser)
-                    .opacity(browser.offline ? 0 : 1)
+                    .opacity(browser.offline || !browser.shown ? 0 : 1)
                     .allowsHitTesting(!browser.offline)
                     .accessibilityHidden(browser.offline)
                     .ignoresSafeArea()
@@ -65,7 +65,10 @@ struct InsideFrame: View {
         .ignoresSafeArea(.keyboard)
         .background { if playing { Color.black.ignoresSafeArea() } else { Look.pageBackground } }
         .onChange(of: collapsed) { _, collapsed in choices["sidebar-collapsed"] = collapsed ? "1" : "0" }
-        .onChange(of: moreOpen || accountOpen) { _, open in if open { browser.closeMenus() } }
+        .onChange(of: moreOpen || accountOpen) { _, open in
+            // The bars take a tap for a moment more while the player is opening over them.
+            if open, playing { (moreOpen, accountOpen) = (false, false) } else if open { browser.closeMenus() }
+        }
         .onChange(of: browser.cover) { _, cover in
             if cover != nil { (moreOpen, accountOpen) = (false, false) }
         }
@@ -146,7 +149,18 @@ struct InsideFrame: View {
     /// What the app shows in the page's place, or over it.
     private var besideWeb: some View {
         ZStack {
-            if !browser.shown, !browser.offline { LookSpinner() }
+            if !browser.shown, !browser.offline {
+                VStack(spacing: 26) {
+                    LookSpinner()
+                    if browser.slow, savedHere {
+                        LookButton(title: session.texts("pocket_watch_offline"), icon: .hardDrive, action: watchOffline)
+                            .frame(maxWidth: 320)
+                            .transition(.opacity)
+                    }
+                }
+                .padding(24)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: browser.slow)
+            }
             if browser.offline {
                 OfflinePage(address: session.client.address.base, texts: session.texts,
                             retry: { Task { await browser.retry() } },
@@ -292,7 +306,7 @@ struct InsideFrame: View {
         let reachability = session.server.reachability
         if session.pocket, session.serverIsBack {
             stateButton(session.texts("pocket_back_to_server"), Shade.green.color, action: backToServer)
-        } else if savedHere, reachability == .offline {
+        } else if savedHere, reachability == .offline || browser.slow {
             stateButton(session.texts("pocket_watch_offline"), Shade.red.color, action: watchOffline)
         } else if mode == .tablet || reachability != .online {
             let label = switch reachability {
@@ -381,8 +395,10 @@ struct InsideFrame: View {
                         Badge(count: badge, small: true).fixedSize().offset(x: 18, y: -5)
                     }
                 Text(title)
-                    .font(Look.font(10, .bold, relativeTo: .caption2))
-                    .lineLimit(2)
+                    // The bar has one height, so its words grow only as far as the longest of them fits.
+                    .font(.system(size: min(12.5, UIFontMetrics(forTextStyle: .caption2).scaledValue(for: 10)), weight: .bold))
+                    .lineLimit(title.contains(" ") ? 2 : 1)
+                    .minimumScaleFactor(0.7)
                     .multilineTextAlignment(.center)
             }
             .foregroundStyle(on ? Shade.text.color : Shade.muted.color)

@@ -355,6 +355,143 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(title["identity"]["key"], "lib_series/Show")
     }
 
+    func testAnEpisodeOfAMediaServerIsAskedForWhenItsTurnComes() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: [:])
+        server.on("GET /api/remote-libraries/rlib_a/items/e 1/sources", ["streams": [
+            ["sourceId": "closed", "playable": true, "capabilities": ["downloadToDevice": false]],
+            ["sourceId": "own", "playable": true, "capabilities": ["downloadToDevice": true]],
+        ]])
+        server.on("POST /api/device-download", [
+            "url": "/ticket", "filename": "episode.mp4", "converted": false, "size": 20, "duration": 50, "texts": [], "playback": [:],
+        ], status: 201)
+        let keeper = keeper(store, server, carrier)
+
+        keeper.keep([["kind": "catalogue", "type": "series", "title": "Show", "season": 1, "episode": 1, "episodeTitle": "Pilot",
+                      "remote": ["libraryId": "rlib_a", "itemId": "e 1", "seriesId": "show"]]])
+        await until("the episode is handed over") { carrier.handed.count == 1 }
+
+        XCTAssertEqual(server.bodies("POST /api/device-download").last?["sourceId"], "own")
+        XCTAssertTrue(server.bodies("POST /api/device-source").isEmpty)
+        XCTAssertEqual(keeper.listed.items.first?["remote"], "rlib_a/e 1")
+        XCTAssertEqual(keeper.listed.items.first?["remoteShow"], "rlib_a/show")
+        let title = store.titles.first!
+        XCTAssertEqual(title.trail.map { $0["titleId"] }, title.trail.map { _ in .null }, "no catalogue knows it")
+        XCTAssertEqual(title["identity"]["match"], "unmatched")
+        XCTAssertEqual(keeper.listed.items.first?["show"], "Show")
+        XCTAssertNil(title.subject)
+        XCTAssertEqual(store.titles.first?.path.hasSuffix("Show S01E01.mp4"), true)
+    }
+
+    func testTwoFilmsAndTwoShowsOfTheSameNameFromTwoLibrariesDoNotShareAFolder() async {
+        let server = FakeServer(), store = store()
+        libraryHandlers(server, rows: [:])
+        server.fail("GET /api/remote-libraries/a/items/1/sources")
+        let keeper = keeper(store, server, Carrier())
+        let film = { (library: String, item: String) -> JSON in
+            ["kind": "catalogue", "type": "movie", "title": "Video", "remote": ["libraryId": .string(library), "itemId": .string(item)]]
+        }
+        let part = { (library: String, episode: Int) -> JSON in
+            ["kind": "catalogue", "type": "series", "title": "Show", "season": 1, "episode": .number(Double(episode)),
+             "remote": ["libraryId": .string(library), "itemId": .string("e\(episode)"), "seriesId": "s"]]
+        }
+        let paths = { Set(store.titles.map(\.path)) }
+        keeper.keep([film("a", "1"), film("b", "1"), film("a", "1"), part("a", 1), part("b", 1), part("b", 2)])
+        XCTAssertEqual(paths(), ["Video/Video.mp4", "Video [2]/Video [2].mp4", "Show/Season 01/Show S01E01.mp4",
+                                 "Show [2]/Season 01/Show [2] S01E01.mp4", "Show [2]/Season 01/Show [2] S01E02.mp4"])
+        XCTAssertEqual(Set(keeper.listed.items.compactMap { $0["remote"].text }), ["a/1", "b/1", "a/e1", "b/e1", "b/e2"])
+
+        keeper.remove(store.titles.filter { $0["wish"]["remote"]["libraryId"].string == "a" }.map(\.id))
+        keeper.keep([film("b", "1"), part("b", 3)])
+        XCTAssertEqual(paths(), ["Video [2]/Video [2].mp4", "Show [2]/Season 01/Show [2] S01E01.mp4",
+                                 "Show [2]/Season 01/Show [2] S01E02.mp4", "Show [2]/Season 01/Show [2] S01E03.mp4"])
+    }
+
+    func testTheNextEpisodeOfANamesakeGoesToItsOwnFolder() {
+        let store = store(), keeper = keeper(store, FakeServer(), Carrier())
+        let part = { (id: String, episode: Int, from: JSON) -> JSON in
+            JSON.object(["kind": "catalogue", "type": "series", "id": .string(id), "title": "Show", "season": 1, "episode": .number(Double(episode))]
+                .merging(from.fields ?? [:]) { $1 })
+        }
+        let profile: JSON = ["profile": ["profileId": "best", "revision": 1]]
+        keeper.keep([part("tt1", 1, ["remote": ["libraryId": "a", "itemId": "x", "seriesId": "s"]]),
+                     part("tt2", 1, ["remote": ["libraryId": "a", "itemId": "y", "seriesId": "z"]])])
+        keeper.keep([part("tt2", 2, profile), part("tt1", 2, profile), part("tmdb:3", 3, profile)])
+        XCTAssertEqual(Set(store.titles.map(\.path)), [
+            "Show/Season 01/Show S01E01.mp4", "Show/Season 01/Show S01E02.mp4", "Show/Season 01/Show S01E03.mp4",
+            "Show [2]/Season 01/Show [2] S01E01.mp4", "Show [2]/Season 01/Show [2] S01E02.mp4"])
+    }
+
+    func testNumbersOfTwoCataloguesAreOneShowUnlessSomethingSaysOtherwise() {
+        let part = { (id: String, more: JSON) -> JSON in
+            JSON.object(["kind": "catalogue", "type": "series", "id": .string(id), "title": "Show", "season": 1, "episode": 2, "sourceId": "s"]
+                .merging(more.fields ?? [:]) { $1 })
+        }
+        let first = part("tt1", ["year": 2001, "episode": 1])
+        let folder = { (asked: JSON) -> String? in
+            let store = PocketStore(self.root.appending(path: UUID().uuidString), server: "http://tv.test:8090", account: "ada")
+            let keeper = self.keeper(store, FakeServer(), Carrier())
+            keeper.keep([first])
+            keeper.keep([asked])
+            return store.titles.first { $0.episode == 2 }?.path.split(separator: "/").first.map(String.init)
+        }
+        XCTAssertEqual(folder(part("tmdb:3", [:])), "Show")
+        XCTAssertEqual(folder(part("tmdb:3", ["year": 2001])), "Show")
+        XCTAssertEqual(folder(part("tmdb:3", ["year": 2015])), "Show [2]")
+        XCTAssertEqual(folder(part("tmdb:3", ["ids": ["tmdb:3", "tt1"]])), "Show")
+        XCTAssertEqual(folder(part("tmdb:3", ["ids": ["tmdb:3", "tt9"]])), "Show [2]", "the server knows it under another number")
+
+        let store = store(), keeper = keeper(store, FakeServer(), Carrier())
+        for one in [first, part("tmdb:3", ["episode": 3]), part("tt9", [:])] { keeper.keep([one]) }
+        XCTAssertEqual(store.titles.first { $0.episode == 2 }?.path.hasPrefix("Show [2]/"), true, "the first show there still counts")
+    }
+
+    func testAMomentWithoutAWindowSendsNothingOfOneAccountInTheNameOfAnother() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        store.write("account", ["id": "ada-1", "username": "ada"])
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("GET /api/auth/me", ["id": "bob-1", "username": "bob"])
+        var waiting = PocketTitle(path: "Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        waiting["wish"] = ["kind": "library", "path": "Film.mp4"]
+        store.put(waiting)
+        let other = keeper(store, server, carrier)
+        await other.wake()
+        XCTAssertTrue(server.lines.allSatisfy { $0.contains("/api/auth/me") }, "\(server.lines)")
+        XCTAssertTrue(carrier.handed.isEmpty)
+        XCTAssertEqual(store.titles.first?.state, .waiting)
+        other.retire()
+
+        server.on("GET /api/auth/me", ["id": "ada-1", "username": "ada"])
+        let own = keeper(store, server, carrier)
+        await own.wake()
+        await until("the film is handed over") { carrier.handed.count == 1 }
+    }
+
+    func testTheSameTitleOfTwoLibrariesStaysOne() {
+        let store = store(), keeper = keeper(store, FakeServer(), Carrier())
+        for library in ["a", "b"] {
+            keeper.keep([["kind": "catalogue", "type": "movie", "id": "tt1", "title": "Film", "remote": ["libraryId": .string(library), "itemId": "1"]]])
+        }
+        XCTAssertEqual(store.titles.map(\.path), ["Film/Film.mp4"])
+    }
+
+    func testAChosenVersionOfAMediaServerIsKeptAndItsTitleMarked() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: [:])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "clip.mp4", "converted": false, "size": 20, "duration": 50, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "catalogue", "type": "movie", "title": "Clip", "sourceId": "chosen", "remote": ["libraryId": "a", "itemId": "1"]]])
+        await until("the film is handed over") { carrier.handed.count == 1 }
+        XCTAssertEqual(server.bodies("POST /api/device-download").last?["sourceId"], "chosen")
+        XCTAssertFalse(server.lines.contains { $0.contains("remote-libraries") })
+        XCTAssertEqual(keeper.listed.items.first?["remote"], "a/1")
+    }
+
+    func testTheRoomLeftIsToldInStepsAndWithoutTheReserve() {
+        let keeper = keeper(store(), FakeServer(), Carrier(), room: { PocketKeeper.spare + 1_234_567_890 })
+        XCTAssertEqual(keeper.network["free"], 1_200_000_000)
+    }
+
     func testAStoredWishGoesOnAfterTheAppStartsAgain() async {
         let firstServer = FakeServer()
         firstServer.fail("GET /api/library/browse")
@@ -587,6 +724,60 @@ final class PocketKeeperTests: XCTestCase {
         let large = Data([0, 0, 0, 1] + Array("mdat".utf8) + [0, 0, 0, 0, 0, 0, 0, 80])
         XCTAssertTrue(try whole(head + large + Data(count: 64)))
         XCTAssertFalse(try whole(head + large + Data(count: 60)))
+    }
+
+    func testWhatAConvertedFilmWasFilledUpWithIsCutOff() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appending(path: "film.mp4")
+        func trimmed(_ data: Data) throws -> (Int?, Int) {
+            try data.write(to: file)
+            return (PocketFile.trim(file), try Data(contentsOf: file).count)
+        }
+        let film = box("ftyp", 24) + box("moov", 40) + box("moof", 30) + box("mdat", 50)
+        XCTAssertTrue(try trimmed(film + box("free", 500)) == (144, 144))
+        XCTAssertTrue(try trimmed(film + box("free", 500, body: 60)) == (144, 144))
+        XCTAssertTrue(try trimmed(film + box("mfra", 60) + box("free", 500)) == (204, 204))
+        let wide = Data([0, 0, 0, 1] + Array("free".utf8) + [0, 0, 0, 0, 0, 0, 0, 80])
+        XCTAssertTrue(try trimmed(film + wide + Data(count: 64)) == (144, 144))
+        XCTAssertTrue(try trimmed(film) == (nil, 144))
+        XCTAssertTrue(try trimmed(box("ftyp", 24) + box("free", 20) + box("mdat", 50)) == (nil, 94))
+        XCTAssertTrue(try trimmed(film + box("mdat", 100, body: 10)) == (nil, 162))
+    }
+
+    func testABrokenConversionGoesOnWhereItStoppedButNotForEverAtTheSamePlace() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": true, "size": 700, "duration": 100, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier, look: { _ in PocketLook(playable: true, duration: 100, texts: []) })
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the first transfer") { carrier.handed.count == 1 }
+        let id = carrier.handed[0].id
+        for (step, bytes) in [200, 400].enumerated() {
+            carrier.told?(id, .received(bytes, of: 700))
+            carrier.told?(id, .failed(offline: true, resuming: true))
+            await until("it goes on") { carrier.handed.count == step + 2 }
+            XCTAssertTrue(carrier.handed[step + 1].resume)
+        }
+        carrier.told?(id, .failed(offline: false, resuming: true))
+        await until("it starts over") { carrier.handed.count == 4 }
+        XCTAssertFalse(carrier.handed[3].resume)
+        carrier.arrive(id, box("ftyp", 24) + box("moov", 40) + box("moof", 30) + box("mdat", 50) + box("free", 556), length: 700)
+        await until("it is ready") { keeper.titles.first?.isReady == true }
+        XCTAssertEqual(keeper.titles.first?.size, 144)
+    }
+
+    func testTheSystemHearsThatTheQueueIsAtWorkUntilEverythingIsHandedOver() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": false, "size": 100, "duration": 100, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier)
+        var heard: [(Bool, Int)] = []
+        keeper.working = { heard.append(($0, carrier.handed.count)) }
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the queue rests") { heard.last?.0 == false }
+        XCTAssertEqual(heard.first?.0, true)
+        XCTAssertEqual(heard.last?.1, 1)
+        XCTAssertTrue(keeper.expects)
     }
 
     func testALongFilmThatMissesAMinuteIsFetchedOnceMoreAndTakenWhenItIsTheSame() async {

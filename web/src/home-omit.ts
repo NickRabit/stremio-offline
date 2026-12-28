@@ -15,6 +15,9 @@ export function isScrolling(): boolean {
   return Date.now() - lastScrollAt < SCROLLING_MS;
 }
 
+/** Safari does not hold what is on screen in place by itself. */
+const anchors = (): boolean => typeof CSS !== "undefined" && CSS.supports?.("overflow-anchor", "auto") === true;
+
 type Scroller = HTMLElement | null;
 
 /** The element that scrolls `element`, or null for the window. */
@@ -97,4 +100,21 @@ export function useOmission(omit: boolean, element: RefObject<HTMLElement | null
   }, [gone]);
 
   return gone;
+}
+
+/** A shelf that turns up above what is on screen moves the page by its height, so that nothing in view moves. */
+export function useArrival(drawn: boolean, element: RefObject<HTMLElement | null>): void {
+  const before = useRef(drawn);
+  useLayoutEffect(() => {
+    const came = drawn && !before.current;
+    before.current = drawn;
+    const node = element.current, next = node?.nextElementSibling;
+    if (!came || !node || !next || anchors()) return;
+    const scroller = scrollParent(node);
+    const top = node.getBoundingClientRect().top;
+    if (top >= (scroller?.getBoundingClientRect().top ?? 0)) return;
+    const height = next.getBoundingClientRect().top - top;
+    if (scroller) scroller.scrollBy(0, toCssPx(height));
+    else window.scrollBy(0, height);
+  }, [drawn, element]);
 }

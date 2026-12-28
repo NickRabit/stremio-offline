@@ -2,8 +2,9 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { savedText, saveToDevice } from "./api";
+import { HereMark, hereOf, type HereSubject } from "./HereMark";
 import { PocketSection } from "./PocketSection";
-import { dropFromPocket, isKept, keepInPocket, listenToPocket, pocketSaveAction, pocketTitleOf, pocketTitles, runPocketAction, type PocketTitle } from "./pocket";
+import { dropFromPocket, isKept, keepInPocket, listenToPocket, pocketSaveAction, pocketTitleOf, pocketTitles, pocketTitlesUnder, runPocketAction, type PocketTitle } from "./pocket";
 import { viewAllowed } from "./view-allowed";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -85,6 +86,14 @@ it("maps a catalogue film and one episode into the same keep request the dialogs
   });
 });
 
+it("says which title of a media server a chosen source belongs to", async () => {
+  stop = listenToPocket();
+  say([]);
+  const remote = { libraryId: "lib", itemId: "item" };
+  await saveToDevice({ title: "Clip", stream: { sourceId: "chosen", kind: "remote", playable: true }, media: { kind: "movie", title: "Clip" }, remote });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "catalogue", type: "movie", title: "Clip", sourceId: "chosen", remote }] });
+});
+
 it("saves a stream that already names a library path by that path", async () => {
   stop = listenToPocket();
   say([]);
@@ -163,7 +172,7 @@ it("shows how much of a film has come and why another one failed", async () => {
   expect(host.textContent).toContain("Downloading");
   expect(host.textContent).toContain("This device cannot play this file.");
   await press("Try again");
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Sintel.mp4" }] });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Sintel.mp4", again: true }] });
 });
 
 it("keeps only the queue: a finished film is in the library, and one that is coming is dropped at once", async () => {
@@ -236,10 +245,66 @@ it("waits for Wi-Fi in words and lets mobile data be allowed", async () => {
   expect(host.querySelector<HTMLInputElement>(".dl-pocket-mobile input")!.checked).toBe(true);
 });
 
+it("tells what is coming from what only waits", async () => {
+  vi.useFakeTimers();
+  try {
+    const pills = () => [...host.querySelectorAll(".dl-row")].map((row) => row.querySelector(".dl-pill")!.textContent);
+    const show = (received: number) => render(<PocketSection onOpen={() => undefined} titles={[film({ id: "a", state: "loading", received }), film({ id: "b", state: "loading" }), film({ id: "c", state: "waiting" })]}/>);
+    await show(0);
+    expect(pills()).toEqual(["Waiting for the server", "Waiting for the server", "Waiting for the server"]);
+    await show(5000);
+    expect(pills()).toEqual(["Downloading", "Queued", "Queued"]);
+    await act(async () => { vi.advanceTimersByTime(20_000); });
+    expect(pills()).toEqual(["Waiting for the server", "Waiting for the server", "Waiting for the server"]);
+  } finally { vi.useRealTimers(); }
+});
+
+it("says how much room is left, where the queue is and where a place is chosen", async () => {
+  stop = listenToPocket();
+  act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail: { mobileAllowed: true, onMobile: false, free: 12_300_000_000 } })); });
+  await render(<PocketSection titles={[film({ state: "loading" })]} onOpen={() => undefined}/>);
+  expect(host.querySelector(".dl-pocket-free")!.textContent).toContain("Free for films: 12.3");
+});
+
+it("marks what is in the device: the file, the folders above it, the title and its episode", async () => {
+  stop = listenToPocket();
+  const marked = async (subject: HereSubject) => { await render(<HereMark {...subject}/>); return host.querySelector(".here-mark") !== null; };
+  say([episode(), film({ state: "loading" })]);
+  expect(await marked({ path: "Show/S01E01.mkv" })).toBe(true);
+  expect(await marked({ path: "Show" })).toBe(true);
+  expect(await marked({ type: "series", id: "tt-show" })).toBe(true);
+  expect(await marked({ type: "series", id: "tt-show", season: 1, episode: 1 })).toBe(true);
+  expect(await marked({ type: "series", id: "tt-show", season: 1, episode: 2 })).toBe(false);
+  expect(await marked({ path: "Films/Sintel.mp4" }), "still coming").toBe(false);
+  expect(await marked({ path: "--this-device--/Show" }), "the device's own library").toBe(false);
+  say([film({ remote: "lib/item" })]);
+  const card = { kind: "remote", key: "k", title: "Clip", provider: "jellyfin", libraryId: "lib", libraryName: "Films", itemId: "item", itemType: "movie", updatedAt: "2026-12-28T10:00:00Z" } as const;
+  expect(await marked(hereOf(card)), "a media server's film no catalogue knows").toBe(true);
+  expect(await marked(hereOf({ ...card, itemId: "other" }))).toBe(false);
+  say([]);
+  expect(host.querySelector(".here-mark")).toBeNull();
+  expect(await marked({ path: "Show" })).toBe(false);
+});
+
 it("opens Downloads without a server, and nothing else that needs one", () => {
   const pocket = { role: "user" as const, child: true, childCatalogue: false, restricted: false, pocket: true };
   expect(viewAllowed("downloads", pocket)).toBe(true);
   expect(viewAllowed("home", pocket)).toBe(true);
   expect(viewAllowed("settings", pocket)).toBe(false);
   expect(viewAllowed("downloads", { ...pocket, pocket: false })).toBe(false);
+});
+
+it("lists the shows kept by themselves, also with nothing saved, and stops one", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  stop = listenToPocket();
+  await act(async () => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-next", { detail: [{ id: "tt-show", title: "Show", count: 3 }] })); });
+  await render(<PocketSection titles={[]} onOpen={() => undefined}/>);
+  expect(host.querySelector(".dl-pocket-shows")?.textContent).toBe("ShowNext episodes: 3");
+  await press("Stop keeping Show");
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "nextOff", id: "tt-show" });
+});
+
+it("removes picked shows and films of the device, each title once", () => {
+  const titles = [film(), episode({ id: "2", path: "Show/Season 01/a.mp4" }), episode({ id: "3", path: "Show/Season 01/b.mp4" }), film({ id: "4", path: "Show 2/a.mp4" })];
+  expect(pocketTitlesUnder(titles, ["--this-device--/Show", "--this-device--/Show/Season 01/a.mp4", "Films/Sintel.mp4"]).map(({ id }) => id)).toEqual(["2", "3", "1"]);
 });
