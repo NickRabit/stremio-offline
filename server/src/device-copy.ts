@@ -28,6 +28,8 @@ export interface DeviceCopyOptions {
   audioLanguage?: string;
   secondAudioLanguage?: string;
   layout?: Mp4Layout;
+  /** The address itself names a playlist. A film that only turns out to be one could send FFmpeg to other files. */
+  playlist?: boolean;
 }
 
 export interface DeviceCopyPlayback {
@@ -211,7 +213,7 @@ const conversionArgs = (
 
 export function deviceCopyPlan(info: MediaInfo, options: DeviceCopyOptions = {}): DeviceCopyPlan {
   const container = containerOf(info);
-  if (!container || !playableVideo(info)) return { fit: "no" };
+  if (!container || container === "hls" && !options.playlist || !playableVideo(info)) return { fit: "no" };
 
   const track = wantedAudio(info, options);
   const direct = container === "mp4" && (
@@ -256,15 +258,15 @@ export function deviceCopyInput(
     | { kind: "local"; path: string }
     | { kind: "remote"; url: string; playlist?: boolean; playlistFlags?: readonly string[] },
 ): string[] {
+  const format = demuxer(info);
   if (input.kind === "local") {
-    const format = demuxer(info);
-    if (!format) return [];
+    if (!format || format === "hls") throw new Error("Not a file of its own.");
     return ["-f", format, "-protocol_whitelist", "file,pipe", "-i", path.resolve(input.path)];
   }
   if (input.playlist) {
     return ["-protocol_whitelist", "http,tcp,crypto", ...(input.playlistFlags ?? []), "-i", input.url];
   }
-  return ["-i", input.url];
+  return [...(format && format !== "hls" ? ["-f", format] : []), "-i", input.url];
 }
 
 export function deviceCopyFilename(filename: string, plan: Pick<DeviceCopyPlan, "fit">): string {

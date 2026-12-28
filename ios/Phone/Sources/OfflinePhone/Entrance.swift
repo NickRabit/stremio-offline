@@ -62,8 +62,14 @@ public protocol Choices {
     private func keeper(_ client: Client, _ account: String) -> PocketKeeper? {
         if let keeper, keeper.server == client.address.base, keeper.account == account { return keeper.keeper }
         guard let made = pockets?(client, account) else { return nil }
+        keeper?.keeper.retire()
         keeper = (client.address.base, account, made)
         return made
+    }
+
+    private func retireKeeper() {
+        keeper?.keeper.retire()
+        keeper = nil
     }
 
     /// Starts, or asks again after the offline screen. A patient start waits for the server as long as it takes.
@@ -183,6 +189,7 @@ public protocol Choices {
     private func leave(_ client: Client, _ mine: Int) async {
         place = .opening
         choices["pocket"] = nil
+        retireKeeper()
         let base = client.address.base
         var remaining: Int?
         do {
@@ -358,8 +365,10 @@ public protocol Choices {
         let info = await serverInfo(for: client.address, mine: mine)
         guard mine == turn else { return }
         // A child's account may save nothing, so it has nothing here either.
-        let keeper = account.isChild ? nil : keeper(client, account.name)
-        choices["pocket"] = keeper == nil ? nil : account.name
+        let owner = account.raw["id"].text ?? account.name
+        let keeper = account.isChild ? nil : keeper(client, owner)
+        if keeper == nil { retireKeeper() }
+        choices["pocket"] = keeper == nil ? nil : owner
         let session = Session(client, account, texts, restricted: info.restricted, recoveryLeft: recoveryLeft, serverInfo: info, keeper: keeper)
         session.use(webMemory)
         await session.readPreferences()

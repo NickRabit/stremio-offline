@@ -1658,7 +1658,7 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
               const updatedAt = watchedItemsOf(data)[key]?.updatedAt;
               return typeof updatedAt === "string" && Date.parse(updatedAt) >= operation.at.getTime();
             });
-            if (newer) {
+            if (newer || Date.parse(data.watchHistoryClearedAt ?? "") >= operation.at.getTime()) {
               results[operation.index] = { id, outcome: "older" };
               continue;
             }
@@ -1857,8 +1857,10 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
       const newer = timeOf(data.watchHistoryClearedAt) >= atMs
         || [...keys].some((key) => timeOf(all[key]?.updatedAt) >= atMs)
         || [...markerIds].some((id) => timeOf(markers[id]?.updatedAt) >= atMs)
-        || watchedKeys.some((key) => watchedItemsOf(data)[key]?.played === 0
-          && timeOf(watchedItemsOf(data)[key]?.updatedAt) >= atMs);
+        || watchedKeys.some((key) => {
+          const row = watchedItemsOf(data)[key];
+          return row?.played === 0 ? timeOf(row.updatedAt) >= atMs : prepared.markUnwatched && timeOf(row?.updatedAt) > atMs;
+        });
       if (newer) return { keys: new Set(), outcome: "older" };
     }
     // Forgetting either key forgets the title: every row standing for it goes, and every

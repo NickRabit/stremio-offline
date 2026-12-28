@@ -35,10 +35,14 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var looking: Set<String> = []
     @ObservationIgnored private var later: Task<Void, Never>?
     @ObservationIgnored private var recent: [String: Data] = [:]
+    @ObservationIgnored private var turn: Int
+    @ObservationIgnored private var retired = false
 
     /// Left free for the system and the person's own things.
     public static let spare = 1 << 30
     private static let handedLimit = 30
+    /// How many seconds a file may miss without a second look.
+    private static let slack = 20.0
     /// How many people of a title are kept.
     private static let faces = 14
     /// How long to wait before a server that did not answer is asked again.
@@ -54,6 +58,7 @@ public enum PocketNews: Sendable {
     public init(_ client: Client, _ store: PocketStore, carrier: PocketCarrier, look: @escaping (URL) async -> PocketLook?,
                 room: @escaping () -> Int, now: @escaping () -> Date = { Date() }) {
         (self.client, self.store, self.carrier, self.look, self.room, self.now) = (client, store, carrier, look, room, now)
+        turn = client.cookiesTurn
         titles = store.titles
         carrier.told = { [weak self] id, news in self?.heard(id, news) }
     }
@@ -172,6 +177,7 @@ public enum PocketNews: Sendable {
     }
 
     public func pump() async {
+        guard !retired else { return }
         if pumping {
             pumpAgain = true
             return
@@ -249,7 +255,8 @@ public enum PocketNews: Sendable {
                 }
                 put(placed.title)
                 guard let request = request(for: placed.title) else {
-                    await automatic(asked.id, "err.downloadIncomplete")
+                    await waiting(asked.id)
+                    away = true
                     continue
                 }
                 hand(placed.title.id, request, resume: false)
@@ -264,6 +271,9 @@ public enum PocketNews: Sendable {
                 fail(asked.id, "err.noMatchingSource")
             } catch is Gone {
                 continue
+            } catch where error is Stranger || error is CancellationError {
+                await waiting(asked.id)
+                away = true
             } catch {
                 let reason = (error as? ApiError)?.key.nonEmpty ?? "err.downloadIncomplete"
                 await automatic(asked.id, reason)
@@ -280,7 +290,7 @@ public enum PocketNews: Sendable {
     }
 
     private func askLater() {
-        guard later == nil else { return }
+        guard later == nil, !retired else { return }
         later = Task { [weak self] in
             try? await Task.sleep(for: Self.pause)
             guard !Task.isCancelled, let self else { return }
@@ -301,7 +311,10 @@ public enum PocketNews: Sendable {
         title["resume"] = .null
         title.state = .loading
         put(title)
-        guard let request = request(for: title) else { return true }
+        guard let request = request(for: title) else {
+            await waiting(title.id)
+            return nil
+        }
         if fits(title) {
             hand(title.id, request, resume: true)
             return false
@@ -322,7 +335,7 @@ public enum PocketNews: Sendable {
     }
 
     private func request(for title: PocketTitle) -> URLRequest? {
-        guard let address = title["ticket"]["url"].text else { return nil }
+        guard !retired, client.cookiesTurn == turn, let address = title["ticket"]["url"].text else { return nil }
         let full = address.hasPrefix("/") ? client.address.base + address : address
         guard let url = URL(string: full) else { return nil }
         var request = URLRequest(url: url)
@@ -364,7 +377,7 @@ public enum PocketNews: Sendable {
             let profile = title["wish"]["profile"]
             let answer: JSON
             do {
-                answer = try await client.json("/api/device-source", [
+                answer = try await ask("/api/device-source", [
                     "type": title["wish"]["type"], "videoId": title["wish"]["videoId"], "profile": profile,
                 ], timeout: 100)
             } catch let error as ApiError where error.status == 404 {
@@ -391,7 +404,7 @@ public enum PocketNews: Sendable {
         guard alive(title.id) else { throw Gone() }
         let sourceId = draft.source["sourceId"].words
         let name = draft.trail.last?["label"].text ?? draft.title.name
-        let ticket = try await client.json("/api/device-download", [
+        let ticket = try await ask("/api/device-download", [
             "sourceId": .string(sourceId), "title": .string(name), "fit": "apple",
         ], timeout: 100)
         guard alive(title.id) else { throw Gone() }
@@ -419,17 +432,17 @@ public enum PocketNews: Sendable {
                          about: try await about(catalogueIdentity(title, trail: trail, meta: meta), meta: meta))
         }
         let trail = try await self.trail(to: title.path)
-        let source = try await client.json("/api/library/source", ["path": .string(title.path)])
+        let source = try await ask("/api/library/source", ["path": .string(title.path)])
         let asking = "?path=" + Self.encoded(title.path)
-        let identity = (try? await client.json("/api/library/identity" + asking))?.with("suggestion", .null) ?? .null
-        let gallery = (try? await client.json("/api/library/gallery" + asking)) ?? ["images": []]
+        let identity = (try? await ask("/api/library/identity" + asking))?.with("suggestion", .null) ?? .null
+        let gallery = (try? await ask("/api/library/gallery" + asking)) ?? ["images": []]
         return Draft(title: title, trail: trail, source: source, inputs: source["subtitles"].items, identity: identity,
                      gallery: gallery, libraryId: libraryId(of: title.path), about: try await about(identity))
     }
 
     /// An add-on that has no subtitles must not stand in the way of the film.
     private func listedSubtitles(_ request: JSON) async throws -> [JSON] {
-        do { return try await client.json("/api/subtitles" + Self.parts(request["type"].words, request["videoId"].text ?? request["id"].words)).items }
+        do { return try await ask("/api/subtitles" + Self.parts(request["type"].words, request["videoId"].text ?? request["id"].words)).items }
         catch let error as ApiError where error.isAway { throw error }
         catch { return [] }
     }
@@ -473,9 +486,10 @@ public enum PocketNews: Sendable {
     }
 
     /// Fetches the pictures the rows name and points the rows at them.
-    private func pictured(_ prepared: PocketTitle) async -> Prepared {
+    private func pictured(_ prepared: PocketTitle, from first: Int = 0) async -> Prepared {
         var title = prepared
         let assets = Assets()
+        assets.number = first
         title["lacks"] = .null
         func saved(_ row: JSON, addresses: Bool = false) async -> JSON {
             switch row {
@@ -543,7 +557,7 @@ public enum PocketNews: Sendable {
     private func subtitle(_ address: String) async throws -> Data? {
         for _ in 0..<2 {
             do {
-                let data = try await client.data(address)
+                let data = try await bytes(address)
                 if !data.isEmpty { return data }
             } catch let error as ApiError where error.isAway {
                 throw error
@@ -559,7 +573,7 @@ public enum PocketNews: Sendable {
         let season = identity["parsed"]["season"].int ?? bound["season"].int, episode = identity["parsed"]["episode"].int ?? bound["episode"].int
         let language = store.read("settings")["uiLanguage"].text.map { "?language=" + Self.encoded($0) } ?? ""
         func asked(_ address: String) async throws -> JSON {
-            do { return try await client.json(address + language) }
+            do { return try await ask(address + language) }
             catch let error as ApiError where error.isAway { throw error }
             catch { return .null }
         }
@@ -588,7 +602,14 @@ public enum PocketNews: Sendable {
 
     /// Pictures the server did not have yet when a title was saved are asked for again.
     private func mend() async {
-        defer { recent = [:] }
+        var mended = false
+        defer {
+            recent = [:]
+            if mended {
+                _ = store.sweep()
+                titles = store.titles
+            }
+        }
         for title in titles where title.isReady && (title["about"].isNull || title["lacks"].isTrue && (title["mended"].int ?? 0) < 3) {
             var fresh = title
             fresh["mended"] = .number(Double((title["mended"].int ?? 0) + 1))
@@ -598,17 +619,26 @@ public enum PocketNews: Sendable {
             } else {
                 guard let trail = try? await trail(to: title.path) else { continue }
                 fresh["trail"] = .array(trail)
-                if let gallery = try? await client.json("/api/library/gallery?path=" + Self.encoded(title.path)) { fresh["gallery"] = gallery }
+                if let gallery = try? await ask("/api/library/gallery?path=" + Self.encoded(title.path)) { fresh["gallery"] = gallery }
             }
             guard let about = try? await about(fresh["identity"]) else { continue }
             fresh["about"] = about
             fresh["trail"] = .array(fresh.trail.enumerated().map { at, row in
                 at == fresh.trail.count - 1 ? row.with("size", .number(Double(title.size))) : row
             })
-            let placed = await pictured(fresh)
+            // New pictures take new names, so the old ones serve until the record names the new.
+            let old = store.pictures(of: title)
+            let placed = await pictured(fresh, from: (old.max() ?? -1) + 1)
             guard store.title(title.id)?.isReady == true, let place = try? store.prepare(title.id) else { continue }
-            for (name, bytes) in placed.files { try? bytes.write(to: place.appending(path: name), options: .atomic) }
+            guard store.pictures(of: placed.title).count >= old.count,
+                  placed.files.allSatisfy({ name, bytes in (try? bytes.write(to: place.appending(path: name), options: .atomic)) != nil }) else {
+                var same = title
+                same["mended"] = fresh["mended"]
+                put(same)
+                continue
+            }
             put(placed.title)
+            mended = true
         }
     }
 
@@ -621,7 +651,7 @@ public enum PocketNews: Sendable {
     }
 
     private func picture(_ address: String) async -> Data? {
-        if address.hasPrefix("/") { return try? await client.data(address, timeout: 40) }
+        if address.hasPrefix("/") { return try? await bytes(address, timeout: 40) }
         guard let url = URL(string: address), url.scheme == "http" || url.scheme == "https",
               let (data, answer) = try? await Self.pictures.data(from: url),
               (answer as? HTTPURLResponse)?.statusCode == 200 else { return nil }
@@ -661,6 +691,9 @@ public enum PocketNews: Sendable {
         } catch let error as ApiError {
             fail(placeholder.id, error.key.nonEmpty ?? "err.libraryUnavailable")
             return false
+        } catch where error is Stranger || error is CancellationError {
+            await waiting(placeholder.id)
+            return false
         } catch {
             fail(placeholder.id, "err.libraryUnavailable")
             return false
@@ -673,7 +706,7 @@ public enum PocketNews: Sendable {
         var total = 0
         repeat {
             let query = "limit=120&skip=\(skip)&path=" + Self.encoded(path)
-            let page = try await client.json("/api/library/browse?" + query)
+            let page = try await ask("/api/library/browse?" + query)
             let items = page["items"].items
             total = page["total"].int ?? 0
             for row in items {
@@ -699,7 +732,7 @@ public enum PocketNews: Sendable {
             let own = parts[...depth].joined(separator: "/")
             var skip = 0
             while true {
-                let page = try await client.json("/api/library/browse?limit=120&skip=\(skip)" + (parent.isEmpty ? "" : "&path=" + Self.encoded(parent)))
+                let page = try await ask("/api/library/browse?limit=120&skip=\(skip)" + (parent.isEmpty ? "" : "&path=" + Self.encoded(parent)))
                 if var row = page["items"].items.first(where: { $0["path"].string == own }) {
                     if row["kind"].string == "folder", let known = row["knownCount"].int ?? row["fileCount"].int {
                         row = row.with("knownCount", .number(Double(known)))
@@ -717,7 +750,7 @@ public enum PocketNews: Sendable {
     private func catalogueMeta(_ request: JSON) async throws -> JSON {
         guard let id = request["id"].text else { return .null }
         let type = request["type"].text ?? "movie"
-        do { return try await client.json("/api/meta" + Self.parts(type, id)) }
+        do { return try await ask("/api/meta" + Self.parts(type, id)) }
         catch let error as ApiError where error.isAway { throw error }
         catch { return .null }
     }
@@ -940,15 +973,29 @@ public enum PocketNews: Sendable {
     private func check(_ id: String) async {
         guard let title = store.title(id), looking.insert(id).inserted else { return }
         defer { looking.remove(id) }
-        let found = await look(store.file(title))
+        let file = store.file(title)
+        let whole = await Task.detached { PocketFile.isWhole(file) }.value
+        guard store.title(id) != nil else { return }
+        guard whole else {
+            try? FileManager.default.removeItem(at: file)
+            return await automatic(id, "err.downloadIncomplete")
+        }
+        let found = await look(file)
         guard store.title(id) != nil else { return }
         guard let found, found.playable else {
             try? FileManager.default.removeItem(at: store.file(title))
             return fail(id, "err.pocketUnplayable")
         }
         let promised = title["promised"].double ?? 0
-        guard promised <= 0 || found.duration >= promised * 0.97 else {
-            try? FileManager.default.removeItem(at: store.file(title))
+        let short = promised - found.duration
+        // Some files say they are a little longer than they are, and such a one comes as long the second time.
+        let expected = promised <= 0 || short <= promised * 0.03
+            && (short <= Self.slack || abs((title["measured"].double ?? 0) - found.duration) < 2)
+        guard expected else {
+            try? FileManager.default.removeItem(at: file)
+            var again = title
+            again["measured"] = .number(found.duration)
+            put(again)
             return await automatic(id, "err.downloadIncomplete")
         }
         var ready = title
@@ -974,6 +1021,7 @@ public enum PocketNews: Sendable {
         ready["tries"] = .null
         ready["renewed"] = .null
         ready["resume"] = .null
+        ready["measured"] = .null
         received[id] = nil
         active.remove(id)
         put(ready)
@@ -1024,7 +1072,7 @@ public enum PocketNews: Sendable {
             }
             at += batch.count
             do {
-                let answer = try await client.json("/api/progress/offline", ["events": .array(batch)])
+                let answer = try await ask("/api/progress/offline", ["events": .array(batch)])
                 let answered = Set(answer["results"].items.compactMap { $0["id"].text })
                 store.change("events") { rows in
                     .array(rows.items.filter { !answered.contains($0["id"].words) })
@@ -1053,9 +1101,10 @@ public enum PocketNews: Sendable {
         let key = title.progressKey
         var rows: [JSON] = []
         for asked in Set([key, "file:" + title.path]) {
-            if let row = try? await client.json("/api/progress/" + Self.encoded(asked)), !row.isNull { rows.append(row) }
+            if let row = try? await ask("/api/progress/" + Self.encoded(asked)), !row.isNull { rows.append(row) }
         }
-        guard let row = rows.max(by: { $0["updatedAt"].words < $1["updatedAt"].words }) else { return }
+        guard store.title(title.id)?.isReady == true,
+              let row = rows.max(by: { $0["updatedAt"].words < $1["updatedAt"].words }) else { return }
         store.change("progress") { rows in
             let known = rows.isObject ? rows : .object([:])
             return row["updatedAt"].words > known[key]["updatedAt"].words ? known.with(key, row.with("key", .string(key))) : known
@@ -1064,18 +1113,52 @@ public enum PocketNews: Sendable {
 
     /// The account and what surrounds the films. Read whenever the server is there.
     public func readServer() async throws {
-        let account = try await client.me()
+        let account = try await ask("/api/auth/me")
+        guard mine(account) else { throw Stranger() }
         store.write("account", account)
-        store.write("settings", try await client.settings())
-        store.write("libraries", try await client.json("/api/libraries"))
+        store.forgetReplaced(by: account)
+        store.write("settings", try await ask("/api/settings"))
+        store.write("libraries", try await ask("/api/libraries"))
         for name in ["languages", "views"] {
-            if let value = try? await client.json("/api/" + name) { store.write(name, value) }
+            if let value = try? await ask("/api/" + name) { store.write(name, value) }
         }
     }
 
     // MARK: Helpers
 
     private struct Gone: Error {}
+    /// Somebody else is signed in now, and this device's things of one account are none of theirs.
+    private struct Stranger: Error {}
+
+    /// Another account came. What the system already carries still arrives, nothing new is asked for.
+    public func retire() {
+        retired = true
+        later?.cancel()
+        later = nil
+    }
+
+    private func mine(_ account: JSON) -> Bool {
+        let known = store.read("account")["id"]
+        return known.isNull || known == account["id"]
+    }
+
+    /// The session cookie belongs to whoever is signed in, so after every change of it the server is asked who that is.
+    private func session() async throws -> Int {
+        guard !retired else { throw Stranger() }
+        let now = client.cookiesTurn
+        guard now != turn else { return now }
+        guard mine(try await client.json("/api/auth/me", turn: now)), !retired else { throw Stranger() }
+        turn = now
+        return now
+    }
+
+    private func ask(_ path: String, _ body: JSON? = nil, timeout: TimeInterval = 20) async throws -> JSON {
+        try await client.json(path, body, timeout: timeout, turn: try await session())
+    }
+
+    private func bytes(_ path: String, timeout: TimeInterval = 20) async throws -> Data {
+        try await client.data(path, timeout: timeout, turn: try await session())
+    }
 
     private func alive(_ id: String) -> Bool { store.title(id) != nil }
 

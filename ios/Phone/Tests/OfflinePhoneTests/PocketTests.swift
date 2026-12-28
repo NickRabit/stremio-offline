@@ -188,6 +188,9 @@ final class PocketTests: XCTestCase {
         // A second viewing does not take the finished one back.
         _ = ask("POST", "/api/progress", ["key": "movie:tt1", "position": 40, "duration": 100])
         XCTAssertEqual(store.read("events").items.map { $0["body"]["position"] }, [97, 40])
+        // The credits tell the end several times, a second end is a second play.
+        for position in [96, 98] { _ = ask("POST", "/api/progress", ["key": "movie:tt1", "position": .number(Double(position)), "duration": 100]) }
+        XCTAssertEqual(store.read("events").items.map { $0["body"]["position"] }, [97, 98])
     }
 
     func testTrackingTurnedOffKeepsNothing() throws {

@@ -824,7 +824,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .bulk-strategy strong,.bulk-strategy small{display:block;overflow-wrap:anywhere}
 .bulk-strategy label>span{min-width:0}
 .bulk-strategy strong{font-size:12px}
-.save-place label{align-items:center}.save-place input{margin-top:0}
+.bulk-strategy label:not(:has(small)){align-items:center}.bulk-strategy label:not(:has(small)) input{margin-top:0}
 .bulk-strategy small{margin-top:4px;color:var(--muted);font-size:10px;font-weight:400;line-height:1.4}
 .bulk-sources{display:grid;gap:6px;margin:0;padding:0;border:0}
 .bulk-sources legend{padding:0;font-size:11px;font-weight:700}

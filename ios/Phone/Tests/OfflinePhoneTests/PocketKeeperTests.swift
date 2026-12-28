@@ -561,6 +561,99 @@ final class PocketKeeperTests: XCTestCase {
         ["kind": "catalogue", "type": "movie", "id": "tt1", "videoId": "tt1", "title": .string(title), "year": "1995", "sourceId": .string(source)]
     }
 
+    private func box(_ name: String, _ size: Int, body: Int? = nil) -> Data {
+        var data = Data([UInt8(size >> 24 & 255), UInt8(size >> 16 & 255), UInt8(size >> 8 & 255), UInt8(size & 255)] + Array(name.utf8))
+        data.append(Data(count: body ?? size - 8))
+        return data
+    }
+
+    func testAFileCutOffOnItsWayIsNotWholeWhateverItSaysAboutItself() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appending(path: "film.mp4")
+        func whole(_ data: Data) throws -> Bool { try data.write(to: file); return PocketFile.isWhole(file) }
+        let head = box("ftyp", 24) + box("moov", 40)
+        XCTAssertTrue(try whole(head + box("mdat", 100)))
+        XCTAssertFalse(try whole(head + box("mdat", 100, body: 60)))
+        XCTAssertTrue(try whole(head + box("moof", 30) + box("mdat", 50) + box("moof", 30) + box("mdat", 50)))
+        XCTAssertFalse(try whole(head + box("moof", 30) + box("mdat", 50) + box("moof", 30, body: 10)))
+        XCTAssertTrue(try whole(head + box("mdat", 0, body: 60)))
+        let large = Data([0, 0, 0, 1] + Array("mdat".utf8) + [0, 0, 0, 0, 0, 0, 0, 80])
+        XCTAssertTrue(try whole(head + large + Data(count: 64)))
+        XCTAssertFalse(try whole(head + large + Data(count: 60)))
+    }
+
+    func testALongFilmThatMissesAMinuteIsFetchedOnceMoreAndTakenWhenItIsTheSame() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": true, "size": 100, "duration": 6000, "texts": [], "playback": ["duration": 6000]], status: 201)
+        let keeper = keeper(store, server, carrier, look: { _ in PocketLook(playable: true, duration: 5940, texts: []) })
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the first transfer") { carrier.handed.count == 1 }
+        carrier.arrive(carrier.handed[0].id, Data(count: 100))
+        await until("the second transfer") { carrier.handed.count == 2 }
+        carrier.arrive(carrier.handed[1].id, Data(count: 100))
+        await until("it is taken") { keeper.titles.first?.isReady == true }
+    }
+
+    func testNothingIsAskedForOrToldInTheNameOfAnotherAccount() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        store.write("account", ["id": "ada-1", "username": "ada"])
+        store.write("events", [["id": "e1", "kind": "progress", "key": "movie:tt1", "at": "2026-01-01T00:00:00.000Z", "body": [:]]])
+        server.on("GET /api/auth/me", ["id": "bob-1", "username": "bob"])
+        server.on("POST /api/progress/offline", ["results": [["id": "e1", "outcome": "applied"]]])
+        let client = makeClient(server)
+        let keeper = PocketKeeper(client, store, carrier: carrier, look: { _ in nil }, room: { PocketKeeper.spare + 10_000 })
+        client.forgetSession()
+        await keeper.meet()
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the queue went round") { server.lines.filter { $0.contains("/api/auth/me") }.count >= 2 }
+        XCTAssertTrue(server.lines.allSatisfy { $0.contains("/api/auth/me") }, "\(server.lines)")
+        XCTAssertEqual(store.read("events").items.count, 1)
+        XCTAssertEqual(store.read("account")["id"], "ada-1")
+        XCTAssertEqual(keeper.titles.first?.state, .waiting)
+        keeper.retire()
+    }
+
+    func testANewAccountOfTheSameNameTakesTheOldOnesPlace() throws {
+        let old = PocketStore(root, server: "http://tv.test:8090", account: "ada-1"), other = PocketStore(root, server: "http://tv.test:8090", account: "bob-1")
+        for (store, id, name) in [(old, "ada-1", "ada"), (other, "bob-1", "bob")] {
+            store.put(PocketTitle(path: "Film.mp4", addedAt: "2026-01-01T00:00:00.000Z"))
+            store.forgetReplaced(by: ["id": .string(id), "username": .string(name)])
+        }
+        let new = PocketStore(root, server: "http://tv.test:8090", account: "ada-2")
+        XCTAssertTrue(new.titles.isEmpty)
+        new.forgetReplaced(by: ["id": "ada-2", "username": "ada"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.folder.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: other.folder.path))
+    }
+
+    func testAMendThatFindsLessKeepsThePicturesThatAreHere() async throws {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("GET /api/auth/me", ["id": "ada-1", "username": "ada"])
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        server.on("GET /api/libraries", [])
+        server.on("GET /api/image/wide", { _ in Reply(status: 404, body: Data()) })
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the transfer") { carrier.handed.count == 1 }
+        carrier.arrive(carrier.handed[0].id, Data(count: 100))
+        await until("ready") { keeper.titles.first?.isReady == true }
+        let poster = try XCTUnwrap(keeper.titles.first?.item["poster"].text)
+
+        server.on("GET /api/image/poster", { _ in Reply(status: 404, body: Data()) })
+        await keeper.meet()
+        XCTAssertEqual(keeper.titles.first?.item["poster"].text, poster)
+        server.on("GET /api/image/poster", { _ in Reply(body: Data([7])) })
+        server.on("GET /api/image/wide", { _ in Reply(body: Data([8])) })
+        await keeper.meet()
+        let title = try XCTUnwrap(keeper.titles.first)
+        XCTAssertNotEqual(title.item["poster"].text, poster)
+        XCTAssertNotNil(title.item["wide"].text)
+        XCTAssertFalse(title["lacks"].isTrue)
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: store.folder(of: title.id).path).filter { $0.hasPrefix("picture-") }.count, 2)
+    }
+
     func testAFilmIsKeptOnceWhateverSourceItComesFromAndAnotherSourceReplacesAFailedOne() async {
         let store = store(), carrier = Carrier(), server = FakeServer()
         let keeper = keeper(store, server, carrier)

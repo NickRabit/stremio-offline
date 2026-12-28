@@ -80,8 +80,9 @@ test("HEVC accepts eight and ten-bit 4:2:0 but refuses profile 5 Dolby Vision", 
 
 test("only the four phone containers are admitted", () => {
   for (const container of ["mov,mp4,m4a,3gp,3g2,mj2", "matroska,webm", "mpegts", "hls"]) {
-    assert.notEqual(deviceCopyPlan(info({ container }), {}).fit, "no", container);
+    assert.notEqual(deviceCopyPlan(info({ container }), { playlist: container === "hls" }).fit, "no", container);
   }
+  assert.deepEqual(deviceCopyPlan(info({ container: "hls" }), {}), { fit: "no" }, "a playlist under the name of a film");
   for (const container of ["avi", "flv", "ogg", ""]) {
     assert.deepEqual(deviceCopyPlan(info({ container }), {}), { fit: "no" }, container);
   }
@@ -98,7 +99,7 @@ test("HEVC becomes hvc1, split MP4s convert, and transport or playlist sources n
   assert.equal(deviceCopyPlan(info(), { layout: "split" }).fit, "convert");
   assert.equal(deviceCopyPlan(info({ container: "matroska,webm" }), {}).fit, "convert");
   assert.equal(deviceCopyPlan(info({ container: "mpegts" }), {}).fit, "convert");
-  assert.equal(deviceCopyPlan(info({ container: "hls" }), {}).fit, "convert");
+  assert.equal(deviceCopyPlan(info({ container: "hls" }), { playlist: true }).fit, "convert");
 });
 
 test("Dolby Vision and possible enhancement units are copied without their RPUs", () => {
@@ -191,7 +192,7 @@ test("an HLS master uses the probed rendition and text subtitles keep their orde
       { index: 2, codec: "ass", language: "de" },
     ],
     variant: { video: 4, audio: 5 },
-  }), {}));
+  }), { playlist: true }));
   assert.deepEqual(plan.args.slice(0, 6), ["-map", "0:4", "-map", "0:5", "-c:v", "copy"]);
   assert.deepEqual(plan.texts, [
     { index: 1, lang: "cs", title: "Czech", forced: true },
@@ -217,6 +218,9 @@ test("local conversion input is absolute, pinned by demuxer, and has no network 
   assert.deepEqual(args, [
     "-f", "matroska", "-protocol_whitelist", "file,pipe", "-i", "/library/Show/Episode.mkv",
   ]);
+  assert.throws(() => deviceCopyInput(info({ container: "hls" }), { kind: "local", path: "/library/Film.mkv" }));
+  assert.deepEqual(deviceCopyInput(info({ container: "matroska,webm" }), { kind: "remote", url: "http://127.0.0.1/api/media/1" }),
+    ["-f", "matroska", "-i", "http://127.0.0.1/api/media/1"]);
   assert.deepEqual(deviceCopyInput(info({ container: "hls" }), {
     kind: "remote",
     url: "http://127.0.0.1/internal.m3u8",

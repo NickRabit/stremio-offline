@@ -61,6 +61,7 @@ const mount = async (options: {
     operation: string;
   }) => Promise<RulesProfileResolution>;
   sourceDeadlineMs?: number;
+  deviceInput?: (stream: StreamItem) => string;
   remoteLibraries?: Array<{ id: string; remoteUuid?: string }>;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-device-"));
@@ -123,7 +124,7 @@ const mount = async (options: {
       layout: (stream: StreamItem, signal?: AbortSignal) => options.layout
         ? options.layout(stream, signal)
         : Promise.resolve("ordinary" as const),
-      deviceInput: (stream: StreamItem) => stream.url ?? "",
+      deviceInput: (stream: StreamItem) => options.deviceInput?.(stream) ?? stream.url ?? "",
     },
     probeMedia: (input: string, signal?: AbortSignal) => options.localProbe
       ? options.localProbe(input, signal)
@@ -724,6 +725,59 @@ process.stdout.write("converted");
   assert.equal(args[args.indexOf("-c:s") + 1], "mov_text");
   assert.ok(args.includes("language=cs"));
   assert.equal(args.at(-1), "pipe:1");
+});
+
+test("a media server's own original is looked at and converted through an entry bound to the account", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "device-remote-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const ffmpeg = path.join(directory, "ffmpeg");
+  await writeFile(ffmpeg, `#!/usr/bin/env node
+process.stdout.write(process.argv.slice(2).join(" "));
+`, { mode: 0o755 });
+  const previous = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = ffmpeg;
+  t.after(() => { if (previous === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = previous; });
+
+  const sealed = sealRemoteContent({
+    provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "item-1",
+    connectionId: "mconn_00000000000000000000000000000000", libraryId: "rlib_00000000000000000000000000000000",
+    generation: 1, mediaSourceId: "v1",
+    owner: { userId: ADA_ID, sid: "sid-ada", expiresAt: Date.now() + 60_000, secretStamp: remoteSecretStamp("secret") },
+  });
+  const seen: string[] = [];
+  let allowed = true;
+  const harness = await mount({
+    source: { url: sealed, addonKey: "addon" },
+    inspect: async (stream) => { seen.push(mediaResources.path(stream)); return phoneMedia({ container: "matroska,webm" }); },
+    layout: async (stream) => { seen.push(mediaResources.path(stream)); return "unknown"; },
+    deviceInput: (stream) => mediaResources.path(stream),
+    download: async () => { if (!allowed) throw new MediaServerError("forbidden", "x"); },
+  });
+  t.after(harness.close);
+
+  const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
+  const body = await minted.json() as { url: string; converted: boolean };
+  assert.equal(minted.status, 201, JSON.stringify(body));
+  assert.equal(body.converted, true);
+  assert.equal(seen.length, 2);
+  assert.throws(() => mediaResources.get(seen[0]!.split("/").pop()!, undefined, "media", true), { status: 404 });
+
+  const words = await (await api(harness.base, body.url, { user: "ada" })).text();
+  const input = /-f matroska -i \/api\/media\/(\S+)/.exec(words);
+  assert.ok(input, words);
+  await settle();
+  assert.throws(() => mediaResources.get(input[1]!, undefined, "media", true), { status: 404 });
+
+  allowed = false;
+  assert.equal((await api(harness.base, body.url, { user: "ada" })).status, 404);
+});
+
+test("a film in the library that turns out to be a playlist is not converted", async (t) => {
+  const harness = await mount({ media: phoneMedia({ container: "hls" }) });
+  t.after(harness.close);
+  const response = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
+  assert.equal(response.status, 409);
+  assert.equal(harness.tickets.size, 0);
 });
 
 test("POST /api/device-source prefers the caller's own visible library copy", async (t) => {

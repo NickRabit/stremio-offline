@@ -1068,6 +1068,25 @@ test("POST /api/progress/offline clamps a future event to now and does not resto
   assert.equal(watchedItemsOf(harness.data(ALICE))[watchedItemKey("movie", "tt9", 0, 0)], undefined);
 });
 
+test("POST /api/progress/offline leaves what was finished or cleared after the event", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+  const film = watchedItemKey("movie", "tt9", 0, 0);
+  harness.data(ALICE).watched = { [film]: { played: 1, plays: 1, lastPlayed: ago(30), origin: "playback", updatedAt: ago(30) } };
+  const say = async (event: Record<string, unknown>) => (await (await api(harness.base, "/api/progress/offline", {
+    method: "POST", user: ALICE, body: { events: [{ id: "one", key: "movie:tt9", at: ago(60), ...event }] },
+  })).json() as { results: Array<{ outcome: string }> }).results[0]!.outcome;
+
+  assert.equal(await say({ kind: "forget", body: { unwatched: true } }), "older");
+  assert.equal(watchedItemsOf(harness.data(ALICE))[film]?.played, 1);
+
+  harness.data(ALICE).watched = {};
+  harness.data(ALICE).watchHistoryClearedAt = ago(30);
+  assert.equal(await say({ kind: "watched", body: { type: "movie", id: "tt9", scope: "title", watched: true } }), "older");
+  assert.equal(watchedItemsOf(harness.data(ALICE))[film], undefined);
+});
+
 test("GET /api/watched/title reads films through aliases and series with their marker", async (t) => {
   const harness = await mount();
   t.after(harness.close);

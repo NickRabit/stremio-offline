@@ -506,7 +506,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       <footer className="dialog-foot">
         {commitError
           ? <p className="login-error" role="alert">{commitError}{addedBeforeError > 0 && ` ${t("seriesBulk.partlyAdded", { count: addedBeforeError })}`}</p>
-          : <p className="identify-hint">{committing ? t("seriesBulk.adding", { done, total }) : t("seriesBulk.skipHint")}</p>}
+          : <p className="identify-hint">{committing ? t("seriesBulk.adding", { done, total }) : t(usingDevice ? "seriesBulk.skipHintDevice" : "seriesBulk.skipHint")}</p>}
         <button type="button" disabled={committing} onClick={close}>{t("common.cancel")}</button>
         <button type="button" className="primary" disabled={!canQueue} onClick={() => void commit()}>
           {usingDevice ? t("common.save") : t("seriesBulk.add", { count: counts.ready })}

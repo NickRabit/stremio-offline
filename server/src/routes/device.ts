@@ -71,6 +71,8 @@ export interface DeviceDeps extends RouteContext {
   trackMedia(owner: ResourceOwner, res: express.Response, resourceId?: string, subject?: { device?: boolean; addonKey?: string; libraryId?: string }): void;
 }
 
+const CLIENT_STALL_MS = 10 * 60_000;
+
 const pocketUnplayable = () => new AppError(
   "This source cannot be played on an iPhone or iPad.",
   "err.pocketUnplayable",
@@ -78,6 +80,17 @@ const pocketUnplayable = () => new AppError(
 );
 
 const noMatchingSource = () => new AppError("No matching source was found.", "err.noMatchingSource", 404);
+
+const fromMediaServer = async <T>(work: () => Promise<T>): Promise<T> => {
+  try {
+    return await work();
+  } catch (error) {
+    if (!isMediaServerError(error)) throw error;
+    const http = toHttpError(error);
+    http.cause = error;
+    throw http;
+  }
+};
 
 const abortable = <T>(promise: Promise<T>, signal: AbortSignal): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -119,6 +132,21 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     const owner = currentUser(req);
     if (owner && mayDownloadToDevice(owner)) return;
     throw new AppError("This account may not save to the device.", "err.downloadDeviceNotAllowed", 403);
+  };
+
+  /** What the phone would get. A media server's own original is read only through an entry bound to the account. */
+  const looked = async (stream: StreamItem, owner: ResourceOwner, signal?: AbortSignal) => {
+    const bound = isRemoteMediaStream(stream) ? mediaResources.mediaStream(stream, owner) : undefined;
+    const subject = bound?.stream ?? stream;
+    try {
+      const info = await playback.inspect(subject, signal).catch(() => undefined);
+      signal?.throwIfAborted();
+      const layout = info ? await playback.layout(subject, signal).catch(() => "unknown" as const) : "unknown";
+      signal?.throwIfAborted();
+      return { info, layout };
+    } finally {
+      if (bound) mediaResources.remove(bound.resourceId);
+    }
   };
 
   type FfmpegResponse = {
@@ -219,18 +247,14 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     if (client.signal.aborted) killOnAbort();
 
     child.stderr?.on("data", (chunk) => { stderr = `${stderr}${String(chunk)}`.slice(-2000); });
-    if (!local) {
-      stall = setInterval(() => {
-        if (res.writableNeedDrain) {
-          lastOutputAt = Date.now();
-          return;
-        }
-        if (Date.now() - lastOutputAt >= HLS_STALL_MS) child.kill("SIGKILL");
-      }, 1000);
-      stall.unref();
-      child.stdout?.on("data", () => { lastOutputAt = Date.now(); });
-      res.on("drain", () => { lastOutputAt = Date.now(); });
-    }
+    // A device that stopped taking the file, asleep or out of reach, must not hold a conversion for good.
+    stall = setInterval(() => {
+      const quiet = Date.now() - lastOutputAt;
+      if (res.writableNeedDrain ? quiet >= CLIENT_STALL_MS : !local && quiet >= HLS_STALL_MS) child.kill("SIGKILL");
+    }, 1000);
+    stall.unref();
+    child.stdout?.on("data", () => { lastOutputAt = Date.now(); });
+    res.on("drain", () => { lastOutputAt = Date.now(); });
     child.once("error", () => failed(stderr || "FFmpeg could not be started."));
     child.once("close", (code) => {
       if (settled) return;
@@ -304,23 +328,19 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         const hinted = stream.behaviorHints?.videoSize;
         sourceSize = typeof hinted === "number" && Number.isFinite(hinted) ? hinted : undefined;
         if (fit) {
+          let layout: Awaited<ReturnType<typeof looked>>["layout"];
           try {
-            copyInfo = await playback.inspect(stream, disconnect?.signal);
+            ({ info: copyInfo, layout } = await looked(stream, owner, disconnect?.signal));
           } catch (error) {
             if (disconnect?.signal.aborted) return;
-            copyInfo = undefined;
+            throw error;
           }
           if (!copyInfo) throw pocketUnplayable();
-          let layout: "split" | "ordinary" | "unknown" = "unknown";
-          try {
-            layout = await playback.layout(stream, disconnect?.signal);
-          } catch (error) {
-            if (disconnect?.signal.aborted) return;
-          }
           copyPlan = deviceCopyPlan(copyInfo, {
             audioLanguage: preferences!.audioLanguage,
             secondAudioLanguage: preferences!.secondAudioLanguage,
             layout,
+            playlist: isPlaylist(stream.url),
           });
           filename = deviceCopyFilename(filename, copyPlan);
           if (copyPlan.fit === "no") throw pocketUnplayable();
@@ -430,7 +450,15 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
           claim = mediaResources.claimInternal(stream, 24 * 60 * 60_000);
           input = proxiedPlaylistInput(internalUrl(claim.path), await playlistArgs("ffmpeg"));
         } else {
-          input = ["-i", playback.deviceInput(stream)];
+          let source = stream;
+          if (isRemoteMediaStream(stream)) {
+            // Asked again at hand-over, as for a file that goes out unchanged.
+            await fromMediaServer(() => mediaSources.authorize(stream, ticket.owner, undefined, { download: true }));
+            const bound = mediaResources.mediaStream(stream, ticket.owner);
+            source = bound.stream;
+            claim = { path: `/api/media/${bound.resourceId}`, release: () => mediaResources.remove(bound.resourceId) };
+          }
+          input = deviceCopyInput(ticket.copyInfo!, { kind: "remote", url: playback.deviceInput(source) });
         }
         if (expired()) {
           claim?.release();
@@ -503,19 +531,12 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       upstream = isRemoteMediaStream(stream)
         // A media server's own original leaves through the same scoped transport a playback of it
         // uses, and the range the browser asked for travels unchanged.
-        ? await (async () => {
-          try {
-            // Asked again at hand-over: a permission taken away between minting the ticket and
-            // asking for its bytes stops here.
-            await mediaSources.authorize(stream, ticket.owner, controller.signal, { download: true });
-            return await mediaSources.open(stream, ticket.owner, init, controller.signal, { download: true });
-          } catch (error) {
-            if (!isMediaServerError(error)) throw error;
-            const http = toHttpError(error);
-            http.cause = error;
-            throw http;
-          }
-        })()
+        ? await fromMediaServer(async () => {
+          // Asked again at hand-over: a permission taken away between minting the ticket and
+          // asking for its bytes stops here.
+          await mediaSources.authorize(stream, ticket.owner, controller.signal, { download: true });
+          return mediaSources.open(stream, ticket.owner, init, controller.signal, { download: true });
+        })
         : await safeFetch(stream.url!, { ...init, headers, signal: controller.signal });
     } finally { clearTimeout(headerTimeout); }
     if (!upstream.ok) { await upstream.body?.cancel(); throw new Error("Download source unavailable."); }
@@ -656,27 +677,22 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         }
 
         let info: ProbeMediaInfo | undefined;
+        let layout: Awaited<ReturnType<typeof looked>>["layout"] = "unknown";
         try {
-          info = await abortable(playback.inspect(stream, signal), signal);
+          ({ info, layout } = await abortable(looked(stream, owner, signal), signal));
         } catch (error) {
           if (signal.aborted) break;
-          info = undefined;
         }
         if (!info) {
           unsuitable += 1;
           tried.push("remoteDownload" in outcome ? `remote:${remoteDownloadKey(outcome.remoteDownload)}` : stream.url ?? "");
           continue;
         }
-        let layout: "split" | "ordinary" | "unknown" = "unknown";
-        try {
-          layout = await abortable(playback.layout(stream, signal), signal);
-        } catch (error) {
-          if (signal.aborted) break;
-        }
         const plan = deviceCopyPlan(info, {
           audioLanguage: preferences.audioLanguage,
           secondAudioLanguage: preferences.secondAudioLanguage,
           layout,
+          playlist: isPlaylist(stream.url ?? ""),
         });
         if (plan.fit === "no") {
           unsuitable += 1;

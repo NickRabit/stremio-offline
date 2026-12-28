@@ -8,8 +8,12 @@ public final class PocketStore: @unchecked Sendable {
     private let lock = NSRecursiveLock()
     private var known: [PocketTitle]?
     private var lists: [String: JSON] = [:]
+    private let root: URL
+    private let server: String
 
+    /// The account is known by its identifier: a name can be changed, or given to somebody else.
     public init(_ root: URL, server: String, account: String) {
+        (self.root, self.server) = (root, server)
         folder = root.appending(path: Self.name(server + "\n" + account), directoryHint: .isDirectory)
     }
 
@@ -67,6 +71,17 @@ public final class PocketStore: @unchecked Sendable {
         }
     }
 
+    /// Deletes what an account of the same name had here before the server replaced it. Nobody can sign in to it any more.
+    func forgetReplaced(by account: JSON) {
+        write("place", ["server": .string(server), "account": account["id"], "name": account["username"]])
+        let others = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? []
+        for other in others where other.lastPathComponent != folder.lastPathComponent {
+            guard let place = (try? Data(contentsOf: other.appending(path: "place.json"))).flatMap({ try? JSON(data: $0) }),
+                  place["server"].string == server, place["name"] == account["username"], !account["id"].isNull, place["account"] != account["id"] else { continue }
+            try? FileManager.default.removeItem(at: other)
+        }
+    }
+
     /// Deletes anything the account no longer has a record for. The record itself names every file allowed in its folder.
     public func sweep() -> Int {
         lock.withLock {
@@ -101,7 +116,7 @@ public final class PocketStore: @unchecked Sendable {
                         named.insert(file)
                     }
                 }
-                named.formUnion(pictureNames(in: title.record, id: title.id))
+                named.formUnion(pictures(of: title).map(PocketServer.pictureFile))
                 for inside in (try? manager.contentsOfDirectory(at: entry, includingPropertiesForKeys: nil)) ?? []
                 where !named.contains(inside.lastPathComponent) {
                     freed += remove(inside)
@@ -168,9 +183,10 @@ public final class PocketStore: @unchecked Sendable {
         one.addedAt == two.addedAt ? one.path.localizedStandardCompare(two.path) == .orderedAscending : one.addedAt > two.addedAt
     }
 
-    private func pictureNames(in value: JSON, id: String) -> Set<String> {
-        var names: Set<String> = []
-        let prefix = "/api/library/thumb?kept=\(id)-"
+    /// The numbers of the pictures the record of a title names.
+    func pictures(of title: PocketTitle) -> Set<Int> {
+        var names: Set<Int> = []
+        let prefix = "/api/library/thumb?kept=\(title.id)-"
         func walk(_ value: JSON) {
             switch value {
             case .object(let fields):
@@ -179,12 +195,12 @@ public final class PocketStore: @unchecked Sendable {
                 for child in rows { walk(child) }
             case .string(let address) where address.hasPrefix(prefix):
                 let suffix = address.dropFirst(prefix.count)
-                if let number = Int(suffix) { names.insert(PocketServer.pictureFile(number)) }
+                if let number = Int(suffix) { names.insert(number) }
             default:
                 break
             }
         }
-        walk(value)
+        walk(title.record)
         return names
     }
 

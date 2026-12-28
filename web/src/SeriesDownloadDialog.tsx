@@ -75,7 +75,7 @@ export function SavePlaceChoice({ place, onChange, serverAvailable }: {
     <div className="bulk-strategy save-place" role="radiogroup" aria-label={t("saveTarget.whereTo")}>
       <label className={place === "device" ? "selected" : ""}>
         <input type="radio" name="save-place" value="device" checked={place === "device"} onChange={() => onChange("device")}/>
-        <span><strong>{t("downloads.section.pocket")}</strong></span>
+        <span><strong>{t("saveTarget.thisDevice")}</strong></span>
       </label>
       {serverAvailable && <label className={place === "server" ? "selected" : ""}>
         <input type="radio" name="save-place" value="server" checked={place === "server"} onChange={() => onChange("server")}/>

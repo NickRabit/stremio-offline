@@ -322,9 +322,12 @@ public final class PocketServer: @unchecked Sendable {
         // The very beginning says nothing, as on the server.
         guard done || duration <= 0 || position >= 30 else { return }
         let key = key(asked), at = time
-        store.change("progress") { rows in
-            let row: JSON = done ? ["finished": true, "updatedAt": .string(at), "path": said["path"], "title": said["title"]] : said.with("key", .string(key)).with("final", .null).with("updatedAt", .string(at))
-            return (rows.isObject ? rows : .object([:])).with(key, row)
+        // What the server must hear is written first: the app can be closed between the two.
+        defer {
+            store.change("progress") { rows in
+                let row: JSON = done ? ["finished": true, "updatedAt": .string(at), "path": said["path"], "title": said["title"]] : said.with("key", .string(key)).with("final", .null).with("updatedAt", .string(at))
+                return (rows.isObject ? rows : .object([:])).with(key, row)
+            }
         }
         guard let title = store.titles.first(where: { $0.progressKey == key }) else { return later("progress", key: key, at: at, body: said) }
         // The pictures' addresses mean nothing outside this device, nor does the path of a title that came from a source.
@@ -336,24 +339,26 @@ public final class PocketServer: @unchecked Sendable {
     }
 
     private func forget(_ key: String, _ query: [String: String]) {
+        later("forget", key: store.titles.first { $0.progressKey == key }?.serverKey ?? key, at: time, body: ["unwatched": .bool(query["unwatched"] == "1"), "seen": .bool(query["seen"] == "1")])
         store.change("progress") { rows in
             guard case .object(var known) = rows else { return rows }
             if query["seen"] == "1" { known[key] = ["finished": true, "updatedAt": .string(time)] } else { known[key] = nil }
             return .object(known)
         }
-        later("forget", key: store.titles.first { $0.progressKey == key }?.serverKey ?? key, at: time, body: ["unwatched": .bool(query["unwatched"] == "1"), "seen": .bool(query["seen"] == "1")])
     }
 
     /// What the server hears about when it answers again. A newer place in the same title replaces the older one, a finished play stays.
     private func later(_ kind: String, key: String, at: String, body: JSON) {
         let position = body["position"].double ?? 0, duration = body["duration"].double ?? 0
         let finished = kind == "progress" && duration > 0 && position / duration > PocketServer.done
-        // The credits report the same play again and again.
-        let same = Self.stamp(now().addingTimeInterval(-max(duration, 60)))
+        let recent = Self.stamp(now().addingTimeInterval(-max(duration, 60)))
         store.change("events") { events in
+            let mine = { (event: JSON) in event["key"].string == key && event["kind"].string == "progress" }
+            // The credits report the same play again and again. A place in between belongs to a new one.
+            let last = events.items.last(where: mine), same = finished && last?["finished"].isTrue == true && (last?["at"].words ?? "") > recent
             let kept = events.items.filter { event in
-                guard kind == "progress", event["key"].string == key, event["kind"].string == "progress" else { return true }
-                return event["finished"].isTrue && !(finished && event["at"].words > same)
+                guard kind == "progress", mine(event) else { return true }
+                return event["finished"].isTrue && !(same && event["id"] == last?["id"])
             }
             return .array(kept + [["id": .string(UUID().uuidString), "kind": .string(kind), "key": .string(key), "at": .string(at), "body": body,
                                    "finished": .bool(finished)]])
@@ -394,17 +399,17 @@ public final class PocketServer: @unchecked Sendable {
             }
         }
         let at = time
-        store.change("progress") { rows in
-            var known = rows.fields ?? [:]
-            for title in marked { known[title.progressKey] = watched ? ["finished": true, "updatedAt": .string(at), "path": .string(title.path)] : nil }
-            return .object(known)
-        }
         // A title that came from a source has no folder on the server, only its place in the catalogue.
         var told: Set<String> = []
         for title in marked.isEmpty ? [nil] : marked.map(Optional.some) {
             let own = title.flatMap { $0.isCatalogue ? $0.subject : nil } ?? (type, id)
             guard told.insert(own.0 + ":" + own.1).inserted else { continue }
             later("watched", key: own.0 + ":" + own.1, at: at, body: said.with("type", .string(own.0)).with("id", .string(own.1)))
+        }
+        store.change("progress") { rows in
+            var known = rows.fields ?? [:]
+            for title in marked { known[title.progressKey] = watched ? ["finished": true, "updatedAt": .string(at), "path": .string(title.path)] : nil }
+            return .object(known)
         }
         return .json(self.watched(type, id))
     }

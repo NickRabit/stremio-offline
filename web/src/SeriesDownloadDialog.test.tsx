@@ -164,7 +164,7 @@ describe("SeriesDownloadDialog", () => {
     });
     expect(host.querySelector<HTMLInputElement>('input[name="save-place"][value="device"]')?.checked).toBe(true);
     expect(host.querySelector<HTMLInputElement>('input[name="save-place"][value="server"]')).not.toBeNull();
-    expect(host.querySelector('[role="radiogroup"][aria-label="Where to"]')?.textContent).toContain("In this device");
+    expect(host.querySelector('[role="radiogroup"][aria-label="Where to"]')?.textContent).toContain("This device");
     expect(host.querySelector('[role="radiogroup"][aria-label="Where to"]')?.textContent).toContain("Server library");
     expect(host.querySelector(".save-target-preview")).toBeNull();
     expect(selectedProfile()).toBe("device");
