@@ -236,6 +236,8 @@ public final class PlayerModel {
             }
         }
         guard let made else { return }
+        // The place comes from a longer version. At the very end this one would only count as seen.
+        let place = place < (made["duration"].double.flatMap { $0 > 0 ? $0 : nil } ?? .infinity) ? place : 0
         await order.keeper.describe(title: order.name, poster: order.poster, path: order.source.path, addonKey: order.source.addonKey)
         await order.keeper.begin(made["id"].words, at: place, now: clock())
         guard mine == turn, !closed else { return }

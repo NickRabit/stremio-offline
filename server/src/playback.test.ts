@@ -1651,6 +1651,9 @@ test("an MP4 split into many media boxes starts as a copy for a browser, at once
   assert.equal(started.mode, "remux");
   assert.deepEqual(spawned, [120]);
   assert.deepEqual(checked, ["https://cdn.example/episode.mp4"]);
+  await manager.start({ url: "https://cdn.example/episode.mp4" }, playCaps, { startTime: 1799 });
+  await manager.start({ url: "https://cdn.example/episode.mp4" }, playCaps, { startTime: 2400 });
+  assert.deepEqual(spawned, [120, 1798, 0], "a place past the end of this version starts it from the beginning");
   // A track change must not hand the broken file over after all.
   assert.equal(manager.directAllowed(manager.sessions.get(started.id)).ok, false);
 });
@@ -4260,10 +4263,10 @@ test("a direct play started from a resume point starts its subtitle reader there
     started = await manager.start(
       { url: "https://cdn.example/resume.mp4" },
       playCaps,
-      { startTime: Number.POSITIVE_INFINITY, subtitleLanguage: "en" },
+      { startTime: 4_000, subtitleLanguage: "en" },
     );
     while (!starts.length) await pause(5);
-    assert.deepEqual(starts, [3_598], "an infinite start is clamped to the probed duration");
+    assert.deepEqual(starts, [0], "a place past the end of this version starts it from the beginning");
   } finally {
     if (started) await manager.sidecars.stop(started.id);
   }

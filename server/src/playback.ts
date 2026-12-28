@@ -1071,9 +1071,11 @@ export class PlaybackManager {
       let direct = this.directAllowed(session);
       if (direct.ok && await this.checkLayout(session, signal)) direct = this.directAllowed(session);
       reason = direct.reason;
+      // A place past the end was reached in a longer version; the last seconds of this one would only count it as seen.
+      const wanted = info?.duration && (options.startTime ?? 0) >= info.duration ? 0 : options.startTime ?? 0;
       if (direct.ok) {
         signal?.throwIfAborted();
-        if (subtitleTrack !== null && !this.clientRendersSubtitle(session)) this.extractSidecar(session, options.startTime ?? 0);
+        if (subtitleTrack !== null && !this.clientRendersSubtitle(session)) this.extractSidecar(session, wanted);
         log("INFO", "Direct play from source", { id, reason: direct.reason, away: options.away === true, limit: session.limit, ...summary });
         return this.describe(session, source);
       }
@@ -1082,7 +1084,7 @@ export class PlaybackManager {
       const plan = this.plan(session);
       session.mode = plan.copyVideo ? "remux" : "transcode";
       const limit = info?.duration ? Math.max(0, info.duration - 2) : Number.POSITIVE_INFINITY;
-      const startTime = Math.max(0, Math.min(options.startTime ?? 0, limit));
+      const startTime = Math.max(0, Math.min(wanted, limit));
       const url = await this.spawnAt(session, startTime);
       signal?.throwIfAborted();
       if (subtitleTrack !== null) this.extractSidecar(session);

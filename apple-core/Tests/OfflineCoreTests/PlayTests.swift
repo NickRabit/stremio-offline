@@ -59,6 +59,12 @@ private actor Waits {
 
     // A phone holds the remote
 
+    func testAPlaceFromALongerVersionStartsAShorterOneFromItsBeginning() async {
+        _ = await player(start: 7000)
+        XCTAssertEqual(server.bodies("POST /api/playback").map { $0["time"].double }, [7000])
+        XCTAssertEqual(engine.log.first, "open /api/media/1 0 true")
+    }
+
     func testAPhoneSeesWhatPlays() async {
         let player = await player(start: 600, subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]])
         XCTAssertEqual(player.live.phase, .buffering)

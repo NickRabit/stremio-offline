@@ -248,6 +248,20 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `a place kept from a longer version starts a shorter one from its beginning`() = runTest {
+    val api = FakeApi()
+    api.stored = ProgressDto(position = 1_800.0, duration = 3_600.0)
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+
+    controller.start("src", "movie:tt12345", "It", path = null, resume = true)
+    runCurrent()
+
+    assertEquals(1_800.0, api.started[0].third, 0.001)
+    assertEquals(0.0, controller.state.value.target, 0.001)
+    assertEquals(0.0, controller.position, 0.001)
+  }
+
+  @Test
   fun `the descriptor chapters and playing facts reach the screen state`() = runTest {
     val api = FakeApi()
     val chapters = listOf(PlaybackChapterDto(0.0, 300.0, "Opening"))

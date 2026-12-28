@@ -1295,6 +1295,20 @@ describe("Player sidecar seeks", () => {
     expect(sidecarSeekRequests.map(({ position }) => position)).toEqual([600]);
   });
 
+  for (const [runs, at] of [[1200, 0], [3600, 1800]] as const) {
+    for (const known of [true, false]) it(`a place kept from a longer version starts a ${runs}s one at ${at}${known ? "" : ", told only by the video"}`, async () => {
+      progressAnswers["movie:tt5000"] = { key: "movie:tt5000", position: 1800, duration: 3600, title: "One", updatedAt: "2026-01-01T00:00:00.000Z" };
+      sessionShape = { duration: known ? runs : undefined };
+      await render({ progressKey: "movie:tt5000" });
+      const video = host.querySelector<HTMLVideoElement>("video")!;
+      Object.defineProperty(video, "duration", { configurable: true, get: () => runs });
+      video.currentTime = 0;
+      await act(async () => { video.dispatchEvent(new Event("loadedmetadata")); });
+      expect(video.currentTime).toBe(at);
+      expect(host.querySelector(".player-resumed") !== null).toBe(at > 0);
+    });
+  }
+
   it("holds the old track until the replacement URL has arrived", async () => {
     let release!: () => void;
     heldSidecarSeek = new Promise<void>((resolve) => { release = resolve; });

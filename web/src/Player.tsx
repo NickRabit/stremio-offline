@@ -1528,7 +1528,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       }), from, limited: requested.limited };
     })().then((result) => {
       if (!result) return;
-      const { created, from, limited } = result;
+      const { created, limited } = result;
+      // The place may come from a longer version. At the very end this one would only count as seen.
+      const from = created.duration && result.from >= created.duration ? 0 : result.from;
+      if (!from) { intendedStartRef.current = 0; setResumedFrom(0); }
       if (disposed) { void api.stopPlayback(created.id).catch(() => undefined); return; }
       rememberSoundCapability(created.id, limited);
       if (sourceHandoffRef.current?.sourceId === stream.sourceId) sourceHandoffRef.current = null;
@@ -1543,7 +1546,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (from > 0 && created.mode === "direct") {
         // Only for the stream it was meant for: a conversion that replaced it starts at `from` already.
         const attached = attachSeqRef.current;
-        const move = () => { if (disposed || attached !== attachSeqRef.current) return; directStartRef.current = 0; video.currentTime = from; showTime(from); };
+        const move = () => {
+          if (disposed || attached !== attachSeqRef.current) return;
+          directStartRef.current = 0;
+          // The same for a session that did not know how long the film is.
+          const at = from < (video.duration || Infinity) ? from : 0;
+          if (!at) { intendedStartRef.current = 0; setResumedFrom(0); }
+          video.currentTime = at; showTime(at);
+        };
         if (video.readyState >= 1) move(); else video.addEventListener("loadedmetadata", move, { once: true });
       }
       // The server has chosen among the tracks the film carries; an addon fills the gap only

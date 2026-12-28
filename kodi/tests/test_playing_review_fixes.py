@@ -111,6 +111,12 @@ class PlayCase(unittest.TestCase):
         with self.assertRaises(playing.Refused):
             self.play(Server(converted=ApiError(502, "x", "Down")), [self.broken])
 
+    def test_a_place_kept_from_a_longer_version_starts_a_shorter_one_from_its_beginning(self):
+        client = Server()
+        client.play = lambda source, capabilities, start: {"id": "p", "mode": "direct", "url": "/direct", "duration": 500}
+        self.play(client, [self.ended], 600)
+        self.assertIsNone(self.items[0][1].properties.get("StartOffset"))
+
     def test_a_film_that_breaks_goes_on_converted_where_it_broke(self):
         def breaks(player, report):
             for now in range(30):

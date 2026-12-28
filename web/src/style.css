@@ -993,6 +993,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .player-settings .track-picker select{flex:1;min-width:0;max-width:none;min-height:44px;font-size:12px}
 .player-settings .codec-badge{margin:0}
 .player-settings .player-action{justify-content:flex-start;gap:10px}
+.player-settings-foot .player-action{font-size:13px}
 .player-settings .player-pip-row{justify-content:flex-start;gap:10px;width:100%}
 .player-settings .player-save-split{width:100%;min-width:0}
 .player-settings .player-save-split>button{white-space:nowrap}
@@ -2031,6 +2032,7 @@ input,select,textarea{transition:border-color .15s ease,box-shadow .15s ease}
 input:hover:not(:disabled):not(:focus),select:hover:not(:disabled):not(:focus){border-color:#3b4658}
 input:disabled,select:disabled{opacity:.5;cursor:not-allowed}
 input::placeholder{color:#6f7b8b}
+input:placeholder-shown{text-overflow:ellipsis}
 button,.button{transition:background-color .15s ease,border-color .15s ease,filter .15s ease}
 .dialog-foot button:not(.primary):not(:disabled):hover,.actions button:not(.primary):not(:disabled):hover{background:#242d3b;border-color:#3b4658}
 .primary:not(:disabled):active{filter:brightness(.94)}
@@ -3869,6 +3871,11 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .detail-panel .stream-filters label{flex:1 1 0;min-width:0;overflow:hidden;display:flex;align-items:center;gap:5px;padding-left:8px;border:1px solid var(--line);border-radius:8px;background:#10141b}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .detail-panel .stream-filters label>span{font-size:10px;color:var(--muted);white-space:nowrap}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .detail-panel .stream-filters select{flex:1 1 auto;width:0;min-width:0;height:30px;border:0;background-color:transparent;padding-left:0;padding-right:24px!important;background-position:right 6px center!important;background-size:14px!important}
+/* On a touch screen the values are written in 16px, so their names go above them or both would be cut. */
+@media(pointer:coarse){
+  :root[data-viewport~="catalog-tablet"] main.view-catalog .detail-panel .stream-filters label{flex-direction:column;align-items:stretch;gap:0;padding-top:5px}
+  :root[data-viewport~="catalog-tablet"] main.view-catalog .detail-panel .stream-filters select{flex:0 0 auto;width:100%;padding-block:0;background-position:right 6px top 2px!important}
+}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .detail-panel .sources>.notice{flex:0 0 auto;margin:6px 0 0;padding:6px 10px}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view.catalog-compact .filterbar>.scope-badge{display:none}
 :root[data-viewport~="catalog-tablet"] main.view-catalog .catalog-view .filterbar>.search-summary{flex:1 1 0;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

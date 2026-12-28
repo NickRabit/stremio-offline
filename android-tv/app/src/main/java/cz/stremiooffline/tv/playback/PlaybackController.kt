@@ -812,7 +812,10 @@ class PlaybackController(
         deleteSession(descriptor.id)
         return@launch
       }
-      apply(descriptor, target = resumeTime, plan = next)
+      // The place comes from a longer version. At the very end this one would only count as seen.
+      val within = descriptor.duration.let { it == null || it <= 0 || resumeTime < it }
+      if (!within) lastPosition = 0.0
+      apply(descriptor, target = if (within) resumeTime else 0.0, plan = next)
       startLoops()
       val context = next.remote
       if (context != null && VersionProgress.writer(context) != null) {
