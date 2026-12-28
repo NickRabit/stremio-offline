@@ -202,6 +202,19 @@ describe("catalog choices", () => {
     });
   });
 
+  it("switches between the halves of one catalogue that have different ids", () => {
+    const catalogs = browseCatalogs([
+      catalog("a", "A", "movie", "other", "Other"),
+      catalog("a", "A", "series", "other-series", "Other series"),
+      catalog("a", "A", "movie", "service", "Service"),
+      catalog("a", "A", "series", "service-series", "Service"),
+    ]);
+    const films = { addonKey: "a", type: "movie", id: "service" };
+    const series = { addonKey: "a", type: "series", id: "service-series" };
+    expect(fallbackForBucket(catalogs, films, "series", [])).toEqual({ ref: series, sameId: true });
+    expect(fallbackForBucket(catalogs, series, "movie", [])).toEqual({ ref: films, sameId: true });
+  });
+
   it("walks the current addon and then other non-hidden addons without choosing search", () => {
     const catalogs = [
       catalog("other", "Other", "movie", "other", "Other"),

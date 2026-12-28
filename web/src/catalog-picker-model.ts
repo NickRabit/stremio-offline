@@ -230,7 +230,7 @@ export function bucketsPresent(catalogs: BrowseCatalog[]): TypeBucket[] {
 export function fallbackForBucket(catalogs: BrowseCatalog[], current: CatalogRef, bucket: TypeBucket, hiddenAddons: readonly string[]): { ref: CatalogRef; sameId: boolean } | null {
   const combined = catalogs.find((c) => c[browseMembers]?.some((member) => member.addonKey === current.addonKey && member.type === current.type && member.id === current.id));
   if (bucket === "all" && combined) return { ref: refOf(combined), sameId: true };
-  const member = current.combined && combined?.[browseMembers]?.find((c) => c.type === bucket);
+  const member = combined?.[browseMembers]?.find((c) => c.type === bucket);
   if (member) return { ref: refOf(member), sameId: true };
   const sameId = catalogs.find((catalog) =>
     catalog.addonKey === current.addonKey && catalog.id === current.id
