@@ -120,8 +120,7 @@ public final class PocketServer: @unchecked Sendable {
         let ready = store.ready
         // One picture of each film or show, as the server chooses them.
         var units = Set<String>()
-        let pictures = ready.filter { ($0.showFolder ?? $0.item)["poster"].text != nil && units.insert($0.unit).inserted }
-            .prefix(4).compactMap { ($0.showFolder ?? $0.item)["poster"].text }
+        let pictures = ready.filter { $0.picture("poster").text != nil && units.insert($0.unit).inserted }.prefix(4).compactMap { $0.picture("poster").text }
         return ["kind": "library", "fileCount": .number(Double(ready.count)), "titles": .number(Double(Set(ready.map(\.unit)).count)),
                 "size": .number(Double(ready.reduce(0) { $0 + $1.size })), "posters": .array(pictures.map(JSON.string))]
     }
@@ -520,6 +519,7 @@ public final class PocketServer: @unchecked Sendable {
 
     private func card(_ title: PocketTitle, _ kind: String) -> JSON {
         var card: JSON = ["kind": .string(kind), "key": .string(title.progressKey), "path": .string(title.path), "poster": title.item["poster"], "wide": title.still ?? title.item["wide"]]
+        if title.showFolder == nil { for name in ["poster", "wide"] where card[name].isNull { card = card.with(name, title.picture(name)) } }
         for name in ["season", "episode"] where !title.item[name].isNull { card = card.with(name, title.item[name]) }
         if let show = title.showFolder {
             card = card.with("seriesPath", show["path"]).with("series", .string(label(show))).with("episodeName", .string(title.item["episodeName"].text ?? title.name))
@@ -580,6 +580,11 @@ public final class PocketServer: @unchecked Sendable {
 extension PocketTitle {
     /// What counts as one title: a film, or the whole show.
     var unit: String { showFolder?["path"].text ?? path }
+    /// The picture of the show; that of a film is its own, or lies with the folder it is in.
+    func picture(_ name: String) -> JSON {
+        if let showFolder { return showFolder[name] }
+        return item[name].isNull ? trail.dropLast().last?[name] ?? .null : item[name]
+    }
     /// The folder it stands in where the device is one library: that of its show, or the topmost one of a file no catalogue knows.
     var shelfFolder: String? {
         if let showFolder { return showFolder["path"].text }

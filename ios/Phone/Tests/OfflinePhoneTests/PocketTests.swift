@@ -42,6 +42,15 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(rows.map { $0["poster"] }, ["/still-1", "/still-2", "/still-3"])
     }
 
+    func testAVideoWithoutAPictureShowsTheOneOfItsFolder() throws {
+        var title = try film("Two Sounds/Two Sounds.mkv")
+        title["trail"] = .array([title.trail[0].with("poster", "/folder").with("wide", "/folder-wide"), title.item.with("poster", .null).with("wide", .null)])
+        store.put(title)
+        let card = home("recent")[0]
+        XCTAssertEqual([card["poster"], card["wide"]], ["/folder", "/folder-wide"])
+        XCTAssertEqual(server.shelf["posters"], ["/folder"])
+    }
+
     private func episode(_ show: String, _ season: Int, _ episode: Int, id: String? = "tt9") throws -> PocketTitle {
         let folder = "\(show)/Season \(season)"
         return try keep("\(folder)/S\(season)E\(episode).mp4",
