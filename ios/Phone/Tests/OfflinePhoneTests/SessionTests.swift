@@ -202,6 +202,34 @@ import XCTest
         XCTAssertEqual(changed, 2)
     }
 
+    func testTheOwnerIsInDoubtBeforeANewSessionIsWrittenDownAndSureOnceTheServerAnswers() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada", "id": "1"]), phoneTexts())
+        var said: [String] = []
+        session.doubted = { said.append("doubt " + (self.store.kept["http://tv.test:8090"]?["stremio_offline_session"] ?? "")) }
+        session.confirmed = { said.append("sure " + $0.name) }
+        server.on("GET /api/auth/me", ["username": "Ada", "id": "1"])
+        session.take(webCookies: [connection("renewed")])
+        XCTAssertEqual(said, ["doubt a"])
+        await session.webSaid("Ada", id: "1")
+        XCTAssertEqual(said, ["doubt a", "sure Ada"])
+        let asked = server.lines.count
+        await session.webSaid("Ada", id: "1")
+        XCTAssertEqual(server.lines.count, asked, "nothing is left to ask")
+    }
+
+    func testTheAccountOfThePageIsKnownByItsIdAndNotByItsName() async {
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada", "id": "1"]), phoneTexts())
+        XCTAssertTrue(session.shows("Ada Renamed", id: "1"))
+        XCTAssertFalse(session.shows("Ada", id: "2"))
+        XCTAssertTrue(session.shows("Ada", id: nil), "a page of an older server says only the name")
+        var again: [Bool] = []
+        session.again = { again.append($0) }
+        server.on("GET /api/auth/me", ["username": "Ada", "id": "2"])
+        await session.webSaid("Ada", id: "2")
+        XCTAssertEqual(again.count, 1)
+    }
+
     func testServerStateTurnsLikeTheTopbarAndARestrictionChangeStartsOver() async {
         XCTAssertEqual(Session.serverEvery, .seconds(30))
         store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]

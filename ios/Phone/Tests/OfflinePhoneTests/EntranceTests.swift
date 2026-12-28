@@ -397,6 +397,43 @@ import XCTest
         XCTAssertTrue(original.client.signedIn)
     }
 
+    func testFilmsOfTheDeviceBelongToNobodyUntilANewSessionIsNamed() async throws {
+        final class Idle: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] { [:] }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let choices = MemoryChoices(["server": base])
+        let made = Entrance(store: store, choices: choices, language: "en", pockets: { client, account in
+            PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account), carrier: Idle(), look: { _ in nil }, room: { 0 })
+        }) { [self] address in Client(address, transport: server, store: store) }
+        saved("a")
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "1"]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        await made.open()
+        guard case .inside(let session) = made.place else { return XCTFail("not signed in") }
+        XCTAssertEqual(choices["pocket"], "1")
+
+        let cookie = { (value: String) in HTTPCookie(properties: [.name: Client.sessionCookie, .value: value, .domain: "tv.test", .path: "/"])! }
+        session.take(webCookies: [cookie("renewed")])
+        XCTAssertNil(choices["pocket"])
+        await session.readAccount()
+        XCTAssertEqual(choices["pocket"], "1", "the same account goes on")
+
+        session.take(webCookies: [cookie("bens")])
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "2"]))
+        server.hold("GET /api/auth/me")
+        let reading = Task { await session.webSaid("Ada", id: "2") }
+        await until("the server is asked") { self.server.lines.last == "GET /api/auth/me" }
+        XCTAssertNil(choices["pocket"], "closed now, the app opens nobody's films")
+        server.release("GET /api/auth/me")
+        await reading.value
+        await until("the other account is in") { choices["pocket"] == "2" }
+    }
+
     func testLeavingAddAccountAtEveryStepRestoresAWorkingSession() async throws {
         let (made, _) = entrance(server: base)
         let original = try await prepareInside(made)

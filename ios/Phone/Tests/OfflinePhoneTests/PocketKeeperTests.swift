@@ -263,6 +263,13 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(title["subtitles"].items.map { $0["lang"] }, ["cs", "en"])
         XCTAssertEqual(title["subtitles"].items.map { $0["file"] }, ["subtitle-0.vtt", "subtitle-1.vtt"])
         XCTAssertTrue(FileManager.default.fileExists(atPath: store.folder(of: title.id).appending(path: "subtitle-0.vtt").path))
+
+        server.on("GET /api/progress/movie:tt1", ["position": 70, "duration": 100, "updatedAt": "2028-01-01T00:00:00.000Z"])
+        carrier.arrive(title.id, Data(count: 123), length: 123)
+        await until("the film is here") { store.title(title.id)?.state == .ready }
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 70, "a film begun elsewhere goes on from there at once")
+        let page = PocketServer(store, version: "1").answer(PocketRequest("GET", URL(string: "pocket://phone/api/local-streams/movie/tt1")!))
+        XCTAssertEqual(json(page).items.map { $0["kind"] }, ["library"], "the catalogue takes only files of a library: \(json(page))")
     }
 
     func testAProfileIsResolvedOnlyWhenTheTitlesTurnComesAndItsSubtitleIsKept() async {
@@ -1100,6 +1107,37 @@ final class PocketKeeperTests: XCTestCase {
 
         XCTAssertEqual(store.read("progress")["movie:newer"]["position"], 60, "\(server.lines)")
         XCTAssertEqual(store.read("progress")["movie:older"]["position"], 40)
+    }
+
+    func testAPlaceIsReadAgainBeforeAFilmStarts() async {
+        let server = FakeServer()
+        let store = store()
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.on("POST /api/progress/offline", ["results": []])
+        var title = PocketTitle(path: "A/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["trail"] = [["kind": "file", "path": "A/Film.mp4", "label": "Film", "titleType": "movie", "titleId": "tt1"]]
+        title.state = .ready
+        store.put(title)
+        let place = { store.read("progress")["movie:tt1"] }
+        let keeper = keeper(store, server, Carrier())
+
+        store.write("progress", ["movie:tt1": ["position": 20, "duration": 100, "updatedAt": "2028-01-01T00:00:00.000Z"]])
+        server.on("GET /api/progress/movie:tt1", .null)
+        server.on("GET /api/progress/file:A/Film.mp4", .null)
+        await keeper.refreshPlace("movie:tt1")
+        XCTAssertEqual(place()["position"], 20, "the server never knew it, so it says nothing against it")
+
+        server.on("GET /api/progress/movie:tt1", ["position": 60, "duration": 100, "updatedAt": "2028-01-02T00:00:00.000Z"])
+        await keeper.refreshPlace("file:A/Film.mp4")
+        XCTAssertEqual(place()["position"], 60)
+
+        server.fail("GET /api/progress/movie:tt1")
+        await keeper.refreshPlace("movie:tt1")
+        XCTAssertEqual(place()["position"], 60, "a server that is away takes nothing back")
+
+        server.on("GET /api/progress/movie:tt1", .null)
+        await keeper.refreshPlace("movie:tt1")
+        XCTAssertTrue(place().isNull, "it was cleared elsewhere")
     }
 
     func testListedCarriesTheCatalogueAndEpisodeFieldsThePocketPageReads() {

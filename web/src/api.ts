@@ -488,8 +488,9 @@ export const api = {
     if (!deviceAnswers()) return asked;
     // The device is asked last: a slow server must not bring back a copy removed meanwhile.
     try {
-      const served = await asked;
-      return [...await api.deviceStreams(type, id), ...served];
+      const served = await asked, copies = await api.deviceStreams(type, id);
+      signal?.throwIfAborted();
+      return [...copies, ...served];
     } catch (error) {
       const copies = await api.deviceStreams(type, id);
       if (signal?.aborted || !copies.length) throw error;

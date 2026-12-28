@@ -163,20 +163,28 @@ export function useSearchEverywhere(options: {
   coveredRef.current = options.covered;
 
   // The films in this device are asked for beside the server's search and stand among its results.
-  const [found, setFound] = useState<Awaited<ReturnType<typeof searchDevice>>>([]);
+  const [read, setRead] = useState<{ asked: string; items: Awaited<ReturnType<typeof searchDevice>> }>({ asked: "", items: [] });
   const here = useHere();
   const deviceAsked = deviceAnswers() && !library && !scope && (!sources.length || sources.includes("local"));
+  const asked = committed && deviceAsked ? `${kind} ${committed}` : "";
   useEffect(() => {
-    if (!committed || !deviceAsked) { setFound([]); return; }
+    if (!asked) return;
     let live = true;
-    void searchDevice(committed, kind).then((items) => { if (live) setFound(items); });
+    void searchDevice(committed, kind).then((items) => { if (live) setRead({ asked, items }); });
     return () => { live = false; };
-  }, [committed, kind, deviceAsked, here]);
+  }, [asked, here]);
+  const found = useMemo(() => asked && read.asked === asked ? read.items : [], [asked, read]);
   // A server that fails takes nothing away from what is here.
+  // While another search is on its way the last one stays whole: two searches never share a page.
+  const still = useRef<{ snapshot: SearchSnapshot | null; order: string[]; found: typeof found; previous: boolean } | null>(null);
   const shown = useMemo(() => {
-    const listed = snapshot ?? (error && found.length ? emptySnapshot() : null);
-    return listed ? withDevice(listed, order, found) : { snapshot, order };
-  }, [snapshot, order, found, error]);
+    if (previousQuery && !error && still.current) return { ...still.current, previous: true };
+    const alone = error && found.length > 0 && (previousQuery || !snapshot);
+    const listed = alone ? emptySnapshot() : snapshot;
+    const mine = previousQuery && !alone ? [] : found;
+    return { ...(listed ? withDevice(listed, alone ? [] : order, mine) : { snapshot, order }), found: mine, previous: previousQuery && !alone };
+  }, [snapshot, order, found, error, previousQuery]);
+  still.current = shown;
 
   const canPoll = () =>
     activeRef.current
@@ -544,7 +552,7 @@ export function useSearchEverywhere(options: {
   };
 
   const members = async (memberKey: string, from = 0): Promise<SearchMemberPage> => {
-    const here = deviceMembers(found, memberKey);
+    const here = deviceMembers(shown.found, memberKey);
     if (here) return here;
     const id = sessionIdRef.current;
     if (!id) throw new ApiError(t("err.searchNotFound"), 404, "search-not-found", "err.searchNotFound");
@@ -632,7 +640,7 @@ export function useSearchEverywhere(options: {
     kind,
     setKind,
     snapshot: shown.snapshot,
-    previousQuery,
+    previousQuery: shown.previous,
     order: shown.order,
     unidentifiedOrder,
     loadMore,

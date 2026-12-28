@@ -365,6 +365,47 @@ final class PocketTests: XCTestCase {
         XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
     }
 
+    func testCreditsAfterTheServerHeardOfTheEndAreNotASecondPlay() throws {
+        try film("Films/Sintel.mp4", id: "tt1")
+        let watch = { (position: Double) in
+            _ = self.ask("POST", "/api/progress", ["key": "movie:tt1", "position": .number(position), "duration": 5000])
+        }
+        watch(4900)
+        XCTAssertEqual(store.read("events").items.count, 1)
+        store.write("events", [])
+        clock.now += 400
+        watch(4990)
+        XCTAssertTrue(store.read("events").items.isEmpty, "the server already counted this play")
+
+        clock.now += 60
+        watch(300)
+        clock.now += 60
+        watch(4950)
+        XCTAssertEqual(store.read("events").items.map { $0["body"]["position"] }, [4950], "watched again")
+    }
+
+    func testTheServerHearsOfTheFileThatPlayedWhenAFilmIsHereTwice() throws {
+        let small = try film("Films/Sintel small.mp4", id: "tt1"), large = try film("Films/Sintel large.mp4", id: "tt1")
+        for title in [small, large] {
+            _ = ask("POST", "/api/progress", ["key": .string("file:" + title.path), "path": .string(title.path), "position": 40, "duration": 100])
+            XCTAssertEqual(store.read("events").items.last?["key"].string, title.serverKey)
+            XCTAssertEqual(store.read("events").items.last?["body"]["path"].string, title.path)
+        }
+        XCTAssertNotEqual(small.serverKey, large.serverKey)
+
+        store.remove(small.id)
+        _ = ask("POST", "/api/progress", ["key": .string("file:" + small.path), "position": 60, "duration": 100])
+        XCTAssertEqual(store.read("events").items.last?["key"].string, small.serverKey)
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 60, "the other file of the film goes on from there")
+    }
+
+    func testAPlaceIsAskedForByItsAddress() {
+        XCTAssertEqual(PocketShelf.progressKey("/api/progress/file%3A--this-device--%2FFilms%2FA.mp4"), "file:Films/A.mp4")
+        XCTAssertEqual(PocketShelf.progressKey("/api/progress/movie:tt1"), "movie:tt1")
+        XCTAssertNil(PocketShelf.progressKey("/api/progress"))
+        XCTAssertNil(PocketShelf.progressKey("/api/library/browse?path=x"))
+    }
+
     func testOnlyTheBeginningOfAPathIsTheMark() {
         XCTAssertEqual(PocketShelf.plain("file:\(PocketShelf.mark)/Films/\(PocketShelf.mark)/A.mp4"), "file:Films/\(PocketShelf.mark)/A.mp4")
         XCTAssertEqual(PocketShelf.plain(PocketShelf.mark), "")

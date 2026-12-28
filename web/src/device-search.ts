@@ -5,7 +5,8 @@ import { t } from "./i18n";
 import type { BrowseItem, SearchClusterView, SearchKindFilter, SearchMemberPage, SearchSnapshot, SearchStartBody } from "./types";
 
 type Found = Extract<BrowseItem, { kind: "file" | "folder" }>;
-const LIMIT = 60;
+/** All of them: the kinds are told apart only here, so a page of rows could leave a film out. */
+const LIMIT = 10_000;
 
 const kindOf = (item: Found): SearchClusterView["kind"] => item.kind === "folder" ? "series"
   : item.season != null ? "episode" : item.titleType === "movie" ? "movie" : "file";

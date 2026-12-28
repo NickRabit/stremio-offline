@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, describeError } from "./api";
+import { withDeviceCopies } from "./device-library";
 import { t } from "./i18n";
 import { NEXT_PREFETCH_FRESH_MS } from "./next-prefetch";
+import { useHere } from "./pocket";
 import { arrangeStreams, compareRuleRank, isLocalStream, sortRuleId, streamLanguages, type StreamOrder } from "./streams";
 import type { CatalogueRef } from "./title-enrichment";
 import type { RemoteLibrary, Stream } from "./types";
@@ -416,6 +418,23 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
   useEffect(() => {
     if (open) pump();
   }, [open, scope, catalogueKey, libraryKey, nameHint, localCopies, originLibraryId]);
+
+  // A copy removed from this device must not come back from here, and a new one is worth showing.
+  const here = useHere();
+  const hereRead = useRef(here);
+  useEffect(() => {
+    if (hereRead.current === here) return;
+    hereRead.current = here;
+    const rows = answeredRows.current.get(LOCAL_GROUP);
+    if (!rows || !catalogue) return;
+    const mine = epoch.current;
+    void api.deviceStreams(catalogue.type, catalogue.id).then((found) => {
+      if (mine !== epoch.current || hereRead.current !== here) return;
+      const streams = withDeviceCopies(answeredRows.current.get(LOCAL_GROUP) ?? rows, found);
+      answeredRows.current.set(LOCAL_GROUP, streams);
+      setGroup(LOCAL_GROUP, { streams });
+    });
+  }, [here, scope]);
 
   const retry = useCallback((key: string) => {
     started.current.delete(key);

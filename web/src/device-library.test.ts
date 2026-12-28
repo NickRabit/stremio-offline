@@ -166,7 +166,7 @@ describe("search", () => {
     fetching.mockImplementation(async () => new Response(JSON.stringify({ path: "", items: [{ ...item, path: "Films/A/Arrival.mp4" }], total: 1 })));
     say([{ id: "1", path: "Films/A/Arrival.mp4", state: "ready", name: "Arrival", received: 0 }]);
     const started = await searchService().searchEverywhereStart({ query: "prich", kind: "all", sources: [], slotId: "s", generation: 1 });
-    expect(String(fetching.mock.calls[0]![0])).toBe("/api/library/browse?query=prich&limit=60&flat=1");
+    expect(String(fetching.mock.calls[0]![0])).toBe("/api/library/browse?query=prich&limit=10000&flat=1");
     expect(started.snapshot).toMatchObject({ state: "complete", clusters: [{ title: "Příchozí", hasLocal: true }] });
     const page = await searchService().searchEverywhereMembers(started.id, started.snapshot.clusters[0]!.primaryMemberKey);
     expect(page.canonical).toBeUndefined();

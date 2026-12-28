@@ -53,9 +53,9 @@ final class WebBrowser: NSObject, ObservableObject {
     private var processEnded = false
     private var pending: URL?
     private var lastRequested: URL?
-    /// The account the page last said it shows; nil when it has none, unknown before it speaks.
-    private var said: String??
-    private var foreign: Bool { if case .some(let name) = said { !session.pocket && name != session.account.name } else { false } }
+    /// The account the page last said it shows; unknown before it speaks.
+    private var said: (name: String?, id: String?)?
+    private var foreign: Bool { if let said { !session.pocket && !session.shows(said.name, id: said.id) } else { false } }
     private var pocketWaits = false
     private var downloads: [ObjectIdentifier: (file: URL, folder: URL)] = [:]
 
@@ -270,7 +270,7 @@ final class WebBrowser: NSObject, ObservableObject {
               let type = body["type"] as? String else { return }
         // Another account in the page gets nothing of this one's until the app has followed it.
         if type == "session" {
-            said = .some(body["account"] as? String)
+            said = (body["account"] as? String, body["id"] as? String)
             scheme?.closed = foreign
         }
         switch type {
@@ -308,7 +308,7 @@ final class WebBrowser: NSObject, ObservableObject {
                     await clearStore()
                     await putCookies()
                 }
-                await session.webSaid(account, again: again)
+                await session.webSaid(account, id: body["id"] as? String, again: again)
             }
         case "language":
             guard let language = body["language"] as? String else { return }
@@ -362,11 +362,21 @@ final class WebBrowser: NSObject, ObservableObject {
     /// What was watched from this device reaches the server before the page asks it again, unless the server takes long.
     fileprivate func tellServer() async {
         guard let keeper = session.keeper else { return }
+        await wait(seconds: 4) { await keeper.report() }
+    }
+
+    /// Where a film was left on another device, asked before it starts from this one.
+    fileprivate func askPlace(_ address: String) async {
+        guard let keeper = session.keeper, let key = PocketShelf.progressKey(address) else { return }
+        await wait(seconds: 3) { await keeper.refreshPlace(key) }
+    }
+
+    private func wait(seconds: Double, for work: @escaping @MainActor () async -> Void) async {
         await withCheckedContinuation { waiting in
             var waits = true
             let go = { if waits { waits = false; waiting.resume() } }
-            Task { @MainActor in await keeper.report(); go() }
-            Task { @MainActor in try? await Task.sleep(for: .seconds(4)); go() }
+            Task { @MainActor in await work(); go() }
+            Task { @MainActor in try? await Task.sleep(for: .seconds(seconds)); go() }
         }
     }
 
@@ -582,6 +592,7 @@ private final class ShelfBridge: NSObject, WKScriptMessageHandlerWithReply {
               let method = said["method"] as? String, let address = said["address"] as? String else { return (nil, "refused") }
         let body = (said["body"] as? String).flatMap { try? JSON(data: Data($0.utf8)) } ?? .null
         let shelf = shelf
+        if method == "GET" { await owner.askPlace(address) }
         let answer = await Task.detached(priority: .userInitiated) { shelf.answer(method, address, body) }.value
         if method != "GET", address.hasPrefix("/api/progress") || address.hasPrefix("/api/watched") { await owner.tellServer() }
         switch answer.body {

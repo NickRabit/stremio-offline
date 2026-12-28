@@ -228,7 +228,7 @@ public protocol Choices {
     public func switched() {
         _ = step()
         place = .opening
-        choices["forget"] = nil
+        (choices["forget"], choices["pocket"]) = (nil, nil)
         Task { [weak self] in await self?.open() }
     }
 
@@ -307,6 +307,7 @@ public protocol Choices {
         choices["server"] = staged.address.base
         choices["forget"] = remember ? nil : "1"
         if choices["leaving"] == staged.address.base { choices["leaving"] = nil }
+        choices["pocket"] = nil
         let base = client(staged.address)
         if base !== staged { base.adopt(staged) }
         pending = nil
@@ -384,6 +385,15 @@ public protocol Choices {
         session.ended = { [weak self, weak session] ending in
             guard let self, let session else { return }
             Task { @MainActor in await self.accountEnded(session, ending) }
+        }
+        session.doubted = { [weak self, weak session] in
+            guard let self, let session, case .inside(let now) = self.place, now === session else { return }
+            self.choices["pocket"] = nil
+        }
+        session.confirmed = { [weak self, weak session] now in
+            guard let self, let session, case .inside(let shown) = self.place, shown === session, keeper != nil,
+                  (now.raw["id"].text ?? now.name) == owner else { return }
+            self.choices["pocket"] = owner
         }
         client.onSignedOut { [weak self, weak session] in
             Task { @MainActor in if let session { await self?.refused(session) } }

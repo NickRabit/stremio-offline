@@ -28,6 +28,13 @@ public struct PocketShelf: Sendable {
         return .json(marked(said), status: answer.status)
     }
 
+    /// The key whose place an address asks for.
+    public static func progressKey(_ address: String) -> String? {
+        guard let url = URL(string: "pocket://phone" + address) else { return nil }
+        let parts = PocketRequest("GET", url).parts
+        return parts.count == 3 && parts[0] == "api" && parts[1] == "progress" ? plain(parts[2]) : nil
+    }
+
     // MARK: What the page says, without the mark
 
     static func plain(_ words: String) -> String {

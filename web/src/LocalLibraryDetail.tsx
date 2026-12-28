@@ -317,7 +317,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     void (id ? api.deviceStreams(bound!.type, id) : own().catch(() => []))
       .then((found) => { if (live) setSources((current) => current && withDeviceCopies(current, found)); });
     return () => { live = false; };
-  }, [here]);
+  }, [here, item.path]);
 
   const selectedPath = owner?.kind === "file" ? owner.path : undefined;
   const selectedRemote = owner?.kind === "remote" ? owner.item : null;

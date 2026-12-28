@@ -9,6 +9,8 @@ public final class PocketStore: @unchecked Sendable {
     private var known: [PocketTitle]?
     /// Removed since the app started: one of them can still be playing and say where it stopped.
     private var removed: [PocketTitle] = []
+    /// When each title last ended, so that its credits stay one play even after the server has heard of it.
+    private var endings: [String: String] = [:]
     private var lists: [String: JSON] = [:]
     private let root: URL
     private let server: String
@@ -53,9 +55,25 @@ public final class PocketStore: @unchecked Sendable {
         }
     }
 
-    /// The removed title a page still speaks of by its file or by its name.
-    func removed(_ key: String) -> PocketTitle? {
-        lock.withLock { removed.last { $0.progressKey == key || "file:" + $0.path == key } }
+    /// The title a page speaks of by its file or by its name, and whether it is gone. Two files of one film share its
+    /// name, so the file decides first.
+    func spoken(_ key: String) -> (title: PocketTitle, gone: Bool)? {
+        lock.withLock {
+            let own = { (title: PocketTitle) in "file:" + title.path == key }, named = { (title: PocketTitle) in title.progressKey == key }
+            if let title = all().first(where: own) { return (title, false) }
+            if let title = removed.last(where: own) { return (title, true) }
+            if let title = all().first(where: named) { return (title, false) }
+            return removed.last(where: named).map { ($0, true) }
+        }
+    }
+
+    /// Notes that a title ended, or that it plays again; answers whether this is still the end it told of after `recent`.
+    func ends(_ key: String, at: String?, after recent: String) -> Bool {
+        lock.withLock {
+            let before = endings[key]
+            endings[key] = at
+            return at != nil && (before ?? "") > recent
+        }
     }
 
     public func remove(_ id: String) {
@@ -74,7 +92,7 @@ public final class PocketStore: @unchecked Sendable {
 
     public func removeAll() {
         lock.withLock {
-            (known, lists, removed) = ([], [:], [])
+            (known, lists, removed, endings) = ([], [:], [], [:])
             try? FileManager.default.removeItem(at: folder)
         }
     }

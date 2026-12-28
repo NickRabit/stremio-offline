@@ -20,6 +20,8 @@ export type KeepRequest = { kind: "library"; path: string } | CatalogueKeepReque
 export type AppMessage = {
   type: "session";
   account: string | null;
+  /** The name can change, and another account can take it. */
+  id?: string;
 } | {
   type: "language";
   language: string;

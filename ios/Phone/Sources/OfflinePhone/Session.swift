@@ -60,6 +60,10 @@ public struct ServerInfo: Equatable, Sendable {
 
     @ObservationIgnored var again: (_ toLanguage: Bool) -> Void = { _ in }
     @ObservationIgnored var ended: (Ending) -> Void = { _ in }
+    /// The page brought another session, and until the server says whose it is nobody owns what is in this device.
+    @ObservationIgnored var doubted: () -> Void = {}
+    @ObservationIgnored var confirmed: (Account) -> Void = { _ in }
+    private var inDoubt = false
     @ObservationIgnored private var webMemory = WebCookieMemory()
     private var reading = false
     private var pendingRead = false
@@ -104,11 +108,11 @@ public struct ServerInfo: Equatable, Sendable {
 
     /// What the web page inside the app says about its session.
     /// The first word about the same account tells nothing new; a later one means that something about it changed.
-    public func webSaid(_ said: String?, again: Bool = false) async {
+    public func webSaid(_ said: String?, id: String? = nil, again: Bool = false) async {
         if pocket { return }
         guard let said else { await readAccount(); return }
-        guard said != account.name else {
-            if again { await readAccount() }
+        guard said != account.name || !shows(said, id: id) else {
+            if again || inDoubt { await readAccount() }
             return
         }
         if reading {
@@ -116,6 +120,12 @@ public struct ServerInfo: Equatable, Sendable {
             return
         }
         await drain(restart: true)
+    }
+
+    /// Whether the page's account is the one of this session. A name can change, and another account can take it.
+    public func shows(_ name: String?, id: String?) -> Bool {
+        if let id, let own = account.raw["id"].text { return id == own }
+        return name == account.name
     }
 
     /// The page inside the app shows this language now.
@@ -137,10 +147,11 @@ public struct ServerInfo: Equatable, Sendable {
     private func readAccountOnce(restart: Bool) async {
         let before = client.cookiesTurn
         do {
-            accept(Account(try await client.me()), restart: restart)
+            accept(Account(try await client.me()), restart: restart, sure: client.cookiesTurn == before)
         } catch let error as ApiError where error.signedOut {
-            if client.cookiesTurn != before {
-                do { accept(Account(try await client.me()), restart: restart) }
+            let now = client.cookiesTurn
+            if now != before {
+                do { accept(Account(try await client.me()), restart: restart, sure: client.cookiesTurn == now) }
                 catch let error as ApiError where error.signedOut { ended(.expired) }
                 catch {}
             } else {
@@ -154,8 +165,13 @@ public struct ServerInfo: Equatable, Sendable {
         !old.raw["id"].isNull && !now.raw["id"].isNull && old.raw["id"] != now.raw["id"]
     }
 
-    private func accept(_ now: Account, restart: Bool) {
+    private func accept(_ now: Account, restart: Bool, sure: Bool) {
         guard !now.name.isEmpty else { return }
+        // An answer about a session that was replaced meanwhile says nothing of the new one.
+        if sure, now.unfinished == nil {
+            inDoubt = false
+            confirmed(now)
+        }
         if let unfinished = now.unfinished {
             account = now
             ended(.unfinished(unfinished))
@@ -182,7 +198,7 @@ public struct ServerInfo: Equatable, Sendable {
             let next = ServerInfo(try await client.serverInfo()), changed = next.restricted != server.restricted
             serverMisses = 0
             server = next
-            if changed { again(false) }
+            if changed { again(false) } else if inDoubt { await readAccount() }
         } catch let error as ApiError where error.isAway {
             serverMisses += 1
             if serverMisses >= 2 { server = server.away(true) }
@@ -219,7 +235,13 @@ public struct ServerInfo: Equatable, Sendable {
             webMemory.taken[cookie.name] = taken
             fresh.append(cookie)
         }
-        if !fresh.isEmpty { _ = client.adopt(webCookies: fresh) }
+        guard !fresh.isEmpty else { return }
+        // Said before the session is written down: the app can be closed between the two.
+        if fresh.contains(where: { $0.name == Client.sessionCookie }) {
+            inDoubt = true
+            doubted()
+        }
+        _ = client.adopt(webCookies: fresh)
     }
 
     private func tracked(_ name: String) -> Bool {

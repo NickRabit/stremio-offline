@@ -375,7 +375,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     if (waitingEpisode) return;
     const controller = new AbortController();
     void api.localStreams(type, streamId, controller.signal)
-      .then((found) => setLocal(found.filter(isLocalStream)))
+      .then((found) => { if (!controller.signal.aborted) setLocal(found.filter(isLocalStream)); })
       .catch(() => undefined)
       .finally(() => { if (!controller.signal.aborted) setLocalReading(false); });
     return () => controller.abort();
@@ -391,7 +391,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       if (live) setLocal((current) => withDeviceCopies(current, found));
     });
     return () => { live = false; };
-  }, [here]);
+  }, [here, type, streamId, waitingEpisode]);
 
   // The catalogue's own order over the same rows: own copies first, then the addon rows by the
   // viewer's language, their addon order and size; torrents only where a debrid service plays them.

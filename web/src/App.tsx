@@ -505,12 +505,13 @@ export function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
   const reportedAccount = session === undefined ? undefined : session?.username ?? null;
   // Said again when the picture or a right changes, for the app's own bars show them.
-  const accountDetails = session ? JSON.stringify([session.username, session.role, session.avatar, session.child, session.catalogue, session.canSwitch]) : session;
+  const accountDetails = session ? JSON.stringify([session.id, session.username, session.role, session.avatar, session.child, session.catalogue, session.canSwitch]) : session;
   const lastReportedAccount = useRef<string | null | undefined>(undefined);
-  useEffect(() => {
+  // Before anything the pages ask of the app: whose films they may see depends on it.
+  useLayoutEffect(() => {
     if (reportedAccount === undefined || accountDetails === lastReportedAccount.current) return;
     lastReportedAccount.current = accountDetails;
-    tellApp({ type: "session", account: reportedAccount });
+    tellApp({ type: "session", account: reportedAccount, ...(session?.id ? { id: session.id } : {}) });
   }, [accountDetails]);
   const savedLanguage = settingsArrived.current ? settings.uiLanguage : null;
   useEffect(() => { if (savedLanguage) tellApp({ type: "language", language: savedLanguage }); }, [savedLanguage]);
@@ -1646,8 +1647,9 @@ export function App() {
     query: browseQuery,
     sort: browseSort,
     desc: browseDesc,
-    unconfirmed: onlyUnconfirmed,
-    status: libraryStatus || undefined,
+    // The device's listing has neither filter, nor their buttons to turn them off.
+    unconfirmed: onlyUnconfirmed && !inDevice(browsePath),
+    status: !inDevice(browsePath) && libraryStatus || undefined,
     groupSeries: browseGroupSeries && openSeries === null,
     series: openSeries?.id,
     scanEpoch,

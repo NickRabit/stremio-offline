@@ -1104,6 +1104,9 @@ public enum PocketNews: Sendable {
         ready["measured"] = .null
         received[id] = nil
         active.remove(id)
+        // Known before the first start, or a film begun elsewhere would start over here and win as the newer one.
+        await readPlace(of: ready, timeout: 5)
+        guard store.title(id) != nil else { return }
         put(ready)
     }
 
@@ -1177,17 +1180,35 @@ public enum PocketNews: Sendable {
         }
     }
 
-    private func readPlace(of title: PocketTitle) async {
-        let key = title.progressKey
-        var rows: [JSON] = []
+    /// The place the server knows, read just before a film of this device starts while the server is there.
+    public func refreshPlace(_ key: String) async {
+        guard !retired, let title = store.spoken(key)?.title else { return }
+        await report()
+        await readPlace(of: title, timeout: 5)
+    }
+
+    private func readPlace(of title: PocketTitle, timeout: TimeInterval = 20) async {
+        let key = title.progressKey, before = store.read("progress")[key]
+        var rows: [JSON] = [], whole = true
         for asked in Set([key, "file:" + title.path]) {
-            if let row = try? await ask("/api/progress/" + Self.encoded(asked)), !row.isNull { rows.append(row) }
+            guard let row = try? await ask("/api/progress/" + Self.encoded(asked), timeout: timeout) else { whole = false; continue }
+            if !row.isNull { rows.append(row) }
         }
-        guard store.title(title.id)?.isReady == true,
-              let row = rows.max(by: { $0["updatedAt"].words < $1["updatedAt"].words }) else { return }
+        guard store.title(title.id) != nil else { return }
+        let row = rows.max { $0["updatedAt"].words < $1["updatedAt"].words }
+        let waits = store.read("events").items.contains { [title.serverKey, key].contains($0["key"].words) }
         store.change("progress") { rows in
             let known = rows.isObject ? rows : .object([:])
-            return row["updatedAt"].words > known[key]["updatedAt"].words ? known.with(key, row.with("key", .string(key))) : known
+            // What was watched here meanwhile is newer than the answer.
+            guard known[key] == before else { return known }
+            if let row {
+                return row["updatedAt"].words >= before["updatedAt"].words || before["served"].isTrue && !waits
+                    ? known.with(key, row.with("key", .string(key)).with("served", true)) : known
+            }
+            // The server had it and has it no more: it was finished or cleared elsewhere.
+            guard whole, before["served"].isTrue, !waits, case .object(var left) = known else { return known }
+            left[key] = nil
+            return .object(left)
         }
     }
 
