@@ -230,6 +230,7 @@ it("waits for Wi-Fi in words and lets mobile data be allowed", async () => {
   expect(host.querySelector(".dl-pocket-mobile"), "an app that does not say").toBeNull();
   network({ mobileAllowed: false, onMobile: true });
   expect(host.querySelector(".dl-pill")!.textContent).toBe("Waiting for Wi‑Fi");
+  expect(host.querySelector(".dl-pill")!.className).toContain("st-queued");
   await act(async () => { host.querySelector<HTMLInputElement>(".dl-pocket-mobile input")!.click(); });
   expect(postMessage).toHaveBeenLastCalledWith({ type: "mobile", allowed: true });
   network({ mobileAllowed: true, onMobile: true });

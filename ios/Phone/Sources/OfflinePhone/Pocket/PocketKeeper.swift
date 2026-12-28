@@ -216,6 +216,8 @@ public enum PocketNews: Sendable {
                 put(again)
             }
         }
+        // The choice or the network may have changed before it was known what is on its way.
+        settle()
         await pump()
     }
 

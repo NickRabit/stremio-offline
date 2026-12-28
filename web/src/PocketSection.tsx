@@ -56,6 +56,7 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
   const held = network?.onMobile === true && !network.mobileAllowed;
   const words = held ? { ...WORDS, waiting: "downloads.pocket.waitingWifi" as const, loading: "downloads.pocket.waitingWifi" as const }
     : titles.some((title) => title.state === "loading") ? { ...WORDS, waiting: "downloads.status.queued" as const } : WORDS;
+  const lookOf = (state: PocketTitle["state"]) => held && state === "loading" ? LOOK.waiting : LOOK[state];
   const kept = titles.reduce((sum, title) => sum + (title.state === "ready" ? title.size ?? 0 : 0), 0);
   const remove = (title: PocketTitle) => { void removePocketTitles([title]); };
   const removeGroup = async (group: PocketGroup) => {
@@ -63,7 +64,7 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
   };
   const removeAll = () => { void removePocketTitles(titles, { text: t("downloads.pocket.removeAllConfirm", { count: titles.length }) }); };
   const row = (title: PocketTitle) => {
-    const look = LOOK[title.state], coming = title.state === "loading";
+    const look = lookOf(title.state), coming = title.state === "loading";
     const size = coming && title.size ? t("downloads.row.ofTotal", { received: bytes(title.received), total: bytes(title.size) })
       : bytes(coming ? title.received : title.size ?? 0);
     const share = shareOf(title);
@@ -90,7 +91,7 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
     const expanded = open.has(group.key);
     const ready = group.titles.filter((title) => title.state === "ready").length;
     const state = groupState(group.titles);
-    const look = LOOK[state];
+    const look = lookOf(state);
     const total = group.titles.reduce((sum, title) => sum + (title.size ?? 0), 0);
     const received = group.titles.reduce((sum, title) => sum + (title.state === "ready" ? title.size ?? 0 : title.received), 0);
     const active = group.titles.some(isComing);

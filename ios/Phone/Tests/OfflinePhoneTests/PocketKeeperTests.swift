@@ -810,6 +810,22 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertFalse(carrier.handed[2].request.allowsCellularAccess)
     }
 
+    func testAChoiceMadeBeforeTheAppKnowsWhatIsOnItsWayCounts() async {
+        let server = FakeServer(), store = store(), carrier = Carrier()
+        libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")])
+        let first = keeper(store, server, carrier)
+        first.allowMobile(true)
+        first.keep([["kind": "library", "path": "Film/Film.mp4"]])
+        await until("the film is handed over") { carrier.handed.count == 1 }
+        let again = keeper(store, server, carrier)
+        again.allowMobile(false)
+        XCTAssertTrue(carrier.stopped.isEmpty)
+        await again.resume()
+        await until("it starts anew without the permission") { carrier.handed.count == 2 }
+        XCTAssertEqual(carrier.stopped.count, 1)
+        XCTAssertEqual(carrier.handed.last?.request.allowsCellularAccess, false)
+    }
+
     func testFactsOfAnotherNumberingAreNotKeptForAnEpisode() {
         let answer: JSON = ["episodes": [["episode": 1, "rating": 8]], "seasonAirDates": [["episode": 1, "airDate": "2024-02-01"]], "episodeNumbers": [1, 2]]
         XCTAssertNil(PocketKeeper.facts(answer, of: 1, among: [["episode": 1], ["episode": 2], ["episode": 3]]))
