@@ -3154,7 +3154,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     : session && !sound.eligible ? t("player.soundNoChannels") : null;
   // A stream that breaks the cap while the switches need it -- one answered after a switch went
   // on -- is converted only when the viewer asks: an ordinary track change carrying the cap.
-  const soundConvertible = !!session && sound.supported && !soundEligible(session) && !seekInFlightRef.current
+  const soundConvertible = !!session && !withoutServer && !inDevice(session.id) && sound.supported && !soundEligible(session) && !seekInFlightRef.current
     && (soundPrefs.dialogue || soundPrefs.level || elementCaptured(videoRef.current));
 
   return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; tabbedRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>

@@ -1005,7 +1005,8 @@ export function App() {
   };
   /** The player's star points where it belongs: a file to the library, a title to the list. */
   const togglePlayerFavorite = async () => {
-    const path = localStream?.localPath;
+    // The server knows nothing of a copy in this device: there the title gets the star.
+    const path = localStream?.localPath && !inDevice(localStream.localPath) ? localStream.localPath : undefined;
     if (path) {
       // The file plays as the title it is bound to, so its star is filled by either star and a
       // click clears whichever one stands.
