@@ -195,6 +195,12 @@ public struct ServerInfo: Equatable, Sendable {
         await readServer()
     }
 
+    /// A page that found no server does not wait for the next round. One question is on its way already after the first miss.
+    public func pageFoundNoServer(again: Duration = .seconds(3)) async {
+        guard !pocket, serverMisses == 0 else { return }
+        await watchServer(again: again)
+    }
+
     public func readServer() async {
         guard !readingServer else { return }
         readingServer = true

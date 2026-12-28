@@ -9,7 +9,7 @@ import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/s
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
-import type { CatalogueKeepRequest, KeepRemote, KeepSource } from "./embedded";
+import { tellApp, type CatalogueKeepRequest, type KeepRemote, type KeepSource } from "./embedded";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
 import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
 
@@ -231,7 +231,10 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
       // An abort is a DOMException; a TypeError is the browser saying the server could not be
       // reached at all, in its own English ("Failed to fetch", "Load failed"), which nobody
       // should have to read.
-      if (error instanceof TypeError) throw new ApiError(t("api.unreachable"), 0, "NETWORK_ERROR");
+      if (error instanceof TypeError) {
+        tellApp({ type: "unreachable" });
+        throw new ApiError(t("api.unreachable"), 0, "NETWORK_ERROR");
+      }
       throw error;
     }
     const header = (name: string) =>

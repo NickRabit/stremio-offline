@@ -64,6 +64,9 @@ export type AppMessage = {
   type: "mobile";
   allowed: boolean;
 } | {
+  /** A request found no server, so the app looks for it now and not at its next round. */
+  type: "unreachable";
+} | {
   type: "next";
   show: PocketShow;
 } | {

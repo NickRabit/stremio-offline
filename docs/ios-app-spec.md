@@ -86,6 +86,7 @@ The web says what the bars should show through the message handler `stremioOffli
 | `language` | The person chose another language |
 | `frame` | The lit destination, the numbers beside downloads and following, the size of the interface |
 | `fold` | The top bar slid away or came back with the scrolling |
+| `unreachable` | A request found no server. The app asks for the server at once instead of at its next round, and offers what is in the device within a few seconds |
 | `cover` | A player, a dialog or a question lies over the page, so the bars give way |
 
 The app opens a page with `?open=…` when the web starts and with the event `stremio-offline-open` when it

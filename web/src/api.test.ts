@@ -200,6 +200,22 @@ describe("request", () => {
     expect(describeError(error)).toBe("The server cannot be reached. Check that it is running and try again.");
   });
 
+  it("tells the phone app that a request found no server, and nothing after an answer", async () => {
+    const postMessage = vi.fn();
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/0.9.25" });
+    vi.stubGlobal("window", Object.assign(Object.create(globalThis.window ?? null), { webkit: { messageHandlers: { stremioOffline: { postMessage } } } }));
+    try {
+      fetchMock.mockResolvedValueOnce(json({ error: "No" }, 500));
+      await api.addons().catch(() => undefined);
+      expect(postMessage).not.toHaveBeenCalled();
+      fetchMock.mockRejectedValueOnce(new TypeError("Load failed"));
+      await api.addons().catch(() => undefined);
+      expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: "unreachable" });
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("says the answer could not be read when a success is not JSON, such as a proxy's sign-in page", async () => {
     fetchMock.mockResolvedValue(new Response("<!doctype html><title>Sign in</title>", { status: 200, headers: { "content-type": "text/html" } }));
     const error = await api.addons().catch((value: unknown) => value);

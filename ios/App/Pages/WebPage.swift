@@ -304,6 +304,8 @@ final class WebBrowser: NSObject, ObservableObject {
         case "drop":
             let ids = JSON(body["ids"]).items.compactMap(\.text)
             session.keeper?.drop(ids, unfinished: body["unfinished"] as? Bool == true)
+        case "unreachable":
+            Task { await session.pageFoundNoServer() }
         case "mobile":
             session.keeper?.allowMobile(body["allowed"] as? Bool == true)
         case "keep":

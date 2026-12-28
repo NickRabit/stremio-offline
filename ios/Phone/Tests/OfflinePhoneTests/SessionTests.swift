@@ -309,6 +309,21 @@ import XCTest
         XCTAssertTrue(session.server.away, "nobody waits for the next round")
     }
 
+    func testAPageThatFindsNoServerHasItLookedForAtOnce() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada"]), phoneTexts())
+        server.on("GET /api/status", ["status": "ok", "version": "2", "restricted": false, "internet": "online"])
+        await session.pageFoundNoServer(again: .zero)
+        XCTAssertFalse(session.server.away, "one request that failed says nothing about the server")
+        server.fail("GET /api/status")
+        let first = Task { await session.pageFoundNoServer(again: .milliseconds(200)) }
+        try? await Task.sleep(for: .milliseconds(80))
+        await session.pageFoundNoServer(again: .zero)
+        XCTAssertFalse(session.server.away, "ten failed requests at once are still one miss")
+        await first.value
+        XCTAssertTrue(session.server.away)
+    }
+
     func testOnlyTheServersAnswerEndsASessionThePageSaysItSignedOut() async {
         store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
         let session = Session(makeClient(server, store: store), Account(["username": "ada"]), phoneTexts())

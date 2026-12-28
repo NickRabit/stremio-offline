@@ -85,7 +85,7 @@ struct InsideFrame: View {
             await readProfiles()
             while !Task.isCancelled {
                 await session.watchServer()
-                do { try await Task.sleep(for: session.pocket ? .seconds(10) : Session.serverEvery) } catch { return }
+                do { try await Task.sleep(for: session.pocket || session.server.away ? .seconds(10) : Session.serverEvery) } catch { return }
             }
         }
         // Airplane mode, a lost Wi-Fi and their end are known at once, not at the next question.
