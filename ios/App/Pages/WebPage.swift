@@ -263,6 +263,8 @@ final class WebBrowser: NSObject, ObservableObject {
         case "drop":
             let ids = JSON(body["ids"]).items.compactMap(\.text)
             session.keeper?.remove(ids)
+        case "mobile":
+            session.keeper?.allowMobile(body["allowed"] as? Bool == true)
         case "keep":
             guard let keeper = session.keeper else { return }
             keeper.keep(JSON(body["titles"]).items)
@@ -308,7 +310,9 @@ final class WebBrowser: NSObject, ObservableObject {
     /// Tells the web what is in this device, and again after every change, though not oftener than it can be read.
     private func tellPocket() {
         guard let keeper = session.keeper else { return }
-        let words = withObservationTracking { String(decoding: keeper.listed.data, as: UTF8.self) } onChange: { [weak self] in
+        let words = withObservationTracking {
+            String(decoding: JSON.object(["titles": keeper.listed, "network": keeper.network]).data, as: UTF8.self)
+        } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, !self.pocketWaits else { return }
                 self.pocketWaits = true
@@ -318,7 +322,11 @@ final class WebBrowser: NSObject, ObservableObject {
             }
         }
         webView.callAsyncJavaScript(
-            "window.dispatchEvent(new CustomEvent(\"stremio-offline-pocket\", { detail: JSON.parse(words) }));",
+            """
+            const { titles, network } = JSON.parse(words);
+            window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail: network }));
+            window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles }));
+            """,
             arguments: ["words": words], in: nil, in: .page, completionHandler: nil)
     }
 

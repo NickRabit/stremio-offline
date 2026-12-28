@@ -40,6 +40,19 @@ const EVENT = "stremio-offline-pocket";
 let titles: readonly PocketTitle[] | null = null;
 const listeners = new Set<() => void>();
 
+/** Films come over mobile data only when that was allowed. Null in an app that does not say. */
+export interface PocketNetwork { mobileAllowed: boolean; onMobile: boolean }
+const NETWORK_EVENT = "stremio-offline-pocket-network";
+let network: PocketNetwork | null = null;
+
+const heardNetwork = (event: Event) => {
+  const next = (event as CustomEvent<PocketNetwork | null>).detail;
+  if (typeof next?.mobileAllowed !== "boolean" || typeof next.onMobile !== "boolean") return;
+  if (network?.mobileAllowed === next.mobileAllowed && network.onMobile === next.onMobile) return;
+  network = next;
+  for (const listener of listeners) listener();
+};
+
 const heard = (event: Event) => {
   const next = (event as CustomEvent<unknown>).detail;
   if (!Array.isArray(next)) return;
@@ -51,10 +64,13 @@ const heard = (event: Event) => {
 export function listenToPocket(): () => void {
   if (!insideApp()) return () => undefined;
   window.addEventListener(EVENT, heard);
+  window.addEventListener(NETWORK_EVENT, heardNetwork);
   tellApp({ type: "pocket" });
   return () => {
     window.removeEventListener(EVENT, heard);
+    window.removeEventListener(NETWORK_EVENT, heardNetwork);
     titles = null;
+    network = null;
   };
 }
 
@@ -72,6 +88,19 @@ export function usePocket(): readonly PocketTitle[] | null {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   }, pocketTitles, pocketTitles);
+}
+
+const pocketNetwork = (): PocketNetwork | null => network;
+
+export function usePocketNetwork(): PocketNetwork | null {
+  return useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, pocketNetwork, pocketNetwork);
+}
+
+export function allowMobileData(allowed: boolean): void {
+  tellApp({ type: "mobile", allowed });
 }
 
 export function pocketTitleOf(

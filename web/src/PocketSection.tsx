@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight, RefreshCw, Trash2 } from "lucide-react";
 import { bytes } from "./download-format";
 import { serverText, t } from "./i18n";
-import { isComing, pocketName, removePocketTitles, retryInPocket, type PocketTitle } from "./pocket";
+import { allowMobileData, isComing, pocketName, removePocketTitles, retryInPocket, type PocketTitle, usePocketNetwork } from "./pocket";
 
 const WORDS = {
   waiting: "downloads.pocket.waiting", loading: "downloads.device.state.running", checking: "downloads.status.checking",
@@ -50,9 +50,12 @@ const groupState = (titles: readonly PocketTitle[]): PocketTitle["state"] => {
 /** The films this phone or tablet keeps in the app: the place a saved one is found, watched arriving and removed. */
 export function PocketSection({ titles, onReveal }: { titles: readonly PocketTitle[]; onReveal: (path: string) => void }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
+  const network = usePocketNetwork();
   if (!titles.length) return null;
   // While something is coming the server is there, and the rest only waits for its turn.
-  const words = titles.some((title) => title.state === "loading") ? { ...WORDS, waiting: "downloads.status.queued" as const } : WORDS;
+  const held = network?.onMobile === true && !network.mobileAllowed;
+  const words = held ? { ...WORDS, waiting: "downloads.pocket.waitingWifi" as const, loading: "downloads.pocket.waitingWifi" as const }
+    : titles.some((title) => title.state === "loading") ? { ...WORDS, waiting: "downloads.status.queued" as const } : WORDS;
   const kept = titles.reduce((sum, title) => sum + (title.state === "ready" ? title.size ?? 0 : 0), 0);
   const remove = (title: PocketTitle) => { void removePocketTitles([title]); };
   const removeGroup = async (group: PocketGroup) => {
@@ -115,7 +118,7 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
         <div className="dl-metric"><span>{size}</span>{bar}</div>
         <div className="dl-speed"/>
         <div className="dl-mobile-meta">
-          <div className="dl-mobile-line">{pill}<span className="dl-mobile-text">{count} · {size}</span></div>{bar}
+          <div className="dl-mobile-line">{pill}<span className="dl-mobile-text">{size}</span></div>{bar}
         </div>
         <div className="dl-cell-menu dl-pair">
           {failed.length > 0 && <button type="button" className="dl-menu-btn" title={t("downloads.retry")} aria-label={t("downloads.retry")} onClick={() => retryInPocket(failed.map((title) => title.path))}><RefreshCw aria-hidden="true"/></button>}
@@ -135,5 +138,9 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
     <div className="dl-section-body">
       {groupsOf(titles).map((group) => group.show ? groupRow(group) : row(group.titles[0]!))}
     </div>
+    {network && <label className="dl-pocket-mobile">
+      <span><strong>{t("downloads.pocket.mobile")}</strong><small>{t("downloads.pocket.mobileHint")}</small></span>
+      <span className="switch"><input type="checkbox" checked={network.mobileAllowed} onChange={(event) => allowMobileData(event.target.checked)}/><span/></span>
+    </label>}
   </section>;
 }

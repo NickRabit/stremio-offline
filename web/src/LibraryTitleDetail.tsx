@@ -716,7 +716,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
           : <DetailIcon icon={<Check/>} label={t("detail.action.watched")} disabled aria-label={progressPending ? t("common.loading") : t("mediaServer.markWatched")}/>}
         {onDownloadToDevice && (!deviceDisabled
           ? <DetailIcon icon={selectedPocketAction.kind === "remove" ? <Trash2/> : <Download/>}
-            label={selectedPocketAction.kind === "remove" ? t("downloads.pocket.remove") : t("detail.action.device")}
+            label={selectedPocketAction.kind === "remove" ? t("common.remove") : t("detail.action.device")}
             aria-label={deviceLabel} title={deviceLabel}
             onClick={() => {
               if (!selected) return;

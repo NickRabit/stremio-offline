@@ -23,6 +23,10 @@ public enum PocketNews: Sendable {
     public private(set) var titles: [PocketTitle]
     /// Bytes that came so far, by title.
     public private(set) var received: [String: Int] = [:]
+    /// Whether films may come over mobile data, which many people pay for by the gigabyte.
+    public private(set) var mobileAllowed: Bool
+    /// Whether the device has nothing better than mobile data now.
+    public private(set) var onMobile = false
     @ObservationIgnored public let store: PocketStore
     @ObservationIgnored private let client: Client
     @ObservationIgnored private let carrier: PocketCarrier
@@ -59,6 +63,7 @@ public enum PocketNews: Sendable {
                 room: @escaping () -> Int, now: @escaping () -> Date = { Date() }) {
         (self.client, self.store, self.carrier, self.look, self.room, self.now) = (client, store, carrier, look, room, now)
         turn = client.cookiesTurn
+        mobileAllowed = store.read("mobile").isTrue
         titles = store.titles
         carrier.told = { [weak self] id, news in self?.heard(id, news) }
     }
@@ -78,6 +83,44 @@ public enum PocketNews: Sendable {
             if let id = title["titleId"].text ?? title.subject?.id { row["titleId"] = .string(id) }
             return .object(row)
         })
+    }
+
+    /// What the web says about the network under that list.
+    public var network: JSON { ["mobileAllowed": .bool(mobileAllowed), "onMobile": .bool(onMobile)] }
+
+    public func allowMobile(_ allowed: Bool) {
+        guard allowed != mobileAllowed else { return }
+        mobileAllowed = allowed
+        store.write("mobile", .bool(allowed))
+        settle()
+    }
+
+    public func moved(onMobile now: Bool) {
+        guard now != onMobile else { return }
+        onMobile = now
+        settle()
+    }
+
+    /// A transfer keeps the permission it started with, so one that has to change it starts anew. A permission taken
+    /// back counts on Wi-Fi too: the system goes on carrying while the app sleeps and the person leaves the house.
+    private func settle() {
+        let wrong = titles.filter { title in
+            guard title.state == .loading, active.contains(title.id) else { return false }
+            return title["mobile"].isTrue ? !mobileAllowed : mobileAllowed && onMobile
+        }
+        guard !wrong.isEmpty else { return }
+        for title in wrong {
+            carrier.stop(title.id)
+            active.remove(title.id)
+            received[title.id] = nil
+        }
+        store.put(wrong.map { title in
+            var again = title
+            again.state = .waiting
+            return again
+        })
+        titles = store.titles
+        schedulePump()
     }
 
     public func title(at path: String) -> PocketTitle? { titles.first { $0.path == path } }
@@ -300,7 +343,7 @@ public enum PocketNews: Sendable {
     }
 
     private func handResumed(_ title: PocketTitle) async -> Bool? {
-        guard title["resume"].isTrue, title["converted"].bool != true else {
+        guard title["resume"].isTrue, title["converted"].bool != true, title["mobile"].isTrue == mobileAllowed else {
             if title["resume"].isTrue, var title = store.title(title.id) {
                 title["resume"] = .null
                 put(title)
@@ -331,6 +374,10 @@ public enum PocketNews: Sendable {
     private func hand(_ id: String, _ request: URLRequest, resume: Bool) {
         guard store.title(id) != nil else { return }
         active.insert(id)
+        if !resume, var title = store.title(id) {
+            title["mobile"] = .bool(request.allowsCellularAccess)
+            put(title)
+        }
         carrier.carry(id, request, resume: resume)
     }
 
@@ -339,6 +386,7 @@ public enum PocketNews: Sendable {
         let full = address.hasPrefix("/") ? client.address.base + address : address
         guard let url = URL(string: full) else { return nil }
         var request = URLRequest(url: url)
+        request.allowsCellularAccess = mobileAllowed
         for (name, value) in HTTPCookie.requestHeaderFields(with: client.playerCookies) {
             request.setValue(value, forHTTPHeaderField: name)
         }

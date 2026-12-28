@@ -54,8 +54,11 @@ struct StremioOffline: App {
             store: store, choices: choices,
             language: Locale.preferredLanguages.first ?? "en",
             pockets: { client, account in
-                PocketKeeper(client, PocketStore(URL.applicationSupportDirectory.appending(path: "Pocket"), server: client.address.base, account: account),
-                             carrier: BackgroundCarrier.shared, look: BackgroundCarrier.look, room: BackgroundCarrier.room)
+                let keeper = PocketKeeper(
+                    client, PocketStore(URL.applicationSupportDirectory.appending(path: "Pocket"), server: client.address.base, account: account),
+                    carrier: BackgroundCarrier.shared, look: BackgroundCarrier.look, room: BackgroundCarrier.room)
+                BackgroundCarrier.shared.watch { [weak keeper] in keeper?.moved(onMobile: $0) }
+                return keeper
             },
             make: { address in
                 Client(address, transport: Web(agent: agent), store: store, device: device)

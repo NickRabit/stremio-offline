@@ -222,6 +222,21 @@ it("removes every pocket title after one confirmation", async () => {
   expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1", "e1"] });
 });
 
+it("waits for Wi-Fi in words and lets mobile data be allowed", async () => {
+  stop = listenToPocket();
+  const network = (detail: unknown) => act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail })); });
+  const coming = film({ state: "loading" });
+  await render(<PocketSection titles={[coming]} onReveal={() => undefined}/>);
+  expect(host.querySelector(".dl-pocket-mobile"), "an app that does not say").toBeNull();
+  network({ mobileAllowed: false, onMobile: true });
+  expect(host.querySelector(".dl-pill")!.textContent).toBe("Waiting for Wi‑Fi");
+  await act(async () => { host.querySelector<HTMLInputElement>(".dl-pocket-mobile input")!.click(); });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "mobile", allowed: true });
+  network({ mobileAllowed: true, onMobile: true });
+  expect(host.querySelector(".dl-pill")!.textContent).not.toBe("Waiting for Wi‑Fi");
+  expect(host.querySelector<HTMLInputElement>(".dl-pocket-mobile input")!.checked).toBe(true);
+});
+
 it("opens Downloads without a server, and nothing else that needs one", () => {
   const pocket = { role: "user" as const, child: true, childCatalogue: false, restricted: false, pocket: true };
   expect(viewAllowed("downloads", pocket)).toBe(true);

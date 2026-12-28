@@ -40,6 +40,9 @@ export type AppMessage = {
 } | {
   type: "drop";
   ids: string[];
+} | {
+  type: "mobile";
+  allowed: boolean;
 };
 
 /** What the app's own bars show, all of it decided here. */

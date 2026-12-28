@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import Network
 import OfflinePhone
 
 /// Hands the files over to the system, which goes on carrying them while the app sleeps.
@@ -13,6 +14,9 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
     var finished: (() -> Void)?
     private var resumeData: [String: Data] = [:]
     private var discarded: Set<String> = []
+    private var paths: NWPathMonitor?
+    /// The transfer that counts for a title once it was started more than once.
+    private var newest: [String: Int] = [:]
 
     private lazy var files: URLSession = {
         let settings = URLSessionConfiguration.background(withIdentifier: Self.session)
@@ -25,6 +29,24 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
         return URLSession(configuration: settings, delegate: self, delegateQueue: .main)
     }()
 
+    /// Tells whether mobile data is all there is, now and after every change.
+    func watch(_ moved: @escaping @MainActor (Bool) -> Void) {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["ATV_MOBILE"] == "1" {
+            Task { moved(true) }
+            return
+        }
+        #endif
+        paths?.cancel()
+        let monitor = NWPathMonitor()
+        monitor.pathUpdateHandler = { path in
+            let mobile = path.status == .satisfied && path.usesInterfaceType(.cellular)
+            Task { @MainActor in moved(mobile) }
+        }
+        monitor.start(queue: .main)
+        paths = monitor
+    }
+
     func carry(_ id: String, _ request: URLRequest, resume: Bool) {
         let task: URLSessionDownloadTask
         if resume, let data = resumeData.removeValue(forKey: id) {
@@ -33,6 +55,7 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
             task = files.downloadTask(with: request)
         }
         task.taskDescription = id
+        newest[id] = task.taskIdentifier
         discarded.remove(id)
         if !resume { resumeData[id] = nil }
         task.resume()
@@ -40,9 +63,20 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
 
     func stop(_ id: String) {
         discarded.insert(id)
+        newest[id] = nil
         // Only a transfer that is started and called off deletes the part the system keeps.
         if let part = resumeData.removeValue(forKey: id) { files.downloadTask(withResumeData: part).cancel() }
-        files.getAllTasks { tasks in tasks.filter { $0.taskDescription == id }.forEach { $0.cancel() } }
+        // The answer may come after the same title was handed over again.
+        files.getAllTasks { [weak self] tasks in
+            Task { @MainActor in
+                tasks.filter { $0.taskDescription == id && $0.taskIdentifier != self?.newest[id] }.forEach { $0.cancel() }
+            }
+        }
+    }
+
+    private func title(of task: URLSessionTask) -> String? {
+        guard let id = task.taskDescription, !discarded.contains(id) else { return nil }
+        return newest[id].map { $0 == task.taskIdentifier } ?? true ? id : nil
     }
 
     func carried() async -> Set<String> {
@@ -107,7 +141,7 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
 
 extension BackgroundCarrier: @preconcurrency URLSessionDownloadDelegate {
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        guard let id = downloadTask.taskDescription else { return }
+        guard let id = title(of: downloadTask) else { return }
         resumeData[id] = nil
         let answer = downloadTask.response as? HTTPURLResponse
         let length = answer.map { Int($0.expectedContentLength) }.flatMap { $0 > 0 ? $0 : nil }
@@ -116,12 +150,12 @@ extension BackgroundCarrier: @preconcurrency URLSessionDownloadDelegate {
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didWriteData bytesWritten: Int64,
                     totalBytesWritten: Int64, totalBytesExpectedToWrite: Int64) {
-        guard let id = downloadTask.taskDescription else { return }
+        guard let id = title(of: downloadTask) else { return }
         told?(id, .received(Int(totalBytesWritten), of: totalBytesExpectedToWrite > 0 ? Int(totalBytesExpectedToWrite) : nil))
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        guard let error = error as? URLError, let id = task.taskDescription, !discarded.contains(id) else { return }
+        guard let error = error as? URLError, let id = title(of: task) else { return }
         // A person who swipes the app away calls its transfers off; the system leaves what came so far.
         let data = (error as NSError).userInfo[NSURLSessionDownloadTaskResumeData] as? Data
         if let data { resumeData[id] = data }

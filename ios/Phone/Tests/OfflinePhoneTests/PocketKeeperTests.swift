@@ -781,6 +781,35 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/other")!)).status, 503)
     }
 
+    func testFilmsWaitForWiFiUntilMobileDataAreAllowed() async {
+        let server = FakeServer(), store = store(), carrier = Carrier()
+        libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")])
+        let keeper = keeper(store, server, carrier)
+        keeper.moved(onMobile: true)
+        keeper.keep([["kind": "library", "path": "Film/Film.mp4"]])
+        await until("the film is handed over") { carrier.handed.count == 1 }
+        guard carrier.handed.count == 1 else { return }
+        XCTAssertFalse(carrier.handed[0].request.allowsCellularAccess, "the system holds it until there is Wi-Fi")
+        keeper.allowMobile(true)
+        await until("it starts anew with the permission") { carrier.handed.count == 2 }
+        guard carrier.handed.count == 2 else { return }
+        XCTAssertTrue(carrier.handed[1].request.allowsCellularAccess)
+        XCTAssertEqual(carrier.stopped, [carrier.handed[0].id])
+        XCTAssertTrue(store.read("mobile").isTrue)
+        keeper.moved(onMobile: false)
+        keeper.moved(onMobile: true)
+        XCTAssertEqual(carrier.stopped.count, 1, "a permitted film goes on when the network changes")
+        let restarted = self.keeper(store, server, carrier)
+        await restarted.resume()
+        restarted.moved(onMobile: true)
+        XCTAssertEqual(carrier.stopped.count, 1, "and after the app started again")
+        restarted.moved(onMobile: false)
+        restarted.allowMobile(false)
+        await until("a permission taken back counts even on Wi-Fi") { carrier.handed.count == 3 }
+        guard carrier.handed.count == 3 else { return }
+        XCTAssertFalse(carrier.handed[2].request.allowsCellularAccess)
+    }
+
     func testFactsOfAnotherNumberingAreNotKeptForAnEpisode() {
         let answer: JSON = ["episodes": [["episode": 1, "rating": 8]], "seasonAirDates": [["episode": 1, "airDate": "2024-02-01"]], "episodeNumbers": [1, 2]]
         XCTAssertNil(PocketKeeper.facts(answer, of: 1, among: [["episode": 1], ["episode": 2], ["episode": 3]]))
