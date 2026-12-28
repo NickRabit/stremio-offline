@@ -726,6 +726,7 @@ fun PlayerScreen(
   suspend fun readAccount(from: PlayTarget = currentTarget) {
     addonFetched = true
     settings = runCatching { api.settings() }.getOrDefault(SettingsResponse())
+    controller.secondAudio = settings.secondAudioLanguage ?: "en"
     // A remote version's own external subtitles come first; the subtitle addons are then asked
     // about the title the play, a library file or a media-server copy alike, is bound to.
     val own = remoteSelectedSubtitles(from, sources)

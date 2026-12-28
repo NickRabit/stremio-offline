@@ -23,6 +23,13 @@ class OnlineTracksTest {
   }
 
   @Test
+  fun `without the first language the second is heard`() {
+    val sounds = listOf(track("de"), track("en"))
+    fun heard(second: String?) = pickOnlineTracks(sounds, 0, emptyList(), "cs", "cs", false, "cs", "en", emptyList(), second).audio
+    assertEquals(listOf(1, 0, 0), listOf(heard("en"), heard("none"), heard("fr")))
+  }
+
+  @Test
   fun `a foreign film gets subtitles in the first language, then in the second`() {
     val foreign = listOf(track("en"))
     assertEquals(OnlineChoice(0, 0), pick(sounds = foreign))

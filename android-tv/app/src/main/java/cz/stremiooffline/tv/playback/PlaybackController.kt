@@ -270,6 +270,8 @@ class PlaybackController(
   private var autoSubtitle = true
   /** An online film has named its tracks; what the viewer picked by hand is kept for its next playback. */
   private var tracksKnown = false
+  /** The language an online film is heard in when it has none of the first one. */
+  var secondAudio: String = "en"
   private var pickedAudio: DescriptorTrack? = null
   private var pickedSubtitle: DescriptorTrack? = null
   private var sidecarStart = Double.NEGATIVE_INFINITY
@@ -1393,6 +1395,7 @@ class PlaybackController(
       understood = if (choice?.subtitle != null) null else plan.audioPreference,
       subtitleOff = choice?.subtitleOff == true,
       preferredSubtitle = choice?.subtitle ?: plan.subtitlePreference,
+      secondAudio = secondAudio,
       secondSubtitle = plan.secondSubtitlePreference,
       addonLanguages = addons.mapNotNull { it.lang },
     )
