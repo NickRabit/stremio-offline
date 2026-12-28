@@ -898,3 +898,11 @@ err.partyGone
 err.partyCode
 err.partyFull
 err.partyBusy
+player.mode.online
+err.onlineDisabled
+err.onlineSignIn
+err.onlineNotEntitled
+err.onlineNotAvailable
+err.onlineUnavailable
+err.onlineLicenseRefused
+err.onlineNotSupported

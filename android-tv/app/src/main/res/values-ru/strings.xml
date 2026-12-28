@@ -992,4 +992,12 @@
   <string name="err_party_code">Этот код больше не действует. Попросите новый.</string>
   <string name="err_party_full">Больше устройств подключить нельзя.</string>
   <string name="err_party_busy">Открыто слишком много просмотров. Попробуйте позже.</string>
+  <string name="player_mode_online">ОНЛАЙН</string>
+  <string name="err_online_disabled">Воспроизведение защищённых источников на этом сервере выключено.</string>
+  <string name="err_online_sign_in">Онлайн-сервис отклонил вход. Проверьте учётную запись в дополнении.</string>
+  <string name="err_online_not_entitled">Учётная запись, настроенная в дополнении, не может воспроизвести этот фильм.</string>
+  <string name="err_online_not_available">Это больше не доступно онлайн.</string>
+  <string name="err_online_unavailable">Онлайн-сервис не ответил. Повторите попытку чуть позже.</string>
+  <string name="err_online_license_refused">Онлайн-сервис не выдал лицензию.</string>
+  <string name="err_online_not_supported">Это приложение пока не может воспроизвести этот онлайн-источник.</string>
 </resources>

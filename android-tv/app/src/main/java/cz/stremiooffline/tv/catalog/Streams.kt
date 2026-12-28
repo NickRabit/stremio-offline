@@ -1,5 +1,6 @@
 package cz.stremiooffline.tv.catalog
 
+import cz.stremiooffline.tv.data.ONLINE_KIND
 import cz.stremiooffline.tv.data.RemoteItemContext
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.data.AddonDto
@@ -558,6 +559,7 @@ object Streams {
   fun streamBadge(stream: StreamDto): String = when {
     isLocalStream(stream) -> "LOCAL"
     isRemoteStream(stream) -> "REMOTE"
+    stream.kind == ONLINE_KIND -> "ONLINE"
     stream.playable -> "HTTP"
     stream.kind == "torrent" -> "RD"
     else -> "EXT"
@@ -567,13 +569,13 @@ object Streams {
    *  version is never queueable: it lives on the remote server and cannot be downloaded through
    *  this app. Existing filesystem and addon behaviour is unchanged. */
   /**
-   * A copy that is already on disk is never queued again. A remote media-server original may be
+   * A copy that is already on disk is never queued again and an online film cannot be saved. A remote media-server original may be
    * copied into a local library only when the server projected the account's native download
    * right on that exact source: a playable version is not enough. Every other source keeps the
    * addon rule, and a torrent still needs Real-Debrid.
    */
   fun canQueue(stream: StreamDto, debridConfigured: Boolean): Boolean {
-    if (isLocalStream(stream)) return false
+    if (isLocalStream(stream) || stream.kind == ONLINE_KIND) return false
     if (isRemoteStream(stream)) return stream.playable && stream.capabilities?.downloadToLibrary == true
     return stream.playable || (stream.kind == "torrent" && debridConfigured)
   }

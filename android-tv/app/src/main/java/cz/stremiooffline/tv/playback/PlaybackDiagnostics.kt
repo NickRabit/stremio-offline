@@ -8,11 +8,12 @@ import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
 import java.util.Locale
 
-/** Which of the four paths the session is on, read off `mode` and `copy.audio`. */
-enum class DiagPath { Direct, Audio, Remux, Transcode }
+/** Which path the session is on, read off `mode` and `copy.audio`. */
+enum class DiagPath { Direct, Online, Audio, Remux, Transcode }
 
 fun diagPath(mode: PlaybackMode, copyAudio: Boolean): DiagPath = when (mode) {
   PlaybackMode.Direct -> DiagPath.Direct
+  PlaybackMode.Online -> DiagPath.Online
   PlaybackMode.Transcode -> DiagPath.Transcode
   PlaybackMode.Remux -> if (copyAudio) DiagPath.Remux else DiagPath.Audio
 }

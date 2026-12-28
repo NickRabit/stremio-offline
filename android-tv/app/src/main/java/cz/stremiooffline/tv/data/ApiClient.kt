@@ -104,6 +104,8 @@ class ApiClient(
    *  list shows a renamed television without a new sign-in. Without it (a staged sign-in client)
    *  no header goes, and the server keeps the name it has; with it an empty name clears it. */
   private val deviceName: (() -> String?)? = null,
+  /** Whether this television has the protection online films come in. */
+  private val protectedPlayback: () -> Boolean = { deviceHasWidevine },
 ) : TvApi, ProfileApi {
 
   private val json = ApiJson
@@ -878,6 +880,7 @@ class ApiClient(
     quality: Int?,
     addonSubtitleLanguages: List<String>,
   ): PlaybackDescriptorDto {
+    serverOnlineId(sourceId)?.let { return startOnline(it) }
     val payload = json.encodeToString(
       PlaybackStartRequest.serializer(),
       PlaybackStartRequest(
@@ -896,6 +899,17 @@ class ApiClient(
     return request(Request.Builder().url(address.resolve("/api/playback")).post(payload.toRequestBody(mediaType)).build(), playbackClient)
       .decode<PlaybackDescriptorDto>() ?: throw ApiError(ApiFailure.Generic)
   }
+
+  /** An online film is a playback of its own kind: its tracks are known only once the player reads it. */
+  private suspend fun startOnline(sourceId: String): PlaybackDescriptorDto {
+    val payload = json.encodeToString(OnlineStartRequest.serializer(), OnlineStartRequest(sourceId, WIDEVINE))
+    val started = request(Request.Builder().url(address.resolve("/api/online")).post(payload.toRequestBody(mediaType)).build(), playbackClient)
+      .decode<OnlineStartDto>() ?: throw ApiError(ApiFailure.Generic)
+    return PlaybackDescriptorDto(id = onlineId(started.id), mode = ONLINE_KIND, url = started.manifestUrl, licenseUrl = started.licenseUrl)
+  }
+
+  /** Where one playback is kept alive and ended. */
+  private fun playbackPath(id: String): String = serverOnlineId(id)?.let { "/api/online/$it" } ?: "/api/playback/$id"
 
   override suspend fun trackPlayback(id: String, change: TrackChange): PlaybackDescriptorDto {
     val payload = when (change) {
@@ -945,7 +959,7 @@ class ApiClient(
   override suspend fun pingPlayback(id: String, paused: Boolean?) {
     val payload = if (paused == null) "{}"
       else json.encodeToString(PausedRequest.serializer(), PausedRequest(paused))
-    request(Request.Builder().url(address.resolve("/api/playback/$id/ping")).post(payload.toRequestBody(mediaType)).build())
+    request(Request.Builder().url(address.resolve(playbackPath(id) + "/ping")).post(payload.toRequestBody(mediaType)).build())
   }
 
   override suspend fun sidecar(url: String, position: Double, delay: Double): SidecarFetch? {
@@ -1043,7 +1057,7 @@ class ApiClient(
   }
 
   override suspend fun deletePlayback(id: String) {
-    request(Request.Builder().url(address.resolve("/api/playback/$id")).delete().build())
+    request(Request.Builder().url(address.resolve(playbackPath(id))).delete().build())
   }
 
   /** The stored position of one progress key, or null when nothing is stored. */
@@ -1236,7 +1250,7 @@ class ApiClient(
       val body = mappedBody(response, started)
       // An empty list with this header is the addon's failure, not its answer.
       if (response.header("x-source-failed") != null) throw ApiError(ApiFailure.Generic)
-      body.decode() ?: emptyList()
+      offerOnline(body.decode<List<StreamDto>>() ?: emptyList(), protectedPlayback)
     }
   }
 

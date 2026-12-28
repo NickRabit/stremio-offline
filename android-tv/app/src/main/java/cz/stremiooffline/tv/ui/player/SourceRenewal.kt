@@ -1,6 +1,7 @@
 package cz.stremiooffline.tv.ui.player
 
 import cz.stremiooffline.tv.catalog.Streams
+import cz.stremiooffline.tv.data.ONLINE_KIND
 import cz.stremiooffline.tv.data.StreamDto
 import cz.stremiooffline.tv.ui.detail.videoResolution
 import kotlin.math.abs
@@ -82,9 +83,11 @@ internal fun originAnswered(gone: StreamDto, fresh: List<StreamDto>): Boolean = 
  * The version that may stand in for [gone] when no list names it any more: the same resolution and
  * range, speaking the language in [heard] when [gone] did and all of its languages otherwise. A row
  * whose language or resolution is not known is never taken, on either side. The same addon goes
- * first, then the size closest to [gone]'s, then the order of [rows].
+ * first, then the size closest to [gone]'s, then the order of [rows]. An online film neither gets one nor
+ * stands in: it is another kind of source, which the viewer picks.
  */
 internal fun similarSource(gone: StreamDto, rows: List<StreamDto>, heard: String?): StreamDto? {
+  if (gone.kind == ONLINE_KIND) return null
   val spoken = Streams.streamLanguages(gone)
   val wanted = if (heard != null && heard in spoken) listOf(heard) else spoken
   val resolution = videoResolution(gone.videoFacts?.heightPixels, releaseText(gone))
@@ -92,7 +95,7 @@ internal fun similarSource(gone: StreamDto, rows: List<StreamDto>, heard: String
   val size = Streams.streamSize(gone)
   return rows.filter { row ->
     row.playable && row.sourceId.isNotBlank() && row.sourceId != gone.sourceId && !sameSource(gone, row) &&
-      !Streams.isLocalStream(row) && !Streams.uncachedDebrid(row) &&
+      row.kind != ONLINE_KIND && !Streams.isLocalStream(row) && !Streams.uncachedDebrid(row) &&
       videoResolution(row.videoFacts?.heightPixels, releaseText(row)) == resolution &&
       videoRange(row) == videoRange(gone) &&
       Streams.streamLanguages(row).containsAll(wanted)

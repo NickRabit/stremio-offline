@@ -172,6 +172,9 @@ private val MIME_TYPES = mapOf(
   "dvd_subtitle" to "application/vobsub",
 )
 
+/** The codec as the server names it for a file, read from the MIME the player reports. */
+internal fun codecOf(mime: String?): String? = MIME_TYPES.entries.firstOrNull { it.value == mime }?.key ?: mime?.substringAfter('/')
+
 internal fun mimeOf(codec: String?): String? = codec?.let { MIME_TYPES[it.trim().lowercase()] }
 
 /** The MIME the text renderer reports after Media3 transcodes a subtitle track: the original
