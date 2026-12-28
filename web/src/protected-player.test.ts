@@ -4,7 +4,7 @@ import type { OnlineAccess } from "./types";
 
 interface Displayer { append(items: TimedText[]): void; remove(start: number, end: number): boolean; setTextVisibility(on: boolean): void }
 const shaka = vi.hoisted(() => {
-  const state = { players: [] as FakePlayer[], loadError: undefined as unknown, loading: undefined as Promise<void> | undefined, attaching: undefined as Promise<void> | undefined, installed: vi.fn(), audio: [] as Record<string, unknown>[], text: [] as Record<string, unknown>[] };
+  const state = { players: [] as FakePlayer[], loadError: undefined as unknown, loading: undefined as Promise<void> | undefined, attaching: undefined as Promise<void> | undefined, leaving: undefined as Promise<void> | undefined, installed: vi.fn(), audio: [] as Record<string, unknown>[], text: [] as Record<string, unknown>[] };
   class FakePlayer {
     config: Record<string, never> = {};
     calls: string[] = [];
@@ -17,7 +17,7 @@ const shaka = vi.hoisted(() => {
     emit(name: string, detail?: unknown) { for (const listener of this.listeners.get(name) ?? []) listener({ detail }); }
     async attach() { this.calls.push("attach"); await state.attaching; }
     async load(...args: unknown[]) { this.calls.push(`load ${JSON.stringify(args)}`); await state.loading; if (state.loadError) throw state.loadError; }
-    async destroy() { this.calls.push("destroy"); }
+    async destroy() { this.calls.push("destroy"); await state.leaving; }
     getAudioTracks() { return state.audio; }
     getTextTracks() { return state.text; }
   }
@@ -52,7 +52,7 @@ const fairplay: Partial<OnlineAccess> = { drm: "fairplay", protocol: "hls", mani
 const lines = (engine: { textTrack: TextTrack }) => (engine.textTrack as unknown as FakeTrack).cues.map((cue) => [cue.startTime, cue.endTime, cue.text]);
 
 beforeEach(() => {
-  shaka.state.players.length = 0; shaka.state.loadError = undefined; shaka.state.loading = undefined; shaka.state.attaching = undefined; shaka.state.audio = []; shaka.state.text = [];
+  shaka.state.players.length = 0; shaka.state.loadError = undefined; shaka.state.loading = undefined; shaka.state.attaching = undefined; shaka.state.leaving = undefined; shaka.state.audio = []; shaka.state.text = [];
   vi.stubGlobal("VTTCue", class { constructor(public startTime: number, public endTime: number, public text: string) {} });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -111,6 +111,28 @@ describe("opening a protected film", () => {
     left.abort();
     await expect(opening).rejects.toMatchObject({ name: "AbortError" });
     expect(shaka.state.players[0]!.calls.at(-1)).toBe("destroy");
+  });
+
+  it("holds the element while a film left early lets go of it, and hears nothing more from that film", async () => {
+    shaka.state.attaching = new Promise(() => {});
+    let gone = () => {};
+    shaka.state.leaving = new Promise((resolve) => { gone = resolve; });
+    const video = element();
+    const left = new AbortController();
+    let free = false;
+    const opening = open({}, video, left.signal).catch(() => { free = true; });
+    await vi.waitFor(() => expect(shaka.state.players[0]?.calls).toEqual(["attach"]));
+    vi.useFakeTimers();
+    try {
+      left.abort();
+      await vi.advanceTimersByTimeAsync(5_000);
+      expect(free).toBe(false);
+      (shaka.state.players[0]!.config as unknown as { textDisplayFactory: () => Displayer }).textDisplayFactory().append([{ startTime: 0, endTime: 1, payload: "late" } as unknown as TimedText]);
+      expect(video.textTracks.items.flatMap((track) => track.cues)).toEqual([]);
+      gone();
+      await opening;
+      expect(free).toBe(true);
+    } finally { vi.useRealTimers(); }
   });
 
   it("leaves forced subtitles to the player's own choice", async () => {
