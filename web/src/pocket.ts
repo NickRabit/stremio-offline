@@ -17,6 +17,9 @@ export interface PocketTitle {
   episode?: number;
   titleType?: string;
   titleId?: string;
+  /** The media server's own item, and the show of an episode, as "library/item". A title no catalogue knows has nothing else. */
+  remote?: string;
+  remoteShow?: string;
   state: "waiting" | "loading" | "checking" | "ready" | "failed";
   /** The key of the text that says why it failed. */
   reason?: string;
@@ -32,6 +35,7 @@ export type PocketTarget = { path: string; files?: number } | {
   id?: string;
   season?: number;
   episode?: number;
+  remote?: string;
 };
 
 export type PocketSaveAction =
@@ -87,6 +91,7 @@ const indexHere = () => {
   const found = new Set<string>();
   for (const title of ready) {
     for (let path = title.path; path; path = path.slice(0, Math.max(0, path.lastIndexOf("/")))) found.add(`path:${path}`);
+    for (const remote of [title.remote, title.remoteShow]) if (remote) found.add(`remote:${remote}`);
     if (!title.titleType || !title.titleId) continue;
     found.add(`title:${title.titleType}:${title.titleId}`);
     if (title.season !== undefined && title.episode !== undefined) found.add(`title:${title.titleType}:${title.titleId}:${title.season}:${title.episode}`);
@@ -175,6 +180,8 @@ export function pocketTitleOf(
     const path = serverPath(target.path);
     return titles.find((title) => title.path === path);
   }
+  const own = target.remote && titles.find((title) => title.remote === target.remote);
+  if (own) return own;
   if (!target.id) return undefined;
   return titles.find((title) =>
     title.titleType === target.type
@@ -210,6 +217,10 @@ const titlesOf = (titles: readonly PocketTitle[], target: PocketTarget): PocketT
   const title = pocketTitleOf(titles, target);
   return title ? [title] : [];
 };
+
+/** The titles that picked files and folders of the device stand for, each once. */
+export const pocketTitlesUnder = (titles: readonly PocketTitle[], paths: readonly string[]): PocketTitle[] =>
+  [...new Set(paths.flatMap((path) => titlesOf(titles, { path, files: 1 })))];
 
 /** One rule for every save-to-device control: save, wait, or remove. */
 export function pocketSaveAction(

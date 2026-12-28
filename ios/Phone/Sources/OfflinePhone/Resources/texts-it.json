@@ -642,6 +642,7 @@
 "downloads_pocket_remove": "Rimuovi da questo dispositivo",
 "downloads_pocket_remove_all_confirm": "Rimuovere tutti i %1$s titoli salvati da questo dispositivo? Si elimina solo qui; le librerie sul server non cambiano.",
 "downloads_pocket_remove_confirm": "Rimuovere “%1$s” da questo dispositivo? Si elimina solo qui; le librerie sul server non cambiano.",
+"downloads_pocket_remove_selected_confirm": "Rimuovere i titoli selezionati (%1$s) da questo dispositivo? Si elimina solo qui; le librerie sul server non cambiano.",
 "downloads_pocket_saving": "Salvataggio su questo dispositivo…",
 "downloads_pocket_stored": "Titoli salvati: %1$s (%2$s)",
 "downloads_pocket_waiting": "In attesa del server",

@@ -993,11 +993,16 @@ describe("RemoteLibraryBrowser listing", () => {
       await flush();
       const kept = post.mock.calls.map(([message]) => message).find((message) => message.type === "keep");
       expect(kept.titles).toEqual([
-        { kind: "catalogue", type: "series", id: "tt7", videoId: "tt7:1:1", title: "Show", season: 1, episode: 1, episodeTitle: "Part 1", remote: { libraryId: "rlib_a", itemId: "e1" } },
-        { kind: "catalogue", type: "series", id: "tt7", videoId: "tt7:1:2", title: "Show", season: 1, episode: 2, episodeTitle: "Part 2", remote: { libraryId: "rlib_a", itemId: "e2" } },
+        { kind: "catalogue", type: "series", id: "tt7", videoId: "tt7:1:1", title: "Show", season: 1, episode: 1, episodeTitle: "Part 1", remote: { libraryId: "rlib_a", itemId: "e1", seriesId: "ser1" } },
+        { kind: "catalogue", type: "series", id: "tt7", videoId: "tt7:1:2", title: "Show", season: 1, episode: 2, episodeTitle: "Part 2", remote: { libraryId: "rlib_a", itemId: "e2", seriesId: "ser1" } },
         { kind: "catalogue", type: "movie", id: "tt5", videoId: "tt5", title: "Film", year: 2020, remote: { libraryId: "rlib_a", itemId: "m1" } },
       ]);
       expect(host.querySelector(".library-bulk-bar")).toBeNull();
+      expect(host.querySelector(".here-mark")).toBeNull();
+      await act(async () => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: [
+        { id: "1", path: "Show/a.mp4", name: "Part 1", state: "ready", received: 0, remote: "rlib_a/e1", remoteShow: "rlib_a/ser1" },
+      ] })); });
+      expect([...host.querySelectorAll(".browse-tile, article")].filter((tile) => tile.querySelector(".here-mark"))).toHaveLength(1);
     } finally { stop(); Reflect.deleteProperty(window, "webkit"); }
   });
 

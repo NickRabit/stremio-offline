@@ -1609,6 +1609,7 @@ export const cs: Catalog = {
   "downloads.pocket.removeAllConfirm": "Odebrat všech {count} uložených titulů z tohoto zařízení? Smaže se jen tady, knihovny na serveru se to netýká.",
   "downloads.pocket.remove": "Odebrat z tohoto zařízení",
   "downloads.pocket.removeConfirm": "Odebrat „{title}“ z tohoto zařízení? Smaže se jen tady, knihovny na serveru se to netýká.",
+  "downloads.pocket.removeSelectedConfirm": "Odebrat vybrané tituly ({count}) z tohoto zařízení? Smaže se jen tady, knihovny na serveru se to netýká.",
   "downloads.pocket.readyNotice": "{title} je v tomto zařízení a přehraje se i bez serveru.",
   "downloads.pocket.batchNotice": "Uloženo do tohoto zařízení: {ready} z {count}.",
   "downloads.pendingHint": "Pozastavené a chybné položky zůstávají zde, dokud je neobnovíte nebo nezkusíte znovu.",

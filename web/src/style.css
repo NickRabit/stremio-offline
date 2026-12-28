@@ -872,7 +872,7 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .series-bulk-count{color:var(--text);font-weight:600}
 .series-bulk-skipped{display:grid;gap:5px;max-height:180px;overflow:auto;margin:0;padding:8px 10px 8px 26px;border:1px solid var(--line);border-radius:8px;background:#0c1118;color:var(--muted);font-size:11px;line-height:1.4}
 .series-bulk-picks{display:grid;gap:0;max-height:280px;overflow:auto;margin:0;padding:0;border:1px solid var(--line);border-radius:8px;background:#0c1118;list-style:none}
-.series-bulk-picks li+li{border-top:1px solid #29313e99}.series-bulk-picks label{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 12px;font-size:13px;cursor:pointer}.series-bulk-picks input{flex:none;width:18px;height:18px;accent-color:var(--accent)}.series-bulk-picks small{display:block;color:var(--muted)}
+.series-bulk-picks li+li{border-top:1px solid #29313e99}.series-bulk-picks label{display:flex;align-items:center;gap:10px;min-height:44px;padding:6px 12px;font-size:13px;cursor:pointer;touch-action:manipulation}.series-bulk-picks input{flex:none;width:18px;height:18px;accent-color:var(--accent)}.series-bulk-picks small{display:block;color:var(--muted)}
 .series-bulk-incomplete{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 .series-bulk-incomplete p{flex:1 1 240px}
 .loading-spinner{width:13px;height:13px;flex:0 0 auto;border:2px solid #ffffff26;border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite}
@@ -951,8 +951,8 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .player-controls .player-action span,.player-controls .player-star span{display:none}
 .player-overlay .player-subtitles{bottom:calc(var(--player-bottom-height,120px) + 12px + var(--sub-lift, 0px));transition:bottom .18s ease}
 .player-overlay.controls-hidden .player-subtitles{bottom:calc(max(24px,env(safe-area-inset-bottom)) + var(--sub-lift, 0px))}
-/* An upright phone has more room under the picture than the controls take, so the words stay right below it. */
-.player-overlay[data-subtitles-below]:not(.picture-filled,.picture-zoomed) .player-subtitles{top:calc(100% - var(--picture-gap) + 10px - var(--sub-lift, 0px));bottom:auto}
+/* An upright phone has an empty strip under the picture: the words stay right below it, unless visible controls need the place. */
+.player-overlay[data-subtitles-below]:is(.controls-hidden,[data-subtitles-above-controls]):not(.picture-filled,.picture-zoomed) .player-subtitles{top:calc(100% - var(--picture-gap) + 10px - var(--sub-lift, 0px));bottom:auto}
 .player-overlay.controls-hidden .player-head,.player-overlay.controls-hidden .player-bottom{opacity:0;visibility:hidden;pointer-events:none}
 .player-overlay.controls-hidden .timeline,.player-overlay.controls-hidden .player-controls{height:auto;min-height:initial;overflow:visible;visibility:inherit;opacity:1}
 .player-settings{position:absolute;z-index:12;right:max(16px,env(safe-area-inset-right));bottom:calc(var(--player-bottom-height,120px) + 8px);width:min(380px,calc(100% - 32px));max-height:calc(100% - var(--player-bottom-height,120px) - 90px);overflow-y:auto;overscroll-behavior-y:contain;display:flex;flex-direction:column;gap:12px;padding:12px;background:#141922fa;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 32px #0008}

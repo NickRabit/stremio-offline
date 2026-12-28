@@ -4,7 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { savedText, saveToDevice } from "./api";
 import { HereMark, type HereSubject } from "./HereMark";
 import { PocketSection } from "./PocketSection";
-import { dropFromPocket, isKept, keepInPocket, listenToPocket, pocketSaveAction, pocketTitleOf, pocketTitles, runPocketAction, type PocketTitle } from "./pocket";
+import { dropFromPocket, isKept, keepInPocket, listenToPocket, pocketSaveAction, pocketTitleOf, pocketTitles, pocketTitlesUnder, runPocketAction, type PocketTitle } from "./pocket";
 import { viewAllowed } from "./view-allowed";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -290,4 +290,9 @@ it("lists the shows kept by themselves, also with nothing saved, and stops one",
   expect(host.querySelector(".dl-pocket-shows")?.textContent).toBe("ShowNext episodes: 3");
   await press("Stop keeping Show");
   expect(postMessage).toHaveBeenLastCalledWith({ type: "nextOff", id: "tt-show" });
+});
+
+it("removes picked shows and films of the device, each title once", () => {
+  const titles = [film(), episode({ id: "2", path: "Show/Season 01/a.mp4" }), episode({ id: "3", path: "Show/Season 01/b.mp4" }), film({ id: "4", path: "Show 2/a.mp4" })];
+  expect(pocketTitlesUnder(titles, ["--this-device--/Show", "--this-device--/Show/Season 01/a.mp4", "Films/Sintel.mp4"]).map(({ id }) => id)).toEqual(["2", "3", "1"]);
 });

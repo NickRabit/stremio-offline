@@ -1540,6 +1540,7 @@ export const pl: Catalog = {
   "downloads.pocket.removeAllConfirm": "Usunąć wszystkie zapisane tytuły ({count}) z tego urządzenia? Usunięte zostanie tylko tutaj, biblioteki na serwerze pozostaną bez zmian.",
   "downloads.pocket.remove": "Usuń z tego urządzenia",
   "downloads.pocket.removeConfirm": "Usunąć „{title}” z tego urządzenia? Usunięte zostanie tylko tutaj, biblioteki na serwerze pozostaną bez zmian.",
+  "downloads.pocket.removeSelectedConfirm": "Usunąć wybrane tytuły ({count}) z tego urządzenia? Usunięte zostanie tylko tutaj, biblioteki na serwerze pozostaną bez zmian.",
   "downloads.pocket.readyNotice": "{title} jest na tym urządzeniu i można go odtworzyć także bez serwera.",
   "downloads.pocket.batchNotice": "Zapisano na tym urządzeniu: {ready} z {count}.",
   "downloads.pendingHint": "Wstrzymane i nieudane pobieranie pozostanie tutaj do czasu ich wznowienia lub ponownej próby.",

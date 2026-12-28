@@ -26,7 +26,7 @@ export const remoteKeepRequest = (libraryId: string, item: RemoteItem, series: R
   const shown = series ?? item;
   return mediaKeepRequest(
     addonMediaSubject(item, series, { ...(shown.poster ? { poster: shown.poster } : {}), ...(shown.fanart ? { background: shown.fanart } : {}) }),
-    { remote: { libraryId, itemId: item.id } }, { title: item.name },
+    { remote: { libraryId, itemId: item.id, ...(series ? { seriesId: series.id } : {}) } }, { title: item.name },
   );
 };
 

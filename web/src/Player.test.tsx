@@ -1018,6 +1018,12 @@ describe("Player subtitle languages", () => {
     shape(400, 865);
     expect(overlay.hasAttribute("data-subtitles-below")).toBe(true);
     expect(overlay.style.getPropertyValue("--picture-gap")).toBe("320px");
+    const bottom = host.querySelector<HTMLElement>(".player-bottom")!;
+    expect(overlay.hasAttribute("data-subtitles-above-controls")).toBe(true);
+    vi.spyOn(bottom, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ width: 400, height: 260 }));
+    shape(400, 865);
+    expect(overlay.hasAttribute("data-subtitles-below"), "with the controls gone they fit").toBe(true);
+    expect(overlay.hasAttribute("data-subtitles-above-controls")).toBe(false);
     shape(865, 400);
     expect(overlay.hasAttribute("data-subtitles-below")).toBe(false);
   });

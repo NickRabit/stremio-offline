@@ -410,8 +410,19 @@ describe("SeriesBulkDialog", () => {
     await click(primary());
     expect(pocketPost).toHaveBeenLastCalledWith({ type: "keep", titles: [1, 2].map((number) => ({
       kind: "catalogue", type: "series", id: "tt123", videoId: `tt123:1:${number}`, title: "Show", season: 1, episode: number, episodeTitle: `Part ${number}`,
-      remote: { libraryId: "rlib_a", itemId: `item-${number}` },
+      remote: { libraryId: "rlib_a", itemId: `item-${number}`, seriesId: "ser1" },
     })) });
+  });
+
+  it("skips a media server's episode that is in the device, also one no catalogue knows", async () => {
+    usePocket([{ id: "1", path: "Show/a.mp4", name: "Part 1", state: "ready", received: 0, remote: "rlib_a/item-1" }]);
+    vi.mocked(api.sourceProfiles).mockResolvedValue([profile]);
+    const episode = (number: number): RemoteItem => ({ id: `item-${number}`, name: `Part ${number}`, type: "episode", season: 1, episode: number, providerIds: {} });
+    vi.spyOn(api, "remoteBrowse").mockResolvedValue({ items: [episode(1), episode(2)], total: 2, asOf: "", stale: false, capabilities: {} } as never);
+    await renderDialog({ ...remoteRequest(), series: { id: "ser1", name: "Show", type: "series", providerIds: {} } });
+    await settlePrepare();
+    await click(primary());
+    expect(pocketPost.mock.lastCall![0].titles.map((title: { remote: { itemId: string } }) => title.remote.itemId)).toEqual(["item-2"]);
   });
 
   it("takes only the ticked episodes, from more seasons too", async () => {

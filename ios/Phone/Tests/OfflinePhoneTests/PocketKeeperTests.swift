@@ -368,11 +368,18 @@ final class PocketKeeperTests: XCTestCase {
         let keeper = keeper(store, server, carrier)
 
         keeper.keep([["kind": "catalogue", "type": "series", "title": "Show", "season": 1, "episode": 1, "episodeTitle": "Pilot",
-                      "remote": ["libraryId": "rlib_a", "itemId": "e 1"]]])
+                      "remote": ["libraryId": "rlib_a", "itemId": "e 1", "seriesId": "show"]]])
         await until("the episode is handed over") { carrier.handed.count == 1 }
 
         XCTAssertEqual(server.bodies("POST /api/device-download").last?["sourceId"], "own")
         XCTAssertTrue(server.bodies("POST /api/device-source").isEmpty)
+        XCTAssertEqual(keeper.listed.items.first?["remote"], "rlib_a/e 1")
+        XCTAssertEqual(keeper.listed.items.first?["remoteShow"], "rlib_a/show")
+        let title = store.titles.first!
+        XCTAssertEqual(title.trail.map { $0["titleId"] }, title.trail.map { _ in .null }, "no catalogue knows it")
+        XCTAssertEqual(title["identity"]["match"], "unmatched")
+        XCTAssertEqual(keeper.listed.items.first?["show"], "Show")
+        XCTAssertNil(title.subject)
         XCTAssertEqual(store.titles.first?.path.hasSuffix("Show S01E01.mp4"), true)
     }
 

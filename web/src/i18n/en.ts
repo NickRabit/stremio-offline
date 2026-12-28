@@ -1610,6 +1610,7 @@ export const en = {
   "downloads.pocket.removeAllConfirm": "Remove all {count} saved titles from this device? It is deleted only here; the libraries on the server are not touched.",
   "downloads.pocket.remove": "Remove from this device",
   "downloads.pocket.removeConfirm": "Remove “{title}” from this device? It is deleted only here; the libraries on the server are not touched.",
+  "downloads.pocket.removeSelectedConfirm": "Remove the selected titles ({count}) from this device? It is deleted only here; the libraries on the server are not touched.",
   "downloads.pocket.readyNotice": "{title} is in this device and plays even without the server.",
   "downloads.pocket.batchNotice": "Saved to this device: {ready} of {count}.",
   "downloads.pendingHint": "Paused and failed downloads stay here until you resume or retry them.",

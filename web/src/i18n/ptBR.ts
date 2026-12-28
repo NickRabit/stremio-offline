@@ -1538,6 +1538,7 @@ export const ptBR: Catalog = {
   "downloads.pocket.removeAllConfirm": "Remover todos os {count} títulos salvos deste dispositivo? A exclusão vale só para este dispositivo; as bibliotecas do servidor não mudam.",
   "downloads.pocket.remove": "Remover deste dispositivo",
   "downloads.pocket.removeConfirm": "Remover “{title}” deste dispositivo? A exclusão vale só para este dispositivo; as bibliotecas do servidor não mudam.",
+  "downloads.pocket.removeSelectedConfirm": "Remover os títulos selecionados ({count}) deste dispositivo? A exclusão vale só para este dispositivo; as bibliotecas do servidor não mudam.",
   "downloads.pocket.readyNotice": "{title} está neste dispositivo e pode ser reproduzido mesmo sem o servidor.",
   "downloads.pocket.batchNotice": "Salvos neste dispositivo: {ready} de {count}.",
   "downloads.pendingHint": "Os downloads pausados e com falha permanecem aqui até que você os retome ou tente novamente.",

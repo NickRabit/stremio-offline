@@ -1538,6 +1538,7 @@ export const es: Catalog = {
   "downloads.pocket.removeAllConfirm": "¿Quitar los {count} títulos guardados de este dispositivo? Solo se borra aquí; las bibliotecas del servidor no cambian.",
   "downloads.pocket.remove": "Quitar de este dispositivo",
   "downloads.pocket.removeConfirm": "¿Quitar «{title}» de este dispositivo? Solo se borra aquí; las bibliotecas del servidor no cambian.",
+  "downloads.pocket.removeSelectedConfirm": "¿Quitar los títulos seleccionados ({count}) de este dispositivo? Solo se borra aquí; las bibliotecas del servidor no cambian.",
   "downloads.pocket.readyNotice": "{title} está en este dispositivo y se reproduce aunque no haya servidor.",
   "downloads.pocket.batchNotice": "Guardados en este dispositivo: {ready} de {count}.",
   "downloads.pendingHint": "Las descargas pausadas y fallidas permanecen aquí hasta que las reanude o las vuelva a intentar.",

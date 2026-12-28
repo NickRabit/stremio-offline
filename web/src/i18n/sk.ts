@@ -1540,6 +1540,7 @@ export const sk: Catalog = {
   "downloads.pocket.removeAllConfirm": "Odstrániť všetkých {count} uložených titulov z tohto zariadenia? Vymaže sa len tu, knižníc na serveri sa to netýka.",
   "downloads.pocket.remove": "Odobrať z tohto zariadenia",
   "downloads.pocket.removeConfirm": "Odobrať „{title}“ z tohto zariadenia? Vymaže sa len tu, knižníc na serveri sa to netýka.",
+  "downloads.pocket.removeSelectedConfirm": "Odobrať vybrané tituly ({count}) z tohto zariadenia? Vymaže sa len tu, knižníc na serveri sa to netýka.",
   "downloads.pocket.readyNotice": "{title} je v tomto zariadení a prehrá sa aj bez servera.",
   "downloads.pocket.batchNotice": "Uložené do tohto zariadenia: {ready} z {count}.",
   "downloads.pendingHint": "Pozastavené a neúspešné preberania tu zostanú, kým ich neobnovíte alebo neskúsite znova.",

@@ -642,6 +642,7 @@
 "downloads_pocket_remove": "Quitar de este dispositivo",
 "downloads_pocket_remove_all_confirm": "¿Quitar los %1$s títulos guardados de este dispositivo? Solo se borra aquí; las bibliotecas del servidor no cambian.",
 "downloads_pocket_remove_confirm": "¿Quitar «%1$s» de este dispositivo? Solo se borra aquí; las bibliotecas del servidor no cambian.",
+"downloads_pocket_remove_selected_confirm": "¿Quitar los títulos seleccionados (%1$s) de este dispositivo? Solo se borra aquí; las bibliotecas del servidor no cambian.",
 "downloads_pocket_saving": "Guardando en este dispositivo…",
 "downloads_pocket_stored": "Títulos guardados: %1$s (%2$s)",
 "downloads_pocket_waiting": "Esperando al servidor",

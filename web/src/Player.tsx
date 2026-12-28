@@ -221,8 +221,8 @@ function SubtitleTrack({ src: address, kept, srcLang, label: name, onSettled }: 
   return src ? <track ref={element} kind="subtitles" src={src} srcLang={srcLang} label={name} default /> : null;
 }
 
-/** Room for three lines of subtitles between an upright phone's picture and the controls. */
-const SUBTITLE_ROOM_PX = 96;
+/** Room for three lines of subtitles under the picture of an upright phone. */
+const SUBTITLE_ROOM_PX = 80;
 /** The empty strip under a picture that does not fill the height of the screen. */
 const pictureGap = (screen: { width: number; height: number }, { videoWidth, videoHeight }: { videoWidth: number; videoHeight: number }): number | null =>
   videoWidth > 0 && videoHeight > 0 ? Math.max(0, (screen.height - screen.width * videoHeight / videoWidth) / 2) : null;
@@ -796,9 +796,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       overlay?.style.setProperty("--player-bottom-height", `${height}px`);
       if (!overlay || !video) return;
       const under = pictureGap(overlay.getBoundingClientRect(), video);
-      const below = under !== null && toCssPx(under) > height + SUBTITLE_ROOM_PX;
-      if (below) overlay.style.setProperty("--picture-gap", `${toCssPx(under)}px`);
-      overlay.toggleAttribute("data-subtitles-below", below);
+      const room = under === null ? 0 : toCssPx(under) - SUBTITLE_ROOM_PX;
+      overlay.style.setProperty("--picture-gap", `${room + SUBTITLE_ROOM_PX}px`);
+      overlay.toggleAttribute("data-subtitles-below", room > 0);
+      overlay.toggleAttribute("data-subtitles-above-controls", room > height);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(bottom);

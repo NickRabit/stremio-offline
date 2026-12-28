@@ -5,10 +5,11 @@ import { t } from "./i18n";
 import { hereNow, onPocketChange, type HereIndex } from "./pocket";
 import type { HomeCard } from "../../server/src/home";
 
-export interface HereSubject { path?: string; type?: string; id?: string; season?: number; episode?: number }
+export interface HereSubject { path?: string; type?: string; id?: string; season?: number; episode?: number; remote?: string }
 
-const isHere = (here: HereIndex, { path, type, id, season, episode }: HereSubject): boolean =>
+const isHere = (here: HereIndex, { path, type, id, season, episode, remote }: HereSubject): boolean =>
   path !== undefined && here.has(`path:${serverPath(path)}`)
+  || remote !== undefined && here.has(`remote:${remote}`)
   || Boolean(type && id) && here.has(`title:${type}:${id}${season !== undefined && episode !== undefined ? `:${season}:${episode}` : ""}`);
 
 /** Says on a tile that the film, or some of a show, is in this phone or tablet. */

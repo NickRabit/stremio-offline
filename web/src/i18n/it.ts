@@ -1538,6 +1538,7 @@ export const it: Catalog = {
   "downloads.pocket.removeAllConfirm": "Rimuovere tutti i {count} titoli salvati da questo dispositivo? Si elimina solo qui; le librerie sul server non cambiano.",
   "downloads.pocket.remove": "Rimuovi da questo dispositivo",
   "downloads.pocket.removeConfirm": "Rimuovere “{title}” da questo dispositivo? Si elimina solo qui; le librerie sul server non cambiano.",
+  "downloads.pocket.removeSelectedConfirm": "Rimuovere i titoli selezionati ({count}) da questo dispositivo? Si elimina solo qui; le librerie sul server non cambiano.",
   "downloads.pocket.readyNotice": "{title} è su questo dispositivo e si riproduce anche senza il server.",
   "downloads.pocket.batchNotice": "Salvati su questo dispositivo: {ready} di {count}.",
   "downloads.pendingHint": "I download in pausa e non riusciti rimangono qui finché non li riprendi o riprovi.",

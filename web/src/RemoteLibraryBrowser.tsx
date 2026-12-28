@@ -2245,10 +2245,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     stream.localPath ? { path: stream.localPath } : pocketTargetOf(item, parent);
   const pocketTargetOf = (item: RemoteItem, parent: RemoteItem | null) => {
     const ref = listTitleIdentity(item, parent);
-    if (!ref) return undefined;
+    const library = selectedRef.current?.id;
+    if (!ref && !library) return undefined;
     return {
-      type: ref.type,
-      id: ref.id,
+      type: ref?.type ?? (item.type === "movie" ? "movie" : "series"),
+      ...(ref ? { id: ref.id } : {}),
+      ...(library ? { remote: `${library}/${item.id}` } : {}),
       ...(item.type === "episode" && item.season != null ? { season: item.season } : {}),
       ...(item.type === "episode" && item.episode != null ? { episode: item.episode } : {}),
     };

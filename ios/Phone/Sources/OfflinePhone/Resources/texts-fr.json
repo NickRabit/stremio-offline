@@ -642,6 +642,7 @@
 "downloads_pocket_remove": "Supprimer de cet appareil",
 "downloads_pocket_remove_all_confirm": "Retirer les %1$s titres enregistrés de cet appareil ? La suppression ne concerne que cet appareil, pas les bibliothèques du serveur.",
 "downloads_pocket_remove_confirm": "Supprimer « %1$s » de cet appareil ? La suppression ne concerne que cet appareil, pas les bibliothèques du serveur.",
+"downloads_pocket_remove_selected_confirm": "Supprimer les titres sélectionnés (%1$s) de cet appareil ? La suppression ne concerne que cet appareil, pas les bibliothèques du serveur.",
 "downloads_pocket_saving": "Enregistrement sur cet appareil…",
 "downloads_pocket_stored": "Titres enregistrés : %1$s (%2$s)",
 "downloads_pocket_waiting": "En attente du serveur",

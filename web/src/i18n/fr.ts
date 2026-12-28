@@ -1538,6 +1538,7 @@ export const fr: Catalog = {
   "downloads.pocket.removeAllConfirm": "Retirer les {count} titres enregistrés de cet appareil ? La suppression ne concerne que cet appareil, pas les bibliothèques du serveur.",
   "downloads.pocket.remove": "Supprimer de cet appareil",
   "downloads.pocket.removeConfirm": "Supprimer « {title} » de cet appareil ? La suppression ne concerne que cet appareil, pas les bibliothèques du serveur.",
+  "downloads.pocket.removeSelectedConfirm": "Supprimer les titres sélectionnés ({count}) de cet appareil ? La suppression ne concerne que cet appareil, pas les bibliothèques du serveur.",
   "downloads.pocket.readyNotice": "{title} est sur cet appareil et se lit même sans le serveur.",
   "downloads.pocket.batchNotice": "Enregistrés sur cet appareil : {ready} sur {count}.",
   "downloads.pendingHint": "Les téléchargements en pause ou ayant échoué restent ici jusqu'à ce que vous les repreniez ou réessayiez.",

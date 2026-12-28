@@ -109,6 +109,10 @@ public enum PocketNews: Sendable {
             if let episode = title.episode { row["episode"] = .number(Double(episode)) }
             if let type = title["titleType"].text ?? title.subject?.type { row["titleType"] = .string(type) }
             if let id = title["titleId"].text ?? title.subject?.id { row["titleId"] = .string(id) }
+            if let library = title["wish"]["remote"]["libraryId"].text, let item = title["wish"]["remote"]["itemId"].text {
+                row["remote"] = .string("\(library)/\(item)")
+                if let show = title["wish"]["remote"]["seriesId"].text { row["remoteShow"] = .string("\(library)/\(show)") }
+            }
             return .object(row)
         })
     }
@@ -1104,7 +1108,12 @@ public enum PocketNews: Sendable {
     private func syntheticTrail(_ request: JSON, meta: JSON) -> [JSON] {
         let type = request["type"].text ?? "movie"
         let name = request["title"].text ?? meta["name"].text ?? "Video"
-        let catalogueId = request["id"].text ?? request["videoId"].text ?? ""
+        // A media server's title that no catalogue knows lies here like a home video.
+        let catalogueId = request["id"].text ?? request["videoId"].text, matched = catalogueId != nil
+        let bound: [String: JSON] = [
+            "titleType": matched ? (type == "movie" ? "movie" : "series") : .null, "titleId": catalogueId.map(JSON.string) ?? .null,
+            "match": matched ? "matched" : "unmatched",
+        ]
         let modified = PocketServer.stamp(now())
         let prefix = catalogueLibrary(type)
         let above = libraryRow(prefix)
@@ -1113,15 +1122,15 @@ public enum PocketNews: Sendable {
         let wide = meta["background"].text ?? request["background"].text
         if type == "movie" {
             let year = request["year"].words.nonEmpty ?? meta["year"].words.nonEmpty
-            let folder = Self.safeName(year.map { "\(name) (\($0))" } ?? name)
+            let folder = Self.safeName(year.map { name.hasSuffix("(\($0))") ? name : "\(name) (\($0))" } ?? name)
             let folderPath = Self.join(prefix, folder)
             let file = folder + ".mp4"
             let path = Self.join(folderPath, file)
             let common: [String: JSON] = [
-                "catalogName": .string(name), "titleType": "movie", "titleId": .string(catalogueId), "description": description,
+                "catalogName": matched ? .string(name) : .null, "description": description,
                 "poster": poster.map(JSON.string) ?? .null, "wide": wide.map(JSON.string) ?? .null,
-                "year": year.map(JSON.string) ?? .null, "match": "matched",
-            ]
+                "year": year.map(JSON.string) ?? .null,
+            ].merging(bound) { $1 }
             return above + [
                 JSON.object(["kind": "folder", "path": .string(folderPath), "name": .string(folder), "label": .string(folder),
                              "fileCount": 1, "knownCount": 1, "size": 0, "modified": .string(modified)].merging(common) { $1 }),
@@ -1141,12 +1150,12 @@ public enum PocketNews: Sendable {
         let path = Self.join(seasonPath, file)
         let picture = episodeStill(meta, videoId: request["videoId"].text, season: season, episode: episode), still = picture ?? poster
         let showCommon: [String: JSON] = [
-            "catalogName": .string(name), "titleType": "series", "titleId": .string(catalogueId), "description": description,
+            "catalogName": matched ? .string(name) : .null, "description": description,
             "poster": poster.map(JSON.string) ?? .null, "wide": wide.map(JSON.string) ?? .null, "year": meta["year"],
-        ]
+        ].merging(bound.filter { matched ? $0.key != "match" : true }) { $1 }
         // As in the server's listing, an episode says its own name and what happens in it, never the show's.
         let episodeCommon: [String: JSON] = [
-            "titleType": "series", "titleId": .string(catalogueId),
+            "titleType": bound["titleType"] ?? .null, "titleId": bound["titleId"] ?? .null,
             "description": episodeRow(meta, videoId: request["videoId"].text, season: season, episode: episode)?["overview"] ?? .null,
             "poster": still.map(JSON.string) ?? .null, "wide": (picture ?? wide).map(JSON.string) ?? .null,
         ]
@@ -1168,10 +1177,10 @@ public enum PocketNews: Sendable {
 
     private func catalogueIdentity(_ title: PocketTitle, trail: [JSON], meta: JSON) -> JSON {
         let item = trail.last ?? .null
-        let series = item["titleType"].string == "series"
-        let id = item["titleId"].words
         let request = title["wish"]
-        let bound: JSON = [
+        let series = (request["type"].text ?? "movie") != "movie"
+        let id = item["titleId"].text ?? ""
+        let bound: JSON = id.isEmpty ? .null : [
             "type": series ? "series" : "movie", "id": .string(id), "name": series ? request["title"] : item["catalogName"],
             "season": series ? item["season"] : .null, "episode": series ? item["episode"] : .null,
         ]
@@ -1183,7 +1192,7 @@ public enum PocketNews: Sendable {
         return [
             "path": .string(title.path), "key": key, "file": true,
             "label": .string(String(title.path.split(separator: "/").last ?? "")), "kind": series ? "series" : "movie",
-            "parsed": parsed, "match": "matched", "bound": bound,
+            "parsed": parsed, "match": id.isEmpty ? "unmatched" : "matched", "bound": bound,
         ]
     }
 

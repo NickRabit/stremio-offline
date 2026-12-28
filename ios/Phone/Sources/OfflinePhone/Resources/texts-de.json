@@ -642,6 +642,7 @@
 "downloads_pocket_remove": "Von diesem Gerät entfernen",
 "downloads_pocket_remove_all_confirm": "Alle %1$s gespeicherten Titel von diesem Gerät entfernen? Es wird nur hier gelöscht, die Bibliotheken auf dem Server bleiben unberührt.",
 "downloads_pocket_remove_confirm": "„%1$s“ von diesem Gerät entfernen? Es wird nur hier gelöscht, die Bibliotheken auf dem Server bleiben unberührt.",
+"downloads_pocket_remove_selected_confirm": "Ausgewählte Titel (%1$s) von diesem Gerät entfernen? Es wird nur hier gelöscht, die Bibliotheken auf dem Server bleiben unberührt.",
 "downloads_pocket_saving": "Wird auf diesem Gerät gespeichert…",
 "downloads_pocket_stored": "Gespeicherte Titel: %1$s (%2$s)",
 "downloads_pocket_waiting": "Wartet auf den Server",

@@ -332,6 +332,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       ...(deviceCatalogueId ? { id: deviceCatalogueId } : {}),
       ...(episode.season !== undefined ? { season: episode.season } : {}),
       ...(episode.episode !== undefined ? { episode: episode.episode } : {}),
+      ...(ownToDevice ? { remote: `${(request as RemoteBulkRequest).libraryId}/${episode.id}` } : {}),
     }) || (path !== undefined && isKept(pocket, { path }));
   };
   const ready = usingDevice

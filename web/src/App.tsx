@@ -54,7 +54,7 @@ import { label, titleLanguage } from "./languages";
 import { askConfirm } from "./confirm-dialog";
 import { DEVICE_ROOT, deviceAnswers, devicePath, inDevice, isDeviceStream, serverPath } from "./device-library";
 import { useDeviceLibrary, useHomeWithDevice } from "./use-device-library";
-import { isComing, keepInPocket, listenToPocket, pocketLabel, pocketName, pocketSaveAction, runPocketAction, usePocket, type PocketTarget, type PocketTitle } from "./pocket";
+import { isComing, keepInPocket, listenToPocket, pocketLabel, pocketName, pocketSaveAction, pocketTitlesUnder, removePocketTitles, runPocketAction, usePocket, type PocketTarget, type PocketTitle } from "./pocket";
 import { locale, localeTag, setLocale, t, useI18n, type Key, serverText } from "./i18n";
 import { changeViewer, reconcileViewer } from "./push-viewer";
 import { linkPushAfterSignIn } from "./DeviceList";
@@ -819,6 +819,12 @@ export function App() {
     const picked = (browse?.items ?? []).filter((item) => selectedPaths.has(item.path));
     keepLibraryFiles([...selectedPaths], selectedPaths.size - picked.length + picked.reduce((sum, item) => sum + ("fileCount" in item ? item.fileCount ?? 1 : 1), 0));
     leaveSelection();
+  };
+  const removeSelectionFromDevice = async () => {
+    const titles = pocketTitlesUnder(kept ?? [], [...selectedPaths]);
+    const only = titles.length > 1 ? undefined : titles[0];
+    if (await removePocketTitles(titles, { text: only ? t("downloads.pocket.removeConfirm", { title: pocketName(only, true) })
+      : t("downloads.pocket.removeSelectedConfirm", { count: titles.length }) })) leaveSelection();
   };
   const refreshLibraryOps = async () => {
     const snapshot = await api.libraryOps();
@@ -5908,7 +5914,7 @@ export function App() {
             {!libraryList && !localDetail && !openLocalSeries && <button title={t(browseView === "grid" ? "library.viewRows" : "library.viewTiles")} onClick={() => { setBrowseView((value) => value === "grid" ? "list" : "grid"); persistLibraryPrefs({ view: browseView === "grid" ? "list" : "grid" }); }}>
               {browseView === "grid" ? <List/> : <LayoutGrid/>}
             </button>}
-            {(mayChangeHere || pocketDevice) && !onDevice && !libraryList && !localDetail && !openLocalSeries && <button className={selectionMode ? "active-filter" : ""} title={t("library.selectMode")} aria-pressed={selectionMode}
+            {(onDevice || mayChangeHere || pocketDevice) && !libraryList && !localDetail && !openLocalSeries && <button className={selectionMode ? "active-filter" : ""} title={t("library.selectMode")} aria-pressed={selectionMode}
               onClick={() => { setMenuFor(null); if (selectionMode) leaveSelection(); else setSelectionMode(true); }}><Check/></button>}
             </div></div>
             {/* What a folded header keeps: where the tiles stand, the tools, and the way back. */}
@@ -5973,6 +5979,7 @@ export function App() {
         </div>}
         {selectionMode && <div className="library-bulk-bar" role="toolbar" aria-label={t("library.bulkActions")}>
           <strong>{t("library.selectedCount", { count: selectedPaths.size })}</strong>
+          {onDevice ? <button className="danger" disabled={!selectedPaths.size} onClick={() => void removeSelectionFromDevice()}><Trash2/> {t("downloads.pocket.remove")}</button> : <>
           {pocketDevice && <button disabled={!selectedPaths.size} onClick={saveSelectionToDevice}><Download/> {t("library.downloadToDevice")}</button>}
           {mayManagePicked && <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(false)}><FolderInput/> {t("library.move")}</button>}
           {(mayManagePicked || copyTargets(currentLibrary)) && <button disabled={!selectedPaths.size} onClick={() => openBulkDestination(true)}><Copy/> {t("library.copy")}</button>}
@@ -5988,6 +5995,7 @@ export function App() {
           <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "artwork", items: [...selectedPaths] })}><Images/> {t("library.regenerateArtwork")}</button></>}
           {admin && <button disabled={!selectedPaths.size} onClick={() => void startBulk({ op: "forget", items: [...selectedPaths] })}><RotateCcw/> {t("library.markUnwatched")}</button>}
           {mayManagePicked && <button className="danger" disabled={!selectedPaths.size} onClick={deleteBulk}><Trash2/> {t("common.delete")}</button>}
+          </>}
           <button onClick={leaveSelection}><X/> {t("common.cancel")}</button>
         </div>}
         </div>

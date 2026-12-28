@@ -1538,6 +1538,7 @@ export const de: Catalog = {
   "downloads.pocket.removeAllConfirm": "Alle {count} gespeicherten Titel von diesem Gerät entfernen? Es wird nur hier gelöscht, die Bibliotheken auf dem Server bleiben unberührt.",
   "downloads.pocket.remove": "Von diesem Gerät entfernen",
   "downloads.pocket.removeConfirm": "„{title}“ von diesem Gerät entfernen? Es wird nur hier gelöscht, die Bibliotheken auf dem Server bleiben unberührt.",
+  "downloads.pocket.removeSelectedConfirm": "Ausgewählte Titel ({count}) von diesem Gerät entfernen? Es wird nur hier gelöscht, die Bibliotheken auf dem Server bleiben unberührt.",
   "downloads.pocket.readyNotice": "{title} ist auf diesem Gerät und läuft auch ohne den Server.",
   "downloads.pocket.batchNotice": "Auf diesem Gerät gespeichert: {ready} von {count}.",
   "downloads.pendingHint": "Angehaltene und fehlgeschlagene Downloads bleiben hier, bis Sie sie fortsetzen oder erneut versuchen.",
