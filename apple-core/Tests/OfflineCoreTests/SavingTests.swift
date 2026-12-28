@@ -125,6 +125,19 @@ import XCTest
         XCTAssertTrue(said.isEmpty)
     }
 
+    func testARefusedCopyKeepsItsChoicesAndSaysWhy() async {
+        starts(libraries: [library("one")])
+        server.on("POST /api/downloads", ["error": "No room on that disk"], status: 409)
+        let model = await model(copy([version("same", 1e9)]))
+        row(model, "library:one")?.act()
+        await until("refused") { model.rows.last?.kind == .wrong }
+        XCTAssertEqual(model.rows.last?.text, "No room on that disk")
+        XCTAssertEqual(model.rows.filter { $0.id.hasPrefix("library:") }.map(\.id), ["library:one"])
+        XCTAssertTrue(said.isEmpty)
+        XCTAssertEqual(closed, 0, "the copy panel stays open with its choices")
+        XCTAssertFalse(model.busy)
+    }
+
     func testWhatCanBeQueued() {
         let torrent: JSON = ["kind": "torrent", "playable": false]
         XCTAssertFalse(SavingModel.canSave(torrent))

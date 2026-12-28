@@ -37,7 +37,14 @@ struct LibraryPage: View {
                     switch model.phase {
                     case .loading: ShimmerCards()
                     case .failed: LoadFailed(text: texts("tv_load_error"), outage: outage, focus: $focus) { Task { await model.load() } }
-                    case .ready: if model.cards.isEmpty { Text(model.emptyText).type(12, .regular, .muted).padding(.top, 12.dp) } else { tiles }
+                    case .ready:
+                        if model.filter == .servers, model.serversFailed {
+                            LoadFailed(text: texts("tv_load_error"), outage: outage, focus: $focus) { Task { await model.load() } }
+                        } else if model.cards.isEmpty {
+                            Text(model.emptyText).type(12, .regular, .muted).padding(.top, 12.dp)
+                        } else {
+                            tiles
+                        }
                     }
                 }.shown(currentLevels.isEmpty)
                 ForEach(levels[.files] ?? []) { level in
@@ -58,6 +65,7 @@ struct LibraryPage: View {
         }
         .onChange(of: session.changes) { Task { await model.load() } }
         .onChange(of: model.phase) { _, now in if now == .ready { outage.read() } }
+        .onChange(of: model.serversFailed) { _, failed in if !failed { outage.read() } }
         .onChange(of: isOnScreen) { _, now in if !now { reading?.cancel() } }
         .onChange(of: entered, initial: true) { _, now in
             guard now > 0 else { return }
@@ -182,7 +190,7 @@ struct FolderPage: View {
 
     var body: some View {
         let texts = session.texts, folder = model.folder
-        GridPage(title: folder.name, under: folder.trail.joined(separator: "  ›  "), grid: model.grid, failure: "tv_load_error", focus: $focus, hold: { random = $0 }) { card in
+        GridPage(title: folder.name, under: folder.trail.joined(separator: "  ›  "), grid: model.grid, failure: "tv_load_error", unreachable: "library_unreachable_title", focus: $focus, hold: { random = $0 }) { card in
             guard let way = card.way else { return }
             let next = Opening(way: way, card: card)
             if let deeper, way.isLevel { deeper(next) } else { opened = next }

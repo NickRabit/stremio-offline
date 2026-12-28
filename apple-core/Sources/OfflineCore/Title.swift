@@ -80,6 +80,8 @@ public final class TitleModel {
     var follow: JSON?
     /// The source that has just gone to the queue.
     var queued: String?
+    /// A queue request for the title is still on its way.
+    public internal(set) var queueBusy = false
     /// The side panel that is open.
     public var choices: (any ChoiceModel)?
     public private(set) var play = Playing.idle

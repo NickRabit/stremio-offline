@@ -88,10 +88,10 @@ final class ListChoice: ChoiceModel {
         do {
             async let all = client.lists()
             async let holding = client.lists(with: of)
-            let (known, within) = (try await all, try await holding)
+            let known = try await all
             lists = known["lists"].items.filter { $0["own"].isTrue && $0["id"].text != nil && ($0["editable"].bool ?? $0["source"].isNull) }
-            inside = Set(within)
-        } catch { failure = texts.why(error) }
+            inside = Set(try await holding)
+        } catch { failure = texts.failed(error, said: true) }
     }
 
     var rows: [ChoiceRow] {
@@ -112,7 +112,7 @@ final class ListChoice: ChoiceModel {
             defer { busy.remove(id) }
             do { if add { try await client.add(of, name: name, poster: poster, year: year, to: id) } else { try await client.remove(of, from: id) } } catch {
                 inside.formSymmetricDifference([id])
-                failure = texts.why(error)
+                failure = texts.failed(error, said: true)
             }
         }
     }
@@ -154,7 +154,7 @@ extension TitleModel {
     }
 
     public func open(_ panel: Panel) async {
-        guard let backend, choices == nil else { return }
+        guard let backend, choices == nil, panel != .saving || !queueBusy else { return }
         cancelPlay()
         say(nil)
         switch panel {
@@ -174,7 +174,7 @@ extension TitleModel {
             let model = SavingModel(client, subject, preferences, texts, done: { [weak self] said in
                 self?.close(made)
                 if let said { self?.say(said.text, good: said.good); self?.queued = said.source ?? self?.queued }
-            }, closed: { [weak self] in self?.close(made) })
+            }, closed: { [weak self] in self?.close(made) }, busyChanged: { [weak self] in self?.queueBusy = $0 })
             made = model
             choices = model
         }

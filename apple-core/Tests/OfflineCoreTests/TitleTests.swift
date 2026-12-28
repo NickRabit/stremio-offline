@@ -467,10 +467,19 @@ import XCTest
         let load = Task { await choice.load() }
         await until("asked") { self.server.lines.count == 2 }
         try? await Task.sleep(for: .milliseconds(40))
-        XCTAssertEqual(choice.rows.map(\.text), [""])
+        XCTAssertEqual(choice.rows.map(\.text), ["Mine"])
         server.release("GET /api/lists/containing")
         await load.value
         XCTAssertEqual(choice.rows.map(\.on), [true])
+    }
+
+    func testListsAreShownEvenWhenTheTitleCannotBeCheckedAgainstThem() async {
+        server.on("GET /api/lists", ["lists": [["id": "l1", "name": "Mine", "own": true, "editable": true]]])
+        server.on("GET /api/lists/containing", ["error": "Lists are busy"], status: 503)
+        let choice = ListChoice(client(server), TitleRef("movie", "tt1"), name: "Film", poster: nil, year: nil, english)
+        await choice.load()
+        XCTAssertEqual(choice.rows.map(\.text), ["Mine", "Lists are busy"])
+        XCTAssertEqual(choice.rows.last?.kind, .wrong)
     }
 
     func testAnAddonThatFailedIsNotAnAddonWithoutSources() async {
@@ -733,6 +742,19 @@ import XCTest
         XCTAssertEqual(self.server.bodies("POST /api/lists/l1/items")[0], ["type": "movie", "id": "tt1", "name": "Film", "year": "2001", "poster": "/p.jpg", "origin": ["kind": "catalog"]])
     }
 
+    func testAForbiddenAddToAListDoesNotMentionDownloadRights() async {
+        server.on("GET /api/lists", ["lists": [["id": "l1", "name": "Mine", "own": true, "editable": true]]])
+        server.on("GET /api/lists/containing", ["lists": []])
+        server.on("POST /api/lists/l1/items", [:], status: 403)
+        let choice = ListChoice(client(server), TitleRef("movie", "tt1"), name: "Film", poster: nil, year: nil, english)
+        await choice.load()
+        choice.rows[0].act()
+        await until("refused") { choice.rows.last?.kind == .wrong }
+        XCTAssertEqual(choice.rows.last?.text, english("tv_err_generic"))
+        XCTAssertNotEqual(choice.rows.last?.text, english("err_download_library_not_allowed"))
+        XCTAssertFalse(choice.rows[0].on)
+    }
+
     func testListLoadingIsBlankAndAFailedLoadStillSaysToCreateOnWeb() async {
         server.on("GET /api/lists", ["error": "No lists"], status: 500)
         let choice = ListChoice(client(server), TitleRef("movie", "tt1"), name: "Film", poster: nil, year: nil, english)
@@ -775,5 +797,25 @@ import XCTest
         XCTAssertEqual(page.notice, english("save_queued"))
         page.choose(page.sources[1])
         XCTAssertFalse(page.isQueued)
+    }
+
+    func testToLibraryIsDisabledUntilAnExactSourceHasBeenAnswered() async {
+        film([good])
+        server.on("GET /api/libraries", [["id": "one", "name": "One", "type": "movie", "writable": true]])
+        server.on("GET /api/source-profiles", ["profiles": []])
+        server.on("POST /api/downloads", ["status": "queued"])
+        server.hold("POST /api/downloads")
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking && page.canSave }
+        await page.open(.saving)
+        await page.choices?.load()
+        page.choices?.rows.first { $0.id == "source" }?.act()
+        await until("sent") { self.server.lines.contains("POST /api/downloads") }
+        XCTAssertTrue(page.queueBusy)
+        XCTAssertNil(page.choices, "the source panel closes while its request runs")
+        await page.open(.saving)
+        XCTAssertNil(page.choices, "the disabled action cannot open a second save")
+        server.release("POST /api/downloads")
+        await until("answered") { page.isQueued && !page.queueBusy }
     }
 }

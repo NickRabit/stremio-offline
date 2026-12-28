@@ -184,7 +184,7 @@ struct TitlePage: View {
             if model.resume != nil { action("over", .replay, texts("detail_action_from_start"), texts("tv_start_over")) { model.start(beginning: true) } }
             if model.canSave {
                 let words = texts(model.isQueued ? "save_queued" : "save_to_library")
-                action("save", model.isQueued ? .check : .download, words, words) { open(.saving) }
+                action("save", model.isQueued ? .check : .download, words, words, enabled: !model.queueBusy) { open(.saving) }
             }
             if model.canStar, let starred = model.starred {
                 action("star", nil, texts("detail_action_favorite"), texts(starred ? "favorite_remove" : "favorite_add"), on: starred) { Task { await model.toggleStar() } }
@@ -226,7 +226,7 @@ struct TitlePage: View {
         }
     }
 
-    private func action(_ id: String, _ glyph: Glyph?, _ short: String, _ name: String, on: Bool = false, act: @escaping () -> Void) -> some View {
+    private func action(_ id: String, _ glyph: Glyph?, _ short: String, _ name: String, on: Bool = false, enabled: Bool = true, act: @escaping () -> Void) -> some View {
         Button(action: act) { Color.clear }
             .drawn { _, focused in
                 VStack(spacing: 5.dp) {
@@ -238,7 +238,7 @@ struct TitlePage: View {
                     Text(short).type(11, focused ? .semibold : .regular, focused ? .text : .muted, line: 16).lineLimit(1).fixedSize().padding(.bottom, 3.dp)
                 }.frame(minWidth: 64.dp)
             }
-            .focused($focus, equals: .action(id)).accessibilityLabel(name)
+            .focused($focus, equals: .action(id)).accessibilityLabel(name).disabled(!enabled)
     }
 
     @ViewBuilder private var chosen: some View {

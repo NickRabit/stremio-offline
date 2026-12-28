@@ -93,6 +93,12 @@ final class Entrance {
         Client(address, transport: Web(), store: Keys(), device: DeviceChoices(model: "Apple TV", read: { UserDefaults.standard.string(forKey: $0) }, write: { UserDefaults.standard.set($1, forKey: $0) }))
     }
 
+    func serverReturns(_ server: String, _ outage: ServerReturn) async -> Bool {
+        guard let address = Address(server) else { return false }
+        let client = client(address)
+        return await outage.comes { (try? await client.status()) != nil }
+    }
+
     private func step() -> Int {
         turn += 1
         return turn
@@ -110,6 +116,7 @@ final class Entrance {
                 client.forgetSession()
                 return signIn(accountError(unfinished))
             }
+            guard !account.name.isEmpty else { throw ApiError.notTheApp }
             await enter(client, account, mine)
         } catch let error as ApiError where error.signedOut {
             guard mine == turn else { return }
@@ -218,7 +225,16 @@ final class Entrance {
         let mine = step(), client = session.client, others = try? await client.signOut()
         guard mine == turn else { return }
         client.forgetSession()
-        if others == 0 { client.forgetDevice(); signIn() } else { await nobodyIsHere(client, mine) }
+        if let others {
+            if others == 0 {
+                client.forgetDevice()
+                signIn()
+            } else {
+                place = .chooser(client)
+            }
+        } else {
+            await nobodyIsHere(client, mine)
+        }
     }
 
     /// Nobody of those the device remembers stays.

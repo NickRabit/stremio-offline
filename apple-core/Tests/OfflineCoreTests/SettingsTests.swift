@@ -280,6 +280,13 @@ private final class Notes: @unchecked Sendable {
         XCTAssertFalse(sent.data.contains(Data("tv.test".utf8)))
     }
 
+    func testARefusedJournalShowsWhatTheServerSaid() async {
+        let model = await model()
+        server.on("POST /api/client-log/bundle", ["error": "The log is too large"], status: 413)
+        press(model, .device, "journal")
+        await until("refused") { self.value(model, .device, "journal") == "The log is too large" }
+    }
+
     func testSigningOutIsAskedFirst() async {
         let model = await model()
         press(model, .account, "account")
@@ -587,9 +594,31 @@ private final class Notes: @unchecked Sendable {
         model.password = "x"
         model.confirm()
         await until("waits") { !model.canSend }
-        XCTAssertEqual(model.error, english("err_too_many_attempts", 20))
+        XCTAssertEqual(model.error, english("err_too_many_attempts", model.wait))
         await until("over") { model.canSend }
         XCTAssertEqual(model.error, english("err_too_many_attempts", 20), "the warning keeps its original seconds")
+    }
+
+    func testTooManyPinAttemptsCountDownAndDigitsDoNotHideTheWarning() async {
+        let time = ManualTime()
+        answer([one("ben", "pin")])
+        let model = ProfilesModel(client(server), english, pause: { try await time.pace.wait(Double($0.components.seconds)) }) {}
+        await model.load()
+        model.choose(model.profiles[0])
+        for digit in [1, 2, 3, 4] { model.press(digit) }
+        refuse("switch", 429, "err.tooManyAttempts", ["seconds": 2])
+        model.confirm()
+        await time.settle()
+        XCTAssertEqual(model.wait, 2)
+        XCTAssertEqual(model.error, english("err_too_many_attempts", 2))
+        model.press(5)
+        XCTAssertEqual(model.error, english("err_too_many_attempts", 2))
+        await time.step(1)
+        XCTAssertEqual(model.wait, 1)
+        XCTAssertEqual(model.error, english("err_too_many_attempts", 1))
+        await time.step(1)
+        XCTAssertTrue(model.canSend)
+        XCTAssertEqual(model.error, english("err_too_many_attempts", 2))
     }
 
     func testAWrongPinDoesNotSignAnybodyOut() async {

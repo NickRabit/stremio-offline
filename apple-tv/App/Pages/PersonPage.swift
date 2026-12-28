@@ -77,10 +77,10 @@ struct PersonPage: View {
                     Text(section.name).type(15, .bold)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 18.dp, alignment: .topLeading), count: 6), alignment: .leading, spacing: 14.dp) {
                         ForEach(section.titles) { one in
-                            PosterCard(name: one.card.name, picture: one.card.poster, lines: model.captions(one)) {
+                            PosterCard(name: one.card.name, picture: one.card.poster, fallback: one.card.wide, lines: model.captions(one)) {
                                 Task {
-                                    if let card = await model.open(one), let way = card.way, opened == nil, focus == .title(one.id) {
-                                        opened = Opening(way: way, card: card, notice: model.notice)
+                                    if let found = await model.openTitle(one), let way = found.card.way, opened == nil, focus == .title(one.id) {
+                                        opened = Opening(way: way, card: found.card, notice: found.notice)
                                     }
                                 }
                             }.focused($focus, equals: .title(one.id))

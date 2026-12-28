@@ -97,6 +97,19 @@ import XCTest
         XCTAssertEqual(server.bodies("PATCH /api/follows/f")[0]["autoDownload"]["aheadCount"], 5)
     }
 
+    func testAChangedAheadCountIsPreviewedAgainOnReturnToSetup() async {
+        let auto: JSON = ["startMode": "ahead", "aheadCount": 3, "selection": ["targetSettings": ["libraryId": "one"]]]
+        let model = await model(["id": "f", "enabled": true, "autoDownload": auto])
+        press(model, "edit")
+        press(model, "start")
+        press(model, "ahead")
+        press(model, "ahead:4")
+        XCTAssertFalse(server.lines.contains { $0.contains("aheadCount=4") }, "the start list is not the setup page")
+        XCTAssertTrue(model.back())
+        await until("the new preview") { self.server.lines.contains { $0.hasPrefix("GET /api/follows/f/preview") && $0.contains("aheadCount=4") } }
+        XCTAssertEqual(model.step, "setup")
+    }
+
     func testPauseStopAndSomebodyElsesChange() async {
         let model = await model(["id": "f", "enabled": true])
         press(model, "paused")

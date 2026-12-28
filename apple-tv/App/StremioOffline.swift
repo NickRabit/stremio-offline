@@ -36,6 +36,7 @@ private struct Offline: View {
     let server: String
     @Environment(Entrance.self) private var entrance
     @State private var trying = false
+    @State private var outage = ServerReturn { _ in try await Task.sleep(for: .seconds(5)) }
 
     var body: some View {
         let texts = entrance.words
@@ -49,5 +50,12 @@ private struct Offline: View {
             }.padding(.top, 8.dp)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity).appBackground()
+        .task(id: server) {
+            while !Task.isCancelled, await entrance.serverReturns(server, outage) {
+                // The page goes away while this runs.
+                await Task { await entrance.open() }.value
+                if case .offline = entrance.place { outage.read() } else { return }
+            }
+        }
     }
 }
