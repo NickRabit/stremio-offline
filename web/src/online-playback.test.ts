@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { drmFor, forgetBrowserDrm, offerOnline, onlineRefusal, pickOnlineTracks } from "./online-playback";
+import { setLocale } from "./i18n";
+import { en } from "./i18n/en";
+import { canQueue, isAddonNotice, noticeText, streamBadge } from "./streams";
+import type { OnlineDrm, Stream, Track } from "./types";
+
+const online = (over: Partial<Stream> = {}): Stream => ({
+  sourceId: "o1", kind: "unsupported", playable: false, name: "Demo", onlineOnly: true, addonName: "Demo",
+  online: { version: 1, kind: "online-drm", provider: "demo", assetId: "one", sourceId: "film", drm: ["widevine", "fairplay"] }, ...over,
+});
+const supports = (...systems: string[]) => vi.stubGlobal("navigator", {
+  requestMediaKeySystemAccess: vi.fn((system: string) => systems.includes(system) ? Promise.resolve({}) : Promise.reject(new Error("no"))),
+});
+const track = (index: number, language?: string, forced = false): Track => ({ index, codec: "", ...(language ? { language } : {}), ...(forced ? { forced } : {}) }) as Track;
+
+beforeEach(() => { setLocale("en"); forgetBrowserDrm(); });
+afterEach(() => { vi.unstubAllGlobals(); forgetBrowserDrm(); });
+
+describe("offering online films", () => {
+  it.each([["com.widevine.alpha", "widevine"], ["com.apple.fps", "fairplay"]] as [string, OnlineDrm][])("offers one where %s plays", async (system, drm) => {
+    supports(system);
+    const [offered] = await offerOnline([online()]);
+    expect(offered).toMatchObject({ kind: "online", playable: true });
+    expect(drmFor(offered!, [drm])).toBe(drm);
+  });
+
+  it("offers nothing the film does not come in", async () => {
+    supports("com.apple.fps");
+    const [offered] = await offerOnline([online({ online: { version: 1, kind: "online-drm", provider: "demo", assetId: "one", sourceId: "film", drm: ["widevine"] } })]);
+    expect(offered!.playable).toBe(false);
+  });
+
+  it("takes an older addon's film, which names no protection, for Widevine", async () => {
+    const { drm: _, ...handle } = online().online!;
+    expect(drmFor(online({ online: handle }), ["widevine"])).toBe("widevine");
+    expect(drmFor(online({ online: handle }), ["fairplay"])).toBeUndefined();
+  });
+
+  it("asks the browser nothing without an online source, and only once with one", async () => {
+    supports("com.widevine.alpha");
+    const other: Stream = { sourceId: "a", kind: "remote", playable: true };
+    expect(await offerOnline([other])).toEqual([other]);
+    expect(navigator.requestMediaKeySystemAccess).not.toHaveBeenCalled();
+    await offerOnline([online()]);
+    await offerOnline([online()]);
+    expect(navigator.requestMediaKeySystemAccess).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves nothing to save or download", async () => {
+    supports("com.widevine.alpha");
+    const [offered] = await offerOnline([online()]);
+    expect(canQueue(offered!, true)).toBe(false);
+    expect(offered!.capabilities).toMatchObject({ downloadToLibrary: false, downloadToDevice: false });
+    expect(streamBadge(offered!)).toBe("ONLINE");
+  });
+
+  it("says why it is not on offer", () => {
+    expect(isAddonNotice(online())).toBe(true);
+    vi.stubGlobal("isSecureContext", true);
+    expect(noticeText(online())).toBe(en["sources.onlineNoProtection"]);
+    vi.stubGlobal("isSecureContext", false);
+    expect(noticeText(online())).toBe(en["sources.onlineNeedsHttps"]);
+  });
+
+  it("says nothing of the browser while the server plays no such films", () => {
+    const { online: _, ...off } = online();
+    expect(isAddonNotice(off)).toBe(false);
+    expect(onlineRefusal(off)).toBeUndefined();
+    expect(onlineRefusal(online({ kind: "online", playable: true }))).toBeUndefined();
+  });
+});
+
+describe("the tracks a film starts with", () => {
+  const audio = [track(0, "en"), track(1, "cs")];
+  it("takes the viewer's language and only forced lines with it", () => {
+    expect(pickOnlineTracks(audio, 0, [track(0, "cs"), track(1, "cs", true)], { audio: "cs", understood: "cs", subtitles: "cs" })).toEqual({ audioTrack: 1, subtitleTrack: 1 });
+    expect(pickOnlineTracks(audio, 0, [track(0, "cs")], { audio: "cs", understood: "cs", subtitles: "cs" })).toEqual({ audioTrack: 1, subtitleTrack: null });
+  });
+  it("adds subtitles to speech the viewer does not follow, the first language before the second", () => {
+    const wanted = { audio: "cs", understood: "cs", subtitles: "cs", secondSubtitles: "en" };
+    expect(pickOnlineTracks([track(0, "en")], 0, [track(0, "en"), track(1, "cs")], wanted)).toEqual({ audioTrack: 0, subtitleTrack: 1 });
+    expect(pickOnlineTracks([track(0, "en")], 0, [track(0, "en")], wanted)).toEqual({ audioTrack: 0, subtitleTrack: 0 });
+    expect(pickOnlineTracks([track(0, "en")], 0, [track(0, "en")], { ...wanted, secondSubtitles: "none" }).subtitleTrack).toBeNull();
+  });
+  it("leaves the first language to an addon before settling for the second", () => {
+    expect(pickOnlineTracks([track(0, "en")], 0, [track(0, "en")], { audio: "cs", understood: "cs", subtitles: "cs", secondSubtitles: "en", addonLanguages: ["cze"] }).subtitleTrack).toBeNull();
+  });
+  it("shows none to somebody who switched them off", () => {
+    expect(pickOnlineTracks([track(0, "en")], 0, [track(0, "cs")], { audio: "cs", understood: "cs", subtitles: null }).subtitleTrack).toBeNull();
+  });
+  it("keeps the sound the film starts with when it already speaks the language", () => {
+    expect(pickOnlineTracks([track(0, "cs"), track(1, "cs")], 1, [], { audio: "cs" }).audioTrack).toBe(1);
+  });
+});

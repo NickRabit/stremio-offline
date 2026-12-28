@@ -1,4 +1,5 @@
 import { isDeviceStream } from "./device-library";
+import { onlineRefusal } from "./online-playback";
 import { sourceLanguages, sourceSize, sourceText } from "@stremio-offline/source-selection";
 import type { SourceProfile, Stream } from "./types";
 
@@ -249,13 +250,14 @@ export function pickNextEpisodeStream(streams: Stream[], current: Stream | null,
 export function streamBadge(stream: Stream): string {
   if (isLocalStream(stream)) return "LOCAL";
   if (stream.provider) return stream.provider.toUpperCase();
+  if (stream.kind === "online") return "ONLINE";
   if (stream.playable) return "HTTP";
   if (stream.kind === "torrent") return "RD";
   return "EXT";
 }
 
 export function canQueue(stream: Stream, debridConfigured: boolean): boolean {
-  if (isLocalStream(stream)) return false;
+  if (isLocalStream(stream) || stream.kind === "online") return false;
   // A remote media-server original may be copied into a local library only when the server
   // proved the account's native download right for this exact source; the device save stays
   // denied and no addon or debrid path picks it up.
@@ -300,10 +302,10 @@ export function repickStream<T>(state: {
  *  Such an entry belongs above the list as a message, never in it as something to pick:
  *  left in, it is chosen by default when nothing else arrived and the viewer is told
  *  their sources are broken when the addon simply found none. */
-export const isAddonNotice = (stream: Stream): boolean => stream.kind === "unsupported" && !stream.onlineOnly;
+export const isAddonNotice = (stream: Stream): boolean => stream.kind === "unsupported" && (!stream.onlineOnly || Boolean(stream.online));
 
 export const noticeText = (stream: Stream): string =>
-  [stream.title, stream.description, stream.name].find((text) => text?.trim())?.trim().replace(/\s+/g, " ") ?? "";
+  onlineRefusal(stream) ??   [stream.title, stream.description, stream.name].find((text) => text?.trim())?.trim().replace(/\s+/g, " ") ?? "";
 
 export const offeredStreams = (streams: Stream[]): Stream[] => streams.filter((stream) => stream.kind !== "unsupported");
 

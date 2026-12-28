@@ -89,7 +89,7 @@ function parse(xml: string): Element {
 const childrenOf = (element: Element, local?: string) =>
   element.children.filter((child): child is Element => typeof child !== "string" && (local === undefined || child.local === local));
 
-function resolve(reference: string, base: string): string {
+export function resolveAddress(reference: string, base: string): string {
   if (reference.length > MAX_ADDRESS || base.length > MAX_ADDRESS) throw new ManifestRefused("The description names an address that is too long.");
   const url = URL.parse(reference, base);
   if (url?.protocol !== "https:" || url.username || url.password) throw new ManifestRefused("The description names an address that is not HTTPS.");
@@ -98,7 +98,7 @@ function resolve(reference: string, base: string): string {
 
 function baseOf(element: Element, parent: string): string {
   const own = childrenOf(element, "BaseURL")[0]?.children.find((child): child is string => typeof child === "string");
-  return own ? resolve(own, parent) : parent;
+  return own ? resolveAddress(own, parent) : parent;
 }
 
 const escape = (value: string) => value
@@ -172,7 +172,7 @@ export function rewriteDashManifest(xml: string, address: string, prefix: string
   const entries: Entry[] = [];
   const add = (entry: Entry): string => `${prefix}/${entries.push(entry) - 1}`;
   const fixed = (reference: string, base: string) => {
-    resolve(reference, base);
+    resolveAddress(reference, base);
     return `${add({ kind: "address", reference, base })}/f`;
   };
 
@@ -250,7 +250,7 @@ export function rewriteDashManifest(xml: string, address: string, prefix: string
     addressOf(index, rest) {
       const entry = /^\d{1,6}$/.test(index) ? entries[Number(index)] : undefined;
       if (!entry) return undefined;
-      if (entry.kind === "address") return rest.length === 1 && rest[0] === "f" ? resolve(entry.reference, entry.base) : undefined;
+      if (entry.kind === "address") return rest.length === 1 && rest[0] === "f" ? resolveAddress(entry.reference, entry.base) : undefined;
       const [name = "", ...digits] = rest;
       const variant = entry.variants.get(name);
       const wanted = entry.parts.filter((part) => "from" in part && part.from === "player").length;
@@ -261,7 +261,7 @@ export function rewriteDashManifest(xml: string, address: string, prefix: string
         if (part.from === "player") return digits[next++];
         return part.from === "id" ? variant.id : variant.bandwidth.padStart(part.width, "0");
       }).join("");
-      try { return resolve(reference, variant.base); } catch { return undefined; }
+      try { return resolveAddress(reference, variant.base); } catch { return undefined; }
     },
   };
 }

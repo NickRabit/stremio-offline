@@ -115,8 +115,9 @@ picture or a redirect, and the server fetches it for the attacker.
 - A protected online source goes further. Its addresses have to be HTTPS and public
   even where addons may live at home:
   [`security.test.ts`](../server/src/security.test.ts) "an address reached for a browser stays off the home network even where addons may live on it".
-  A viewer can reach only what the film's description names:
-  [`dash-manifest.test.ts`](../server/src/dash-manifest.test.ts) "only paths the description named are answered".
+  A viewer can reach only what the film's description or its playlists name:
+  [`dash-manifest.test.ts`](../server/src/dash-manifest.test.ts) "only paths the description named are answered",
+  [`hls-manifest.test.ts`](../server/src/hls-manifest.test.ts) "only what the lists named is answered".
   The service's addresses and tokens stay on the server:
   [`routes/online.test.ts`](../server/src/routes/online.test.ts) "a film plays through this server and the player never learns where it comes from".
 

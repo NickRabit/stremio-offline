@@ -16,6 +16,8 @@ const reference = { version: 1 as const, kind: "online-drm" as const, provider: 
 
 test("an online source is only data, even when an addon also supplies an address", () => {
   assert.deepEqual(onlineSourceOf({ onlineSource: { ...reference, url: "https://secret.example/film", token: "secret" } }), reference);
+  assert.deepEqual(onlineSourceOf({ onlineSource: { ...reference, drm: ["fairplay", "none", "https://secret.example"] } }), { ...reference, drm: ["fairplay"] });
+  for (const drm of [[], "widevine", ["none"]]) assert.deepEqual(onlineSourceOf({ onlineSource: { ...reference, drm } }), reference);
   for (const bad of [
     { ...reference, version: 2 },
     { ...reference, kind: "download" },

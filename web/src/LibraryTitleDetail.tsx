@@ -12,6 +12,7 @@ import { defaultSource, orderSources, playableSources, sourceIdentity, sourceRow
 import { librarySourceEntries, librarySourceRows, type LibrarySourceGroup, type LibrarySourcePanel } from "./library-sources";
 import { providerLabel, streamLabel } from "./source-rows";
 import { isLocalStream, isRemoteStream, pickDefaultStream, resolveStreamSort, sortRuleId, streamBadge, streamLanguages, streamSize, type StreamOrder } from "./streams";
+import { onlineRefusal } from "./online-playback";
 import { audioFactsText, audioFormat } from "./release-audio";
 import { bytes } from "./settings-ui";
 import { SourceChooser } from "./SourceChooser";
@@ -333,6 +334,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
     party.alias(request.fallback);
     onPlay(selected, false);
   };
+  const onlineRefused = [...(sources ?? []), ...(sourceGroups?.groups ?? []).flatMap((group) => group.streams)].map(onlineRefusal).find(Boolean);
   const canSave = selected !== null && (saveSupported?.(selected) ?? true);
   const canSaveElsewhere = canSave || Boolean(
     pocket && onDownloadToDevice && selected?.playable && selected.capabilities?.downloadToDevice !== false,
@@ -672,7 +674,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
     </div> : sources === null ? (placeholder === undefined
       // The row a picked source will fill, at its own height: nothing below it moves when it lands.
       ? null : placeholder)
-      : !pickable.length ? (placeholder === undefined ? <><p className="identify-hint">{t("mediaServer.noSources")}</p><p className="identify-hint">{t("mediaServer.noSourcesHint")}</p></> : placeholder) : null}
+      : !pickable.length ? (placeholder === undefined ? <><p className="identify-hint">{t("mediaServer.noSources")}</p><p className="identify-hint">{onlineRefused ?? t("mediaServer.noSourcesHint")}</p></> : placeholder) : null}
     {/* A position the caller still holds for the previous row is one on its way for this one. */}
     {!savedPosition && (progressPending || Boolean(progress && selectedKey && progress.sourceKey !== selectedKey && progress.position > 0))
       && <div className="library-detail-progress detail-skeleton" aria-hidden="true"><i/></div>}

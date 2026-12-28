@@ -2,12 +2,14 @@ import { coverInApp } from "./embedded";
 import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, supportsPlayerFullscreen } from "./player-fullscreen";
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
+import { openProtected, type ProtectedFailure, type ProtectedPlayer } from "./protected-player";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Trash2, Tv, Users, Volume2, Moon, VolumeX, X, ZoomIn } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, styledSubtitleUrl, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { useDialogFocus } from "./dialog-focus";
 import { hlsIfLoaded, loadHls } from "./hls-loader";
+import { pickOnlineTracks, type OnlineChoice } from "./online-playback";
 import { sidecarFrom, styledSidecarOf, watchSidecar } from "./player-sidecar";
 import { styledSubtitlesSupported } from "./ass-canvas";
 import { StyledSubtitles } from "./StyledSubtitles";
@@ -29,7 +31,7 @@ import { pocketSaveAction, runPocketAction, usePocket, type PocketTarget } from 
 import type { StreamOrder } from "./streams";
 import type { LibrarySourceGroup, LibrarySourcePanel } from "./library-sources";
 import { detectCapabilities } from "./capabilities";
-import { languageName, t, useI18n, type Key } from "./i18n";
+import { languageName, serverText, t, useI18n, type Key } from "./i18n";
 import { CHANNELS, playingBadges } from "./player-badges";
 import { chapterAt, chapterLabel } from "./player-chapters";
 import { endsAt, formatTimeOfDay } from "./player-clock";
@@ -41,7 +43,7 @@ import { namedTitle, tvRequest } from "./live-tv";
 import { PartyPanel, useParty } from "./Party";
 import { startsAfterTouch, usePartySeat } from "./party-player";
 import { sameTitle, type PartyPlayer } from "./party-sync";
-import type { Capabilities, IntroSegments, LiveTitle, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, StillWatching, Stream, Subtitle, Track, UpNextAt } from "./types";
+import type { Capabilities, IntroSegments, LiveTitle, OnlineAccess, PlaybackChapter, PlaybackMode, PlaybackSession, SourceProfile, StillWatching, Stream, Subtitle, Track, UpNextAt } from "./types";
 import { toCssPx } from "./ui-scale";
 import { SubtitleText, effectiveSubtitleStyle, subtitleStyleVars, type SubtitleStyle } from "./subtitle-style";
 import { pickReplaySubtitle, replayAfterSkip, replayAtPosition, replayShowing, type SubtitleReplay } from "./subtitle-replay";
@@ -184,7 +186,7 @@ const trackLabel = (track: Track) => {
   if (track.title && !(track.forced && /^forced$/i.test(track.title.trim()))) parts.push(track.title);
   if (track.channels) parts.push(CHANNELS[track.channels] ?? `${track.channels}ch`);
   if (track.forced) parts.push(t("tv.subtitleForced"));
-  return `${parts.join(" · ")} (${track.codec})`;
+  return track.codec ? `${parts.join(" · ")} (${track.codec})` : parts.join(" · ");
 };
 
 /** React does not listen on a `track`, so whether its file arrived is asked of the element itself. */
@@ -238,6 +240,7 @@ const serverUnreachable = (value: unknown): boolean => value instanceof ApiError
 
 /** A file of the library outlives its id: a server that restarted gives it a new one. */
 const startSource = async (stream: Stream, ...rest: Tail<Parameters<typeof api.startPlayback>>) => {
+  if (stream.kind === "online") return api.startOnline(stream);
   try {
     return await api.startPlayback(stream, ...rest);
   } catch (value) {
@@ -553,6 +556,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   }, [open, speed]);
 
   const hlsRef = useRef<Hls | null>(null);
+  const protectedRef = useRef<ProtectedPlayer | null>(null);
+  const openingRef = useRef<AbortController | null>(null);
+  const leavingRef = useRef<Promise<void> | null>(null);
+  const onlineFailedRef = useRef<(failure: ProtectedFailure) => void>(() => undefined);
+  /** The tracks an online film plays with, for the playback that takes over from a lost one. */
+  const onlineChoiceRef = useRef<Partial<OnlineChoice>>({});
   /** Bumped by every attach, so one still waiting for hls.js knows a later one replaced it. */
   const attachSeqRef = useRef(0);
   const sessionRef = useRef<string | null>(null);
@@ -636,6 +645,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const [subtitleDelay, setSubtitleDelay] = useState(0);
   const subtitleDelayRef = useRef(subtitleDelay);
   subtitleDelayRef.current = subtitleDelay;
+  useEffect(() => { protectedRef.current?.setSubtitleDelay(subtitleDelay); }, [subtitleDelay]);
   const [autoSync, setAutoSync] = useState<AutoSync | null>(null);
   const autoSyncKeyRef = useRef<string | null>(null);
   const settledAutoSyncRef = useRef(new Map<string, AutoSync>());
@@ -826,7 +836,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const libraryRight = stream?.capabilities?.downloadToLibrary;
   const canSaveToLibrary = !child && (remoteSource ? libraryRight === true : libraryRight !== false);
   const canOpenSaveElsewhere = !child && Boolean(onSaveElsewhere)
-    && (canSaveToLibrary || Boolean(pocket && pocketTarget && stream?.playable));
+    && (canSaveToLibrary || Boolean(pocket && pocketTarget && stream?.playable && stream.kind !== "online"));
   // The device is the same kind of copy: a media server's own original is offered it wherever the
   // projection says the account's right is there, and only an explicit refusal hides it.
   const canSaveToDevice = !child && (remoteSource ? stream?.capabilities?.downloadToDevice === true : stream?.capabilities?.downloadToDevice !== false);
@@ -1001,8 +1011,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       // The app's picker owns these tracks; browser caption preferences must not
       // leave a selected sidecar disabled in a standalone web app.
       for (const element of video.querySelectorAll("track")) mirrored.add(element.track);
+      // Safari lists the tracks inside an online film as well; its lines come through the one below.
+      const online = protectedRef.current?.textTrack;
+      if (online) mirrored.add(online);
       for (const track of Array.from(video.textTracks)) {
-        if (track.mode === "showing") mirrored.add(track);
+        if (track.mode === "showing" && !currentSessionRef.current?.online) mirrored.add(track);
         // The picker never uses disabled: it unmounts the track or starts a new
         // session. Chromium may still flip an active track to disabled while
         // entering fullscreen, so a mirrored track is restored, not dropped.
@@ -1106,10 +1119,20 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     };
   }, [open]);
 
+  /** The element belongs to the engine leaving it until that has let its keys go. */
+  const letGo = (left: Promise<unknown>) => {
+    const until: Promise<void> = Promise.all([leavingRef.current, left.catch(() => undefined)])
+      .then(() => { if (leavingRef.current === until) leavingRef.current = null; });
+    leavingRef.current = until;
+  };
+
   const detach = () => {
     attachSeqRef.current += 1;
     cancelDirectWatchRef.current?.(); cancelDirectWatchRef.current = null;
     hlsRef.current?.destroy(); hlsRef.current = null;
+    openingRef.current?.abort(); openingRef.current = null;
+    const leaving = protectedRef.current; protectedRef.current = null;
+    if (leaving) letGo(leaving.destroy());
     releaseMediaElement(videoRef.current);
   };
 
@@ -1132,10 +1155,69 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (id) void api.stopPlayback(id).catch(() => undefined);
   };
 
-  const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false, startInside?: number) => {
+  /** The tracks of an online film, known once it is loaded; Safari may name some a little later.
+   *  What the viewer has not picked by hand their languages decide, as the server does for a file it has read. */
+  const showOnlineTracks = (engine: ProtectedPlayer, first: boolean) => {
+    const { audio, audioTrack, subtitles } = engine.tracks();
+    const before = currentSessionRef.current;
+    let spoken = audioTrack;
+    let shown = before?.subtitleTrack ?? null;
+    if (first || audio.length !== before?.audioTracks.length || subtitles.length !== before.subtitleTracks.length) {
+      const kept = onlineChoiceRef.current;
+      const own = pickOnlineTracks(audio, audioTrack, subtitles, {
+        audio: audioPreferenceRef.current, understood: startUnderstoodRef.current,
+        subtitles: subtitlePreferenceRef.current, secondSubtitles: secondSubtitleLanguage,
+        addonLanguages: addonSubtitles.flatMap((item) => item.lang ?? []),
+      });
+      const auto = autoSubtitleRef.current;
+      spoken = kept.audioTrack !== undefined && audio[kept.audioTrack] ? kept.audioTrack : own.audioTrack;
+      if (spoken !== audioTrack) engine.selectAudio(spoken);
+      const wanted = auto ? own.subtitleTrack : kept.subtitleTrack ?? null;
+      shown = wanted !== null && subtitles[wanted] ? wanted : null;
+      engine.selectSubtitle(shown);
+      if (auto) setAddonSubtitle((held) => shown !== null ? null : held ?? (subtitlePreferenceRef.current === null ? null : pickAddonSubtitle(
+        addonSubtitles, subtitlePreferenceRef.current ?? subtitleLanguage,
+        audio[spoken]?.language, startUnderstoodRef.current, secondSubtitleLanguage,
+      )));
+    }
+    setSession((current) => current?.online ? { ...current, tracksKnown: true, audioTracks: audio, subtitleTracks: subtitles, audioTrack: spoken, subtitleTrack: shown } : current);
+  };
+
+  const attachProtected = (video: HTMLVideoElement, access: OnlineAccess, autoplay: boolean, startAt: number) => {
+    const opening = new AbortController();
+    openingRef.current = opening;
+    let ready: ProtectedPlayer | undefined;
+    const current = () => !opening.signal.aborted && !abandonedRef.current;
+    const opened = openProtected(video, access, {
+      startAt, signal: opening.signal,
+      onTracks: () => { if (ready && current()) showOnlineTracks(ready, false); },
+      onFailure: (failure) => { if (current()) onlineFailedRef.current(failure); },
+    });
+    // Closed while it was opening: the next one waits for this one all the same.
+    letGo(opened.then((engine) => {
+      if (!current()) return engine.destroy();
+      ready = engine;
+      protectedRef.current = engine;
+      engine.setSubtitleDelay(subtitleDelayRef.current);
+      showOnlineTracks(engine, true);
+      applySubtitleVisibilityRef.current?.();
+      if (autoplay) autoPlay(video);
+    }));
+  };
+
+  const attach = (url: string, mode: PlaybackMode, autoplay = true, playlist = false, startInside?: number, online?: { access: OnlineAccess; startAt: number }) => {
     const video = videoRef.current; if (!video) return;
     detach();
     const seq = attachSeqRef.current;
+    const begin = () => {
+      if (online) attachProtected(video, online.access, autoplay, online.startAt);
+      else attachPlain(video, seq, url, mode, autoplay, playlist, startInside);
+    };
+    if (leavingRef.current) void leavingRef.current.then(() => { if (seq === attachSeqRef.current && !abandonedRef.current) begin(); });
+    else begin();
+  };
+
+  const attachPlain = (video: HTMLVideoElement, seq: number, url: string, mode: PlaybackMode, autoplay: boolean, playlist: boolean, startInside?: number) => {
     // Direct play normally means handing the element the address and letting the
     // browser get on with it. A playlist is the exception: only Safari reads one
     // natively, so it falls through to hls.js the same way a converted stream
@@ -1161,7 +1243,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const Hls = hlsIfLoaded();
     if (!Hls) {
       void loadHls().then(
-        () => { if (seq === attachSeqRef.current && !abandonedRef.current) attach(url, mode, autoplay, playlist, startInside); },
+        () => { if (seq === attachSeqRef.current && !abandonedRef.current) attachPlain(video, seq, url, mode, autoplay, playlist, startInside); },
         (error: unknown) => {
           if (seq !== attachSeqRef.current || abandonedRef.current) return;
           report("ERROR", "hls.js could not be loaded", { ...context(), reason: error instanceof Error ? error.message : String(error) });
@@ -1427,7 +1509,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     setSession(next); setOffset(start); showTime(next.offset);
     if (next.duration) { probeDurationRef.current = next.duration; setDuration(next.duration); }
     if (next.subtitleIds) setSubtitleIds(next.subtitleIds);
-    attach(next.url, next.mode, autoplay && !seatRef.current.party, Boolean(next.playlist), next.mode === "direct" ? undefined : startInsideRef.current);
+    attach(next.url, next.mode, autoplay && !seatRef.current.party, Boolean(next.playlist), next.mode === "direct" ? undefined : startInsideRef.current,
+      next.online && { access: next.online, startAt: directStart ?? 0 });
     seatRef.current.opened();
   };
 
@@ -1455,7 +1538,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     let disposed = false; const video = videoRef.current; const epoch = ++seekEpochRef.current;
     const handoff = sourceHandoffRef.current?.sourceId === stream.sourceId ? sourceHandoffRef.current : null;
     const handoffSubtitle = carriedSubtitle(handoff, addonSubtitles);
-    autoSubtitleRef.current = !handoff || (handoff.subtitleTrack === null && handoff.addonSubtitle === null);
+    onlineChoiceRef.current = {};
+    // Track numbers of another source mean nothing in an online film: its own are picked by language.
+    autoSubtitleRef.current = !handoff || (stream?.kind === "online" && handoff.addonSubtitle === null) || (handoff.subtitleTrack === null && handoff.addonSubtitle === null);
     soundLimitedSessionRef.current = null;
     pendingSubtitleRef.current = handoff?.addonSubtitle && !handoffSubtitle && stream.sourceId
       ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
@@ -1514,7 +1599,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       }
       // The server has chosen among the tracks the film carries; an addon fills the gap only
       // where the film left one, and by the same rule -- silence over understood dialogue.
-      if (!handoff && created.subtitleTrack === null && !created.sidecarUrl) {
+      if (!handoff && created.subtitleTrack === null && !created.sidecarUrl && !created.online) {
         if (subtitlePreferenceRef.current !== null) setAddonSubtitle(pickAddonSubtitle(
           addonSubtitles, subtitlePreferenceRef.current ?? subtitleLanguage,
           created.audioTracks[created.audioTrack]?.language, startUnderstoodRef.current, secondSubtitleLanguage,
@@ -1686,6 +1771,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         const escalating = escalateRef.current; escalateRef.current = false;
         const stalled = escalating && escalateStalledRef.current; escalateStalledRef.current = false;
         try {
+          if (currentSessionRef.current?.online) {
+            // Nothing is converted, so there is nothing to restart: a new playback takes its place.
+            await api.stopPlayback(id).catch(() => undefined);
+            throw new ApiError("The playback session no longer exists.", 404, undefined, "err.playbackSessionGone");
+          }
           const channels = trackSoundCapability(id);
           next = escalating ? await api.escalatePlayback(id, requested, stalled, channels) : await api.seekPlayback(id, requested, channels);
           // A seek that kept the playing generation kept the cap that generation was planned
@@ -1900,6 +1990,23 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   };
   recoverLostSessionRef.current = recoverLostSession;
 
+  /** The service's refusal and a browser that cannot play it are final. Pieces that stop arriving
+   *  are not: an address may have run out during a long pause, and a new playback gets a new one. */
+  onlineFailedRef.current = (failure) => {
+    report("ERROR", `The online film failed (${failure.kind} ${failure.code})`, { ...context(), messageKey: failure.messageKey });
+    const message = failure.messageKey ? serverText(failure.messageKey, "", undefined)
+      : failure.kind === "media" ? t("player.browserRefused")
+        : t("player.playbackFailed", { details: failure.code, type: failure.kind });
+    if (failure.kind === "media" || (failure.kind === "license" && failure.messageKey === "err.onlineLicenseRefused")) { abandon(message); return; }
+    const again = () => recoverLostSession(`online ${failure.kind}`, message);
+    const id = sessionRef.current;
+    if (!id) { abandon(message); return; }
+    void api.pingPlayback(id).then(() => false, serverUnreachable).then((away) => {
+      if (id !== sessionRef.current || abandonedRef.current || !openRef.current) return;
+      if (away) void holdForServer(message, again); else again();
+    });
+  };
+
   /** A direct stream the browser cannot start gets one conversion: a copy when it simply never
    *  loaded, a transcode when it refused the stream outright. */
   refuseDirectRef.current = (why, details = {}) => {
@@ -1935,6 +2042,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   /** Subtitles are read beside the conversion, so switching them leaves the picture alone. */
   const changeSubtitle = async (subtitle: number | null) => {
     const id = sessionRef.current; if (!id) return;
+    if (currentSessionRef.current?.online) {
+      const language = subtitle === null ? undefined : currentSessionRef.current.subtitleTracks[subtitle]?.language;
+      if (subtitle !== null) subtitlePreferenceRef.current = language ?? subtitlePreferenceRef.current;
+      onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
+      protectedRef.current?.selectSubtitle(subtitle);
+      onlineChoiceRef.current = { ...onlineChoiceRef.current, subtitleTrack: subtitle };
+      setSession((current) => current?.id === id ? { ...current, subtitleTrack: subtitle } : current);
+      return;
+    }
     setError("");
     const epoch = beginSidecarMove();
     const attached = sourceEpochRef.current;
@@ -1966,6 +2082,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   useEffect(() => {
     if (!open || !session || !autoSubtitleRef.current || subtitlePreferenceRef.current === null) return;
+    // What an online film speaks is not known until it is loaded.
+    if (session.online && !session.tracksKnown) return;
     // Late addon subtitles can only improve a choice the start made by itself: the language the
     // viewer reads before the second one, and never over dialogue they already understand.
     const spoken = session.audioTracks[session.audioTrack]?.language;
@@ -1997,11 +2115,22 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     return () => { active = false; };
     // The session as well: subtitles that answered while the start was in flight are looked at
     // once it is there, since the start itself went out without them.
-  }, [open, session?.id, stream?.sourceId, stream?.subtitles, subtitles]);
+  }, [open, session?.id, session?.tracksKnown, stream?.sourceId, stream?.subtitles, subtitles]);
 
   /** One change at a time: answers that overtake each other would attach the older stream last. */
   const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
     const id = sessionRef.current; if (!id) return;
+    const online = currentSessionRef.current?.online ? currentSessionRef.current : null;
+    if (online) {
+      const audio = changes.audio;
+      if (audio === undefined || !online.audioTracks[audio]) return;
+      protectedRef.current?.selectAudio(audio);
+      audioPreferenceRef.current = online.audioTracks[audio].language ?? audioPreferenceRef.current;
+      onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
+      onlineChoiceRef.current = { ...onlineChoiceRef.current, audioTrack: audio };
+      setSession((current) => current?.id === id ? { ...current, audioTrack: audio } : current);
+      return;
+    }
     const before = trackTurnRef.current?.id === id ? trackTurnRef.current.done : null;
     const done = (async () => {
       if (before) {
@@ -2189,10 +2318,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         return;
       }
       setSpeedHint(false);
-      const target = lowerQuality(session?.quality ?? null, session?.limit);
+      const target = session?.online ? null : lowerQuality(session?.quality ?? null, session?.limit);
       if (target !== null) setQualityHint(target);
     };
-    if (session?.acceleration) { offerLower(); return; }
+    if (session?.acceleration || session?.online) { offerLower(); return; }
     // A session that began while the server was still probing FFmpeg was told "no acceleration";
     // ask again before deciding the advice would hurt.
     const id = sessionRef.current;
@@ -3154,13 +3283,13 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     : session && !sound.eligible ? t("player.soundNoChannels") : null;
   // A stream that breaks the cap while the switches need it -- one answered after a switch went
   // on -- is converted only when the viewer asks: an ordinary track change carrying the cap.
-  const soundConvertible = !!session && !withoutServer && !inDevice(session.id) && sound.supported && !soundEligible(session) && !seekInFlightRef.current
+  const soundConvertible = !!session && !withoutServer && !session.online && !inDevice(session.id) && sound.supported && !soundEligible(session) && !seekInFlightRef.current
     && (soundPrefs.dialogue || soundPrefs.level || elementCaptured(videoRef.current));
 
   return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; tabbedRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
     <PlayerFocus overlay={overlayRef}/>
     <div className="player-head">
-      <div><small>{session ? t(MODE_KEY[session.mode]) : !playbackFailed && t("player.mode.preparing")}{session?.mode === "transcode" ? ` · ${t(session.hardware ? "player.hardware" : "player.software")}` : ""}</small><strong>{title}</strong>{badges.length > 0 && <span className="player-badges">{badges.map((badge) => <i key={badge}>{badge}</i>)}</span>}</div>
+      <div><small>{session ? t(session.online ? "player.mode.online" : MODE_KEY[session.mode]) : !playbackFailed && t("player.mode.preparing")}{session?.mode === "transcode" ? ` · ${t(session.hardware ? "player.hardware" : "player.software")}` : ""}</small><strong>{title}</strong>{badges.length > 0 && <span className="player-badges">{badges.map((badge) => <i key={badge}>{badge}</i>)}</span>}</div>
       {onToggleFavorite && <button className={`player-star ${favorite ? "on" : ""}`} aria-label={favorite ? t("favorite.remove") : t("favorite.add")} aria-pressed={Boolean(favorite)} title={favorite ? t("favorite.remove") : t("favorite.add")} onClick={onToggleFavorite}>
         <Star/> <span>{favorite ? t("favorite.on") : t("favorite.off")}</span>
       </button>}
@@ -3247,6 +3376,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         onError={(event) => {
           if (event.target !== event.currentTarget) return;
           if (seekInFlightRef.current || abandonedRef.current || recoveryInFlightRef.current) return;
+          // Its own player hears of it too and knows more.
+          if (currentSessionRef.current?.online) return;
           const media = videoRef.current?.error;
           report("ERROR", `The video element refused the stream (code ${media?.code ?? "?"})`, {
             ...context(), code: media?.code, detail: media?.message,
@@ -3347,7 +3478,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       </div>}
       <div className="timeline">
         <span>{fmt(position)}</span>
-        <TimelineBar sessionId={withoutServer || inDevice(session?.id) ? undefined : session?.id} chapters={chapters} segments={segments} value={Math.min(position, seekable)} max={seekable}
+        <TimelineBar sessionId={withoutServer || session?.online || inDevice(session?.id) ? undefined : session?.id} chapters={chapters} segments={segments} value={Math.min(position, seekable)} max={seekable}
           onScrub={(next) => { revealControls(); setScrub(next); }}
           onSeek={(next) => void goTo(next)}
           onReveal={revealControls} />
@@ -3433,7 +3564,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
               {SPEEDS.map((value) => <option key={value} value={value}>{value === 1 ? t("player.speedNormal") : formatSpeed(value)}</option>)}
             </select>
           </label>
-          {session && !withoutServer && !inDevice(session.id) && <label className="track-picker" title={t("player.quality")}>
+          {session && !withoutServer && !session.online && !inDevice(session.id) && <label className="track-picker" title={t("player.quality")}>
             <SlidersHorizontal />
             <select aria-label={t("player.quality")} value={session.quality ?? "original"}
               onChange={(event) => changeQuality(event.target.value === "original" ? null : Number(event.target.value))}>

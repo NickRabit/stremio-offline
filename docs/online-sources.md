@@ -10,27 +10,47 @@ stream response carries a versioned handle instead of a media address:
     "kind": "online-drm",
     "provider": "demo",
     "assetId": "movie-123",
-    "sourceId": "widevine-dash"
+    "sourceId": "film",
+    "drm": ["widevine", "fairplay"]
   }
 }
 ```
 
-`kind` is `online-clear` or `online-drm`. The handle contains no manifest URL,
+`kind` is `online-clear` or `online-drm`. `drm` lists the protections the film comes
+in; without it the film counts as Widevine only. The handle contains no manifest URL,
 licence URL, token, cookie or header. The server asks the addon for those when
 playback starts.
 
 The server validates these fields, keeps the handle under the addon that offered
 it, and discards any URL, infohash, subtitle address and request headers in the
-same stream object. A listing exposes it as online-only and not playable by the
-current clients. Inspection, ordinary playback and download admission refuse it.
+same stream object. A listing exposes it as online-only and not playable, and names
+the handle only while the switch below is on; a client that can play it then offers
+it by itself. Inspection, ordinary playback and download admission refuse it.
 It cannot enter a download queue, a library or a travel package.
 
 ## Switching it on
 
 Playback is off until an administrator turns on **Settings > Addons > Play
-protected sources**. No client uses it yet; the web player comes next. Whoever
-may use the addon may play its online sources, on the account set up in the
-addon.
+protected sources**. Whoever may use the addon may play its online sources, on the
+account set up in the addon.
+
+## Where it plays
+
+| Browser | Protection | Format |
+| --- | --- | --- |
+| Chrome, Edge, Firefox | Widevine | DASH |
+| Safari | FairPlay | HLS |
+
+Browsers hand their protection only to a page opened over HTTPS or on `localhost`.
+Opened over plain `http://nas:8080`, the app shows a note in place of the source.
+The same note appears in a browser that has neither protection. The web page
+asks the browser what it has and requests that one; it never tries the other after
+a refusal. The Android TV, Apple TV and Kodi apps do not play these films yet.
+
+The film plays in the ordinary player with the same controls. Subtitles follow the
+viewer's own style, and the first sound and subtitles follow the viewer's languages.
+Quality is picked by the player from the speed of the connection. Saving, downloads,
+timeline previews and sound adjustments are not available for these films.
 
 ## What the addon answers
 
@@ -40,8 +60,11 @@ manifest:
 ```
 POST <addon>/online/resolve
 { "version": 1, "kind": "online-drm", "provider": "demo",
-  "assetId": "movie-123", "sourceId": "widevine-dash" }
+  "assetId": "movie-123", "sourceId": "film",
+  "drm": ["widevine", "fairplay"], "want": "widevine" }
 ```
+
+`want` is the protection the viewer's browser has. The answer has to come in it.
 
 ```json
 {
@@ -60,8 +83,22 @@ POST <addon>/online/resolve
 
 `headers` go with the manifest and every segment, `license.headers` with the
 licence request. Both are optional, and so is `expiresAt`: once it has passed, the
-server asks the addon again before the next licence. Only Widevine over DASH is
-supported now.
+server asks the addon again before the next licence.
+
+Widevine comes as DASH. For FairPlay the answer has `"drm": "fairplay"`,
+`"protocol": "hls"`, a master playlist in `manifestUrl` and the service's certificate
+in `license.certificateUrl`, which is required:
+
+```json
+"license": {
+  "url": "https://licence.example/fairplay",
+  "headers": { "X-Example-Token": "..." },
+  "certificateUrl": "https://licence.example/fairplay.cer"
+}
+```
+
+The licence exchange carries raw bytes both ways. Playlists have to be of a finished
+film, and their keys FairPlay ones (`skd://`).
 
 An addon that cannot answer returns `{ "error": "<code>" }`:
 
@@ -77,9 +114,12 @@ Anything else counts as an outage.
 
 | Address | Purpose |
 | --- | --- |
-| `POST /api/online` | starts a playback from `sourceId` of a listed source |
+| `POST /api/online` | starts a playback from `sourceId` of a listed source; `drm` is `widevine` (default) or `fairplay` |
 | `GET /api/online/:id/manifest.mpd` | the DASH manifest, rewritten |
-| `GET /api/online/:id/media/...` | encrypted segments named by the manifest |
+| `GET /api/online/:id/manifest.m3u8` | the HLS master playlist, rewritten |
+| `GET /api/online/:id/playlist/:n.m3u8` | the playlists it names, rewritten |
+| `GET /api/online/:id/certificate` | the FairPlay certificate |
+| `GET /api/online/:id/media/...` | encrypted segments named by the manifest or a playlist |
 | `POST /api/online/:id/license` | the licence exchange, the raw bytes of the protection module |
 | `POST /api/online/:id/ping` | keeps the playback alive |
 | `DELETE /api/online/:id` | ends it |

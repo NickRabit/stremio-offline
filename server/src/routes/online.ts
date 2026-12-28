@@ -5,10 +5,10 @@ import { AppError } from "../errors.js";
 import { log } from "../logger.js";
 import { mediaResources, safeSourceText, type ResourceOwner } from "../media-resources.js";
 import { LICENSE_REQUEST_MAX, onlineDisabled, type OnlinePlaybacks } from "../online-playback.js";
-import { onlineSourceOf } from "../online-source.js";
+import { ONLINE_DRM, onlineSourceOf } from "../online-source.js";
 import type { ActiveTransfer } from "../revocation.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
-import type { StreamItem } from "../types.js";
+import type { OnlineDrm, StreamItem } from "../types.js";
 import { asyncRoute, routeDisconnectSignal, type RouteContext } from "./context.js";
 
 export interface OnlineDeps extends RouteContext {
@@ -23,7 +23,7 @@ export interface OnlineDeps extends RouteContext {
   stats: Pick<StatsLog, "complete" | "activity">;
 }
 
-const MEDIA_TYPE = /^(?:video|audio)\/[a-z0-9.+-]+$|^application\/mp4$/i;
+const MEDIA_TYPE = /^(?:video|audio)\/[a-z0-9.+-]+$|^application\/mp4$|^text\/vtt$/i;
 const RANGE = /^bytes=\d{0,15}-\d{0,15}$/;
 
 export function registerOnlineRoutes(app: express.Application, deps: OnlineDeps): void {
@@ -43,12 +43,14 @@ export function registerOnlineRoutes(app: express.Application, deps: OnlineDeps)
     const addonKey = listed.addonKey;
     if (!onlineSourceOf(listed) || !addonKey) throw new AppError("This source is not an online one.", "err.onlineNotAvailable", 400);
     if (store.settings().protectedPlayback !== true) throw onlineDisabled();
+    const drm = (req.body.drm ?? "widevine") as OnlineDrm;
+    if (!ONLINE_DRM.includes(drm)) throw new AppError("The protection asked for is not known.", "err.onlineNotAvailable", 400);
     requireAccess(req, { addonKey });
     // Held like any other playback's source, so that whatever takes access away takes this too.
     const { stream, resourceId } = mediaResources.mediaStream(listed, owner);
     const disconnect = routeDisconnectSignal(req, res);
     try {
-      const prepared = await online.prepare(addonKey, stream.onlineSource, disconnect.signal);
+      const prepared = await online.prepare(addonKey, stream.onlineSource, drm, disconnect.signal);
       // Not awaited between here and the answer: access may have been withdrawn meanwhile.
       requireAccess(req, { addonKey });
       mediaResources.get(resourceId, owner.sid, "media");
@@ -60,7 +62,7 @@ export function registerOnlineRoutes(app: express.Application, deps: OnlineDeps)
       void stats.complete(meta);
       stats.activity.record({ kind: "playback", title: meta.title, userId: user?.id, username: user?.username });
       log("INFO", "Online playback started", { id: started.id.slice(0, 8), addon: stream.addonName, user: user?.username });
-      res.status(201).json({ ...started, drm: "widevine", protocol: "dash" });
+      res.status(201).json(started);
     } catch (error) {
       mediaResources.remove(resourceId);
       if (disconnect.signal.aborted && res.destroyed) return;
@@ -68,9 +70,18 @@ export function registerOnlineRoutes(app: express.Application, deps: OnlineDeps)
     } finally { disconnect.dispose(); }
   }));
 
-  app.get("/api/online/:id/manifest.mpd", (req, res) => {
-    const xml = online.manifest(String(req.params.id), sidOf(req));
-    res.type("application/dash+xml").send(xml);
+  app.get(["/api/online/:id/manifest.mpd", "/api/online/:id/manifest.m3u8"], (req, res) => {
+    const { text, type } = online.manifest(String(req.params.id), sidOf(req));
+    res.type(type).send(text);
+  });
+
+  app.get("/api/online/:id/playlist/:index.m3u8", asyncRoute(async (req, res) => {
+    const { text, type } = await online.playlist(String(req.params.id), sidOf(req), String(req.params.index));
+    res.type(type).send(text);
+  }));
+
+  app.get("/api/online/:id/certificate", (req, res) => {
+    res.type("application/octet-stream").send(online.certificate(String(req.params.id), sidOf(req)));
   });
 
   app.get("/api/online/:id/media/:entry/*rest", asyncRoute(async (req, res) => {
@@ -115,7 +126,7 @@ export function registerOnlineRoutes(app: express.Application, deps: OnlineDeps)
     asyncRoute(async (req, res) => {
       const disconnect = routeDisconnectSignal(req, res);
       try {
-        const answer = await online.license(String(req.params.id), sidOf(req), Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0), disconnect.signal);
+        const answer = await online.license(String(req.params.id), sidOf(req), req.body, disconnect.signal);
         res.type("application/octet-stream").send(answer);
       } catch (error) {
         if (res.destroyed) return;

@@ -115,7 +115,12 @@ export interface OnlineSourceRef {
   provider: string;
   assetId: string;
   sourceId: string;
+  /** The protections the title can be had under, when the addon says so. */
+  drm?: OnlineDrm[];
 }
+
+/** Widevine comes as DASH, FairPlay as HLS. */
+export type OnlineDrm = "widevine" | "fairplay";
 
 export interface SubtitleItem {
   id?: string;

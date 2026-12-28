@@ -21,12 +21,19 @@ const MANIFEST = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"><Peri
   <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/>
   <SegmentTemplate media="$RepresentationID$/$Number$.m4s" initialization="$RepresentationID$/init.mp4"/>
   <Representation id="1080p" bandwidth="1"/></AdaptationSet></Period></MPD>`;
-const HANDLE = { version: 1 as const, kind: "online-drm" as const, provider: "demo", assetId: "film-1", sourceId: "dash-widevine" };
+const HANDLE = { version: 1 as const, kind: "online-drm" as const, provider: "demo", assetId: "film-1", sourceId: "film", drm: ["widevine" as const, "fairplay" as const] };
 const ANSWER = {
   version: 1, drm: "widevine", protocol: "dash", manifestUrl: "https://cdn.example/one/manifest.mpd",
   headers: { "X-Media": "media-cookie", Host: "evil.example", "Content-Length": "1" },
   license: { url: "https://licence.example/widevine", headers: { "X-Token": "licence-token" } },
 };
+
+const FAIRPLAY_ANSWER = {
+  ...ANSWER, drm: "fairplay", protocol: "hls", manifestUrl: "https://cdn.example/one/master.m3u8",
+  license: { url: "https://licence.example/fairplay", headers: { "X-Token": "licence-token" }, certificateUrl: "https://licence.example/service.cer" },
+};
+const MASTER = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\n1080/list.m3u8\n";
+const LIST = '#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://key-1",KEYFORMAT="com.apple.streamingkeydelivery"\n#EXTINF:6,\n1.m4s\n#EXT-X-ENDLIST\n';
 
 type Upstream = (url: string, init: RequestInit, redirects?: number) => Response | Promise<Response>;
 
@@ -100,8 +107,8 @@ const mount = async (t: TestContext) => {
     fetch(`${base}${path}`, { method, headers: { "x-sid": sid, ...headers }, body });
   const list = (sid: string, stream: Partial<StreamItem> = {}) =>
     mediaResources.add({ onlineSource: HANDLE, name: "Demo", addonKey: addon.key, addonName: "Films", ...stream } as StreamItem, ownerOf({ get: () => sid } as unknown as express.Request), "source");
-  const start = (sid: string, sourceId = list(sid)) =>
-    call(sid, "POST", "/api/online", JSON.stringify({ sourceId }), { "content-type": "application/json" });
+  const start = (sid: string, sourceId = list(sid), drm?: unknown) =>
+    call(sid, "POST", "/api/online", JSON.stringify({ sourceId, drm }), { "content-type": "application/json" });
   const started = async (sid: string) => {
     const response = await start(sid);
     assert.equal(response.status, 201);
@@ -154,7 +161,51 @@ test("a film plays through this server and the player never learns where it come
   assert.match(lines, /An online source failed/);
   for (const secret of [...SECRETS, "set-cookie"]) assert.equal(seen.includes(secret), false, secret);
   assert.equal(h.asked[0].url, "https://addon.example/install-secret/online/resolve");
-  assert.deepEqual(JSON.parse(String(h.asked[0].init.body)), HANDLE);
+  assert.deepEqual(JSON.parse(String(h.asked[0].init.body)), { ...HANDLE, want: "widevine" });
+});
+
+test("Safari gets FairPlay: its own lists, the certificate and the licence, all from here", async (t) => {
+  const h = await mount(t);
+  h.upstream.addon = () => Response.json(FAIRPLAY_ANSWER);
+  h.upstream.public = (url) => url.endsWith("master.m3u8") ? new Response(MASTER) : url.endsWith("list.m3u8") ? new Response(LIST)
+    : url.endsWith(".cer") ? new Response("certificate") : url.startsWith("https://licence.example") ? new Response("licence-bytes")
+      : new Response("encrypted", { headers: { "content-type": "video/iso.segment" } });
+  const response = await h.start("ada-phone", h.list("ada-phone"), "fairplay");
+  assert.equal(response.status, 201);
+  const { id, ...rest } = await response.json();
+  const base = `/api/online/${id}`;
+  assert.deepEqual(rest, { drm: "fairplay", protocol: "hls", manifestUrl: `${base}/manifest.m3u8`, licenseUrl: `${base}/license`, certificateUrl: `${base}/certificate` });
+  assert.equal(JSON.parse(String(h.asked[0].init.body)).want, "fairplay");
+  const certificate = h.asked.find(({ url }) => url.endsWith(".cer"))!;
+  assert.equal(JSON.stringify(certificate.init.headers).includes("licence-token"), false, "the certificate is public, it needs no token");
+
+  const master = await h.call("ada-phone", "GET", rest.manifestUrl);
+  assert.match(master.headers.get("content-type") ?? "", /^application\/vnd\.apple\.mpegurl/);
+  assert.ok((await master.text()).includes(`\n${base}/playlist/0.m3u8\n`));
+  const list = await h.call("ada-phone", "GET", `${base}/playlist/0.m3u8`);
+  assert.ok((await list.text()).includes(`#EXTINF:6,\n${base}/media/0/f.m4s\n`));
+  assert.equal(await (await h.call("ada-phone", "GET", `${base}/media/0/f.m4s`)).text(), "encrypted");
+  assert.equal(h.asked.at(-1)!.url, "https://cdn.example/one/1080/1.m4s");
+  assert.equal(await (await h.call("ada-phone", "GET", rest.certificateUrl)).text(), "certificate");
+  assert.equal(await (await h.license("ada-phone", id)).text(), "licence-bytes");
+  assert.equal(h.asked.at(-1)!.url, "https://licence.example/fairplay");
+
+  for (const path of ["manifest.m3u8", "playlist/0.m3u8", "certificate"]) assert.equal((await h.call("bob-phone", "GET", `${base}/${path}`)).status, 404, path);
+  assert.equal((await h.call("ada-phone", "GET", `${base}/playlist/7.m3u8`)).status, 404);
+});
+
+test("a protection the film or the player does not have starts nothing", async (t) => {
+  const h = await mount(t);
+  const only = h.list("ada-phone", { onlineSource: { ...HANDLE, drm: ["widevine"] } });
+  assert.equal((await h.start("ada-phone", only, "fairplay")).status, 409);
+  for (const drm of ["none", "", 1, ["fairplay"]]) assert.equal((await h.start("ada-phone", h.list("ada-phone"), drm)).status, 400);
+  assert.equal(h.asked.length, 0, "the addon is not asked");
+  // An addon that answers with the other one is not believed.
+  assert.equal((await h.start("ada-phone", h.list("ada-phone"), "fairplay")).status, 409);
+  h.upstream.addon = () => Response.json({ ...FAIRPLAY_ANSWER, license: ANSWER.license });
+  assert.equal((await h.start("ada-phone", h.list("ada-phone"), "fairplay")).status, 502, "no certificate");
+  assert.equal(h.online.size, 0);
+  assert.equal(h.playbackOwners.size, 0);
 });
 
 test("a playback answers only the sign-in that started it", async (t) => {
@@ -328,7 +379,7 @@ test("an expired token is renewed once for requests that meet, and the variant s
   await Promise.all([h.license("ada-phone", id), h.license("ada-phone", id)]);
   const calls = h.asked.slice(from);
   assert.equal(calls.filter(({ url }) => url.endsWith("/online/resolve")).length, 1);
-  assert.deepEqual(JSON.parse(String(calls[0].init.body)), HANDLE);
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), { ...HANDLE, want: "widevine" });
   assert.deepEqual(calls.filter(({ url }) => url.startsWith("https://licence")).map(({ init }) => new Headers(init.headers).get("x-token")), ["second", "second"]);
 });
 
