@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { askConfirm } from "./confirm-dialog";
-import { insideApp, tellApp, type CatalogueKeepRequest, type KeepSource, type KeepRequest, type PocketShow } from "./embedded";
+import { insideApp, tellApp, type CatalogueKeepRequest, type KeepSource, type KeepRequest, type PocketList, type PocketShow } from "./embedded";
 import { deviceAnswers, isDeviceStream, serverPath } from "./device-library";
 import type { Stream } from "./types";
 import { t, type Key } from "./i18n";
@@ -78,6 +78,16 @@ const heardShows = (event: Event) => {
   for (const listener of listeners) listener();
 };
 
+const LISTS_EVENT = "stremio-offline-pocket-lists";
+let lists: readonly PocketList[] | null = null;
+
+const heardLists = (event: Event) => {
+  const next = (event as CustomEvent<unknown>).detail;
+  if (!Array.isArray(next) || JSON.stringify(next) === JSON.stringify(lists)) return;
+  lists = next as PocketList[];
+  for (const listener of listeners) listener();
+};
+
 /** What can be played here: files and the folders above them, films, episodes, and shows with at least one. */
 export type HereIndex = ReadonlySet<string>;
 let here: HereIndex = new Set();
@@ -119,14 +129,17 @@ export function listenToPocket(): () => void {
   window.addEventListener(EVENT, heard);
   window.addEventListener(NETWORK_EVENT, heardNetwork);
   window.addEventListener(NEXT_EVENT, heardShows);
+  window.addEventListener(LISTS_EVENT, heardLists);
   tellApp({ type: "pocket" });
   return () => {
     window.removeEventListener(EVENT, heard);
     window.removeEventListener(NETWORK_EVENT, heardNetwork);
     window.removeEventListener(NEXT_EVENT, heardShows);
+    window.removeEventListener(LISTS_EVENT, heardLists);
     titles = null;
     indexHere();
     shows = null;
+    lists = null;
     network = null;
   };
 }
@@ -164,6 +177,23 @@ export function keepNextInPocket(show: PocketShow): void {
 export async function stopNextInPocket(show: Pick<PocketShow, "id" | "title">): Promise<boolean> {
   if (!await askConfirm(t("downloads.pocket.nextOffConfirm", { title: show.title }), t("downloads.pocket.nextOff"), false)) return false;
   tellApp({ type: "nextOff", id: show.id });
+  return true;
+}
+
+const pocketLists = (): readonly PocketList[] | null => lists;
+
+/** The lists whose titles come by themselves. Null in an app that cannot keep them. */
+export function usePocketLists(): readonly PocketList[] | null {
+  return useSyncExternalStore(onPocketChange, pocketLists, pocketLists);
+}
+
+export function keepListInPocket(list: PocketList): void {
+  tellApp({ type: "list", list });
+}
+
+export async function stopListInPocket(list: Pick<PocketList, "id" | "title">): Promise<boolean> {
+  if (!await askConfirm(t("downloads.pocket.listOffConfirm", { title: list.title }), t("downloads.pocket.nextOff"), false)) return false;
+  tellApp({ type: "listOff", id: list.id });
   return true;
 }
 

@@ -35,11 +35,26 @@ public struct PocketRule: Equatable, Sendable {
         get { Set([id] + record["ids"].items.compactMap(\.text)) }
         set { record = record.with("ids", .array(newValue.sorted().map(JSON.string))) }
     }
+    /// The list that brought the show, when the person did not ask for the show itself.
+    var list: String? {
+        get { record["from"].text }
+        set { record = record.with("from", newValue.map(JSON.string) ?? .null) }
+    }
+    /// Since when the show is no longer on that list.
+    var offAt: String? {
+        get { record["offAt"].text }
+        set { record = record.with("offAt", newValue.map(JSON.string) ?? .null) }
+    }
     /// Taken out of the device by hand: they do not come back by themselves. A file of the library is remembered too,
     /// because it may hold one more episode.
     private(set) var refused: [JSON] {
         get { record["refused"].items }
         set { record = record.with("refused", newValue.isEmpty ? .null : .array(newValue)) }
+    }
+
+    /// The same show as its list wants it now.
+    mutating func follow(_ other: PocketRule) {
+        for field in ["count", "profile", "from", "offAt"] where record[field] != other.record[field] { record = record.with(field, other.record[field]) }
     }
 
     mutating func refuse(_ parts: Set<Part>, path: String?) {

@@ -271,6 +271,7 @@ export const USER_ALLOWED: Rule[] = [
   { method: "POST", pattern: /^\/device-source$/ },
   { method: "GET", pattern: /^\/device-download\/[^/]+$/ },
   { method: "GET", pattern: /^\/device-next\/[^/]+$/ },
+  { method: "GET", pattern: /^\/device-list\/[^/]+$/ },
   { method: "DELETE", pattern: /^\/device-transfers$/ },
   { method: "DELETE", pattern: /^\/device-transfers\/[^/]+$/ },
   { method: "POST", pattern: /^\/client-log$/ },

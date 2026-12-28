@@ -284,7 +284,7 @@ final class WebBrowser: NSObject, ObservableObject {
             scheme?.closed = foreign
         }
         switch type {
-        case "pocket", "drop", "mobile", "keep", "next", "nextOff":
+        case "pocket", "drop", "mobile", "keep", "next", "nextOff", "list", "listOff":
             if foreign { return }
         default: break
         }
@@ -305,6 +305,10 @@ final class WebBrowser: NSObject, ObservableObject {
             session.keeper?.follow(JSON(body["show"]))
         case "nextOff":
             if let id = body["id"] as? String { session.keeper?.unfollow(id) }
+        case "list":
+            session.keeper?.keepList(JSON(body["list"]))
+        case "listOff":
+            if let id = body["id"] as? String { session.keeper?.dropList(id) }
         case "session":
             let account = body["account"] as? String
             let again = reported
@@ -349,7 +353,7 @@ final class WebBrowser: NSObject, ObservableObject {
     private func tellPocket() {
         guard !foreign, let keeper = session.keeper else { return }
         let words = withObservationTracking {
-            String(decoding: JSON.object(["titles": keeper.listed, "network": keeper.network, "shows": keeper.followed]).data, as: UTF8.self)
+            String(decoding: JSON.object(["titles": keeper.listed, "network": keeper.network, "shows": keeper.followed, "lists": keeper.keptLists]).data, as: UTF8.self)
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, !self.pocketWaits else { return }
@@ -361,7 +365,8 @@ final class WebBrowser: NSObject, ObservableObject {
         }
         webView.callAsyncJavaScript(
             """
-            const { titles, network, shows } = JSON.parse(words);
+            const { titles, network, shows, lists } = JSON.parse(words);
+            window.dispatchEvent(new CustomEvent("stremio-offline-pocket-lists", { detail: lists }));
             window.dispatchEvent(new CustomEvent("stremio-offline-pocket-next", { detail: shows }));
             window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail: network }));
             window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles }));

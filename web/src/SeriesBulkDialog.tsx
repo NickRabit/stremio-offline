@@ -30,7 +30,7 @@ import type {
 } from "./types";
 
 /** How many episodes ahead a show may be kept in the device. */
-const AHEAD = [1, 2, 3, 5, 10];
+export const AHEAD = [1, 2, 3, 5, 10];
 
 const pad = (value: number) => String(Math.max(0, Math.trunc(value))).padStart(2, "0");
 const catalogueText = (value: unknown): string | undefined =>
