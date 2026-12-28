@@ -1,6 +1,6 @@
 import { allowedAddons } from "./addons.js";
 import { addonIdentity, isAddonIdentity } from "./addon-identity.js";
-import { mayDownloadToLibrary, type DownloadJob, type DownloadResolution } from "./downloads.js";
+import { mayDownloadToDevice, mayDownloadToLibrary, type DownloadJob, type DownloadResolution } from "./downloads.js";
 import { resolveAddonSourceSelection } from "./source-addon-resolution.js";
 import type { SourceAdmissionSnapshotV1 } from "./source-admission.js";
 import {
@@ -253,7 +253,11 @@ async function acquireProfileAddons(
   const current = (): LiveAuthorization | undefined => {
     if (signal.aborted) return undefined;
     const owner = findUserById(deps.users(), ownerUserId);
-    if (!owner || owner.disabled || !mayDownloadToLibrary(owner)) return undefined;
+    if (!owner || owner.disabled) return undefined;
+    const permitted = snapshot.operation === "downloadToLibrary"
+      ? mayDownloadToLibrary(owner)
+      : snapshot.operation === "downloadToDevice" && snapshot.profile.template === "rules" && mayDownloadToDevice(owner);
+    if (!permitted) return undefined;
     const usable = allowedAddons(deps.addons(), { id: owner.id, role: owner.role })
       .filter((addon) => addon.enabled);
     const providerKeys = new Set(snapshot.providerKeys);
@@ -439,6 +443,10 @@ export function createRulesProfileResolver(
   deps: SourceResolverDeps,
 ): (input: RulesProfileResolverInput) => Promise<RulesProfileResolution> {
   return async ({ source, snapshot, ownerUserId, signal, cursor, finalTemporaryAttempt }) => {
+    if (snapshot.profile.template !== "rules"
+      || (snapshot.operation !== "downloadToLibrary" && snapshot.operation !== "downloadToDevice")) {
+      return rulesAccessDenied();
+    }
     const remoteItem = source.remoteItem;
     const remoteItemKey = remoteItem === undefined ? undefined : `remote:${remoteItem.libraryId}`;
     if (remoteItem !== undefined
@@ -470,6 +478,7 @@ export function createRulesProfileResolver(
           ownerUserId,
           libraryId: remoteItem.libraryId,
           itemId: remoteItem.itemId,
+          operation: snapshot.operation === "downloadToDevice" ? "downloadToDevice" : "downloadToLibrary",
           signal: remoteSignal,
         }), remoteSignal);
         if (candidates === null) return rulesAccessDenied();
@@ -502,6 +511,7 @@ export function createRulesProfileResolver(
                 libraryId,
                 type: source.type as "movie" | "series",
                 catalogId: source.videoId,
+                operation: snapshot.operation === "downloadToDevice" ? "downloadToDevice" : "downloadToLibrary",
                 signal: remoteSignal,
               }), remoteSignal);
               listing[index] = candidates.map((candidate, candidateIndex) => ({

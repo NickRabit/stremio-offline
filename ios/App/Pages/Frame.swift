@@ -15,13 +15,14 @@ struct InsideFrame: View {
     @State private var accountModel: ProfilesModel?
     @State private var accountLoaded = false
     @State private var profileRequest: ProfileRequest?
+    @StateObject private var network = NetworkWatch()
 
     init(entrance: Entrance, session: Session, choices: Choices) {
         self.entrance = entrance
         self.session = session
         self.choices = choices
         let navigation = Navigation(account: session.account, preferences: session.preferences,
-                                    restricted: session.server.restricted)
+                                    restricted: session.server.restricted, pocket: session.pocket)
         let start = navigation.start
         let query: String?
         #if DEBUG
@@ -43,7 +44,7 @@ struct InsideFrame: View {
             let mode = LayoutMode(window), scale = browser.bars.scale
             let size = CGSize(width: geometry.size.width / scale, height: geometry.size.height / scale)
             let navigation = Navigation(account: session.account, preferences: session.preferences,
-                                        restricted: session.server.restricted)
+                                        restricted: session.server.restricted, pocket: session.pocket)
             ZStack(alignment: .topLeading) {
                 WebSurface(browser: browser)
                     .opacity(browser.offline ? 0 : 1)
@@ -71,12 +72,22 @@ struct InsideFrame: View {
         .persistentSystemOverlays(playing ? .hidden : .automatic)
         .task(id: phase) {
             guard phase == .active else { return }
+            #if DEBUG
+            if !session.pocket, let paths = ProcessInfo.processInfo.environment["ATV_KEEP"] {
+                session.keeper?.keep(paths.components(separatedBy: "|").map { ["kind": "library", "path": .string($0)] })
+            }
+            #endif
             await session.readAccount()
             await readProfiles()
             while !Task.isCancelled {
-                await session.readServer()
-                do { try await Task.sleep(for: Session.serverEvery) } catch { return }
+                await session.watchServer()
+                do { try await Task.sleep(for: session.pocket ? .seconds(10) : Session.serverEvery) } catch { return }
             }
+        }
+        // Airplane mode, a lost Wi-Fi and their end are known at once, not at the next question.
+        .task(id: network.turn) {
+            guard phase == .active, network.turn > 0 else { return }
+            await session.watchServer()
         }
         .sheet(item: $profileRequest) { request in
             ProfileSheet(entrance: entrance, session: session, texts: session.texts,
@@ -139,6 +150,7 @@ struct InsideFrame: View {
             if browser.offline {
                 OfflinePage(address: session.client.address.base, texts: session.texts,
                             retry: { Task { await browser.retry() } },
+                            watch: savedHere ? watchOffline : nil,
                             changeServer: {
                                 Task {
                                     await browser.clear()
@@ -278,26 +290,65 @@ struct InsideFrame: View {
     @ViewBuilder
     private func serverState(mode: LayoutMode) -> some View {
         let reachability = session.server.reachability
-        if mode == .tablet || reachability != .online {
+        if session.pocket, session.serverIsBack {
+            stateButton(session.texts("pocket_back_to_server"), Shade.green.color, action: backToServer)
+        } else if savedHere, reachability == .offline {
+            stateButton(session.texts("pocket_watch_offline"), Shade.red.color, action: watchOffline)
+        } else if mode == .tablet || reachability != .online {
             let label = switch reachability {
             case .offline: session.texts("tv_offline_title")
             case .noInternet: session.texts("app_server_no_internet")
             case .online: session.texts("app_server_online")
             }
             let tone = reachability == .online ? Shade.green.color : Shade.red.color
-            HStack(spacing: 9) {
-                Circle()
-                    .fill(tone)
-                    .frame(width: 8, height: 8)
-                    .shadow(color: tone, radius: 7)
-                Text(label)
-                    .font(Look.font(12, relativeTo: .caption))
-                    .foregroundStyle(Shade.muted.color)
-                    .lineLimit(1)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(label)
+            stateLabel(label, tone)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(label)
         }
+    }
+
+    private func stateButton(_ label: String, _ tone: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            stateLabel(label, tone)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 34)
+                .background(Shade.panel2.color)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Shade.line.color) }
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
+    }
+
+    private func stateLabel(_ label: String, _ tone: Color) -> some View {
+        HStack(spacing: 9) {
+            Circle()
+                .fill(tone)
+                .frame(width: 8, height: 8)
+                .shadow(color: tone, radius: 7)
+            Text(label)
+                .font(Look.font(12, relativeTo: .caption))
+                .foregroundStyle(Shade.muted.color)
+                .lineLimit(1)
+        }
+    }
+
+    /// Something in this device plays without the server.
+    private var savedHere: Bool {
+        guard !session.pocket, let keeper = session.keeper else { return false }
+        return keeper.titles.contains(where: keeper.store.plays)
+    }
+
+    private func watchOffline() {
+        accountOpen = false
+        Task { await entrance.openPocket() }
+    }
+
+    private func backToServer() {
+        accountOpen = false
+        Task { await entrance.leavePocket() }
     }
 
     private func bottomBar(navigation: Navigation) -> some View {
@@ -570,6 +621,12 @@ struct InsideFrame: View {
                         if session.account.canSwitch {
                             accountProfiles
                         }
+                        if savedHere {
+                            menuButton(texts: session.texts("pocket_watch_offline"), icon: .hardDrive, action: watchOffline)
+                        }
+                        if session.pocket, session.serverIsBack {
+                            menuButton(texts: session.texts("pocket_back_to_server"), icon: .refreshCw, action: backToServer)
+                        }
                         if session.canJoinParty {
                             menuButton(texts: session.texts("party_enter"), icon: .users) {
                                 finishAccount()
@@ -745,7 +802,7 @@ struct InsideFrame: View {
     private func readProfiles() async {
         guard session.account.canSwitch else { return }
         let model = ProfilesModel(session.client, session.texts, child: session.account.isChild,
-                                  switched: { entrance.switched() })
+                                  leaving: { entrance.leaving() }, switched: { entrance.switched() })
         await model.load()
         if model.failure == nil || !accountLoaded { (accountModel, accountLoaded) = (model, true) }
     }
@@ -881,7 +938,7 @@ private struct ProfileSheet: View {
         self.signOut = signOut
         _model = State(initialValue: ProfilesModel(
             session.client, texts, child: session.account.isChild, asksCode: true,
-            switched: { entrance.switched() }))
+            leaving: { entrance.leaving() }, switched: { entrance.switched() }))
     }
 
     var body: some View {

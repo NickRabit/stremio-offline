@@ -1,7 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { api, ApiError, describeError } from "./api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ApiError, describeError } from "./api";
+import { deviceAnswers } from "./device-library";
+import { deviceMembers, emptySnapshot, searchDevice, searchService, withDevice } from "./device-search";
 import { createLiveSearch, type LiveSearch } from "./live-search";
 import { t } from "./i18n";
+import { useHere } from "./pocket";
 import { useUnsavedDraft } from "./unsaved-drafts";
 import type {
   SearchClusterView,
@@ -159,6 +162,30 @@ export function useSearchEverywhere(options: {
   activeRef.current = options.active;
   coveredRef.current = options.covered;
 
+  // The films in this device are asked for beside the server's search and stand among its results.
+  const [read, setRead] = useState<{ asked: string; items: Awaited<ReturnType<typeof searchDevice>> }>({ asked: "", items: [] });
+  const here = useHere();
+  const deviceAsked = deviceAnswers() && !library && !scope && (!sources.length || sources.includes("local"));
+  const asked = committed && deviceAsked ? `${kind} ${committed}` : "";
+  useEffect(() => {
+    if (!asked) return;
+    let live = true;
+    void searchDevice(committed, kind).then((items) => { if (live) setRead({ asked, items }); });
+    return () => { live = false; };
+  }, [asked, here]);
+  const found = useMemo(() => asked && read.asked === asked ? read.items : [], [asked, read]);
+  // A server that fails takes nothing away from what is here.
+  // While another search is on its way the last one stays whole: two searches never share a page.
+  const still = useRef<{ snapshot: SearchSnapshot | null; order: string[]; found: typeof found; previous: boolean } | null>(null);
+  const shown = useMemo(() => {
+    if (previousQuery && !error && still.current) return { ...still.current, previous: true };
+    const alone = error && found.length > 0 && (previousQuery || !snapshot);
+    const listed = alone ? emptySnapshot() : snapshot;
+    const mine = previousQuery && !alone ? [] : found;
+    return { ...(listed ? withDevice(listed, alone ? [] : order, mine) : { snapshot, order }), found: mine, previous: previousQuery && !alone };
+  }, [snapshot, order, found, error, previousQuery]);
+  still.current = shown;
+
   const canPoll = () =>
     activeRef.current
     && !coveredRef.current
@@ -257,7 +284,7 @@ export function useSearchEverywhere(options: {
     pollInFlightRef.current = true;
     let nextDelay: number | null = null;
     try {
-      const answer = await api.searchEverywherePoll(id, revisionRef.current, controller.signal);
+      const answer = await searchService().searchEverywherePoll(id, revisionRef.current, controller.signal);
       if (generation !== generationRef.current || controller.signal.aborted) return;
       if (pollErrorRef.current) setError(null);
       pollErrorRef.current = false;
@@ -293,7 +320,7 @@ export function useSearchEverywhere(options: {
   const deleteSession = () => {
     const id = sessionIdRef.current;
     sessionIdRef.current = null;
-    if (id !== null) api.searchEverywhereDelete(id);
+    if (id !== null) searchService().searchEverywhereDelete(id);
   };
 
   const resetSession = () => {
@@ -354,7 +381,7 @@ export function useSearchEverywhere(options: {
     completeSinceRef.current = null;
     const controller = new AbortController();
     startControllerRef.current = controller;
-    void api.searchEverywhereStart({
+    void searchService().searchEverywhereStart({
       query,
       kind: kindRef.current,
       sources: [...requestSources],
@@ -487,7 +514,7 @@ export function useSearchEverywhere(options: {
     const generation = generationRef.current;
     pageInFlightRef.current = true;
     setPageFailed(null);
-    void api.searchEverywherePage(id).then(() => {
+    void searchService().searchEverywherePage(id).then(() => {
       if (generation !== generationRef.current) return;
       clearPollTimer();
       schedulePoll(0, generation);
@@ -509,7 +536,7 @@ export function useSearchEverywhere(options: {
     const id = sessionIdRef.current;
     if (!id || !sessionCurrentRef.current) return;
     const generation = generationRef.current;
-    void api.searchEverywhereRetry(id, sourceId).then(() => {
+    void searchService().searchEverywhereRetry(id, sourceId).then(() => {
       if (generation !== generationRef.current) return;
       clearPollTimer();
       schedulePoll(0, generation);
@@ -525,10 +552,12 @@ export function useSearchEverywhere(options: {
   };
 
   const members = async (memberKey: string, from = 0): Promise<SearchMemberPage> => {
+    const here = deviceMembers(shown.found, memberKey);
+    if (here) return here;
     const id = sessionIdRef.current;
     if (!id) throw new ApiError(t("err.searchNotFound"), 404, "search-not-found", "err.searchNotFound");
     const generation = generationRef.current;
-    const answer = await api.searchEverywhereMembers(id, memberKey, from);
+    const answer = await searchService().searchEverywhereMembers(id, memberKey, from);
     if (generation !== generationRef.current) throw new DOMException(t("err.searchGenerationConflict"), "AbortError");
     return answer;
   };
@@ -549,7 +578,7 @@ export function useSearchEverywhere(options: {
   useEffect(() => {
     if (!options.active || preferencesRequested.current) return;
     preferencesRequested.current = true;
-    void api.searchPreferences().then((answer) => {
+    void searchService().searchPreferences().then((answer) => {
       liveSearchRef.current = answer.liveSearch;
       setLiveSearch(answer.liveSearch);
       if (answer.liveSearch) liveRef.current?.update(draftRef.current, committedRef.current);
@@ -610,9 +639,9 @@ export function useSearchEverywhere(options: {
     clearLibrary,
     kind,
     setKind,
-    snapshot,
-    previousQuery,
-    order,
+    snapshot: shown.snapshot,
+    previousQuery: shown.previous,
+    order: shown.order,
     unidentifiedOrder,
     loadMore,
     retry,

@@ -1,6 +1,5 @@
 """Signing the box in with a code on the phone or a name and password."""
 
-import hashlib
 import math
 import os
 import threading
@@ -447,14 +446,9 @@ class Pairing(xbmcgui.WindowXMLDialog):
             self._cancel_code(token)
             return False
         address = "%s/?pair=%s" % ((started.get("publicUrl") or self.client.base).rstrip("/"), code)
-        image = picture.qr_png(address)
-        path = None
         self.setProperty("code", code[:4] + " " + code[4:])
-        if image:
-            path = os.path.join(PROFILE, "pair-%s.png" % hashlib.sha256(code.encode()).hexdigest()[:8])
-            with open(path, "wb") as file:
-                file.write(image)
-            self.setProperty("qr", path)
+        path = picture.qr_file(PROFILE, address)
+        self.setProperty("qr", path)
         ends = time.time() + max(0, int(started.get("expiresIn") or 0))
         every = max(0.05, float(started.get("interval") or 0) + 0.5)
         self._show_expires(ends)
@@ -493,5 +487,5 @@ class Pairing(xbmcgui.WindowXMLDialog):
                 cancel = mine and (cancelled or self._closed or bool(self._winner))
             if cancel:
                 self._cancel_code(token)
-            if image and path and os.path.exists(path):
+            if path and os.path.exists(path):
                 os.remove(path)

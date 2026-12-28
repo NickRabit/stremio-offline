@@ -77,15 +77,16 @@ public final class ProfilesModel {
     @ObservationIgnored private let child: Bool
     @ObservationIgnored private let asksCode: Bool
     @ObservationIgnored private let pause: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private let leaving: () -> Void
     @ObservationIgnored private let switched: () -> Void
     @ObservationIgnored private let empty: () -> Void
 
-    /// `empty` hears that a chooser has nobody to offer.
+    /// `empty` hears that a chooser has nobody to offer, `leaving` that another account's session is about to be stored.
     public init(_ client: Client, _ texts: Texts, child: Bool = false, chooser: Bool = false, asksCode: Bool = false,
                 pause: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
-                empty: @escaping () -> Void = {}, switched: @escaping () -> Void) {
-        (self.client, self.texts, self.child, self.chooser, self.asksCode, self.pause, self.empty, self.switched) =
-            (client, texts, child, chooser, asksCode, pause, empty, switched)
+                empty: @escaping () -> Void = {}, leaving: @escaping () -> Void = {}, switched: @escaping () -> Void) {
+        (self.client, self.texts, self.child, self.chooser, self.asksCode, self.pause, self.empty, self.leaving, self.switched) =
+            (client, texts, child, chooser, asksCode, pause, empty, leaving, switched)
     }
 
     /// Nothing is known about the accounts yet.
@@ -225,6 +226,7 @@ public final class ProfilesModel {
                     // What is still open belongs to the account before, so the new session waits for `switched`.
                     let next = client.staged()
                     try await next.switchProfile(one.id, secret)
+                    leaving()
                     client.adopt(next)
                     (password, code) = ("", "")
                     return switched()

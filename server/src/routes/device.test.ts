@@ -13,8 +13,11 @@ import { messageKeyOf } from "../errors.js";
 import { remoteSecretStamp, sealRemoteContent } from "../media-server-reference.js";
 import { MediaServerError } from "../media-server-types.js";
 import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
+import type { MediaInfo } from "../probe.js";
 import type { Store } from "../store.js";
-import type { StreamItem } from "../types.js";
+import type { SourceAdmissionSnapshotV1 } from "../source-admission.js";
+import type { RulesProfileResolution } from "../source-profile-resolver.js";
+import type { StreamItem, SubtitleItem } from "../types.js";
 import type { UserPermissions, UserRecord } from "../users.js";
 import { registerDeviceRoutes, type DeviceDeps } from "./device.js";
 
@@ -32,6 +35,7 @@ interface Harness {
   /** The rights of the ordinary account, so a test can take one away mid-flight. */
   permissions: UserPermissions;
   activities: Array<Record<string, unknown>>;
+  resolverCalls: Array<{ tried: string[]; cursor?: unknown }>;
   close(): Promise<void>;
 }
 
@@ -44,6 +48,21 @@ const mount = async (options: {
    *  refuses the ticket the way the live server does. */
   download?: () => Promise<void>;
   open?: () => Promise<Response>;
+  media?: MediaInfo;
+  localProbe?: (path: string, signal?: AbortSignal) => Promise<MediaInfo | undefined>;
+  inspect?: (stream: StreamItem, signal?: AbortSignal) => Promise<MediaInfo | undefined>;
+  layout?: (stream: StreamItem, signal?: AbortSignal) => Promise<"split" | "ordinary" | "unknown">;
+  localCopyForDevice?: (type: string, id: string) => Promise<{ path: string; libraryId: string } | undefined>;
+  admission?: (reference: unknown, kind: "movie" | "episode") => SourceAdmissionSnapshotV1;
+  resolveSource?: (input: {
+    tried: string[];
+    cursor?: unknown;
+    signal: AbortSignal;
+    operation: string;
+  }) => Promise<RulesProfileResolution>;
+  sourceDeadlineMs?: number;
+  deviceInput?: (stream: StreamItem) => string;
+  remoteLibraries?: Array<{ id: string; remoteUuid?: string }>;
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-device-"));
   const file = path.join(dir, "Some Movie.mkv");
@@ -51,11 +70,12 @@ const mount = async (options: {
   const activities: Array<Record<string, unknown>> = [];
   const tickets: DeviceDeps["deviceDownloadTickets"] = new Map();
   const transfers = new DeviceTransfers();
+  const resolverCalls: Array<{ tried: string[]; cursor?: unknown }> = [];
   let libraryCalls = 0;
   const ownerOf = (req: express.Request) => (req.header("x-user") === "bob" ? BOB : ADA);
   const permissions: UserPermissions = { downloadToLibrary: false, downloadToDevice: true };
   const account = (id: string, username: string, role: "admin" | "user"): UserRecord => ({
-    id, username, role, createdAt: "2026-01-01T00:00:00.000Z",
+    id, username, role, secret: `${username}-secret`, createdAt: "2026-01-01T00:00:00.000Z",
     permissions: role === "admin" ? { downloadToLibrary: false, downloadToDevice: false } : permissions,
     permissionsVersion: 0,
   } as unknown as UserRecord);
@@ -64,7 +84,12 @@ const mount = async (options: {
   const bob = account(BOB_ID, "bob", "user");
 
   const deps: DeviceDeps = {
-    store: { addons: () => [], libraries: () => [] } as unknown as Store,
+    store: {
+      addons: () => [],
+      libraries: () => [],
+      prefs: () => ({ audioLanguage: "cs", secondAudioLanguage: "en" }),
+      remoteLibraries: () => options.remoteLibraries ?? [],
+    } as unknown as Store,
     needsSetup: () => false,
     currentSession: () => undefined,
     currentUser: (req: express.Request) => (req.header("x-user") === "bob" ? bob : ada),
@@ -92,6 +117,38 @@ const mount = async (options: {
       },
       open: (stream: StreamItem) => options.open ? options.open() : Promise.resolve(new Response(stream.url)),
     } as unknown as DeviceDeps["mediaSources"],
+    playback: {
+      inspect: (stream: StreamItem, signal?: AbortSignal) => options.inspect
+        ? options.inspect(stream, signal)
+        : Promise.resolve(stream.url === undefined ? options.media : undefined),
+      layout: (stream: StreamItem, signal?: AbortSignal) => options.layout
+        ? options.layout(stream, signal)
+        : Promise.resolve("ordinary" as const),
+      deviceInput: (stream: StreamItem) => options.deviceInput?.(stream) ?? stream.url ?? "",
+    },
+    probeMedia: (input: string, signal?: AbortSignal) => options.localProbe
+      ? options.localProbe(input, signal)
+      : Promise.resolve(options.media),
+    localCopyForDevice: options.localCopyForDevice
+      ? (type: string, id: string) => options.localCopyForDevice!(type, id)
+      : async () => undefined,
+    materializeDeviceSource: (_owner, reference: unknown, kind: "movie" | "episode") => {
+      if (!options.admission) throw new Error("No device source admission configured");
+      return options.admission(reference, kind);
+    },
+    resolveDeviceSource: async (input) => {
+      resolverCalls.push(input.cursor === undefined
+        ? { tried: [...input.source.tried] }
+        : { tried: [...input.source.tried], cursor: input.cursor });
+      if (!options.resolveSource) throw new Error("No device source resolver configured");
+      return options.resolveSource({
+        tried: input.source.tried,
+        ...(input.cursor === undefined ? {} : { cursor: input.cursor }),
+        signal: input.signal,
+        operation: input.snapshot.operation,
+      });
+    },
+    deviceSourceDeadlineMs: options.sourceDeadlineMs ?? 90_000,
     ownerOf,
     pruneDeviceDownloadTickets: () => {
       const now = Date.now();
@@ -117,6 +174,7 @@ const mount = async (options: {
     transfers,
     permissions,
     activities,
+    resolverCalls,
     close: async () => {
       server.closeAllConnections();
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -136,6 +194,38 @@ const api = (base: string, pathname: string, init: { method?: string; body?: unk
   });
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 30));
+
+const phoneMedia = (overrides: Partial<MediaInfo> = {}): MediaInfo => ({
+  container: "mov,mp4,m4a,3gp,3g2,mj2",
+  duration: 7_200,
+  bitrate: 8_000_000,
+  video: { codec: "h264", codecTag: "avc1", profile: "High", pixelFormat: "yuv420p" },
+  audio: { codec: "aac", channels: 2 },
+  audioTracks: [{ index: 0, codec: "aac", language: "en", channels: 2 }],
+  subtitleTracks: [],
+  ...overrides,
+});
+
+const rulesSnapshot = (): SourceAdmissionSnapshotV1 => ({
+  schemaVersion: 1,
+  profile: { id: "balanced", revision: 1, template: "rules" },
+  operation: "downloadToDevice",
+  providerKeys: ["addon:one"],
+  policy: {} as SourceAdmissionSnapshotV1["policy"],
+});
+
+const selected = (
+  stream: StreamItem,
+  subtitle?: SubtitleItem,
+) => ({
+  status: "selected",
+  stream,
+  ...(subtitle ? { subtitle } : {}),
+  resolution: { checkedCandidates: 1 },
+  settings: { movie: {}, series: {} },
+  streamAddonIdentity: "stream-identity",
+  searchStatus: "complete",
+} as unknown as RulesProfileResolution);
 
 test("POST /api/device-download mints a ticket for the caller that never outlives the session", async (t) => {
   const harness = await mount();
@@ -249,6 +339,7 @@ test("a finished library download leaves a completed row in the registry", async
   assert.equal(rows[0].filename, "Some Movie.mkv");
   assert.equal(rows[0].source, "library");
   assert.equal("username" in rows[0], false, "an ordinary user never sees a username");
+  assert.equal("app" in rows[0], false);
 });
 
 test("a HEAD request leaves no device transfer row", async (t) => {
@@ -401,6 +492,58 @@ test("a media server that forbids downloading mints no ticket for its own origin
   assert.equal(harness.tickets.size, 0, "no ticket is minted for a row the media server forbids");
 });
 
+test("fit apple describes an unchanged phone-compatible file and keeps its plan on the ticket", async (t) => {
+  const media = phoneMedia({ subtitleTracks: [{ index: 0, codec: "subrip", language: "cs", title: "Czech" }] });
+  const harness = await mount({ media });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/device-download", {
+    method: "POST",
+    user: "ada",
+    body: { title: "Film", fit: "apple" },
+  });
+  assert.equal(response.status, 201);
+  const body = await response.json() as Record<string, unknown>;
+  assert.equal(body.filename, "Some Movie.mkv");
+  assert.equal(body.converted, false);
+  assert.equal(body.size, Buffer.byteLength("movie bytes"));
+  assert.equal(body.duration, 7_200);
+  assert.deepEqual(body.texts, [{ lang: "cs", title: "Czech" }]);
+  assert.deepEqual(body.playback, {
+    mode: "direct",
+    playlist: false,
+    offset: 0,
+    duration: 7_200,
+    video: "h264",
+    audio: "aac",
+    hardware: false,
+    acceleration: false,
+    audioTracks: [{ index: 0, codec: "aac", language: "en", channels: 2 }],
+    subtitleTracks: [],
+    audioTrack: 0,
+    subtitleTrack: null,
+    quality: null,
+  });
+  const ticket = harness.tickets.get(String(body.url).replace("/api/device-download/", ""));
+  assert.deepEqual(ticket?.copyPlan, { fit: "original" });
+});
+
+test("fit apple refuses a source that an iPhone cannot play", async (t) => {
+  const harness = await mount({
+    media: phoneMedia({ video: { codec: "vp9", profile: "Profile 0", pixelFormat: "yuv420p" } }),
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/device-download", {
+    method: "POST",
+    user: "ada",
+    body: { title: "Film", fit: "apple" },
+  });
+  assert.equal(response.status, 409);
+  assert.equal((await response.json() as { messageKey?: string }).messageKey, "err.pocketUnplayable");
+  assert.equal(harness.tickets.size, 0);
+});
+
 // The fake FFmpeg below is a #! script, which Windows cannot start.
 const FAKE_FFMPEG_UNSUPPORTED = process.platform === "win32" ? "a #! script is not an executable on Windows" : false;
 
@@ -507,4 +650,349 @@ setInterval(() => {}, 1000);
   const resourceId = new URL(args[args.indexOf("-i") + 1]!).pathname.split("/").pop()!;
   await settle();
   assert.throws(() => mediaResources.get(resourceId, undefined, "media", true), { status: 404 });
+});
+
+test("a fit conversion streams one MP4 without a length, ignores ranges, and its HEAD starts no FFmpeg", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "device-convert-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const ffmpeg = path.join(directory, "ffmpeg");
+  const logFile = path.join(directory, "ffmpeg-args.jsonl");
+  await writeFile(ffmpeg, `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+const args = process.argv.slice(2);
+appendFileSync(process.env.FAKE_FFMPEG_LOG, JSON.stringify(args) + "\\n");
+process.stdout.write("converted");
+`, { mode: 0o755 });
+  const previousFfmpeg = process.env.FFMPEG_PATH;
+  const previousLog = process.env.FAKE_FFMPEG_LOG;
+  process.env.FFMPEG_PATH = ffmpeg;
+  process.env.FAKE_FFMPEG_LOG = logFile;
+  t.after(() => {
+    if (previousFfmpeg === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = previousFfmpeg;
+    if (previousLog === undefined) delete process.env.FAKE_FFMPEG_LOG; else process.env.FAKE_FFMPEG_LOG = previousLog;
+  });
+
+  const media = phoneMedia({
+    container: "matroska,webm",
+    video: { codec: "hevc", codecTag: "hev1", profile: "Main 10", pixelFormat: "yuv420p10le" },
+    audioTracks: [
+      { index: 0, codec: "aac", language: "en", channels: 2 },
+      { index: 1, codec: "ac3", language: "cs", channels: 6 },
+    ],
+    subtitleTracks: [
+      { index: 0, codec: "subrip", language: "cs", title: "Czech", forced: true },
+      { index: 1, codec: "ass", language: "de" },
+    ],
+  });
+  const harness = await mount({ media });
+  t.after(harness.close);
+
+  const minted = await api(harness.base, "/api/device-download", {
+    method: "POST",
+    user: "ada",
+    body: { title: "Film", fit: "apple" },
+  });
+  assert.equal(minted.status, 201);
+  const body = await minted.json() as { url: string; filename: string; converted: boolean; size: number };
+  assert.equal(body.filename, "Some Movie.mp4");
+  assert.equal(body.converted, true);
+  assert.equal(body.size, Buffer.byteLength("movie bytes"));
+
+  const head = await api(harness.base, body.url, { method: "HEAD", user: "ada" });
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("content-length"), null);
+  assert.equal(existsSync(logFile), false, "HEAD does not start FFmpeg");
+
+  const response = await fetch(`${harness.base}${body.url}`, {
+    headers: { "x-user": "ada", range: "bytes=0-3" },
+  });
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get("content-type"), "video/mp4");
+  assert.equal(response.headers.get("content-length"), null);
+  assert.equal(response.headers.get("content-range"), null);
+  assert.equal(await response.text(), "converted");
+  await settle();
+  assert.equal(harness.transfers.list({ id: ADA_ID, role: "admin" })[0]?.app, true, "the app lists its own films itself");
+
+  const invocations = (await readFile(logFile, "utf8")).trim().split("\n")
+    .map((line) => JSON.parse(line) as string[]);
+  assert.equal(invocations.length, 1);
+  const args = invocations[0]!;
+  const input = args[args.indexOf("-i") + 1]!;
+  assert.equal(path.isAbsolute(input), true);
+  assert.deepEqual(args.slice(args.indexOf("-f"), args.indexOf("-f") + 4), ["-f", "matroska", "-protocol_whitelist", "file,pipe"]);
+  assert.equal(args[args.indexOf("-tag:v") + 1], "hvc1");
+  assert.equal(args[args.indexOf("-map") + 1], "0:v:0");
+  assert.ok(args.includes("0:a:1"));
+  assert.equal(args[args.indexOf("-b:a") + 1], "448k");
+  assert.equal(args[args.indexOf("-c:s") + 1], "mov_text");
+  assert.ok(args.includes("language=cs"));
+  assert.equal(args.at(-1), "pipe:1");
+});
+
+test("a media server's own original is looked at and converted through an entry bound to the account", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "device-remote-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const ffmpeg = path.join(directory, "ffmpeg");
+  await writeFile(ffmpeg, `#!/usr/bin/env node
+process.stdout.write(process.argv.slice(2).join(" "));
+`, { mode: 0o755 });
+  const previous = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = ffmpeg;
+  t.after(() => { if (previous === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = previous; });
+
+  const sealed = sealRemoteContent({
+    provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "item-1",
+    connectionId: "mconn_00000000000000000000000000000000", libraryId: "rlib_00000000000000000000000000000000",
+    generation: 1, mediaSourceId: "v1",
+    owner: { userId: ADA_ID, sid: "sid-ada", expiresAt: Date.now() + 60_000, secretStamp: remoteSecretStamp("secret") },
+  });
+  const seen: string[] = [];
+  let allowed = true;
+  const harness = await mount({
+    source: { url: sealed, addonKey: "addon" },
+    inspect: async (stream) => { seen.push(mediaResources.path(stream)); return phoneMedia({ container: "matroska,webm" }); },
+    layout: async (stream) => { seen.push(mediaResources.path(stream)); return "unknown"; },
+    deviceInput: (stream) => mediaResources.path(stream),
+    download: async () => { if (!allowed) throw new MediaServerError("forbidden", "x"); },
+  });
+  t.after(harness.close);
+
+  const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
+  const body = await minted.json() as { url: string; converted: boolean };
+  assert.equal(minted.status, 201, JSON.stringify(body));
+  assert.equal(body.converted, true);
+  assert.equal(seen.length, 2);
+  assert.throws(() => mediaResources.get(seen[0]!.split("/").pop()!, undefined, "media", true), { status: 404 });
+
+  const words = await (await api(harness.base, body.url, { user: "ada" })).text();
+  const input = /-f matroska -i \/api\/media\/(\S+)/.exec(words);
+  assert.ok(input, words);
+  await settle();
+  assert.throws(() => mediaResources.get(input[1]!, undefined, "media", true), { status: 404 });
+
+  allowed = false;
+  assert.equal((await api(harness.base, body.url, { user: "ada" })).status, 404);
+});
+
+test("a film in the library that turns out to be a playlist is not converted", async (t) => {
+  const harness = await mount({ media: phoneMedia({ container: "hls" }) });
+  t.after(harness.close);
+  const response = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
+  assert.equal(response.status, 409);
+  assert.equal(harness.tickets.size, 0);
+});
+
+test("POST /api/device-source prefers the caller's own visible library copy", async (t) => {
+  const harness = await mount({
+    admission: rulesSnapshot,
+    localCopyForDevice: async () => ({ path: "Films/Heat.mkv", libraryId: "lib_00000001" }),
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/device-source", {
+    method: "POST",
+    user: "bob",
+    body: { type: "movie", videoId: "tt0113277", profile: { profileId: "balanced", revision: 1 } },
+  });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { kind: "library", path: "Films/Heat.mkv" });
+  assert.deepEqual(harness.resolverCalls, []);
+});
+
+test("POST /api/device-source has the device permission and accepts only the rules template", async (t) => {
+  const harness = await mount({ admission: rulesSnapshot });
+  t.after(harness.close);
+  const request = () => api(harness.base, "/api/device-source", {
+    method: "POST",
+    user: "bob",
+    body: { type: "movie", videoId: "tt0113277", profile: { profileId: "balanced", revision: 1 } },
+  });
+
+  harness.permissions.downloadToDevice = false;
+  const refused = await request();
+  assert.equal(refused.status, 403);
+  assert.equal((await refused.json() as { messageKey?: string }).messageKey, "err.downloadDeviceNotAllowed");
+  harness.permissions.downloadToDevice = true;
+
+  const other = await mount({
+    admission: () => ({
+      ...rulesSnapshot(),
+      profile: { id: "recommended", revision: 1, template: "recommended" },
+    }),
+  });
+  t.after(other.close);
+  const unsupported = await api(other.base, "/api/device-source", {
+    method: "POST",
+    user: "bob",
+    body: { type: "movie", videoId: "tt0113277", profile: { profileId: "recommended", revision: 1 } },
+  });
+  assert.equal(unsupported.status, 400);
+  assert.equal((await unsupported.json() as { messageKey?: string }).messageKey, "err.sourceProfileOperationUnavailable");
+});
+
+test("POST /api/device-source skips a source that will not fit and publishes the chosen one", async (t) => {
+  const bad = { addonKey: "one", url: "https://media.example/film.avi", name: "Unplayable copy" };
+  const good = {
+    addonKey: "one", url: "https://media.example/film.mp4", name: "Playable copy",
+    subtitles: [{ url: "https://media.example/film.en.srt", lang: "en" }],
+  };
+  const subtitle = {
+    addonKey: "subs",
+    url: "https://subs.example/film.cs.srt",
+    lang: "cs",
+    addonName: "Subtitles",
+  };
+  let calls = 0;
+  const harness = await mount({
+    admission: rulesSnapshot,
+    resolveSource: async () => {
+      calls += 1;
+      return calls === 1 ? selected(bad) : selected(good, subtitle);
+    },
+    inspect: async (stream) => stream.url === bad.url
+      ? phoneMedia({ container: "avi" })
+      : phoneMedia(),
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/device-source", {
+    method: "POST",
+    user: "ada",
+    body: { type: "movie", videoId: "tt0113277", profile: { profileId: "balanced", revision: 1 } },
+  });
+  assert.equal(response.status, 200);
+  const body = await response.json() as {
+    kind: "stream";
+    stream: { sourceId: string; addonName?: string; subtitles: Array<{ lang?: string }> };
+    subtitles: Array<{ subtitleId: string; lang?: string; addonName?: string }>;
+  };
+  assert.equal(body.kind, "stream");
+  assert.equal(body.stream.addonName, undefined, "the public stream has the same redacted shape as /api/streams");
+  assert.deepEqual(body.stream.subtitles.map((item) => item.lang), ["en"], "subtitles that came with the source stay with it");
+  assert.equal(body.subtitles.length, 1);
+  assert.equal(body.subtitles[0]!.lang, "cs");
+  assert.match(body.subtitles[0]!.subtitleId, /^[A-Za-z0-9_-]{43}$/);
+  assert.deepEqual(harness.resolverCalls.map((call) => call.tried), [[], [bad.url]]);
+
+  const stored = mediaResources.get(body.stream.sourceId, ADA.sid, "source").stream;
+  assert.equal(stored.url, good.url);
+  assert.equal(mediaResources.get(body.subtitles[0]!.subtitleId, ADA.sid, "subtitle").stream.url, subtitle.url);
+});
+
+test("POST /api/device-source can publish a media-server copy selected by the rules", async (t) => {
+  const remoteDownload = {
+    schemaVersion: 1 as const,
+    ownerUserId: ADA_ID,
+    connectionId: `mconn_${"1".repeat(32)}`,
+    libraryId: `rlib_${"2".repeat(32)}`,
+    generation: 1,
+    provider: "jellyfin" as const,
+    serverId: "server-1",
+    accountId: "account-1",
+    itemId: "item-1",
+    mediaSourceId: "v1",
+  };
+  let inspected: StreamItem | undefined;
+  const harness = await mount({
+    admission: rulesSnapshot,
+    remoteLibraries: [{ id: remoteDownload.libraryId, remoteUuid: "remote-uuid" }],
+    resolveSource: async () => ({
+      status: "selected",
+      remoteDownload,
+      stream: { name: "Remote copy", behaviorHints: { filename: "Remote.copy.mkv" } },
+      resolution: { checkedCandidates: 1 },
+      observations: {},
+      searchStatus: "complete",
+      retryable: false,
+    } as unknown as RulesProfileResolution),
+    inspect: async (stream) => {
+      inspected = stream;
+      return phoneMedia();
+    },
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/device-source", {
+    method: "POST",
+    user: "ada",
+    body: { type: "movie", videoId: "tt0113277", profile: { profileId: "balanced", revision: 1 } },
+  });
+  const text = await response.text();
+  assert.equal(response.status, 200, text);
+  const body = JSON.parse(text) as {
+    kind: "stream";
+    stream: { sourceId: string; provider?: string; remoteItem?: { itemId: string } };
+    subtitles: unknown[];
+  };
+  assert.equal(body.kind, "stream");
+  assert.equal(body.stream.provider, "jellyfin");
+  assert.equal(body.stream.remoteItem?.itemId, "item-1");
+  assert.deepEqual(body.subtitles, []);
+  assert.match(inspected?.url ?? "", /^media-server:/);
+  const stored = mediaResources.get(body.stream.sourceId, ADA.sid, "source").stream;
+  assert.equal(stored.url, inspected?.url);
+});
+
+test("POST /api/device-source follows a budget cursor and gives up after five unsuitable sources", async (t) => {
+  const cursor = { schemaVersion: 1, position: 2 };
+  let calls = 0;
+  const harness = await mount({
+    admission: rulesSnapshot,
+    resolveSource: async () => {
+      calls += 1;
+      return calls === 1
+        ? { status: "budgetExhausted", retryable: true, observations: {}, cursor } as unknown as RulesProfileResolution
+        : selected({ addonKey: "one", url: `https://media.example/${calls}.mp4` });
+    },
+    inspect: async () => phoneMedia(),
+  });
+  t.after(harness.close);
+  const request = () => api(harness.base, "/api/device-source", {
+    method: "POST",
+    user: "ada",
+    body: { type: "movie", videoId: "tt0113277", profile: { profileId: "balanced", revision: 1 } },
+  });
+
+  assert.equal((await request()).status, 200);
+  assert.equal(harness.resolverCalls[1]?.cursor, cursor, "the budget cursor is passed back to the resolver");
+
+  let unsuitable = 0;
+  const tired = await mount({
+    admission: rulesSnapshot,
+    resolveSource: async () => selected({ addonKey: "one", url: `https://media.example/bad-${++unsuitable}.avi` }),
+    inspect: async () => phoneMedia({ container: "avi" }),
+  });
+  t.after(tired.close);
+  const missing = await api(tired.base, "/api/device-source", {
+    method: "POST",
+    user: "ada",
+    body: { type: "movie", videoId: "tt0113277", profile: { profileId: "balanced", revision: 1 } },
+  });
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json() as { messageKey?: string }).messageKey, "err.noMatchingSource");
+  assert.equal(unsuitable, 5);
+});
+
+test("POST /api/device-source stops probing after its deadline", async (t) => {
+  let stopped = false;
+  const harness = await mount({
+    admission: rulesSnapshot,
+    sourceDeadlineMs: 25,
+    resolveSource: (input) => new Promise((_resolve, reject) => {
+      input.signal.addEventListener("abort", () => {
+        stopped = true;
+        reject(input.signal.reason);
+      }, { once: true });
+    }),
+  });
+  t.after(harness.close);
+
+  const response = await api(harness.base, "/api/device-source", {
+    method: "POST",
+    user: "ada",
+    body: { type: "movie", videoId: "tt0113277", profile: { profileId: "balanced", revision: 1 } },
+  });
+  assert.equal(response.status, 404);
+  assert.equal(stopped, true);
 });

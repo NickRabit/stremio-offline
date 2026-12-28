@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, describeError } from "./api";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { catalogueBulkRequest } from "./catalogue-bulk";
@@ -28,8 +28,10 @@ import { useFilmSeries } from "./film-series";
 import { genericProgressKey } from "./native-addon-sources";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
-import { titleActions, type StatusControl } from "./title-actions";
+import { titleActions, type FavoriteAction, type StatusControl } from "./title-actions";
 import { useTitleStatus } from "./title-status";
+import { devicePath, inDevice, serverPath, withDeviceCopies, withoutServer } from "./device-library";
+import { isHere, stillHere, useHere, type PocketTarget } from "./pocket";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import type { LibraryDeleteTarget } from "./library-delete";
 import type { BrowseFile, BrowseFolder, CatalogueBulkRequest, IdentityPreview, SourceProfile, Stream, Trailer, Video } from "./types";
@@ -60,6 +62,8 @@ interface Props {
   progress?: { position: number; duration: number };
   progressRevision?: number;
   onToggleFavorite: (favorite: boolean) => void | Promise<unknown>;
+  /** The star of a title in this device is the title's own; a file nobody knows the title of has none here. */
+  deviceFavorite?: (title: { type: string; id: string; name: string; poster?: string }) => FavoriteAction;
   /** Forgets one file's saved position; true once the owner's write and refresh succeeded. */
   onResetProgress: (path: string) => Promise<boolean>;
   /** Marks the row on screen as seen, or takes that back. Only the caller knows where a file's own
@@ -135,10 +139,18 @@ function withListedFacts(opened: Stream, listed: Stream): Stream {
   return { ...opened, ...facts };
 }
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, onIdentify, deleteTargets, onDelete, isDeleting, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, onBulkDownload, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
+export function LocalLibraryDetail({ item, favorite, deviceFavorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, onIdentify, deleteTargets, onDelete, isDeleting, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, onBulkDownload, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
   useI18n();
-  const { child } = useChildMode();
-  const [sources, setSources] = useState<Stream[] | null>(null);
+  const { child, pocket } = useChildMode();
+  const [listed, setSources] = useState<Stream[] | null>(null);
+  // What the device has now, once it changed under the open page: the list above may still be on its way.
+  const [deviceRows, setDeviceRows] = useState<Stream[] | null>(null);
+  const here = useHere();
+  const hereRead = useRef(here);
+  const sources = useMemo(() => {
+    const rows = listed && deviceRows ? withDeviceCopies(listed, deviceRows) : listed;
+    return rows?.every(stillHere) === false ? rows.filter(stillHere) : rows;
+  }, [listed, deviceRows, here]);
   const [error, setError] = useState("");
   const [nonce, setNonce] = useState(0);
   const [identity, setIdentity] = useState<IdentityPreview | null>(null);
@@ -168,7 +180,11 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     : null;
   const ownKind = standaloneFilm ? "movie" : looseEpisode ? "series" : null;
   const fileWatched = useWatchedTitle(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
-  const fileTitleStatus = useTitleStatus(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
+  // The server keeps the account's words about a title; a path in this device means nothing to it.
+  const onServer = (path: string): string | undefined => !inDevice(path) ? `local:${path}`
+    : boundRef(identity)?.id ?? (identity ? `local:${serverPath(path)}` : undefined);
+  const ownId = onServer(item.path);
+  const fileTitleStatus = useTitleStatus(ownKind ?? "movie", ownKind ? ownId : undefined, ownKind !== null && !watchState);
   const reloadFileTitleStatus = fileTitleStatus.reload;
   const reloadTitleStatus = titleStatus?.reload ?? reloadFileTitleStatus;
   const selectedKey = selected ? sourceIdentity(selected) : null;
@@ -197,6 +213,18 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   }, [item.path, galleryWanted]);
   const storedGallery = stored.path === item.path ? stored.images : undefined;
   const catalogue = identity ? sourceRef(identity, item) : null;
+  const pocketTarget = (stream: Stream): PocketTarget | undefined => {
+    if (stream.localPath) return { path: stream.localPath };
+    if (!bound) return undefined;
+    const season = isFile ? item.season ?? identity?.parsed?.season : identity?.parsed?.season;
+    const episode = isFile ? item.episode ?? identity?.parsed?.episode : identity?.parsed?.episode;
+    return {
+      type: bound.type,
+      id: bound.id,
+      ...(bound.type === "series" && season !== undefined ? { season } : {}),
+      ...(bound.type === "series" && episode !== undefined ? { episode } : {}),
+    };
+  };
   const folderSource = !isFile && sources?.length
     ? orderSources(sources.filter((stream) => stream.localPath?.startsWith(`${item.path}/`)))[0]
     : undefined;
@@ -228,6 +256,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     const mine = ++epoch.current;
     const live = () => mine === epoch.current && !controller.signal.aborted;
     setSources(null);
+    hereRead.current = here;
+    setDeviceRows(null);
     setError("");
     setIdentity(null);
     setShownFirst(null);
@@ -250,6 +280,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
           if (known) enough = window.setTimeout(() => { if (live()) { setSources([known]); setShownFirst(known); } }, COPIES_WAIT_MS);
           let copies: Stream[] = [];
           try {
+            // The copy in this device needs no server, not even for its name.
+            if (isHere(item.path)) copies = [{ ...await api.librarySource(devicePath(item.path), controller.signal), localPath: devicePath(item.path) }];
             const preview = await api.libraryIdentity(item.path, controller.signal);
             if (!live()) return;
             setIdentity(preview);
@@ -288,6 +320,17 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     void run();
     return () => { window.clearTimeout(enough); controller.abort(); if (epoch.current === mine) epoch.current += 1; };
   }, [item.path, nonce]);
+  // Read again after a film came or went, and once more when the title gets its name.
+  useEffect(() => {
+    if (hereRead.current === here || inDevice(item.path)) return;
+    let live = true;
+    const bound = identity?.bound;
+    const id = !identity || !bound ? null : item.kind === "file" ? episodeId(identity, item) : bound.type === "movie" ? bound.id : null;
+    const own = async (): Promise<Stream[]> => isHere(item.path) ? [{ ...await api.librarySource(devicePath(item.path)), localPath: devicePath(item.path) }] : [];
+    void (id ? api.deviceStreams(bound!.type, id) : own().catch(() => []))
+      .then((found) => { if (live) setDeviceRows(found); });
+    return () => { live = false; };
+  }, [here, item.path, identity]);
 
   const selectedPath = owner?.kind === "file" ? owner.path : undefined;
   const selectedRemote = owner?.kind === "remote" ? owner.item : null;
@@ -458,7 +501,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const description = episode && episodes ? seriesSynopsis : synopsisOf(item.description, titleExtras.extras);
   // The season read whole, so the numbers match even where the library holds only a part of it.
   const catalogueVideos = enrichment.meta?.videos ?? NO_VIDEOS;
-  const seasonFactsWanted = !child && Boolean(episodes) && bound?.type === "series" && Boolean(titleExtras.extras);
+  const seasonFactsWanted = (!child || pocket === true) && Boolean(episodes) && bound?.type === "series" && Boolean(titleExtras.extras);
   const seasonFacts = useSeasonFacts(bound?.id, catalogueVideos, episode ? item.season : null, seasonFactsWanted);
   const seasonPosters = useSeasonPosters(titleExtras.extras);
   const catalogueBulk = onBulkDownload && !child && episodes !== undefined && bound?.type === "series"
@@ -530,10 +573,15 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const actions = titleActions({
     // A file of an opened show may have no number and still stands for the show here.
     child, name: (titleStatus && isFile && item.series?.name) || title,
-    favorite: { on: favorite, toggle: onToggleFavorite },
+    // Without a server neither a star nor a rating has where to be kept.
+    favorite: withoutServer() ? "not-offered"
+      : !inDevice(item.path) ? { on: favorite, toggle: onToggleFavorite }
+      : !deviceFavorite ? "not-offered"
+      : !bound ? "unknown-title"
+      : deviceFavorite({ ...bound, name: identity?.bound?.name || (titleStatus && item.kind === "file" && item.series?.name) || title, ...(enrichment.meta?.poster ? { poster: enrichment.meta.poster } : {}) }),
     openLists: listTitle ? () => setAddToListOpen(true) : "unknown-title",
-    rated: ratedSeries ? { type: "series", id: `local:${ratedSeries}` }
-      : ownKind === "series" || (ownKind && bound) ? { type: ownKind, id: `local:${item.path}` } : "unknown-title",
+    rated: withoutServer() ? "not-offered" : ratedSeries && onServer(ratedSeries) ? { type: "series", id: onServer(ratedSeries)! }
+      : ownId && (ownKind === "series" || (ownKind && bound)) ? { type: ownKind, id: ownId } : "unknown-title",
     status: titleStatus ?? (ownKind ? fileTitleStatus : "unknown-title"),
   });
 
@@ -557,10 +605,10 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     age={pieces.ageBadge}
       ratings={<DetailRatings imdb={scores.imdb} tmdb={scores.tmdb} tmdbVotes={scores.tmdbVotes} rottenTomatoes={scores.rottenTomatoes} metacritic={scores.metacritic} letterboxd={scores.letterboxd} {...(scores.links ? { links: scores.links } : {})} sites={enrichment.links ?? []}/>}
     heroExtra={pieces.nextLine}
-    {...(!child && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
+    {...((!child || pocket) && titleExtras.extras?.people ? { people: titleExtras.extras.people } : {})}
     {...(!child ? { trailer: enrichment.trailer ?? trailerFromExtras(titleExtras.extras, uiLanguage), onTrailer } : {})}
     secureMode={secureMode}
-    {...(!child ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} {...(bound ? { currentTitle: { type: bound.type, id: bound.id } } : {})} {...(title ? { titleName: title } : {})}/> } : {})}
+    {...(!child || pocket ? { extras: <TitleExtrasRows extras={titleExtras.extras} loading={titleExtras.loading} filmSeries={filmSeries} secureMode={secureMode} onTrailer={onTrailer} {...(bound ? { currentTitle: { type: bound.type, id: bound.id } } : {})} {...(title ? { titleName: title } : {})}/> } : {})}
     copyPending={copyPending}
     progressPending={Boolean(progress && progress.position > 0) && (saved === null || saved.sourceKey !== selectedKey)}
     trailerPending={trailerPending}
@@ -576,7 +624,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     {...(shownFirst ? { initialSource: shownFirst } : {})}
     {...(folderSource ? { preferredSource: folderSource } : {})}
     {...(resumeStableKey ? { resumeStableKey } : {})}
-    {...(error ? { sourceError: error } : {})}
+    {...(error && !sources?.length ? { sourceError: error } : {})}
     onRetry={() => setNonce((value) => value + 1)}
     onSourceChange={(stream) => {
       setSelected(stream);
@@ -631,7 +679,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     // row to the server, which downloads it on the viewer's behalf. It is the row on screen that
     // decides, so a detail standing for a title offers it for the copy the viewer has chosen exactly
     // as a detail standing for one file does.
-    {...(!child && downloadToDevice ? { onDownloadToDevice: (stream: Stream) => downloadToDevice(stream) } : {})}
+    {...((!child || pocket) && downloadToDevice ? { onDownloadToDevice: (stream: Stream) => downloadToDevice(stream) } : {})}
+    pocketTarget={pocketTarget}
     {...(preferredLanguage ? { preferredLanguage } : {})}
     tvRequest={(stream) => tvRequest(stream, namedTitle(catalogue))}
     onPlay={(stream, fromBeginning) => {

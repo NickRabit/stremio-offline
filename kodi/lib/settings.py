@@ -8,7 +8,7 @@ from urllib.parse import unquote
 
 import xbmcgui
 
-from . import compat
+from . import compat, picture
 from .api import ApiError
 from .device import DevicePreferences
 from .diagnostics import diagnostics
@@ -687,7 +687,10 @@ class SettingsMixin:
         options, note, poll = self._trakt_view(epoch, root, panel, self._trakt_snapshot())
         if not self._trakt_alive(turn, epoch, root, panel, token):
             return None
-        self.fill_side(panel, options, note=note)
+        if isinstance(note, dict):
+            self.fill_side(panel, options, note="", scan=note)
+        else:
+            self.fill_side(panel, options, note=note)
         return poll
 
     @staticmethod
@@ -710,13 +713,12 @@ class SettingsMixin:
             return [attribution], unavailable, None
         status = str(connect.get("status") or "none")
         if status == "pending":
-            code = str(connect.get("userCode") or "")
             url = str(connect.get("verificationUrl") or "")
-            note = "\n".join(part for part in (tv("trakt_code_lead"), code, url, tv("trakt_waiting")) if part)
             return [
                 option(tv("common_cancel"), do=lambda: self._start_trakt(epoch, root, panel, "cancel"), keep=True),
                 attribution,
-            ], note, "connect"
+            ], {"lead": tv("trakt_code_lead"), "picture": picture.qr_file(PROFILE, url) if url else "",
+                "code": str(connect.get("userCode") or ""), "link": url, "after": tv("trakt_waiting")}, "connect"
         terminal = {"denied": "trakt_denied", "expired": "trakt_expired", "failed": "trakt_failed"}.get(status)
         if terminal:
             return [

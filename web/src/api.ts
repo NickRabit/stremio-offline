@@ -8,6 +8,8 @@ import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/s
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
+import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
+import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
 export class ApiError extends Error {
@@ -127,7 +129,7 @@ const requestPath = (url: string) => url.split(/[?#]/, 1)[0] ?? url;
 /** Whether the signed-in child must not send this request at all. */
 export function childBlocks(method: string, url: string): boolean {
   const current = childSession();
-  return Boolean(current?.child && childRefuses(method, requestPath(url), current.catalogue));
+  return Boolean(current?.child && childRefuses(method, requestPath(url), current.catalogue, current.pocket));
 }
 
 export function guardChildRequest(method: string, url: string): void {
@@ -218,7 +220,7 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
   try {
     let response: Response;
     try {
-      response = await fetch(url, {
+      response = forDevice(url, init.body) ? await askDevice(url, init) : await fetch(url, {
         ...init,
         signal: controller.signal,
         headers: { "content-type": "application/json", ...deviceNameHeader(url), ...init.headers },
@@ -286,6 +288,8 @@ function postOnce<T>(url: string, body?: string): Promise<T> {
   postsUnderWay.set(key, sent);
   return sent;
 }
+
+const namedDevice = (stream: Stream): Stream => ({ ...stream, libraryName: t("downloads.section.pocket") });
 
 export const api = {
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
@@ -478,7 +482,23 @@ export const api = {
   deleteAdminSourceProfile: (id: string, revision: number) =>
     request<void>(`/api/admin/source-profiles/${encodeURIComponent(id)}?revision=${revision}`, { method: "DELETE" }),
   streams: (type: string, id: string, addon?: string, signal?: AbortSignal) => request<Stream[]>(`/api/streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}${addon ? `?addon=${encodeURIComponent(addon)}` : ""}`, { signal }),
-  localStreams: (type: string, id: string, signal?: AbortSignal) => request<Stream[]>(`/api/local-streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal }),
+  /** The copies in the libraries, those in this device first: they need no server and no data. */
+  localStreams: async (type: string, id: string, signal?: AbortSignal): Promise<Stream[]> => {
+    const asked = request<Stream[]>(`/api/local-streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal });
+    if (withoutServer()) return (await asked).map(namedDevice);
+    if (!deviceAnswers()) return asked;
+    // The device is asked last: a slow server must not bring back a copy removed meanwhile.
+    try {
+      const served = await asked, copies = await api.deviceStreams(type, id);
+      signal?.throwIfAborted();
+      return [...copies, ...served];
+    } catch (error) {
+      const copies = await api.deviceStreams(type, id);
+      if (signal?.aborted || !copies.length) throw error;
+      return copies;
+    }
+  },
+  deviceStreams: async (type: string, id: string): Promise<Stream[]> => (await deviceCopies(type, id)).map(namedDevice),
   subtitles: (type: string, id: string, signal?: AbortSignal) => request<Subtitle[]>(`/api/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal }),
   /** `active` answers with the running jobs alone, without building the finished history. */
   downloads: (timeoutMs?: number, active = false) => request<DownloadSnapshot>(`/api/downloads${active ? "?active=1" : ""}`, { timeoutMs }),
@@ -644,7 +664,10 @@ export const api = {
   nextShuffle: (id: string) => request<ShuffleStep | { item: null; exhausted: true }>(`/api/shuffle/${encodeURIComponent(id)}/next`, { method: "POST" }),
   previousShuffle: (id: string) => request<ShuffleStep | { item: null }>(`/api/shuffle/${encodeURIComponent(id)}/previous`, { method: "POST" }),
   deleteShuffle: (id: string) => request<void>(`/api/shuffle/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  librarySource: (path: string, signal?: AbortSignal) => request<Stream>("/api/library/source", { method: "POST", body: JSON.stringify({ path }), signal }),
+  librarySource: async (path: string, signal?: AbortSignal) => {
+    const source = await request<Stream>("/api/library/source", { method: "POST", body: JSON.stringify({ path }), signal });
+    return inDevice(path) || withoutServer() ? namedDevice(source) : source;
+  },
   library: () => request<LibrarySummary[]>("/api/library"),
   deleteLibraryItem: (path: string) => request<void>(`/api/library/item?${q({ path })}`, { method: "DELETE" }),
   renameLibraryItem: (path: string, name: string) => request<{ path: string }>("/api/library/rename", { method: "POST", body: JSON.stringify({ path, name }) }),
@@ -721,12 +744,15 @@ export const api = {
   stopPlaybackOnUnload: (id: string) => {
     const url = `/api/playback/${id}`;
     if (childBlocks("DELETE", url)) return;
+    if (forDevice(url)) { void askDevice(url, { method: "DELETE" }).catch(() => undefined); return; }
     void fetch(url, { method: "DELETE", keepalive: true }).catch(() => undefined);
   },
   saveProgressOnUnload: (payload: ProgressPayload) => {
     if (childBlocks("POST", "/api/progress")) return;
+    const body = JSON.stringify(payload);
+    if (forDevice("/api/progress", body)) { void askDevice("/api/progress", { method: "POST", body }).catch(() => undefined); return; }
     void fetch("/api/progress", {
-      method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body: JSON.stringify(payload),
+      method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body,
     }).catch(() => undefined);
   },
   progressOf: (key: string, signal?: AbortSignal) => request<ProgressEntry | null>(`/api/progress/${encodeURIComponent(key)}`, { signal }),
@@ -1052,13 +1078,74 @@ export const api = {
   },
 };
 
+const catalogueNumber = (value: unknown): number | undefined => {
+  const number = typeof value === "number" ? value : typeof value === "string" ? Number(value.slice(0, 4)) : NaN;
+  return Number.isFinite(number) ? number : undefined;
+};
+
+const catalogueText = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() ? value : undefined;
+
 /** Hand the same-origin ticket to the browser so large files never pass through JavaScript memory. */
-export async function saveToDevice(payload: { title?: string; stream?: Stream; media?: Record<string, unknown>; path?: string }) {
+export async function saveToDevice(payload: {
+  title?: string;
+  stream?: Stream;
+  media?: Record<string, unknown>;
+  path?: string;
+  videoId?: string;
+  episodeTitle?: string;
+}) {
+  if (pocketTitles()) {
+    if (payload.path) {
+      keepInPocket([{ kind: "library", path: payload.path }]);
+      return payload.path.split("/").at(-1)!;
+    }
+    if (!payload.stream) throw new Error("A stream or a library path is required.");
+    if (payload.stream.localPath) {
+      keepInPocket([{ kind: "library", path: payload.stream.localPath }]);
+      return payload.stream.localPath.split("/").at(-1)!;
+    }
+    const media = payload.media ?? {};
+    const kind = catalogueText(media.kind);
+    const metaType = catalogueText(media.metaType);
+    const type = kind === "episode" || metaType === "series" ? "series" : "movie";
+    const title = catalogueText(media.title) ?? payload.title ?? payload.stream.title ?? payload.stream.name ?? "Video";
+    const id = catalogueText(media.id);
+    const season = catalogueNumber(media.season);
+    const episode = catalogueNumber(media.episode);
+    const videoId = payload.videoId ?? catalogueText(media.videoId)
+      ?? (type === "series" && id && season !== undefined && episode !== undefined ? `${id}:${season}:${episode}` : id);
+    const catalogue = id || kind || metaType || season !== undefined || episode !== undefined
+      || media.year !== undefined || media.poster || media.background || media.episodeTitle;
+    if (!catalogue) {
+      keepInPocket([catalogueKeepRequest({ type: "movie", title }, { sourceId: payload.stream.sourceId })]);
+      return title;
+    }
+    keepInPocket([catalogueKeepRequest({
+      type,
+      ...(id ? { id } : {}),
+      ...(videoId ? { videoId } : {}),
+      title,
+      ...(catalogueNumber(media.year) !== undefined ? { year: catalogueNumber(media.year) } : {}),
+      ...(season !== undefined ? { season } : {}),
+      ...(episode !== undefined ? { episode } : {}),
+      ...(payload.episodeTitle ?? catalogueText(media.episodeTitle) ? {
+        episodeTitle: payload.episodeTitle ?? catalogueText(media.episodeTitle),
+      } : {}),
+      ...(catalogueText(media.poster) ? { poster: catalogueText(media.poster) } : {}),
+      ...(catalogueText(media.background) ? { background: catalogueText(media.background) } : {}),
+    }, { sourceId: payload.stream.sourceId })]);
+    return title;
+  }
   const stream = payload.stream ?? (payload.path ? await api.librarySource(payload.path) : undefined);
-  const prepared = await api.prepareDeviceDownload({ ...payload, stream });
+  const prepared = await api.prepareDeviceDownload({ title: payload.title, stream, media: payload.media, path: payload.path });
   openTicket(prepared);
   return prepared.filename;
 }
+
+/** What to say once `saveToDevice` took a file of the library: the app also says where it will be found. */
+export const savedText = (filename: string, viaServer = false) =>
+  t(pocketTitles() ? "save.startedInApp" : viaServer ? "save.startedViaServer" : "save.started", { filename });
 
 function openTicket({ url, filename }: { url: string; filename: string }): void {
   const link = document.createElement("a");

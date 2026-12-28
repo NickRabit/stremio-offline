@@ -22,6 +22,7 @@ import { DeviceTransfers } from "./device-transfers.js";
 import { ClientLogStore } from "./client-logs.js";
 import { configureClientAddresses, clientAddress, clientAddressKey, clientAddressLabel, installedClientAddressConfig, parseClientAddressConfig } from "./client-address.js";
 import { createSourceResolver, type SourceResolverDeps } from "./source-resolver.js";
+import { materializeSourceAdmission, parseSourceProfileReference } from "./source-admission.js";
 import {
   createProviderPriorityProfileResolver,
   createRulesProfileResolver,
@@ -43,7 +44,7 @@ import { isDeviceAllowed, OPEN_PATHS, passwordChangeMiddleware, roleMiddleware, 
 import { GuardRejection, guardedFetch, outbound } from "./outbound.js";
 import { deadArtwork } from "./dead-artwork.js";
 import { artworkAsked, artworkRequests, images } from "./images.js";
-import { configureSecureMode, contentSecurityPolicy, secureMode, securityHeaders, subtitleRendererPolicy } from "./secure.js";
+import { configureSecureMode, pagePolicy, secureMode, securityHeaders, subtitleRendererPolicy } from "./secure.js";
 import { SCHEMA_VERSION, Store, type State, type UserPrefs, type WatchlistEntry, type StoredProgress, type WatchedMarker } from "./store.js";
 import { openAppDatabase, StorageError, type AppDatabase } from "./storage/app-database.js";
 import { MIGRATIONS } from "./storage/migrations.js";
@@ -879,6 +880,7 @@ queue.setResolver(createSourceResolver(queueResolverDeps));
 queue.setTravelResolver(createTravelProfileResolver(queueResolverDeps));
 queue.setProviderPriorityResolver(createProviderPriorityProfileResolver(queueResolverDeps));
 queue.setRulesResolver(createRulesProfileResolver(queueResolverDeps));
+const deviceSourceResolver = createRulesProfileResolver({ ...queueResolverDeps, hasRealDebrid: () => false });
 await playback.load();
 reportProgress();
 
@@ -2382,6 +2384,11 @@ const localCopiesForViewer = async (type: string, id: string, viewer: Viewer) =>
     key: copy.key, libraryId: copy.libraryId, libraryName: names.get(copy.libraryId) ?? "",
     path: wirePath(copy.key), size: copy.size, modified: copy.modified,
   }));
+};
+const localCopyForDevice = async (type: string, id: string, viewer: Viewer) => {
+  const enabled = new Set(visibleLibraries(store.libraries(), viewer).filter((library) => library.enabled).map((library) => library.id));
+  const copy = (await localCopiesForViewer(type, id, viewer)).find((candidate) => enabled.has(candidate.libraryId));
+  return copy ? { path: copy.path, libraryId: copy.libraryId } : undefined;
 };
 const tvAddonLibraryTitles = async (viewer: Viewer) => {
   const visible = visibleLibraries(store.libraries(), viewer).filter((library) => library.enabled);
@@ -4449,7 +4456,50 @@ const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRi
   },
 });
 
-registerDeviceRoutes(app, { ...routeContext, stats, countBytes, deviceDownloadTickets, deviceTransfers, DEVICE_TICKET_TTL, httpSourceOf, libraryTarget, mediaSource, mediaSources: mediaServerSources, ownerOf, pruneDeviceDownloadTickets, statMeta, trackMedia });
+registerDeviceRoutes(app, {
+  ...routeContext,
+  stats,
+  countBytes,
+  deviceDownloadTickets,
+  deviceTransfers,
+  DEVICE_TICKET_TTL,
+  httpSourceOf,
+  libraryTarget,
+  localCopyForDevice,
+  mediaSource,
+  mediaSources: mediaServerSources,
+  playback,
+  probeMedia: (input, signal) => probe(input, signal),
+  materializeDeviceSource: (owner, reference, mediaKind) => {
+    const preferences = store.prefs(owner.id);
+    return materializeSourceAdmission(parseSourceProfileReference(reference), {
+      viewer: {
+        id: owner.id,
+        role: owner.role,
+        permissions: { ...owner.permissions },
+        ...(owner.disabled === undefined ? {} : { disabled: owner.disabled }),
+      },
+      profiles: store.sourceProfiles(),
+      addons: store.addons(),
+      libraries: store.libraries(),
+      remoteLibraries: store.remoteLibraries(),
+      mediaConnections: store.mediaConnections(),
+      addonOrder: store.userData(owner.id).addonOrder,
+      preferences: {
+        audioLanguage: preferences.audioLanguage,
+        subtitleLanguage: preferences.subtitleLanguage,
+      },
+      operation: "downloadToDevice",
+      mediaKind,
+    });
+  },
+  resolveDeviceSource: deviceSourceResolver,
+  deviceSourceDeadlineMs: 90_000,
+  ownerOf,
+  pruneDeviceDownloadTickets,
+  statMeta,
+  trackMedia,
+});
 registerDownloadRoutes(app, { ...routeContext, queue, mediaSources: mediaServerSources, deviceTransfers, jobView, sourceOf, ownerOf, mediaSource, posterOf, rememberTitle, titleKey, saveCatalogPoster, libraryKey, nestedHidden, cachedMeta, prefsOf, defaultDownloadLibrary: downloadDefaultLibrary });
 const freeSpace = async (target: string) => ({ path: target, ...await volumeSpace(target) });
 registerDiagnosticsRoutes(app, { ...routeContext, stats, imageStats, providerStats, playback, addonPlaybacks, playbackUserId: (id) => playbackOwners.get(id)?.owner.userId, throughput, queue, libraryScan, playbackMeta, freeSpace, clientLogs, dataDir: DATA_DIR, eventLoop: new EventLoopDelay({ logStallsOverMs: 500 }) });
@@ -4550,10 +4600,10 @@ app.get("/calendar/:token.ics", calendarFeedHandler({
   languageOf: (id) => store.prefs(id).uiLanguage,
 }));
 const pageLimit = pageRequestLimiter();
-const sendPage = (_req: express.Request, res: express.Response) => {
+const sendPage = (req: express.Request, res: express.Response) => {
   res.setHeader("Cache-Control", "no-store");
   // It also answers for a missing script, whose own policy the page must not get.
-  res.setHeader("content-security-policy", contentSecurityPolicy());
+  res.setHeader("content-security-policy", pagePolicy(req));
   res.sendFile("index.html", { root: webRoot });
 };
 registerKodiRoutes(app, path.resolve(webRoot, "../kodi/dist"), pageLimit);

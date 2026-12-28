@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { addonIdentity } from "./addon-identity.js";
+import { parseDownloadRules, rulesPolicy } from "./download-rules.js";
 import type { DownloadJob, DownloadSelection } from "./downloads.js";
 import { defaultDownloadSettings } from "./naming.js";
 import type { MediaInfo } from "./probe.js";
@@ -9,11 +10,13 @@ import {
   type SourceAdmissionSnapshotV1,
 } from "./source-admission.js";
 import {
+  createRulesProfileResolver,
   createTravelProfileResolver,
+  type RulesProfileResolverInput,
   type TravelProfileResolverInput,
 } from "./source-profile-resolver.js";
 import { parseSourcePolicyV1 } from "./source-policy.js";
-import { SOURCE_PROFILE_DEFINITIONS, SOURCE_PROFILE_IDS } from "./source-profiles.js";
+import { RULE_PRESETS, SOURCE_PROFILE_DEFINITIONS, SOURCE_PROFILE_IDS } from "./source-profiles.js";
 import type { SourceResolverDeps } from "./source-resolver.js";
 import { TRAVEL_INSPECTION_BUDGET } from "./source-travel.js";
 import type { AddonDownloadSettings, AddonRecord, StreamItem } from "./types.js";
@@ -307,6 +310,62 @@ test("a disabled, deleted, or ungranted owner is denied without requests", async
   const resolver = resolverFor(state);
   const result = await resolver(input(snapshot(), new AbortController().signal));
   assert.equal(result.status, "accessDenied");
+});
+
+test("the rules resolver follows the device operation without loosening the library operation", async () => {
+  const deviceOnly = user({ permissions: { downloadToLibrary: false, downloadToDevice: true } });
+  const state = { users: [deviceOnly], addons: [addon("one")] };
+  const preset = RULE_PRESETS.find((candidate) => candidate.id === SOURCE_PROFILE_IDS.balanced);
+  assert.ok(preset);
+  const rules = parseDownloadRules(structuredClone(preset.rules));
+  const providerKeys = ["addon:one"];
+  const rulesSnapshot = (operation: SourceAdmissionSnapshotV1["operation"]): SourceAdmissionSnapshotV1 => ({
+    schemaVersion: 1,
+    profile: { id: SOURCE_PROFILE_IDS.balanced, revision: 1, template: "rules" },
+    operation,
+    providerKeys,
+    policy: materializeSourceAdmissionPolicy(rulesPolicy(rules, "movie"), providerKeys, {
+      audioLanguage: "en",
+      subtitleLanguage: "en",
+    }),
+  });
+  let listings = 0;
+  const resolver = createRulesProfileResolver({
+    users: () => state.users,
+    addons: () => state.addons,
+    prefs: () => ({ audioLanguage: "en" }),
+    hasRealDebrid: () => false,
+    serverReady: Promise.resolve(),
+    listStreams: async () => {
+      listings += 1;
+      return [stream("one", "https://media.example/film.mkv")];
+    },
+    listSubtitles: async () => [],
+    inspect: async () => media(1_080),
+    remoteDownloadCandidates: async () => [],
+  });
+  const request = (snapshotValue: SourceAdmissionSnapshotV1): RulesProfileResolverInput => ({
+    source: {
+      type: "movie",
+      videoId: "tt0113277",
+      tried: [],
+      selection: selection({ addonKeys: ["one"] }),
+    },
+    snapshot: snapshotValue,
+    ownerUserId: OWNER,
+    signal: new AbortController().signal,
+  });
+
+  const device = await resolver(request(rulesSnapshot("downloadToDevice")));
+  assert.equal(device.status, "selected");
+  assert.equal(listings, 1);
+
+  const library = await resolver(request(rulesSnapshot("downloadToLibrary")));
+  assert.equal(library.status, "accessDenied");
+  assert.equal(listings, 1, "the library operation still needs the library right");
+
+  const otherTemplate = { ...rulesSnapshot("downloadToDevice"), profile: { ...rulesSnapshot("downloadToDevice").profile, template: "travel" as const } };
+  assert.equal((await resolver(request(otherTemplate))).status, "accessDenied");
 });
 
 test("no currently allowed provider in the snapshot is denied without listing", async () => {

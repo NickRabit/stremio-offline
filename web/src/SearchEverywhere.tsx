@@ -554,7 +554,7 @@ export function SearchEverywhere({ search, shape, onToggleShape, searchable, rec
         <input ref={field} data-search-input role="combobox" autoComplete="off" aria-label={t("searchAll.placeholder")}
           aria-autocomplete="list" aria-expanded={suggestions.length > 0} aria-controls="search-all-suggestions"
           aria-activedescendant={activeOption >= 0 ? `search-all-suggestion-${activeOption}` : undefined}
-          placeholder={t("searchAll.placeholder")} value={search.draft}
+          autoCorrect="off" placeholder={t("searchAll.placeholder")} value={search.draft}
           onFocus={() => {
             // The query being answered has nothing to be offered, and the list would cover the results.
             setSuggestOpen(!search.committed || search.draft.trim() !== search.committed);

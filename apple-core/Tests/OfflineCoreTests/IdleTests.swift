@@ -7,8 +7,8 @@ import XCTest
         ["kind": "discovery", "key": .string(id), "type": "movie", "id": .string("tt00000" + id), "name": .string(name), "year": "2001", "wide": wide.map { .string($0 + id) } ?? .null]
     }
     private func rows(_ tonight: [JSON], _ recent: [JSON]) -> JSON { ["rows": ["tonight": ["items": .array(tonight)], "recent": ["items": .array(recent)]]] }
-    private func model(_ minutes: String? = nil, minute: Double = 0.02) -> IdleModel {
-        IdleModel(client(server, device: DeviceChoices(read: { $0 == "idleScreen" ? minutes : nil })), english, minute: .seconds(minute), each: .seconds(0.05))
+    private func model(_ minutes: String? = nil, minute: Double = 0.02, now: @escaping () -> ContinuousClock.Instant = { .now }) -> IdleModel {
+        IdleModel(client(server, device: DeviceChoices(read: { $0 == "idleScreen" ? minutes : nil })), english, minute: .seconds(minute), each: .seconds(0.05), now: now)
     }
 
     func testTheRowsTakeTurnsAndATitleIsShownOnce() {
@@ -34,12 +34,16 @@ import XCTest
 
     func testNothingComesWhenItIsOffOrSomebodyIsHereOrThereIsNoPicture() async throws {
         server.on("GET /api/home?rows=tonight,recent", rows([card("1", "One")], []))
-        let off = model("0"), here = model("5"), tasks = [off, here].map { one in Task { await one.run() } }
-        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(25)); here.touch() }
+        var time = ContinuousClock.now
+        let off = model("0"), here = model("5", now: { time }), tasks = [off, here].map { one in Task { await one.run() } }
+        for _ in 0..<10 { try await Task.sleep(for: .milliseconds(25)); time += .seconds(0.08); here.touch() }
         XCTAssertNil(off.slide)
         XCTAssertNil(here.slide)
         XCTAssertTrue(server.lines.isEmpty)
+        time += .seconds(0.1)
+        await until("left alone") { here.slide != nil }
         tasks.forEach { $0.cancel() }
+        server.forgetLog()
         server.on("GET /api/home?rows=tonight,recent", rows([card("1", "One", wide: nil)], []))
         let bare = model("5"), running = Task { await bare.run() }
         await until("asked twice") { self.server.lines.count >= 2 }

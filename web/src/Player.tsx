@@ -3,7 +3,7 @@ import { enterPlayerFullscreen, exitPlayerFullscreen, playerIsFullscreen, suppor
 import { exitPictureInPicture, inPictureInPicture, nativeVideoPresentation, pictureInPictureFacts, pictureInPictureSupported, togglePictureInPicture } from "./player-presentation";
 import type Hls from "hls.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Tv, Users, Volume2, Moon, VolumeX, X, ZoomIn } from "lucide-react";
+import { AudioLines, Captions, CaptionsOff, Check, ChevronDown, ChevronLeft, ChevronRight, Download, HardDrive, ListVideo, Star, Gauge, Maximize, Minimize, Pause, PictureInPicture2, Play, RectangleHorizontal, RotateCcw, RotateCw, Settings, SlidersHorizontal, SkipBack, SkipForward, Trash2, Tv, Users, Volume2, Moon, VolumeX, X, ZoomIn } from "lucide-react";
 import { ApiError, api, describeError, guardChildRequest, styledSubtitleUrl, subtitleUrl } from "./api";
 import { useChildMode } from "./child-mode";
 import { useDialogFocus } from "./dialog-focus";
@@ -24,6 +24,8 @@ import { PlaybackWakeLock, screenWakeLock } from "./playback-wake-lock";
 import { initialPlaybackPosition, progressToSave } from "./player-progress";
 import { remoteVersionKey, versionSavedRow } from "./source-progress";
 import { SourceChooser } from "./SourceChooser";
+import { inDevice, keptSubtitle } from "./device-library";
+import { pocketSaveAction, runPocketAction, usePocket, type PocketTarget } from "./pocket";
 import type { StreamOrder } from "./streams";
 import type { LibrarySourceGroup, LibrarySourcePanel } from "./library-sources";
 import { detectCapabilities } from "./capabilities";
@@ -95,7 +97,7 @@ export interface PlayerSources {
 }
 
 interface Props { /** The title a television is asked for; a library file or a media-server version names itself. */
-  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
+  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; pocketTarget?: PocketTarget; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -186,10 +188,27 @@ const trackLabel = (track: Track) => {
 };
 
 /** React does not listen on a `track`, so whether its file arrived is asked of the element itself. */
-function SubtitleTrack({ src, srcLang, label: name, onSettled }: { src: string; srcLang?: string; label: string; onSettled: (loaded: boolean) => void }) {
+function SubtitleTrack({ src: address, kept, srcLang, label: name, onSettled }: {
+  src: string;
+  /** The film is in this device, and its subtitles with it. */
+  kept: boolean;
+  srcLang?: string; label: string; onSettled: (loaded: boolean) => void;
+}) {
+  const [src, setSrc] = useState(kept ? "" : address);
   const element = useRef<HTMLTrackElement>(null);
   const settled = useRef(onSettled);
   settled.current = onSettled;
+  useEffect(() => {
+    if (!kept) return;
+    let live = true, made = "";
+    void keptSubtitle(address).then((text) => {
+      if (!live) return;
+      if (text === undefined) { settled.current(false); return; }
+      made = URL.createObjectURL(new Blob([text], { type: "text/vtt" }));
+      setSrc(made);
+    });
+    return () => { live = false; if (made) URL.revokeObjectURL(made); };
+  }, []);
   useEffect(() => {
     const track = element.current;
     if (!track) return;
@@ -198,8 +217,8 @@ function SubtitleTrack({ src, srcLang, label: name, onSettled }: { src: string; 
     track.addEventListener("load", loaded);
     track.addEventListener("error", failed);
     return () => { track.removeEventListener("load", loaded); track.removeEventListener("error", failed); };
-  }, []);
-  return <track ref={element} kind="subtitles" src={src} srcLang={srcLang} label={name} default />;
+  }, [src]);
+  return src ? <track ref={element} kind="subtitles" src={src} srcLang={srcLang} label={name} default /> : null;
 }
 
 const SUBTITLE_DELAY_STEP_S = 0.25;
@@ -253,10 +272,11 @@ const addonSubtitleLabels = (subtitles: Subtitle[]) => {
 };
 
 const addonSubtitleLabel = (subtitle: Subtitle) =>
-  `${t("player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
+  `${t(subtitle.embedded ? "player.embedded" : "player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
 
-export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, styledSubtitles = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
-  const { child } = useChildMode();
+export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, styledSubtitles = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, pocketTarget, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+  const { child, pocket: withoutServer = false } = useChildMode();
+  const pocket = usePocket();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
   const partyAccount = useParty();
@@ -805,9 +825,14 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   // exact source; everything else keeps its own policy, where only an explicit refusal hides it.
   const libraryRight = stream?.capabilities?.downloadToLibrary;
   const canSaveToLibrary = !child && (remoteSource ? libraryRight === true : libraryRight !== false);
+  const canOpenSaveElsewhere = !child && Boolean(onSaveElsewhere)
+    && (canSaveToLibrary || Boolean(pocket && pocketTarget && stream?.playable));
   // The device is the same kind of copy: a media server's own original is offered it wherever the
   // projection says the account's right is there, and only an explicit refusal hides it.
   const canSaveToDevice = !child && (remoteSource ? stream?.capabilities?.downloadToDevice === true : stream?.capabilities?.downloadToDevice !== false);
+  const devicePocketAction = pocket && pocketTarget ? pocketSaveAction(pocket, pocketTarget) : { kind: "save" as const };
+  const showsDeviceDownload = canSaveToDevice || devicePocketAction.kind === "remove"
+    || (devicePocketAction.kind === "saving" && !child);
   const addonSubtitles = [...(stream?.subtitles ?? []), ...subtitles];
   const preferredSubtitleCode = languageCode(subtitleLanguage);
   const secondSubtitleCode = secondSubtitleLanguage === "none"
@@ -869,7 +894,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         : currentAutoSync?.state === "unsure" ? t("player.subtitleSyncUnsure")
           : null;
 
-  const styledTrack = !wantsStyled || !session ? null
+  const styledTrack = !wantsStyled || !session || withoutServer || inDevice(session.id) ? null
     : session.sidecarUrl
       ? session.styled && {
         key: `${session.id}:${session.subtitleTrack}`,
@@ -2792,7 +2817,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const downloadToDevice = async () => {
     if (deviceDownloadBusy) return;
     setDeviceDownloadBusy(true);
-    try { await onDeviceDownload(); }
+    try {
+      if (pocket && pocketTarget) await runPocketAction(pocket, pocketTarget, onDeviceDownload);
+      else await onDeviceDownload();
+    }
     finally { setDeviceDownloadBusy(false); }
   };
 
@@ -3102,7 +3130,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const waitingFor = party?.waitingFor ?? [];
   const partySays = !party ? "" : !partyAccount.connected ? t("party.reconnecting")
     : partyNotice || partyAccount.notice || (party.timeline.state === "waiting" && waitingFor.length ? t("party.waitingFor", { names: waitingFor.join(", ") }) : "");
-  const toLibraryAction = <button className="player-action" disabled={downloadState === "busy"} onClick={() => void download()} title={t("save.toLibraryHint")} aria-label={t("save.toLibraryHint")}>
+  const toLibraryAction = <button className="player-action" disabled={downloadState === "busy" || !canSaveToLibrary} onClick={() => { if (canSaveToLibrary) void download(); }} title={t("save.toLibraryHint")} aria-label={t("save.toLibraryHint")}>
     {downloadState === "done" ? <><Check /> <span>{t("save.queued")}</span></> : <><HardDrive /> <span>{downloadState === "busy" ? t("save.adding") : t("save.toLibrary")}</span></>}
   </button>;
   const position = scrub ?? time;
@@ -3126,7 +3154,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     : session && !sound.eligible ? t("player.soundNoChannels") : null;
   // A stream that breaks the cap while the switches need it -- one answered after a switch went
   // on -- is converted only when the viewer asks: an ordinary track change carrying the cap.
-  const soundConvertible = !!session && sound.supported && !soundEligible(session) && !seekInFlightRef.current
+  const soundConvertible = !!session && !withoutServer && !inDevice(session.id) && sound.supported && !soundEligible(session) && !seekInFlightRef.current
     && (soundPrefs.dialogue || soundPrefs.level || elementCaptured(videoRef.current));
 
   return <div ref={overlayRef} className={`player-overlay${nativeSubtitles ? " native-subtitles" : ""}${mobileLandscape ? " mobile-landscape" : ""}${pictureFilled ? " picture-filled" : ""}${zoom === 100 ? "" : " picture-zoomed"}${controlsVisible ? "" : " controls-hidden"}${cursorHidden ? " cursor-hidden" : ""}${Object.keys(subtitleVars).length ? " custom-subtitles" : ""}`} style={zoom === 100 ? subtitleVars : { ...subtitleVars, "--picture-zoom": String(zoom / 100) } as CSSProperties} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} onPointerMove={(event) => { if (event.pointerType !== "touch") revealControls(); }} onPointerDown={(event) => { keyboardControlsRef.current = false; tabbedRef.current = false; if (!(event.target as HTMLElement).closest(".player-host")) revealControls(); }} onFocusCapture={revealControls} onBlurCapture={revealControls}>
@@ -3255,7 +3283,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         }}>
         {sidecarReady && session?.sidecarUrl
           ? <track key={`${session.sidecarUrl}:${sidecarEpoch}:${sidecarPass}:${subtitleDelay}`} kind="subtitles" src={`${sidecarFrom(session)}&pass=${sidecarPass}${subtitleDelay ? `&delay=${subtitleDelay.toFixed(2)}` : ""}`} srcLang={subtitleLanguage} label={t("player.subtitles")} default />
-          : shownAddonSubtitle && <SubtitleTrack key={`${subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}${subtitleCorrection ? `:${subtitleCorrection.sync}:${subtitleCorrection.stretch}` : ""}`} src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage, subtitleCorrection?.sync, subtitleCorrection?.stretch)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)}
+          : shownAddonSubtitle && <SubtitleTrack key={`${subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId}:${offset}:${subtitleDelay}${subtitleCorrection ? `:${subtitleCorrection.sync}:${subtitleCorrection.stretch}` : ""}`} src={subtitleUrl(subtitleIds[shownAddonSubtitle.subtitleId] ?? shownAddonSubtitle.subtitleId, offset, subtitleDelay, shownAddonSubtitle.lang || subtitleLanguage, subtitleCorrection?.sync, subtitleCorrection?.stretch)} kept={withoutServer || inDevice(shownAddonSubtitle.subtitleId)} srcLang={shownAddonSubtitle.lang || subtitleLanguage} label={label(shownAddonSubtitle.lang)}
             onSettled={(loaded) => setFailedSubtitle(loaded ? null : shownAddonSubtitle.subtitleId)} />}
       </video>
       {styledTrack && <StyledSubtitles key={styledTrack.key} video={videoRef} url={styledTrack.url} revision={styledTrack.revision} fonts={styledTrack.fonts}
@@ -3319,7 +3347,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       </div>}
       <div className="timeline">
         <span>{fmt(position)}</span>
-        <TimelineBar sessionId={session?.id} chapters={chapters} segments={segments} value={Math.min(position, seekable)} max={seekable}
+        <TimelineBar sessionId={withoutServer || inDevice(session?.id) ? undefined : session?.id} chapters={chapters} segments={segments} value={Math.min(position, seekable)} max={seekable}
           onScrub={(next) => { revealControls(); setScrub(next); }}
           onSeek={(next) => void goTo(next)}
           onReveal={revealControls} />
@@ -3405,7 +3433,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
               {SPEEDS.map((value) => <option key={value} value={value}>{value === 1 ? t("player.speedNormal") : formatSpeed(value)}</option>)}
             </select>
           </label>
-          {session && <label className="track-picker" title={t("player.quality")}>
+          {session && !withoutServer && !inDevice(session.id) && <label className="track-picker" title={t("player.quality")}>
             <SlidersHorizontal />
             <select aria-label={t("player.quality")} value={session.quality ?? "original"}
               onChange={(event) => changeQuality(event.target.value === "original" ? null : Number(event.target.value))}>
@@ -3507,7 +3535,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           </div>}
         </section>}
       </div>
-      {(session?.video || (!isLocal && canSaveToLibrary) || canSaveToDevice) && <div className="player-settings-foot">
+      {(session?.video || (!isLocal && (canSaveToLibrary || canOpenSaveElsewhere)) || showsDeviceDownload) && <div className="player-settings-foot">
         {session?.video && <span className="codec-badge"><Gauge /> {session.video}{session.audio ? ` · ${session.audio}` : ""}</span>}
         {!isLocal && canSaveToLibrary && (onSaveElsewhere ? <div className="split-button player-save-split">
           {toLibraryAction}
@@ -3516,8 +3544,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             onSaveElsewhere();
           }}><ChevronDown /></button>
         </div> : toLibraryAction)}
-        {canSaveToDevice && <button className="player-action" disabled={deviceDownloadBusy} onClick={() => void downloadToDevice()} title={t("save.toDeviceHint")} aria-label={t("save.toDeviceHint")}>
-          <Download /> <span>{deviceDownloadBusy ? t("save.preparing") : t("save.toDevice")}</span>
+        {!isLocal && !canSaveToLibrary && canOpenSaveElsewhere && <button type="button" className="player-action" disabled={downloadState === "busy"} aria-haspopup="dialog"
+          title={t("save.toLibraryElsewhere")} aria-label={t("save.toLibraryElsewhere")} onClick={async () => {
+            if (playerIsFullscreen(overlayRef.current)) await exitPlayerFullscreen();
+            onSaveElsewhere?.();
+          }}><ChevronDown /> <span>{t("save.toLibraryElsewhere")}</span></button>}
+        {showsDeviceDownload && <button className="player-action" disabled={deviceDownloadBusy || devicePocketAction.kind === "saving"} onClick={() => void downloadToDevice()}
+          title={devicePocketAction.kind === "remove" ? t("downloads.pocket.remove") : devicePocketAction.kind === "saving" ? t("downloads.pocket.saving") : t("save.toDeviceHint")}
+          aria-label={devicePocketAction.kind === "remove" ? t("downloads.pocket.remove") : devicePocketAction.kind === "saving" ? t("downloads.pocket.saving") : t("save.toDeviceHint")}>
+          {devicePocketAction.kind === "remove" ? <Trash2 /> : <Download />} <span>{devicePocketAction.kind === "saving" ? t("downloads.pocket.saving") : devicePocketAction.kind === "remove" ? t("downloads.pocket.remove") : deviceDownloadBusy ? t("save.preparing") : t("save.toDevice")}</span>
         </button>}
       </div>}
       </>}

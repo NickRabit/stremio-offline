@@ -17,6 +17,8 @@ import {
 } from "./downloads-selection";
 import { label } from "./languages";
 import { mediaServerLabel } from "./media-server-kinds";
+import { usePocket } from "./pocket";
+import { PocketSection } from "./PocketSection";
 import { queueDestination } from "./queue-target";
 import { Heading } from "./settings-ui";
 import { localeTag, serverText, t } from "./i18n";
@@ -47,7 +49,10 @@ const PAGED_SECTIONS = ["attention", "queued", "paused", "completed"] as const;
 type PagedSection = (typeof PAGED_SECTIONS)[number];
 type MenuState = { kind: "row"; id: string } | { kind: "bar" } | null;
 
-export function Downloads({ jobs, known = true, failed = false, deviceTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, refresh, onError, onReveal, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; /** False until the queue was read once: nothing is known about it yet. */ known?: boolean; /** The last read did not arrive. */ failed?: boolean; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
+export function Downloads({ jobs, known = true, failed = false, deviceTransfers: allTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, userId, refresh, onError, onReveal, onOpenDevice = () => undefined, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; /** False until the queue was read once: nothing is known about it yet. */ known?: boolean; /** The last read did not arrive. */ failed?: boolean; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; userId?: string; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; /** The library of what this phone or tablet keeps. */ onOpenDevice?: () => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
+  const pocket = usePocket();
+  // The app lists its own films itself; the server's record of the same transfer would be a second row.
+  const deviceTransfers = pocket ? allTransfers.filter((item) => !item.app || item.userId !== userId) : allTransfers;
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -568,11 +573,12 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
     {known && failed && <div className="dl-banner stop" role="status">{t("tv.downloads.loadError")} <button type="button" className="link-button dl-link" onClick={() => void refresh()}>{t("common.retry")}</button></div>}
     {halt && <div className="dl-banner stop" role="status">{serverText(halt.messageKey, halt.message)} {t("downloads.haltResumes")}</div>}
     {queueWindow && !queueWindow.open && <div className="dl-banner info" role="status">{t("downloads.windowClosed", { start: queueWindow.start, end: queueWindow.end, zone: queueWindow.timeZone })} {changeSettings}</div>}
+    {pocket && <PocketSection titles={pocket} onOpen={onOpenDevice}/>}
     {(jobs.length > 0 || deviceTransfers.length > 0) && <>
       <div className="dl-toolbar">
         <label className="dl-search">
           <Search aria-hidden="true"/>
-          <input aria-label={t("downloads.search")} placeholder={t("downloads.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)}/>
+          <input autoCorrect="off" aria-label={t("downloads.search")} placeholder={t("downloads.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)}/>
         </label>
         <button type="button" className="dl-more-filters" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
           {t("downloads.moreFilters")}{activeFilterCount > 0 && <span>{activeFilterCount}</span>}<ChevronDown aria-hidden="true"/>
@@ -614,11 +620,10 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers,
       </div>}
       {result && <div className="dl-result" role="status"><span>{result.text}</span><button type="button" aria-label={t("common.close")} onClick={() => setResult(null)}><X aria-hidden="true"/></button></div>}
     </>}
-
     {jobs.length === 0 && deviceTransfers.length === 0
-      ? !known ? failed
+      ? pocket?.length ? null : !known ? failed
         ? <Empty icon={<Download/>} title={t("tv.downloads.loadError")} onRetry={() => void refresh()}/>
-        : <div className="loading">{t("common.loading")}</div> : <Empty icon={<Download/>} title={t("downloads.emptyTitle")} text={t("downloads.emptyText")}/>
+        : <div className="loading">{t("common.loading")}</div> : <Empty icon={<Download/>} title={t("downloads.emptyTitle")} text={pocket ? t("downloads.pocket.empty", { save: t("library.downloadToDevice") }) : t("downloads.emptyText")}/>
       : <>
         {jobs.length > 0 && filtered.length === 0 && <div className="dl-empty"><h3>{t("downloads.noMatches")}</h3><button type="button" onClick={() => { setQuery(""); setFrom(""); setTo(""); onPrefs({ ...prefs, status: "" }); }}>{t("downloads.reset")}</button></div>}
         {SECTIONS.map(({ key, heading }) => {

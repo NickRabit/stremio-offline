@@ -40,9 +40,9 @@ function joinedEpisodes(name: string): Array<{ season: number; episode: number }
 }
 
 /** The episodes a show's files hold, each of a file with several included. */
-export function heldEpisodes(files: ReadonlyArray<{ path: string; season?: number | null; episode?: number | null }>): Array<{ season: number; episode: number }> {
+export function heldEpisodes(files: ReadonlyArray<{ path: string; season?: number | null; episode?: number | null }>): Array<{ season: number; episode: number; path: string }> {
   return files.flatMap((file) => [
-    ...(Number.isInteger(file.season) && Number.isInteger(file.episode) ? [{ season: file.season!, episode: file.episode! }] : []),
-    ...joinedEpisodes(file.path.split("/").at(-1)!),
+    ...(Number.isInteger(file.season) && Number.isInteger(file.episode) ? [{ season: file.season!, episode: file.episode!, path: file.path }] : []),
+    ...joinedEpisodes(file.path.split("/").at(-1)!).map((episode) => ({ ...episode, path: file.path })),
   ]);
 }

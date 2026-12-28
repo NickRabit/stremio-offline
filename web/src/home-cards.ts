@@ -1,4 +1,8 @@
 import type { HomeCard, HomeRowId } from "../../server/src/home";
+import { DEVICE_ROOT } from "./device-library";
+
+/** What is in this device. The page puts the row in itself; the server knows nothing of it. */
+export const DEVICE_ROW: HomeRowId = `list:${DEVICE_ROOT}`;
 
 const pad = (value: number) => String(value).padStart(2, "0");
 
@@ -46,11 +50,12 @@ export function relativeAge(iso: string, now: number, locale: string): string {
   return format.format(-Math.round(seconds / 86_400), "day");
 }
 
-export type ShowAllTarget = "resume" | "downloads" | "favorites" | "following" | "library" | "confirm";
+export type ShowAllTarget = "resume" | "downloads" | "favorites" | "following" | "library" | "confirm" | "device";
 
 /** Where "Show all" goes, or nothing when the row has no more than what it shows. Favourites
  *  and Continue watching always offer their one section; the rest wait for "more". */
 export function showAllTarget(row: HomeRowId, hasMore: boolean): ShowAllTarget | undefined {
+  if (row === DEVICE_ROW) return "device";
   if (row === "episodes") return "following";
   if (row === "confirm") return "confirm";
   if (row === "tonight") return undefined;

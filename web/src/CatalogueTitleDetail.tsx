@@ -19,6 +19,8 @@ import { useCatalogueStills } from "./title-enrichment";
 import { useLibrarySources } from "./library-sources";
 import { useSeasonFacts, useSeasonPosters, videoKey } from "./season-facts";
 import { titleLanguage } from "./languages";
+import { withDeviceCopies } from "./device-library";
+import { useHere } from "./pocket";
 import { arrangeStreams, catalogSourceRows, compareRuleRank, homeFallback, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId, type StreamOrder } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
@@ -159,7 +161,7 @@ const clockTime = (seconds: number): string => {
 export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
   const { offline = false, resumePosition, target, initialSources, libraryFirst = false, remoteFirst = false, onGallery, chips, siteLinks, trailer, onTrailer, secureMode, favorite, onToggleFavorite, onAddToList, favoriteDisabled, favoriteAriaLabel, favoriteTitle, preferredLanguage, onRead, progress, resumeStableKey, onSourceChange, onClearProgress, watched: appWatched, watchedLabel: appWatchedLabel, onToggleWatched: appOnToggleWatched, onPlay, onSaveToLibrary, onSaveElsewhere, onBulkDownload, saveSupported, onDownloadToDevice, addonPriority, showTorrents = true, sourceProfiles = null, defaultSort = "recommended", homeSort, playingEpisode, hideSpoilers = false, startedEpisodeIds, continueEpisode, continueKnown = true, watchHistory } = props;
   const { locale } = useI18n();
-  const { child } = useChildMode();
+  const { child, pocket } = useChildMode();
   const { type, id, name } = target;
   const watched = useWatchedTitle(type, id, watchHistory === true);
   const titleStatus = useTitleStatus(type, id, true);
@@ -373,11 +375,23 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     if (waitingEpisode) return;
     const controller = new AbortController();
     void api.localStreams(type, streamId, controller.signal)
-      .then((found) => setLocal(found.filter(isLocalStream)))
+      .then((found) => { if (!controller.signal.aborted) setLocal(found.filter(isLocalStream)); })
       .catch(() => undefined)
       .finally(() => { if (!controller.signal.aborted) setLocalReading(false); });
     return () => controller.abort();
   }, [type, streamId, waitingEpisode]);
+  const here = useHere();
+  const hereRead = useRef(here);
+  useEffect(() => {
+    if (hereRead.current === here) return;
+    hereRead.current = here;
+    if (waitingEpisode) return;
+    let live = true;
+    void api.deviceStreams(type, streamId).then((found) => {
+      if (live) setLocal((current) => withDeviceCopies(current, found));
+    });
+    return () => { live = false; };
+  }, [here, type, streamId, waitingEpisode]);
 
   // The catalogue's own order over the same rows: own copies first, then the addon rows by the
   // viewer's language, their addon order and size; torrents only where a debrid service plays them.
@@ -557,7 +571,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     watched: episodeWatched(watched.answer, episode.season, episode.episode),
   }, ...catalogueEpisodes] : catalogueEpisodes;
   const activeSeason = episodePickerSeason(pickerEpisodes, selectedKey, pickerSeason);
-  const { ratings: seasonRatings, texts: episodeTexts } = useSeasonFacts(id, videos, type === "series" ? activeSeason : null, !child && Boolean(titleExtras.extras));
+  const { ratings: seasonRatings, texts: episodeTexts } = useSeasonFacts(id, videos, type === "series" ? activeSeason : null, (!child || pocket === true) && Boolean(titleExtras.extras));
   const seasonPosters = useSeasonPosters(titleExtras.extras);
   const episodeRatings = useMemo(() => {
     if (!seasonRatings || !hideSpoilers) return seasonRatings;
@@ -726,6 +740,15 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       } : {})}
       saveSupported={saveSupported}
       tvRequest={(stream) => tvRequest(stream, targetTitle(effective))}
+      pocketTarget={(stream) => {
+        if (stream.localPath) return { path: stream.localPath };
+        return {
+          type: effective.type,
+          ...(effective.id ? { id: effective.id } : {}),
+          ...(effective.season != null ? { season: effective.season } : {}),
+          ...(effective.episode != null ? { episode: effective.episode } : {}),
+        };
+      }}
       {...(!child ? { onDownloadToDevice: (stream: Stream) => onDownloadToDevice(stream, effective) } : {})}
     />
   </div>;

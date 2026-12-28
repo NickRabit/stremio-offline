@@ -18,8 +18,8 @@ struct PartyPanel: View {
                     VStack(alignment: .leading, spacing: 10.dp) {
                         if seat.cut != nil { note(texts("party_other_cut")) }
                         if party.canInvite {
-                            note(texts("party_invite_hint"))
                             if invites, let code = room.code { invitation(code, texts) } else {
+                                note(texts("party_invite_hint"))
                                 PanelOption(texts("party_new_code")) { Task { await room.renewCode() } }.focused($focus, equals: .new)
                             }
                         }
@@ -45,12 +45,8 @@ struct PartyPanel: View {
     }
 
     private func invitation(_ code: String, _ texts: Texts) -> some View {
-        readable(HStack(spacing: 16.dp) {
-            QrCode(text: session.client.address.base + "/?party=" + code).frame(width: 124.dp, height: 124.dp)
-            VStack(alignment: .leading, spacing: 4.dp) {
-                Text(code.prefix(4) + "\n" + code.dropFirst(4)).font(.system(size: 24.dp, weight: .heavy)).tracking(3.dp).lineSpacing(4.dp).accessibilityLabel(code)
-                note(texts("party_code_valid", Labels.clock(left)))
-            }
+        readable(ScanBlock(lead: texts("party_invite_hint"), link: session.client.address.base + "/?party=" + code, code: code.prefix(4) + " " + code.dropFirst(4)) {
+            ScanNote(texts("party_code_valid", Labels.clock(left)))
         }.padding(10.dp), .code)
     }
 

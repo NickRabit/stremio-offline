@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Bell, CalendarClock, FolderOpen, ListFilter, Trash2, X } from "lucide-react";
+import { Bell, CalendarClock, FolderOpen, HardDrive, ListFilter, Trash2, X } from "lucide-react";
 import { api, describeError } from "./api";
 import { useChildMode } from "./child-mode";
 import { useDialogFocus } from "./dialog-focus";
@@ -7,6 +7,7 @@ import { inlineLanguageName, t, useI18n } from "./i18n";
 import { SaveTargetFields } from "./SaveTargetFields";
 import { readRememberedTarget, rememberTarget, type SaveTarget } from "./save-target";
 import { profileAudioLanguage, profileAudioMode, profileSummary, sourceProfileName } from "./source-profile-copy";
+import { catalogueKeepRequest, isKept, keepInPocket, readSavePlace, rememberSavePlace, usePocket, type SavePlace } from "./pocket";
 import type { FollowAutoDownload, FollowPreview, FollowStartMode, FollowView, LibraryView, ProfileSelection, SourceProfile, Stream } from "./types";
 
 interface Episode { id: string; season?: number; episode?: number; title?: string; released?: string }
@@ -26,9 +27,18 @@ const localPreview = (episodes: Episode[], startMode: FollowStartMode, startSeas
   return { count: due.length, episodes: [] };
 };
 const pad2 = (value: number) => String(Math.max(0, Math.trunc(value))).padStart(2, "0");
-export const usableProfile = (profile: SourceProfile) => profile.template === "rules"
-  && profile.operations.includes("downloadToLibrary")
+const catalogueText = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() ? value : undefined;
+const catalogueNumber = (value: unknown): number | undefined => {
+  const number = typeof value === "number" ? value : typeof value === "string" ? Number(value.slice(0, 4)) : NaN;
+  return Number.isFinite(number) ? number : undefined;
+};
+export type ProfileOperation = "downloadToLibrary" | "downloadToDevice";
+export const usableProfileFor = (profile: SourceProfile, operation: ProfileOperation) => profile.template === "rules"
+  && profile.operations.includes(operation)
   && Boolean(sourceProfileName(profile.nameKey, profile.name));
+export const usableProfile = (profile: SourceProfile) => usableProfileFor(profile, "downloadToLibrary");
+export const usableDeviceProfile = (profile: SourceProfile) => usableProfileFor(profile, "downloadToDevice");
 
 /** What the one-title dialog (opened from the "To library" arrow) last saved with: the selected
  *  source, or a rules profile id. A per-browser convenience, so a failed storage read just means
@@ -42,17 +52,42 @@ const writeSingleChoice = (value: string) => {
   try { window.localStorage.setItem(SINGLE_CHOICE_KEY, value); } catch { /* a convenience only */ }
 };
 
-export const resolveSourceProfile = (profiles: readonly SourceProfile[], preferredId: string | undefined, follow: boolean) => {
-  const offered = profiles.filter(usableProfile);
+export const resolveSourceProfile = (
+  profiles: readonly SourceProfile[],
+  preferredId: string | undefined,
+  follow: boolean,
+  operation: ProfileOperation = "downloadToLibrary",
+) => {
+  const offered = profiles.filter((profile) => usableProfileFor(profile, operation));
   const preset = follow ? "rules.preset.myLanguage" : "rules.preset.balanced";
   return offered.find((profile) => profile.id === preferredId)
     ?? offered.find((profile) => profile.nameKey === preset)
     ?? offered[0];
 };
 
+export function SavePlaceChoice({ place, onChange, serverAvailable }: {
+  place: SavePlace;
+  onChange: (place: SavePlace) => void;
+  serverAvailable: boolean;
+}) {
+  return <section className="bulk-section">
+    <div className="bulk-section-head"><HardDrive/><div><h3>{t("saveTarget.whereTo")}</h3></div></div>
+    <div className="bulk-strategy save-place" role="radiogroup" aria-label={t("saveTarget.whereTo")}>
+      <label className={place === "device" ? "selected" : ""}>
+        <input type="radio" name="save-place" value="device" checked={place === "device"} onChange={() => onChange("device")}/>
+        <span><strong>{t("saveTarget.thisDevice")}</strong></span>
+      </label>
+      {serverAvailable && <label className={place === "server" ? "selected" : ""}>
+        <input type="radio" name="save-place" value="server" checked={place === "server"} onChange={() => onChange("server")}/>
+        <span><strong>{t("saveTarget.serverLibrary")}</strong></span>
+      </label>}
+    </div>
+  </section>;
+}
+
 export function SeriesDownloadDialog({ type, label, title, episodes, libraries, follow, canRetain = false,
   downloadSourceProfileId, followSourceProfileId, onRememberDownloadSourceProfile, onRememberFollowSourceProfile,
-  exactSource, onExactSave, onClose, onSubmit }: {
+  exactSource, onExactSave, media, onKept, onClose, onSubmit }: {
   type: string; label: string; title: string; episodes: Episode[]; libraries: LibraryView[];
   canRetain?: boolean;
   downloadSourceProfileId?: string;
@@ -62,6 +97,8 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   follow?: { followId?: string; initial?: FollowAutoDownload; create?: { metaId: string; name: string; poster?: string; addonKey?: string }; onFollowed?: (follow: FollowView) => void };
   exactSource?: { stream: Stream; label: string; preferred: boolean };
   onExactSave?: (target?: SaveTarget) => Promise<boolean>;
+  media?: Record<string, unknown>;
+  onKept?: (count: number) => void;
   onClose: () => void;
   onSubmit?: (selection: ProfileSelection, target?: SaveTarget) => Promise<void>;
 }) {
@@ -69,15 +106,18 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   useDialogFocus(dialog);
   useI18n();
   const { child } = useChildMode();
+  const pocket = usePocket();
   const initial = follow?.initial;
   const creating = Boolean(follow?.create);
   const isMovie = type === "movie";
   const kind = isMovie ? "movie" : "series";
   const [followMode, setFollowMode] = useState<"notify" | "download">("notify");
   const downloading = !child && (!creating || followMode === "download");
-  const [profiles, setProfiles] = useState<SourceProfile[]>([]);
+  const [profiles, setProfiles] = useState<SourceProfile[] | null>(null);
   const [profilesState, setProfilesState] = useState<"idle" | "loading" | "ready" | "unavailable">("idle");
   const [profileId, setProfileId] = useState("");
+  const [place, setPlace] = useState<SavePlace>(() => pocket ? "device" : "server");
+  const userChosePlace = useRef(false);
   // The arrow's dialog opens on what was last used there; the first time, on the selected source.
   const [singleChoice] = useState(() => (exactSource ? readSingleChoice() : null));
   const [exactSelected, setExactSelected] = useState(Boolean(exactSource && (exactSource.preferred || singleChoice === null || singleChoice === EXACT_CHOICE)));
@@ -102,7 +142,11 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   const [previewTry, setPreviewTry] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const selectedProfile = profiles.find((profile) => profile.id === profileId);
+  const deviceProfiles = !follow && pocket ? (profiles ?? []).filter(usableDeviceProfile) : [];
+  const libraryProfiles = (profiles ?? []).filter(usableProfile);
+  const usingDevice = downloading && !follow && place === "device" && Boolean(pocket) && deviceProfiles.length > 0;
+  const offeredProfiles = usingDevice ? deviceProfiles : libraryProfiles;
+  const selectedProfile = offeredProfiles.find((profile) => profile.id === profileId);
   const waitsForAudio = selectedProfile !== undefined && profileAudioMode(selectedProfile) === "prefer";
   const graceLanguage = selectedProfile === undefined ? undefined : profileAudioLanguage(selectedProfile);
   const graceLabel = graceLanguage === undefined
@@ -136,9 +180,15 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
   // against the newest of them instead of being thrown away.
   const chooseProfile = useRef((_items: SourceProfile[]) => {});
   chooseProfile.current = (items) => {
-    const offered = items.filter(usableProfile);
-    setProfiles(offered);
-    if (!offered.length) { setProfilesState("unavailable"); return; }
+    const canDevice = !follow && Boolean(pocket) && items.some(usableDeviceProfile);
+    const canServer = items.some(usableProfile);
+    const nextPlace: SavePlace = canDevice
+      ? canServer ? userChosePlace.current ? place : readSavePlace(true, true) : "device"
+      : "server";
+    setProfiles(items);
+    setPlace(nextPlace);
+    const offered = items.filter((profile) => usableProfileFor(profile, nextPlace === "device" ? "downloadToDevice" : "downloadToLibrary"));
+    if (!offered.length) { setProfilesState("unavailable"); setProfileId(""); return; }
     const initialId = initial?.sourceProfile?.profileId;
     const modeDefault = follow ? followSourceProfileId : downloadSourceProfileId;
     const legacy = Boolean(follow?.followId && initial && !initial.sourceProfile);
@@ -148,10 +198,19 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
     // A remembered rules profile that no longer exists falls back to the selected source.
     if (exactSource && !exactSource.preferred && singleChoice && singleChoice !== EXACT_CHOICE && !remembered) setExactSelected(true);
     const chosen = legacy ? offered[0]! : remembered ?? offered.find((profile) => profile.id === initialId)
-      ?? resolveSourceProfile(offered, modeDefault, Boolean(follow))
+      ?? resolveSourceProfile(items, modeDefault, Boolean(follow), nextPlace === "device" ? "downloadToDevice" : "downloadToLibrary")
       ?? offered[0]!;
     setProfileId(chosen.id);
     setProfilesState("ready");
+  };
+  const choosePlace = (next: SavePlace) => {
+    userChosePlace.current = true;
+    setPlace(next);
+    const operation = next === "device" ? "downloadToDevice" : "downloadToLibrary";
+    const offered = (profiles ?? []).filter((profile) => usableProfileFor(profile, operation));
+    const chosen = resolveSourceProfile(profiles ?? [], downloadSourceProfileId, false, operation);
+    setProfileId(chosen?.id ?? "");
+    setProfilesState(offered.length ? "ready" : "unavailable");
   };
   const readProfiles = () => {
     profilesRequested.current = true;
@@ -199,8 +258,45 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
     setStartEpisode(episodes.find((episode) => episode.season === startSeasons[0])?.episode);
   }, [startMode, startSeason, startSeasons]);
 
+  const deviceRequests = (() => {
+    if (!usingDevice || !pocket) return [];
+    const source = exactSelected && exactSource ? { sourceId: exactSource.stream.sourceId }
+      : selectedProfile ? { profile: { profileId: selectedProfile.id, revision: selectedProfile.revision } } : null;
+    if (!source) return [];
+    const details = media ?? {};
+    const keepType = isMovie ? "movie" : "series";
+    const keepTitle = catalogueText(details.title) ?? title;
+    const keepId = catalogueText(details.id) ?? (isMovie ? episodes[0]?.id : episodes[0]?.id?.replace(/(:\d+){1,2}$/, ""));
+    const year = catalogueNumber(details.year);
+    const poster = catalogueText(details.poster);
+    const background = catalogueText(details.background);
+    return episodes.flatMap((episode) => {
+      if (isKept(pocket, {
+        type: keepType,
+        ...(keepId ? { id: keepId } : {}),
+        ...(episode.season !== undefined ? { season: episode.season } : {}),
+        ...(episode.episode !== undefined ? { episode: episode.episode } : {}),
+      })) return [];
+      const episodeTitle = episode.title ?? catalogueText(details.episodeTitle);
+      return [catalogueKeepRequest({
+        type: keepType,
+        ...(keepId ? { id: keepId } : {}),
+        videoId: episode.id,
+        title: keepTitle,
+        ...(year !== undefined ? { year } : {}),
+        ...(episode.season !== undefined ? { season: episode.season } : {}),
+        ...(episode.episode !== undefined ? { episode: episode.episode } : {}),
+        ...(!isMovie && episodeTitle ? { episodeTitle } : {}),
+        ...(poster ? { poster } : {}),
+        ...(background ? { background } : {}),
+      }, source)];
+    });
+  })();
+
+  const allKept = usingDevice && episodes.length > 0 && !deviceRequests.length && (exactSelected ? Boolean(exactSource) : Boolean(selectedProfile));
+
   const submit = async () => {
-    if (downloading && !exactSelected && !selectedProfile) return;
+    if (downloading && (usingDevice ? !deviceRequests.length : !exactSelected && !selectedProfile)) return;
     setBusy(true); setError("");
     try {
       if (follow?.create && followMode === "notify") {
@@ -208,9 +304,20 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
         onClose();
         return;
       }
+      if (usingDevice) {
+        if (!deviceRequests.length) return;
+        keepInPocket(deviceRequests);
+        if (deviceProfiles.length && libraryProfiles.length) rememberSavePlace("device");
+        if (exactSelected && exactSource) writeSingleChoice(EXACT_CHOICE);
+        if (rememberProfile && showRemember) void Promise.resolve().then(() => remember?.(profileId)).catch(() => undefined);
+        onKept?.(deviceRequests.length);
+        onClose();
+        return;
+      }
       if (exactSelected && exactSource) {
         if (!await onExactSave?.(target ?? undefined)) return;
         if (!editingFollow) rememberTarget(kind, target);
+        if (!follow && pocket && deviceProfiles.length && libraryProfiles.length) rememberSavePlace("server");
         writeSingleChoice(EXACT_CHOICE);
         onClose();
         return;
@@ -236,6 +343,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
         if (exactSource) writeSingleChoice(selectedProfile!.id);
       }
       if (downloading && !editingFollow) rememberTarget(kind, target);
+      if (!follow && pocket && deviceProfiles.length && libraryProfiles.length) rememberSavePlace("server");
       if (rememberProfile && showRemember) void Promise.resolve().then(() => remember?.(profileId)).catch(() => undefined);
       onClose();
     } catch (value) { setError(describeError(value)); }
@@ -271,6 +379,7 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
           {preview === "failed" && followId && <button type="button" className="secondary" onClick={() => setPreviewTry((count) => count + 1)}>{t("common.retry")}</button>}
         </section>}
         {downloading && <>
+          {!follow && pocket && deviceProfiles.length > 0 && <SavePlaceChoice place={usingDevice ? "device" : "server"} onChange={choosePlace} serverAvailable={libraryProfiles.length > 0}/>}
           <section className="bulk-section"><div className="bulk-section-head"><ListFilter/><div><h3>{t("rules.title")}</h3></div></div>
             {legacyFollow && <p className="identify-hint follow-warning">{t("rules.legacyFollowNote")}</p>}
             {profilesState === "loading" && <p className="identify-hint">{t("common.loading")}</p>}
@@ -278,18 +387,18 @@ export function SeriesDownloadDialog({ type, label, title, episodes, libraries, 
             {profilesState === "unavailable" && <p className="identify-hint follow-warning">{t("rules.unavailable")}</p>}
             {(exactSource || profilesState === "ready") && <div className="bulk-strategy rules-choice" role="radiogroup" aria-label={t("rules.title")}>
               {exactSource && <label className={exactSelected ? "selected" : ""}><input type="radio" name="download-rules" value="exact-source" checked={exactSelected} onChange={() => { setExactSelected(true); setRememberProfile(false); }}/><span><strong>{t("rules.selectedSource")}</strong><small>{exactSource.label}</small></span></label>}
-              {profilesState === "ready" && profiles.map((profile) => <label key={profile.id} className={!exactSelected && profileId === profile.id ? "selected" : ""}><input type="radio" name="download-rules" value={profile.id} checked={!exactSelected && profileId === profile.id} onChange={() => { setExactSelected(false); setProfileId(profile.id); setRememberProfile(false); }}/><span><strong>{sourceProfileName(profile.nameKey, profile.name)}</strong><small>{profileSummary(profile, isMovie ? "movie" : "episode")}</small></span></label>)}
+              {profilesState === "ready" && offeredProfiles.map((profile) => <label key={profile.id} className={!exactSelected && profileId === profile.id ? "selected" : ""}><input type="radio" name="download-rules" value={profile.id} checked={!exactSelected && profileId === profile.id} onChange={() => { setExactSelected(false); setProfileId(profile.id); setRememberProfile(false); }}/><span><strong>{sourceProfileName(profile.nameKey, profile.name)}</strong><small>{profileSummary(profile, isMovie ? "movie" : "episode")}</small></span></label>)}
             </div>}
             {follow && waitsForAudio && <div className="bulk-language-grid rules-grace"><label><span>{graceLabel}</span><select aria-label={graceLabel} value={graceDays} onChange={(event) => setGraceDays(Number(event.target.value))}><option value={0}>{t("rules.waitNone")}</option>{[1, 2, 3, 7, 14].map((days) => <option key={days} value={days}>{t("rules.waitDays", { count: days })}</option>)}</select></label></div>}
             {showRemember && <label className="bulk-remember-profile"><input type="checkbox" aria-label={t(follow ? "rules.rememberForFollows" : "rules.rememberForDownloads")} checked={rememberProfile} onChange={(event) => setRememberProfile(event.target.checked)}/><span>{t(follow ? "rules.rememberForFollows" : "rules.rememberForDownloads")}</span></label>}
           </section>
-          <section className="bulk-section"><div className="bulk-section-head"><FolderOpen/><div><h3>{t("saveTarget.where")}</h3><p>{t("saveTarget.whereHint")}</p></div></div><SaveTargetFields kind={kind} title={title} libraries={libraries} rule={undefined} value={target}
-            onChange={(next) => { targetTouched.current = true; setTarget(next); }}/></section>
+          {!usingDevice && <section className="bulk-section"><div className="bulk-section-head"><FolderOpen/><div><h3>{t("saveTarget.where")}</h3><p>{t("saveTarget.whereHint")}</p></div></div><SaveTargetFields kind={kind} title={title} libraries={libraries} rule={undefined} value={target}
+            onChange={(next) => { targetTouched.current = true; setTarget(next); }}/></section>}
           {follow && !isMovie && canRetain && <section className="bulk-section"><div className="bulk-section-head"><Trash2/><div><h3>{t("follow.retentionHeading")}</h3></div></div><div className="bulk-language-grid"><label><select aria-label={t("follow.retentionHeading")} value={retentionDays} onChange={(event) => setRetentionDays(Number(event.target.value))}><option value={0}>{t("follow.retentionKeep")}</option>{[1, 7, 30].map((days) => <option key={days} value={days}>{t("follow.retentionAfter", { count: days })}</option>)}</select></label></div><p className="identify-hint">{t("follow.retentionHint")}</p></section>}
         </>}
         {error && <p className="login-error" role="alert">{error}</p>}
       </div>
-      <footer className="dialog-foot">{(!isMovie || (creating && !downloading)) && <p className="identify-hint">{creating && !downloading ? t(isMovie ? "follow.movieNotifyHint" : "follow.modeNotifyHint") : follow ? t("follow.setupHint") : t("bulk.queueHint")}</p>}<button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button><button type="button" className="primary" disabled={busy || (downloading && (startMissing || (exactSelected ? !onExactSave : profilesState !== "ready" || !selectedProfile)))} onClick={() => void submit()}>{busy ? t("save.adding") : creating ? t(downloading ? "follow.followAndDownload" : "follow.followSave") : follow ? t("follow.setupSave") : t("bulk.add")}</button></footer>
+      <footer className="dialog-foot">{allKept ? <p className="identify-hint" role="status">{t("bulk.alreadyInDevice")}</p> : (!isMovie || (creating && !downloading)) && !(usingDevice && exactSelected) && <p className="identify-hint">{creating && !downloading ? t(isMovie ? "follow.movieNotifyHint" : "follow.modeNotifyHint") : follow ? t("follow.setupHint") : t(usingDevice ? "seriesBulk.sourcesLater" : "bulk.queueHint")}</p>}<button type="button" disabled={busy} onClick={onClose}>{t("common.cancel")}</button><button type="button" className="primary" disabled={busy || (downloading && (startMissing || (usingDevice ? !deviceRequests.length : exactSelected ? !onExactSave : profilesState !== "ready" || !selectedProfile)))} onClick={() => void submit()}>{busy ? t("save.adding") : usingDevice ? t("common.save") : creating ? t(downloading ? "follow.followAndDownload" : "follow.followSave") : follow ? t("follow.setupSave") : t("bulk.add")}</button></footer>
     </div>
   </div>;
 }

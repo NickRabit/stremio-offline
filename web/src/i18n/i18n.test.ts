@@ -197,4 +197,11 @@ describe("plural catalogues", () => {
     expect(pluralForm("cs", 2, cs["library.bulkItems"] as never).replace("{count}", "2")).toBe("2 položky");
     expect(pluralForm("en", 1, en["mediaServer.versionsAvailable"])).toBe("{count} version available");
   });
+
+  it("uses the formal Czech forms for a bulk pocket save", () => {
+    const forms = cs["save.startedCount"] as { one: string; few: string; other: string };
+    expect(pluralForm("cs", 1, forms)).toBe("Ukládá se {count} položka do tohoto zařízení. Najdete je ve Stahování.");
+    expect(pluralForm("cs", 2, forms)).toBe("Ukládají se {count} položky do tohoto zařízení. Najdete je ve Stahování.");
+    expect(pluralForm("cs", 5, forms)).toBe("Ukládá se {count} položek do tohoto zařízení. Najdete je ve Stahování.");
+  });
 });

@@ -26,7 +26,8 @@ import cz.stremiooffline.tv.data.TrackerOverviewDto
 import cz.stremiooffline.tv.ui.catalog.SidePanel
 import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
-import cz.stremiooffline.tv.ui.components.QrCode
+import cz.stremiooffline.tv.ui.components.ScanBlock
+import cz.stremiooffline.tv.ui.components.ScanNote
 import cz.stremiooffline.tv.ui.signin.messageRes
 import cz.stremiooffline.tv.ui.theme.Tokens
 import java.text.DateFormat
@@ -225,26 +226,16 @@ private fun PendingTrakt(
 ) {
   val code = connect.userCode.orEmpty()
   val url = connect.verificationUrl.orEmpty()
-  Text(stringResource(R.string.trakt_code_lead), color = Tokens.Muted, fontSize = 12.sp, lineHeight = 17.sp)
-  Row(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalAlignment = Alignment.CenterVertically) {
-    Text(
-      code,
-      modifier = Modifier.weight(1f).testTag(TagTraktCode),
-      color = Tokens.Text,
-      fontSize = 28.sp,
-      fontFamily = FontFamily.Monospace,
-      fontWeight = FontWeight.Bold,
-      letterSpacing = 2.sp,
-      maxLines = 1,
-    )
-    if (url.isNotBlank()) {
-      QrCode(url, Modifier.size(112.dp).testTag(TagTraktQr))
-    }
+  ScanBlock(
+    lead = stringResource(R.string.trakt_code_lead),
+    link = url,
+    code = code,
+    pictureTag = TagTraktQr,
+    codeTag = TagTraktCode,
+  ) {
+    if (url.isNotBlank()) ScanNote(url, Tokens.Text)
+    ScanNote(stringResource(R.string.trakt_waiting))
   }
-  if (url.isNotBlank()) {
-    Text(url, color = Tokens.Text, fontSize = 11.sp, lineHeight = 16.sp)
-  }
-  Text(stringResource(R.string.trakt_waiting), color = Tokens.Muted, fontSize = 11.sp)
   FocusButton(
     text = stringResource(R.string.common_cancel),
     onClick = onCancel,

@@ -1,0 +1,264 @@
+import { useSyncExternalStore } from "react";
+import { askConfirm } from "./confirm-dialog";
+import { insideApp, tellApp, type CatalogueKeepRequest, type KeepProfile, type KeepRequest } from "./embedded";
+import { deviceAnswers, isDeviceStream, serverPath } from "./device-library";
+import type { Stream } from "./types";
+import { t } from "./i18n";
+
+/** A film or an episode the phone app keeps in itself, to be played without the server. */
+export interface PocketTitle {
+  id: string;
+  path: string;
+  name: string;
+  show?: string;
+  /** The folder it stands in on the first page of the device's library: its show, or the topmost folder of a home video. */
+  folder?: string;
+  season?: number;
+  episode?: number;
+  titleType?: string;
+  titleId?: string;
+  state: "waiting" | "loading" | "checking" | "ready" | "failed";
+  /** The key of the text that says why it failed. */
+  reason?: string;
+  received: number;
+  size?: number;
+}
+
+/** A file or a folder of the library, with how many films the folder holds, or a title of the catalogue. */
+export type PocketTarget = { path: string; files?: number } | {
+  type: string;
+  id?: string;
+  season?: number;
+  episode?: number;
+};
+
+export type PocketSaveAction =
+  | { kind: "save" }
+  | { kind: "saving"; titles: PocketTitle[] }
+  | { kind: "remove"; titles: PocketTitle[] };
+
+export const SAVE_PLACE_KEY = "stremio-offline-save-place";
+export type SavePlace = "device" | "server";
+
+const EVENT = "stremio-offline-pocket";
+let titles: readonly PocketTitle[] | null = null;
+const listeners = new Set<() => void>();
+
+/** Films come over mobile data only when that was allowed. Null in an app that does not say. */
+export interface PocketNetwork { mobileAllowed: boolean; onMobile: boolean }
+const NETWORK_EVENT = "stremio-offline-pocket-network";
+let network: PocketNetwork | null = null;
+
+const heardNetwork = (event: Event) => {
+  const next = (event as CustomEvent<PocketNetwork | null>).detail;
+  if (typeof next?.mobileAllowed !== "boolean" || typeof next.onMobile !== "boolean") return;
+  if (network?.mobileAllowed === next.mobileAllowed && network.onMobile === next.onMobile) return;
+  network = next;
+  for (const listener of listeners) listener();
+};
+
+const heard = (event: Event) => {
+  const next = (event as CustomEvent<unknown>).detail;
+  if (!Array.isArray(next)) return;
+  titles = next as PocketTitle[];
+  for (const listener of listeners) listener();
+};
+
+/** Asks the app what it keeps. A browser, and an account the app keeps nothing for, never gets an answer. */
+export function listenToPocket(): () => void {
+  if (!insideApp()) return () => undefined;
+  window.addEventListener(EVENT, heard);
+  window.addEventListener(NETWORK_EVENT, heardNetwork);
+  tellApp({ type: "pocket" });
+  return () => {
+    window.removeEventListener(EVENT, heard);
+    window.removeEventListener(NETWORK_EVENT, heardNetwork);
+    titles = null;
+    network = null;
+  };
+}
+
+const pad = (value: number) => String(value).padStart(2, "0");
+/** A title in a list under its show; `whole` names the show too. */
+export const pocketName = (title: PocketTitle, whole = false): string =>
+  title.show && title.season !== undefined && title.episode !== undefined
+    ? `${whole ? `${title.show} · ` : ""}S${pad(title.season)}E${pad(title.episode)} · ${title.name}` : title.name;
+
+/** What the app keeps, null where films are saved the browser's way. */
+export const pocketTitles = (): readonly PocketTitle[] | null => titles;
+
+export function usePocket(): readonly PocketTitle[] | null {
+  return useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, pocketTitles, pocketTitles);
+}
+
+const pocketNetwork = (): PocketNetwork | null => network;
+
+export function usePocketNetwork(): PocketNetwork | null {
+  return useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, pocketNetwork, pocketNetwork);
+}
+
+export function allowMobileData(allowed: boolean): void {
+  tellApp({ type: "mobile", allowed });
+}
+
+export function pocketTitleOf(
+  titles: readonly PocketTitle[] | null,
+  target: PocketTarget,
+): PocketTitle | undefined {
+  if (!titles) return undefined;
+  if ("path" in target) {
+    const path = serverPath(target.path);
+    return titles.find((title) => title.path === path);
+  }
+  if (!target.id) return undefined;
+  return titles.find((title) =>
+    title.titleType === target.type
+    && title.titleId === target.id
+    && title.season === target.season
+    && title.episode === target.episode);
+}
+
+export const isComing = (title: PocketTitle): boolean => title.state !== "ready" && title.state !== "failed";
+
+/** Whether a title is here or on its way; one that failed may be asked for again. */
+export const isKept = (titles: readonly PocketTitle[] | null, target: PocketTarget): boolean => {
+  const title = pocketTitleOf(titles, target);
+  return title !== undefined && title.state !== "failed";
+};
+
+/** Whether the server's file has a copy in this device that the open page can play. */
+export const isHere = (path: string): boolean => deviceAnswers() && pocketTitleOf(titles, { path })?.state === "ready";
+
+/** Changes when a film comes into the device or leaves it, for the rows an open page has read already. */
+export const useHere = (): string => {
+  const kept = usePocket();
+  return deviceAnswers() ? (kept ?? []).filter((title) => title.state === "ready").map((title) => title.id).join() : "";
+};
+/** A row of the server, or one of a film that has not been removed from the device since. */
+export const stillHere = (stream: Stream): boolean => !titles || !isDeviceStream(stream) || isHere(stream.localPath ?? "");
+
+const titlesOf = (titles: readonly PocketTitle[], target: PocketTarget): PocketTitle[] => {
+  if ("path" in target && target.files !== undefined) {
+    const path = serverPath(target.path);
+    return titles.filter((title) => title.path === path || title.path.startsWith(`${path}/`));
+  }
+  const title = pocketTitleOf(titles, target);
+  return title ? [title] : [];
+};
+
+/** One rule for every save-to-device control: save, wait, or remove. */
+export function pocketSaveAction(
+  titles: readonly PocketTitle[] | null,
+  requested: PocketTarget | readonly PocketTarget[],
+): PocketSaveAction {
+  const targets = [requested].flat() as readonly PocketTarget[];
+  if (!titles || !targets.length) return { kind: "save" };
+  const found = targets.map((target) => titlesOf(titles, target));
+  const matches = found.flat();
+  if (matches.some(isComing)) {
+    return { kind: "saving", titles: matches };
+  }
+  const whole = targets.every((target, at) => found[at]!.length >= ("path" in target && target.files ? target.files : 1));
+  if (whole && matches.every((title) => title.state === "ready")) {
+    return { kind: "remove", titles: matches };
+  }
+  return { kind: "save" };
+}
+
+export async function removePocketTitles(
+  titles: readonly PocketTitle[],
+  confirmation?: { text: string; action?: string },
+): Promise<boolean> {
+  if (!titles.length) return false;
+  const asked = confirmation ?? (titles.length === 1 && titles[0]!.state === "ready"
+    ? { text: t("downloads.pocket.removeConfirm", { title: pocketName(titles[0]!, true) }), action: t("common.remove") }
+    : titles.length > 1
+      ? { text: t("downloads.pocket.removeAllConfirm", { count: titles.length }), action: t("common.remove") }
+      : undefined);
+  if (asked && !await askConfirm(asked.text, asked.action ?? t("common.remove"))) return false;
+  dropFromPocket(titles.map((title) => title.id));
+  return true;
+}
+
+export async function runPocketAction(
+  titles: readonly PocketTitle[] | null,
+  requested: PocketTarget | readonly PocketTarget[],
+  save: () => Promise<boolean> | boolean,
+  confirmation?: { text: string; action?: string },
+): Promise<boolean> {
+  const action = pocketSaveAction(titles, requested);
+  if (action.kind === "saving") return false;
+  if (action.kind === "remove") return removePocketTitles(action.titles, confirmation);
+  return save();
+}
+
+export function keepInPocket(titles: readonly KeepRequest[]): void {
+  tellApp({ type: "keep", titles: [...titles] });
+}
+
+/** Asks again for titles that failed, each the way it was asked for the first time. */
+export function retryInPocket(paths: readonly string[]): void {
+  keepInPocket(paths.map((path) => ({ kind: "library", path })));
+}
+
+export function dropFromPocket(ids: string | readonly string[]): void {
+  tellApp({ type: "drop", ids: Array.isArray(ids) ? [...ids] : [ids] });
+}
+
+/** Takes titles out of the queue. The app leaves alone what got ready meanwhile: that one belongs to the library. */
+export async function cancelPocketTitles(titles: readonly PocketTitle[], confirmation?: { text: string; action: string }): Promise<void> {
+  if (!titles.length || confirmation && !await askConfirm(confirmation.text, confirmation.action)) return;
+  tellApp({ type: "drop", ids: titles.map((title) => title.id), unfinished: true });
+}
+
+export function catalogueKeepRequest(
+  title: {
+    type: "movie" | "series";
+    id?: string;
+    videoId?: string;
+    title: string;
+    year?: number;
+    season?: number;
+    episode?: number;
+    episodeTitle?: string;
+    poster?: string;
+    background?: string;
+  },
+  source: { sourceId: string } | { profile: KeepProfile },
+): CatalogueKeepRequest {
+  return {
+    kind: "catalogue",
+    type: title.type,
+    ...(title.id ? { id: title.id } : {}),
+    ...(title.videoId ? { videoId: title.videoId } : {}),
+    title: title.title,
+    ...(title.year !== undefined ? { year: title.year } : {}),
+    ...(title.season !== undefined ? { season: title.season } : {}),
+    ...(title.episode !== undefined ? { episode: title.episode } : {}),
+    ...(title.episodeTitle ? { episodeTitle: title.episodeTitle } : {}),
+    ...(title.poster ? { poster: title.poster } : {}),
+    ...(title.background ? { background: title.background } : {}),
+    ...source,
+  };
+}
+
+export function readSavePlace(deviceAvailable: boolean, serverAvailable: boolean): SavePlace {
+  if (!deviceAvailable) return "server";
+  if (!serverAvailable) return "device";
+  try {
+    return window.localStorage.getItem(SAVE_PLACE_KEY) === "server" ? "server" : "device";
+  } catch {
+    return "device";
+  }
+}
+
+export function rememberSavePlace(place: SavePlace): void {
+  try { window.localStorage.setItem(SAVE_PLACE_KEY, place); }
+  catch { /* a convenience only */ }
+}

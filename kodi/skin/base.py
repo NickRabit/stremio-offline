@@ -303,3 +303,18 @@ def stop_at_ends(xml):
             if not [step for step in control.findall(way) if not step.get("condition")]:
                 ElementTree.SubElement(control, way).text = "noop"
     return '<?xml version="1.0" encoding="UTF-8"?>\n%s\n' % ElementTree.tostring(page, "unicode")
+
+
+def scan(left, top, width, lead, lines, prop):
+    """A picture to scan with the code to type under it, as on the web: what to do, the picture, the code. `lead` takes
+    up to `lines` lines. Returns it with where the rest goes on; `prop` gives the name of a window property."""
+    middle, centre = left + width // 2, "<align>center</align>"
+    parts = ('<control type="textbox"><left>%d</left><top>%d</top><width>%d</width><height>%d</height><font>font12</font><textcolor>%s</textcolor>%s'
+             '<label>%s</label></control>') % (left, top, width, lines * 32 + 8, MUTED, centre, lead)
+    top += lines * 32 + 16
+    parts += image(middle - 120, top, 240, 240, "$INFO[Window.Property(%s)]" % prop("picture"), "<aspectratio>keep</aspectratio>")
+    known = "<visible>!String.IsEmpty(Window.Property(%s))</visible>" % prop("code")
+    top += 256
+    parts += image(middle - 200, top, 400, 76, "round.png", known, tint("FF0B1018", 16)) + image(middle - 200, top, 400, 76, "round-line.png", known, tint(LINE, 16))
+    parts += label(middle - 200, top, 400, 76, "font45_title", TEXT, "$INFO[Window.Property(%s)]" % prop("code"), centre + "<aligny>center</aligny>")
+    return parts, top + 88

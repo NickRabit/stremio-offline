@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { api, ApiError } from "./api";
+import { DEVICE_ROOT } from "./device-library";
 import { setLocale } from "./i18n";
 import type { SearchClusterView, SearchSnapshot, SearchSourceClass, SearchStartBody } from "./types";
 import { useSearchEverywhere, type SearchEverywhereController } from "./useSearchEverywhere";
@@ -116,6 +117,43 @@ afterEach(() => {
   visibility("visible");
   vi.useRealTimers();
   vi.restoreAllMocks();
+});
+
+describe("the films of this device", () => {
+  const shelf: Record<string, string> = { alien: "Alien", heat: "Heat" };
+  beforeEach(() => {
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: {
+      stremioOffline: { postMessage: () => undefined }, stremioPocket: { postMessage: async () => ({ status: 404, body: "{}" }) },
+    } } });
+    vi.spyOn(api, "browse").mockImplementation(async (asked) => {
+      const name = shelf[asked?.query ?? ""];
+      return { path: "", items: name ? [{ kind: "file", path: `${DEVICE_ROOT}/${name}.mp4`, label: name, size: 1, titleType: "movie", titleId: `tt-${name}` }] : [], total: name ? 1 : 0 } as never;
+    });
+  });
+  afterEach(() => { Reflect.deleteProperty(window, "webkit"); vi.unstubAllGlobals(); });
+  const titles = () => current.snapshot?.clusters.map((entry) => entry.title) ?? [];
+
+  it("never stand among the results of another search", async () => {
+    let fail = (_error: unknown) => undefined as void;
+    vi.spyOn(api, "searchEverywhereStart")
+      .mockResolvedValueOnce({ id: "one", snapshot: snapshot({ state: "complete", clusters: [cluster("prometheus")] }) })
+      .mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    await render();
+    await submit("alien");
+    await flush();
+    expect(titles()).toEqual(["Alien", "PROMETHEUS"]);
+
+    await submit("heat");
+    await flush();
+    expect(titles()).toEqual(["Alien", "PROMETHEUS"]);
+    expect(current.previousQuery).toBe(true);
+
+    await act(async () => { fail(new ApiError("away", 503)); });
+    await advance(0);
+    expect(titles()).toEqual(["Heat"]);
+    expect(current.previousQuery).toBe(false);
+  });
 });
 
 describe("useSearchEverywhere", () => {

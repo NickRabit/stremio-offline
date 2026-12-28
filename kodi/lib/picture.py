@@ -1,5 +1,7 @@
 """Small PNG pictures made on the spot: the QR code of the sign-in and flat shapes for the skin."""
 
+import hashlib
+import os
 import struct
 import zlib
 
@@ -118,3 +120,15 @@ def qr_png(text, scale=10):
         return (0, 0, 0, 255) if dark else (255, 255, 255, 255)
 
     return png(side * scale, side * scale, pixel)
+
+
+def qr_file(folder, text):
+    """The code as a file for the skin, or "" when the text is too long. Kodi keeps pictures by their name, so each text has its own."""
+    path = os.path.join(folder, "scan-%s.png" % hashlib.sha256(text.encode()).hexdigest()[:8])
+    if not os.path.exists(path):
+        made = qr_png(text)
+        if not made:
+            return ""
+        with open(path, "wb") as file:
+            file.write(made)
+    return path

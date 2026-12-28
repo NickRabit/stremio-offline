@@ -4,7 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { api } from "./api";
 import { Downloads } from "./DownloadsPage";
 import { setLocale, t } from "./i18n";
-import type { Download, DownloadBulkResponse, DownloadWindowState, DownloadsViewPrefs } from "./types";
+import { listenToPocket } from "./pocket";
+import type { DeviceTransfer, Download, DownloadBulkResponse, DownloadWindowState, DownloadsViewPrefs } from "./types";
 
 const prefs: DownloadsViewPrefs = {
   sort: "order",
@@ -71,6 +72,7 @@ type RenderOptions = {
   onOpenSettings?: () => void;
   onPrefs?: (next: DownloadsViewPrefs) => void;
   prefs?: DownloadsViewPrefs;
+  transfers?: DeviceTransfer[];
 };
 
 const renderDownloads = async (jobs: Download[], options: RenderOptions = {}) => {
@@ -80,7 +82,8 @@ const renderDownloads = async (jobs: Download[], options: RenderOptions = {}) =>
       jobs={jobs}
       known={options.known}
       failed={options.failed}
-      deviceTransfers={[]}
+      deviceTransfers={options.transfers ?? []}
+      userId="me"
       libraries={[]}
       halt={null}
       queueWindow={options.window ?? null}
@@ -109,6 +112,25 @@ const changeInput = async (input: HTMLInputElement, value: string) => {
     input.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };
+
+describe("Downloads in the phone app", () => {
+  it("leaves out what the server says about this account's films in the app", async () => {
+    const transfer = (id: string, more: Partial<DeviceTransfer> = {}): DeviceTransfer => ({
+      id, userId: "me", filename: `${id}.mp4`, source: "library", state: "completed", sent: 1, speed: 0, startedAt: "2026-12-28T00:00:00.000Z", ...more,
+    });
+    const transfers = [transfer("mine", { app: true }), transfer("browser"), transfer("theirs", { app: true, userId: "you" })];
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    const stop = listenToPocket();
+    await renderDownloads([], { transfers });
+    expect(host.querySelectorAll("#dl-device .dl-row")).toHaveLength(3);
+    act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: [] })); });
+    expect([...host.querySelectorAll("#dl-device .dl-row")].map((item) => item.textContent)).toEqual([
+      expect.stringContaining("browser"), expect.stringContaining("theirs"),
+    ]);
+    stop();
+    vi.unstubAllGlobals();
+  });
+});
 
 describe("Downloads before the queue is known", () => {
   it("offers another try once the read failed instead of loading for ever", async () => {

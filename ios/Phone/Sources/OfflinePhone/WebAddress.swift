@@ -27,7 +27,7 @@ public enum WebAddress {
         return path.starts(with: prefix)
     }
 
-    private static func query(_ target: Target) -> String {
+    public static func query(_ target: Target) -> String {
         var pairs: [(String, String)]
         switch target {
         case .page(let page):

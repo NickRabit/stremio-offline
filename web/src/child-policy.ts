@@ -1,6 +1,13 @@
 export interface ChildSession {
   child: boolean;
   catalogue: boolean;
+  pocket?: boolean;
+}
+
+/** An account that is shown Home and the library alone: a child's, and the one the phone app answers for
+ *  from its own storage, where nothing but the saved titles can be reached. */
+export function narrowSession(session: { child?: boolean; pocket?: boolean } | null | undefined): boolean {
+  return session?.child === true || session?.pocket === true;
 }
 
 type Rule = { method: string; pattern: RegExp };
@@ -49,6 +56,9 @@ const REFUSED_WITHOUT_CATALOGUE: readonly Rule[] = [
   rule("", /^\/api\/follows(?:\/|$)/),
 ];
 
+/** What the phone app keeps with a saved title. */
+const KEPT_ON_THE_PHONE = /^\/api\/meta\/[^/]+\/[^/]+(?:\/extras)?$/;
+
 let session: ChildSession | null = null;
 
 /** The session the request layer reads. Set whenever the shell learns or loses its session. */
@@ -62,7 +72,8 @@ export function childSession(): ChildSession | null {
 
 /** Whether a child client must not send this request. `path` is the URL path with the `/api`
  *  prefix, without a query. */
-export function childRefuses(method: string, path: string, catalogue: boolean): boolean {
+export function childRefuses(method: string, path: string, catalogue: boolean, pocket = false): boolean {
+  if (pocket && method.toUpperCase() === "GET" && KEPT_ON_THE_PHONE.test(path)) return false;
   const allMethods = (rules: readonly Rule[]) => rules.some((entry) =>
     (entry.method === "" || entry.method === method.toUpperCase()) && entry.pattern.test(path));
   return allMethods(REFUSED_FOR_CHILD) || (!catalogue && allMethods(REFUSED_WITHOUT_CATALOGUE));

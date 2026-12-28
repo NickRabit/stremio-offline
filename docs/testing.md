@@ -465,6 +465,18 @@ Screenshot baselines are refreshed through a separate manually triggered
 workflow that regenerates them in the container and pushes the result to the
 pull request branch, so updating them is not a local-environment chore.
 
+### Apple apps
+
+`.github/workflows/apple.yml` runs when `apple-core`, `apple-tv` or `ios` changes, on GitHub's
+machine with the newest Xcode. It runs `swift test` in `apple-core` and in `ios/Phone`, and builds
+both apps with `scripts/testflight.sh ios|tvos archive`, the same way as for
+[TestFlight](apple-testflight.md) but without a signature or an account. The pages in the apps
+have no tests of their own; they are walked in the simulator. `ci.yml` checks on every pull
+request that the texts, colours and icons still match the web and Android TV.
+
+A release tag starts `testflight.yml`, which sends the apps to TestFlight. Without the Apple
+secrets it passes and sends nothing.
+
 ### Android and release scheduling
 
 Android CI runs packaging (`assembleDebug assembleRelease`, including R8) beside

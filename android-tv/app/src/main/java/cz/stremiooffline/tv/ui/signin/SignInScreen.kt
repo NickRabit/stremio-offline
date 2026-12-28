@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,9 +20,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.focus.focusProperties
-import cz.stremiooffline.tv.ui.components.QrCode
+import cz.stremiooffline.tv.ui.components.ScanBlock
+import cz.stremiooffline.tv.ui.components.ScanNote
 import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.Alignment
@@ -49,6 +53,7 @@ import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.TvTextField
 import cz.stremiooffline.tv.ui.theme.Tokens
 import cz.stremiooffline.tv.ui.theme.appBackground
+import kotlinx.coroutines.android.awaitFrame
 
 private const val DefaultAddress = "http://"
 
@@ -111,8 +116,7 @@ fun SignInScreen(
   val pairingShown = state.pairing !is PairingState.Idle
   val wasPairing = remember { mutableStateOf(false) }
   LaunchedEffect(pairingShown) {
-    if (pairingShown) pairingCancelFocus.requestFocus()
-    else if (wasPairing.value) phoneFocus.requestFocus()
+    if (!pairingShown && wasPairing.value) phoneFocus.requestFocus()
     wasPairing.value = pairingShown
   }
   // Retry disappears the moment a failed pairing starts again; focus stays in the panel on Cancel
@@ -162,25 +166,32 @@ fun SignInScreen(
       )
       Text(
         stringResource(
-          if (state.mode == SignInMode.AddAccount) R.string.auth_add_account else R.string.tv_connect_title,
+          when {
+            pairingShown -> R.string.pair_phone
+            state.mode == SignInMode.AddAccount -> R.string.auth_add_account
+            else -> R.string.tv_connect_title
+          },
         ),
         color = Tokens.Text,
         fontSize = 23.sp,
         fontWeight = FontWeight.ExtraBold,
         letterSpacing = (-0.6).sp,
       )
-      TvTextField(
-        label = stringResource(R.string.tv_server_address),
-        value = state.server,
-        onValueChange = viewModel::onServerChange,
-        keyboardType = KeyboardType.Uri,
-        surfaceRequester = addressFocus,
-        onFocusLost = {
-          if (state.check !is ServerCheck.Found) pendingFocus.value = usernameFocus
-          viewModel.checkServer()
-        },
-        testTag = TagAddress,
-      ) { ServerStatusLine(state.check) }
+      // The code takes the room of the form it stands in for.
+      if (!pairingShown) {
+        TvTextField(
+          label = stringResource(R.string.tv_server_address),
+          value = state.server,
+          onValueChange = viewModel::onServerChange,
+          keyboardType = KeyboardType.Uri,
+          surfaceRequester = addressFocus,
+          onFocusLost = {
+            if (state.check !is ServerCheck.Found) pendingFocus.value = usernameFocus
+            viewModel.checkServer()
+          },
+          testTag = TagAddress,
+        ) { ServerStatusLine(state.check) }
+      }
 
       if (state.pairing is PairingState.Idle) {
         if (state.challenge != null) {
@@ -338,41 +349,27 @@ private fun PairingPanel(
   onCancel: () -> Unit,
   onRetry: () -> Unit,
 ) {
-  Text(
-    stringResource(R.string.pair_phone),
-    color = Tokens.Text,
-    fontSize = 15.sp,
-    fontWeight = FontWeight.Bold,
-  )
+  // The form this stands in for took the focus with it. Android would give it to Cancel before the button listens, and it
+  // would not show that it is chosen.
+  var drawn by remember { mutableStateOf(false) }
+  LaunchedEffect(Unit) {
+    awaitFrame()
+    drawn = true
+    awaitFrame()
+    runCatching { cancelFocus.requestFocus() }
+  }
   when (state) {
     PairingState.Idle -> Unit
     PairingState.Starting -> Text(stringResource(R.string.common_loading), color = Tokens.Muted, fontSize = 11.sp)
-    is PairingState.Waiting -> Row(
-      horizontalArrangement = Arrangement.spacedBy(18.dp),
-      verticalAlignment = Alignment.CenterVertically,
+    is PairingState.Waiting -> ScanBlock(
+      lead = stringResource(R.string.pair_instructions),
+      link = state.link,
+      code = state.code.chunked(4).joinToString(" "),
+      pictureTag = TagPairQr,
+      codeTag = TagPairCode,
     ) {
-      Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Text(
-          state.code.chunked(4).joinToString(" "),
-          modifier = Modifier.testTag(TagPairCode),
-          color = Tokens.Text,
-          fontSize = 30.sp,
-          fontFamily = FontFamily.Monospace,
-          fontWeight = FontWeight.ExtraBold,
-          letterSpacing = 3.sp,
-          maxLines = 1,
-        )
-        Text(stringResource(R.string.pair_expires, state.expiresIn.toString()), color = Tokens.Muted, fontSize = 9.5.sp)
-        state.banSeconds?.let {
-          Text(
-            stringResource(R.string.err_sign_in_banned, it.toString()),
-            color = Tokens.Red,
-            fontSize = 10.sp,
-            lineHeight = 14.sp,
-          )
-        }
-      }
-      if (state.link.isNotBlank()) QrCode(state.link, Modifier.size(112.dp).testTag(TagPairQr))
+      ScanNote(stringResource(R.string.pair_expires, state.expiresIn.toString()))
+      state.banSeconds?.let { ScanNote(stringResource(R.string.err_sign_in_banned, it.toString()), Tokens.Red) }
     }
     is PairingState.Failed -> Text(
       if (state.error.failure == PairingFailure.SourceBanned && state.error.seconds != null) {
@@ -387,17 +384,11 @@ private fun PairingPanel(
       lineHeight = 14.sp,
     )
   }
-  Text(
-    stringResource(R.string.pair_instructions),
-    color = Tokens.Muted,
-    fontSize = 10.sp,
-    lineHeight = 15.sp,
-  )
-  Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+  Row(horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally), modifier = Modifier.fillMaxWidth()) {
     FocusButton(
       text = stringResource(R.string.common_cancel),
       onClick = onCancel,
-      modifier = Modifier.focusRequester(cancelFocus).testTag(TagPairCancel),
+      modifier = Modifier.focusRequester(cancelFocus).focusProperties { canFocus = drawn }.testTag(TagPairCancel),
     )
     if (state is PairingState.Failed) {
       FocusButton(

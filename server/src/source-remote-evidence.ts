@@ -72,7 +72,7 @@ export function remoteSourceEvidence(input: {
     providerKey,
     providerClass: "remote",
     sourceKind: "mediaServerOriginal",
-    capabilities: ["downloadToLibrary"],
+    capabilities: ["downloadToLibrary", "downloadToDevice"],
     providerResponseIndex: input.providerResponseIndex,
     available: true,
     facts: {

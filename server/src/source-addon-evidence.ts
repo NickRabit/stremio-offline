@@ -341,7 +341,7 @@ export function listedAddonSourceEvidence(
     providerKey: input.providerKey,
     providerClass: "addon",
     sourceKind: identity.kind,
-    capabilities: ["downloadToLibrary"],
+    capabilities: ["downloadToLibrary", "downloadToDevice"],
     providerResponseIndex: input.providerResponseIndex,
     available: input.available,
     facts,

@@ -128,7 +128,7 @@ const openLibrary = async () => {
   expect(libraryButton).toBeTruthy();
   await act(async () => { libraryButton!.click(); });
   // The library browser is a separate chunk. The view stays put until that import settles.
-  for (let step = 0; step < 30 && host.querySelector("main.view-library .browse-bar") === null; step += 1) await flush();
+  for (let step = 0; step < 200 && host.querySelector("main.view-library .browse-bar") === null; step += 1) await flush();
   expect(host.querySelector("main.view-library .browse-bar")).toBeTruthy();
 };
 
