@@ -487,6 +487,41 @@ import XCTest
         XCTAssertTrue(back.keeper === keeper)
     }
 
+    func testAStartWaitsLongerForASlowServerThanForASilentOne() async throws {
+        final class Idle: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] { [:] }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let kept = PocketStore(folder, server: base, account: "1")
+        var title = PocketTitle(path: "Films/Sintel.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title.state = .ready
+        _ = try kept.prepare(title.id)
+        try Data(count: 10).write(to: kept.file(title))
+        kept.put(title)
+        saved("a")
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "1"]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        for (held, back) in [("GET /api/status", false), ("GET /api/auth/me", true)] {
+            let made = Entrance(store: store, choices: MemoryChoices(["server": base, "pocket": "1"]), language: "en", pockets: { client, account in
+                PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account), carrier: Idle(), look: { _ in nil }, room: { 0 })
+            }) { [self] address in Client(address, transport: server, store: store) }
+            made.patience = (.milliseconds(20), .seconds(1))
+            server.hold(held)
+            let opening = Task { await made.open() }
+            try await Task.sleep(for: .milliseconds(200))
+            if back { guard case .opening = made.place else { return XCTFail("a slow server is waited for") } }
+            await until("the device's films are open") { if case .inside(let session) = made.place { session.pocket } else { false } }
+            guard case .inside(let session) = made.place else { return }
+            XCTAssertEqual(session.serverIsBack, back)
+            server.release(held)
+            await opening.value
+        }
+    }
+
     func testLeavingAddAccountAtEveryStepRestoresAWorkingSession() async throws {
         let (made, _) = entrance(server: base)
         let original = try await prepareInside(made)

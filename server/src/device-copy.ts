@@ -13,7 +13,7 @@ export interface DeviceCopyText {
 
 export interface DeviceCopyAudio {
   index: number;
-  codec: "aac" | "mp3";
+  codec: "aac";
   channels?: number;
   language?: string;
   title?: string;
@@ -22,7 +22,7 @@ export interface DeviceCopyAudio {
 export type DeviceCopyPlan =
   | { fit: "no" }
   | { fit: "original" }
-  | { fit: "convert"; args: string[]; texts: DeviceCopyText[]; audio?: DeviceCopyAudio };
+  | { fit: "convert"; args: string[]; texts: DeviceCopyText[]; sounds: DeviceCopyAudio[] };
 
 export interface DeviceCopyOptions {
   audioLanguage?: string;
@@ -90,6 +90,9 @@ export class DeviceConversionLimiter {
     });
   }
 
+  get full(): boolean { return this.active.size >= this.limit; }
+  get waited(): boolean { return this.waiting.length > 0; }
+
   private next(): void {
     if (!this.waiting.length || this.active.size >= this.limit) return;
     const waiter = this.waiting.shift()!;
@@ -150,50 +153,61 @@ export const deviceCopyTexts = (info: MediaInfo): DeviceCopyText[] =>
 
 const audioFor = (track: Track): DeviceCopyAudio => ({
   index: track.index,
-  codec: track.codec === "mp3" ? "mp3" : "aac",
-  ...(track.channels !== undefined ? { channels: track.channels } : {}),
+  codec: "aac",
+  ...(copiedAudio(track) ? { channels: track.channels } : { channels: track.channels !== undefined && track.channels >= 1 && track.channels <= 2 ? 2 : 6 }),
   ...(track.language ? { language: track.language } : {}),
   ...(track.title ? { title: track.title } : {}),
 });
 
-const wantedAudio = (info: MediaInfo, options: DeviceCopyOptions): Track | undefined => {
-  const index = Math.max(0, pickByLanguage(info.audioTracks, options.audioLanguage, options.secondAudioLanguage ?? "en"));
-  return info.audioTracks[index];
+/** The sound a person would hear, then their second language and English, so that the copy can still be switched. */
+const wantedAudio = (info: MediaInfo, options: DeviceCopyOptions): Track[] => {
+  const second = options.secondAudioLanguage ?? "en";
+  const first = info.audioTracks[Math.max(0, pickByLanguage(info.audioTracks, options.audioLanguage, second))];
+  if (!first || info.variant) return first ? [first] : [];
+  const more = [second, "en"]
+    .filter((language) => language !== first.language)
+    .map((language) => info.audioTracks.find((track) => track.language === language));
+  return [...new Set([first, ...more.filter((track) => track !== undefined)])];
 };
 
 const copiedAudio = (track: Track): boolean =>
   track.codec === "aac"
   && track.channels !== undefined && track.channels >= 1 && track.channels <= 6;
 
+const STEREO_KBPS = 160;
+const SURROUND_KBPS = 448;
+
 const inTransportStream = (container: Container): boolean => container === "mpegts" || container === "hls";
 
-const audioArgs = (track: Track, copied: boolean, container: Container): string[] => {
-  if (copied) {
-    return inTransportStream(container)
-      ? ["-c:a", "copy", "-bsf:a", "aac_adtstoasc"]
-      : ["-c:a", "copy"];
+const audioArgs = (track: Track, output: number, container: Container): string[] => {
+  if (copiedAudio(track)) {
+    return [`-c:a:${output}`, "copy", ...(inTransportStream(container) ? [`-bsf:a:${output}`, "aac_adtstoasc"] : [])];
   }
+  const encoded = [`-c:a:${output}`, "aac", `-ar:a:${output}`, "48000"];
   if (track.channels !== undefined && track.channels >= 1 && track.channels <= 2) {
-    return ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k"];
+    return [...encoded, `-ac:a:${output}`, "2", `-b:a:${output}`, `${STEREO_KBPS}k`];
   }
-  return ["-c:a", "aac", "-ar", "48000", "-af", "aformat=channel_layouts=5.1", "-b:a", "448k"];
+  return [...encoded, `-filter:a:${output}`, "aformat=channel_layouts=5.1", `-b:a:${output}`, `${SURROUND_KBPS}k`];
 };
 
 const conversionArgs = (
   info: MediaInfo,
   container: Container,
-  track: Track | undefined,
+  tracks: Track[],
   texts: DeviceCopyText[],
 ): string[] => {
   const args = ["-map", info.variant ? `0:${info.variant.video}` : "0:v:0"];
-  if (track) {
+  for (const track of tracks) {
     const source = info.variant ? (info.variant.audio === undefined ? undefined : `0:${info.variant.audio}`) : `0:a:${track.index}`;
     if (source) args.push("-map", source);
   }
   args.push("-c:v", "copy");
   if (info.video?.codec === "hevc") args.push("-tag:v", "hvc1");
   if (info.video?.codec === "hevc" || dolbyVisionUnits(info)) args.push("-bsf:v", DOLBY_VISION_UNITS_FILTER);
-  if (track) args.push(...audioArgs(track, copiedAudio(track), container));
+  for (const [output, track] of tracks.entries()) {
+    args.push(...audioArgs(track, output, container));
+    if (tracks.length > 1) args.push(`-disposition:a:${output}`, output ? "0" : "default");
+  }
   for (const [output, text] of texts.entries()) {
     args.push("-map", `0:s:${text.index}`, "-c:s", `mov_text`);
     if (text.lang) args.push(`-metadata:s:s:${output}`, `language=${text.lang}`);
@@ -201,7 +215,7 @@ const conversionArgs = (
   }
   // Sound copied out of a transport stream describes itself only once it flows: a header written before it
   // has none. Elsewhere the header goes first, as FFmpeg would put a box into it that Apple's player refuses.
-  const late = track !== undefined && copiedAudio(track) && inTransportStream(container);
+  const late = inTransportStream(container) && tracks.some(copiedAudio);
   args.push(
     "-map_metadata", "-1", "-map_chapters", "-1", "-dn",
     "-avoid_negative_ts", "make_zero", "-max_muxing_queue_size", "4096",
@@ -215,7 +229,8 @@ export function deviceCopyPlan(info: MediaInfo, options: DeviceCopyOptions = {})
   const container = containerOf(info);
   if (!container || container === "hls" && !options.playlist || !playableVideo(info)) return { fit: "no" };
 
-  const track = wantedAudio(info, options);
+  const tracks = wantedAudio(info, options);
+  const [track] = tracks;
   const direct = container === "mp4" && (
     info.video?.codec === "h264"
     || (info.video?.codec === "hevc" && info.video.codecTag?.toLowerCase() !== "hev1")
@@ -229,17 +244,7 @@ export function deviceCopyPlan(info: MediaInfo, options: DeviceCopyOptions = {})
   }
 
   const texts = deviceCopyTexts(info);
-  const audio = track ? audioFor(track) : undefined;
-  if (track && !copiedAudio(track)) {
-    audio!.codec = "aac";
-    audio!.channels = track.channels !== undefined && track.channels >= 1 && track.channels <= 2 ? 2 : 6;
-  }
-  return {
-    fit: "convert",
-    args: conversionArgs(info, container, track, texts),
-    texts,
-    ...(audio ? { audio } : {}),
-  };
+  return { fit: "convert", args: conversionArgs(info, container, tracks, texts), texts, sounds: tracks.map(audioFor) };
 }
 
 const demuxer = (info: MediaInfo): string | undefined => {
@@ -273,37 +278,53 @@ export function deviceCopyFilename(filename: string, plan: Pick<DeviceCopyPlan, 
   return plan.fit === "convert" ? `${filename.slice(0, filename.length - path.extname(filename).length)}.mp4` : filename;
 }
 
+/**
+ * A length the finished copy stays under, close above what it takes. The system only goes on with a broken
+ * transfer whose length it was told at its start, so the copy is filled up to it. Undefined where the source
+ * does not say enough. `loose` leaves out what the file claims about its own tracks.
+ */
+export function deviceCopyBound(info: MediaInfo, plan: DeviceCopyPlan, loose = false): number | undefined {
+  if (plan.fit !== "convert" || !info.size || !info.duration || containerOf(info) === "hls") return undefined;
+  const { duration, size } = info;
+  const kept = plan.sounds.map((sound) => info.audioTracks.find((track) => track.index === sound.index));
+  const copied = kept.filter((track) => track !== undefined).filter(copiedAudio);
+  const parts = [info.video?.bytes, ...copied.map((track) => track.bytes)];
+  const known = parts.every((bytes) => bytes !== undefined && bytes <= size) ? parts.reduce<number>((sum, bytes) => sum + bytes!, 0) : size;
+  const encoded = kept.filter((track) => !track || !copiedAudio(track))
+    .reduce((sum, track) => sum + (track?.channels !== undefined && track.channels <= 2 ? STEREO_KBPS : SURROUND_KBPS) * 125 * duration, 0);
+  const pictures = (info.video?.frameRate ?? 60) * duration;
+  const index = pictures * 24 + kept.length * 47 * duration * 16 + (2 + plan.texts.length + kept.length) * 500 * duration;
+  const base = loose ? Math.max(size, known) * 1.1 + encoded * 1.5 : known + encoded * 1.05;
+  return Math.ceil(base + index + (1 + plan.texts.length) * 1024 * 1024);
+}
+
 export function deviceCopySize(info: MediaInfo, plan: DeviceCopyPlan, sourceSize?: number): number | undefined {
-  if (plan.fit !== "convert" && typeof sourceSize === "number" && Number.isFinite(sourceSize) && sourceSize > 0) {
-    return sourceSize;
-  }
+  const bound = deviceCopyBound(info, plan);
+  if (bound !== undefined) return bound;
   if (typeof sourceSize === "number" && Number.isFinite(sourceSize) && sourceSize > 0) return Math.round(sourceSize);
   if (info.duration && info.bitrate) return Math.round(info.duration * info.bitrate / 8);
   return undefined;
 }
 
 export function deviceCopyPlayback(info: MediaInfo, plan: Exclude<DeviceCopyPlan, { fit: "no" }>): DeviceCopyPlayback {
-  const original = plan.fit === "original" ? info.audioTracks[0] : undefined;
-  const output = plan.fit === "convert" ? plan.audio : original;
-  const track: Track | undefined = output
-    ? {
-      index: 0,
-      codec: output.codec,
-      ...(output.channels !== undefined ? { channels: output.channels } : {}),
-      ...(output.language ? { language: output.language } : {}),
-      ...(output.title ? { title: output.title } : {}),
-    }
-    : undefined;
+  const sounds: Track[] = plan.fit === "convert" ? plan.sounds : info.audioTracks;
+  const tracks = sounds.map((sound, index): Track => ({
+    index,
+    codec: sound.codec,
+    ...(sound.channels !== undefined ? { channels: sound.channels } : {}),
+    ...(sound.language ? { language: sound.language } : {}),
+    ...(sound.title ? { title: sound.title } : {}),
+  }));
   return {
     mode: "direct",
     playlist: false,
     offset: 0,
     ...(info.duration !== undefined ? { duration: info.duration } : {}),
     ...(info.video?.codec ? { video: info.video.codec } : {}),
-    ...(track?.codec ? { audio: track.codec } : {}),
+    ...(tracks[0]?.codec ? { audio: tracks[0].codec } : {}),
     hardware: false,
     acceleration: false,
-    audioTracks: track ? [track] : [],
+    audioTracks: tracks,
     subtitleTracks: [],
     audioTrack: 0,
     subtitleTrack: null,

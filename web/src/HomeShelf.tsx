@@ -9,7 +9,7 @@ import { toCssPx } from "./ui-scale";
 import type { HomeRowState } from "./home-state";
 import type { BuiltinHomeRowId, HomeRowId } from "../../server/src/home";
 import type { TileShape } from "./types";
-import { useOmission } from "./home-omit";
+import { useArrival, useOmission } from "./home-omit";
 import { Carousel } from "./carousel";
 
 const TITLE: Record<BuiltinHomeRowId, Key> = {
@@ -62,6 +62,8 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   const omit = state !== undefined && (state.status === "ok" || (state.status === "loading" && state.settled === true)) && empty && !state.partial;
   const held = useRef<HTMLElement>(null);
   const gone = useOmission(omit, held);
+  const nothing = row === "because" && (!state || state.status === "idle" || state.items.length === 0);
+  useArrival(!nothing && !(omit && gone), held);
   // Watched on the card strip, not on the section: the section has observers of its own, and a
   // shelf restored from the cache may sit far below the screen.
   const strip = useRef<HTMLDivElement>(null);
@@ -153,7 +155,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   const catalogLink = onOpenCatalog && showAll("library.showAll", onOpenCatalog, t("home.openCatalog"));
   const head = (text: string) => <div className="subhead"><div className="home-head"><h3>{text}</h3></div>{catalogLink}</div>;
 
-  if (row === "because" && (!state || state.status === "idle" || state.items.length === 0)) return null;
+  if (nothing) return null;
   if (waiting) return <section className="home-row" data-row={row} ref={placeholder}>
     {head(title ?? row)}
     {skeleton}
@@ -173,7 +175,7 @@ export const HomeShelf = memo(function HomeShelf({ row, title, state, shape, act
   const partial = (stale && row !== "because") || (state.status !== "error" && state.partial === true);
   const mark = t(stale ? "home.rowFailed" : "home.partial");
 
-  return <section className="home-row" data-row={row}>
+  return <section className="home-row" data-row={row} ref={held}>
     <div className="subhead">
       <div className="home-head"><h3>{rowTitle}</h3>{row === "confirm" && state.total != null && <span className="count">{state.total}</span>}{partial && <button type="button" className="home-partial" title={mark} aria-label={mark} aria-expanded={explained} aria-controls={`home-partial-${row}`} onClick={() => setExplained((open) => !open)}><TriangleAlert aria-hidden="true"/></button>}</div>
       {onShuffle && <button className="home-shuffle" aria-label={t("home.shuffle")} title={t("home.shuffle")} onClick={onShuffle}><Shuffle/></button>}

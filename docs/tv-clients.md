@@ -108,7 +108,8 @@ says. It gets a column of its own once its pages are native. Until then these ar
 | Sign-in, second factor, accounts and PIN, bars and menus | Native, copied from the web |
 | Notifications from the server | Not yet. Web Push does not work inside an app, and Apple's push needs a paid developer account. The web on the Home Screen has them |
 | Saving a film or a backup to the device | Through the share sheet of the system |
-| Films without the server | Films, episodes, seasons and whole shows from the library and the catalogue, on the same pages as online, and a library of their own in Library, on Home, in search and among the sources. Tried on one iPhone, not yet on a real iPad. See [the pocket](ios-app-spec.md#the-pocket) |
+| Films without the server | Films, episodes, seasons and whole shows from the library, media servers and the catalogue, more at once, with a mark on the posters of what is in the device, on the same pages as online, and a library of their own in Library, on Home, in search and among the sources. Tried on one iPhone, not yet on a real iPad. See [the pocket](ios-app-spec.md#the-pocket) |
+| The next episodes of a show, or a whole list, by themselves | Yes, only here. The other clients have the server's own automatic downloads, which fill a library |
 | Updating itself | No [12] |
 
 ## Reasons

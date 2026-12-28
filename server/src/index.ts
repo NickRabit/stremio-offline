@@ -156,6 +156,7 @@ import { registerCatalogRoutes } from "./routes/catalog.js";
 import { registerContentRoutes } from "./routes/content.js";
 import { asyncRoute, viewerOf, type DevicePrincipal, type RouteContext } from "./routes/context.js";
 import { registerCurateRoutes } from "./routes/curate.js";
+import { registerDeviceNextRoutes } from "./routes/device-next.js";
 import { registerDeviceRoutes } from "./routes/device.js";
 import { registerDiagnosticsRoutes } from "./routes/diagnostics.js";
 import { AddonPlaybacks } from "./addon-playback.js";
@@ -2566,7 +2567,7 @@ const listLocalTitles = (viewer: Viewer): ReadonlyMap<string, string> => {
   }
   return new Map([...best].map(([titleKey, { key }]) => [titleKey, key]));
 };
-registerListRoutes(app, {
+const listRoutes = registerListRoutes(app, {
   ...routeContext,
   lists: listStore,
   localTitles: listLocalTitles,
@@ -3547,6 +3548,10 @@ const seriesIds = (metaId: string): string[] => {
   const identity = titleIdentity("series", metaId);
   return [identity.canonical, ...identity.aliases];
 };
+const filmIds = (metaId: string): string[] => {
+  const identity = titleIdentity("movie", metaId);
+  return [identity.canonical, ...identity.aliases];
+};
 const linkedTrackers = (userId: string) => (trackerAccountActive(userId) ? trackerLinks.providers(userId) : []);
 const trackerQueued = (userId: string): void => { if (!testInstance()) trackerWorker.kick(userId); };
 const personal = registerPersonalRoutes(app, { ...routeContext, attachBrowseMeta, cachedMeta, nestedHidden, dataOf, describeLibraryPath, libraryKey, libraryOfKey, libraryUnits: () => libraryUnits({ stale: true }), locateFileArtwork, locateFolderArtworkPair, markersOf, metaStore, posterOf, prefsOf, progressOf, scheduleFileArtwork, scheduleFolderArtwork, setLibraryFavorite, titleArtworkUrls: (key) => titleArtworkUrls(key), thumbUrl, updateData, updateDataLater, updateDataUnlessUnchanged, watchlistOf, titleStatusOf, wirePath, remotePersonal: mediaServerPersonal, authorityOf, watchHistoryEnabled: () => store.watchHistoryActive, titleIdentity, linkedTrackers, trackerQueued, trackerScrobble: (userId, report) => { if (!testInstance()) trackerScrobbler.report(userId, report); }, partyRecorder });
@@ -4475,6 +4480,7 @@ const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRi
   },
 });
 
+registerDeviceNextRoutes(app, { ...routeContext, cachedMeta, dataOf, filmIds, listTitles: listRoutes.titlesOf, localCopyForDevice, prefsOf, seriesIds });
 registerDeviceRoutes(app, {
   ...routeContext,
   stats,

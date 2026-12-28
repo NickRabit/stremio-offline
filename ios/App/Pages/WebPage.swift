@@ -36,6 +36,9 @@ final class WebBrowser: NSObject, ObservableObject {
     /// Where the web is, or was before a person or a row covered it.
     private(set) var activePage: Page
     @Published private(set) var shown = false
+    /// The page has not come to life for a while, though nobody says that the server is away.
+    @Published private(set) var slow = false
+    private var watch: Task<Void, Never>?
     /// What of the web lies over the whole page.
     @Published private(set) var cover: Cover?
 
@@ -219,6 +222,13 @@ final class WebBrowser: NSObject, ObservableObject {
         cover = nil
         folded = false
         processEnded = false
+        slow = false
+        watch?.cancel()
+        watch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self, !self.reported else { return }
+            self.slow = true
+        }
         webView.load(URLRequest(url: url))
     }
 
@@ -274,23 +284,31 @@ final class WebBrowser: NSObject, ObservableObject {
             scheme?.closed = foreign
         }
         switch type {
-        case "pocket", "drop", "mobile", "keep":
+        case "pocket", "drop", "mobile", "keep", "next", "nextOff", "list", "listOff":
             if foreign { return }
         default: break
         }
         switch type {
         case "session" where session.pocket:
-            (reported, shown) = (true, true)
+            (reported, shown, slow) = (true, true, false)
         case "pocket":
             tellPocket()
         case "drop":
             let ids = JSON(body["ids"]).items.compactMap(\.text)
-            session.keeper?.remove(ids, unfinished: body["unfinished"] as? Bool == true)
+            session.keeper?.drop(ids, unfinished: body["unfinished"] as? Bool == true)
         case "mobile":
             session.keeper?.allowMobile(body["allowed"] as? Bool == true)
         case "keep":
             guard let keeper = session.keeper else { return }
             keeper.keep(JSON(body["titles"]).items)
+        case "next":
+            session.keeper?.follow(JSON(body["show"]))
+        case "nextOff":
+            if let id = body["id"] as? String { session.keeper?.unfollow(id) }
+        case "list":
+            session.keeper?.keepList(JSON(body["list"]))
+        case "listOff":
+            if let id = body["id"] as? String { session.keeper?.dropList(id) }
         case "session":
             let account = body["account"] as? String
             let again = reported
@@ -301,6 +319,7 @@ final class WebBrowser: NSObject, ObservableObject {
                 session.take(webCookies: now)
                 reported = true
                 shown = true
+                slow = false
                 let signedOut = account == nil && !now.contains {
                     $0.name == Client.sessionCookie && !$0.value.isEmpty
                 }
@@ -334,7 +353,7 @@ final class WebBrowser: NSObject, ObservableObject {
     private func tellPocket() {
         guard !foreign, let keeper = session.keeper else { return }
         let words = withObservationTracking {
-            String(decoding: JSON.object(["titles": keeper.listed, "network": keeper.network]).data, as: UTF8.self)
+            String(decoding: JSON.object(["titles": keeper.listed, "network": keeper.network, "shows": keeper.followed, "lists": keeper.keptLists]).data, as: UTF8.self)
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, !self.pocketWaits else { return }
@@ -346,7 +365,9 @@ final class WebBrowser: NSObject, ObservableObject {
         }
         webView.callAsyncJavaScript(
             """
-            const { titles, network } = JSON.parse(words);
+            const { titles, network, shows, lists } = JSON.parse(words);
+            window.dispatchEvent(new CustomEvent("stremio-offline-pocket-lists", { detail: lists }));
+            window.dispatchEvent(new CustomEvent("stremio-offline-pocket-next", { detail: shows }));
             window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail: network }));
             window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles }));
             """,

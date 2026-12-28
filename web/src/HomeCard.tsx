@@ -1,5 +1,6 @@
 import { memo, useState } from "react";
 import { CirclePlay, Film, FolderOpen, HardDrive, Maximize2, MoreVertical, RotateCcw } from "lucide-react";
+import { HereMark, hereOf } from "./HereMark";
 import { TileArt } from "./TileArt";
 import { localeTag, t } from "./i18n";
 import { TileMenu } from "./tile-menu";
@@ -89,6 +90,7 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
     <div className="browse-frame">
       <button className="browse-open" title={title} onClick={() => openHomeCard(card, actions, resumePlays)}>
         <span className="browse-art">{art && <TileArt shape={shape} poster={poster} wide={wide} eager={eager} fallback={folder ? <FolderOpen/> : <Film/>}/>}
+          <HereMark {...hereOf(card)}/>
           {percent != null && <i className="resume-bar"><i style={{ width: `${percent}%` }}/></i>}</span>
         <strong>{title}</strong>
         <small className={card.kind === "confirm" ? "home-candidate" : undefined} title={caption}>{caption}</small>
@@ -100,7 +102,7 @@ export const HomeCard = memo(function HomeCard({ card, shape, actions, eager, ar
         ? <button onClick={() => { setMenuOpen(false); actions.open(card); }}><Maximize2/> {t("home.openDetail")}</button>
         : (card.kind === "completed" || card.kind === "recent" || resuming) && <button onClick={() => { setMenuOpen(false); actions.play(card); }}><CirclePlay/> {t("player.play")}</button>}
       {hasPath(card) && <button onClick={() => { setMenuOpen(false); actions.reveal(card.path); }}><HardDrive/> {t("library.showInLibrary")}</button>}
-      {(card.kind === "resume-file" || card.kind === "resume-catalogue" || card.kind === "remote") && <button onClick={() => { setMenuOpen(false); actions.forget(card); }}><RotateCcw/> {t("home.forget")}</button>}
+      {(card.kind === "resume-file" || card.kind === "resume-catalogue" ? card.forgetKeys.length > 0 : card.kind === "remote") && <button onClick={() => { setMenuOpen(false); actions.forget(card); }}><RotateCcw/> {t("home.forget")}</button>}
     </TileMenu>}
   </article>;
 });

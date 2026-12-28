@@ -163,7 +163,13 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   same library pages show it.
 - Files the system player cannot open are repacked **on the way** by the server (`fit: "apple"` of
   `POST /api/device-download`): the picture is copied, the sound converted when needed, text subtitles
-  go inside. Nothing is written on the server, so such a transfer starts again when it is cut.
+  go inside. Nothing is written on the server. The copy is promised a length a little above what it takes
+  and filled up to it with a box players skip, because the system resumes only a file of a known length; the
+  phone cuts the filling off. FFmpeg gives the same bytes for the same source, so a later request goes on in the
+  middle: from the same process for three minutes after a cut, then from a new one that skips to that place.
+  A playlist has no length to go by and starts again.
+- The queue goes on without a window: when files come, and now and then when iOS allows a refresh, the app opens the
+  account used last, takes them in and hands over what is next. It asks not to be put to sleep until that is done.
 - Films come over Wi-Fi only until mobile data are allowed under the list on the Downloads page. The system keeps the
   permission a transfer started with, so a change starts the affected ones anew.
 - What was watched is written down with its time and sent through `POST /api/progress/offline` when the server answers.
@@ -186,7 +192,15 @@ queue: a finished title leaves it, and *Remove unfinished* leaves what is alread
   plays goes on.
 - When the server goes away while the app is open, *Watch offline* takes the place of the server's state in the top bar.
   A change of the connection, such as airplane mode, is noticed at once, a server that fell silent within about half a
-  minute. The app does not switch by itself.
+  minute. The app does not switch by itself. A page that takes long to open offers it as well.
+- A start opens the saved films by itself after two seconds without any answer. A server that did answer and is only
+  slow gets ten seconds more, and then *Back to the server* is there at once.
+- Posters show a mark when the title is in the device (`HereMark`). A title is recognised by its catalogue id, and one
+  from a media server also by its library and item there (`remote`, `remoteShow` in the app's list).
+- A media server's title that no catalogue knows lies in the device like a home video: a folder named after it, without
+  a catalogue page.
+- Home keeps the room of the device's row from the last visit until the app says what it holds, and a row that turns up
+  above the screen does not move what is on it.
 - A star, a status and a rating belong to the title on the server, also when the title is opened in the device's library.
   They are not offered without the server, and a file nobody knows the title of has no star there.
 - Its paths and ids start with `--this-device--` (`DEVICE_ROOT` in `web/src/device-library.ts`, `PocketShelf.mark` in
@@ -206,13 +220,60 @@ A file added this way has no styled subtitles and no choice of quality: it plays
 
 ### What can be saved
 
-More titles can be saved at once: chosen items and folders of the library, a season or a whole show, and a season
-or a show from a catalogue, whose sources are then chosen by the rules, as for the server's library. A torrent has to
+More titles can be saved at once: chosen items and folders of the library, a season, a whole show or picked episodes,
+chosen titles of a media server, and a season or a show from a catalogue, whose sources are then chosen by the rules, as
+for the server's library. A show opened in a media server's library takes only the episodes that library has, unless the
+rules are chosen instead. A torrent has to
 be in the server's library first. A show from a catalogue is limited by the right to save to a device, as a film is.
 
 Only the account used last opens without a server, and child accounts cannot save, as before.
-Not in it yet: rules that fill the device by themselves, trips, smaller copies, and removal after a
-right was taken away.
+Not in it yet: rules for Continue watching, Favourites and folders, trips, smaller copies, and removal
+after a right was taken away.
+
+### The next episodes of a show
+
+The first of the rules below, for a show the catalogue knows.
+
+- The server decides what comes next, `GET /api/device-next/<show>?count=&profile=`: the released
+  episodes after the furthest watched place under any id of the show, without specials and without
+  those marked as watched one by one. An episode the library has carries its path. The answer names
+  the newest revision of the rules, because rules change under the same name. A listing without
+  episodes is an error, so an add-on that is away never empties the device.
+- The app keeps the rule in `rules.json` of the account and marks every title it brought. It asks
+  when it meets the server, after something watched here was sent, and every ten minutes while it
+  is open.
+- A watched episode goes 24 hours after its end, or after it was last played. Only marked titles
+  go. One asked for by hand loses the mark, one removed by hand is remembered and not fetched again.
+- An episode is known by its show, season and number, not by its file. One that is here from another
+  source, in another version or saved by hand is not fetched again, also when the show goes by more ids.
+- What the person asked for is theirs whatever the rule does with it later. One taken out by hand does not
+  come back, and neither does the other episode of the same file. Once it was watched it is no longer remembered:
+  a show started again is brought whole.
+- An episode that was opened or finished out of turn moves the place. What lies before it stays here until it is finished or marked.
+- An episode no source was found for rests for six hours, one that did not fit for one hour. Other failures rest
+  six hours and then twice as long each time, a week at the most, and a file this device cannot play rests for a week.
+- Two episodes in one file leave together.
+- The web shows it only when the app says it can do it (the event `stremio-offline-pocket-next`).
+
+### A list
+
+Every film of a list, and the next episodes of each of its shows. The switch is on the page of the list.
+
+- `GET /api/device-list/<list>?profile=` names all titles the account sees on the list, with their other ids and
+  whether a film was watched. It marks as wanted the first 50 films nobody watched and the first 20 shows;
+  the rest comes as those are watched. A film the library has carries its path.
+- The app keeps the list in `lists.json` of the account. Each show gets a rule of its own in `rules.json`
+  that names the list, and from there it goes like any other show.
+- A film goes a day after it was watched or taken off the list, or after it was last played. One put back in time
+  stays. What is still on its way does not come. A show taken off the list leaves with its episodes after a day.
+- A show the person asked for keeps its own number of episodes and rules, and the list never ends it. A title on two lists
+  stays while one of them has it.
+- A film taken out by hand, and a show stopped by hand, do not come back while they stay on the list,
+  also when the number of episodes or the rules change. Once watched, a title is no longer remembered. To have them
+  again at once, stop the list and keep it anew.
+- When the list is stopped, deleted or no longer shared, what is ready stays as if it was saved by hand.
+  Any other error or an answer without titles changes nothing.
+- The web shows it only when the app says it can do it (the event `stremio-offline-pocket-lists`).
 
 ## Getting content into the device
 
@@ -342,8 +403,8 @@ favourite, a list, a status. When the server answers, they are sent together.
 
 Today `POST /api/device-download` issues a session link. Local files support ranges, and the system
 can [resume them](ios-app-analysis.md#measured-so-far).
-Remote sources depend on the upstream server and the proxy drops the validators needed
-for system resume. A playlist assembled on demand is a sequential transfer. The server
+Remote sources depend on the upstream server supporting ranges; the server names the version of the
+file itself. A playlist assembled on demand is a sequential transfer. The server
 checks access on each request and lists active transfers.
 
 What is missing:

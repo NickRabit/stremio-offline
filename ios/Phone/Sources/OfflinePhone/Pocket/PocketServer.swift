@@ -242,6 +242,7 @@ public final class PocketServer: @unchecked Sendable {
             let size = mine.reduce(0) { $0 + $1.size }
             item = item.with("size", .number(Double(size)))
             if item["kind"].string == "file", let title = mine.first {
+                if item["poster"].isNull, let still = title.still { item = item.with("poster", still) }
                 return item.with("knownCount", .null).with("progress", shown(positions[title.progressKey]))
             }
             return item.with("fileCount", .number(Double(mine.count)))
@@ -257,6 +258,10 @@ public final class PocketServer: @unchecked Sendable {
             default:
                 let folders = (one["kind"].string == "file", two["kind"].string == "file")
                 if folders.0 != folders.1 { return folders.1 }
+                if folders.0, !flat, words.isEmpty {
+                    let numbers = [one, two].map { ($0["season"].int ?? .max, $0["episode"].int ?? .max) }
+                    if numbers[0] != numbers[1] { return numbers[0] < numbers[1] }
+                }
                 return label(one).localizedStandardCompare(label(two)) == .orderedAscending
             }
         }
@@ -327,7 +332,10 @@ public final class PocketServer: @unchecked Sendable {
     private func play(_ request: PocketRequest) -> PocketAnswer {
         guard let title = store.ready.first(where: { $0.id == request.body["sourceId"].string }) else { return .missing }
         let ids = request.body["subtitleIds"].items.compactMap(\.text)
-        return .json(title["playback"]
+        let sounds = title["playback"]["audioTracks"].items, wanted = request.body["audioTrack"].int
+        let spoken = request.body["audioLanguage"].text.flatMap { language in sounds.firstIndex { $0["language"].text == language } }
+        let sound = wanted.flatMap { sounds.indices.contains($0) ? $0 : nil } ?? spoken ?? 0
+        return .json(title["playback"].with("audioTrack", .number(Double(sound)))
             .with("id", .string("pocket-" + title.id)).with("mode", "direct").with("playlist", false)
             .with("url", .string("/api/media/" + title.id)).with("offset", 0).with("sidecarUrl", .null)
             .with("subtitleIds", .object(Dictionary(ids.map { ($0, .string($0)) }, uniquingKeysWith: { $1 }))), status: 201)
@@ -363,6 +371,9 @@ public final class PocketServer: @unchecked Sendable {
     private var time: String { Self.stamp(now()) }
 
     static func stamp(_ date: Date) -> String { date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+    static func date(_ words: String) -> Date? {
+        (try? Date(words, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(words, strategy: .iso8601))
+    }
 
     private func progress(_ request: PocketRequest, _ rest: [String]) -> PocketAnswer {
         switch (request.method, rest.first) {
@@ -537,6 +548,12 @@ public final class PocketServer: @unchecked Sendable {
             }
             found.append((at, card(shown, "resume-file").with("title", .string(shown.showFolder.map(label) ?? label(shown.item)))
                 .with("progress", place).with("updatedAt", .string(at)).with("forgetKeys", [.string(title.progressKey)])))
+        }
+        // Of a show that keeps its next episodes here the watched one is gone, and what it led to is known by being kept.
+        let kept = Dictionary(grouping: ready.filter { $0.rule != nil && $0["seenAt"].isNull && positions[$0.progressKey].isNull && !shows.contains($0.unit) }, by: \.unit)
+        for title in kept.values.compactMap({ $0.min { ($0.season ?? 0, $0.episode ?? 0) < ($1.season ?? 0, $1.episode ?? 0) } }).sorted(by: { $0.addedAt > $1.addedAt }) {
+            found.append((title.addedAt, card(title, "resume-file").with("title", .string(title.showFolder.map(label) ?? label(title.item)))
+                .with("progress", shownPlace(.null)).with("updatedAt", .string(title.addedAt)).with("forgetKeys", [])))
         }
         return found.map(\.card)
     }

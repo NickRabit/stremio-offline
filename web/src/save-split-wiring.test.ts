@@ -43,7 +43,7 @@ describe("save split wiring", () => {
     expect(single).toContain("preferred: playing || pickedRef.current");
 
     const catalogue = between(app, "const openCatalogueDownload =", "const queueCatalogueStream =");
-    expect(catalogue).toContain("exactSource: { stream, label: streamLabel(stream), preferred }");
+    expect(catalogue).toContain("exactSource: { stream, label: streamLabel(stream), preferred, queueable: canQueue(stream, settings.realDebridConfigured) }");
   });
 
   it("routes a library title with a bulk target to the rules and leaves the others on Save elsewhere", () => {
