@@ -3358,9 +3358,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         {/* Playback is its own group: on a phone held upright it moves onto the picture, while the
             episode steps stay at the ends of the row below. */}
         <div className="transport-controls">
-          <button className="seek-step" onClick={() => skipBack(10)}><RotateCcw /> 10</button>
+          <button className="seek-step" aria-label={t("live.back")} title={t("live.back")} onClick={() => skipBack(10)}><RotateCcw /> 10</button>
           <button className="play-toggle" aria-label={shownPaused ? t("player.play") : t("player.pause")} onClick={toggle}>{shownPaused ? <Play /> : <Pause />}</button>
-          <button className="seek-step" onClick={() => void goTo(steppedFrom() + 10)}>10 <RotateCw /></button>
+          <button className="seek-step" aria-label={t("live.forward")} title={t("live.forward")} onClick={() => void goTo(steppedFrom() + 10)}>10 <RotateCw /></button>
         </div>
         {onNext && <button className="next-episode" disabled={nextBusy} aria-label={t("player.nextEpisode")} title={t("player.nextEpisodeTitle", { title: nextTitle ?? "" })} onClick={() => void onNext()}><SkipForward /></button>}
         <button className="player-mute" aria-label={t(silent ? "player.unmute" : "player.mute")} title={`${t(silent ? "player.unmute" : "player.mute")} (M)`} onClick={toggleMuted}>{silent ? <VolumeX /> : <Volume2 />}</button>

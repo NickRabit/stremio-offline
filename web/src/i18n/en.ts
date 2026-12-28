@@ -1205,6 +1205,7 @@ export const en = {
   "library.favoritesEmptyHint": "Your favorite movies and series in one place",
   "library.emptyTitle": "Nothing downloaded yet",
   "library.emptyText": "Finished downloads appear here.",
+  "library.noneGranted": "No library has been made available to this account yet. An administrator decides which ones it may use.",
   "library.childEmptyTitle": "Nothing here yet",
   "library.childEmptyText": "A grown-up chooses what goes into your library.",
   "library.emptyFilterTitle": "Nothing matches the filter",

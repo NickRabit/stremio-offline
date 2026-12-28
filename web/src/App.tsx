@@ -804,8 +804,14 @@ export function App() {
     return next;
   });
   const leaveSelection = () => { setSelectionMode(false); setPickedPaths(new Set()); };
+  /** The device lists files where the library lists titles, so a film goes by its title, not by its file. Versions of one keep theirs. */
+  const deviceFilmName = (item: BrowseFile): string => {
+    const name = onDevice && item.titleType === "movie" ? item.catalogName : undefined;
+    return name && (browse?.items ?? []).filter((other) => other.kind === "file" && other.titleId === item.titleId).length < 2 ? name : item.label;
+  };
   const saveSelectionToDevice = () => {
-    keepLibraryFiles([...selectedPaths]);
+    const picked = (browse?.items ?? []).filter((item) => selectedPaths.has(item.path));
+    keepLibraryFiles([...selectedPaths], selectedPaths.size - picked.length + picked.reduce((sum, item) => sum + ("fileCount" in item ? item.fileCount ?? 1 : 1), 0));
     leaveSelection();
   };
   const refreshLibraryOps = async () => {
@@ -4157,10 +4163,10 @@ export function App() {
   const bulkDownloadAllowed = sourceProfiles?.some(usableProfile) ?? false;
   const bulkDialogAllowed = !child && (bulkDownloadAllowed || (kept !== null && Boolean(sourceProfiles?.some(usableDeviceProfile))));
   const pocketDevice = kept !== null && !child;
-  const keepLibraryFiles = (paths: readonly string[]) => {
+  const keepLibraryFiles = (paths: readonly string[], count = paths.length) => {
     if (!paths.length) return;
     keepInPocket(paths.map((path) => ({ kind: "library" as const, path })));
-    notify(t("save.startedCount", { count: paths.length }));
+    notify(t("save.startedCount", { count }));
   };
   const pocketLabel = (action: ReturnType<typeof pocketSaveAction>, fallback: Key) =>
     t(action.kind === "saving" ? "downloads.pocket.saving" : action.kind === "remove" ? "downloads.pocket.remove" : fallback);
@@ -6073,7 +6079,7 @@ export function App() {
           ? (browseBusy || (!listedBrowse && !browseFailed) ? <div className="loading">{t("common.loading")}</div>
             : browseFailed ? <Empty icon={<HardDrive/>} title={t("mediaServer.loadFailed")} onRetry={() => void loadBrowse(browsePath)}/>
             : listedBrowse?.unreachable ? <Empty icon={<HardDrive/>} title={t("library.unreachableTitle")} text={admin ? t("library.unreachableText") : undefined} onRetry={() => void loadBrowse(browsePath)}/>
-            : <Empty icon={<HardDrive/>} title={t(browseQuery ? "library.emptyFilterTitle" : onlyUnconfirmed ? "library.emptyUnconfirmedTitle" : browsePath === ":favorites" ? "library.emptyFavoritesTitle" : child ? "library.childEmptyTitle" : "library.emptyTitle")} text={t(browseQuery ? "library.emptyFilterText" : onlyUnconfirmed ? "library.emptyUnconfirmedText" : browsePath === ":favorites" ? "library.emptyFavoritesText" : child ? "library.childEmptyText" : "library.emptyText")}/>)
+            : <Empty icon={<HardDrive/>} title={t(browseQuery ? "library.emptyFilterTitle" : onlyUnconfirmed ? "library.emptyUnconfirmedTitle" : browsePath === ":favorites" ? "library.emptyFavoritesTitle" : child ? "library.childEmptyTitle" : "library.emptyTitle")} text={t(browseQuery ? "library.emptyFilterText" : onlyUnconfirmed ? "library.emptyUnconfirmedText" : browsePath === ":favorites" ? "library.emptyFavoritesText" : child ? "library.childEmptyText" : !admin && !onDevice && !libraries.length ? "library.noneGranted" : "library.emptyText")}/>)
           : <>
             <div className={browseView === "grid" ? "browse-grid" : "browse-rows"}>
               {deviceTile}
@@ -6146,7 +6152,7 @@ export function App() {
                     art={<><TileArt shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<Film/>}/>{item.favorite && <i className="fav-mark"><Star/></i>}
                       {browseFocus === item.path && <i className="browse-focus-mark">{t("library.thisFile")}</i>}
                       {item.progress && <i className="resume-bar"><i style={{ width: `${Math.min(100, Math.round(item.progress.position / (item.progress.duration || 1) * 100))}%` }}/></i>}</>}
-                    title={item.season != null ? `${item.season}×${String(item.episode ?? 0).padStart(2, "0")} ${item.label}` : item.label}
+                    title={item.season != null ? `${item.season}×${String(item.episode ?? 0).padStart(2, "0")} ${item.label}` : deviceFilmName(item)}
                     meta={fileMeta(item)} description={rowDescription(item)}
                     action={<>{t("home.openTitle")}<ChevronRight/></>}>
                     {selectionMode && <button className="browse-select" aria-label={t("library.selectItem", { name: item.label })} aria-pressed={selectedPaths.has(item.path)} onClick={(event) => { event.stopPropagation(); toggleSelection(item.path); }}>{selectedPaths.has(item.path) && <Check/>}</button>}
@@ -6248,7 +6254,7 @@ export function App() {
       progressAddonKey={localStream ? undefined : detailPlaying ? detailPlaying.stream.addonKey : playerSubject?.panel ? panelAddonKey(selectedStream?.addonKey) : selectedStream?.addonKey}
       favorite={localStream?.localPath ? libraryFavorites.includes(localStream.localPath) || Boolean(playingCatalogue && inWatchlist(playingCatalogue.type, playingCatalogue.id)) : detailPlaying ? inWatchlist(detailPlaying.target.type, detailPlaying.target.id) : playerSubject?.panel && selected ? inWatchlist(selected.type, selected.id) : false}
       fromBeginning={localStream ? localFromBeginning : detailPlaying?.fromBeginning}
-      onToggleFavorite={localStream?.localPath && !inDevice(localStream.localPath) || detailPlaying || (playerSubject?.panel && selected) ? () => void togglePlayerFavorite() : undefined}
+      onToggleFavorite={localStream?.localPath && !pocket && !inDevice(localStream.localPath) || detailPlaying || (playerSubject?.panel && selected) ? () => void togglePlayerFavorite() : undefined}
       onDownload={detailPlaying ? () => queueCatalogueStream(detailPlaying.target, detailPlaying.stream) : enqueue}
       onSaveElsewhere={detailPlaying
         ? catalogueSaveNamesTitle(detailPlaying.target) ? () => openCatalogueDownload(detailPlaying.target, detailPlaying.stream, true) : undefined

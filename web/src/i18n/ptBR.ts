@@ -1137,6 +1137,7 @@ export const ptBR: Catalog = {
   "library.favoritesEmptyHint": "Seus filmes e séries favoritos em um só lugar",
   "library.emptyTitle": "Nada baixado ainda",
   "library.emptyText": "Os downloads finalizados aparecem aqui.",
+  "library.noneGranted": "Nenhuma biblioteca foi disponibilizada para esta conta ainda. Um administrador decide quais pode usar.",
   "library.childEmptyTitle": "Ainda não há nada aqui",
   "library.childEmptyText": "Um adulto escolhe o que fica na sua biblioteca.",
   "library.emptyFilterTitle": "Nada corresponde ao filtro",

@@ -1204,6 +1204,7 @@ export const cs: Catalog = {
   "library.favoritesEmptyHint": "Vaše oblíbené filmy a seriály na jednom místě",
   "library.emptyTitle": "Zatím nic staženého",
   "library.emptyText": "Dokončená stahování se tu objeví sama.",
+  "library.noneGranted": "Tomuhle účtu zatím nebyla zpřístupněna žádná knihovna. Které smí používat, určuje administrátor.",
   "library.childEmptyTitle": "Zatím tu nic není",
   "library.childEmptyText": "Co bude v knihovně, vybírá rodič.",
   "library.emptyFilterTitle": "Nic neodpovídá filtru",

@@ -211,8 +211,26 @@ or a show from a catalogue, whose sources are then chosen by the rules, as for t
 be in the server's library first. A show from a catalogue is limited by the right to save to a device, as a film is.
 
 Only the account used last opens without a server, and child accounts cannot save, as before.
-Not in it yet: rules that fill the device by themselves, trips, smaller copies, and removal after a
-right was taken away.
+Not in it yet: rules for Continue watching, lists and folders, trips, smaller copies, and removal
+after a right was taken away.
+
+### The next episodes of a show
+
+The first of the rules below, for a show the catalogue knows.
+
+- The server decides what comes next, `GET /api/device-next/<show>?count=&profile=`: the released
+  episodes after the furthest watched place under any id of the show, without specials and without
+  those marked as watched one by one. An episode the library has carries its path. The answer names
+  the newest revision of the rules, because rules change under the same name. A listing without
+  episodes is an error, so an add-on that is away never empties the device.
+- The app keeps the rule in `rules.json` of the account and marks every title it brought. It asks
+  when it meets the server, after something watched here was sent, and every ten minutes while it
+  is open.
+- A watched episode goes 24 hours after its end, or after it was last played. Only marked titles
+  go. One asked for by hand loses the mark, one removed by hand is remembered and not fetched again.
+- An episode no source was found for rests for six hours, one that did not fit for one hour.
+- Two episodes in one file leave together.
+- The web shows it only when the app says it can do it (the event `stremio-offline-pocket-next`).
 
 ## Getting content into the device
 

@@ -1139,6 +1139,7 @@ export const ru: Catalog = {
   "library.favoritesEmptyHint": "Ваши любимые фильмы и сериалы в одном месте",
   "library.emptyTitle": "Еще ничего не скачано",
   "library.emptyText": "Готовые загрузки появляются здесь.",
+  "library.noneGranted": "Этой учётной записи пока не предоставлена ни одна библиотека. Администратор решает, какие из них она может использовать.",
   "library.childEmptyTitle": "Здесь пока ничего нет",
   "library.childEmptyText": "Что будет в библиотеке, выбирает взрослый.",
   "library.emptyFilterTitle": "Ничего не соответствует фильтру",

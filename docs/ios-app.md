@@ -86,6 +86,24 @@ items or a whole folder, and from a catalogue a season or a whole show.
 **Downloads** shows only what is still on its way. **Remove unfinished** clears that and leaves
 the films you already have.
 
+### The next episodes by themselves
+
+New in 0.9.22. On the page of a show choose **Download show**, then **Next episodes by
+themselves**, and say how many you want ahead. The app then keeps those episodes in the device:
+
+- It starts after the place you have got to, wherever you watched. An episode seen on the
+  television counts too.
+- When you finish one, the next one comes. The watched one goes a day later, in case you only
+  fell asleep over it.
+- An episode your library has is taken from it. Anything else is found by the rules you picked.
+- What you saved by hand is never removed. An episode you take out yourself does not come back.
+- It looks when you open the app and every few minutes while it is open. iOS does not let an app
+  do this at a time of its own choosing, so **open the app at home before you leave**.
+
+It is offered only for a show the catalogue knows. **Downloads** lists the shows kept this way and
+turns each of them off. Episodes that are already in the device then stay. Taking out all the
+unwatched episodes of a show turns it off too.
+
 ## Watching without the server
 
 What you saved is a library called **In this device**. It is the first one in **Library**, it
@@ -112,7 +130,7 @@ the iPhone right away. Nothing changes on the server.
 
 ## What it does not do yet
 
-- Save the next episodes by itself, or remove the ones you have seen.
+- Keep a whole list or Continue watching in the device by itself.
 - Save a smaller version of a film.
 - Notifications. The [web on the Home Screen](notifications.md) has them.
 - Styled subtitles and switching quality in a saved film. It plays the way it was saved.

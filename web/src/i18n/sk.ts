@@ -1139,6 +1139,7 @@ export const sk: Catalog = {
   "library.favoritesEmptyHint": "Vaše obľúbené filmy a seriály na jednom mieste",
   "library.emptyTitle": "Zatiaľ nie je nič stiahnuté",
   "library.emptyText": "Dokončené sťahovanie sa zobrazí tu.",
+  "library.noneGranted": "Pre tento účet zatiaľ nebola sprístupnená žiadna knižnica. Správca rozhodne, ktoré z nich môže použiť.",
   "library.childEmptyTitle": "Zatiaľ tu nič nie je",
   "library.childEmptyText": "Čo bude v knižnici, vyberá rodič.",
   "library.emptyFilterTitle": "Filtru nič nezodpovedá",

@@ -1137,6 +1137,7 @@ export const es: Catalog = {
   "library.favoritesEmptyHint": "Tus películas y series favoritas en un solo lugar",
   "library.emptyTitle": "Aún no se ha descargado nada",
   "library.emptyText": "Las descargas finalizadas aparecen aquí.",
+  "library.noneGranted": "Aún no se ha puesto ninguna biblioteca a disposición de esta cuenta. Un administrador decide cuáles puede utilizar.",
   "library.childEmptyTitle": "Aún no hay nada",
   "library.childEmptyText": "Un adulto elige lo que hay en tu biblioteca.",
   "library.emptyFilterTitle": "Nada coincide con el filtro.",

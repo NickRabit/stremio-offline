@@ -1139,6 +1139,7 @@ export const pl: Catalog = {
   "library.favoritesEmptyHint": "Twoje ulubione filmy i seriale w jednym miejscu",
   "library.emptyTitle": "Jeszcze nic nie zostało pobrane",
   "library.emptyText": "Tutaj pojawiają się zakończone pliki do pobrania.",
+  "library.noneGranted": "Żadna biblioteka nie została jeszcze udostępniona dla tego konta. Administrator decyduje, z których może skorzystać.",
   "library.childEmptyTitle": "Na razie nic tu nie ma",
   "library.childEmptyText": "O tym, co jest w bibliotece, decyduje dorosły.",
   "library.emptyFilterTitle": "Nic nie pasuje do filtra",
