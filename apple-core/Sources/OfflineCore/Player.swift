@@ -426,7 +426,8 @@ public final class PlayerModel {
         guard isOnline, !isNamed else { return }
         isNamed = true
         let wanted = wantedSubtitles
-        let own = Online.pick(film, sound: (carried["audioLanguage"] ?? preferences.raw["audioLanguage"]).text, understood: carried["subtitleLanguage"] == nil ? preferences.raw["audioLanguage"].text : nil,
+        let own = Online.pick(film, sound: (carried["audioLanguage"] ?? preferences.raw["audioLanguage"]).text, second: preferences.raw["secondAudioLanguage"].text ?? "en",
+                              understood: carried["subtitleLanguage"] == nil ? preferences.raw["audioLanguage"].text : nil,
                               wanted: wanted, addons: addonTracks.compactMap { $0["lang"].text })
         let spoken = kept.sound.flatMap { Online.same(film.sounds, $0) } ?? own.sound
         descriptor = descriptor.with("audioTracks", .array(film.sounds)).with("audioTrack", .number(Double(spoken))).with("subtitleTracks", .array(film.subtitles))

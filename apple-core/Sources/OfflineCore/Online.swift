@@ -49,10 +49,10 @@ public enum Online {
     /// The tracks a film starts with, by the rules the server has for a file it has read: the viewer's language, and subtitles only for speech
     /// they do not follow. A language the film has no subtitles in is left to the addons. The web has the same rules in `pickOnlineTracks`.
     /// `understood` is the language that needs no subtitles, `wanted` the languages of the subtitles in their order, nothing when none are.
-    static func pick(_ film: OnlineTracks, sound: String?, understood: String?, wanted: [String]?, addons: [String]) -> (sound: Int, subtitle: Int?) {
+    static func pick(_ film: OnlineTracks, sound: String?, second: String? = nil, understood: String?, wanted: [String]?, addons: [String]) -> (sound: Int, subtitle: Int?) {
         func code(_ one: JSON?) -> String? { Words.code(one?["language"].text) }
-        let preferred = Words.code(sound), found = preferred.flatMap { wanted in film.sounds.firstIndex { code($0) == wanted } }
-        let spoken = code(film.sounds.dropFirst(film.sound).first) == preferred ? film.sound : found ?? film.sound
+        let heard = [Words.code(sound), second == "none" ? nil : Words.code(second)].compactMap { $0 }.first { language in film.sounds.contains { code($0) == language } }
+        let spoken = code(film.sounds.dropFirst(film.sound).first) == heard ? film.sound : film.sounds.firstIndex { heard != nil && code($0) == heard } ?? film.sound
         guard let wanted else { return (spoken, nil) }
         func written(_ language: String?, forced: Bool) -> Int? { film.subtitles.firstIndex { language != nil && code($0) == language && $0["forced"].isTrue == forced } }
         if let understood = Words.code(understood), code(film.sounds.dropFirst(spoken).first) == understood { return (spoken, written(wanted.first, forced: true)) }

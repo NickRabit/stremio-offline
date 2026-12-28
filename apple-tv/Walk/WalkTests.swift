@@ -73,6 +73,35 @@ import XCTest
         stands(on: before)
     }
 
+    /// Needs a server with a protected film "movie/demo:angel" that has several sounds or subtitles, TEST_RUNNER_ATV_ONLINE. A simulator has no FairPlay, so its film is an open one.
+    func testAnOnlineFilmPlaysAndHasNoHeights() throws {
+        guard let online = ProcessInfo.processInfo.environment["ATV_ONLINE"] else { throw XCTSkip("no server with an online film given") }
+        app.launchEnvironment["PROTECTED_PLAYBACK"] = "1"
+        try open("movie/demo:angel", server: online)
+        see("Play")
+        XCTAssertFalse(says("To library").exists, "there is nothing to save")
+        press(.select)
+        Thread.sleep(forTimeInterval: 8)
+        press(.down)
+        see("ONLINE")
+        keep("playing")
+        press(.right, .right, .select)
+        see("Audio and subtitles")
+        keep("tracks")
+        press(.menu)
+        Thread.sleep(forTimeInterval: 1)
+        press(.right, .select)
+        see("Speed")
+        keep("quality")
+        XCTAssertFalse(says("720p").exists, "the server converts nothing")
+    }
+
+    private func keep(_ name: String) {
+        let picture = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        (picture.name, picture.lifetime) = (name, .keepAlways)
+        add(picture)
+    }
+
     func testHoldingAnEpisodeOffersItsMarks() throws {
         try open("series/tt7777100")
         see("To library")

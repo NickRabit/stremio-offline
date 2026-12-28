@@ -25,6 +25,8 @@ public final class SystemEngine: Engine {
     /// The subtitles of a protected film, and what gets its licences.
     private var written: (group: AVMediaSelectionGroup, options: [AVMediaSelectionOption])?
     private var keys: KeyDesk?
+    /// The film lists its tracks to the app, because the server cannot.
+    private var names = false
     private var opening: Task<Void, Never>?
     private var watches: [NSKeyValueObservation] = []
     private var notes: [NSObjectProtocol] = []
@@ -68,9 +70,12 @@ public final class SystemEngine: Engine {
         // The master list says nothing about HDR, and Apple's player then refuses the film. The list behind it plays.
         let plain = url.lastPathComponent == "master.m3u8" ? url.deletingLastPathComponent().appending(path: "index-0.m3u8") : url
         let asset = AVURLAsset(url: plain, options: [AVURLAssetHTTPCookiesKey: cookies])
+        names = licence != nil
+        #if !targetEnvironment(simulator)
         if let licence {
             keys = KeyDesk(licence, for: asset) { [weak self] error in Task { @MainActor in if let self, mine == self.turn { self.refused(error) } } }
         }
+        #endif
         let item = AVPlayerItem(asset: asset)
         item.appliesPerFrameHDRDisplayMetadata = true
         watches.append(item.observe(\.status) { [weak self] item, _ in
@@ -93,7 +98,7 @@ public final class SystemEngine: Engine {
     }
 
     private func begin(_ item: AVPlayerItem, _ asset: AVURLAsset, at: Double, sound: Int?, _ mine: Int) async {
-        if keys != nil {
+        if names {
             sounds = try? await asset.loadMediaSelectionGroup(for: .audible)
             written = (try? await asset.loadMediaSelectionGroup(for: .legible)).map { ($0, $0.options.filter { $0.mediaType != .closedCaption }) }
             if mine != turn { return }

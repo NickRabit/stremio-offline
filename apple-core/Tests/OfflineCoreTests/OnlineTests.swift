@@ -147,6 +147,8 @@ import XCTest
         XCTAssertEqual(pick([en, cs], [cs, forced]), [1, 1])
         XCTAssertEqual(pick([en, cs], [cs, en]), [1, nil])
         XCTAssertEqual(pick([en], [en]), [0, 0])
+        let foreign = OnlineTracks(sounds: [["language": "de"], en], sound: 0, subtitles: [], duration: nil)
+        XCTAssertEqual(["en", "none", "fr"].map { Online.pick(foreign, sound: "cs", second: $0, understood: "cs", wanted: nil, addons: []).sound }, [1, 0, 0])
         XCTAssertEqual(pick([en], [en], addons: ["cze"]), [0, nil])
         XCTAssertEqual(pick([en], [cs], wanted: nil), [0, nil])
         XCTAssertEqual(pick([en], [forced]), [0, 0])
