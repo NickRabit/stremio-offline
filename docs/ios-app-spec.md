@@ -184,7 +184,11 @@ queue: a finished title leaves it, and *Remove unfinished* leaves what is alread
   flight. *Back to the server* in the top bar leads back, also after an outage, as soon as the server answers again.
 - What was watched without a server is sent by itself once it answers. Nobody has to open anything, and a film that
   plays goes on.
-- A star and a rating belong to the server and are not offered without it.
+- When the server goes away while the app is open, *Watch offline* takes the place of the server's state in the top bar.
+  A change of the connection, such as airplane mode, is noticed at once, a server that fell silent within about half a
+  minute. The app does not switch by itself.
+- A star, a status and a rating belong to the title on the server, also when the title is opened in the device's library.
+  They are not offered without the server, and a file nobody knows the title of has no star there.
 - Its paths and ids start with `--this-device--` (`DEVICE_ROOT` in `web/src/device-library.ts`, `PocketShelf.mark` in
   Swift). `api.ts` hands a request that speaks of them to the app instead of the server, and `PocketShelf` answers it
   with the same `PocketServer` as without a server.

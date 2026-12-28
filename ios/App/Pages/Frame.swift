@@ -15,6 +15,7 @@ struct InsideFrame: View {
     @State private var accountModel: ProfilesModel?
     @State private var accountLoaded = false
     @State private var profileRequest: ProfileRequest?
+    @StateObject private var network = NetworkWatch()
 
     init(entrance: Entrance, session: Session, choices: Choices) {
         self.entrance = entrance
@@ -79,9 +80,14 @@ struct InsideFrame: View {
             await session.readAccount()
             await readProfiles()
             while !Task.isCancelled {
-                await session.readServer()
+                await session.watchServer()
                 do { try await Task.sleep(for: session.pocket ? .seconds(10) : Session.serverEvery) } catch { return }
             }
+        }
+        // Airplane mode, a lost Wi-Fi and their end are known at once, not at the next question.
+        .task(id: network.turn) {
+            guard phase == .active, network.turn > 0 else { return }
+            await session.watchServer()
         }
         .sheet(item: $profileRequest) { request in
             ProfileSheet(entrance: entrance, session: session, texts: session.texts,
@@ -285,18 +291,9 @@ struct InsideFrame: View {
     private func serverState(mode: LayoutMode) -> some View {
         let reachability = session.server.reachability
         if session.pocket, session.serverIsBack {
-            Button(action: backToServer) {
-                stateLabel(session.texts("pocket_back_to_server"), Shade.green.color)
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 34)
-                    .background(Shade.panel2.color)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Shade.line.color) }
-                    .padding(.vertical, 5)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel(session.texts("pocket_back_to_server"))
+            stateButton(session.texts("pocket_back_to_server"), Shade.green.color, action: backToServer)
+        } else if savedHere, reachability == .offline {
+            stateButton(session.texts("pocket_watch_offline"), Shade.red.color, action: watchOffline)
         } else if mode == .tablet || reachability != .online {
             let label = switch reachability {
             case .offline: session.texts("tv_offline_title")
@@ -308,6 +305,21 @@ struct InsideFrame: View {
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel(label)
         }
+    }
+
+    private func stateButton(_ label: String, _ tone: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            stateLabel(label, tone)
+                .padding(.horizontal, 10)
+                .frame(minHeight: 34)
+                .background(Shade.panel2.color)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Shade.line.color) }
+                .padding(.vertical, 5)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(label)
     }
 
     private func stateLabel(_ label: String, _ tone: Color) -> some View {

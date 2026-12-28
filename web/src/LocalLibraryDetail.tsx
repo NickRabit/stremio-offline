@@ -28,9 +28,9 @@ import { useFilmSeries } from "./film-series";
 import { genericProgressKey } from "./native-addon-sources";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
-import { titleActions, type StatusControl } from "./title-actions";
+import { titleActions, type FavoriteAction, type StatusControl } from "./title-actions";
 import { useTitleStatus } from "./title-status";
-import { devicePath, inDevice, withDeviceCopies, withoutServer } from "./device-library";
+import { devicePath, inDevice, serverPath, withDeviceCopies, withoutServer } from "./device-library";
 import { isHere, stillHere, useHere, type PocketTarget } from "./pocket";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import type { LibraryDeleteTarget } from "./library-delete";
@@ -62,6 +62,8 @@ interface Props {
   progress?: { position: number; duration: number };
   progressRevision?: number;
   onToggleFavorite: (favorite: boolean) => void | Promise<unknown>;
+  /** The star of a title in this device is the title's own; a file nobody knows the title of has none here. */
+  deviceFavorite?: (title: { type: string; id: string; name: string; poster?: string }) => FavoriteAction;
   /** Forgets one file's saved position; true once the owner's write and refresh succeeded. */
   onResetProgress: (path: string) => Promise<boolean>;
   /** Marks the row on screen as seen, or takes that back. Only the caller knows where a file's own
@@ -137,7 +139,7 @@ function withListedFacts(opened: Stream, listed: Stream): Stream {
   return { ...opened, ...facts };
 }
 
-export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, onIdentify, deleteTargets, onDelete, isDeleting, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, onBulkDownload, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
+export function LocalLibraryDetail({ item, favorite, deviceFavorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, onIdentify, deleteTargets, onDelete, isDeleting, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, onBulkDownload, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child, pocket } = useChildMode();
   const [listed, setSources] = useState<Stream[] | null>(null);
@@ -178,7 +180,11 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     : null;
   const ownKind = standaloneFilm ? "movie" : looseEpisode ? "series" : null;
   const fileWatched = useWatchedTitle(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
-  const fileTitleStatus = useTitleStatus(ownKind ?? "movie", ownKind ? `local:${item.path}` : undefined, ownKind !== null && !watchState);
+  // The server keeps the account's words about a title; a path in this device means nothing to it.
+  const onServer = (path: string): string | undefined => !inDevice(path) ? `local:${path}`
+    : boundRef(identity)?.id ?? (identity ? `local:${serverPath(path)}` : undefined);
+  const ownId = onServer(item.path);
+  const fileTitleStatus = useTitleStatus(ownKind ?? "movie", ownKind ? ownId : undefined, ownKind !== null && !watchState);
   const reloadFileTitleStatus = fileTitleStatus.reload;
   const reloadTitleStatus = titleStatus?.reload ?? reloadFileTitleStatus;
   const selectedKey = selected ? sourceIdentity(selected) : null;
@@ -567,11 +573,15 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const actions = titleActions({
     // A file of an opened show may have no number and still stands for the show here.
     child, name: (titleStatus && isFile && item.series?.name) || title,
-    // A star belongs to the server's file or title, not to the copy in this device. Without a server neither it nor a rating has where to be kept.
-    favorite: inDevice(item.path) || withoutServer() ? "not-offered" : { on: favorite, toggle: onToggleFavorite },
+    // Without a server neither a star nor a rating has where to be kept.
+    favorite: withoutServer() ? "not-offered"
+      : !inDevice(item.path) ? { on: favorite, toggle: onToggleFavorite }
+      : !deviceFavorite ? "not-offered"
+      : !bound ? "unknown-title"
+      : deviceFavorite({ ...bound, name: identity?.bound?.name || (titleStatus && item.kind === "file" && item.series?.name) || title, ...(enrichment.meta?.poster ? { poster: enrichment.meta.poster } : {}) }),
     openLists: listTitle ? () => setAddToListOpen(true) : "unknown-title",
-    rated: withoutServer() ? "not-offered" : ratedSeries ? { type: "series", id: `local:${ratedSeries}` }
-      : ownKind === "series" || (ownKind && bound) ? { type: ownKind, id: `local:${item.path}` } : "unknown-title",
+    rated: withoutServer() ? "not-offered" : ratedSeries && onServer(ratedSeries) ? { type: "series", id: onServer(ratedSeries)! }
+      : ownId && (ownKind === "series" || (ownKind && bound)) ? { type: ownKind, id: ownId } : "unknown-title",
     status: titleStatus ?? (ownKind ? fileTitleStatus : "unknown-title"),
   });
 

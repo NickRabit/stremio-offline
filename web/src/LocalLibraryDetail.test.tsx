@@ -1118,7 +1118,8 @@ describe("LocalLibraryDetail with a film that comes or goes while it opens", () 
     asked = [];
     Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: {
       stremioOffline: { postMessage: () => undefined },
-      stremioPocket: { postMessage: async (message: unknown) => (asked.push(decodeURIComponent(JSON.stringify(message))), kept)
+      stremioPocket: { postMessage: async (message: unknown) => (asked.push(decodeURIComponent(JSON.stringify(message))), /identity/.test(asked.at(-1)!))
+        ? { status: 200, body: JSON.stringify(identity({ bound: { type: "movie", id: "tt1", name: "Heat" } })) } : kept
         ? { status: 200, body: JSON.stringify({ sourceId: `${DEVICE_ROOT}/a`, kind: "library", playable: true, behaviorHints: { filename: "Heat.mkv" } }) } : { status: 404 } },
     } } });
     stop = listenToPocket();
@@ -1144,6 +1145,23 @@ describe("LocalLibraryDetail with a film that comes or goes while it opens", () 
     await flush();
     expect(asked.some((message) => message.includes("identity"))).toBe(true);
     expect(asked.filter((message) => message.split(DEVICE_ROOT).length > 2)).toEqual([]);
+  });
+
+  it("puts a star, a status and a rating of a title in the device where the server keeps them", async () => {
+    await say(true);
+    const toggle = vi.fn();
+    const deviceFavorite = vi.fn(() => ({ on: false, toggle }));
+    const requests: string[] = [];
+    const inner = globalThis.fetch;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => { requests.push(decodeURIComponent(String(input))); return inner(input, init); }));
+    await render(file({ path: `${DEVICE_ROOT}/Films/Heat.mkv` }), { deviceFavorite });
+    await flush();
+    expect(deviceFavorite).toHaveBeenLastCalledWith(expect.objectContaining({ type: "movie", id: "tt1", name: "Heat" }));
+    await act(async () => { [...host.querySelectorAll("button")].find((button) => /favorite/i.test(button.getAttribute("aria-label") ?? ""))!.click(); });
+    expect(toggle).toHaveBeenCalledTimes(1);
+    const kept = requests.filter((url) => /title-(status|rating)/.test(url));
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.filter((url) => !/\/tt1$/.test(url))).toEqual([]);
   });
 
   it("offers neither a star nor a rating while no server could keep them", async () => {

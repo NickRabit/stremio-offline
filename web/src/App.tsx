@@ -52,7 +52,7 @@ import { mergeUnfinished, sameJobs } from "./downloads-poll";
 import { report } from "./diagnostics";
 import { label, titleLanguage } from "./languages";
 import { askConfirm } from "./confirm-dialog";
-import { DEVICE_ROOT, deviceAnswers, devicePath, inDevice } from "./device-library";
+import { DEVICE_ROOT, deviceAnswers, devicePath, inDevice, serverPath } from "./device-library";
 import { useDeviceLibrary, useHomeWithDevice } from "./use-device-library";
 import { isComing, keepInPocket, listenToPocket, pocketSaveAction, runPocketAction, usePocket, type PocketTarget, type PocketTitle } from "./pocket";
 import { locale, localeTag, setLocale, t, useI18n, type Key, serverText } from "./i18n";
@@ -3108,7 +3108,8 @@ export function App() {
   const localFolderActive = localFolderView !== null && (browsePath === localFolderView || browsePath.startsWith(`${localFolderView}/`));
   const openLocalSeries = !localDetail && localSeries?.path === browsePath && localFolderView !== localSeries.path ? localSeries : null;
   const localWatched = useWatchedTitle("series", openLocalSeries ? `local:${openLocalSeries.path}` : undefined, Boolean(openLocalSeries));
-  const localTitleStatus = useTitleStatus("series", openLocalSeries ? `local:${openLocalSeries.path}` : undefined, Boolean(openLocalSeries));
+  const localTitleStatus = useTitleStatus("series", !openLocalSeries ? undefined
+    : inDevice(openLocalSeries.path) && openLocalSeries.titleId ? openLocalSeries.titleId : `local:${serverPath(openLocalSeries.path)}`, Boolean(openLocalSeries));
   const localWatchedRevision = useRef(localProgressRevision);
   useEffect(() => {
     if (localWatchedRevision.current === localProgressRevision) return;
@@ -5305,6 +5306,7 @@ export function App() {
       favorite: options.favorite ?? options.live?.favorite ?? item.favorite ?? false,
       ...(progress ? { progress } : {}),
       onToggleFavorite: (favorite: boolean) => toggleFavorite(favoritePath, favorite),
+      deviceFavorite: (title: { type: string; id: string; name: string; poster?: string }) => ({ on: inWatchlist(title.type, title.id), toggle: () => toggleWatchlist(title) }),
       onResetProgress: (path: string) => forgetWatched(path),
       onToggleWatched: async (path: string, options?: { seen?: boolean }) => { await markLocalWatched(path, options); },
       onOpenFolder: options.onOpenFolder ?? (() => {

@@ -2891,6 +2891,8 @@ a.detail-rate:hover,a.detail-rate:focus-visible{border-color:#ff5b3880;backgroun
   .library-title-detail .library-detail-hero .detail-copy h2{font-size:28px;text-align:center}
   .library-title-detail .original-line,.library-title-detail .library-detail-hero .meta-line,.library-title-detail .detail-ratings{text-align:center}
   .library-title-detail .detail-ratings,.library-title-detail .library-detail-chips,.library-title-detail .detail-chips .title-chips{justify-content:center}
+  /* What does not fit beside the others ends under them, not in the middle of a row of its own. */
+  .library-title-detail .detail-chips>.library-detail-chips{justify-content:flex-end}
   /* The follow chip keeps only its bell on a phone, so the kind and the three links stay on one
      line with it instead of wrapping the last link onto a row of its own. */
   .library-title-detail .detail-chips .follow-chip-label,.library-title-detail .detail-chips .title-action-label,.detail-panel .follow-chip-label{display:none}
@@ -4270,14 +4272,14 @@ main.view-catalog .catalog-view.catalog-compact .filterbar>:is(.catalog-trigger,
   .library-title-detail.has-poster .detail-heading.has-heading-poster>.detail-ratings{grid-area:ratings;align-self:start;min-width:0;max-width:100%;margin:10px 0 0;justify-content:flex-start;flex-wrap:wrap}
 }
 @container detail-top (max-width:520px){
+  /* A show with every action still keeps them on one line of a usual phone. */
+  .library-title-detail .detail-chips>.library-detail-chips:has(>.title-action:nth-last-child(4)){column-gap:3px}
+  .library-title-detail .detail-chips>.library-detail-chips:has(>.title-action:nth-last-child(4)) :is(.pill,.title-age),.library-title-detail .detail-chips>.library-detail-chips:has(>.title-action:nth-last-child(4))>.title-age{padding:0 7px}
+  .library-title-detail .detail-chips>.library-detail-chips:has(>.title-action:nth-last-child(4)) :is(.title-action,.follow-chip:not(.on)){height:30px;min-height:30px}
   .library-title-detail.has-poster .detail-heading-text h2{font-size:24px;line-height:1.15}
   /* A long row of scores takes the full width under the poster rather than wrapping in the narrow column. */
   .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4)){grid-template-areas:"poster text" "ratings ratings";grid-template-rows:auto auto}
-  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings{align-self:start;gap:1px;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;overscroll-behavior-inline:contain;scrollbar-width:thin}
-  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings .detail-rate:not(.age){padding:0 1px;gap:1px;font-size:11px}
-  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings .detail-rate b{font-size:8px;padding:1px;letter-spacing:0}
-  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings .letterboxd{gap:1px;padding:0}
-  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings .letterboxd i{width:5px;height:5px}
+  .library-title-detail.has-poster .detail-heading.has-heading-poster:has(> .detail-ratings > .detail-rate:nth-child(4))>.detail-ratings{align-self:start;gap:6px}
 }
 
 .meta-line .meta-fact{white-space:nowrap}

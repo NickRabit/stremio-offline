@@ -184,6 +184,15 @@ public struct ServerInfo: Equatable, Sendable {
         }
     }
 
+    /// Asks whether the server is there, and after one lost request again soon, so that an outage shows within seconds.
+    public func watchServer(again: Duration = .seconds(3)) async {
+        await readServer()
+        guard serverMisses == 1 else { return }
+        try? await Task.sleep(for: again)
+        guard !Task.isCancelled else { return }
+        await readServer()
+    }
+
     public func readServer() async {
         guard !readingServer else { return }
         readingServer = true

@@ -298,6 +298,17 @@ import XCTest
         XCTAssertTrue(session.server.internet)
     }
 
+    func testAnOutageShowsSoonAndOneLostRequestDoesNot() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada"]), phoneTexts())
+        server.on("GET /api/status", ["status": "ok", "version": "2", "restricted": false, "internet": "online"])
+        await session.watchServer(again: .zero)
+        XCTAssertFalse(session.server.away)
+        server.fail("GET /api/status")
+        await session.watchServer(again: .zero)
+        XCTAssertTrue(session.server.away, "nobody waits for the next round")
+    }
+
     func testOnlyTheServersAnswerEndsASessionThePageSaysItSignedOut() async {
         store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
         let session = Session(makeClient(server, store: store), Account(["username": "ada"]), phoneTexts())
