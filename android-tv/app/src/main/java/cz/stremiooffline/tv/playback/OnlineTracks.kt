@@ -49,10 +49,11 @@ fun pickOnlineTracks(
   preferredSubtitle: String?,
   secondSubtitle: String?,
   addonLanguages: List<String>,
+  secondAudio: String? = null,
 ): OnlineChoice {
-  val wanted = normalizeLanguage(preferredAudio)
-  val found = if (wanted == null) -1 else audio.indexOfFirst { normalizeLanguage(it.language) == wanted }
-  val spoken = if (found >= 0 && normalizeLanguage(audio.getOrNull(active)?.language) != wanted) found else active
+  val wanted = listOfNotNull(normalizeLanguage(preferredAudio), normalizeLanguage(secondAudio?.takeIf { it != "none" }))
+    .firstOrNull { language -> audio.any { normalizeLanguage(it.language) == language } }
+  val spoken = if (wanted != null && normalizeLanguage(audio.getOrNull(active)?.language) != wanted) audio.indexOfFirst { normalizeLanguage(it.language) == wanted } else active
   if (subtitleOff) return OnlineChoice(spoken, null)
   fun inLanguage(language: String?, forced: Boolean): Int? =
     if (language == null) null else subtitles.indexOfFirst { normalizeLanguage(it.language) == language && it.forced == forced }.takeIf { it >= 0 }
