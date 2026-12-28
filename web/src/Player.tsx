@@ -358,6 +358,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     writeSpeed(next);
   };
   const videoRef = useRef<HTMLVideoElement>(null);
+  /** Raised to get a new video element in place of the one on screen. */
+  const [elementKey, setElementKey] = useState(0);
   const [soundVideo, setSoundVideo] = useState<HTMLVideoElement | null>(null);
   const bindVideo = useCallback((video: HTMLVideoElement | null) => {
     videoRef.current = video;
@@ -518,7 +520,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     };
     video.addEventListener("volumechange", remember);
     return () => video.removeEventListener("volumechange", remember);
-  }, [open, volume, muted]);
+  }, [open, volume, muted, elementKey]);
 
   // A film opened with the volume already down says nothing about subtitles; turning it down does.
   const wasSilentRef = useRef<boolean | null>(null);
@@ -547,13 +549,13 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     apply();
     video.addEventListener("loadedmetadata", apply);
     return () => video.removeEventListener("loadedmetadata", apply);
-  }, [open]);
+  }, [open, elementKey]);
 
   useEffect(() => {
     if (!open) return;
     const video = videoRef.current;
     if (video) applySpeed(video, speed);
-  }, [open, speed]);
+  }, [open, speed, elementKey]);
 
   const hlsRef = useRef<Hls | null>(null);
   const protectedRef = useRef<ProtectedPlayer | null>(null);
@@ -622,6 +624,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const pendingSubtitleRef = useRef<({
     sourceId: string;
   } & SubtitleHandoff) | null>(null);
+  const checkSessionRef = useRef<() => void>(() => undefined);
   const recoverLostSessionRef = useRef<(reason: string, failed: string) => void>(() => undefined);
   const refuseDirectRef = useRef<(why: "stalled" | "refused", details?: Record<string, unknown>) => void>(() => undefined);
   const [sidecarReady, setSidecarReady] = useState(false);
@@ -1157,7 +1160,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   /** The tracks of an online film, known once it is loaded; Safari may name some a little later.
    *  What the viewer has not picked by hand their languages decide, as the server does for a file it has read. */
-  const showOnlineTracks = (engine: ProtectedPlayer, first: boolean) => {
+  const showOnlineTracksRef = useRef<(engine: ProtectedPlayer, first: boolean) => void>(() => undefined);
+  showOnlineTracksRef.current = (engine: ProtectedPlayer, first) => {
     const { audio, audioTrack, subtitles } = engine.tracks();
     const before = currentSessionRef.current;
     let spoken = audioTrack;
@@ -1187,10 +1191,12 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const opening = new AbortController();
     openingRef.current = opening;
     let ready: ProtectedPlayer | undefined;
+    let asked = false;
     const current = () => !opening.signal.aborted && !abandonedRef.current;
     const opened = openProtected(video, access, {
       startAt, signal: opening.signal,
-      onTracks: () => { if (ready && current()) showOnlineTracks(ready, false); },
+      onSource: () => { if (autoplay && current()) { asked = true; autoPlay(video); } },
+      onTracks: () => { if (ready && current()) showOnlineTracksRef.current(ready, false); },
       onFailure: (failure) => { if (current()) onlineFailedRef.current(failure); },
     });
     // Closed while it was opening: the next one waits for this one all the same.
@@ -1199,9 +1205,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       ready = engine;
       protectedRef.current = engine;
       engine.setSubtitleDelay(subtitleDelayRef.current);
-      showOnlineTracks(engine, true);
+      showOnlineTracksRef.current(engine, true);
       applySubtitleVisibilityRef.current?.();
-      if (autoplay) autoPlay(video);
+      if (autoplay && !asked) autoPlay(video);
     }));
   };
 
@@ -1535,6 +1541,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
 
   useEffect(() => {
     if (!open || !stream?.playable || !videoRef.current) return;
+    // Web Audio keeps an element it has taken for good, and protected sound does not pass through it.
+    if (stream.kind === "online" && elementCaptured(videoRef.current)) { setElementKey((key) => key + 1); return; }
     let disposed = false; const video = videoRef.current; const epoch = ++seekEpochRef.current;
     const handoff = sourceHandoffRef.current?.sourceId === stream.sourceId ? sourceHandoffRef.current : null;
     const handoffSubtitle = carriedSubtitle(handoff, addonSubtitles);
@@ -1664,7 +1672,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         void api.stopPlayback(id).catch(() => undefined);
       }
     };
-  }, [open, stream, progressKey, fromBeginning, startAtSeconds, startAttempt]);
+  }, [open, stream, progressKey, fromBeginning, startAtSeconds, startAttempt, elementKey]);
 
   useEffect(() => {
     const url = session?.sidecarUrl;
@@ -2515,6 +2523,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         }
       }
     };
+    checkSessionRef.current = () => void checkSession();
     const timer = setInterval(() => void checkSession(), 30_000);
     const visible = () => { if (document.visibilityState === "visible") void checkSession(); };
     document.addEventListener("visibilitychange", visible);
@@ -2523,6 +2532,19 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       document.removeEventListener("visibilitychange", visible);
     };
   }, [open]);
+
+  // Safari keeps asking for the pieces of a playback that is gone and never says so.
+  useEffect(() => {
+    if (!open || !session?.online) return;
+    let last = -1;
+    const timer = setInterval(() => {
+      const video = videoRef.current;
+      if (!video || video.paused || video.ended) return;
+      if (video.currentTime === last) checkSessionRef.current();
+      last = video.currentTime;
+    }, 3_000);
+    return () => clearInterval(timer);
+  }, [open, session?.id]);
 
   // Closing the tab is not closing the player: nothing unmounts, so without this the server
   // keeps the conversion and its read of the source until it notices nobody is watching.
@@ -2662,7 +2684,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       video.removeEventListener("play", publish);
       video.removeEventListener("pause", publish);
     };
-  }, [open, paused]);
+  }, [open, paused, elementKey]);
 
   useEffect(() => {
     if (!open) {
@@ -2687,7 +2709,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     };
     video.addEventListener("seeked", seeked);
     return () => video.removeEventListener("seeked", seeked);
-  }, [open]);
+  }, [open, elementKey]);
 
   // Only the player holding the session may clear it; a losing player must leave the winner alone.
   useEffect(() => {
@@ -3308,7 +3330,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (settingsOpen || partyOpen || controlsVisible) { clearControlsTimer(); setControlsVisible(false); }
       else revealControls();
     }}>
-      <video ref={bindVideo} playsInline disableRemotePlayback x-webkit-airplay="deny"
+      <video key={elementKey} ref={bindVideo} playsInline disableRemotePlayback x-webkit-airplay="deny"
         onPlay={(event) => {
           if (lostWhilePausedRef.current) {
             videoRef.current?.pause();

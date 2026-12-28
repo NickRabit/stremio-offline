@@ -98,7 +98,9 @@ in `license.certificateUrl`, which is required:
 ```
 
 The licence exchange carries raw bytes both ways. Playlists have to be of a finished
-film, and their keys FairPlay ones (`skd://`).
+film, and their keys FairPlay ones (`skd://`). The name of such a key reaches the
+browser unchanged, because the key exchange needs it. An addon must not offer a film
+whose key name carries a token.
 
 An addon that cannot answer returns `{ "error": "<code>" }`:
 

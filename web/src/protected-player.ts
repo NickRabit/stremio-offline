@@ -40,6 +40,9 @@ export function loadShaka(): Promise<ShakaModule> {
 
 const LICENSE_FAILED = 6007;
 const BAD_HTTP_STATUS = 1001;
+const VIDEO_ERROR = 3016;
+/** `MediaError.MEDIA_ERR_DECODE` */
+const DECODE_FAILED = 3;
 
 interface ShakaError { severity?: number; category?: number; code?: number; data?: unknown[] }
 
@@ -53,9 +56,13 @@ function refusalOf(error: ShakaError | undefined): string | undefined {
   } catch { return undefined; }
 }
 
-export function failureOf(error: unknown): ProtectedFailure {
+/** Safari plays the lists by itself and says of lost pieces and of a dead server only that the
+ *  element failed; of a load that never finished Shaka says nothing at all. */
+const elementGaveUp = ({ code = 0, data }: ShakaError) => code === 0 || (code === VIDEO_ERROR && data?.[0] !== DECODE_FAILED);
+
+export function failureOf(error: unknown, native = false): ProtectedFailure {
   const { category, code = 0 } = (error ?? {}) as ShakaError;
-  const kind = code === LICENSE_FAILED ? "license" : category === 1 ? "network" : "media";
+  const kind = code === LICENSE_FAILED ? "license" : category === 1 || (native && elementGaveUp((error ?? {}) as ShakaError)) ? "network" : "media";
   const messageKey = refusalOf(error as ShakaError);
   return { kind, code, ...(messageKey ? { messageKey } : {}) };
 }
@@ -84,6 +91,8 @@ function soundsOf(tracks: readonly AudioTrack[]): { shown: AudioTrack; members: 
 class NativeSubtitles {
   private chosen: TextTrack | undefined;
   private readonly listed = () => this.changed();
+  /** Shaka keeps the first track switched on that it finds and switches the others off. */
+  private readonly keep = () => { if (this.chosen?.mode === "disabled") this.chosen.mode = "hidden"; };
   private readonly read = () => {
     this.cues.append((Array.from(this.chosen?.cues ?? []) as VTTCue[]).map((cue) => ({
       startTime: cue.startTime, endTime: cue.endTime,
@@ -94,6 +103,7 @@ class NativeSubtitles {
   constructor(private readonly video: HTMLVideoElement, private readonly cues: TextTrackCues, private readonly changed: () => void) {
     video.textTracks.addEventListener("addtrack", this.listed);
     video.textTracks.addEventListener("removetrack", this.listed);
+    video.textTracks.addEventListener("change", this.keep);
   }
 
   list(): TextTrack[] {
@@ -102,8 +112,9 @@ class NativeSubtitles {
   }
 
   select(track: TextTrack | undefined): void {
-    if (this.chosen) { this.chosen.removeEventListener("cuechange", this.read); this.chosen.mode = "disabled"; }
+    const last = this.chosen;
     this.chosen = track;
+    if (last) { last.removeEventListener("cuechange", this.read); last.mode = "disabled"; }
     if (!track) return;
     track.mode = "hidden";
     track.addEventListener("cuechange", this.read);
@@ -113,6 +124,7 @@ class NativeSubtitles {
   destroy(): void {
     this.video.textTracks.removeEventListener("addtrack", this.listed);
     this.video.textTracks.removeEventListener("removetrack", this.listed);
+    this.video.textTracks.removeEventListener("change", this.keep);
     this.select(undefined);
   }
 }
@@ -123,7 +135,10 @@ class NativeSubtitles {
  * The element shows no controls and draws no subtitles of Shaka's: both stay the player's.
  */
 export async function openProtected(video: HTMLVideoElement, access: OnlineAccess, options: {
-  startAt: number; onTracks: () => void; onFailure: (failure: ProtectedFailure) => void; signal: AbortSignal;
+  startAt: number;
+  /** Safari has the film's address: on a phone nothing may load before the film is asked to play. */
+  onSource?: () => void;
+  onTracks: () => void; onFailure: (failure: ProtectedFailure) => void; signal: AbortSignal;
 }): Promise<ProtectedPlayer> {
   const left = () => { if (options.signal.aborted) throw new DOMException("The player was closed.", "AbortError"); };
   const shaka = await loadShaka();
@@ -136,7 +151,7 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
   const fail = (error: unknown) => {
     if (over || failed) return;
     failed = true;
-    options.onFailure(failureOf(error));
+    options.onFailure(failureOf(error, Boolean(native)));
   };
   const destroy = async () => {
     if (over) return;
@@ -153,6 +168,7 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
     },
     streaming: { useNativeHlsForFairPlay: true, bufferingGoal: 60, rebufferingGoal: 2 },
     // The player picks tracks by the viewer's own rules once they are known.
+    accessibility: { handleForcedSubtitlesAutomatically: false },
     textDisplayFactory: () => ({
       configure: () => undefined,
       append: (items: TimedText[]) => { if (!native) cues.append(items); },
@@ -172,15 +188,25 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
   const sounds = () => soundsOf(player.getAudioTracks());
   const text = (): TextTrackInfo[] => native ? [] : player.getTextTracks();
   let selected: TextTrackInfo["id"] | TextTrack | null | undefined;
+  // A film left while it opens may never finish loading: Shaka would wait for the element half a minute.
+  let leave = () => {};
+  const closed = new Promise<never>((_, reject) => { leave = () => reject(new DOMException("The player was closed.", "AbortError")); });
+  closed.catch(() => undefined);
+  options.signal.addEventListener("abort", leave, { once: true });
+  const source = () => { if (!over && !options.signal.aborted) options.onSource?.(); };
   try {
     await player.attach(video);
     left();
-    await player.load(access.manifestUrl, options.startAt || null, access.protocol === "hls" ? "application/x-mpegurl" : "application/dash+xml");
+    if (native) video.addEventListener("loadstart", source, { once: true });
+    await Promise.race([closed, player.load(access.manifestUrl, options.startAt || null, access.protocol === "hls" ? "application/x-mpegurl" : "application/dash+xml")]);
     left();
   } catch (error) {
     if (!options.signal.aborted) fail(error);
     await destroy().catch(() => undefined);
     throw error;
+  } finally {
+    options.signal.removeEventListener("abort", leave);
+    video.removeEventListener("loadstart", source);
   }
   return {
     textTrack: cues.track,

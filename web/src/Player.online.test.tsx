@@ -15,6 +15,7 @@ const engines = vi.hoisted(() => {
     textTrack = { mode: "hidden", activeCues: null, addEventListener() {}, removeEventListener() {} } as unknown as TextTrack;
     selectAudio = vi.fn(); selectSubtitle = vi.fn(); setSubtitleDelay = vi.fn();
     destroyed = 0;
+    video: HTMLVideoElement | undefined;
     constructor(readonly access: OnlineAccess, readonly options: Options) { state.opened.push(this); state.live += 1; state.most = Math.max(state.most, state.live); }
     tracks() { return state.tracks; }
     async destroy() { if (this.destroyed++) return; await state.closing; state.live -= 1; }
@@ -22,7 +23,13 @@ const engines = vi.hoisted(() => {
   return { state, FakeEngine };
 });
 vi.mock("./protected-player", () => ({
-  openProtected: async (_video: HTMLVideoElement, access: OnlineAccess, options: ConstructorParameters<typeof engines.FakeEngine>[1]) => new engines.FakeEngine(access, options),
+  openProtected: async (video: HTMLVideoElement, access: OnlineAccess, options: ConstructorParameters<typeof engines.FakeEngine>[1]) => { const engine = new engines.FakeEngine(access, options); engine.video = video; return engine; },
+}));
+
+const captured = vi.hoisted(() => new WeakSet<HTMLVideoElement>());
+vi.mock("./use-player-sound", () => ({
+  elementCaptured: (video: HTMLVideoElement | null) => Boolean(video && captured.has(video)),
+  usePlayerSound: () => ({ supported: false, eligible: false, connected: false, waiting: false, activate() {} }),
 }));
 
 import { Player } from "./Player";
@@ -163,6 +170,52 @@ describe("an online film in the player", () => {
     expect(engine().selectSubtitle).toHaveBeenLastCalledWith(0);
     expect(requests).toContain("DELETE /api/online/s1");
     expect([state.most, state.live]).toEqual([1, 1]);
+  });
+
+  it("asks after a playback that stopped without a word, and starts anew when it is gone", async () => {
+    pingStatus = 404;
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await act(async () => { root.render(element()); });
+      await settle();
+      const playing = host.querySelector("video")!;
+      Object.defineProperty(playing, "paused", { configurable: true, value: false });
+      await act(async () => { playing.dispatchEvent(new Event("playing", { bubbles: true })); });
+      for (let second = 3; second < 13; second += 3) {
+        playing.currentTime = second;
+        await act(async () => { vi.advanceTimersByTime(3_000); });
+      }
+      await settle();
+      expect(requests.filter((request) => request.endsWith("/ping"))).toHaveLength(0);
+      await act(async () => { vi.advanceTimersByTime(3_000); });
+      await settle();
+    } finally { vi.useRealTimers(); }
+    await settle();
+    expect(starts).toHaveLength(2);
+  });
+
+  it("plays on a new element after the sound of the last one was adjusted", async () => {
+    await render({ stream: { sourceId: "a1", kind: "remote", playable: true, name: "HTTP" } });
+    const before = host.querySelector("video")!;
+    captured.add(before);
+    await render();
+    const now = host.querySelector("video")!;
+    expect(now).not.toBe(before);
+    expect(engine().video).toBe(now);
+    expect([starts.length, state.most]).toEqual([1, 1]);
+    await act(async () => { now.volume = 0.4; now.dispatchEvent(new Event("volumechange")); });
+    expect(localStorage.length).toBeGreaterThan(0);
+  });
+
+  it("chooses late subtitles with the addon's of now, not of the start", async () => {
+    state.tracks = { audio: [track(0, "de")], audioTrack: 0, subtitles: [] };
+    await render({ secondSubtitleLanguage: "en" });
+    await render({ secondSubtitleLanguage: "en", subtitles: [{ subtitleId: "a1", lang: "cs", url: "https://example.com/a.srt" } as unknown as Subtitle] });
+    expect(select(en["player.subtitles"])!.value).toBe("addon:0");
+    state.tracks = { ...state.tracks, subtitles: [track(0, "en")] };
+    await act(async () => engine().options.onTracks());
+    await settle();
+    expect(select(en["player.subtitles"])!.value).toBe("addon:0");
   });
 
   it("does not ask again after the service refused the licence", async () => {

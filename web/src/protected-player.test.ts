@@ -4,7 +4,7 @@ import type { OnlineAccess } from "./types";
 
 interface Displayer { append(items: TimedText[]): void; remove(start: number, end: number): boolean; setTextVisibility(on: boolean): void }
 const shaka = vi.hoisted(() => {
-  const state = { players: [] as FakePlayer[], loadError: undefined as unknown, audio: [] as Record<string, unknown>[], text: [] as Record<string, unknown>[] };
+  const state = { players: [] as FakePlayer[], loadError: undefined as unknown, loading: undefined as Promise<void> | undefined, audio: [] as Record<string, unknown>[], text: [] as Record<string, unknown>[] };
   class FakePlayer {
     config: Record<string, never> = {};
     calls: string[] = [];
@@ -16,7 +16,7 @@ const shaka = vi.hoisted(() => {
     addEventListener(name: string, listener: (event: unknown) => void) { this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]); }
     emit(name: string, detail?: unknown) { for (const listener of this.listeners.get(name) ?? []) listener({ detail }); }
     async attach() { this.calls.push("attach"); }
-    async load(...args: unknown[]) { this.calls.push(`load ${JSON.stringify(args)}`); if (state.loadError) throw state.loadError; }
+    async load(...args: unknown[]) { this.calls.push(`load ${JSON.stringify(args)}`); await state.loading; if (state.loadError) throw state.loadError; }
     async destroy() { this.calls.push("destroy"); }
     getAudioTracks() { return state.audio; }
     getTextTracks() { return state.text; }
@@ -41,7 +41,7 @@ class FakeTracks extends EventTarget {
 }
 const element = (added: FakeTrack[] = []) => {
   const textTracks = new FakeTracks();
-  return { textTracks, addTextTrack: () => textTracks.add(new FakeTrack()), querySelectorAll: () => added.map((track) => ({ track })) };
+  return { textTracks, addTextTrack: () => textTracks.add(new FakeTrack()), addEventListener: vi.fn(), removeEventListener: vi.fn(), querySelectorAll: () => added.map((track) => ({ track })) };
 };
 const open = async (access: Partial<OnlineAccess> = {}, video = element(), signal = new AbortController().signal) => {
   const onTracks = vi.fn(), onFailure = vi.fn();
@@ -52,7 +52,7 @@ const fairplay: Partial<OnlineAccess> = { drm: "fairplay", protocol: "hls", mani
 const lines = (engine: { textTrack: TextTrack }) => (engine.textTrack as unknown as FakeTrack).cues.map((cue) => [cue.startTime, cue.endTime, cue.text]);
 
 beforeEach(() => {
-  shaka.state.players.length = 0; shaka.state.loadError = undefined; shaka.state.audio = []; shaka.state.text = [];
+  shaka.state.players.length = 0; shaka.state.loadError = undefined; shaka.state.loading = undefined; shaka.state.audio = []; shaka.state.text = [];
   vi.stubGlobal("VTTCue", class { constructor(public startTime: number, public endTime: number, public text: string) {} });
 });
 afterEach(() => vi.unstubAllGlobals());
@@ -81,6 +81,21 @@ describe("opening a protected film", () => {
     for (const player of shaka.state.players) expect(player.calls.at(-1)).toBe("destroy");
   });
 
+  it("does not wait for a film that never loads once the player is closed", async () => {
+    shaka.state.loading = new Promise(() => {});
+    const left = new AbortController();
+    const opening = open(fairplay, element(), left.signal);
+    await vi.waitFor(() => expect(shaka.state.players[0]?.calls).toHaveLength(2));
+    left.abort();
+    await expect(opening).rejects.toMatchObject({ name: "AbortError" });
+    expect(shaka.state.players[0]!.calls.at(-1)).toBe("destroy");
+  });
+
+  it("leaves forced subtitles to the player's own choice", async () => {
+    const { player } = await open();
+    expect(player.config).toMatchObject({ accessibility: { handleForcedSubtitlesAutomatically: false } });
+  });
+
   it("reports a film that did not open once, and lets it go", async () => {
     shaka.state.loadError = { severity: 2, category: 6, code: 6007, data: [{ code: 1001, data: ["/l", 502, '{"messageKey":"err.onlineLicenseRefused"}'] }] };
     const onFailure = vi.fn();
@@ -103,6 +118,14 @@ describe("opening a protected film", () => {
     expect(failureOf({ category: 1, code: 1001, data: ["", 404, "<html>"] })).toEqual({ kind: "network", code: 1001 });
     expect(failureOf({ category: 6, code: 6001 })).toEqual({ kind: "media", code: 6001 });
     expect(failureOf(new Error("x")).kind).toBe("media");
+  });
+
+  it("takes what Safari says of a lost server for lost pieces, and a broken picture for what it is", () => {
+    expect(failureOf({ category: 3, code: 3016, data: [4] }, true).kind).toBe("network");
+    expect(failureOf(undefined, true).kind).toBe("network");
+    expect(failureOf({ category: 3, code: 3016, data: [3] }, true).kind).toBe("media");
+    expect(failureOf({ category: 6, code: 6001 }, true).kind).toBe("media");
+    expect(failureOf({ category: 3, code: 3016, data: [4] }).kind).toBe("media");
   });
 });
 
@@ -158,7 +181,11 @@ describe("its tracks", () => {
     english.dispatchEvent(new Event("cuechange"));
     expect([english.mode, addon.mode]).toEqual(["hidden", "disabled"]);
     expect(lines(engine)).toEqual([[1, 2, "Hello"]]);
+    english.mode = "disabled";
+    video.textTracks.dispatchEvent(new Event("change"));
+    expect(english.mode).toBe("hidden");
     engine.selectSubtitle(1);
+    video.textTracks.dispatchEvent(new Event("change"));
     expect([english.mode, french.mode, lines(engine)]).toEqual(["disabled", "hidden", []]);
     english.dispatchEvent(new Event("cuechange"));
     expect(lines(engine)).toEqual([]);
