@@ -129,6 +129,8 @@ const sourceForSummary = (source: ListSource): NonNullable<ListSummary["source"]
 export interface ListRoutes {
   /** The titles of a list as the account sees them, in the list's order. */
   titlesOf(req: express.Request, id: string): Promise<{ name: string; items: ListItemView[] }>;
+  /** The account's own lists, the one changed last first, and then the shared ones it pinned. */
+  listsOf(req: express.Request): string[];
 }
 
 export function registerListRoutes(app: express.Application, deps: ListRouteDeps): ListRoutes {
@@ -689,6 +691,12 @@ export function registerListRoutes(app: express.Application, deps: ListRouteDeps
   });
 
   return {
+    listsOf: (req) => {
+      const { user } = actor(req);
+      const own = deps.lists.ownedBy(user.id).sort((left, right) => right.updatedAt.localeCompare(left.updatedAt) || left.id.localeCompare(right.id));
+      const pinned = adultEnabled(user) ? deps.lists.sharedWith(user.id).filter((shared) => shared.pinned) : [];
+      return [...own, ...pinned.map(({ list }) => list)].map((list) => list.id);
+    },
     titlesOf: async (req, id) => {
       const { user, viewer } = actor(req);
       const { list, own } = readable(user, id);

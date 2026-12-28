@@ -1,8 +1,11 @@
 import { useEffect, useReducer, useRef, useState } from "react";
 import { ChevronRight, HardDrive, ListVideo, RefreshCw, Repeat, Trash2, X } from "lucide-react";
 import { bytes } from "./download-format";
+import { withoutServer } from "./device-library";
 import { serverText, t } from "./i18n";
-import { allowMobileData, cancelPocketTitles, isComing, pocketListName, pocketName, retryInPocket, stopListInPocket, stopNextInPocket, type PocketTitle, usePocketLists, usePocketNetwork, usePocketShows } from "./pocket";
+import { allowMobileData, cancelPocketTitles, isComing, pocketListName, pocketName, retryInPocket, stopListInPocket, stopNextInPocket, type PocketTitle, usePocketLists, usePocketNetwork, usePocketShows, usePocketTrip } from "./pocket";
+import { TripCard } from "./TripCard";
+import type { SourceProfile } from "./types";
 
 const WORDS = {
   waiting: "downloads.pocket.waiting", loading: "downloads.device.state.running", checking: "downloads.status.checking",
@@ -72,13 +75,14 @@ const groupState = (titles: readonly PocketTitle[]): PocketTitle["state"] => {
 };
 
 /** What is on its way into this phone or tablet. A film that is here belongs to the library, so only their number is told. */
-export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle[]; onOpen: () => void }) {
+export function PocketSection({ titles, onOpen, profiles = null, preferredProfileId }: { titles: readonly PocketTitle[]; onOpen: () => void; profiles?: readonly SourceProfile[] | null; preferredProfileId?: string }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const network = usePocketNetwork();
   const shows = (usePocketShows() ?? []).filter((show) => !show.list);
   const lists = usePocketLists() ?? [];
   const moving = useMoving(titles);
-  if (!titles.length && !shows.length && !lists.length) return null;
+  const trip = usePocketTrip();
+  if (!titles.length && !shows.length && !lists.length && (trip === undefined || !trip && withoutServer())) return null;
   const held = network?.onMobile === true && !network.mobileAllowed;
   // While something is coming the server is there, and the rest only waits for its turn.
   const waits = held ? "downloads.pocket.waitingWifi" as const : titles.some(moving) ? "downloads.status.queued" as const : WORDS.waiting;
@@ -166,6 +170,7 @@ export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle
     <div className="dl-section-body">
       {queue.map((group) => group.show ? groupRow(group) : row(group.titles[0]!))}
     </div>
+    <TripCard profiles={profiles} preferredProfileId={preferredProfileId}/>
     {lists.length > 0 && <ul className="dl-pocket-shows" aria-label={t("downloads.pocket.lists")}>{lists.map((list) => <li key={list.id}>
       <ListVideo aria-hidden="true"/>
       <span><strong>{pocketListName(list)}</strong><small>{t("downloads.pocket.listOf", { count: list.count })}</small></span>

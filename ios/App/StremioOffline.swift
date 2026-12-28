@@ -51,6 +51,7 @@ struct StremioOffline: App {
         let model = UIDevice.current.userInterfaceIdiom == .pad ? "Pad" : "Phone"
         let agent = "StremioOffline\(model)/\(version)"
         self.choices = choices
+        let opensUntil = Self.opensUntil()
         let entrance = Entrance(
             store: store, choices: choices,
             language: Locale.preferredLanguages.first ?? "en",
@@ -59,6 +60,7 @@ struct StremioOffline: App {
                     client, PocketStore(URL.applicationSupportDirectory.appending(path: "Pocket"), server: client.address.base, account: account),
                     carrier: BackgroundCarrier.shared, look: BackgroundCarrier.look, room: BackgroundCarrier.room)
                 keeper.working = { Awake.shared.working($0) }
+                keeper.opensUntil = opensUntil
                 BackgroundCarrier.shared.watch { [weak keeper] in keeper?.moved(onMobile: $0) }
                 return keeper
             },
@@ -67,6 +69,17 @@ struct StremioOffline: App {
             })
         _entrance = State(initialValue: entrance)
         Delegate.wake = { await entrance.wake() }
+    }
+
+    private static func opensUntil() -> String? {
+        #if targetEnvironment(simulator)
+        return Lifetime.always
+        #else
+        return Lifetime.end(
+            profile: Bundle.main.url(forResource: "embedded", withExtension: "mobileprovision").flatMap { try? Data(contentsOf: $0) },
+            receipt: Bundle.main.appStoreReceiptURL?.lastPathComponent,
+            build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")
+        #endif
     }
 
     var body: some Scene {

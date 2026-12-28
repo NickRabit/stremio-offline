@@ -288,6 +288,64 @@ What differs:
 - When a media server did not answer, or not everything could be read, the answer says `partial`. The app then only adds.
   What is missing does not go, and what was taken out by hand is not forgotten.
 
+### A trip
+
+A choice of titles packed once, for a number of hours and at most so many gigabytes, that goes as a whole after the
+return. There is one trip at a time for an account on a server. **Downloads** packs it, shows how much of it is here and removes it.
+
+What is offered:
+
+- `GET /api/device-trip?profile=` names what the account could take, in the order of worth: what it has begun, its
+  stars, then its own lists and the shared ones it pinned. A title appears once, under the first of them, with every id it goes by. Films already
+  watched are left out, except those begun once more. A show comes with its next released episodes, ten at the most.
+- Each film and episode says how many minutes it takes, when that is known. One the library has carries its path and its size.
+- The answer is bounded: 30 films, 12 shows, 5 lists. `partial` says that a media server did not answer. The page tells it, and nothing is
+  ever removed by this answer.
+- Not offered: home videos, titles no catalogue knows, and episodes before the place the account has got to.
+
+The choice is made on the page, not by the app:
+
+- The person says the hours and the gigabytes, and if they like the day of the return. The page goes through the titles from the top and ticks a
+  film, or up to three episodes of a show. When hours are left, it goes through the shows again for the rest of their episodes. It
+  skips what would not fit into the gigabytes and stops with the title that fills the hours.
+- The size of what is not in the library is a guess from its minutes and the chosen rules, and the page calls it one.
+  A title without known minutes counts as 100 minutes for a film and 45 for an episode, and the sum then says *about*.
+- Every title can be ticked or not, and of a show any number of episodes from the next one on. The sum changes at once. Once the person changed
+  the choice, other hours or gigabytes only change what the sum is compared with.
+- What is in the device already is marked, counts to the hours and not to the gigabytes, and is a part of the trip.
+
+Belonging to the trip and owning a title are two things:
+
+- The message `trip` brings `{ until?, bytes, items }`. Each item has its type, all its ids, season and episode, minutes and the same request as in `keep`.
+  `trip.json` of the account holds these items, not the ids of downloads: a download may be replaced, become a file of the library, or stand for
+  two episodes, and is still found by the ids or the path. A second message adds items and replaces the limit and the day.
+- `trip.json` is written before anything is queued. An item without a download is queued again when the app starts.
+- A title the trip fetched is marked with the owner `trip`. One that was here before keeps its owner and is only counted.
+- While the trip lasts nothing of it goes by itself. When a list or a show would let such a title go, or is stopped while the title is on its way,
+  the trip becomes its owner. When a list or a show wants a title the trip owns, it becomes the owner. Whoever asks for it by hand owns it for good.
+- A title taken out by hand leaves the trip, and the last one ends it.
+
+Fetching:
+
+- Titles come in the order of the page, a show from its first episode, by the usual rules for Wi-Fi, space and tries.
+- The limit counts the real sizes of what the trip owns and has not failed. A title whose size becomes known and does not fit is not fetched and says
+  *No longer fits into the trip*. The next one is tried at once. A size the server cannot tell counts when the file is here.
+- A lower limit than what is here already deletes nothing, and nothing more comes.
+
+What the card says:
+
+- How many of the titles are ready, their hours and their size. It opens into the list of them with the state of each and the reason of a failure.
+- *All titles are ready* needs at least one, and a ready file for every one of them.
+- *Ready for the trip* needs a day of return too, and an app that opens until the end of that day. That is read from its signing
+  profile, or for TestFlight counted as 90 days from the build. When the app stops opening sooner, or it is not known, the card says that instead.
+- After the day of the return it says that the trip is over. Nothing goes by itself. **Remove** takes out what the trip owns, also without the server, and never touches
+  what a list, a show or the person owns. **Keep** leaves what is ready as if saved by hand and drops the rest. Both end the trip.
+- The event `stremio-offline-pocket-trip` tells the page `null` or `{ until?, bytes, opensUntil?, items }`, each item with its state, reason, size and the id of its
+  download. A page that never hears it does not offer trips. An app with nothing in it offers one as well.
+- Without the server the card is there with everything but **Add**.
+
+Not in it: smaller copies made by the server, a day of departure, sharing a trip between devices.
+
 ## Getting content into the device
 
 ### 1. By hand
@@ -312,13 +370,8 @@ any device and the phone finds it when the app next runs. Opening the app checks
 
 ### 3. A trip
 
-*I leave on Friday, 9 hours, at most 40 GB.* The app offers a mix from Continue watching, next
-episodes and lists, shows hours and gigabytes, and lets the person change it. The server
-prepares smaller copies ahead, the phone asks iOS to download them on power and Wi-Fi.
-Show how many are ready and what still needs attention. Say **Ready for the trip** only
-when every chosen item passed the offline check and known access and build dates cover the
-return. The app asks for the return date for this check. If a date cannot be verified, it says which
-one. The trip can be removed whole after the return.
+*Nine hours, at most 40 GB.* The app offers a mix from Continue watching, Favourites and lists, shows hours and gigabytes, and lets the
+person change it. [How it works](#a-trip). Later the server could prepare smaller copies ahead.
 
 ### 4. From elsewhere
 

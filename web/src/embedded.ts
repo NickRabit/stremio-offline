@@ -1,11 +1,14 @@
 import { useEffect, useRef } from "react";
 import type { View } from "./App";
+import type { TripRequest } from "./trip";
 
 export type KeepProfile = { profileId: string; revision: number };
 export type CatalogueKeepRequest = {
   kind: "catalogue";
   type: "movie" | "series";
   id?: string;
+  /** Every id the title is known by. */
+  ids?: string[];
   videoId?: string;
   title: string;
   year?: number;
@@ -72,6 +75,13 @@ export type AppMessage = {
 } | {
   type: "listOff";
   id: string;
+} | {
+  type: "trip";
+  trip: { bytes: number; until?: string; items: TripRequest[] };
+} | {
+  /** `keep` leaves here what is ready. */
+  type: "tripOff";
+  keep: boolean;
 };
 
 /** What the app's own bars show, all of it decided here. */
