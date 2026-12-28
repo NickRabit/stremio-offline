@@ -155,7 +155,7 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   Swift that answers `/api` from what is kept. There is one set of pages to maintain.
 - `PocketStore` keeps the titles of one account of one server in its own folder. Another account, or another
   server, never sees them. The folder is left out of the iCloud backup.
-- The session says `pocket: true`. The web then shows Home, Library and Downloads and leaves out what needs the server.
+- The session says `pocket: true`. The web then shows Home, Library, Downloads and the search, and leaves out what needs the server.
 - `PocketKeeper` saves titles: what the pages show of a title, its pictures and subtitles first, then
   the file, carried by the system even with the phone locked. A title is *Ready* only after the file was opened and its
   length checked.
@@ -169,6 +169,26 @@ looks the same as online, with only the saved titles in it**, not a separate lis
 - What was watched is written down with its time and sent through `POST /api/progress/offline` when the server answers.
   The device sends its clock too, and a clock that is off by a minute or more is corrected by the difference.
 - Removing a title deletes its whole folder. Every start also clears what no title owns. It works without a server too.
+
+### A library, not a list of downloads
+
+What is in the device is a library of its own, *In this device*, also with the server running. Downloads is only the
+queue: a finished title leaves it.
+
+- It is the first library in Library, a row on Home, an answer of the search and the first source on the page of a title
+  that is here, so *Play* takes the copy in the device.
+- Its paths and ids start with `--this-device--` (`DEVICE_ROOT` in `web/src/device-library.ts`, `PocketShelf.mark` in
+  Swift). `api.ts` hands a request that speaks of them to the app instead of the server, and `PocketShelf` answers it
+  with the same `PocketServer` as without a server.
+- Pictures and films load from `pocket://phone`. The page's security policy allows that address only to the app.
+- The position and the marks belong to the title, not to the copy, and reach the server under the server's own key.
+  Removing a film while it plays does not lose the place.
+- When the server's search fails, what is in the device is still found.
+- A page that changed its account gets nothing of the previous account's titles.
+
+A file added this way has no styled subtitles and no choice of quality: it plays as it was saved.
+
+### What can be saved
 
 More titles can be saved at once: chosen items and folders of the library, a season or a whole show, and a season
 or a show from a catalogue, whose sources are then chosen by the rules, as for the server's library. A torrent has to

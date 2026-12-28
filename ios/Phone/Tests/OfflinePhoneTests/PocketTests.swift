@@ -328,6 +328,7 @@ final class PocketTests: XCTestCase {
         title["subtitles"] = [["lang": "cs", "file": "text-0.vtt"], ["lang": "en", "file": "subtitle-1.vtt"]]
         store.put(title)
         func copy() -> JSON { shelf("GET", "/api/local-streams/movie/tt1").said.items[0] }
+        XCTAssertEqual(copy()["behaviorHints"]["videoSize"].int, title.size)
         XCTAssertEqual(copy()["videoFacts"]["codec"].string, "h264")
         XCTAssertTrue(copy()["videoFacts"]["heightPixels"].isNull)
         XCTAssertEqual(copy()["audioFacts"]["channels"].int, 6)

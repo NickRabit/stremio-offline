@@ -291,6 +291,7 @@ public final class PocketServer: @unchecked Sendable {
         let made = title["playback"], sound = made["audioTracks"].items
         let first = sound.first { $0["index"].int == made["audioTrack"].int } ?? sound.first
         let known: (String) -> JSON = { ["h264", "hevc", "av1", "aac", "ac3", "eac3", "mp3", "flac", "opus", "dts", "truehd"].contains($0) ? .string($0) : .null }
+        if title.size > 0 { row = row.with("behaviorHints", (row["behaviorHints"].isObject ? row["behaviorHints"] : [:]).with("videoSize", .number(Double(title.size)))) }
         row = row.with("videoFacts", title["picture"].isObject ? title["picture"] : ["codec": known(made["video"].words)])
         guard let first else { return row }
         row = row.with("audioFacts", ["codec": known(first["codec"].text ?? made["audio"].words), "channels": first["channels"]])
