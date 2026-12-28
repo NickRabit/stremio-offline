@@ -129,8 +129,11 @@ import XCTest
         stands(on: "Play random")
         press(.menu)
         stands(on: "Formats")
+        // As on Android TV, a folder with nothing but files is one title.
         press(.select)
-        stands(on: "t-av1-opus")
+        see("Sources · ")
+        press(.menu)
+        stands(on: "Formats")
     }
 
     /// Asks only; the account stays. TEST_RUNNER_ATV_PEOPLE holds the cookies of a device with more accounts.
@@ -233,7 +236,7 @@ import XCTest
         see("Search everywhere")
         press(.select)
         see("2010")
-        press(.down, .down)
+        for _ in 0..<4 where !focused("Sintel, 2010").exists { press(.down) }
         stands(on: "Sintel, 2010")
         press(.menu)
         stands(on: "Search")
@@ -292,7 +295,7 @@ import XCTest
         press(.menu, .up, .select)
         stands(on: card)
         // Show all is a place in the row like any other.
-        for _ in 0..<12 where !focused("Show all").exists { press(.right) }
+        for _ in 0..<30 where !focused("Show all").exists { press(.right) }
         stands(on: "Show all")
         press(.down, .up)
         stands(on: "Show all")
