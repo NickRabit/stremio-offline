@@ -1274,10 +1274,8 @@ final class PocketKeeperTests: XCTestCase {
         server.fail("GET /api/status")
         await pocket.readServer()
         server.release("GET /api/libraries")
-        try? await Task.sleep(for: .milliseconds(200))
         server.on("GET /api/status", status)
-        await pocket.readServer()
-        await until("the account is compared again") { compared() == 2 }
+        await until("the account is compared again") { await pocket.readServer(); return compared() == 2 }
     }
 
     func testAFilmIsReadyEvenWhenTheServerHangs() async {

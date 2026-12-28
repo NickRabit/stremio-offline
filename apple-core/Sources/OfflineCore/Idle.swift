@@ -30,15 +30,17 @@ public final class IdleModel {
 
     @ObservationIgnored private let client: Client
     @ObservationIgnored private let texts: Texts
-    @ObservationIgnored private var touched = ContinuousClock.now
+    @ObservationIgnored private var touched: ContinuousClock.Instant
+    @ObservationIgnored private let now: () -> ContinuousClock.Instant
     @ObservationIgnored private let minute: Duration
     @ObservationIgnored private let each: Duration
 
-    public init(_ client: Client, _ texts: Texts, minute: Duration = .seconds(60), each: Duration = .seconds(12)) {
-        (self.client, self.texts, self.minute, self.each) = (client, texts, minute, each)
+    public init(_ client: Client, _ texts: Texts, minute: Duration = .seconds(60), each: Duration = .seconds(12),
+                now: @escaping () -> ContinuousClock.Instant = { .now }) {
+        (self.client, self.texts, self.minute, self.each, self.now, touched) = (client, texts, minute, each, now, now())
     }
 
-    public func touch() { touched = .now }
+    public func touch() { touched = now() }
 
     /// Back to the app; the title that was shown.
     @discardableResult public func hide() -> Card? {
@@ -61,7 +63,7 @@ public final class IdleModel {
 
     private func wait() async {
         // The choice may change while this waits, so it never waits for long.
-        let minutes = client.device.idleMinutes, left = touched + minute * minutes - .now
+        let minutes = client.device.idleMinutes, left = touched + minute * minutes - now()
         guard minutes > 0, left <= .zero else { return (try? await Task.sleep(for: minutes > 0 ? min(left, minute) : minute)) ?? () }
         let from = touched, rows = ["tonight", "recent"], answer = (try? await client.home(rows)) ?? .null
         // Reading takes a while; somebody may have come back.

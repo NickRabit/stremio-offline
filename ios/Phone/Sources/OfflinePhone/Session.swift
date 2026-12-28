@@ -73,6 +73,7 @@ public struct ServerInfo: Equatable, Sendable {
     /// What was kept in this device was compared with the server since it was last away.
     @ObservationIgnored private var met: Bool
     @ObservationIgnored private var outages = 0
+    @ObservationIgnored private var comparing = false
 
     public init(_ client: Client, _ account: Account, _ texts: Texts, restricted: Bool = false, recoveryLeft: Int? = nil, serverInfo: ServerInfo? = nil,
                 keeper: PocketKeeper? = nil, pocket: Bool = false, serverIsBack: Bool = false) {
@@ -226,6 +227,10 @@ public struct ServerInfo: Equatable, Sendable {
         guard let keeper else { return }
         Task {
             if met { return await keeper.report() }
+            // One that began before the outage says nothing about what came after it.
+            guard !comparing else { return }
+            comparing = true
+            defer { comparing = false }
             let before = outages
             let done = await keeper.meet()
             // The server may have gone again while the two were compared.
