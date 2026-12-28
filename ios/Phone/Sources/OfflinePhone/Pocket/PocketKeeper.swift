@@ -7,8 +7,8 @@ import OfflineCore
     var told: ((_ id: String, _ news: PocketNews) -> Void)? { get set }
     func carry(_ id: String, _ request: URLRequest, resume: Bool)
     func stop(_ id: String)
-    /// What was on its way when the app started again.
-    func carried() async -> Set<String>
+    /// What was on its way when the app started again, and whether it may come over mobile data. One transfer for a title.
+    func carried() async -> [String: Bool]
 }
 
 public enum PocketNews: Sendable {
@@ -77,6 +77,7 @@ public enum PocketNews: Sendable {
             ]
             if title.size > 0 { row["size"] = .number(Double(title.size)) }
             if let show = showName(title) { row["show"] = .string(show) }
+            if let folder = title.showFolder?["path"].text { row["folder"] = .string(folder) }
             if let season = title.season { row["season"] = .number(Double(season)) }
             if let episode = title.episode { row["episode"] = .number(Double(episode)) }
             if let type = title["titleType"].text ?? title.subject?.type { row["titleType"] = .string(type) }
@@ -184,19 +185,29 @@ public enum PocketNews: Sendable {
         await mend()
     }
 
+    /// Tells the server at once what was watched here, when it can be told.
+    public func report() async {
+        guard !retired, !store.read("events").items.isEmpty else { return }
+        await sendEvents()
+    }
+
     /// Goes on with what the last run of the app left unfinished.
     public func resume() async {
         _ = store.sweep()
         titles = store.titles
         let running = await carrier.carried()
         // What was handed over while the system was asked is not in its answer.
-        for id in running {
-            if let title = store.title(id), title.state != .ready {
-                active.insert(id)
-            } else {
+        for (id, mobile) in running {
+            guard var title = store.title(id), title.state == .loading else {
                 carrier.stop(id)
+                continue
             }
+            active.insert(id)
+            guard title["mobile"].bool != mobile else { continue }
+            title["mobile"] = .bool(mobile)
+            store.put(title)
         }
+        titles = store.titles
         var changed: [PocketTitle] = []
         for title in titles where title.state == .loading && !active.contains(title.id) {
             var again = title

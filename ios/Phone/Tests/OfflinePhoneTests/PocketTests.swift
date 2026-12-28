@@ -260,4 +260,64 @@ final class PocketTests: XCTestCase {
         XCTAssertNil(ByteRange("bytes=10-", of: 10))
         XCTAssertNil(ByteRange("bytes=5-4", of: 10))
     }
+
+    // MARK: One more library beside the server's
+
+    private func shelf(_ method: String, _ path: String, _ body: JSON = .null) -> (status: Int, said: JSON) {
+        let answer = PocketShelf(server, base: "pocket://phone").answer(method, path, body)
+        guard case .json(let said) = answer.body else { return (answer.status, .null) }
+        return (answer.status, said)
+    }
+
+    func testTheDeviceIsOneLibraryOfFilmsAndShows() throws {
+        try film("Films/A/Arrival.mp4", id: "tt1")
+        try episode("Show", 1, 1)
+        try episode("Show", 1, 2)
+        let whole = shelf("GET", "/api/libraries").said
+        XCTAssertEqual(whole["path"].string, PocketShelf.mark)
+        XCTAssertEqual([whole["fileCount"].int, whole["titles"].int], [3, 2])
+        let first = shelf("GET", "/api/library/browse?path=\(PocketShelf.mark)").said
+        XCTAssertEqual(first["path"].string, PocketShelf.mark)
+        XCTAssertEqual(Set(first["items"].items.compactMap { $0["path"].text }), ["\(PocketShelf.mark)/Films/A/Arrival.mp4", "\(PocketShelf.mark)/Show"])
+        let show = shelf("GET", "/api/library/browse?path=\(PocketShelf.mark)%2FShow").said
+        XCTAssertEqual(show["items"].items.compactMap { $0["path"].text }, ["\(PocketShelf.mark)/Show/Season 1"])
+        XCTAssertEqual(show["items"].items[0]["fileCount"].int, 2)
+        let found = shelf("GET", "/api/library/browse?path=\(PocketShelf.mark)&query=arriv").said
+        XCTAssertEqual(found["items"].items.compactMap { $0["path"].text }, ["\(PocketShelf.mark)/Films/A/Arrival.mp4"])
+    }
+
+    func testAFilmOfTheShelfPlaysAndItsPlaceIsKeptForTheServer() throws {
+        let title = try film("Films/Arrival.mp4", id: "tt1")
+        let path = "\(PocketShelf.mark)/Films/Arrival.mp4"
+        let source = shelf("POST", "/api/library/source", ["path": .string(path)]).said
+        XCTAssertEqual(source["sourceId"].string, "\(PocketShelf.mark)/\(title.id)")
+        let subtitle = source["subtitles"].items[0]
+        XCTAssertEqual(subtitle["subtitleId"].string, "\(PocketShelf.mark)/\(title.id)-0")
+        XCTAssertEqual(subtitle["id"], subtitle["subtitleId"])
+        let copy = shelf("GET", "/api/local-streams/movie/tt1").said.items[0]
+        XCTAssertEqual(copy["localPath"].string, path)
+        let started = shelf("POST", "/api/playback", ["sourceId": source["sourceId"], "subtitleIds": [subtitle["subtitleId"]]])
+        XCTAssertEqual(started.status, 201)
+        XCTAssertEqual(started.said["url"].string, "pocket://phone/api/media/\(title.id)")
+        XCTAssertEqual(started.said["id"].string, "\(PocketShelf.mark)pocket-\(title.id)")
+        XCTAssertEqual(started.said["subtitleIds"][subtitle["subtitleId"].words], subtitle["subtitleId"])
+        XCTAssertEqual(shelf("POST", "/api/playback/\(PocketShelf.mark)pocket-\(title.id)/ping").status, 204)
+        XCTAssertEqual(shelf("POST", "/api/progress", ["key": "movie:tt1", "path": .string(path), "title": "Arrival", "position": 40, "duration": 100]).status, 204)
+        let event = store.read("events").items[0]
+        XCTAssertEqual(event["body"]["path"].string, "Films/Arrival.mp4", "the server knows the file by its own path")
+        XCTAssertFalse(String(decoding: store.read("progress").data, as: UTF8.self).contains(PocketShelf.mark))
+    }
+
+    func testAFileNoCatalogueKnowsKeepsItsPlaceUnderItsPath() throws {
+        try film("Films/Home video.mp4")
+        let key = "file:\(PocketShelf.mark)/Films/Home video.mp4"
+        XCTAssertEqual(shelf("POST", "/api/progress", ["key": .string(key), "title": "Home video", "position": 40, "duration": 100]).status, 204)
+        XCTAssertEqual(store.read("events").items[0]["key"].string, "file:Films/Home video.mp4")
+        let address = "/api/progress/" + key.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        XCTAssertEqual(shelf("GET", address).said["position"].int, 40)
+        XCTAssertEqual(shelf("GET", address).said["key"].string, key)
+        let watched = "/api/watched/title/movie/" + "local:\(PocketShelf.mark)/Films/Home video.mp4".addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        XCTAssertEqual(shelf("GET", watched).said["id"].string, "local:\(PocketShelf.mark)/Films/Home video.mp4")
+        XCTAssertEqual(shelf("GET", "https://elsewhere/api/libraries").status, 404)
+    }
 }

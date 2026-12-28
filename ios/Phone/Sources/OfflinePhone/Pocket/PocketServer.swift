@@ -19,6 +19,10 @@ public struct PocketRequest: Sendable {
         query = Dictionary((asked.queryItems ?? []).map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { $1 })
         self.body = body.flatMap { try? JSON(data: $0) } ?? .null
     }
+
+    init(_ method: String, _ parts: [String], _ query: [String: String], _ body: JSON) {
+        (self.method, self.parts, self.query, self.body) = (method, parts, query, body)
+    }
 }
 
 public struct PocketAnswer: Sendable {
@@ -87,6 +91,17 @@ public final class PocketServer: @unchecked Sendable {
     private var account: JSON {
         store.read("account").with("role", "user").with("pocket", true).with("canSwitch", false).with("deviceCredential", true)
     }
+
+    /// Everything that is here as one library beside the server's own.
+    var shelf: JSON {
+        let ready = store.ready
+        let pictures = Array(recent(ready).compactMap { $0["poster"].text }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.prefix(4))
+        return ["kind": "library", "fileCount": .number(Double(ready.count)), "titles": .number(Double(Set(ready.map(\.unit)).count)),
+                "size": .number(Double(ready.reduce(0) { $0 + $1.size })), "posters": .array(pictures.map(JSON.string))]
+    }
+
+    /// Every path a row of a kept title has.
+    var paths: Set<String> { Set(store.ready.flatMap { $0.trail.compactMap { $0["path"].text } }) }
 
     private var libraries: [JSON] {
         let ready = store.ready
@@ -177,11 +192,17 @@ public final class PocketServer: @unchecked Sendable {
     /// The rows the server listed on the way to each kept file, and nothing beside them.
     private func browse(_ query: [String: String]) -> JSON {
         let path = query["path"] ?? "", words = Self.folded(query["query"] ?? "")
+        // The device as one library begins with its films and shows, whatever folders they had on the server.
+        let flat = path.isEmpty && query["flat"] == "1"
         let positions = store.read("progress")
         var rows: [String: (item: JSON, titles: [PocketTitle])] = [:]
         for title in store.ready {
             for item in title.trail {
-                guard let own = item["path"].text else { continue }
+                guard let own = item["path"].text, !flat || item["kind"].string == "file" || title.showFolder?["path"].string == own else { continue }
+                if flat, words.isEmpty {
+                    if own == title.unit { rows[own, default: (item, [])].titles.append(title) }
+                    continue
+                }
                 let parent = own.lastIndex(of: "/").map { String(own[..<$0]) } ?? ""
                 // A search goes through the whole folder, a visit shows one level of it.
                 let here = words.isEmpty ? parent == path : (path.isEmpty || own.hasPrefix(path + "/")) && Self.folded(label(item)).contains(words)

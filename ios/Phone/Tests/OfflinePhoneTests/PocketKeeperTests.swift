@@ -17,19 +17,19 @@ final class PocketKeeperTests: XCTestCase {
         var told: ((String, PocketNews) -> Void)?
         var handed: [Hand] = []
         var stopped: [String] = []
-        var running: Set<String> = []
+        var running: [String: Bool] = [:]
 
         func carry(_ id: String, _ request: URLRequest, resume: Bool) {
             handed.append(Hand(id: id, request: request, resume: resume))
-            running.insert(id)
+            running[id] = request.allowsCellularAccess
         }
 
         func stop(_ id: String) {
             stopped.append(id)
-            running.remove(id)
+            running[id] = nil
         }
 
-        func carried() async -> Set<String> { running }
+        func carried() async -> [String: Bool] { running }
 
         func arrive(_ id: String, _ bytes: Data, status: Int = 200, length: Int? = nil) {
             let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -824,6 +824,37 @@ final class PocketKeeperTests: XCTestCase {
         await until("it starts anew without the permission") { carrier.handed.count == 2 }
         XCTAssertEqual(carrier.stopped.count, 1)
         XCTAssertEqual(carrier.handed.last?.request.allowsCellularAccess, false)
+    }
+
+    func testATransferOfAnEarlierVersionThatMayUseMobileDataStartsAnew() async {
+        let server = FakeServer(), store = store(), carrier = Carrier()
+        libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")])
+        let first = keeper(store, server, carrier)
+        first.keep([["kind": "library", "path": "Film/Film.mp4"]])
+        await until("the film is handed over") { carrier.handed.count == 1 }
+        var old = store.titles[0]
+        old["mobile"] = .null
+        store.put(old)
+        carrier.running[old.id] = true
+        let again = keeper(store, server, carrier)
+        await again.resume()
+        await until("it starts anew without the permission") { carrier.handed.count == 2 }
+        XCTAssertEqual(carrier.stopped, [old.id])
+        XCTAssertEqual(carrier.handed.last?.request.allowsCellularAccess, false)
+    }
+
+    func testAnOldTransferOfAWaitingFilmIsCalledOffBeforeANewOneStarts() async {
+        let server = FakeServer(), store = store(), carrier = Carrier()
+        libraryHandlers(server, rows: ["Film": libraryFolder("Film"), "Film/Film.mp4": libraryVideo("Film/Film.mp4")])
+        var title = PocketTitle(path: "Film/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["wish"] = ["kind": "library", "path": "Film/Film.mp4"]
+        store.put(title)
+        carrier.running[title.id] = true
+        let keeper = keeper(store, server, carrier)
+        await keeper.resume()
+        await until("one new transfer") { carrier.handed.count == 1 }
+        XCTAssertEqual(carrier.stopped, [title.id])
+        XCTAssertEqual(store.title(title.id)?.state, .loading)
     }
 
     func testFactsOfAnotherNumberingAreNotKeptForAnEpisode() {

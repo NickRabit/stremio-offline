@@ -15,8 +15,8 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
     private var resumeData: [String: Data] = [:]
     private var discarded: Set<String> = []
     private var paths: NWPathMonitor?
-    /// The transfer that counts for a title once it was started more than once.
-    private var newest: [String: Int] = [:]
+    /// The transfer that counts for a title. The system may still hold older ones.
+    private var tasks: [String: URLSessionTask] = [:]
 
     private lazy var files: URLSession = {
         let settings = URLSessionConfiguration.background(withIdentifier: Self.session)
@@ -55,7 +55,7 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
             task = files.downloadTask(with: request)
         }
         task.taskDescription = id
-        newest[id] = task.taskIdentifier
+        tasks[id] = task
         discarded.remove(id)
         if !resume { resumeData[id] = nil }
         task.resume()
@@ -63,24 +63,39 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
 
     func stop(_ id: String) {
         discarded.insert(id)
-        newest[id] = nil
+        // The app may be put to sleep before the system says what it carries, so the known one is called off at once.
+        let known = tasks.removeValue(forKey: id)
+        known?.cancel()
         // Only a transfer that is started and called off deletes the part the system keeps.
         if let part = resumeData.removeValue(forKey: id) { files.downloadTask(withResumeData: part).cancel() }
+        guard known == nil else { return }
         // The answer may come after the same title was handed over again.
-        files.getAllTasks { [weak self] tasks in
+        files.getAllTasks { [weak self] all in
             Task { @MainActor in
-                tasks.filter { $0.taskDescription == id && $0.taskIdentifier != self?.newest[id] }.forEach { $0.cancel() }
+                all.filter { $0.taskDescription == id && $0.taskIdentifier != self?.tasks[id]?.taskIdentifier }.forEach { $0.cancel() }
             }
         }
     }
 
     private func title(of task: URLSessionTask) -> String? {
         guard let id = task.taskDescription, !discarded.contains(id) else { return nil }
-        return newest[id].map { $0 == task.taskIdentifier } ?? true ? id : nil
+        return tasks[id].map { $0.taskIdentifier == task.taskIdentifier } ?? true ? id : nil
     }
 
-    func carried() async -> Set<String> {
-        await Set(files.allTasks.filter { $0.state == .running || $0.state == .suspended }.compactMap(\.taskDescription))
+    func carried() async -> [String: Bool] {
+        let all = await files.allTasks.filter { $0.state == .running || $0.state == .suspended }
+        for task in all.sorted(by: { $0.taskIdentifier > $1.taskIdentifier }) {
+            guard let id = task.taskDescription else { continue }
+            if let known = tasks[id] {
+                if known.taskIdentifier != task.taskIdentifier { task.cancel() }
+            } else {
+                tasks[id] = task
+            }
+        }
+        return Dictionary(all.compactMap { task in
+            guard let id = task.taskDescription, tasks[id]?.taskIdentifier == task.taskIdentifier else { return nil }
+            return (id, task.originalRequest?.allowsCellularAccess ?? true)
+        }, uniquingKeysWith: { $1 })
     }
 
     static func look(_ file: URL) async -> PocketLook? {

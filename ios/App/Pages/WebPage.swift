@@ -46,6 +46,7 @@ final class WebBrowser: NSObject, ObservableObject {
     private let store: WKWebsiteDataStore
     private var messageBridge: MessageBridge!
     private var cookieBridge: CookieBridge!
+    private var shelfBridge: ShelfBridge?
     private var prepared = false
     private var reported = false
     private var processEnded = false
@@ -74,14 +75,18 @@ final class WebBrowser: NSObject, ObservableObject {
         configuration.allowsAirPlayForMediaPlayback = true
         configuration.preferences.isElementFullscreenEnabled = true
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
-        if session.pocket, let store = session.keeper?.store {
-            configuration.setURLSchemeHandler(PocketScheme(PocketServer(store, version: version)), forURLScheme: PocketScheme.name)
-        }
+        // Pages of the server show the kept films too, so their pictures and films have an address there as well.
+        let device = (session.keeper?.store).map { PocketServer($0, version: version) }
+        if let device { configuration.setURLSchemeHandler(PocketScheme(device), forURLScheme: PocketScheme.name) }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
 
         messageBridge = MessageBridge(owner: self)
         configuration.userContentController.add(messageBridge, name: "stremioOffline")
+        if !session.pocket, let device {
+            shelfBridge = ShelfBridge(PocketShelf(device, base: PocketScheme.base), owner: self)
+            configuration.userContentController.addScriptMessageHandler(shelfBridge!, contentWorld: .page, name: "stremioPocket")
+        }
         if let left = session.recoveryLeft, left <= 3,
            let words = try? JSONEncoder().encode(session.texts.count("auth_recovery_low", left)) {
             // The web shows this once after its own sign-in; here the app has signed in.
@@ -330,6 +335,23 @@ final class WebBrowser: NSObject, ObservableObject {
             arguments: ["words": words], in: nil, in: .page, completionHandler: nil)
     }
 
+    /// Whether a message comes from the server's own page and nothing inside or instead of it.
+    fileprivate func trusts(_ message: WKScriptMessage) -> Bool {
+        guard message.frameInfo.isMainFrame, let url = webView.url ?? message.frameInfo.request.url else { return false }
+        return stays(url)
+    }
+
+    /// What was watched from this device reaches the server before the page asks it again, unless the server takes long.
+    fileprivate func tellServer() async {
+        guard let keeper = session.keeper else { return }
+        await withCheckedContinuation { waiting in
+            var waits = true
+            let go = { if waits { waits = false; waiting.resume() } }
+            Task { @MainActor in await keeper.report(); go() }
+            Task { @MainActor in try? await Task.sleep(for: .seconds(4)); go() }
+        }
+    }
+
     private func external(_ url: URL) {
         let allowed = ["http", "https", "mailto", "youtube", "webcal"]
         guard let scheme = url.scheme?.lowercased(), allowed.contains(scheme) else { return }
@@ -526,6 +548,29 @@ private final class MessageBridge: NSObject, WKScriptMessageHandler {
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
         Task { @MainActor in owner?.received(message) }
+    }
+}
+
+/// Answers the page's questions about what is in this device. The page cannot ask the device's address itself:
+/// a page that came over HTTPS may show pictures and films from it, but not read from it.
+private final class ShelfBridge: NSObject, WKScriptMessageHandlerWithReply {
+    private let shelf: PocketShelf
+    weak var owner: WebBrowser?
+
+    init(_ shelf: PocketShelf, owner: WebBrowser) { (self.shelf, self.owner) = (shelf, owner) }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) async -> (Any?, String?) {
+        guard let owner, owner.trusts(message), let said = message.body as? [String: Any],
+              let method = said["method"] as? String, let address = said["address"] as? String else { return (nil, "refused") }
+        let body = (said["body"] as? String).flatMap { try? JSON(data: Data($0.utf8)) } ?? .null
+        let shelf = shelf
+        let answer = await Task.detached(priority: .userInitiated) { shelf.answer(method, address, body) }.value
+        if method != "GET", address.hasPrefix("/api/progress") || address.hasPrefix("/api/watched") { await owner.tellServer() }
+        switch answer.body {
+        case .json(let value): return (["status": answer.status, "body": String(decoding: value.data, as: UTF8.self)], nil)
+        case .file(let file): return (["status": answer.status, "body": (try? String(contentsOf: file, encoding: .utf8)) ?? ""], nil)
+        case .none: return (["status": answer.status], nil)
+        }
     }
 }
 
