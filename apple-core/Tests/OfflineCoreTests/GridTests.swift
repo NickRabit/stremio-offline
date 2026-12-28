@@ -80,8 +80,9 @@ import XCTest
         server.on("GET /api/catalog?addon=a&type=movie&id=top", films(0..<1))
         let page = CatalogueModel(client(server), english)
         await page.load()
-        await until("first page") { page.grid.phase == .ready }
-        let cards = page.grid.cards, requests = server.lines.filter { $0.contains("/api/catalog?") }.count
+        // A short first page is followed by another question at once.
+        await until("both pages") { page.grid.phase == .ready && self.server.lines.filter { $0.contains("/api/catalog?") }.count == 2 }
+        let cards = page.grid.cards, requests = 2
         page.choose(page.current!)
         page.choose(genre: page.genre)
         try? await Task.sleep(for: .milliseconds(30))
