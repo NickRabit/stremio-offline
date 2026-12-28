@@ -381,8 +381,10 @@ struct InsideFrame: View {
                         Badge(count: badge, small: true).fixedSize().offset(x: 18, y: -5)
                     }
                 Text(title)
-                    .font(Look.font(10, .bold, relativeTo: .caption2))
-                    .lineLimit(2)
+                    // The bar has one height, so its words grow only as far as the longest of them fits.
+                    .font(.system(size: min(12.5, UIFontMetrics(forTextStyle: .caption2).scaledValue(for: 10)), weight: .bold))
+                    .lineLimit(title.contains(" ") ? 2 : 1)
+                    .minimumScaleFactor(0.7)
                     .multilineTextAlignment(.center)
             }
             .foregroundStyle(on ? Shade.text.color : Shade.muted.color)
