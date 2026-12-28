@@ -57,6 +57,29 @@ public final class PocketServer: @unchecked Sendable {
     }
 
     public func answer(_ request: PocketRequest) -> PocketAnswer {
+        let answer = told(request)
+        // What the server said word for word stays as it was.
+        guard !["auth", "settings", "languages", "views"].contains(request.parts.dropFirst().first), case .json(let said) = answer.body else { return answer }
+        return .json(Self.known(said), status: answer.status)
+    }
+
+    /// Fields the server sends even when they are empty.
+    private static let empty: Set<String> = ["status", "rating", "trailer", "subtitleTrack", "quality", "airDate"]
+
+    /// The server leaves out what it does not know, and a page breaks on an empty value where it expects none.
+    private static func known(_ value: JSON) -> JSON {
+        switch value {
+        case .array(let rows): return .array(rows.map(known))
+        case .object(let fields):
+            let file = fields["kind"] == "file"
+            return .object(fields.filter { name, value in
+                !value.isNull || empty.contains(name) || (file && (name == "season" || name == "episode"))
+            }.mapValues(known))
+        default: return value
+        }
+    }
+
+    private func told(_ request: PocketRequest) -> PocketAnswer {
         let parts = Array(request.parts.dropFirst())
         let rest = Array(parts.dropFirst())
         switch (request.method, parts.first ?? "") {

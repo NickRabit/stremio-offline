@@ -345,6 +345,35 @@ final class PocketTests: XCTestCase {
         XCTAssertTrue(copy()["audioLanguages"].isNull)
     }
 
+    /// A page takes a missing field for unknown; an empty one of a kind it does not expect breaks it.
+    func testWhatIsNotKnownIsLeftOutAsTheServerLeavesItOut() throws {
+        var title = try film("Films/Arrival.mp4", id: "tt1")
+        title["playback"] = ["duration": 100, "video": "h264", "audio": "aac", "audioTrack": 0, "subtitleTrack": .null, "quality": .null, "audioTracks": [["index": 0, "codec": "aac", "channels": 2]]]
+        title["identity"] = title["identity"].with("suggestion", .null).with("bound", ["type": "movie", "id": "tt1", "season": .null, "episode": .null])
+        title["about"] = ["meta": ["id": "tt1", "logo": .null], "extras": ["people": [["name": "Somebody", "photo": .null]]]]
+        title["trail"] = .array(title.trail.map { $0["kind"].string == "file" ? $0.with("season", .null).with("episode", .null).with("poster", .null).with("year", .null) : $0 })
+        store.put(title)
+        let path = "\(PocketShelf.mark)/Films/Arrival.mp4"
+        let copy = shelf("GET", "/api/local-streams/movie/tt1").said.items[0].fields
+        for name in ["audioLanguages", "audioLanguagesGuessed"] { XCTAssertNil(copy?[name], name) }
+        XCTAssertNil(shelf("POST", "/api/library/source", ["path": .string(path)]).said.fields?["audioLanguages"])
+        let identity = shelf("GET", "/api/library/identity?path=\(PocketShelf.mark)/Films/Arrival.mp4").said
+        XCTAssertNil(identity.fields?["suggestion"])
+        XCTAssertNil(identity["bound"].fields?["season"])
+        XCTAssertNil(read("/api/meta/movie/tt1").fields?["logo"])
+        XCTAssertNil(read("/api/meta/movie/tt1/extras")["people"].items[0].fields?["photo"])
+        XCTAssertNil(read("/api/home?rows=recent")["rows"]["recent"]["items"].items[0].fields?["poster"])
+        let row = shelf("GET", "/api/library/browse?path=\(PocketShelf.mark)/Films").said["items"].items[0].fields
+        for name in ["poster", "year", "progress", "knownCount"] { XCTAssertNil(row?[name], name) }
+        // These the server says even when they are empty.
+        XCTAssertEqual(row?["season"], .null)
+        XCTAssertEqual(row?["episode"], .null)
+        let started = shelf("POST", "/api/playback", ["sourceId": .string("\(PocketShelf.mark)/\(title.id)")]).said.fields
+        XCTAssertEqual(started?["subtitleTrack"], .null)
+        XCTAssertEqual(started?["quality"], .null)
+        XCTAssertNil(started?["sidecarUrl"])
+    }
+
     func testAPictureHasTheServersClass() {
         XCTAssertEqual(PocketLook.lines(CGSize(width: 3840, height: 1600)), 2160)
         XCTAssertEqual(PocketLook.lines(CGSize(width: 1920, height: 804)), 1080)
