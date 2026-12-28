@@ -192,7 +192,15 @@ queue: a finished title leaves it, and *Remove unfinished* leaves what is alread
   plays goes on.
 - When the server goes away while the app is open, *Watch offline* takes the place of the server's state in the top bar.
   A change of the connection, such as airplane mode, is noticed at once, a server that fell silent within about half a
-  minute. The app does not switch by itself.
+  minute. The app does not switch by itself. A page that takes long to open offers it as well.
+- A start opens the saved films by itself after two seconds without any answer. A server that did answer and is only
+  slow gets ten seconds more, and then *Back to the server* is there at once.
+- Posters show a mark when the title is in the device (`HereMark`). A title is recognised by its catalogue id, and one
+  from a media server also by its library and item there (`remote`, `remoteShow` in the app's list).
+- A media server's title that no catalogue knows lies in the device like a home video: a folder named after it, without
+  a catalogue page.
+- Home keeps the room of the device's row from the last visit until the app says what it holds, and a row that turns up
+  above the screen does not move what is on it.
 - A star, a status and a rating belong to the title on the server, also when the title is opened in the device's library.
   They are not offered without the server, and a file nobody knows the title of has no star there.
 - Its paths and ids start with `--this-device--` (`DEVICE_ROOT` in `web/src/device-library.ts`, `PocketShelf.mark` in
@@ -212,8 +220,10 @@ A file added this way has no styled subtitles and no choice of quality: it plays
 
 ### What can be saved
 
-More titles can be saved at once: chosen items and folders of the library, a season or a whole show, and a season
-or a show from a catalogue, whose sources are then chosen by the rules, as for the server's library. A torrent has to
+More titles can be saved at once: chosen items and folders of the library, a season, a whole show or picked episodes,
+chosen titles of a media server, and a season or a show from a catalogue, whose sources are then chosen by the rules, as
+for the server's library. A show opened in a media server's library takes only the episodes that library has, unless the
+rules are chosen instead. A torrent has to
 be in the server's library first. A show from a catalogue is limited by the right to save to a device, as a film is.
 
 Only the account used last opens without a server, and child accounts cannot save, as before.

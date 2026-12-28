@@ -72,7 +72,12 @@ lasts up to a year, or you can send it to your devices through [TestFlight](appl
 ## Saving films
 
 Choose **To device** on the page of a film or an episode. In the library you can also pick more
-items or a whole folder, and from a catalogue a season or a whole show.
+items or a whole folder, and from a catalogue a season, a whole show or the episodes you pick.
+Libraries of Jellyfin, Emby and Plex offer the same: a title, a whole show, or more titles at once
+after **Select items**.
+
+A small phone on a poster marks what is already in the device. **Downloads** and the window for a
+whole show say how much room is left for films.
 
 - It is the same right as saving a file to a device on the web. An administrator gives it to an
   account, and child accounts can't save.
@@ -118,15 +123,17 @@ is one. Home videos keep their folders.
 
 - Start the app without the server and it opens the saved films by itself.
 - When the server goes away while the app is open, **Watch offline** appears at the top. It is
-  also in the account menu, for when you want to check everything before you leave.
+  offered while the server is only slow, too, and it is always in the account menu, for when you
+  want to check everything before you leave.
 - **Back to the server** appears in the same place once the server answers again.
 
 Offline you see the same pages with only the saved titles in them. Stars, ratings and settings
 need the server, so they are not there. The app remembers where you stopped and tells the
 server as soon as it can reach it.
 
-To free some space, choose **Remove from this device** on the title. The file is deleted from
-the iPhone right away. Nothing changes on the server.
+To free some space, choose **Remove from this device** on the title, or select more of them in the
+library **In this device**. The files are deleted from the iPhone right away. Nothing changes on
+the server.
 
 ## Before a flight
 

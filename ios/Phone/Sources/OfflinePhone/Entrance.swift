@@ -31,6 +31,7 @@ public protocol Choices {
     private var keeper: (server: String, account: String, keeper: PocketKeeper)?
     private var opened = false
     private var turn = 0
+    private var answeredTurn = 0
     private var confirming = false
     private var pending: Pending?
     private var origin: Place?
@@ -39,8 +40,9 @@ public protocol Choices {
         (self.store, self.choices, texts, self.pockets, self.make) = (store, choices, Texts(language), pockets, make)
     }
 
-    /// How long the start waits for the server before it opens what is in this device.
-    static let patience: Duration = .seconds(2)
+    /// How long the start waits for the server before it opens what is in this device: for its first answer,
+    /// and then, when it is only slow, for the rest.
+    var patience: (first: Duration, rest: Duration) = (.seconds(2), .seconds(10))
 
     /// What is in this device for the account that was here last; nothing when there is nothing to play.
     private func pocketSession(_ client: Client, serverIsBack: Bool = false) async -> Session? {
@@ -114,16 +116,21 @@ public protocol Choices {
         }
         if client.signedIn {
             // On a plane nobody waits for a server that is not there.
-            if !patient, let pocket = await pocketSession(client) {
+            if !patient, await pocketSession(client) != nil {
+                let patience = patience
                 Task { [weak self] in
-                    try? await Task.sleep(for: Self.patience)
-                    guard let self, mine == self.turn, case .opening = self.place else { return }
+                    try? await Task.sleep(for: patience.first)
+                    if let self, self.answeredTurn == mine { try? await Task.sleep(for: patience.rest) }
+                    guard let self, mine == self.turn, case .opening = self.place,
+                          let pocket = await self.pocketSession(client, serverIsBack: self.answeredTurn == mine),
+                          mine == self.turn, case .opening = self.place else { return }
                     _ = self.step()
                     self.place = .inside(pocket)
                 }
             }
             do {
                 let info = try await client.serverInfo()
+                answeredTurn = mine
                 guard mine == turn else { return }
                 remember(info, at: address)
                 let account = Account(try await client.me())

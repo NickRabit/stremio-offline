@@ -47,7 +47,7 @@ struct InsideFrame: View {
                                         restricted: session.server.restricted, pocket: session.pocket)
             ZStack(alignment: .topLeading) {
                 WebSurface(browser: browser)
-                    .opacity(browser.offline ? 0 : 1)
+                    .opacity(browser.offline || !browser.shown ? 0 : 1)
                     .allowsHitTesting(!browser.offline)
                     .accessibilityHidden(browser.offline)
                     .ignoresSafeArea()
