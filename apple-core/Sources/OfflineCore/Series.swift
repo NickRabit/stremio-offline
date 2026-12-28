@@ -94,9 +94,14 @@ public struct Series: Equatable, Sendable {
     /// The episode Play starts: the one asked for unless another one was watched after `asked`, the one in progress, the one after the last finished, or the first.
     public func nextUp(_ watched: Watched, positions: [JSON], id: String, wanted: Episode? = nil, asked: String? = nil, today: String = Day.today()) -> Episode? {
         if let wanted, self[wanted] != nil {
-            let later = asked.map { asked in positions.first { $0["updatedAt"].words > asked && Self.episode(of: $0["key"].words, series: id) != nil } } ?? nil
-            guard let later, let at = Self.episode(of: later["key"].words, series: id), self[at] != nil, resumable(later["position"].double ?? 0, later["duration"].double ?? 0) else { return wanted }
-            return at
+            let stored = positions.first { Self.episode(of: $0["key"].words, series: id).flatMap { self[$0] } != nil }
+            if let stored, let at = Self.episode(of: stored["key"].words, series: id), self[at] != nil,
+               !stored["pending"].isTrue, resumable(stored["position"].double ?? 0, stored["duration"].double ?? 0) {
+                let cardTime = asked.flatMap(Self.time), storedTime = Self.time(stored["updatedAt"].words)
+                let cardIsNewer = cardTime.map { card in storedTime.map { card > $0 } ?? true } ?? false
+                return cardIsNewer ? wanted : at
+            }
+            return wanted
         }
         for position in positions {
             guard let at = Self.episode(of: position["key"].string ?? "", series: id), let known = self[at], !known.isFuture(today) else { continue }
@@ -109,6 +114,16 @@ public struct Series: Equatable, Sendable {
         if let last = regular.lastIndex(where: { watched[$0.at] }),
            let next = regular[(last + 1)...].first(where: { !watched[$0.at] && !$0.isFuture(today) }) { return next.at }
         return seasons.lazy.flatMap { episodes($0) }.first { !$0.isFuture(today) }?.at
+    }
+
+    private static func time(_ text: String) -> Date? {
+        let value = text.trimmed
+        guard !value.isEmpty else { return nil }
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: value) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: value) ?? Day.date(value)
     }
 
     /// The first episode of `season` nobody has watched, or its first one.
@@ -145,7 +160,7 @@ public struct Watched: Equatable, Sendable {
         floor = Episode(raw["floor"])
     }
 
-    public var enabled: Bool { raw["enabled"].bool != false }
+    public var enabled: Bool { raw["enabled"].isTrue }
     /// The whole title is marked.
     public var all: Bool { enabled && raw["watched"].isTrue }
     /// The episode finished last.

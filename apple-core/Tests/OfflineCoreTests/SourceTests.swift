@@ -43,6 +43,14 @@ final class SourceTests: XCTestCase {
         XCTAssertFalse(Sources.needsChoice([], nil))
     }
 
+    func testARuleNeverChoosesAnUnjudgedSourceWhenAnySourceHasAVerdict() {
+        let blind = Source(stream("blind"))!
+        XCTAssertEqual(Sources.pick([blind, Source(small)!], "r1")?.id, "small")
+        XCTAssertEqual(Sources.pick([blind, Source(stream("unknown", rule: "unverified"))!], "r1")?.id, "unknown")
+        XCTAssertNil(Sources.pick([blind, Source(big)!], "r1"))
+        XCTAssertEqual(Sources.pick([blind], "r1")?.id, "blind")
+    }
+
     func testAPositionOfAServerBelongsToItsVersion() {
         let position: JSON = ["position": 600, "duration": 6000, "mediaSourceId": "V"]
         XCTAssertEqual(Sources.position(position, for: Source(server)!), position)

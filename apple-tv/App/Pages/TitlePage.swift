@@ -181,7 +181,7 @@ struct TitlePage: View {
             FocusButton(playWords, .primary, busy: model.play == .waiting || model.asking && model.sources.isEmpty, height: 44) { model.play == .waiting ? model.cancelPlay() : model.start() }.focused($focus, equals: .play)
             FocusButton(model.sourcesFailed && model.sources.isEmpty ? texts("sources_heading") : texts("tv_sources_count", model.sources.count), busy: model.asking, height: 44) { model.cancelPlay(); model.panelOpen = true }
                 .focused($focus, equals: .action("sources"))
-            if model.resume != nil { action("over", .replay, texts("detail_action_from_start"), texts("tv_start_over")) { model.start(beginning: true) } }
+            if model.canStartOver { action("over", .replay, texts("detail_action_from_start"), texts("tv_start_over")) { model.start(beginning: true) } }
             if model.canSave {
                 let words = texts(model.isQueued ? "save_queued" : "save_to_library")
                 action("save", model.isQueued ? .check : .download, words, words, enabled: !model.queueBusy) { open(.saving) }
@@ -205,7 +205,7 @@ struct TitlePage: View {
     }
 
     private var icons: Int {
-        [model.resume != nil, model.canSave, model.canStar && model.starred != nil, model.canList, model.status?.isOn == true, model.canFollow, model.canForget, model.canFinish, model.folder != nil].count { $0 }
+        [model.canStartOver, model.canSave, model.canStar && model.starred != nil, model.canList, model.status?.isOn == true, model.canFollow, model.canForget, model.canFinish, model.folder != nil].count { $0 }
     }
 
     private func open(_ panel: TitleModel.Panel) { Task { await model.open(panel) } }

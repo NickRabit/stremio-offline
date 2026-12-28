@@ -658,7 +658,7 @@ private final class Notes: @unchecked Sendable {
         XCTAssertTrue(full.back(), "there is nothing behind it")
         _ = await model([], chooser: true)
         XCTAssertEqual(emptied, 1)
-        server.on("GET /api/profiles", [:], status: 401)
+        server.on("GET /api/profiles", ["messageKey": "err.notSignedIn"], status: 401)
         await full.load()
         XCTAssertEqual(emptied, 2)
         server.on("GET /api/profiles", [:], status: 500)

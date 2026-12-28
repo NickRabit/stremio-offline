@@ -9,7 +9,11 @@ public final class SourceSearch {
         public var more: [Question] = []
         /// The media server that could not answer.
         public var silent: String?
-        public init(sources: [JSON] = [], more: [Question] = [], silent: String? = nil) { (self.sources, self.more, self.silent) = (sources, more, silent) }
+        public var serversFailed: Bool
+        public var serversAway: Bool
+        public init(sources: [JSON] = [], more: [Question] = [], silent: String? = nil, serversFailed: Bool = false, serversAway: Bool = false) {
+            (self.sources, self.more, self.silent, self.serversFailed, self.serversAway) = (sources, more, silent, serversFailed, serversAway)
+        }
     }
     public typealias Question = @Sendable () async throws -> Answer
 
@@ -23,6 +27,7 @@ public final class SourceSearch {
     /// Somebody was not reached at all, whatever the others said.
     public private(set) var isAway = false
     public private(set) var silent: [String] = []
+    public private(set) var serversFailed = false
     public let began: Date
     private var left = 0
     private var tasks: [Task<Void, Never>] = []
@@ -37,7 +42,7 @@ public final class SourceSearch {
 
     /// Whether a later question can take this answer.
     public func usable(now: Date = Date()) -> Bool {
-        now.timeIntervalSince(began) < Self.fresh && (!done || !raws.isEmpty && failure == nil && silent.isEmpty)
+        now.timeIntervalSince(began) < Self.fresh && (!done || !raws.isEmpty && failure == nil && silent.isEmpty && !serversFailed)
     }
 
     public func cancel() { tasks.forEach { $0.cancel() } }
@@ -62,6 +67,8 @@ public final class SourceSearch {
         ask(answer.more)
         raws += answer.sources
         if let name = answer.silent { silent.append(name) }
+        if answer.serversFailed { serversFailed = true }
+        if answer.serversAway { isAway = true }
         if error?.isAway == true { isAway = true }
         if let error, failure == nil || error.signedOut { failure = error }
         left -= 1

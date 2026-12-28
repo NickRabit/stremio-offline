@@ -122,6 +122,10 @@ public actor PlayKeeper {
 
     /// Ends the server's playback but not the play, which goes on in another one.
     public func drop() async {
+        if told {
+            tell("stop", position ?? opened)
+            told = false
+        }
         guard let playback else { return }
         self.playback = nil
         try? await client.stop(playback)
@@ -136,6 +140,13 @@ public actor PlayKeeper {
         paused = true
         save(final: false)
         await stop()
+    }
+
+    /// The film played to its end. Its page stays, and the viewer may still go back in it.
+    func reached(_ last: (position: Double, duration: Double)?) {
+        guard !ended, let last else { return }
+        (position, duration) = last
+        save(final: false)
     }
 
     /// `last` is the place the film stands at, when it has reached any.

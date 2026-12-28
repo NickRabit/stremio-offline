@@ -163,6 +163,93 @@ import XCTest
         XCTAssertEqual(server.bodies("POST /api/library/favorite").last, ["path": "Films/A.mkv", "favorite": false])
     }
 
+    func testAChildCanStarAnOwnLibraryFileWithoutSeeingTheCatalogue() async {
+        server.on("GET /api/library/title?path=Films/A.mkv", .null)
+        server.on("GET /api/progress/file:Films/A.mkv", .null)
+        server.on("POST /api/library/source", ["id": "s1", "stableKey": "k"])
+        server.on("GET /api/library/favorites?limit=120&skip=0", ["items": [["path": "Films/A.mkv"]], "total": 1])
+        server.on("POST /api/library/favorite", ["path": "Films/A.mkv", "favorite": false])
+        let page = await page(.file("Films/A.mkv"), account: ["child": true, "catalogue": false])
+        await until("the star is read") { page.starred != nil }
+        XCTAssertTrue(page.canStar)
+        await page.toggleStar()
+        XCTAssertEqual(server.bodies("POST /api/library/favorite").last, ["path": "Films/A.mkv", "favorite": false])
+    }
+
+    func testFromTheBeginningIsOfferedForAnyStoredPosition() async {
+        film([good], position: ["position": 10, "duration": 6000])
+        let first = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !first.asking && first.current != nil }
+        XCTAssertNil(first.resume)
+        XCTAssertTrue(first.canStartOver)
+        first.start()
+        await until("starts over") { self.orders.count == 1 }
+        XCTAssertEqual(orders[0].start, 0)
+
+        film([good], position: ["position": 5900, "duration": 6000])
+        let finished = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !finished.asking && finished.current != nil }
+        XCTAssertNil(finished.resume)
+        XCTAssertTrue(finished.canStartOver)
+    }
+
+    func testOwnFolderEpisodesCanBeMarkedWithSeasonAndWholeShow() async {
+        let files: [JSON] = (1...2).map { ["kind": "file", "path": .string("Set/\($0).mkv"), "season": 1, "episode": .number(Double($0)), "label": .string("E\($0)")] }
+        server.on("GET /api/library/browse?path=Set&skip=0&limit=60&groupSeries=1", ["total": 2, "items": .array(files)])
+        for name in 1...2 { server.on("GET /api/progress/file:Set/\(name).mkv", .null) }
+        let marked: JSON = ["enabled": true, "type": "series", "episodes": [["season": 1, "episode": 1, "watched": true], ["season": 1, "episode": 2, "watched": true]]]
+        server.on("GET /api/watched/title/series/local:Set", marked)
+        server.on("POST /api/watched", marked)
+        let page = await page(.file("Set"), card: Card(favourite: ["kind": "library", "path": "Set", "label": "Set", "itemKind": "folder"], english))
+        await until("marks") { page.watched.enabled }
+        await page.mark(true, Episode(1, 2))
+        let one = server.bodies("POST /api/watched").last
+        XCTAssertEqual(one?["id"], "local:Set")
+        XCTAssertEqual(one?["scope"], "episode")
+        XCTAssertEqual(one?["season"], 1)
+        XCTAssertEqual(one?["episode"], 2)
+        XCTAssertEqual(one?["episodes"], [["season": 1, "episode": 1], ["season": 1, "episode": 2]])
+        await page.mark(false, nil)
+        let whole = server.bodies("POST /api/watched").last
+        XCTAssertEqual(whole?["scope"], "title")
+        XCTAssertEqual(whole?["episodes"], [["season": 1, "episode": 1], ["season": 1, "episode": 2]])
+    }
+
+    func testGoingOnReadsTheNextSeasonsRatings() async {
+        server.on("GET /api/meta/series/tt1", SeriesTests.meta)
+        server.on("GET /api/meta/series/tt1/extras", ["rate": true])
+        server.on("GET /api/meta/series/tt1/seasons/2/ratings", ["episodes": [["episode": 1, "rating": 8.4, "airDate": "2021-01-01"]],
+                                                                   "episodeNumbers": [1], "seasonAirDates": [["episode": 1, "airDate": "2021-01-01"]]])
+        server.on("GET /api/watched/title/series/tt1", ["enabled": true, "pointer": ["season": 1, "episode": 1]])
+        server.on("GET /api/progress", [])
+        server.on("GET /api/remote-libraries", ["libraries": []])
+        for id in ["tt1:1:2", "tt1:2:1"] {
+            server.on("GET /api/progress/series:" + id, .null)
+            server.on("GET /api/local-streams/series/" + id, [])
+            server.on("GET /api/stream-sources/series/" + id, [["key": "one"]])
+            server.on("GET /api/streams/series/\(id)?addon=one", [stream("x" + id, ["addonKey": "one"])])
+        }
+        let page = await page(.title(TitleRef("series", "tt1"), nil, Origin()))
+        await until("extras") { page.extrasLoaded }
+        XCTAssertEqual(page.episode, Episode(1, 2))
+        page.goOn()
+        await until("season ratings") { page.ratings[Episode(2, 1)] == 8.4 }
+        XCTAssertTrue(server.lines.contains("GET /api/meta/series/tt1/seasons/2/ratings"))
+    }
+
+    func testMediaServerListFailureIsShownWithOtherSourcesAndCanBeRetried() async {
+        film([good])
+        server.on("GET /api/remote-libraries", ["error": "unavailable"], status: 503)
+        let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
+        await until("sources") { !page.asking }
+        XCTAssertEqual(page.sources.map(\.id), ["good"])
+        XCTAssertTrue(page.serversFailed)
+        XCTAssertFalse(page.sourcesFailed)
+        server.on("GET /api/remote-libraries", ["libraries": []])
+        page.retrySources()
+        await until("retried") { !page.asking && !page.serversFailed }
+    }
+
     func testAFolderWithOneFileKeepsItsStarOnTheFolder() async throws {
         server.on("GET /api/library/browse?groupSeries=1&limit=60&path=Films/A&skip=0", ["items": [["kind": "file", "path": "Films/A/A.mkv"]], "total": 1])
         server.on("GET /api/library/title?path=Films/A", .null)

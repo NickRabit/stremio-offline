@@ -109,11 +109,12 @@ extension Client {
     public func seasonRatings(_ id: String, _ season: Int) async throws -> JSON { try await json("/api/meta/series" + at(id, "seasons", season, "ratings"), timeout: 40) }
     public func watched(_ title: TitleRef) async throws -> JSON { try await json("/api/watched/title" + at(title.kind, title.id)) }
 
-    public func mark(_ title: TitleRef, watched: Bool, season: Int? = nil, episode: Int? = nil, upTo: Bool = false) async throws -> JSON {
+    public func mark(_ title: TitleRef, watched: Bool, season: Int? = nil, episode: Int? = nil, upTo: Bool = false, episodes: [Episode] = []) async throws -> JSON {
         var body: [String: JSON] = ["type": .string(title.kind), "id": .string(title.id), "watched": .bool(watched),
                                     "scope": .string(season == nil ? "title" : episode == nil ? "season" : upTo ? "upTo" : "episode")]
         body["season"] = season.map { .number(Double($0)) }
         body["episode"] = episode.map { .number(Double($0)) }
+        if !episodes.isEmpty { body["episodes"] = .array(episodes.map { ["season": .number(Double($0.season)), "episode": .number(Double($0.number))] }) }
         return try await json("/api/watched", .object(body))
     }
 
