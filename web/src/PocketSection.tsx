@@ -3,7 +3,7 @@ import { ChevronRight, HardDrive, ListVideo, RefreshCw, Repeat, Trash2, X } from
 import { bytes } from "./download-format";
 import { withoutServer } from "./device-library";
 import { serverText, t } from "./i18n";
-import { allowMobileData, cancelPocketTitles, isComing, pocketListName, pocketName, retryInPocket, stopListInPocket, stopNextInPocket, type PocketTitle, usePocketLists, usePocketNetwork, usePocketShows, usePocketTrip } from "./pocket";
+import { allowMobileData, cancelPocketTitles, isComing, pocketListName, pocketName, removeWatchedFromPocket, retryInPocket, stopListInPocket, stopNextInPocket, type PocketTitle, usePocketLists, usePocketNetwork, usePocketShows, usePocketTrip } from "./pocket";
 import { TripCard } from "./TripCard";
 import type { SourceProfile } from "./types";
 
@@ -64,6 +64,8 @@ const unfinished = (title: PocketTitle) => title.state !== "ready";
 const shareOf = (title: PocketTitle) => title.state === "ready" || title.state === "checking" ? 100
   : title.size ? Math.min(100, title.received / title.size * 100) : 0;
 
+const sizeOf = (titles: readonly PocketTitle[]) => titles.reduce((sum, title) => sum + (title.size ?? 0), 0);
+
 const groupState = (titles: readonly PocketTitle[]): PocketTitle["state"] => {
   const states = new Set(titles.map((title) => title.state));
   if (states.size === 1 && states.has("ready")) return "ready";
@@ -89,6 +91,7 @@ export function PocketSection({ titles, onOpen, profiles = null, preferredProfil
   const shownAs = (state: PocketTitle["state"], comes: boolean) => state === "waiting" || state === "loading" && !comes
     ? { look: LOOK.waiting, words: t(waits) } : { look: LOOK[state], words: t(WORDS[state]) };
   const ready = titles.filter((title) => title.state === "ready");
+  const watched = ready.filter((title) => title.watched), freed = bytes(sizeOf(watched));
   const queue = groupsOf(titles).filter((group) => group.titles.some(unfinished));
   const cancelGroup = (group: PocketGroup) => {
     void cancelPocketTitles(group.titles.filter(unfinished), { text: t("downloads.pocket.removeConfirm", { title: group.name }), action: t("common.remove") });
@@ -183,10 +186,13 @@ export function PocketSection({ titles, onOpen, profiles = null, preferredProfil
     </li>)}</ul>}
     {ready.length > 0 && <button type="button" className="dl-pocket-stored" onClick={onOpen}>
       <HardDrive aria-hidden="true"/>
-      <span><strong>{t("downloads.pocket.stored", { count: ready.length, size: bytes(ready.reduce((sum, title) => sum + (title.size ?? 0), 0)) })}</strong>
+      <span><strong>{t("downloads.pocket.stored", { count: ready.length, size: bytes(sizeOf(ready)) })}</strong>
         <small>{t("downloads.pocket.open")}</small></span>
       <ChevronRight aria-hidden="true"/>
     </button>}
+    {watched.length > 0 && <button type="button" className="dl-pocket-seen" onClick={() => void removeWatchedFromPocket(watched, {
+      text: t("downloads.pocket.seenConfirm", { count: watched.length, size: freed }), action: t("downloads.pocket.seenAction"),
+    })}><Trash2 aria-hidden="true"/><span>{t("downloads.pocket.seen", { count: watched.length, size: freed })}</span></button>}
     {network?.free !== undefined && <p className="dl-pocket-free">{t("downloads.pocket.free", { size: bytes(network.free) })}</p>}
     {network && <label className="dl-pocket-mobile">
       <span><strong>{t("downloads.pocket.mobile")}</strong><small>{t("downloads.pocket.mobileHint")}</small></span>

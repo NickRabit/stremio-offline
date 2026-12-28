@@ -1517,6 +1517,19 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertTrue(place().isNull, "it was cleared elsewhere")
     }
 
+    func testListedSaysWhatWasWatchedToItsEnd() {
+        let store = store()
+        for (name, state) in [("Seen", PocketTitle.State.ready), ("Half", .ready), ("Coming", .loading)] {
+            var title = PocketTitle(path: name + ".mp4", addedAt: "2026-01-01T00:00:00.000Z")
+            title["trail"] = [["kind": "file", "path": .string(title.path), "label": .string(name)]]
+            title.state = state
+            store.put(title)
+        }
+        store.write("progress", .object(Dictionary(uniqueKeysWithValues: store.titles.map { ($0.progressKey, ["finished": .bool($0.path != "Half.mp4")]) })))
+        let rows = keeper(store, FakeServer(), Carrier()).listed.items
+        XCTAssertEqual(rows.filter { $0["watched"].isTrue }.map { $0["path"] }, ["Seen.mp4"])
+    }
+
     func testListedCarriesTheCatalogueAndEpisodeFieldsThePocketPageReads() {
         let store = store()
         var title = PocketTitle(path: "Show/Season 1/Show S01E02.mp4", addedAt: "2026-01-01T00:00:00.000Z")

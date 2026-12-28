@@ -104,13 +104,15 @@ public enum PocketNews: Sendable {
 
     /// What the web's Downloads page lists.
     public var listed: JSON {
-        .array(titles.map { title in
+        let places = store.read("progress")
+        return .array(titles.map { title in
             var row: [String: JSON] = [
                 "id": .string(title.id), "path": .string(title.path), "name": .string(title.name), "state": .string(title.state.rawValue),
                 "reason": title.reason.map(JSON.string) ?? .null, "received": .number(Double(received[title.id] ?? 0)),
             ]
             if title.size > 0 { row["size"] = .number(Double(title.size)) }
             if title.rule != nil { row["byItself"] = true }
+            if title.isReady, places[title.progressKey]["finished"].isTrue { row["watched"] = true }
             if let show = showName(title) { row["show"] = .string(show) }
             if let folder = title.shelfFolder { row["folder"] = .string(folder) }
             if let season = title.season { row["season"] = .number(Double(season)) }

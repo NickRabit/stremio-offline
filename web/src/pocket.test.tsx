@@ -229,6 +229,21 @@ it("calls off everything unfinished after one confirmation and leaves what is he
   expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["3", "4"], unfinished: true });
 });
 
+it("frees the place of what was watched after one question", async () => {
+  const sure = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const button = () => host.querySelector<HTMLButtonElement>(".dl-pocket-seen");
+  await render(<PocketSection onOpen={() => undefined} titles={[film()]}/>);
+  expect(button()).toBeNull();
+  await render(<PocketSection onOpen={() => undefined} titles={[film({ watched: true, size: 2_000_000 }), film({ id: "2" }), episode({ watched: true, size: 1_000_000 })]}/>);
+  expect(button()!.textContent).toBe("Remove watched: 2 (3.0\u00a0MB)");
+  postMessage.mockClear();
+  await act(async () => { button()!.click(); });
+  expect(postMessage).not.toHaveBeenCalled();
+  sure.mockReturnValue(true);
+  await act(async () => { button()!.click(); });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1", "e1"] });
+});
+
 it("waits for Wi-Fi in words and lets mobile data be allowed", async () => {
   stop = listenToPocket();
   const network = (detail: unknown) => act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail })); });

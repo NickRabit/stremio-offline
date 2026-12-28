@@ -4582,6 +4582,8 @@ body:has(.player-party-says) .toast{top:calc(132px + env(safe-area-inset-top,0px
 .trip-title small{display:block;margin-top:2px;color:var(--muted);font-size:12px}
 .trip-titles select{flex:0 0 auto;width:auto;max-width:120px}
 .trip-card .identify-hint.warn{color:#f3b35f}
+.dl-pocket-seen{display:flex;width:100%;justify-content:flex-start;align-items:center;gap:12px;padding:12px 14px;border:0;border-top:1px solid #29313e99;border-radius:0;background:transparent;text-align:left;font-size:13px}
+.dl-pocket-seen>svg{flex:0 0 auto;width:18px;height:18px;color:var(--muted)}
 .dl-pocket-free{margin:0;padding:12px 14px;border-top:1px solid #29313e99;color:var(--muted);font-size:13px}
 .dl-pocket-mobile{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:12px 14px;border-top:1px solid #29313e99;cursor:pointer}
 .dl-pocket-mobile strong{display:block;font-size:13px}

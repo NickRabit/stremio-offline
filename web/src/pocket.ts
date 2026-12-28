@@ -26,6 +26,8 @@ export interface PocketTitle {
   reason?: string;
   /** Brought by a show that keeps its next episodes, so nobody waits for word of it. */
   byItself?: boolean;
+  /** Here and played to its end. */
+  watched?: boolean;
   received: number;
   size?: number;
 }
@@ -354,6 +356,10 @@ export function dropFromPocket(ids: string | readonly string[]): void {
 export async function cancelPocketTitles(titles: readonly PocketTitle[], confirmation?: { text: string; action: string }): Promise<void> {
   if (!titles.length || confirmation && !await askConfirm(confirmation.text, confirmation.action)) return;
   tellApp({ type: "drop", ids: titles.map((title) => title.id), unfinished: true });
+}
+
+export async function removeWatchedFromPocket(titles: readonly PocketTitle[], confirmation: { text: string; action: string }): Promise<void> {
+  if (await askConfirm(confirmation.text, confirmation.action)) dropFromPocket(titles.map((title) => title.id));
 }
 
 export function catalogueKeepRequest(
