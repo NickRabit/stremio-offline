@@ -53,9 +53,10 @@ export class HlsFilm {
   private readonly pieces: Piece[] = [];
   private size = 0;
 
-  /** `prefix` is where this server answers for the film. */
-  constructor(text: string, address: string, private readonly prefix: string) {
+  /** Where this server answers for the film, as seen from its first list and from the lists that one names. */
+  constructor(text: string, address: string, private prefix: string, nested = prefix) {
     this.text = this.rewrite(text, address, true, true);
+    this.prefix = nested;
   }
 
   /** `named` holds one list's pieces: ranges of one file have to stay ranges of one file. */
@@ -125,12 +126,14 @@ export class HlsFilm {
     // A key protects the pieces that follow it, until one says there is none.
     let key = false;
     let keyed = false;
+    let missing = false;
     let dropped = false;
     let variantPicture = true;
     const named = new Map<string, string>();
     const output = lines.flatMap((line): string[] => {
       if (line.includes("{$") || /[\u0000-\u001f]/.test(line)) throw new ManifestRefused("The list is not valid HLS.");
-      if (!line.startsWith("#")) keyed ||= key;
+      if (!line.startsWith("#")) { keyed ||= key && !missing; missing = false; }
+      if (line === "#EXT-X-GAP") missing = true;
       if (!line.startsWith("#")) return [master ? this.playlist(line, base, variantPicture) : this.piece(line, base, named)];
       const colon = line.indexOf(":");
       const name = line.slice(1, colon < 0 ? undefined : colon);
