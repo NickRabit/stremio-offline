@@ -183,8 +183,12 @@ queue: a finished title leaves it.
 - Pictures and films load from `pocket://phone`. The page's security policy allows that address only to the app.
 - The position and the marks belong to the title, not to the copy, and reach the server under the server's own key.
   Removing a film while it plays does not lose the place.
+- A place moved on another device is read before a film becomes ready and again before it starts, for three seconds at
+  most. What was watched here and not sent yet wins.
 - When the server's search fails, what is in the device is still found.
 - A page that changed its account gets nothing of the previous account's titles.
+  Accounts are told apart by their ids. When the page brings another session, the films belong to nobody
+  until the server says whose it is, so an app closed in between opens none of them.
 
 A file added this way has no styled subtitles and no choice of quality: it plays as it was saved.
 

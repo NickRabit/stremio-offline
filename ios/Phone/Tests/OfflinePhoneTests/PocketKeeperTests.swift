@@ -1109,6 +1109,23 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(store.read("progress")["movie:older"]["position"], 40)
     }
 
+    func testAFilmIsReadyEvenWhenTheServerHangs() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the transfer starts") { carrier.handed.count == 1 }
+        guard let id = carrier.handed.first?.id else { return XCTFail("nothing was handed over") }
+        let asked = ["GET /api/progress/movie:tt1", "GET /api/progress/file:Film.mp4"]
+        for line in asked { server.on(line, .null); server.hold(line) }
+        keeper.placePatience = 0.3
+        carrier.arrive(id, Data(count: 100), length: 100)
+        await until("the server is asked") { server.lines.contains { asked.contains($0) } }
+        XCTAssertEqual(store.title(id)?.state, .checking, "it waits for the place")
+        await until("the film is here") { store.title(id)?.state == .ready }
+        for line in asked { server.release(line) }
+    }
+
     func testAPlaceIsReadAgainBeforeAFilmStarts() async {
         let server = FakeServer()
         let store = store()

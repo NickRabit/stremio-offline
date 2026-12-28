@@ -362,22 +362,13 @@ final class WebBrowser: NSObject, ObservableObject {
     /// What was watched from this device reaches the server before the page asks it again, unless the server takes long.
     fileprivate func tellServer() async {
         guard let keeper = session.keeper else { return }
-        await wait(seconds: 4) { await keeper.report() }
+        await PocketKeeper.wait(seconds: 4) { await keeper.report() }
     }
 
     /// Where a film was left on another device, asked before it starts from this one.
     fileprivate func askPlace(_ address: String) async {
         guard let keeper = session.keeper, let key = PocketShelf.progressKey(address) else { return }
-        await wait(seconds: 3) { await keeper.refreshPlace(key) }
-    }
-
-    private func wait(seconds: Double, for work: @escaping @MainActor () async -> Void) async {
-        await withCheckedContinuation { waiting in
-            var waits = true
-            let go = { if waits { waits = false; waiting.resume() } }
-            Task { @MainActor in await work(); go() }
-            Task { @MainActor in try? await Task.sleep(for: .seconds(seconds)); go() }
-        }
+        await PocketKeeper.wait(seconds: 3) { await keeper.refreshPlace(key) }
     }
 
     private func external(_ url: URL) {

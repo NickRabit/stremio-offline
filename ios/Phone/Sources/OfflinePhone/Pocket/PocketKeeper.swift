@@ -41,6 +41,8 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var recent: [String: Data] = [:]
     @ObservationIgnored private var turn: Int
     @ObservationIgnored private var retired = false
+    /// How many seconds a film that arrived waits for the place the server knows.
+    @ObservationIgnored var placePatience = 5.0
 
     /// Left free for the system and the person's own things.
     public static let spare = 1 << 30
@@ -1102,10 +1104,10 @@ public enum PocketNews: Sendable {
         ready["renewed"] = .null
         ready["resume"] = .null
         ready["measured"] = .null
-        received[id] = nil
         active.remove(id)
         // Known before the first start, or a film begun elsewhere would start over here and win as the newer one.
-        await readPlace(of: ready, timeout: 5)
+        await Self.wait(seconds: placePatience) { await self.readPlace(of: ready, timeout: 5) }
+        received[id] = nil
         guard store.title(id) != nil else { return }
         put(ready)
     }
@@ -1226,6 +1228,16 @@ public enum PocketNews: Sendable {
     }
 
     // MARK: Helpers
+
+    /// Lets the work go on by itself when it takes longer.
+    public static func wait(seconds: Double, for work: @escaping @MainActor () async -> Void) async {
+        await withCheckedContinuation { waiting in
+            var waits = true
+            let go = { if waits { waits = false; waiting.resume() } }
+            Task { @MainActor in await work(); go() }
+            Task { @MainActor in try? await Task.sleep(for: .seconds(seconds)); go() }
+        }
+    }
 
     private struct Gone: Error {}
     /// Somebody else is signed in now, and this device's things of one account are none of theirs.
