@@ -57,16 +57,18 @@ export interface OnlinePlaybackDeps {
 
 /** A failure already put in words for the viewer. */
 class OnlineError extends AppError {}
+/** One that asking again would only be going round. */
+class Refusal extends OnlineError {}
 
 const gone = () => new OnlineError("The playback session no longer exists.", "err.playbackSessionGone", 404);
 const unavailable = () => new OnlineError("The online service did not answer. Try again in a moment.", "err.onlineUnavailable", 502);
-const notAvailable = () => new OnlineError("This title is not available online any more.", "err.onlineNotAvailable", 409);
-const licenseRefused = () => new OnlineError("The online service did not issue a licence for this title.", "err.onlineLicenseRefused", 409);
+const notAvailable = () => new Refusal("This title is not available online any more.", "err.onlineNotAvailable", 409);
+const licenseRefused = () => new Refusal("The online service did not issue a licence for this title.", "err.onlineLicenseRefused", 409);
 export const onlineDisabled = () => new OnlineError("Playback of protected online sources is switched off on this server.", "err.onlineDisabled", 409);
 
 const REFUSALS: Record<string, () => AppError> = {
-  "sign-in": () => new OnlineError("The online service refused the sign-in. Check the account in the addon.", "err.onlineSignIn", 409),
-  "not-entitled": () => new OnlineError("The account set up in the addon may not play this title.", "err.onlineNotEntitled", 409),
+  "sign-in": () => new Refusal("The online service refused the sign-in. Check the account in the addon.", "err.onlineSignIn", 409),
+  "not-entitled": () => new Refusal("The account set up in the addon may not play this title.", "err.onlineNotEntitled", 409),
   "not-available": notAvailable,
 };
 
@@ -266,8 +268,6 @@ export class OnlinePlaybacks {
         void response.body?.cancel().catch(() => undefined);
         log("WARN", "A licence was not issued", { addon: this.deps.addon(session.addonKey)?.manifest.name, status: response.status });
         if (response.status >= 500 || response.status === 429) throw unavailable();
-        // The service said no. Asking again, or for another variant, would be going round it.
-        session.refused = true;
         throw licenseRefused();
       }
       const answer = await readUpTo(response, LICENSE_ANSWER_MAX);
@@ -275,6 +275,7 @@ export class OnlinePlaybacks {
       return answer;
     } catch (error) {
       if (session.stop.signal.aborted) throw gone();
+      if (error instanceof Refusal) session.refused = true;
       throw this.failed("license", session.addonKey, error);
     }
   }

@@ -109,9 +109,12 @@ export class Connectivity {
     return true;
   }
 
-  recordLookupSuccess(host: string): void {
-    if (isAddress(host)) return;
-    this.lastGoodHost = normalizedHost(host);
+  /** A host left out by the caller must not be named in the log later. */
+  recordLookupSuccess(host?: string): void {
+    if (host !== undefined) {
+      if (isAddress(host)) return;
+      this.lastGoodHost = normalizedHost(host);
+    }
     this.resolverAnswered();
   }
 

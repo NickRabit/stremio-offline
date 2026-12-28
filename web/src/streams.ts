@@ -300,12 +300,12 @@ export function repickStream<T>(state: {
  *  Such an entry belongs above the list as a message, never in it as something to pick:
  *  left in, it is chosen by default when nothing else arrived and the viewer is told
  *  their sources are broken when the addon simply found none. */
-export const isAddonNotice = (stream: Stream): boolean => stream.kind === "unsupported";
+export const isAddonNotice = (stream: Stream): boolean => stream.kind === "unsupported" && !stream.onlineOnly;
 
 export const noticeText = (stream: Stream): string =>
   [stream.title, stream.description, stream.name].find((text) => text?.trim())?.trim().replace(/\s+/g, " ") ?? "";
 
-export const offeredStreams = (streams: Stream[]): Stream[] => streams.filter((stream) => !isAddonNotice(stream));
+export const offeredStreams = (streams: Stream[]): Stream[] => streams.filter((stream) => stream.kind !== "unsupported");
 
 /** One line per message. Addons repeat the same notice on every request, and a viewer
  *  running several of them from one provider would otherwise read it several times. */

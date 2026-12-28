@@ -579,7 +579,7 @@ object Streams {
   }
 
   /** An addon that cannot be played through the server is talking to the viewer, not offering. */
-  fun isAddonNotice(stream: StreamDto): Boolean = stream.kind == "unsupported"
+  fun isAddonNotice(stream: StreamDto): Boolean = stream.kind == "unsupported" && !stream.onlineOnly
 
   fun noticeText(stream: StreamDto): String =
     listOf(stream.title, stream.description, stream.name).firstOrNull { !it.isNullOrBlank() }
@@ -593,7 +593,7 @@ object Streams {
   fun offeredStreams(streams: List<StreamDto>): List<StreamDto> {
     val seen = HashSet<String>()
     return streams.filter { stream ->
-      !isAddonNotice(stream) && (stream.sourceId.isBlank() || seen.add(stream.sourceId))
+      stream.kind != "unsupported" && (stream.sourceId.isBlank() || seen.add(stream.sourceId))
     }
   }
 

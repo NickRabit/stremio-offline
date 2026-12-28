@@ -44,7 +44,7 @@ export async function validateRemoteUrl(raw: string, publicOnly = false): Promis
   if (!publicOnly && privateAddressAllowed(host)) return url;
 
   let results: LookupAddress[];
-  try { results = await lookupAll(host); }
+  try { results = await lookupAll(host, publicOnly); }
   catch (error) {
     if (isOfflineError(error)) throw error;
     throw new Error(`The name ${host} could not be resolved to an IP address.`);
@@ -54,7 +54,7 @@ export async function validateRemoteUrl(raw: string, publicOnly = false): Promis
   for (const entry of results) {
     const reason = privateReason(entry.address);
     if (reason) {
-      log("WARN", "Blocked an address outside the public network", { host, ip: entry.address, reason });
+      log("WARN", "Blocked an address outside the public network", publicOnly ? { reason } : { host, ip: entry.address, reason });
       throw privateAddressRefusal(host, entry.address);
     }
   }
@@ -101,7 +101,9 @@ export const homeNetworkName = (host: string): boolean =>
   || HOME_SUFFIXES.some((suffix) => host.endsWith(suffix))
   || (process.env.ALLOW_ADDON_HOSTS ?? "").split(",").map((entry) => entry.trim().toLowerCase()).includes(host);
 
-const checkedAndRecordedLookup: DnsLookup = (hostname, options, callback) => {
+/** `unnamed` keeps the host out of the log: an online service's addresses stay between it and
+ *  the server. */
+const checkedAndRecordedLookup = (hostname: string, options: LookupOptions, callback: LookupResult, unnamed: boolean): void => {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   const family = isIP(host);
   if (family) {
@@ -133,18 +135,18 @@ const checkedAndRecordedLookup: DnsLookup = (hostname, options, callback) => {
       const code = (error as NodeJS.ErrnoException).code;
       connectivity.recordLookupFailure(hostname, code);
     } else {
-      connectivity.recordLookupSuccess(hostname);
+      connectivity.recordLookupSuccess(unnamed ? undefined : hostname);
     }
     callback(error, address, answerFamily);
   });
 };
 
-const lookupAll = (host: string): Promise<LookupAddress[]> =>
+const lookupAll = (host: string, unnamed: boolean): Promise<LookupAddress[]> =>
   new Promise((resolve, reject) => {
     checkedAndRecordedLookup(host, { all: true }, (error, address) => {
       if (error) reject(error);
       else resolve(Array.isArray(address) ? address : []);
-    });
+    }, unnamed);
   });
 
 // The probe and the cross-check ask the resolver directly: going through admitLookup would let
@@ -155,26 +157,26 @@ connectivity.useResolver((host) => new Promise((resolve, reject) => {
 
 /** The agent asks this at connection time, so a name whose first answer was public cannot
  *  answer a private address when the socket is actually opened. */
-const checkedLookupFor = (privateAllowed: (host: string) => boolean): DnsLookup => (hostname, options, callback) => {
+const checkedLookupFor = (privateAllowed: (host: string) => boolean, unnamed: boolean): DnsLookup => (hostname, options, callback) => {
   checkedAndRecordedLookup(hostname, options, (error, address, family) => {
     if (error) { callback(error); return; }
     const answers = Array.isArray(address) ? address : [{ address: address as string, family: family ?? 4 }];
     for (const answer of answers) {
       const reason = privateReason(answer.address);
       if (!reason || privateAllowed(hostname.toLowerCase())) continue;
-      log("WARN", "Blocked an address outside the public network", { host: hostname, ip: answer.address, reason });
+      log("WARN", "Blocked an address outside the public network", unnamed ? { reason } : { host: hostname, ip: answer.address, reason });
       callback(privateAddressRefusal(hostname, answer.address));
       return;
     }
     if (options.all) callback(null, answers);
     else callback(null, answers[0]?.address, answers[0]?.family);
-  });
+  }, unnamed);
 };
 
-const agentFor = (privateAllowed: (host: string) => boolean) =>
-  new Agent({ allowH2: false, connect: { lookup: checkedLookupFor(privateAllowed) as unknown as LookupFunction } });
+const agentFor = (privateAllowed: (host: string) => boolean, unnamed = false) =>
+  new Agent({ allowH2: false, connect: { lookup: checkedLookupFor(privateAllowed, unnamed) as unknown as LookupFunction } });
 const agent = agentFor(privateAddressAllowed);
-const publicAgent = agentFor(() => false);
+const publicAgent = agentFor(() => false, true);
 
 type FetchTransport = (url: URL, init: RequestInit, publicOnly?: boolean) => Promise<Response>;
 

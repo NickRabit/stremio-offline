@@ -10,6 +10,7 @@ import { defaultDownloadSettings } from "./naming.js";
 import { log } from "./logger.js";
 import { normalizeLanguage } from "./language.js";
 import { imdbOf } from "./external-ids.js";
+import { onlineOnly } from "./media-resources.js";
 
 export type { AddonOrders } from "./types.js";
 
@@ -554,7 +555,7 @@ function mapStreams(response: unknown, addon: AddonRecord): StreamItem[] {
     if (typeof stream !== "object" || stream === null || Array.isArray(stream)) {
       throw new Error("The addon stream listing contained a non-object item.");
     }
-    return { ...stream, addonKey: addon.key, addonName: addon.manifest.name };
+    return onlineOnly({ ...stream, addonKey: addon.key, addonName: addon.manifest.name });
   });
 }
 

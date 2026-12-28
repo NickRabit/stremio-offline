@@ -10,23 +10,33 @@ import { SaxesParser } from "saxes";
 
 const MAX_DEPTH = 24;
 const MAX_ELEMENTS = 100_000;
-const MAX_ENTRIES = 5_000;
+const MAX_VARIANTS = 2_000;
+const MAX_ADDRESS = 4_096;
 
 const WIDEVINE = "urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed";
 const COMMON_ENCRYPTION = "urn:mpeg:dash:mp4protection:2011";
 
-/** Anything else is dropped: reports, clocks and links to other documents the player would
- *  otherwise ask for by itself. */
-const KEPT = new Set([
-  "MPD", "Period", "AdaptationSet", "Representation", "ContentComponent",
-  "SegmentTemplate", "SegmentTimeline", "S", "SegmentList", "SegmentURL", "SegmentBase",
-  "Initialization", "RepresentationIndex", "BitstreamSwitching",
-  "ContentProtection", "pssh",
-  "Role", "Accessibility", "AudioChannelConfiguration", "Label", "FramePacking",
-  "EssentialProperty", "SupplementalProperty",
-]);
-const TEXT_KEPT = new Set(["pssh", "Label"]);
+const LEVELS = new Set(["Period", "AdaptationSet", "Representation"]);
 const SEGMENTS = new Set(["SegmentTemplate", "SegmentList", "SegmentBase"]);
+const PROPERTIES = ["EssentialProperty", "SupplementalProperty"];
+const DESCRIPTION = [...PROPERTIES, "ContentProtection", "Role", "Accessibility", "AudioChannelConfiguration", "Label", "FramePacking"];
+const ONE_FILE = ["Initialization", "RepresentationIndex"];
+const MANY_FILES = [...ONE_FILE, "SegmentTimeline", "BitstreamSwitching"];
+/** What is kept, each only where DASH puts it. Anything else is dropped: reports, clocks and
+ *  links to other documents the player would otherwise ask for by itself. */
+const KEPT: Record<string, ReadonlySet<string>> = {
+  MPD: new Set(["BaseURL", "Period", ...PROPERTIES]),
+  Period: new Set(["BaseURL", "AdaptationSet", ...SEGMENTS, ...PROPERTIES]),
+  AdaptationSet: new Set(["BaseURL", "Representation", "ContentComponent", ...SEGMENTS, ...DESCRIPTION]),
+  Representation: new Set(["BaseURL", ...SEGMENTS, ...DESCRIPTION]),
+  ContentComponent: new Set(["Role", "Accessibility"]),
+  SegmentTemplate: new Set(MANY_FILES),
+  SegmentList: new Set([...MANY_FILES, "SegmentURL"]),
+  SegmentBase: new Set(ONE_FILE),
+  SegmentTimeline: new Set(["S"]),
+  ContentProtection: new Set(["pssh"]),
+};
+const TEXT_KEPT = new Set(["pssh", "Label"]);
 /** Attributes that hold an address, with the elements they mean one on. */
 const TEMPLATES = new Set(["media", "index", "initialization", "bitstreamSwitching"]);
 const ADDRESSES: Record<string, ReadonlySet<string>> = {
@@ -39,8 +49,10 @@ const ADDRESSES: Record<string, ReadonlySet<string>> = {
 interface Element { name: string; local: string; attrs: Map<string, string>; children: Array<Element | string> }
 interface Variant { id: string; bandwidth: string; base: string }
 type Entry =
-  | { kind: "address"; url: string }
-  | { kind: "template"; parts: Part[]; variants: Map<string, Variant> };
+  | { kind: "address"; reference: string; base: string }
+  | { kind: "template"; parts: Part[]; variants: Reach };
+/** The variants an address stands for, by the name the player knows them under. */
+type Reach = ReadonlyMap<string, Variant>;
 type Part = { text: string } | { from: "id" } | { from: "bandwidth"; width: number } | { from: "player" };
 
 export class ManifestRefused extends Error {}
@@ -78,6 +90,7 @@ const childrenOf = (element: Element, local?: string) =>
   element.children.filter((child): child is Element => typeof child !== "string" && (local === undefined || child.local === local));
 
 function resolve(reference: string, base: string): string {
+  if (reference.length > MAX_ADDRESS || base.length > MAX_ADDRESS) throw new ManifestRefused("The description names an address that is too long.");
   const url = URL.parse(reference, base);
   if (url?.protocol !== "https:" || url.username || url.password) throw new ManifestRefused("The description names an address that is not HTTPS.");
   return url.toString();
@@ -102,7 +115,6 @@ const namesAddress = (value: string) => /:\/\/|^\s*\/\//.test(value);
 
 /** Drops what the player has no use for; what remains names no address outside the known places. */
 function clean(element: Element): Element | undefined {
-  if (!KEPT.has(element.local)) return undefined;
   for (const [name, value] of element.attrs) {
     if (/^xlink:/i.test(name)) {
       if (localName(name) === "href") throw new ManifestRefused("The description continues in another document.");
@@ -122,10 +134,12 @@ function clean(element: Element): Element | undefined {
   }
   element.children = element.children.flatMap((child): Array<Element | string> => {
     if (typeof child === "string") return TEXT_KEPT.has(element.local) && !namesAddress(child) ? [child] : [];
+    if (!KEPT[element.local]?.has(child.local)) return [];
     if (child.local === "BaseURL") return [child];
     const kept = clean(child);
     return kept ? [kept] : [];
   });
+  for (const local of SEGMENTS) if (childrenOf(element, local).length > 1) throw new ManifestRefused("The description names the same segments twice.");
   return element;
 }
 
@@ -156,70 +170,75 @@ export function rewriteDashManifest(xml: string, address: string, prefix: string
   const mpd = clean(parse(xml))!;
   if (mpd.attrs.get("type") === "dynamic") throw new ManifestRefused("A live broadcast is not supported.");
   const entries: Entry[] = [];
-  const add = (entry: Entry): string => {
-    if (entries.length >= MAX_ENTRIES) throw new ManifestRefused("The description is too complex.");
-    entries.push(entry);
-    return `${prefix}/${entries.length - 1}`;
+  const add = (entry: Entry): string => `${prefix}/${entries.push(entry) - 1}`;
+  const fixed = (reference: string, base: string) => {
+    resolve(reference, base);
+    return `${add({ kind: "address", reference, base })}/f`;
   };
-  const fixed = (reference: string, base: string) => `${add({ kind: "address", url: resolve(reference, base) })}/f`;
 
   // The variants first: a template written above them is filled in for each one's own base.
-  const variants = new Map<Element, Variant>();
   const bases = new Map<Element, string>();
-  const renamed = new Map<string, string>();
-  const walk = (element: Element, parent: string) => {
+  const reaches = new Map<Element, Reach>();
+  let variants = 0;
+  const walk = (element: Element, parent: string): Reach => {
     const base = baseOf(element, parent);
     bases.set(element, base);
+    const reach = new Map<string, Variant>();
+    reaches.set(element, reach);
     if (element.local === "Representation") {
-      const original = element.attrs.get("id") ?? "";
-      const name = `r${variants.size}`;
-      variants.set(element, { id: original, bandwidth: element.attrs.get("bandwidth") ?? "", base });
-      renamed.set(original, name);
+      if (variants >= MAX_VARIANTS) throw new ManifestRefused("The description is too complex.");
+      const name = `r${variants++}`;
+      reach.set(name, { id: element.attrs.get("id") ?? "", bandwidth: element.attrs.get("bandwidth") ?? "", base });
       element.attrs.set("id", name);
-      return;
+      return reach;
     }
-    for (const child of childrenOf(element)) if (["Period", "AdaptationSet", "Representation"].includes(child.local)) walk(child, base);
+    for (const child of childrenOf(element)) {
+      if (LEVELS.has(child.local)) for (const [name, variant] of walk(child, base)) reach.set(name, variant);
+    }
+    if (element.local === "Period") relink(element, reach);
+    return reach;
+  };
+  /** A variant names the one it builds on by the id it had, which is unique in its period only. */
+  const relink = (period: Element, reach: Reach) => {
+    const renamed = new Map([...reach].map(([name, { id }]) => [id, name]));
+    for (const variant of childrenOf(period, "AdaptationSet").flatMap((group) => childrenOf(group, "Representation"))) {
+      const depends = variant.attrs.get("dependencyId");
+      if (depends === undefined) continue;
+      const names = depends.split(/\s+/).filter(Boolean).map((id) => renamed.get(id));
+      if (names.some((name) => name === undefined)) throw new ManifestRefused("A variant depends on one that is missing.");
+      variant.attrs.set("dependencyId", names.join(" "));
+    }
   };
   walk(mpd, address);
-  if (!variants.size) throw new ManifestRefused("The description holds nothing to play.");
+  if (!variants) throw new ManifestRefused("The description holds nothing to play.");
 
-  const below = (element: Element): Array<[string, Variant]> => element.local === "Representation"
-    ? [[element.attrs.get("id")!, variants.get(element)!]]
-    : childrenOf(element).flatMap((child) => below(child));
-
-  const segments = (element: Element, base: string, reach: Array<[string, Variant]>) => {
+  const segments = (element: Element, base: string, reach: Reach, shared: boolean) => {
     for (const [name, value] of element.attrs) {
       if (element.local === "SegmentTemplate" && TEMPLATES.has(name)) {
         const { parts, tags } = templateOf(value);
-        const entry = add({ kind: "template", parts, variants: new Map(reach) });
-        element.attrs.set(name, [entry, "$RepresentationID$", ...tags].join("/"));
+        element.attrs.set(name, [add({ kind: "template", parts, variants: reach }), "$RepresentationID$", ...tags].join("/"));
       } else if (ADDRESSES[element.local]?.has(name)) {
-        // One address stands for every variant below, so they have to agree on what it is.
-        if (reach.some(([, variant]) => variant.base !== base)) throw new ManifestRefused("The description shares an address between variants kept apart.");
+        if (!shared) throw new ManifestRefused("The description shares an address between variants kept apart.");
         element.attrs.set(name, fixed(value, base));
       }
     }
-    for (const child of childrenOf(element)) segments(child, base, reach);
+    for (const child of childrenOf(element)) segments(child, base, reach, shared);
   };
 
   const rewrite = (element: Element, templated: boolean) => {
     const own = childrenOf(element);
     const base = bases.get(element)!;
+    const reach = reaches.get(element)!;
     const uses = templated || own.some((child) => child.local === "SegmentTemplate");
+    // One plain address stands for every variant below, so they have to agree on what it is.
+    const shared = [...reach.values()].every((variant) => variant.base === base);
     element.children = element.children.filter((child) => typeof child === "string" || child.local !== "BaseURL");
     for (const child of own) {
-      if (SEGMENTS.has(child.local)) segments(child, base, below(element));
+      if (SEGMENTS.has(child.local)) segments(child, base, reach, shared);
       else if (bases.has(child)) rewrite(child, uses);
     }
-    if (element.local !== "Representation") return;
-    const depends = element.attrs.get("dependencyId");
-    if (depends !== undefined) {
-      const names = depends.split(/\s+/).filter(Boolean).map((id) => renamed.get(id));
-      if (names.some((name) => name === undefined)) throw new ManifestRefused("A variant depends on one that is missing.");
-      element.attrs.set("dependencyId", names.join(" "));
-    }
     // Without an address of its own the only one left would be the description's.
-    if (uses || base === address) return;
+    if (element.local !== "Representation" || uses || base === address) return;
     const at = element.children.findIndex((child) => typeof child !== "string" && SEGMENTS.has(child.local));
     const link: Element = { name: element.name.replace(/Representation$/, "BaseURL"), local: "BaseURL", attrs: new Map(), children: [fixed("", base)] };
     element.children.splice(at < 0 ? element.children.length : at, 0, link);
@@ -229,9 +248,9 @@ export function rewriteDashManifest(xml: string, address: string, prefix: string
   return {
     xml: `<?xml version="1.0" encoding="UTF-8"?>\n${print(mpd)}`,
     addressOf(index, rest) {
-      const entry = /^\d{1,5}$/.test(index) ? entries[Number(index)] : undefined;
+      const entry = /^\d{1,6}$/.test(index) ? entries[Number(index)] : undefined;
       if (!entry) return undefined;
-      if (entry.kind === "address") return rest.length === 1 && rest[0] === "f" ? entry.url : undefined;
+      if (entry.kind === "address") return rest.length === 1 && rest[0] === "f" ? resolve(entry.reference, entry.base) : undefined;
       const [name = "", ...digits] = rest;
       const variant = entry.variants.get(name);
       const wanted = entry.parts.filter((part) => "from" in part && part.from === "player").length;

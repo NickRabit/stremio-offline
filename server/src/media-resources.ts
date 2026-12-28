@@ -262,20 +262,24 @@ export function proxyRequestHeaders(request: Record<string, string> | undefined)
   return headers;
 }
 
+/** An online source without anything else an addon sent that could be downloaded or opened. */
+export function onlineOnly(input: StreamItem): StreamItem {
+  const online = onlineSourceOf(input);
+  if (!online) return input;
+  return {
+    onlineSource: online,
+    name: safeSourceText(input.name, input),
+    title: safeSourceText(input.title, input),
+    description: safeSourceText(input.description, input),
+    addonKey: input.addonKey,
+    addonName: safeSourceText(input.addonName, input),
+    behaviorHints: {},
+  };
+}
+
 function normalizedStream(input: StreamItem): StreamItem {
   if (isRemoteMediaStream(input) && !openRemoteContent(input.url)) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
-  const online = onlineSourceOf(input);
-  if (online) {
-    return {
-      onlineSource: online,
-      name: safeSourceText(input.name, input),
-      title: safeSourceText(input.title, input),
-      description: safeSourceText(input.description, input),
-      addonKey: input.addonKey,
-      addonName: safeSourceText(input.addonName, input),
-      behaviorHints: {},
-    };
-  }
+  if (onlineSourceOf(input)) return onlineOnly(input);
   const headers = proxyRequestHeaders(input.behaviorHints?.proxyHeaders?.request);
   const infoHash = infoHashOf(input);
   const fileIdx = Number.isInteger(input.fileIdx) && (input.fileIdx as number) >= 0 ? input.fileIdx : undefined;

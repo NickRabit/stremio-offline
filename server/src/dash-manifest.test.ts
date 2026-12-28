@@ -97,6 +97,9 @@ test("a description this server cannot vouch for is refused", () => {
     "nothing to play": "<Period/>",
     "an essential address": set(`<EssentialProperty schemeIdUri="urn:x" value="https://x.example/"/>${variant}`),
     "a shared address": set(`<SegmentList><Initialization sourceURL="i.mp4"/></SegmentList><Representation id="a" bandwidth="1"><BaseURL>a/</BaseURL></Representation>`),
+    "segments named twice": set(`<SegmentTemplate media="a"/><SegmentTemplate media="b"/>${variant}`),
+    "an endless address": set(`<Representation id="a" bandwidth="1"><BaseURL>${"a".repeat(5000)}</BaseURL></Representation>`),
+    "too many variants": set(`<Representation/>`.repeat(2001)),
     "depth": `${"<Period>".repeat(40)}${"</Period>".repeat(40)}`,
     "broken XML": "<Period>",
   })) assert.throws(() => rewrite(body), ManifestRefused, why);
@@ -104,4 +107,38 @@ test("a description this server cannot vouch for is refused", () => {
   assert.throws(() => rewriteDashManifest(`<!DOCTYPE MPD [<!ENTITY a "b">]><MPD>${set(variant)}</MPD>`, SOURCE, PREFIX), ManifestRefused);
   assert.throws(() => rewriteDashManifest("<html/>", SOURCE, PREFIX), ManifestRefused);
   assert.throws(() => rewriteDashManifest("", SOURCE, PREFIX), ManifestRefused);
+});
+
+test("an address standing where DASH has none does not reach the player", () => {
+  const hidden = `<BaseURL>https://hidden.example/?token=T</BaseURL>`;
+  const manifest = rewrite(set(`<ContentComponent id="1">${hidden}</ContentComponent><Role schemeIdUri="urn:x" value="main">${hidden}</Role>
+    <Representation id="a" bandwidth="1"><BaseURL>a.mp4</BaseURL><SegmentURL media="loose.m4s?token=T"/>
+      <Representation id="inner">${hidden}<SegmentTemplate media="inner.m4s?token=T"/></Representation></Representation>`)
+    + `<AdaptationSet>${hidden}</AdaptationSet>`);
+  assert.doesNotMatch(manifest.xml, /hidden|token|loose|inner/);
+  assert.match(manifest.xml, /<Role schemeIdUri="urn:x" value="main"\/>/);
+});
+
+test("a variant builds on one of its own period", () => {
+  const period = set(`<Representation id="base" bandwidth="1"><BaseURL>a.mp4</BaseURL></Representation><Representation id="more" bandwidth="2" dependencyId="base"><BaseURL>b.mp4</BaseURL></Representation>`);
+  assert.deepEqual([...rewrite(period + period).xml.matchAll(/dependencyId="([^"]+)"/g)].map((match) => match[1]), ["r0", "r2"]);
+});
+
+test("a long film written out segment by segment is accepted", () => {
+  const manifest = rewrite(set(Array.from({ length: 6 }, (_, variant) => `<Representation id="${variant}" bandwidth="1"><BaseURL>${variant}/</BaseURL><SegmentList>${
+    Array.from({ length: 2000 }, (_, part) => `<SegmentURL media="${part}.m4s"/>`).join("")}</SegmentList></Representation>`).join("")));
+  const last = [...manifest.xml.matchAll(/<SegmentURL media="([^"]+)"/g)].at(-1)![1];
+  assert.equal(reach(manifest, last), "https://cdn.example/films/one/5/1999.m4s");
+});
+
+test("a description made to exhaust the server is dealt with at once", () => {
+  const before = process.memoryUsage().rss;
+  const startedAt = performance.now();
+  const variants = `<Representation bandwidth="1"><BaseURL>a/</BaseURL></Representation>`;
+  assert.throws(() => rewrite(set(`<SegmentTemplate media="a"/>`.repeat(4900) + variants.repeat(5000))), ManifestRefused);
+  assert.throws(() => rewrite(set(`<SegmentTemplate/>`.repeat(8000) + variants.repeat(8000))), ManifestRefused);
+  // As much as is allowed: every level names a template and every variant many pieces.
+  rewrite(set(`<SegmentTemplate media="$Number$.m4s" initialization="i" index="x"/>${variants.repeat(1999)}<Representation bandwidth="1"><SegmentList>${`<SegmentURL media="m" index="i"/>`.repeat(90_000)}</SegmentList></Representation>`));
+  assert.ok(performance.now() - startedAt < 5_000, `${performance.now() - startedAt} ms`);
+  assert.ok(process.memoryUsage().rss - before < 600 * 1024 * 1024);
 });

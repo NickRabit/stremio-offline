@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { createServer, type ServerResponse } from "node:http";
+import { mkdtemp, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test, { type TestContext } from "node:test";
 import { messageKeyOf } from "./errors.js";
+import { flushLog, initLogger, readLog } from "./logger.js";
 import { privateAddressRefusal, publicAddon, publicAddonRestricted, publicFetch, redirectedHeaders, restoreAddonHosts, safeFetch, setDnsLookup, setFetchTransport, upstreamRequestHeaders, validateRemoteUrl } from "./security.js";
 import { connectivity, OfflineError, isOfflineError, resetConnectivityForTests } from "./connectivity.js";
 import { defaultDownloadSettings } from "./naming.js";
@@ -432,6 +436,35 @@ test("an address reached for a browser stays off the home network even where add
   // The name changes its mind between the check and the connection.
   setFetchTransport();
   await assert.rejects(publicFetch("https://turning.example/a"), (error) => messageKeyOf(error) === "err.privateAddon");
+});
+
+test("the log never names such an address, not even when it is refused or the internet goes", async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), "public-log-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await initLogger(folder);
+  resetConnectivityForTests({ confirmIntervalMs: 0 });
+  t.after(() => resetConnectivityForTests());
+  let down = false;
+  let turned = false;
+  setDnsLookup((host, options, callback) => {
+    if (down) return callback(Object.assign(new Error("down"), { code: "EAI_AGAIN" }));
+    const address = host === "home.service.example" || (host === "turning.service.example" && turned) ? "192.168.1.2" : "93.184.216.34";
+    turned ||= host === "turning.service.example";
+    if (options.all) callback(null, [{ address, family: 4 }]); else callback(null, address, 4);
+  });
+  t.after(() => setDnsLookup());
+  for (const host of ["home", "turning"]) await assert.rejects(publicFetch(`https://${host}.service.example/a`));
+  setFetchTransport(async () => new Response("ok"));
+  t.after(() => setFetchTransport());
+  await publicFetch("https://film.service.example/a");
+  down = true;
+  await assert.rejects(publicFetch("https://film.service.example/b"));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  await flushLog();
+  const lines = JSON.stringify(await readLog());
+  assert.match(lines, /Blocked an address/);
+  assert.match(lines, /internet connection looks down/);
+  assert.doesNotMatch(lines, /service\.example|192\.168\.1\.2/);
 });
 
 test("a redirect of such an address is checked again and carries no token to another host", async (t) => {

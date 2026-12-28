@@ -7,6 +7,9 @@ import test from "node:test";
 import { DownloadQueue } from "./downloads.js";
 import { MediaResources, stableSourceKey, streamKind } from "./media-resources.js";
 import { onlineSourceOf } from "./online-source.js";
+import { streams } from "./addons.js";
+import { setDnsLookup, setFetchTransport } from "./security.js";
+import type { AddonRecord } from "./types.js";
 
 const owner = { userId: "user-a", sid: "owner-a", expiresAt: 10_000_000 };
 const reference = { version: 1 as const, kind: "online-drm" as const, provider: "demo", assetId: "movie-123", sourceId: "variant-1" };
@@ -66,4 +69,19 @@ test("the download queue refuses an online source even if it also carries a dire
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test("an addon that names an address beside an online source gets it dropped before anything reads it", async (t) => {
+  setDnsLookup((_host, options, callback) => options.all ? callback(null, [{ address: "93.184.216.34", family: 4 }]) : callback(null, "93.184.216.34", 4));
+  setFetchTransport(async () => Response.json({ streams: [
+    { onlineSource: reference, name: "secret.example 1080p", url: "https://secret.example/film.mp4", infoHash: "59e11cef8c2152ac73681092844ebd3db19025bc", externalUrl: "https://secret.example/", ytId: "x", subtitles: [{ url: "https://secret.example/a.srt" }], behaviorHints: { proxyHeaders: { request: { Cookie: "secret" } } } },
+    { name: "Ordinary", url: "https://film.example/a.mp4" },
+  ] }));
+  t.after(() => { setDnsLookup(); setFetchTransport(); });
+  const addon = { key: "online-beside", enabled: true, role: "both", manifestUrl: "https://addon.example/manifest.json", manifest: { id: "a", name: "Films", version: "1", types: ["movie"], resources: ["stream"], catalogs: [] } } as unknown as AddonRecord;
+  const [online, ordinary] = await streams([addon], "movie", "tt0000001");
+  assert.deepEqual(online.onlineSource, reference);
+  assert.equal(JSON.stringify(online).includes("secret"), false);
+  for (const field of ["url", "infoHash", "externalUrl", "ytId", "subtitles"]) assert.equal(field in online, false, field);
+  assert.equal(ordinary.url, "https://film.example/a.mp4");
 });

@@ -74,6 +74,8 @@ export function registerOnlineRoutes(app: express.Application, deps: OnlineDeps)
   });
 
   app.get("/api/online/:id/media/:entry/*rest", asyncRoute(async (req, res) => {
+    // Express answers HEAD here too, and the whole piece would be fetched for nothing.
+    if (req.method !== "GET") return void res.status(405).setHeader("allow", "GET").end();
     const id = String(req.params.id);
     const sid = sidOf(req);
     const range = req.headers.range;

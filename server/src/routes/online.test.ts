@@ -280,6 +280,25 @@ test("a refused licence is final, an outage is not", async (t) => {
   assert.equal(h.asked.length, asked, "the service is not asked a second time");
 });
 
+test("a refusal while the token is renewed is final too", async (t) => {
+  const h = await mount(t);
+  h.upstream.addon = () => Response.json({ ...ANSWER, expiresAt: new Date(h.state.now + 1_000).toISOString() });
+  const { id } = await h.started("ada-phone");
+  h.state.now += 2_000;
+  h.upstream.addon = () => Response.json({ error: "not-entitled" }, { status: 409 });
+  const before = h.asked.length;
+  for (let attempt = 0; attempt < 3; attempt += 1) assert.equal((await h.license("ada-phone", id)).status, 409);
+  assert.equal(h.asked.length, before + 1, "the addon was asked once");
+});
+
+test("a piece is only read, never merely asked about", async (t) => {
+  const h = await mount(t);
+  const { id } = await h.started("ada-phone");
+  const before = h.asked.length;
+  assert.equal((await h.call("ada-phone", "HEAD", `/api/online/${id}/${SEGMENT}`)).status, 405);
+  assert.equal(h.asked.length, before);
+});
+
 test("the licence address takes small binary requests only, and not many of them", async (t) => {
   const h = await mount(t);
   const { id } = await h.started("ada-phone");
