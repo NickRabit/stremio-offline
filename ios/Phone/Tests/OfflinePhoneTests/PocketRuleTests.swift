@@ -1,0 +1,257 @@
+import Foundation
+import OfflineCore
+import XCTest
+@testable import OfflinePhone
+
+@MainActor
+final class PocketRuleTests: XCTestCase {
+    private final class Carrier: PocketCarrier {
+        var told: ((String, PocketNews) -> Void)?
+        var handed: [String] = []
+        func carry(_ id: String, _ request: URLRequest, resume: Bool) { handed.append(id) }
+        func stop(_ id: String) {}
+        func carried() async -> [String: Bool] { Dictionary(handed.map { ($0, false) }, uniquingKeysWith: { $1 }) }
+    }
+
+    private final class Clock: @unchecked Sendable { var now = Date(timeIntervalSince1970: 1_800_000_000) }
+
+    private var root: URL!
+    private var clock: Clock!
+    private var server: FakeServer!
+    private var store: PocketStore!
+    private var keeper: PocketKeeper!
+
+    nonisolated private static let show: JSON = ["id": "tt5", "title": "Show", "count": 3, "profile": "best"]
+    private static let hour: TimeInterval = 60 * 60
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        (clock, server) = (Clock(), FakeServer())
+        store = PocketStore(root, server: "http://tv.test:8090", account: "ada")
+        store.write("account", ["username": "ada"])
+        store.write("libraries", [["id": "lib", "name": "Shows", "type": "series"]])
+        server.on("GET /api/meta/series/tt5", ["id": "tt5", "name": "Show", "videos": []])
+        server.on("POST /api/device-source", ["kind": "stream", "stream": ["sourceId": "s", "playable": true], "subtitles": []])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": false, "size": 100, "duration": 100, "texts": [], "playback": [:]], status: 201)
+        open()
+    }
+
+    override func tearDown() async throws { try? FileManager.default.removeItem(at: root) }
+
+    private func open() {
+        let clock = clock!
+        keeper = PocketKeeper(makeClient(server), store, carrier: Carrier(), look: { _ in PocketLook(playable: true, duration: 100, texts: []) },
+                              room: { PocketKeeper.spare + 10_000 }, now: { clock.now })
+    }
+
+    private func row(_ episode: Int, path: String? = nil) -> JSON {
+        let row: JSON = ["season": 1, "episode": .number(Double(episode)), "videoId": .string("tt5:1:\(episode)"), "title": .string("Part \(episode)")]
+        return path.map { row.with("path", .string($0)) } ?? row
+    }
+
+    private func answers(_ next: [JSON], watched: [Int] = []) {
+        server.on("GET /api/device-next/tt5", [
+            "next": .array(next), "watched": .array(watched.map { ["season": 1, "episode": .number(Double($0))] }), "profile": ["profileId": "best", "revision": 7],
+        ])
+    }
+
+    private func follow(_ rule: JSON = PocketRuleTests.show) async {
+        keeper.follow(rule)
+        await keeper.tend()
+        await settle()
+    }
+
+    private func later(_ time: TimeInterval) async {
+        clock.now += time
+        await keeper.tend()
+        await settle()
+    }
+
+    private func settle() async {
+        await keeper.pump()
+        for _ in 0..<2000 where store.titles.contains(where: { $0.state == .waiting }) { try? await Task.sleep(for: .milliseconds(1)) }
+    }
+
+    private func finish() {
+        store.put(store.titles.map { title in
+            var ready = title
+            ready.state = .ready
+            return ready
+        })
+    }
+
+    private var episodes: [Int] { store.titles.compactMap(\.episode).sorted() }
+    private func title(_ episode: Int) -> PocketTitle { store.titles.first { $0.episode == episode }! }
+
+    func testTheNextEpisodesAreAskedForByTheNewestRules() async {
+        answers([row(1), row(2), row(3)])
+        await follow()
+
+        XCTAssertEqual(episodes, [1, 2, 3])
+        XCTAssertTrue(server.lines.contains("GET /api/device-next/tt5?count=3&profile=best"))
+        XCTAssertEqual(server.bodies("POST /api/device-source").first?["profile"], ["profileId": "best", "revision": 7])
+        XCTAssertEqual(keeper.followed, [["id": "tt5", "title": "Show", "count": 3, "profile": "best"]])
+    }
+
+    func testAnEpisodeOfTheLibraryIsTakenFromItEvenWithoutRules() async {
+        server.on("GET /api/device-next/tt5", ["next": [row(1, path: "lib/Show/1.mkv"), row(2)], "watched": []])
+        await follow(["id": "tt5", "title": "Show", "count": 3])
+
+        XCTAssertEqual(store.titles.map { $0["wish"] }, [["kind": "library", "path": "lib/Show/1.mkv"]])
+    }
+
+    func testAWatchedEpisodeGoesAfterADayAndTheNextOneComesAtOnce() async {
+        answers([row(1), row(2), row(3)])
+        await follow()
+        finish()
+        answers([row(2), row(3), row(4)], watched: [1])
+
+        await later(Self.hour)
+        XCTAssertEqual(episodes, [1, 2, 3, 4])
+        await later(23 * Self.hour)
+        XCTAssertEqual(episodes, [1, 2, 3, 4])
+        await later(2 * Self.hour)
+        XCTAssertEqual(episodes, [2, 3, 4])
+    }
+
+    func testAnEpisodePlayedAgainStaysForAnotherDay() async {
+        answers([row(1)])
+        await follow()
+        finish()
+        answers([], watched: [1])
+        await later(Self.hour)
+        clock.now += 20 * Self.hour
+        store.write("progress", ["series:tt5:1:1": ["position": 5, "duration": 100, "updatedAt": .string(PocketServer.stamp(clock.now))]])
+
+        await later(10 * Self.hour)
+        XCTAssertEqual(episodes, [1])
+        await later(15 * Self.hour)
+        XCTAssertEqual(episodes, [])
+    }
+
+    func testAnEpisodeMarkedUnwatchedAgainStays() async {
+        answers([row(1)])
+        await follow()
+        finish()
+        answers([], watched: [1])
+        await later(Self.hour)
+        answers([row(1)])
+        await later(30 * Self.hour)
+        answers([], watched: [1])
+        await later(Self.hour)
+
+        XCTAssertEqual(episodes, [1])
+    }
+
+    func testWhatWasSavedByHandIsNeverTakenAway() async {
+        store.write("libraries", [])
+        keeper.keep([["kind": "catalogue", "type": "series", "id": "tt5", "videoId": "tt5:1:1", "title": "Show", "season": 1, "episode": 1, "sourceId": "s"]])
+        answers([row(1), row(2)])
+        await follow()
+        await settle()
+        // The second one came by itself and was then asked for by hand.
+        keeper.keep([["kind": "catalogue", "type": "series", "id": "tt5", "videoId": "tt5:1:2", "title": "Show", "season": 1, "episode": 2, "sourceId": "s"]])
+        finish()
+        answers([], watched: [1, 2])
+        await later(Self.hour)
+        await later(48 * Self.hour)
+
+        XCTAssertEqual(episodes, [1, 2])
+    }
+
+    func testAnEpisodeTakenOutByHandDoesNotComeBack() async {
+        answers([row(1), row(2), row(3)])
+        await follow()
+        keeper.drop([title(2).id])
+        answers([row(1), row(2), row(3), row(4)])
+        await later(Self.hour)
+
+        XCTAssertEqual(episodes, [1, 3, 4])
+        XCTAssertTrue(server.lines.contains("GET /api/device-next/tt5?count=4&profile=best"))
+    }
+
+    func testTakingOutEverythingUnseenTurnsTheRuleOff() async {
+        answers([row(1), row(2)])
+        await follow()
+        keeper.drop(store.titles.map(\.id))
+
+        XCTAssertEqual(keeper.followed, [])
+        await later(Self.hour)
+        XCTAssertEqual(episodes, [])
+    }
+
+    func testTakingOutAWatchedEpisodeLeavesTheRuleOn() async {
+        answers([row(1)])
+        await follow(Self.show.with("count", 1))
+        finish()
+        answers([], watched: [1])
+        await later(Self.hour)
+        keeper.drop([title(1).id])
+
+        XCTAssertEqual(keeper.followed.items.count, 1)
+        XCTAssertEqual(store.read("rules").items.first?["refused"], .null)
+    }
+
+    func testTurningTheRuleOffKeepsWhatIsReadyAndStopsTheRest() async {
+        answers([row(1)])
+        await follow()
+        finish()
+        answers([row(1), row(2)])
+        await later(Self.hour)
+        keeper.unfollow("tt5")
+
+        XCTAssertEqual(episodes, [1])
+        XCTAssertNil(title(1).rule)
+        XCTAssertTrue(store.read("rules").isNull)
+    }
+
+    func testTheRuleOutlivesTheAppAndRestsBetweenRounds() async {
+        answers([row(1)])
+        await follow()
+        server.forgetLog()
+        await later(60)
+        XCTAssertEqual(server.lines.filter { $0.contains("device-next") }.count, 0)
+        open()
+        await keeper.tend()
+        XCTAssertEqual(server.lines.filter { $0.contains("device-next") }.count, 1)
+    }
+
+    func testAShowTurnedOnDuringARoundGetsItsOwn() async throws {
+        answers([row(1)])
+        server.hold("GET /api/device-next/tt5")
+        keeper.follow(Self.show)
+        while !server.lines.contains(where: { $0.contains("device-next/tt5") }) { try await Task.sleep(for: .milliseconds(2)) }
+        keeper.follow(["id": "tt6", "title": "Other", "count": 1])
+        server.release("GET /api/device-next/tt5")
+        await keeper.tend()
+
+        XCTAssertTrue(server.lines.contains("GET /api/device-next/tt6?count=1"))
+    }
+
+    func testAnEpisodeNothingWasFoundForRestsBeforeItIsLookedForAgain() async {
+        server.on("POST /api/device-source", ["error": "none", "messageKey": "err.noMatchingSource"], status: 404)
+        answers([row(1)])
+        await follow()
+        XCTAssertEqual(title(1).state, .failed)
+        await later(Self.hour)
+        XCTAssertEqual(server.bodies("POST /api/device-source").count, 1)
+        await later(6 * Self.hour)
+        XCTAssertEqual(server.bodies("POST /api/device-source").count, 2)
+    }
+
+    func testAnOlderServerAndOneThatIsAwayChangeNothing() async {
+        answers([row(1)])
+        await follow()
+        finish()
+        server.on("GET /api/device-next/tt5", ["error": "missing", "messageKey": "err.notFound"], status: 404)
+        await later(Self.hour)
+        server.fail("GET /api/device-next/tt5")
+        await later(Self.hour)
+
+        XCTAssertEqual(episodes, [1])
+        answers([row(1), row(2)])
+        // Asked again as soon as it answers, without the usual rest.
+        await keeper.tend()
+        XCTAssertEqual(episodes, [1, 2])
+    }
+}

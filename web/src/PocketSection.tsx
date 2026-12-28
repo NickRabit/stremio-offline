@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { ChevronRight, HardDrive, RefreshCw, Trash2 } from "lucide-react";
+import { ChevronRight, HardDrive, RefreshCw, Repeat, Trash2, X } from "lucide-react";
 import { bytes } from "./download-format";
 import { serverText, t } from "./i18n";
-import { allowMobileData, cancelPocketTitles, isComing, pocketName, retryInPocket, type PocketTitle, usePocketNetwork } from "./pocket";
+import { allowMobileData, cancelPocketTitles, isComing, pocketName, retryInPocket, stopNextInPocket, type PocketTitle, usePocketNetwork, usePocketShows } from "./pocket";
 
 const WORDS = {
   waiting: "downloads.pocket.waiting", loading: "downloads.device.state.running", checking: "downloads.status.checking",
@@ -53,7 +53,8 @@ const groupState = (titles: readonly PocketTitle[]): PocketTitle["state"] => {
 export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle[]; onOpen: () => void }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set());
   const network = usePocketNetwork();
-  if (!titles.length) return null;
+  const shows = usePocketShows() ?? [];
+  if (!titles.length && !shows.length) return null;
   // While something is coming the server is there, and the rest only waits for its turn.
   const held = network?.onMobile === true && !network.mobileAllowed;
   const words = held ? { ...WORDS, waiting: "downloads.pocket.waitingWifi" as const, loading: "downloads.pocket.waitingWifi" as const }
@@ -141,6 +142,11 @@ export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle
     <div className="dl-section-body">
       {queue.map((group) => group.show ? groupRow(group) : row(group.titles[0]!))}
     </div>
+    {shows.length > 0 && <ul className="dl-pocket-shows" aria-label={t("downloads.pocket.next")}>{shows.map((show) => <li key={show.id}>
+      <Repeat aria-hidden="true"/>
+      <span><strong>{show.title}</strong><small>{t("downloads.pocket.nextOf", { count: show.count })}</small></span>
+      <button type="button" className="dl-stop" title={t("downloads.pocket.nextOff")} aria-label={t("downloads.pocket.nextOffOf", { title: show.title })} onClick={() => void stopNextInPocket(show)}><X aria-hidden="true"/></button>
+    </li>)}</ul>}
     {ready.length > 0 && <button type="button" className="dl-pocket-stored" onClick={onOpen}>
       <HardDrive aria-hidden="true"/>
       <span><strong>{t("downloads.pocket.stored", { count: ready.length, size: bytes(ready.reduce((sum, title) => sum + (title.size ?? 0), 0)) })}</strong>

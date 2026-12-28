@@ -243,3 +243,13 @@ it("opens Downloads without a server, and nothing else that needs one", () => {
   expect(viewAllowed("settings", pocket)).toBe(false);
   expect(viewAllowed("downloads", { ...pocket, pocket: false })).toBe(false);
 });
+
+it("lists the shows kept by themselves, also with nothing saved, and stops one", async () => {
+  vi.spyOn(window, "confirm").mockReturnValue(true);
+  stop = listenToPocket();
+  await act(async () => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-next", { detail: [{ id: "tt-show", title: "Show", count: 3 }] })); });
+  await render(<PocketSection titles={[]} onOpen={() => undefined}/>);
+  expect(host.querySelector(".dl-pocket-shows")?.textContent).toBe("ShowNext episodes: 3");
+  await press("Stop keeping Show");
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "nextOff", id: "tt-show" });
+});

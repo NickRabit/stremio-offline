@@ -357,6 +357,44 @@ describe("SeriesBulkDialog", () => {
     expect(primary().textContent).toBe("Save");
   });
 
+  const sayShows = (shows: unknown) => act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-next", { detail: shows })); });
+  const scopeOf = (value: string) => host.querySelector<HTMLInputElement>(`input[name="series-bulk-scope"][value="${value}"]`);
+
+  it("lets the app keep the next episodes by itself, whatever place was chosen last", async () => {
+    usePocket([]);
+    sayShows([]);
+    window.localStorage.setItem("stremio-offline-save-place", "server");
+    vi.mocked(api.sourceProfiles).mockResolvedValue([profile, deviceProfile]);
+    const { onClose } = await renderDialog();
+    await click(scopeOf("next")!);
+    expect(host.querySelector('input[name="save-place"]')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('input[name="series-bulk-rules"]:checked')?.value).toBe("device");
+    await click(primary());
+    expect(pocketPost).toHaveBeenLastCalledWith({ type: "next", show: { id: "tt-show", title: "Show", count: 3, profile: "device", poster: "/show.jpg" } });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("opens on what is kept already and can stop it", async () => {
+    usePocket([]);
+    sayShows([{ id: "tt-show", title: "Show", count: 5, profile: "device" }]);
+    vi.mocked(api.sourceProfiles).mockResolvedValue([profile, deviceProfile]);
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const { onClose } = await renderDialog();
+    expect(scopeOf("next")?.checked).toBe(true);
+    expect(host.querySelector<HTMLSelectElement>('select[aria-label="How many ahead"]')?.value).toBe("5");
+    await click([...host.querySelectorAll("button")].find((button) => button.textContent === "Stop keeping")!);
+    expect(pocketPost).toHaveBeenLastCalledWith({ type: "nextOff", id: "tt-show" });
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("does not offer it in an app that cannot do it", async () => {
+    usePocket([]);
+    vi.mocked(api.sourceProfiles).mockResolvedValue([profile, deviceProfile]);
+    await renderDialog();
+    expect(scopeOf("series")).not.toBeNull();
+    expect(scopeOf("next")).toBeNull();
+  });
+
   it("keeps a remote library's own episodes on the server even inside the app", async () => {
     usePocket();
     vi.mocked(api.sourceProfiles).mockResolvedValue([profile, deviceProfile]);

@@ -17,6 +17,9 @@ export type CatalogueKeepRequest = {
 } & ({ sourceId: string; profile?: never } | { profile: KeepProfile; sourceId?: never });
 export type KeepRequest = { kind: "library"; path: string } | CatalogueKeepRequest;
 
+/** A show whose next episodes the app keeps in itself, with the rules that choose what the library does not have. */
+export interface PocketShow { id: string; title: string; count: number; profile?: string; poster?: string; background?: string }
+
 export type AppMessage = {
   type: "session";
   account: string | null;
@@ -47,6 +50,12 @@ export type AppMessage = {
 } | {
   type: "mobile";
   allowed: boolean;
+} | {
+  type: "next";
+  show: PocketShow;
+} | {
+  type: "nextOff";
+  id: string;
 };
 
 /** What the app's own bars show, all of it decided here. */

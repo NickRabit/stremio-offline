@@ -363,6 +363,9 @@ public final class PocketServer: @unchecked Sendable {
     private var time: String { Self.stamp(now()) }
 
     static func stamp(_ date: Date) -> String { date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)) }
+    static func date(_ words: String) -> Date? {
+        (try? Date(words, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true))) ?? (try? Date(words, strategy: .iso8601))
+    }
 
     private func progress(_ request: PocketRequest, _ rest: [String]) -> PocketAnswer {
         switch (request.method, rest.first) {

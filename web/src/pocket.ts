@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { askConfirm } from "./confirm-dialog";
-import { insideApp, tellApp, type CatalogueKeepRequest, type KeepProfile, type KeepRequest } from "./embedded";
+import { insideApp, tellApp, type CatalogueKeepRequest, type KeepProfile, type KeepRequest, type PocketShow } from "./embedded";
 import { deviceAnswers, isDeviceStream, serverPath } from "./device-library";
 import type { Stream } from "./types";
 import { t } from "./i18n";
@@ -57,6 +57,16 @@ const heardNetwork = (event: Event) => {
   for (const listener of listeners) listener();
 };
 
+const NEXT_EVENT = "stremio-offline-pocket-next";
+let shows: readonly PocketShow[] | null = null;
+
+const heardShows = (event: Event) => {
+  const next = (event as CustomEvent<unknown>).detail;
+  if (!Array.isArray(next) || JSON.stringify(next) === JSON.stringify(shows)) return;
+  shows = next as PocketShow[];
+  for (const listener of listeners) listener();
+};
+
 const heard = (event: Event) => {
   const next = (event as CustomEvent<unknown>).detail;
   if (!Array.isArray(next)) return;
@@ -69,11 +79,14 @@ export function listenToPocket(): () => void {
   if (!insideApp()) return () => undefined;
   window.addEventListener(EVENT, heard);
   window.addEventListener(NETWORK_EVENT, heardNetwork);
+  window.addEventListener(NEXT_EVENT, heardShows);
   tellApp({ type: "pocket" });
   return () => {
     window.removeEventListener(EVENT, heard);
     window.removeEventListener(NETWORK_EVENT, heardNetwork);
+    window.removeEventListener(NEXT_EVENT, heardShows);
     titles = null;
+    shows = null;
     network = null;
   };
 }
@@ -101,6 +114,26 @@ export function usePocketNetwork(): PocketNetwork | null {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   }, pocketNetwork, pocketNetwork);
+}
+
+const pocketShows = (): readonly PocketShow[] | null => shows;
+
+/** The shows whose next episodes come by themselves. Null in an app that cannot keep them. */
+export function usePocketShows(): readonly PocketShow[] | null {
+  return useSyncExternalStore((listener) => {
+    listeners.add(listener);
+    return () => { listeners.delete(listener); };
+  }, pocketShows, pocketShows);
+}
+
+export function keepNextInPocket(show: PocketShow): void {
+  tellApp({ type: "next", show });
+}
+
+export async function stopNextInPocket(show: Pick<PocketShow, "id" | "title">): Promise<boolean> {
+  if (!await askConfirm(t("downloads.pocket.nextOffConfirm", { title: show.title }), t("downloads.pocket.nextOff"), false)) return false;
+  tellApp({ type: "nextOff", id: show.id });
+  return true;
 }
 
 export function allowMobileData(allowed: boolean): void {

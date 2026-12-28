@@ -156,6 +156,7 @@ import { registerCatalogRoutes } from "./routes/catalog.js";
 import { registerContentRoutes } from "./routes/content.js";
 import { asyncRoute, viewerOf, type DevicePrincipal, type RouteContext } from "./routes/context.js";
 import { registerCurateRoutes } from "./routes/curate.js";
+import { registerDeviceNextRoutes } from "./routes/device-next.js";
 import { registerDeviceRoutes } from "./routes/device.js";
 import { registerDiagnosticsRoutes } from "./routes/diagnostics.js";
 import { AddonPlaybacks } from "./addon-playback.js";
@@ -4456,6 +4457,7 @@ const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRi
   },
 });
 
+registerDeviceNextRoutes(app, { ...routeContext, cachedMeta, dataOf, localCopyForDevice, prefsOf, seriesIds });
 registerDeviceRoutes(app, {
   ...routeContext,
   stats,
