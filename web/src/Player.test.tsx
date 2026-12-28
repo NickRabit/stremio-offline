@@ -782,6 +782,17 @@ describe("Player sound off", () => {
     expect(button().getAttribute("aria-label")).toBe("Show subtitles");
   });
 
+  it("turns on whole subtitles of a kept film before forced ones and the film's own before an addon's", async () => {
+    sessionShape = { subtitleTrack: null, subtitleTracks: [] };
+    await render({ subtitles: [
+      { subtitleId: "forced", lang: "en", embedded: true, forced: true }, { subtitleId: "addon", lang: "en" }, { subtitleId: "own", lang: "en", embedded: true },
+    ], subtitleLanguage: "en" });
+    await turnSubtitlesOff();
+    act(() => host.querySelector<HTMLButtonElement>('.player-controls button[aria-label="Show subtitles"]')!.click());
+    await settle();
+    expect(track()).toContain("/api/subtitle/own");
+  });
+
   it("lets C hide what muting brought up", async () => {
     await render({ subtitles, subtitleLanguage: "en" });
     await turnSubtitlesOff();
@@ -3115,9 +3126,9 @@ describe("Player sound adjustments", () => {
     expect(playbackPosts[1]!.capabilities).toMatchObject({ maxAudioChannels: 6 });
   });
 
-  it("switches the sound inside a copy kept in the phone without asking for a conversion", async () => {
+  it.each(["pocket-one", "--this-device--pocket-one"])("switches the sound inside a copy kept in the phone without asking for a conversion (%s)", async (id) => {
     sessionShape = {
-      id: "pocket-one", mode: "direct",
+      id, mode: "direct",
       audioTracks: [{ index: 0, codec: "aac", language: "cs" }, { index: 1, codec: "aac", language: "en" }],
     };
     const sounds = [{ enabled: true }, { enabled: false }];

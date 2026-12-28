@@ -243,6 +243,30 @@ final class PocketRuleTests: XCTestCase {
         XCTAssertEqual(server.lines.filter { $0.contains("device-next") }.count, 1)
     }
 
+    func testAMomentWithoutAWindowLastsUntilTheNextEpisodesAreKnown() async throws {
+        answers([row(1)])
+        await follow()
+        clock.now += Self.hour * 24
+        server.forgetLog()
+        answers([row(1), row(2)])
+        server.on("GET /api/auth/me", ["id": "ada-1", "username": "ada"])
+        server.on("GET /api/settings", [:])
+        server.on("GET /api/libraries", [["id": "lib", "name": "Shows", "type": "series"]])
+        server.hold("GET /api/device-next/tt5")
+        var over = false, rests = 0
+        keeper.working = { if !$0 { rests += 1 } }
+        let moment = Task { await keeper.wake(); over = true }
+        for _ in 0..<500 where !server.lines.contains(where: { $0.contains("device-next/tt5") }) { try await Task.sleep(for: .milliseconds(2)) }
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertFalse(over)
+        XCTAssertEqual(rests, 0, "the system is not told that nothing is left to do")
+        server.release("GET /api/device-next/tt5")
+        await moment.value
+        XCTAssertEqual(episodes, [1, 2])
+        XCTAssertNotEqual(title(2).state, .waiting)
+        XCTAssertEqual(rests, 1)
+    }
+
     func testAShowTurnedOnDuringARoundGetsItsOwn() async throws {
         answers([row(1)])
         server.hold("GET /api/device-next/tt5")

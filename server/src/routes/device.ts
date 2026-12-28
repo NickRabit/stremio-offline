@@ -120,6 +120,17 @@ const setCopyHeaders = (res: express.Response, filename: string) => {
 /** A name for one version of a file, the same as long as its bytes are. */
 const sealed = (parts: string[]) => `"${createHash("sha256").update(parts.join("\n")).digest("base64url").slice(0, 27)}"`;
 
+/** A media server that is away for a moment. Anything else it says is a refusal. */
+const SILENCE = new Set(["timeout", "unavailable", "busy", "rate-limited", "cancelled", "closed", "invalid-response"]);
+
+/** Which version of a file a source hands out: its length and whatever else it says of it. Undefined without a length. */
+const versionOf = (answer: Response): string | undefined => {
+  const total = answer.status === 206
+    ? /\/(\d+)$/.exec(answer.headers.get("content-range") ?? "")?.[1]
+    : answer.headers.get("content-length");
+  return total ? [total, answer.headers.get("etag") ?? "", answer.headers.get("last-modified") ?? ""].join("\n") : undefined;
+};
+
 /** Takes back what was said about the file before an answer of another kind. */
 const bare = (res: express.Response) => {
   for (const name of ["content-disposition", "content-length", "content-range", "accept-ranges", "etag"]) res.removeHeader(name);
@@ -157,6 +168,39 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       return { info, layout };
     } finally {
       if (bound) mediaResources.remove(bound.resourceId);
+    }
+  };
+
+  const openSource = (stream: StreamItem, owner: ResourceOwner, method: "GET" | "HEAD", range: string | undefined, signal: AbortSignal): Promise<Response> =>
+    isRemoteMediaStream(stream)
+      // A media server's own original leaves through the same scoped transport a playback of it uses.
+      ? fromMediaServer(async () => {
+        // Asked again at hand-over: a permission taken away between minting the ticket and
+        // asking for its bytes stops here.
+        await mediaSources.authorize(stream, owner, signal, { download: true });
+        return mediaSources.open(stream, owner, { method, ...(range ? { range } : {}) }, signal, { download: true });
+      })
+      : safeFetch(stream.url!, { method, headers: { ...(stream.behaviorHints?.proxyHeaders?.request ?? {}), ...(range ? { range } : {}) }, signal });
+
+  /** Looks at the first byte only, so that a conversion never goes on in the middle of another film.
+   *  Null when the source does not answer just now; a refusal of a media server is passed on. */
+  const sourceVersion = async (stream: StreamItem, owner: ResourceOwner, res: express.Response): Promise<string | null | undefined> => {
+    const controller = new AbortController();
+    const stop = () => controller.abort();
+    const timer = setTimeout(stop, 30_000);
+    res.once("close", stop);
+    try {
+      const answer = await openSource(stream, owner, "GET", "bytes=0-0", controller.signal);
+      await answer.body?.cancel();
+      return answer.ok ? versionOf(answer) : null;
+    } catch (error) {
+      const { cause, status } = error as { cause?: unknown; status?: unknown };
+      const silent = isMediaServerError(cause) ? SILENCE.has(cause.code) : status === undefined;
+      if (isRemoteMediaStream(stream) && !silent) throw error;
+      return null;
+    } finally {
+      clearTimeout(timer);
+      res.off("close", stop);
     }
   };
 
@@ -283,8 +327,8 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     res: express.Response;
     ticketId: string;
     ticket: DeviceDownloadTicket;
-    /** What the bytes were made of; another file under the same name starts from its beginning. */
-    stamp: string;
+    /** What the bytes were made of; another file under the same name starts from its beginning, and so does an unknown one. Null when the source did not answer. */
+    stamp: string | null | undefined;
     total: number;
     transfer: DeviceTransferMeta;
     countMeta: TrafficMeta;
@@ -296,14 +340,26 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
 
   /** A converted copy with a length and ranges, so that a broken transfer goes on where it stopped. */
   const sendCopy = async (input: CopyResponse): Promise<void> => {
-    const { req, res, ticketId, ticket, stamp, total, expired, expiredAnswer } = input;
-    const tag = sealed([ticketId, String(total), stamp]);
+    const { req, res, ticketId, ticket, total, expired, expiredAnswer } = input;
+    const client = new AbortController();
+    const gone = () => client.abort();
+    res.once("close", gone);
+    if (res.destroyed) return;
     const asked = /^bytes=(\d+)-$/.exec(req.headers.range ?? "");
-    const fresh = req.headers["if-range"] !== undefined && req.headers["if-range"] !== tag;
+    const tagOf = (stamp: string | null | undefined) => stamp == null ? undefined : sealed([ticketId, String(total), stamp]);
+    const keyOf = (tag: string | undefined) => `${ticketId}\n${tag ?? ""}`;
+    if (input.stamp != null) ticket.stamp = input.stamp;
+    // A source that does not answer just now takes nothing from what is already made of it.
+    const last = asked && input.stamp === null ? tagOf(ticket.stamp) : undefined;
+    const goesOn = last && [undefined, last].includes(req.headers["if-range"] as string | undefined) && conversions.holds(keyOf(last), Number(asked![1]));
+    const tag = goesOn ? last : tagOf(input.stamp);
+    const fresh = tag === undefined || req.headers["if-range"] !== undefined && req.headers["if-range"] !== tag;
     const at = asked && !fresh ? Number(asked[1]) : 0;
     res.attachment(ticket.filename).setHeader("content-type", "video/mp4");
-    res.setHeader("etag", tag);
-    res.setHeader("accept-ranges", "bytes");
+    if (tag) {
+      res.setHeader("etag", tag);
+      res.setHeader("accept-ranges", "bytes");
+    }
     if (at >= total) {
       res.removeHeader("content-disposition");
       res.setHeader("content-range", `bytes */${total}`);
@@ -313,10 +369,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     if (res.statusCode === 206) res.setHeader("content-range", `bytes ${at}-${total - 1}/${total}`);
     if (req.method === "HEAD") return void res.end();
 
-    const client = new AbortController();
-    const gone = () => client.abort();
-    res.once("close", gone);
-    const key = `${ticketId}\n${tag}`;
+    const key = keyOf(tag);
     const failed = () => {
       if (res.headersSent) return void res.destroy();
       bare(res);
@@ -533,7 +586,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         return void res.end();
       }
       const ffmpegArgs = (input: string[]) => ["-hide_banner", "-loglevel", "error", "-nostdin", ...input, ...copyPlan.args];
-      let stamp = "";
+      let stamp: string | null | undefined;
       let countMeta: TrafficMeta;
       let transfer: DeviceTransferMeta;
       let prepare: () => Promise<{ args: string[]; claim?: { path: string; release(): void } }>;
@@ -564,6 +617,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         };
         // Asked again at hand-over, as for a file that goes out unchanged.
         if (isRemoteMediaStream(stream)) await fromMediaServer(() => mediaSources.authorize(stream, ticket.owner, undefined, { download: true }));
+        if (total !== undefined) stamp = await sourceVersion(stream, ticket.owner, res);
         if (expired()) return expiredAnswer();
         countMeta = statMeta({ source: "download", url: stream.url, title, addonKey: stream.addonKey, addonName: stream.addonName, kind: media?.kind });
         transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: true, source: "addon", addonName: stream.addonName };
@@ -593,9 +647,6 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     }
 
     const { stream, title, media } = ticket.source;
-    // The client only requests the ticket URL; the server handles debrid headers and ranges from its own IP.
-    const headers: Record<string, string> = { ...(stream.behaviorHints?.proxyHeaders?.request ?? {}) };
-
     // A playlist is not the media, it is a list of it. Passed on as-is the browser saves a few
     // hundred bytes of text named like a film. The output goes straight down the response, which
     // cannot be seeked back into: no index at the front (+faststart), a fragmented file instead.
@@ -628,30 +679,21 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     const controller = new AbortController();
     const headerTimeout = setTimeout(() => controller.abort(), 30_000);
     res.on("close", () => { if (!res.writableEnded) controller.abort(); });
+    if (res.destroyed) return clearTimeout(headerTimeout);
     let upstream: Response;
-    const openUpstream = async (range?: string): Promise<Response> => {
-      const init = { method: req.method === "HEAD" ? ("HEAD" as const) : ("GET" as const), ...(range ? { range } : {}) };
-      return isRemoteMediaStream(stream)
-        // A media server's own original leaves through the same scoped transport a playback of it
-        // uses, and the range the browser asked for travels unchanged.
-        ? await fromMediaServer(async () => {
-          // Asked again at hand-over: a permission taken away between minting the ticket and
-          // asking for its bytes stops here.
-          await mediaSources.authorize(stream, ticket.owner, controller.signal, { download: true });
-          return mediaSources.open(stream, ticket.owner, init, controller.signal, { download: true });
-        })
-        : await safeFetch(stream.url!, { ...init, headers: range ? { ...headers, range } : headers, signal: controller.signal });
-    };
+    // The client only requests the ticket URL; the server handles debrid headers and ranges from its own IP.
+    const openUpstream = (range?: string) => openSource(stream, ticket.owner, req.method === "HEAD" ? "HEAD" : "GET", range, controller.signal);
     // Few sources say which version of a file they hand out, and without that the system starts a broken transfer over.
     const tagOf = (answer: Response) => {
-      const total = answer.status === 206
-        ? /\/(\d+)$/.exec(answer.headers.get("content-range") ?? "")?.[1]
-        : answer.headers.get("accept-ranges")?.toLowerCase() === "bytes" ? answer.headers.get("content-length") : undefined;
-      return total ? sealed([ticketId, "original", total]) : undefined;
+      const ranges = answer.status === 206 || answer.headers.get("accept-ranges")?.toLowerCase() === "bytes";
+      const version = ranges ? versionOf(answer) : undefined;
+      return version ? sealed([ticketId, "original", version]) : undefined;
     };
     try {
       upstream = await openUpstream(req.headers.range);
-      if (upstream.status === 206 && req.headers["if-range"] !== undefined && req.headers["if-range"] !== tagOf(upstream)) {
+      // A range past the end of a file that got shorter is another file as well.
+      if (req.headers.range && (upstream.status === 416
+        || upstream.status === 206 && req.headers["if-range"] !== undefined && req.headers["if-range"] !== tagOf(upstream))) {
         await upstream.body?.cancel();
         upstream = await openUpstream();
       }

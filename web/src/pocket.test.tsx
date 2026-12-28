@@ -86,6 +86,14 @@ it("maps a catalogue film and one episode into the same keep request the dialogs
   });
 });
 
+it("says which title of a media server a chosen source belongs to", async () => {
+  stop = listenToPocket();
+  say([]);
+  const remote = { libraryId: "lib", itemId: "item" };
+  await saveToDevice({ title: "Clip", stream: { sourceId: "chosen", kind: "remote", playable: true }, media: { kind: "movie", title: "Clip" }, remote });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "catalogue", type: "movie", title: "Clip", sourceId: "chosen", remote }] });
+});
+
 it("saves a stream that already names a library path by that path", async () => {
   stop = listenToPocket();
   say([]);

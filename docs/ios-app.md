@@ -74,7 +74,8 @@ lasts up to a year, or you can send it to your devices through [TestFlight](appl
 Choose **To device** on the page of a film or an episode. In the library you can also pick more
 items or a whole folder, and from a catalogue a season, a whole show or the episodes you pick.
 Libraries of Jellyfin, Emby and Plex offer the same: a title, a whole show, or more titles at once
-after **Select items**.
+after **Select items**. What you select stays selected when you search or sort meanwhile. Episodes the
+server gives no number are left out of a whole show; save them one by one.
 
 A small phone on a poster marks what is already in the device. **Downloads** and the window for a
 whole show say how much room is left for films.
@@ -86,8 +87,9 @@ whole show say how much room is left for films.
   sound in your language, in your second language and in English, whichever the film has. You switch
   between them in the player. The other languages stay on the server.
 - Films are saved over Wi-Fi only. **Save over mobile data too** in **Downloads** changes that.
-- A broken connection does not matter: the film goes on where it stopped, repacked ones too. Only
-  a film put together from an online stream starts again.
+- A broken connection does not matter: the film goes on where it stopped, repacked ones too. It
+  starts again when the source changed in the meantime or can't say how long it is, and when the film
+  is put together from an online stream.
 - Saving goes on with the phone locked or in another app, one film after another. The first thirty
   in the queue are ready at once. When there are more, iOS decides when the rest gets its turn, so with a whole
   long show open the app now and then. If you throw the app out of the app switcher, it stops

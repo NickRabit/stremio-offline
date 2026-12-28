@@ -13,7 +13,7 @@ import { clampMediaServerSort, mediaServerLabel, memberMediaServerSorts, type Me
 import { LibraryItem, LibraryItemMenu } from "./library-item";
 import { HereMark } from "./HereMark";
 import { keepInPocket, pocketLabel, pocketSaveAction, runPocketAction, usePocket, type PocketTarget } from "./pocket";
-import { remoteKeepRequests } from "./remote-keep";
+import { remoteIdentity, remoteKeepRequests } from "./remote-keep";
 import { RemoteDeleteDialog, type RemoteDeleteTarget } from "./RemoteDeleteDialog";
 import { RemoteMoveDialog, type RemoteMoveKind } from "./RemoteMoveDialog";
 import { RemoteIdentifyDialog } from "./RemoteIdentifyDialog";
@@ -357,11 +357,11 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const kept = usePocket();
   const pocketDevice = kept !== null && !child;
   /** The tiles picked for the device, null while nothing is being picked. */
-  const [picks, setPicks] = useState<ReadonlySet<string> | null>(null);
+  const [picks, setPicks] = useState<ReadonlyMap<string, RemoteItem> | null>(null);
   const [keeping, setKeeping] = useState(false);
-  const togglePick = (id: string) => setPicks((current) => {
-    const next = new Set(current);
-    if (!next.delete(id)) next.add(id);
+  const togglePick = (item: RemoteItem) => setPicks((current) => {
+    const next = new Map(current);
+    if (!next.delete(item.id)) next.set(item.id, item);
     return next;
   });
   const [menuState, setMenuState] = useState<RemoteItemState | null>(null);
@@ -2218,16 +2218,23 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     if (!library || !items.length) return false;
     setKeeping(true);
     try {
-      const requests = await remoteKeepRequests(library.id, items, series);
-      keepInPocket(requests);
-      onNotify?.(t("save.startedCount", { count: requests.length }));
+      const { requests, unnumbered } = await remoteKeepRequests(library.id, items, series);
+      if (requests.length) keepInPocket(requests);
+      onNotify?.([
+        requests.length ? t("save.startedCount", { count: requests.length }) : t("seriesBulk.nothing"),
+        unnumbered ? t("seriesBulk.unnumbered", { count: unnumbered }) : "",
+      ].filter(Boolean).join(" "));
       return true;
     } catch (error) { onError(error); return false; }
     finally { setKeeping(false); }
   };
-  const saveAddonToDevice = async (request: { stream: Stream; media: Record<string, unknown>; title: string }) => {
+  const saveAddonToDevice = async (request: { stream: Stream; media: Record<string, unknown>; title: string; item?: RemoteItem }) => {
+    const library = selectedRef.current;
     try {
-      const filename = await saveToDevice({ title: request.title, stream: request.stream, media: request.media });
+      const filename = await saveToDevice({
+        title: request.title, stream: request.stream, media: request.media,
+        ...(library && request.item ? { remote: remoteIdentity(library.id, request.item, request.item.type === "episode" ? series : null) } : {}),
+      });
       onNotify?.(savedText(filename, true));
       return true;
     } catch (error) { onError(error); return false; }
@@ -2341,7 +2348,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     // which the server draws from its episodes when its seasons have none either.
     const unpictured = item.type === "series" && !item.poster && !item.wide;
     const pickable = picks !== null;
-    return <LibraryItem key={item.id} dataRemoteId={item.id} artRef={artRef(key)} selected={pickable && picks.has(item.id)} onOpen={() => pickable ? togglePick(item.id) : onOpen(item)}
+    return <LibraryItem key={item.id} dataRemoteId={item.id} artRef={artRef(key)} selected={pickable && picks.has(item.id)} onOpen={() => pickable ? togglePick(item) : onOpen(item)}
       art={<>
         {unpictured
           ? <RemoteFolderArt {...previewKey} parentId={item.id} enabled={preview.enabled} target={artRef(key)} shape={libraryTileShape}/>
@@ -2354,7 +2361,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       meta={itemMetaLine(item)} description={item.overview}
       action={playable ? <><Play/> {t("player.play")}</> : <><FolderOpen/> {t("library.openFolder")} <ChevronRight/></>}>
       {pickable && <button className="browse-select" aria-label={t("library.selectItem", { name: item.name })} aria-pressed={picks.has(item.id)}
-        onClick={(event) => { event.stopPropagation(); togglePick(item.id); }}>{picks.has(item.id) && <Check/>}</button>}
+        onClick={(event) => { event.stopPropagation(); togglePick(item); }}>{picks.has(item.id) && <Check/>}</button>}
       {!pickable && <LibraryItemMenu name={item.name} open={menuFor === item.id} onToggle={() => toggleItemMenu(item)}>
         {menuLoading && <span className="identify-hint" role="status">{t("common.loading")}</span>}
         {menuError && <span className="identify-hint" role="alert">{menuError}</span>}
@@ -2479,7 +2486,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               {!detail && <button title={t(view === "grid" ? "library.viewRows" : "library.viewTiles")} aria-label={t(view === "grid" ? "library.viewRows" : "library.viewTiles")} aria-pressed={view === "list"}
                 onClick={changeView}>{view === "grid" ? <List/> : <LayoutGrid/>}</button>}
               {!detail && pocketDevice && <button className={picks ? "active-filter" : ""} title={t("library.selectMode")} aria-label={t("library.selectMode")} aria-pressed={picks !== null}
-                onClick={() => { closeMenu(); setPicks(picks ? null : new Set()); }}><Check/></button>}
+                onClick={() => { closeMenu(); setPicks(picks ? null : new Map()); }}><Check/></button>}
             </div></div>
             <div className="browse-keep">
               {!child && !detail && view === "grid" && <button className="shape-toggle" title={t(libraryTileShape === "wide" ? "library.shapePoster" : "library.shapeWide")} aria-pressed={libraryTileShape === "wide"} onClick={onToggleLibraryShape}>{libraryTileShape === "wide" ? <RectangleVertical/> : <RectangleHorizontal/>}</button>}
@@ -2489,7 +2496,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         </div>
         {picks && !detail && <div className="library-bulk-bar" role="toolbar" aria-label={t("library.bulkActions")}>
           <strong>{t("library.selectedCount", { count: picks.size })}</strong>
-          <button disabled={!picks.size || keeping} aria-busy={keeping} onClick={() => void keepRemote(listing.items.filter((item) => picks.has(item.id))).then((sent) => { if (sent) setPicks(null); })}>
+          <button disabled={!picks.size || keeping} aria-busy={keeping} onClick={() => void keepRemote([...picks.values()]).then((sent) => { if (sent) setPicks(null); })}>
             <Download/> {t("library.downloadToDevice")}</button>
           <button onClick={() => setPicks(null)}><X/> {t("common.cancel")}</button>
         </div>}
@@ -2605,7 +2612,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             // proxy, so a copy of this library reaches the device the way an addon answer does.
             {...(!child ? { onDownloadToDevice: (stream: Stream) => void (isLocalStream(stream) && stream.localPath
               ? saveLibraryFileToDevice(stream.localPath)
-              : saveAddonToDevice({ stream, media: addonMediaSubject(detail, series, addonArtwork()), title: detailTitle(detail) })) } : {})}
+              : saveAddonToDevice({ stream, media: addonMediaSubject(detail, series, addonArtwork()), title: detailTitle(detail), item: detail })) } : {})}
             pocketTarget={(stream) => pocketTargetFor(stream, detail, series)}
             sourceBadge={() => mediaServerLabel(selected!.provider)}
             {...(titleChange("identify").offered ? {
@@ -2678,14 +2685,14 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           return false;
         }}
         onDeviceDownload={addon
-          ? () => saveAddonToDevice({ stream: playing.stream, media: addon.media, title: playing.title })
+          ? () => saveAddonToDevice({ stream: playing.stream, media: addon.media, title: playing.title, item: playing.item })
           : async () => {
             // A file of the viewer's own library is pulled down from the path it already has;
             // every other row the server offered for the device travels through its proxy.
             const path = playing.owner.kind === "file" ? playing.stream.localPath : undefined;
             return path
               ? saveLibraryFileToDevice(path)
-              : saveAddonToDevice({ stream: playing.stream, media: addonMediaSubject(playing.item, series, addonArtwork()), title: playing.title });
+              : saveAddonToDevice({ stream: playing.stream, media: addonMediaSubject(playing.item, series, addonArtwork()), title: playing.title, item: playing.item });
           }}
         // The final write names its own version: another source's completion never redraws this
         // panel, and the refresh waits for the write itself rather than for a guessed delay.

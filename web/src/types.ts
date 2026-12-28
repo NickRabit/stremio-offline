@@ -301,7 +301,9 @@ export interface SearchMemberPage {
 export interface Video { id?: string; title?: string; name?: string; season?: number; episode?: number; released?: string; overview?: string; thumbnail?: string; [key: string]: unknown }
 export interface Subtitle { subtitleId: string; lang?: string; addonName?: string;
   /** The phone app keeps the tracks of the film itself as files of their own. */
-  embedded?: boolean }
+  embedded?: boolean;
+  /** Translates only what is written or said in another language. */
+  forced?: boolean }
 /** One site worth checking before watching; the interface draws them in its own fixed order. */
 export interface SiteLink { site: "csfd" | "tmdb" | "imdb"; url: string }
 export interface Trailer { youtubeId: string; title?: string; provider: "cinemeta" | "tmdb" }

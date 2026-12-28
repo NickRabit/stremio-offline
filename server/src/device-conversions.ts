@@ -94,6 +94,9 @@ class Conversion {
     if (this.child.exitCode === null && !this.child.killed) this.child.kill("SIGKILL");
     this.closed();
     this.start.released();
+    const reader = this.reader;
+    this.reader = undefined;
+    reader?.out.destroy();
   }
 
   private go(): void {
@@ -128,7 +131,7 @@ class Conversion {
     this.tail.push(chunk);
     while (this.position - this.tailStart - this.tail[0]!.length >= TAIL) this.tailStart += this.tail.shift()!.length;
     if (!this.reader) {
-      if (this.position >= this.target) this.rest();
+      if (this.filling || this.position >= this.target) this.rest();
       return false;
     }
     if (this.position <= this.target) return true;
@@ -155,7 +158,11 @@ class Conversion {
     }
     const reader = this.reader;
     if (this.over || !reader || reader.out.writableEnded) return;
-    reader.out.once("finish", () => { reader.done(); this.stop(); });
+    reader.out.once("finish", () => {
+      reader.done();
+      if (this.reader === reader) this.reader = undefined;
+      this.stop();
+    });
     reader.out.end();
   }
 
@@ -169,12 +176,7 @@ class Conversion {
   }
 
   private look(): void {
-    if (this.start.expired()) {
-      const reader = this.reader;
-      this.reader = undefined;
-      this.stop();
-      return void reader?.out.destroy();
-    }
+    if (this.start.expired()) return this.stop();
     if (this.idleSince !== undefined) {
       if (Date.now() - this.idleSince >= this.keepMs) this.stop();
       return;
@@ -203,8 +205,12 @@ export class DeviceConversions {
   }
 
   send(key: string, reader: Reader, start?: ConversionStart): void {
+    // Closed while the turn was waited for: nobody would ever say that the device left.
+    if (reader.out.destroyed) return void start?.released();
     let conversion = this.running.get(key);
-    if (start) {
+    // Another request of the same device may have started it meanwhile.
+    if (start && conversion?.reaches(reader.at)) start.released();
+    else if (start) {
       conversion?.stop();
       const made: Conversion = new Conversion(start, this.keepMs, () => this.slots.waited, () => {
         if (this.running.get(key) === made) this.running.delete(key);

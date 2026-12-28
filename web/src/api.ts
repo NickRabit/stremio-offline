@@ -8,7 +8,7 @@ import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/s
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
-import type { CatalogueKeepRequest, KeepSource } from "./embedded";
+import type { CatalogueKeepRequest, KeepRemote, KeepSource } from "./embedded";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
 import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
 
@@ -1099,6 +1099,12 @@ export function mediaKeepRequest(
     ?? (type === "series" && id && season !== undefined && episode !== undefined ? `${id}:${season}:${episode}` : id);
   const episodeTitle = spare.episodeTitle ?? catalogueText(media.episodeTitle);
   const poster = catalogueText(media.poster), background = catalogueText(media.background);
+  const art = { ...(poster ? { poster } : {}), ...(background ? { background } : {}) };
+  // An episode without a number has no place in its show, so it lies there as a video of its own.
+  if ("remote" in source && source.remote && type === "series" && (season === undefined || episode === undefined)) {
+    return catalogueKeepRequest({ type: "movie", title: [catalogueText(media.title) ?? spare.title, episodeTitle].filter(Boolean).join(" – "), ...art },
+      { ...source, remote: { libraryId: source.remote.libraryId, itemId: source.remote.itemId } });
+  }
   return catalogueKeepRequest({
     type,
     ...(id ? { id } : {}),
@@ -1108,8 +1114,7 @@ export function mediaKeepRequest(
     ...(season !== undefined ? { season } : {}),
     ...(episode !== undefined ? { episode } : {}),
     ...(episodeTitle ? { episodeTitle } : {}),
-    ...(poster ? { poster } : {}),
-    ...(background ? { background } : {}),
+    ...art,
   }, source);
 }
 
@@ -1121,6 +1126,8 @@ export async function saveToDevice(payload: {
   path?: string;
   videoId?: string;
   episodeTitle?: string;
+  /** The media server's title it was chosen on. */
+  remote?: KeepRemote;
 }) {
   if (pocketTitles()) {
     if (payload.path) {
@@ -1132,7 +1139,7 @@ export async function saveToDevice(payload: {
       keepInPocket([{ kind: "library", path: payload.stream.localPath }]);
       return payload.stream.localPath.split("/").at(-1)!;
     }
-    const request = mediaKeepRequest(payload.media ?? {}, { sourceId: payload.stream.sourceId }, {
+    const request = mediaKeepRequest(payload.media ?? {}, { sourceId: payload.stream.sourceId, ...(payload.remote ? { remote: payload.remote } : {}) }, {
       title: payload.title ?? payload.stream.title ?? payload.stream.name ?? "Video",
       videoId: payload.videoId, episodeTitle: payload.episodeTitle,
     });

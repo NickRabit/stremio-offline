@@ -93,7 +93,7 @@ test("an account looks after the library it was given and only watches the other
   await menu("Starý klip");
   await theirs.getByRole("button", { name: "Smazat", exact: true }).click();
   const question = theirs.locator(".confirm-overlay");
-  await expect(question).toContainText("Všem, kdo tuhle knihovnu používají");
+  await expect(question).toContainText("Zmizí ze serveru všem, kdo tuhle knihovnu používají");
   await question.getByRole("button", { name: "Smazat" }).click();
   await expect.poll(() => exists("Svěřená", "Starý klip.mkv")).toBe(false);
 

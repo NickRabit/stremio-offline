@@ -32,7 +32,8 @@ enum PocketFile {
                 size = bytes[8..<16].reduce(UInt64(0)) { $0 << 8 | UInt64($1) }
             }
             guard size >= 8 else { return (true, nil) }
-            if name == "free", before == "mdat", at + size >= end { return (true, at) }
+            // FFmpeg closes the copy with an index of its parts, and only then comes the filling.
+            if name == "free", before == "mdat" || before == "mfra", at + size >= end { return (true, at) }
             guard size <= end - at else { return (!parts.contains(name), nil) }
             at += size
             before = name

@@ -128,3 +128,51 @@ test("a taken permission stops the conversion and the device", async () => {
   assert.equal(await ended, "left");
   assert.equal(at.slots.full, false);
 });
+
+test("a conversion started over ends the device it replaces, and one still held is not made twice", async () => {
+  const at = bench({}, 60_000, 2);
+  class Stuck extends Device { override _write(chunk: Buffer): void { this.got.push(chunk); } }
+  const first = new Stuck();
+  const ended = at.send("a", first, 0, await at.start());
+  await sleep(100);
+  const second = new Device();
+  assert.equal(await at.send("a", second, 0, await at.start()), "done");
+  assert.equal(await Promise.race([ended, sleep(500, "hangs")]), "left");
+  whole(second.bytes);
+  assert.equal(at.children().length, 1);
+  assert.equal(at.slots.full, false);
+});
+
+test("a device that asks again once its beginning is gone starts over, and the old one ends", async () => {
+  const at = bench({}, 60_000, 2);
+  class Stuck extends Device { override _write(chunk: Buffer): void { this.got.push(chunk); } }
+  const ended = at.send("a", new Stuck(), LENGTH - 10, await at.start());
+  const held = Reflect.get(at.conversions, "running") as Map<string, { reaches(at: number): boolean }>;
+  held.get("a")!.reaches = () => false;
+  const second = new Device();
+  assert.equal(await at.send("a", second, 0, await at.start()), "done");
+  assert.equal(await Promise.race([ended, sleep(500, "hangs")]), "left");
+  whole(second.bytes);
+  assert.equal(at.children().length, 2);
+});
+
+test("a device that leaves while its place lies in the filled end does not hold its turn for ever", async () => {
+  const at = bench({}, 0);
+  const device = new Device();
+  const ended = at.send("a", device, LENGTH + 100_000, await at.start());
+  device.destroy();
+  assert.equal(await ended, "left");
+  await sleep(2_500);
+  assert.equal(at.slots.full, false);
+  assert.equal(at.conversions.holds("a", LENGTH + 100_000), false);
+});
+
+test("a device that is gone before its turn came starts nothing", async () => {
+  const at = bench();
+  const device = new Device();
+  device.destroy();
+  await sleep(10);
+  at.conversions.send("a", { out: device, at: 0, done: () => undefined, fail: () => undefined }, await at.start());
+  assert.equal(at.children().length, 0);
+  assert.equal(at.slots.full, false);
+});

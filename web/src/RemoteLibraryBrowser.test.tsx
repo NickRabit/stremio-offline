@@ -1006,6 +1006,30 @@ describe("RemoteLibraryBrowser listing", () => {
     } finally { stop(); Reflect.deleteProperty(window, "webkit"); }
   });
 
+  it("keeps what was picked when the listing is searched or sorted meanwhile", async () => {
+    const film = (number: number): RemoteItem => ({ id: `m${number}`, name: `Film ${number}`, type: "movie", providerIds: {} });
+    browse = (url) => json(page([film(url.searchParams.get("order") === "desc" ? 2 : 1)]));
+    const post = vi.fn();
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage: post } } } });
+    const stop = listenToPocket();
+    try {
+      window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: [] }));
+      await render();
+      await click(host.querySelector(".remote-libraries button.library-open")!);
+      await click(host.querySelector('button[aria-label="Select items"]')!);
+      await click(tileButtons()[0]!);
+      await click([...host.querySelectorAll("button")].find((button) => button.querySelector(".lucide-arrow-up"))!);
+      await flush();
+      expect(tileButtons()[0]!.textContent).toContain("Film 2");
+      await click(tileButtons()[0]!);
+      await click(byText(".library-bulk-bar button", "Save to this device")!);
+      await flush();
+      const kept = post.mock.calls.map(([message]) => message).find((message) => message.type === "keep");
+      expect(kept.titles.map((title: { title: string }) => title.title)).toEqual(["Film 1", "Film 2"]);
+    } finally { stop(); Reflect.deleteProperty(window, "webkit"); }
+  });
+
   it("offers whole-series copying on a series page only when the caller authorizes it", async () => {
     const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
     const episode: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "ser1", providerIds: {} };

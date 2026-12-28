@@ -15,8 +15,10 @@ export type CatalogueKeepRequest = {
   poster?: string;
   background?: string;
 } & KeepSource;
-/** A chosen source, the rules that find one, or a film of a media server, whose version is asked for when its turn comes. */
-export type KeepSource = { sourceId: string } | { profile: KeepProfile } | { remote: { libraryId: string; itemId: string; seriesId?: string } };
+export interface KeepRemote { libraryId: string; itemId: string; seriesId?: string }
+/** A chosen source, the rules that find one, or a film of a media server, whose version is asked for when its turn comes.
+ *  A source chosen on the page of a media server's title says which title it is, so that its tile can be marked. */
+export type KeepSource = { sourceId: string; remote?: KeepRemote } | { profile: KeepProfile } | { remote: KeepRemote };
 /** `again` repeats what failed, whoever asked for it first. */
 export type KeepRequest = { kind: "library"; path: string; again?: true } | CatalogueKeepRequest;
 

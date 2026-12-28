@@ -383,6 +383,65 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(store.titles.first?.path.hasSuffix("Show S01E01.mp4"), true)
     }
 
+    func testTwoFilmsAndTwoShowsOfTheSameNameFromTwoLibrariesDoNotShareAFolder() async {
+        let server = FakeServer(), store = store()
+        libraryHandlers(server, rows: [:])
+        server.fail("GET /api/remote-libraries/a/items/1/sources")
+        let keeper = keeper(store, server, Carrier())
+        let film = { (library: String, item: String) -> JSON in
+            ["kind": "catalogue", "type": "movie", "title": "Video", "remote": ["libraryId": .string(library), "itemId": .string(item)]]
+        }
+        let part = { (library: String, episode: Int) -> JSON in
+            ["kind": "catalogue", "type": "series", "title": "Show", "season": 1, "episode": .number(Double(episode)),
+             "remote": ["libraryId": .string(library), "itemId": .string("e\(episode)"), "seriesId": "s"]]
+        }
+        let paths = { Set(store.titles.map(\.path)) }
+        keeper.keep([film("a", "1"), film("b", "1"), film("a", "1"), part("a", 1), part("b", 1), part("b", 2)])
+        XCTAssertEqual(paths(), ["Video/Video.mp4", "Video [2]/Video [2].mp4", "Show/Season 01/Show S01E01.mp4",
+                                 "Show [2]/Season 01/Show [2] S01E01.mp4", "Show [2]/Season 01/Show [2] S01E02.mp4"])
+        XCTAssertEqual(Set(keeper.listed.items.compactMap { $0["remote"].text }), ["a/1", "b/1", "a/e1", "b/e1", "b/e2"])
+
+        keeper.remove(store.titles.filter { $0["wish"]["remote"]["libraryId"].string == "a" }.map(\.id))
+        keeper.keep([film("b", "1"), part("b", 3)])
+        XCTAssertEqual(paths(), ["Video [2]/Video [2].mp4", "Show [2]/Season 01/Show [2] S01E01.mp4",
+                                 "Show [2]/Season 01/Show [2] S01E02.mp4", "Show [2]/Season 01/Show [2] S01E03.mp4"])
+    }
+
+    func testTheNextEpisodeOfANamesakeGoesToItsOwnFolder() {
+        let store = store(), keeper = keeper(store, FakeServer(), Carrier())
+        let part = { (id: String, episode: Int, from: JSON) -> JSON in
+            JSON.object(["kind": "catalogue", "type": "series", "id": .string(id), "title": "Show", "season": 1, "episode": .number(Double(episode))]
+                .merging(from.fields ?? [:]) { $1 })
+        }
+        let profile: JSON = ["profile": ["profileId": "best", "revision": 1]]
+        keeper.keep([part("tt1", 1, ["remote": ["libraryId": "a", "itemId": "x", "seriesId": "s"]]),
+                     part("tt2", 1, ["remote": ["libraryId": "a", "itemId": "y", "seriesId": "z"]])])
+        keeper.keep([part("tt2", 2, profile), part("tt1", 2, profile), part("tmdb:3", 3, profile)])
+        XCTAssertEqual(Set(store.titles.map(\.path)), [
+            "Show/Season 01/Show S01E01.mp4", "Show/Season 01/Show S01E02.mp4", "Show/Season 01/Show S01E03.mp4",
+            "Show [2]/Season 01/Show [2] S01E01.mp4", "Show [2]/Season 01/Show [2] S01E02.mp4"])
+    }
+
+    func testTheSameTitleOfTwoLibrariesStaysOne() {
+        let store = store(), keeper = keeper(store, FakeServer(), Carrier())
+        for library in ["a", "b"] {
+            keeper.keep([["kind": "catalogue", "type": "movie", "id": "tt1", "title": "Film", "remote": ["libraryId": .string(library), "itemId": "1"]]])
+        }
+        XCTAssertEqual(store.titles.map(\.path), ["Film/Film.mp4"])
+    }
+
+    func testAChosenVersionOfAMediaServerIsKeptAndItsTitleMarked() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: [:])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "clip.mp4", "converted": false, "size": 20, "duration": 50, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "catalogue", "type": "movie", "title": "Clip", "sourceId": "chosen", "remote": ["libraryId": "a", "itemId": "1"]]])
+        await until("the film is handed over") { carrier.handed.count == 1 }
+        XCTAssertEqual(server.bodies("POST /api/device-download").last?["sourceId"], "chosen")
+        XCTAssertFalse(server.lines.contains { $0.contains("remote-libraries") })
+        XCTAssertEqual(keeper.listed.items.first?["remote"], "a/1")
+    }
+
     func testTheRoomLeftIsToldInStepsAndWithoutTheReserve() {
         let keeper = keeper(store(), FakeServer(), Carrier(), room: { PocketKeeper.spare + 1_234_567_890 })
         XCTAssertEqual(keeper.network["free"], 1_200_000_000)
@@ -632,6 +691,7 @@ final class PocketKeeperTests: XCTestCase {
         let film = box("ftyp", 24) + box("moov", 40) + box("moof", 30) + box("mdat", 50)
         XCTAssertTrue(try trimmed(film + box("free", 500)) == (144, 144))
         XCTAssertTrue(try trimmed(film + box("free", 500, body: 60)) == (144, 144))
+        XCTAssertTrue(try trimmed(film + box("mfra", 60) + box("free", 500)) == (204, 204))
         let wide = Data([0, 0, 0, 1] + Array("free".utf8) + [0, 0, 0, 0, 0, 0, 0, 80])
         XCTAssertTrue(try trimmed(film + wide + Data(count: 64)) == (144, 144))
         XCTAssertTrue(try trimmed(film) == (nil, 144))

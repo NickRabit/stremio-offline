@@ -241,10 +241,10 @@ const sourceIdGone = (value: unknown): boolean =>
 const serverUnreachable = (value: unknown): boolean => value instanceof ApiError
   && (value.code === "NETWORK_ERROR" || [408, 502, 503, 504].includes(value.status));
 
-/** A file of the library outlives its id: a server that restarted gives it a new one. */
 /** A copy kept in the phone carries its sounds inside: the player switches them itself, without a conversion. */
-const soundsInside = (session: PlaybackSession) => session.id.startsWith("pocket-") && session.audioTracks.length > 1;
+const soundsInside = (session: PlaybackSession) => /^(--this-device--)?pocket-/.test(session.id) && session.audioTracks.length > 1;
 
+/** A file of the library outlives its id: a server that restarted gives it a new one. */
 const startSource = async (stream: Stream, ...rest: Tail<Parameters<typeof api.startPlayback>>) => {
   try {
     return await api.startPlayback(stream, ...rest);
@@ -900,9 +900,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   /** What one tap turns on while none are chosen: the viewer's languages first, the file's own before an addon's, whole ones before forced. */
   const firstSubtitle = (): string | undefined => {
     const offered = [
-      ...embeddedSubtitleOptions.map((track) => ({ value: `embedded:${track.index}`, code: languageCode(track.language), forced: track.forced === true })),
-      ...addonSubtitleOptions.map(({ item, index }) => ({ value: `addon:${index}`, code: languageCode(item.lang), forced: false })),
-    ].sort((one, other) => Number(one.forced) - Number(other.forced));
+      ...embeddedSubtitleOptions.map((track) => ({ value: `embedded:${track.index}`, code: languageCode(track.language), forced: track.forced === true, own: true })),
+      ...addonSubtitleOptions.map(({ item, index }) => ({ value: `addon:${index}`, code: languageCode(item.lang), forced: item.forced === true, own: item.embedded === true })),
+    ].sort((one, other) => Number(one.forced) - Number(other.forced) || Number(other.own) - Number(one.own));
     return (offered.find(({ code }) => code && code === preferredSubtitleCode)
       ?? offered.find(({ code }) => code && code === secondSubtitleCode) ?? offered[0])?.value;
   };

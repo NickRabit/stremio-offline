@@ -54,6 +54,7 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var work = 0 {
         didSet { if (oldValue == 0) != (work == 0) { working?(work > 0) } }
     }
+    @ObservationIgnored private var waking = 0
     /// How many seconds a film that arrived waits for the place the server knows.
     @ObservationIgnored var placePatience = 5.0
 
@@ -221,21 +222,29 @@ public enum PocketNews: Sendable {
     }
 
     /// Asks the server what comes next in every show kept here, fetches it and lets the watched go. One round at a time.
-    func tend() async {
-        if let tending { return await tending.value }
-        guard !retired, !rules.isEmpty, tended.map({ now().timeIntervalSince($0) >= Self.tendRests }) ?? true else { return }
-        let work = Task {
-            defer { tending = nil }
+    func tend() async { await startTending()?.value }
+
+    /// Counted as work from its very start to what it put into the queue, or the system would let the app sleep in between.
+    @discardableResult private func startTending() -> Task<Void, Never>? {
+        if let tending { return tending }
+        guard !retired, !rules.isEmpty, tended.map({ now().timeIntervalSince($0) >= Self.tendRests }) ?? true else { return nil }
+        work += 1
+        let round = Task {
             repeat {
                 (tendAgain, tended) = (false, now())
-                guard await tendAll() else {
+                if await !tendAll() {
                     tended = nil
-                    return
+                    break
                 }
             } while tendAgain && !retired
+            tending = nil
+            Task {
+                await pump()
+                work -= 1
+            }
         }
-        tending = work
-        await work.value
+        tending = round
+        return round
     }
 
     /// False when the server went away.
@@ -335,6 +344,7 @@ public enum PocketNews: Sendable {
         var known = Dictionary(grouping: store.titles, by: \.path)
         var same = Dictionary(grouping: store.titles.filter { identity($0) != nil }, by: { identity($0)! })
         var fresh: [PocketTitle] = [], replaced: [String] = []
+        var held = Held(store.titles.map { ($0.path, $0["wish"]) })
         // Asked for by hand, so it is not the rule's to take away any more.
         let owned = { (here: [PocketTitle]) in
             guard rule == nil else { return }
@@ -365,6 +375,7 @@ public enum PocketNews: Sendable {
                 known[path] = [title]
                 fresh.append(title)
             case "catalogue":
+                let request = apart(request, from: &held)
                 var title = catalogueWaiting(request, at: at)
                 title["wish"] = request
                 (title["rule"], title["failures"]) = (mark, failures)
@@ -388,6 +399,60 @@ public enum PocketNews: Sendable {
         schedulePump()
     }
 
+    /// Which film or show from a catalogue or a media server lies in which folder here.
+    private struct Held {
+        private var folders: [String: JSON] = [:], names: [String: JSON] = [:]
+
+        init(_ titles: [(path: String, wish: JSON)]) { for title in titles { add(title.path, title.wish) } }
+
+        mutating func add(_ path: String, _ wish: JSON) {
+            let own = Self.names(wish)
+            guard !own.isEmpty else { return }
+            folders[Self.folder(path, wish)] = wish
+            for name in own { names[name] = wish }
+        }
+
+        func same(_ wish: JSON) -> JSON? { Self.names(wish).lazy.compactMap { names[$0] }.first }
+
+        /// Whether another film or show lies where this one would. The same one can go by the number of another catalogue.
+        func taken(_ path: String, _ wish: JSON) -> Bool {
+            guard let other = folders[Self.folder(path, wish)], Self.names(other).isDisjoint(with: Self.names(wish)) else { return false }
+            guard let one = wish["id"].text, let two = other["id"].text, wish["remote"].isNull || other["remote"].isNull else { return true }
+            return Self.catalogue(one) == Self.catalogue(two)
+        }
+
+        private static func catalogue(_ id: String) -> Substring { id.hasPrefix("tt") ? "tt" : id.prefix { $0 != ":" } }
+
+        private static func folder(_ path: String, _ wish: JSON) -> String {
+            path.split(separator: "/").dropLast(wish["type"].string == "movie" ? 1 : 2).joined(separator: "/")
+        }
+
+        private static func names(_ wish: JSON) -> Set<String> {
+            var own: Set<String> = []
+            if let id = wish["id"].text { own.insert(wish["type"].words + ":" + id) }
+            if let library = wish["remote"]["libraryId"].text, let item = wish["remote"]["itemId"].text {
+                own.insert(library + "/" + (wish["type"].string == "movie" ? item : wish["remote"]["seriesId"].text ?? item))
+            }
+            return own
+        }
+    }
+
+    /// Two films or shows can have the same name. The second one gets a folder of its own, and its next episodes go there too.
+    private func apart(_ request: JSON, from held: inout Held) -> JSON {
+        guard request["id"].text != nil || !request["remote"].isNull else { return request }
+        var asked = request
+        if let known = held.same(request) {
+            asked = request.with("twin", known["twin"])
+        } else {
+            for number in 2... {
+                guard held.taken(catalogueWaiting(asked, at: "").path, asked) else { break }
+                asked = request.with("twin", .number(Double(number)))
+            }
+        }
+        held.add(catalogueWaiting(asked, at: "").path, asked)
+        return asked
+    }
+
     /// What a title is in the catalogue, the same for a file of the library and for a source of an add-on.
     private func identity(_ title: PocketTitle) -> String? {
         guard title.item["kind"].string == "file", let (type, id) = title.subject else { return nil }
@@ -408,7 +473,7 @@ public enum PocketNews: Sendable {
             for title in titles where title.isReady { await readPlace(of: title) }
             await resume()
             await mend()
-            Task { await tend() }
+            startTending()
             return true
         }
         meeting = met
@@ -417,9 +482,12 @@ public enum PocketNews: Sendable {
 
     /// The system gave the app a moment without a window: files came meanwhile, or it is time to see what is missing.
     public func wake() async {
+        // One piece of work from its start to its end, or the system would be told in between that all is done.
+        (waking, work) = (waking + 1, work + 1)
+        defer { (waking, work) = (waking - 1, work - 1) }
         await resume()
         await meet()
-        while work > 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+        while work > waking, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
     }
 
     /// Whether a moment without a window would have anything to do.
@@ -683,7 +751,7 @@ public enum PocketNews: Sendable {
     private func prepared(_ asked: PocketTitle) async throws -> PocketTitle? {
         var title = asked
         var supplied: (source: JSON, subtitles: [JSON])?
-        if isCatalogue(title), !title["wish"]["remote"].isNull {
+        if isCatalogue(title), !title["wish"]["remote"].isNull, title["wish"]["sourceId"].text == nil {
             let source = try await ownVersion(title["wish"]["remote"])
             guard alive(title.id) else { throw Gone() }
             supplied = (source, [])
@@ -1115,6 +1183,7 @@ public enum PocketNews: Sendable {
             "match": matched ? "matched" : "unmatched",
         ]
         let modified = PocketServer.stamp(now())
+        let twin = request["twin"].int.map { " [\($0)]" } ?? ""
         let prefix = catalogueLibrary(type)
         let above = libraryRow(prefix)
         let description = meta["description"]
@@ -1122,7 +1191,7 @@ public enum PocketNews: Sendable {
         let wide = meta["background"].text ?? request["background"].text
         if type == "movie" {
             let year = request["year"].words.nonEmpty ?? meta["year"].words.nonEmpty
-            let folder = Self.safeName(year.map { name.hasSuffix("(\($0))") ? name : "\(name) (\($0))" } ?? name)
+            let folder = Self.safeName(year.map { name.hasSuffix("(\($0))") ? name : "\(name) (\($0))" } ?? name) + twin
             let folderPath = Self.join(prefix, folder)
             let file = folder + ".mp4"
             let path = Self.join(folderPath, file)
@@ -1140,7 +1209,7 @@ public enum PocketNews: Sendable {
         }
         let season = request["season"].int ?? 1
         let episode = request["episode"].int ?? 1
-        let show = Self.safeName(name)
+        let show = Self.safeName(name) + twin
         let seasonName = String(format: "Season %02d", season)
         let episodeName = request["episodeTitle"].text ?? episodeTitle(meta, videoId: request["videoId"].text, season: season, episode: episode)
         let file = String(format: "%@ S%02dE%02d.mp4", show, season, episode)
@@ -1531,7 +1600,10 @@ public enum PocketNews: Sendable {
     /// The account and what surrounds the films. Read whenever the server is there.
     public func readServer() async throws {
         let account = try await ask("/api/auth/me")
-        guard mine(account) else { throw Stranger() }
+        guard mine(account) else {
+            turn = .min
+            throw Stranger()
+        }
         store.write("account", account)
         store.forgetReplaced(by: account)
         store.write("settings", try await ask("/api/settings"))

@@ -809,6 +809,180 @@ test("a film an add-on sends unchanged goes on after a broken connection, and st
   assert.deepEqual(ranges, [undefined, "bytes=990-", "bytes=5-", undefined]);
 });
 
+/** A source out in the world whose film, version and answer can be changed under a ticket. */
+const sourceServer = async (t: { after(work: () => unknown): void }) => {
+  const at = { film: Buffer.alloc(0), headers: {} as Record<string, string>, down: false, whole: false, hold: undefined as Promise<void> | undefined, ranges: [] as Array<string | undefined> };
+  const server = createServer((req, res) => void (async () => {
+    at.ranges.push(req.headers.range);
+    await at.hold;
+    if (at.down) return void res.destroy();
+    if (at.whole) return void res.writeHead(200, { "content-length": at.film.length, ...at.headers }).end(at.film);
+    const asked = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
+    const from = Number(asked?.[1] ?? 0), to = asked?.[2] ? Number(asked[2]) + 1 : at.film.length;
+    if (asked && from >= at.film.length) return void res.writeHead(416, { "content-range": `bytes */${at.film.length}` }).end();
+    res.writeHead(asked ? 206 : 200, {
+      "content-type": "video/mp4", "accept-ranges": "bytes", "content-length": to - from, ...at.headers,
+      ...(asked ? { "content-range": `bytes ${from}-${to - 1}/${at.film.length}` } : {}),
+    }).end(at.film.subarray(from, to));
+  })());
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const previous = process.env.ALLOW_PRIVATE_ADDONS;
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  t.after(() => {
+    server.closeAllConnections();
+    server.close();
+    if (previous === undefined) delete process.env.ALLOW_PRIVATE_ADDONS; else process.env.ALLOW_PRIVATE_ADDONS = previous;
+  });
+  return { at, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/film.mp4` };
+};
+
+test("a transfer never goes on in another film of the same length, nor past the end of a shorter one", async (t) => {
+  const { at, url: source } = await sourceServer(t);
+  at.film = Buffer.from("a".repeat(1_000));
+  at.headers = { etag: '"one"', "last-modified": "Mon, 01 Dec 2025 10:00:00 GMT" };
+  const harness = await mount({ source: { url: source, addonKey: "addon" } });
+  t.after(harness.close);
+  const { url } = await (await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film" } })).json() as { url: string };
+  const get = (headers: Record<string, string> = {}) => fetch(`${harness.base}${url}`, { headers: { "x-user": "ada", ...headers } });
+  const first = await get();
+  await first.text();
+  const tag = first.headers.get("etag")!;
+  assert.equal((await get({ range: "bytes=400-", "if-range": tag })).status, 206);
+
+  at.film = Buffer.from("b".repeat(1_000));
+  for (const headers of [{ etag: '"two"', "last-modified": "Mon, 01 Dec 2025 10:00:00 GMT" }, { etag: '"one"', "last-modified": "Tue, 02 Dec 2025 10:00:00 GMT" }]) {
+    at.headers = headers;
+    const other = await get({ range: "bytes=400-", "if-range": tag });
+    assert.equal(other.status, 200);
+    assert.equal(await other.text(), "b".repeat(1_000));
+  }
+
+  at.film = Buffer.from("short");
+  const shorter = await get({ range: "bytes=400-", "if-range": tag });
+  assert.equal(shorter.status, 200);
+  assert.equal(await shorter.text(), "short");
+});
+
+test("a conversion of a far source goes on only while the source is the same, and starts nothing for a device that left", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
+  const { at, url: source } = await sourceServer(t);
+  at.film = Buffer.alloc(5_000);
+  at.headers = { etag: '"one"' };
+  const directory = await mkdtemp(path.join(tmpdir(), "device-far-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const ffmpeg = path.join(directory, "ffmpeg"), text = path.join(directory, "text"), runs = path.join(directory, "runs");
+  await writeFile(runs, "");
+  await writeFile(ffmpeg, `#!/usr/bin/env node
+import { appendFileSync, readFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(runs)}, "x");
+process.stdout.write(readFileSync(${JSON.stringify(text)}));
+`, { mode: 0o755 });
+  const previous = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = ffmpeg;
+  t.after(() => { if (previous === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = previous; });
+  const media = phoneMedia({ container: "matroska,webm", size: 5_000, duration: 2 });
+  const harness = await mount({ source: { url: source, addonKey: "addon" }, inspect: async () => media });
+  t.after(harness.close);
+  const { url, size } = await (await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } })).json() as { url: string; size: number };
+  const get = (headers: Record<string, string> = {}, signal?: AbortSignal) => fetch(`${harness.base}${url}`, { headers: { "x-user": "ada", ...headers }, ...(signal ? { signal } : {}) });
+
+  await writeFile(text, "a".repeat(5_000));
+  const first = await get();
+  const tag = first.headers.get("etag")!, whole = Buffer.from(await first.arrayBuffer());
+  assert.equal(whole.length, size);
+  const rest = await get({ range: "bytes=1234-", "if-range": tag });
+  assert.equal(rest.status, 206);
+  assert.ok(Buffer.from(await rest.arrayBuffer()).equals(whole.subarray(1234)));
+
+  at.headers = { etag: '"two"' };
+  await writeFile(text, "b".repeat(5_000));
+  const other = await get({ range: "bytes=1234-", "if-range": tag });
+  assert.equal(other.status, 200);
+  assert.equal(Buffer.from(await other.arrayBuffer()).toString("latin1", 0, 5_000), "b".repeat(5_000));
+
+  at.headers = {};
+  at.down = true;
+  const unknown = await get({ range: "bytes=1234-", "if-range": other.headers.get("etag")! });
+  assert.equal(unknown.status, 200, "a source that says nothing of itself is not gone on with");
+  assert.equal(unknown.headers.get("etag"), null);
+  await unknown.arrayBuffer();
+
+  at.down = false;
+  at.headers = { etag: '"three"' };
+  at.whole = true;
+  const steady = await get();
+  await steady.arrayBuffer();
+  const later = await get({ range: "bytes=1234-", "if-range": steady.headers.get("etag")! });
+  assert.equal(later.status, 206, "a source without ranges still says which version it has");
+  await later.arrayBuffer();
+  at.whole = false;
+  let go = () => {};
+  at.hold = new Promise((resolve) => { go = resolve; });
+  const before = (await readFile(runs, "utf8")).length, asks = at.ranges.length, leaving = new AbortController();
+  const left = get({}, leaving.signal).catch(() => undefined);
+  while (at.ranges.length === asks) await settle();
+  leaving.abort();
+  await left;
+  await settle();
+  go();
+  await settle();
+  await settle();
+  assert.equal((await readFile(runs, "utf8")).length, before);
+});
+
+test("what is made of a media server's film outlives a short silence of the server, but not a refusal", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "device-held-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const ffmpeg = path.join(directory, "ffmpeg"), runs = path.join(directory, "runs");
+  await writeFile(ffmpeg, `#!/usr/bin/env node
+import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(runs)}, "x");
+process.stdout.write("a".repeat(20_000_000));
+`, { mode: 0o755 });
+  const previous = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = ffmpeg;
+  t.after(() => { if (previous === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = previous; });
+  const media = phoneMedia({ container: "matroska,webm", size: 20_000_000, duration: 2 });
+  const sealed = sealRemoteContent({
+    provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "item-1",
+    connectionId: "mconn_00000000000000000000000000000000", libraryId: "rlib_00000000000000000000000000000000",
+    generation: 1, mediaSourceId: "v1",
+    owner: { userId: ADA_ID, sid: "sid-ada", expiresAt: Date.now() + 60_000, secretStamp: remoteSecretStamp("secret") },
+  });
+  let answer: () => Promise<Response> = async () => new Response("x", { status: 206, headers: { "content-range": "bytes 0-0/20000000", etag: '"one"' } });
+  const harness = await mount({
+    source: { url: sealed, addonKey: "addon" }, inspect: async () => media, open: () => answer(),
+  });
+  t.after(harness.close);
+  const { url } = await (await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } })).json() as { url: string };
+  const get = (headers: Record<string, string> = {}, method = "GET") => fetch(`${harness.base}${url}`, { method, headers: { "x-user": "ada", ...headers } });
+  const part = async (response: Response) => {
+    const reader = response.body!.getReader();
+    await reader.read();
+    await reader.cancel();
+    await settle();
+  };
+  const first = await get();
+  const tag = first.headers.get("etag")!;
+  await part(first);
+
+  answer = async () => { throw new MediaServerError("timeout", "silent"); };
+  assert.equal((await get({}, "HEAD")).status, 200);
+  const again = await get({ range: "bytes=1000-", "if-range": tag });
+  assert.equal(again.status, 206);
+  assert.equal(again.headers.get("etag"), tag);
+  await part(again);
+  assert.equal(await readFile(runs, "utf8"), "x", "the same conversion goes on");
+  const other = await get({ range: "bytes=1000-", "if-range": '"another"' });
+  assert.equal(other.status, 200);
+  assert.equal(other.headers.get("etag"), null, "what starts anew says nothing of a version nobody has seen");
+  await part(other);
+
+  answer = async () => { throw new ResourceError(404, "RESOURCE_NOT_FOUND"); };
+  assert.equal((await get({ range: "bytes=1000-", "if-range": tag })).status, 404);
+  answer = async () => { throw new MediaServerError("forbidden", "x"); };
+  assert.equal((await get({ range: "bytes=1000-", "if-range": tag })).status, 404);
+});
+
 test("a media server's own original is looked at and converted through an entry bound to the account", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
   const directory = await mkdtemp(path.join(tmpdir(), "device-remote-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
