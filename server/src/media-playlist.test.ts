@@ -40,6 +40,18 @@ test("unsupported or ambiguous manifest syntax fails closed", () => {
   ]) assert.throws(() => rewritePlaylist(`#EXTM3U\n${line}`, () => "/api/media/opaque"));
 });
 
+test("a track may be named in any language", () => {
+  for (const name of ["Čeština", "Čeština (5.1), původní", "Français – VF", "日本語", "Director's cut & more"]) {
+    const line = `#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="${name}",URI="/api/media/opaque"`;
+    assert.equal(rewritePlaylist(`#EXTM3U\n${line}`, () => "/api/media/opaque"), `#EXTM3U\n${line}\n`);
+  }
+});
+
+test("a refusal names the place and never the value", () => {
+  assert.throws(() => rewritePlaylist('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,NAME="https://provider.test"', () => ""),
+    { message: "Unsupported media playlist (EXT-X-MEDIA NAME)." });
+});
+
 test("oversized playlist transfers stop at the byte budget", async () => {
   const { readMediaText } = await import("./media-playlist.js");
   let canceled = false;
