@@ -108,12 +108,21 @@ test("a picture without a key is refused, clear sound and subtitles are not", as
   const unkeyed = { message: "The list has no key for FairPlay." };
   assert.throws(() => film(clear), unkeyed);
   assert.throws(() => film(clear.replace("#EXTINF", "#EXT-X-KEY:METHOD=NONE\n#EXTINF")), unkeyed);
+  const key = '#EXT-X-KEY:METHOD=SAMPLE-AES,URI="skd://k",KEYFORMAT="com.apple.streamingkeydelivery"\n';
+  assert.throws(() => film(clear.replace("#EXTINF", `${key}#EXT-X-KEY:METHOD=NONE\n#EXTINF`)), unkeyed, "taken back before the first piece");
+  assert.throws(() => film(clear.replace("#EXT-X-ENDLIST", `${key}#EXT-X-ENDLIST`)), unkeyed, "after the last one");
+  film(clear.replace("#EXT-X-ENDLIST", `${key}#EXTINF:4,\nb.ts\n#EXT-X-ENDLIST`));
   await assert.rejects(film().list("2", reads(clear))!, unkeyed);
   await film().list("0", reads(clear));
   await film().list("1", reads(clear));
   const sound = film('#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1,CODECS="mp4a.40.2"\na.m3u8\n#EXT-X-STREAM-INF:BANDWIDTH=2\nb.m3u8\n');
   await sound.list("0", reads(clear));
   await assert.rejects(sound.list("1", reads(clear))!, unkeyed);
+});
+
+test("a name that holds an address is left out", () => {
+  const { text } = film('#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="a",NAME="//cdn.example/x?token=T",URI="a.m3u8"\n#EXT-X-STREAM-INF:BANDWIDTH=1\nb.m3u8\n');
+  assert.equal(text.includes("cdn.example"), false);
 });
 
 test("a clear stretch does not carry the address of a key", () => {

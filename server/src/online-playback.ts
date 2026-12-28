@@ -147,6 +147,43 @@ async function readUpTo(response: Response, max: number): Promise<Buffer> {
   }
 }
 
+const LIST_HEAD = 512;
+
+/** A piece of the film as it came. A list in its place would show the player where the film really is. */
+async function withoutLists(response: Response, address: string): Promise<Response> {
+  const refuse = (): never => { throw new ManifestRefused("A list came in place of a piece."); };
+  if (/mpegurl|dash\+xml/i.test(response.headers.get("content-type") ?? "") || /\.(?:m3u8?|mpd)$/i.test(new URL(address).pathname)) {
+    void response.body?.cancel().catch(() => undefined);
+    refuse();
+  }
+  if (!response.body) return response;
+  const reader = response.body.getReader();
+  const head: Uint8Array[] = [];
+  let ended = false;
+  let text = "";
+  // A list opens with one of two characters; anything else goes on with its first bytes.
+  while (!ended && text.length < LIST_HEAD && /^(?:[#<]|$)/.test(text)) {
+    const { done, value } = await reader.read();
+    ended = done;
+    if (value) head.push(value);
+    text = Buffer.concat(head).subarray(0, 4 * LIST_HEAD).toString("utf8").replace(/^[\s\ufeff]+/, "");
+  }
+  if (/^#EXTM3U|<(?:\w+:)?MPD[\s>]/.test(text)) {
+    void reader.cancel().catch(() => undefined);
+    refuse();
+  }
+  const body = new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const first = head.shift();
+      if (first) return controller.enqueue(first);
+      const { done, value } = ended ? { done: true, value: undefined } : await reader.read();
+      if (done || !value) controller.close(); else controller.enqueue(value);
+    },
+    cancel: (reason) => reader.cancel(reason),
+  });
+  return new Response(body, { status: response.status, headers: response.headers });
+}
+
 export class OnlinePlaybacks {
   private sessions = new Map<string, OnlineSession>();
   private readonly now: () => number;
@@ -294,11 +331,11 @@ export class OnlinePlaybacks {
     const late = new AbortController();
     const timer = setTimeout(() => late.abort(new Error("timeout")), HEADERS_MS);
     try {
-      const { response } = await this.fetchPublic(address, {
+      const { response, url } = await this.fetchPublic(address, {
         headers: { ...mediaHeaders(session.resolved, address), "accept-encoding": "identity", ...(range ? { range } : {}) },
         signal: AbortSignal.any([signal, session.stop.signal, late.signal]),
       });
-      return response;
+      return response.ok ? await withoutLists(response, String(url)) : response;
     } catch (error) {
       if (session.stop.signal.aborted) throw gone();
       throw this.failed("media", session.addonKey, error);

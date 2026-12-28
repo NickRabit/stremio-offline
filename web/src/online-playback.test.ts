@@ -78,6 +78,10 @@ describe("the tracks a film starts with", () => {
     expect(pickOnlineTracks(audio, 0, [track(0, "cs")], { audio: "cs", understood: "cs", subtitles: "cs" })).toEqual({ audioTrack: 1, subtitleTrack: null });
   });
   it("adds subtitles to speech the viewer does not follow, the first language before the second", () => {
+    const heard = [track(0, "de"), track(1, "en")];
+    expect(pickOnlineTracks(heard, 0, [], { audio: "cs", secondAudio: "en" }).audioTrack).toBe(1);
+    expect(pickOnlineTracks(heard, 0, [], { audio: "de", secondAudio: "en" }).audioTrack).toBe(0);
+    expect(pickOnlineTracks(heard, 0, [], { audio: "cs", secondAudio: "none" }).audioTrack).toBe(0);
     const wanted = { audio: "cs", understood: "cs", subtitles: "cs", secondSubtitles: "en" };
     expect(pickOnlineTracks([track(0, "en")], 0, [track(0, "en"), track(1, "cs")], wanted)).toEqual({ audioTrack: 0, subtitleTrack: 1 });
     expect(pickOnlineTracks([track(0, "en")], 0, [track(0, "en")], wanted)).toEqual({ audioTrack: 0, subtitleTrack: 0 });

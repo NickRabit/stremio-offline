@@ -140,7 +140,13 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
   onTracks: () => void; onFailure: (failure: ProtectedFailure) => void; signal: AbortSignal;
 }): Promise<ProtectedPlayer> {
   const left = () => { if (options.signal.aborted) throw new DOMException("The player was closed.", "AbortError"); };
-  const shaka = await loadShaka().catch((error: unknown) => {
+  // A film left while it opens may never finish any of the steps, and the next one waits for this.
+  let leave = () => {};
+  const closed = new Promise<never>((_, reject) => { leave = () => reject(new DOMException("The player was closed.", "AbortError")); });
+  closed.catch(() => undefined);
+  options.signal.addEventListener("abort", leave, { once: true });
+  left();
+  const shaka = await Promise.race([closed, loadShaka()]).catch((error: unknown) => {
     // Gone after an update of the server, or the connection dropped.
     if (!options.signal.aborted) options.onFailure({ kind: "network", code: 0 });
     throw error;
@@ -191,21 +197,17 @@ export async function openProtected(video: HTMLVideoElement, access: OnlineAcces
   const sounds = () => soundsOf(player.getAudioTracks());
   const text = (): TextTrackInfo[] => native ? [] : player.getTextTracks();
   let selected: TextTrackInfo["id"] | TextTrack | null | undefined;
-  // A film left while it opens may never finish loading: Shaka would wait for the element half a minute.
-  let leave = () => {};
-  const closed = new Promise<never>((_, reject) => { leave = () => reject(new DOMException("The player was closed.", "AbortError")); });
-  closed.catch(() => undefined);
-  options.signal.addEventListener("abort", leave, { once: true });
   const source = () => { if (!over && !options.signal.aborted) options.onSource?.(); };
   try {
-    await player.attach(video);
+    await Promise.race([closed, player.attach(video)]);
     left();
     if (native) video.addEventListener("loadstart", source, { once: true });
     await Promise.race([closed, player.load(access.manifestUrl, options.startAt || null, access.protocol === "hls" ? "application/x-mpegurl" : "application/dash+xml")]);
     left();
   } catch (error) {
     if (!options.signal.aborted) fail(error);
-    await destroy().catch(() => undefined);
+    // Shaka takes the element away only after the step it is in, which may be the one that hangs.
+    await Promise.race([destroy().catch(() => undefined), new Promise((resolve) => setTimeout(resolve, 2_000))]);
     throw error;
   } finally {
     options.signal.removeEventListener("abort", leave);

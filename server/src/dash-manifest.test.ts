@@ -17,6 +17,16 @@ const reach = (manifest: ReturnType<typeof rewrite>, path: string) => {
 };
 const attr = (xml: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(xml)?.[1] ?? assert.fail(`${name} is missing in ${xml}`);
 
+test("only a protected picture counts, not protected subtitles beside a clear one", () => {
+  const group = (attrs: string, mark = "") => `<AdaptationSet ${attrs}>${mark}<Representation id="a" bandwidth="1"><BaseURL>a.mp4</BaseURL></Representation></AdaptationSet>`;
+  const period = (...groups: string[]) => `<Period>${groups.join("")}</Period>`;
+  const clear = group('mimeType="video/mp4"');
+  for (const attrs of ['mimeType="application/mp4" codecs="stpp"', 'mimeType="application/mp4" codecs="wvtt"', 'codecs="mp4a.40.2"', 'id="1"', 'contentType="audio" codecs="avc1"']) {
+    assert.throws(() => rewrite(period(clear, group(attrs, MARK))), ManifestRefused, attrs);
+  }
+  for (const attrs of ['contentType="video"', 'mimeType="video/mp4" codecs="hvc1.2"', 'codecs="avc1.64001f"']) rewrite(period(group(attrs, MARK)));
+});
+
 test("a segment template leads back here and to exactly the addresses it named", () => {
   const manifest = rewrite(set(`
     <SegmentTemplate timescale="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/b$Bandwidth%08d$/seg-$Number%05d$.m4s?t=$$1" startNumber="1"/>
