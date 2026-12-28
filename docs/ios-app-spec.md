@@ -164,8 +164,15 @@ looks the same as online, with only the saved titles in it**, not a separate lis
 - Files the system player cannot open are repacked **on the way** by the server (`fit: "apple"` of
   `POST /api/device-download`): the picture is copied, the sound converted when needed, text subtitles
   go inside. Nothing is written on the server, so such a transfer starts again when it is cut.
+- Films come over Wi-Fi only until mobile data are allowed under the list on the Downloads page. The system keeps the
+  permission a transfer started with, so a change starts the affected ones anew.
 - What was watched is written down with its time and sent through `POST /api/progress/offline` when the server answers.
-- Removing a title deletes its whole folder. Every start also clears what no title owns.
+  The device sends its clock too, and a clock that is off by a minute or more is corrected by the difference.
+- Removing a title deletes its whole folder. Every start also clears what no title owns. It works without a server too.
+
+More titles can be saved at once: chosen items and folders of the library, a season or a whole show, and a season
+or a show from a catalogue, whose sources are then chosen by the rules, as for the server's library. A torrent has to
+be in the server's library first. A show from a catalogue is limited by the right to save to a device, as a film is.
 
 Only the account used last opens without a server, and child accounts cannot save, as before.
 Not in it yet: rules that fill the device by themselves, trips, smaller copies, and removal after a
@@ -347,7 +354,7 @@ The App Store is a question of its own and is not planned here.
    pages; then administration, the sections used most on a phone first. Done when no web page is
    left inside, the comparison with the web has no unexplained gap and the owner deletes the
    Home Screen icon. It is cut into [twelve slices](ios-app-analysis.md#order-of-work).
-2. **The device library:** download by hand, start without a server, playing, events sent after
+2. **The device library** (built as [the pocket](#the-pocket), not yet tried on a real iPhone)**:** download by hand, start without a server, playing, events sent after
    the return. Start with compatible local files. Enforce space and access limits from the first save.
 3. **It fills itself:** Keep offline, cleanup rules, Send to iPhone for eligible accounts.
 4. **Trips** and preparation on the server ahead of time.
