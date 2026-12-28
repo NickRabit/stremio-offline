@@ -254,10 +254,10 @@ const addonSubtitleLabels = (subtitles: Subtitle[]) => {
 };
 
 const addonSubtitleLabel = (subtitle: Subtitle) =>
-  `${t("player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
+  `${t(subtitle.embedded ? "player.embedded" : "player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
 
 export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, styledSubtitles = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, pocketTarget, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
-  const { child } = useChildMode();
+  const { child, pocket: withoutServer = false } = useChildMode();
   const pocket = usePocket();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
   useI18n();
@@ -3415,7 +3415,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
               {SPEEDS.map((value) => <option key={value} value={value}>{value === 1 ? t("player.speedNormal") : formatSpeed(value)}</option>)}
             </select>
           </label>
-          {session && <label className="track-picker" title={t("player.quality")}>
+          {session && !withoutServer && <label className="track-picker" title={t("player.quality")}>
             <SlidersHorizontal />
             <select aria-label={t("player.quality")} value={session.quality ?? "original"}
               onChange={(event) => changeQuality(event.target.value === "original" ? null : Number(event.target.value))}>

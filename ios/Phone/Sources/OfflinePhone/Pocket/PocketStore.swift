@@ -267,7 +267,7 @@ public struct PocketTitle: Equatable, Sendable, Identifiable {
         guard let type = item["titleType"].text ?? bound["type"].text, let id = item["titleId"].text ?? bound["id"].text else { return nil }
         return (type, id)
     }
-    public var name: String { item["label"].text ?? path.split(separator: "/").last.map(String.init) ?? path }
+    public var name: String { item["catalogName"].text ?? item["label"].text ?? path.split(separator: "/").last.map(String.init) ?? path }
     /// The folder of the show an episode belongs to.
     var showFolder: JSON? {
         guard episode != nil, trail.count > 1 else { return nil }
@@ -275,6 +275,11 @@ public struct PocketTitle: Equatable, Sendable, Identifiable {
         let known = record["identity"]["key"].text
         return folders.first { $0["titleType"].string == "series" } ?? folders.first { $0["path"].text == known } ?? folders.first
     }
+
+    /// Saved from an add-on's source: the server has no such file and knows only the title.
+    var isCatalogue: Bool { record["wish"]["kind"].string == "catalogue" }
+    /// The key the server knows a position by.
+    var serverKey: String { isCatalogue ? progressKey : "file:" + path }
 
     /// The key a position is kept under: the title's own when the file is known to be one, else the file's.
     var progressKey: String {

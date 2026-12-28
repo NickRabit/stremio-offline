@@ -760,7 +760,7 @@ public enum PocketNews: Sendable {
         let showPath = Self.join(prefix, show)
         let seasonPath = Self.join(showPath, seasonName)
         let path = Self.join(seasonPath, file)
-        let still = episodeStill(meta, videoId: request["videoId"].text, season: season, episode: episode) ?? poster
+        let picture = episodeStill(meta, videoId: request["videoId"].text, season: season, episode: episode), still = picture ?? poster
         let showCommon: [String: JSON] = [
             "catalogName": .string(name), "titleType": "series", "titleId": .string(catalogueId), "description": description,
             "poster": poster.map(JSON.string) ?? .null, "wide": wide.map(JSON.string) ?? .null, "year": meta["year"],
@@ -769,7 +769,7 @@ public enum PocketNews: Sendable {
         let episodeCommon: [String: JSON] = [
             "titleType": "series", "titleId": .string(catalogueId),
             "description": episodeRow(meta, videoId: request["videoId"].text, season: season, episode: episode)?["overview"] ?? .null,
-            "poster": still.map(JSON.string) ?? .null, "wide": wide.map(JSON.string) ?? .null,
+            "poster": still.map(JSON.string) ?? .null, "wide": (picture ?? wide).map(JSON.string) ?? .null,
         ]
         let aired = meta["videos"].items.filter { video in
             (video["season"].int ?? 0) > 0 && (video["released"].text.map { $0 <= modified } ?? true)
@@ -780,8 +780,8 @@ public enum PocketNews: Sendable {
                          "fileCount": 1, "knownCount": .number(Double(all)), "size": 0, "modified": .string(modified)].merging(showCommon) { $1 }),
             JSON.object(["kind": "folder", "path": .string(seasonPath), "name": .string(seasonName), "label": .string(seasonName),
                          "fileCount": 1, "knownCount": .number(Double(inSeason)), "size": 0, "modified": .string(modified)].merging(showCommon) { $1 }),
-            JSON.object(["kind": "file", "path": .string(path), "label": .string(episodeName ?? fallbackName),
-                         "name": .string(episodeName ?? fallbackName), "season": .number(Double(season)), "episode": .number(Double(episode)),
+            JSON.object(["kind": "file", "path": .string(path), "label": .string(fallbackName), "name": .string(fallbackName),
+                         "catalogName": episodeName.map(JSON.string) ?? .null, "season": .number(Double(season)), "episode": .number(Double(episode)),
                          "episodeName": episodeName.map(JSON.string) ?? .null, "size": 0, "modified": .string(modified)]
                 .merging(episodeCommon) { $1 }),
         ]
@@ -1094,7 +1094,7 @@ public enum PocketNews: Sendable {
         return retry
     }
 
-    private func isCatalogue(_ title: PocketTitle) -> Bool { title["wish"]["kind"].string == "catalogue" }
+    private func isCatalogue(_ title: PocketTitle) -> Bool { title.isCatalogue }
     private func isLibrary(_ title: PocketTitle) -> Bool { title["wish"]["kind"].string == "library" }
 
     private func progressKeys(_ title: PocketTitle) -> Set<String> {

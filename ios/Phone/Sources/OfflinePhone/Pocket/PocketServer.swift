@@ -135,7 +135,7 @@ public final class PocketServer: @unchecked Sendable {
             return .json(source(title))
         case ("GET", "next"), ("GET", "previous"):
             guard let title = store.ready.first(where: { $0.id == rest.last }), let near = beside(title, rest[0] == "next" ? 1 : -1) else { return .json(.null) }
-            return .json(["path": .string(near.path), "title": .string(near.name)])
+            return .json(["path": .string(near.path), "title": .string(near.item["label"].text ?? near.name)])
         default: return .away
         }
     }
@@ -248,6 +248,7 @@ public final class PocketServer: @unchecked Sendable {
             let id = "\(title.id)-\(at)"
             var subtitle: JSON = ["subtitleId": .string(id), "id": .string(id), "url": .string("/api/subtitle/" + id), "lang": one["lang"]]
             for name in ["addonName", "title"] where !one[name].isNull { subtitle = subtitle.with(name, one[name]) }
+            if one["file"].text?.hasPrefix("text-") == true { subtitle = subtitle.with("embedded", true) }
             if one["forced"].isTrue { subtitle = subtitle.with("forced", true) }
             return subtitle
         }))
@@ -325,7 +326,13 @@ public final class PocketServer: @unchecked Sendable {
             let row: JSON = done ? ["finished": true, "updatedAt": .string(at), "path": said["path"], "title": said["title"]] : said.with("key", .string(key)).with("final", .null).with("updatedAt", .string(at))
             return (rows.isObject ? rows : .object([:])).with(key, row)
         }
-        later("progress", key: key, at: at, body: said)
+        guard let title = store.titles.first(where: { $0.progressKey == key }) else { return later("progress", key: key, at: at, body: said) }
+        // The pictures' addresses mean nothing outside this device, nor does the path of a title that came from a source.
+        var body = said.with("key", .string(title.serverKey)).with("poster", .null)
+        if title.isCatalogue {
+            body = body.with("path", .null).with("poster", title["wish"]["poster"]).with("title", title["wish"]["title"].isNull ? said["title"] : title["wish"]["title"])
+        }
+        later("progress", key: title.serverKey, at: at, body: body)
     }
 
     private func forget(_ key: String, _ query: [String: String]) {
@@ -334,18 +341,22 @@ public final class PocketServer: @unchecked Sendable {
             if query["seen"] == "1" { known[key] = ["finished": true, "updatedAt": .string(time)] } else { known[key] = nil }
             return .object(known)
         }
-        later("forget", key: key, at: time, body: ["unwatched": .bool(query["unwatched"] == "1"), "seen": .bool(query["seen"] == "1")])
+        later("forget", key: store.titles.first { $0.progressKey == key }?.serverKey ?? key, at: time, body: ["unwatched": .bool(query["unwatched"] == "1"), "seen": .bool(query["seen"] == "1")])
     }
 
     /// What the server hears about when it answers again. A newer place in the same title replaces the older one, a finished play stays.
     private func later(_ kind: String, key: String, at: String, body: JSON) {
+        let position = body["position"].double ?? 0, duration = body["duration"].double ?? 0
+        let finished = kind == "progress" && duration > 0 && position / duration > PocketServer.done
+        // The credits report the same play again and again.
+        let same = Self.stamp(now().addingTimeInterval(-max(duration, 60)))
         store.change("events") { events in
             let kept = events.items.filter { event in
-                kind != "progress" || event["key"].string != key || event["kind"].string != "progress" || event["finished"].isTrue
+                guard kind == "progress", event["key"].string == key, event["kind"].string == "progress" else { return true }
+                return event["finished"].isTrue && !(finished && event["at"].words > same)
             }
-            let position = body["position"].double ?? 0, duration = body["duration"].double ?? 0
             return .array(kept + [["id": .string(UUID().uuidString), "kind": .string(kind), "key": .string(key), "at": .string(at), "body": body,
-                                   "finished": .bool(kind == "progress" && duration > 0 && position / duration > PocketServer.done)]])
+                                   "finished": .bool(finished)]])
         }
     }
 
@@ -388,7 +399,13 @@ public final class PocketServer: @unchecked Sendable {
             for title in marked { known[title.progressKey] = watched ? ["finished": true, "updatedAt": .string(at), "path": .string(title.path)] : nil }
             return .object(known)
         }
-        later("watched", key: type + ":" + id, at: at, body: said)
+        // A title that came from a source has no folder on the server, only its place in the catalogue.
+        var told: Set<String> = []
+        for title in marked.isEmpty ? [nil] : marked.map(Optional.some) {
+            let own = title.flatMap { $0.isCatalogue ? $0.subject : nil } ?? (type, id)
+            guard told.insert(own.0 + ":" + own.1).inserted else { continue }
+            later("watched", key: own.0 + ":" + own.1, at: at, body: said.with("type", .string(own.0)).with("id", .string(own.1)))
+        }
         return .json(self.watched(type, id))
     }
 

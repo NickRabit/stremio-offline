@@ -341,7 +341,7 @@ final class PocketKeeperTests: XCTestCase {
         let title = store.titles.first!
         XCTAssertEqual(title.path, "lib_series/Show/Season 02/Show S02E03.mp4")
         XCTAssertEqual(title.trail.map { $0["path"].words }, ["lib_series", "lib_series/Show", "lib_series/Show/Season 02", title.path])
-        XCTAssertEqual(title.trail.last?["label"], "The Third")
+        XCTAssertEqual(title.trail.last?["catalogName"], "The Third")
         XCTAssertEqual(title.trail.last?["episodeName"], "The Third")
         XCTAssertEqual(title.trail.last?["poster"].words.hasPrefix("/api/library/thumb?kept="), true)
         XCTAssertEqual(title["identity"]["bound"], ["type": "series", "id": "tt9", "name": "Show", "season": 2, "episode": 3])

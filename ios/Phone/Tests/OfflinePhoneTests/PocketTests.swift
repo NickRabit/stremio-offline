@@ -78,6 +78,30 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(libraries[0]["bytes"], 30)
     }
 
+    func testATitleFromASourceIsToldToTheServerByItsPlaceInTheCatalogueAndAFileByItsPath() throws {
+        var title = try episode("Show", 1, 2)
+        title["wish"] = ["kind": "catalogue", "title": "Show", "poster": "https://example.org/p.jpg"]
+        store.put(title)
+        try film("Sintel/Sintel.mp4", id: "tt1")
+        for path in ["Show/Season 1/S1E2.mp4", "Sintel/Sintel.mp4"] {
+            for position in [96, 99] {
+                _ = ask("POST", "/api/progress", ["key": .string("file:" + path), "path": .string(path), "poster": "/api/library/thumb?kept=x-1",
+                                                  "title": "S1E2", "position": .number(Double(position)), "duration": 100])
+                clock.now += 5
+            }
+        }
+        let events = store.read("events").items
+        XCTAssertEqual(events.map { $0["key"] }, ["series:tt9:1:2", "file:Sintel/Sintel.mp4"])
+        XCTAssertEqual(events.map { $0["body"]["key"] }, events.map { $0["key"] })
+        XCTAssertEqual(events[0]["body"]["poster"], "https://example.org/p.jpg")
+        XCTAssertEqual(events[0]["body"]["title"], "Show")
+        XCTAssertTrue(events[0]["body"]["path"].isNull)
+        XCTAssertTrue(events[1]["body"]["poster"].isNull)
+        XCTAssertEqual(events[1]["body"]["path"], "Sintel/Sintel.mp4")
+        _ = ask("POST", "/api/watched", ["type": "series", "id": "local:Show", "scope": "episode", "season": 1, "episode": 2, "watched": true])
+        XCTAssertEqual(store.read("events").items.last?["body"]["id"], "tt9")
+    }
+
     func testAFileOfTheLibraryIsTheTitleItWasIdentifiedAs() throws {
         for number in 1...2 {
             var title = try episode("Group", 1, number, id: nil)
