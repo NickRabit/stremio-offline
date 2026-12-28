@@ -163,7 +163,13 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   same library pages show it.
 - Files the system player cannot open are repacked **on the way** by the server (`fit: "apple"` of
   `POST /api/device-download`): the picture is copied, the sound converted when needed, text subtitles
-  go inside. Nothing is written on the server, so such a transfer starts again when it is cut.
+  go inside. Nothing is written on the server. The copy is promised a length a little above what it takes
+  and filled up to it with a box players skip, because the system resumes only a file of a known length; the
+  phone cuts the filling off. FFmpeg gives the same bytes for the same source, so a later request goes on in the
+  middle: from the same process for three minutes after a cut, then from a new one that skips to that place.
+  A playlist has no length to go by and starts again.
+- The queue goes on without a window: when files come, and now and then when iOS allows a refresh, the app opens the
+  account used last, takes them in and hands over what is next. It asks not to be put to sleep until that is done.
 - Films come over Wi-Fi only until mobile data are allowed under the list on the Downloads page. The system keeps the
   permission a transfer started with, so a change starts the affected ones anew.
 - What was watched is written down with its time and sent through `POST /api/progress/offline` when the server answers.
@@ -366,8 +372,8 @@ favourite, a list, a status. When the server answers, they are sent together.
 
 Today `POST /api/device-download` issues a session link. Local files support ranges, and the system
 can [resume them](ios-app-analysis.md#measured-so-far).
-Remote sources depend on the upstream server and the proxy drops the validators needed
-for system resume. A playlist assembled on demand is a sequential transfer. The server
+Remote sources depend on the upstream server supporting ranges; the server names the version of the
+file itself. A playlist assembled on demand is a sequential transfer. The server
 checks access on each request and lists active transfers.
 
 What is missing:

@@ -3075,6 +3075,31 @@ describe("Player sound adjustments", () => {
     expect(playbackPosts[1]!.capabilities).toMatchObject({ maxAudioChannels: 6 });
   });
 
+  it("switches the sound inside a copy kept in the phone without asking for a conversion", async () => {
+    sessionShape = {
+      id: "pocket-one", mode: "direct",
+      audioTracks: [{ index: 0, codec: "aac", language: "cs" }, { index: 1, codec: "aac", language: "en" }],
+    };
+    const sounds = [{ enabled: true }, { enabled: false }];
+    Object.defineProperty(HTMLMediaElement.prototype, "audioTracks", { configurable: true, get: () => sounds });
+    try {
+      await render();
+      await openSettings();
+      const audio = host.querySelector<HTMLSelectElement>('select[aria-label="Audio track"]')!;
+      await act(async () => { audio.value = "1"; audio.dispatchEvent(new Event("change", { bubbles: true })); });
+      await settle();
+      expect(sounds.map((sound) => sound.enabled)).toEqual([false, true]);
+      expect(audio.value).toBe("1");
+      expect(trackRequests).toHaveLength(0);
+
+      sounds.forEach((sound, index) => { sound.enabled = index === 0; });
+      await act(async () => { host.querySelector("video")!.dispatchEvent(new Event("loadedmetadata")); });
+      expect(sounds.map((sound) => sound.enabled)).toEqual([false, true]);
+    } finally {
+      delete (HTMLMediaElement.prototype as { audioTracks?: unknown }).audioTracks;
+    }
+  });
+
   it("sends the channel cap on track changes only while switched on or connected, then clears it once", async () => {
     sessionShape = {
       audioTracks: [{ index: 0, codec: "aac", channels: 2 }, { index: 1, codec: "aac", channels: 2 }],

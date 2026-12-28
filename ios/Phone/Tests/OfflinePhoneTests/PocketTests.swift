@@ -191,6 +191,20 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(ask("POST", "/api/playback", ["sourceId": "other"]).status, 404)
     }
 
+    func testAKeptCopyStartsWithTheSoundThatIsAskedFor() throws {
+        var title = try film("Sintel/Sintel.mp4")
+        title["playback"] = ["duration": 100, "audioTrack": 0, "audioTracks": [["index": 0, "language": "cs"], ["index": 1, "language": "en"]]]
+        store.put(title)
+        func sound(_ asked: JSON) -> Int? {
+            guard case .json(let session) = ask("POST", "/api/playback", asked.with("sourceId", .string(title.id))).body else { return nil }
+            return session["audioTrack"].int
+        }
+        XCTAssertEqual(sound([:]), 0)
+        XCTAssertEqual(sound(["audioLanguage": "en"]), 1)
+        XCTAssertEqual(sound(["audioLanguage": "de"]), 0)
+        XCTAssertEqual(sound(["audioLanguage": "en", "audioTrack": 0]), 0)
+    }
+
     func testAPlaceIsKeptOnceUnderTheTitleAndWaitsForTheServer() throws {
         try film("Sintel/Sintel.mp4", id: "tt1")
         for position in [40, 50] { _ = ask("POST", "/api/progress", ["key": "file:Sintel/Sintel.mp4", "title": "Sintel", "position": .number(Double(position)), "duration": 100]) }

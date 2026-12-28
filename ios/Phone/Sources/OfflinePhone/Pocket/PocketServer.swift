@@ -332,7 +332,10 @@ public final class PocketServer: @unchecked Sendable {
     private func play(_ request: PocketRequest) -> PocketAnswer {
         guard let title = store.ready.first(where: { $0.id == request.body["sourceId"].string }) else { return .missing }
         let ids = request.body["subtitleIds"].items.compactMap(\.text)
-        return .json(title["playback"]
+        let sounds = title["playback"]["audioTracks"].items, wanted = request.body["audioTrack"].int
+        let spoken = request.body["audioLanguage"].text.flatMap { language in sounds.firstIndex { $0["language"].text == language } }
+        let sound = wanted.flatMap { sounds.indices.contains($0) ? $0 : nil } ?? spoken ?? 0
+        return .json(title["playback"].with("audioTrack", .number(Double(sound)))
             .with("id", .string("pocket-" + title.id)).with("mode", "direct").with("playlist", false)
             .with("url", .string("/api/media/" + title.id)).with("offset", 0).with("sidecarUrl", .null)
             .with("subtitleIds", .object(Dictionary(ids.map { ($0, .string($0)) }, uniquingKeysWith: { $1 }))), status: 201)

@@ -237,6 +237,9 @@ const serverUnreachable = (value: unknown): boolean => value instanceof ApiError
   && (value.code === "NETWORK_ERROR" || [408, 502, 503, 504].includes(value.status));
 
 /** A file of the library outlives its id: a server that restarted gives it a new one. */
+/** A copy kept in the phone carries its sounds inside: the player switches them itself, without a conversion. */
+const soundsInside = (session: PlaybackSession) => session.id.startsWith("pocket-") && session.audioTracks.length > 1;
+
 const startSource = async (stream: Stream, ...rest: Tail<Parameters<typeof api.startPlayback>>) => {
   try {
     return await api.startPlayback(stream, ...rest);
@@ -2004,8 +2007,31 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   }, [open, session?.id, stream?.sourceId, stream?.subtitles, subtitles]);
 
   /** One change at a time: answers that overtake each other would attach the older stream last. */
+  const keptSound = session && soundsInside(session) ? session.audioTrack : null;
+  useEffect(() => {
+    const video = videoRef.current;
+    if (keptSound === null || !video) return;
+    const apply = () => {
+      const tracks = (video as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean }> }).audioTracks;
+      if (!tracks?.[keptSound]) return;
+      tracks[keptSound].enabled = true;
+      Array.from(tracks).forEach((track, index) => { if (index !== keptSound) track.enabled = false; });
+    };
+    apply();
+    video.addEventListener("loadedmetadata", apply);
+    return () => video.removeEventListener("loadedmetadata", apply);
+  }, [session?.id, keptSound]);
+
   const changeTrack = async (changes: { audio?: number; subtitle?: number | null; quality?: number | null }) => {
     const id = sessionRef.current; if (!id) return;
+    const held = currentSessionRef.current;
+    if (changes.audio !== undefined && held?.id === id && soundsInside(held)) {
+      const audioTrack = changes.audio;
+      audioPreferenceRef.current = held.audioTracks[audioTrack]?.language ?? audioPreferenceRef.current;
+      setSession((now) => now?.id === id ? { ...now, audioTrack } : now);
+      onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
+      return;
+    }
     const before = trackTurnRef.current?.id === id ? trackTurnRef.current.done : null;
     const done = (async () => {
       if (before) {

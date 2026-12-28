@@ -589,6 +589,59 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertFalse(try whole(head + large + Data(count: 60)))
     }
 
+    func testWhatAConvertedFilmWasFilledUpWithIsCutOff() throws {
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let file = root.appending(path: "film.mp4")
+        func trimmed(_ data: Data) throws -> (Int?, Int) {
+            try data.write(to: file)
+            return (PocketFile.trim(file), try Data(contentsOf: file).count)
+        }
+        let film = box("ftyp", 24) + box("moov", 40) + box("moof", 30) + box("mdat", 50)
+        XCTAssertTrue(try trimmed(film + box("free", 500)) == (144, 144))
+        XCTAssertTrue(try trimmed(film + box("free", 500, body: 60)) == (144, 144))
+        let wide = Data([0, 0, 0, 1] + Array("free".utf8) + [0, 0, 0, 0, 0, 0, 0, 80])
+        XCTAssertTrue(try trimmed(film + wide + Data(count: 64)) == (144, 144))
+        XCTAssertTrue(try trimmed(film) == (nil, 144))
+        XCTAssertTrue(try trimmed(box("ftyp", 24) + box("free", 20) + box("mdat", 50)) == (nil, 94))
+        XCTAssertTrue(try trimmed(film + box("mdat", 100, body: 10)) == (nil, 162))
+    }
+
+    func testABrokenConversionGoesOnWhereItStoppedButNotForEverAtTheSamePlace() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": true, "size": 700, "duration": 100, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier, look: { _ in PocketLook(playable: true, duration: 100, texts: []) })
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the first transfer") { carrier.handed.count == 1 }
+        let id = carrier.handed[0].id
+        for (step, bytes) in [200, 400].enumerated() {
+            carrier.told?(id, .received(bytes, of: 700))
+            carrier.told?(id, .failed(offline: true, resuming: true))
+            await until("it goes on") { carrier.handed.count == step + 2 }
+            XCTAssertTrue(carrier.handed[step + 1].resume)
+        }
+        carrier.told?(id, .failed(offline: false, resuming: true))
+        await until("it starts over") { carrier.handed.count == 4 }
+        XCTAssertFalse(carrier.handed[3].resume)
+        carrier.arrive(id, box("ftyp", 24) + box("moov", 40) + box("moof", 30) + box("mdat", 50) + box("free", 556), length: 700)
+        await until("it is ready") { keeper.titles.first?.isReady == true }
+        XCTAssertEqual(keeper.titles.first?.size, 144)
+    }
+
+    func testTheSystemHearsThatTheQueueIsAtWorkUntilEverythingIsHandedOver() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": false, "size": 100, "duration": 100, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier)
+        var heard: [(Bool, Int)] = []
+        keeper.working = { heard.append(($0, carrier.handed.count)) }
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the queue rests") { heard.last?.0 == false }
+        XCTAssertEqual(heard.first?.0, true)
+        XCTAssertEqual(heard.last?.1, 1)
+        XCTAssertTrue(keeper.expects)
+    }
+
     func testALongFilmThatMissesAMinuteIsFetchedOnceMoreAndTakenWhenItIsTheSame() async {
         let server = FakeServer(), carrier = Carrier(), store = store()
         libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])

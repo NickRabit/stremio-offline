@@ -8,6 +8,7 @@ import UIKit
 struct StremioOffline: App {
     @UIApplicationDelegateAdaptor private var delegate: Delegate
     @State private var entrance: Entrance
+    @Environment(\.scenePhase) private var phase
     private let choices: Choices
 
     init() {
@@ -50,25 +51,33 @@ struct StremioOffline: App {
         let model = UIDevice.current.userInterfaceIdiom == .pad ? "Pad" : "Phone"
         let agent = "StremioOffline\(model)/\(version)"
         self.choices = choices
-        _entrance = State(initialValue: Entrance(
+        let entrance = Entrance(
             store: store, choices: choices,
             language: Locale.preferredLanguages.first ?? "en",
             pockets: { client, account in
                 let keeper = PocketKeeper(
                     client, PocketStore(URL.applicationSupportDirectory.appending(path: "Pocket"), server: client.address.base, account: account),
                     carrier: BackgroundCarrier.shared, look: BackgroundCarrier.look, room: BackgroundCarrier.room)
+                keeper.working = { Awake.shared.working($0) }
                 BackgroundCarrier.shared.watch { [weak keeper] in keeper?.moved(onMobile: $0) }
                 return keeper
             },
             make: { address in
                 Client(address, transport: Web(agent: agent), store: store, device: device)
-            }))
+            })
+        _entrance = State(initialValue: entrance)
+        Delegate.wake = { await entrance.wake() }
     }
 
     var body: some Scene {
         WindowGroup {
             EntranceView(entrance: entrance, choices: choices)
                 .preferredColorScheme(.dark)
+        }
+        .onChange(of: phase) { _, now in if now == .background, entrance.expects { Awake.askForMore() } }
+        .backgroundTask(.appRefresh(Awake.refresh)) {
+            await entrance.wake()
+            if await entrance.expects { await Awake.askForMore() }
         }
     }
 }
@@ -117,8 +126,11 @@ private struct EntranceView: View {
 
 /// Hears that files came while the app slept.
 final class Delegate: NSObject, UIApplicationDelegate {
+    static var wake: (@MainActor () async -> Void)?
+
     func application(_ application: UIApplication, handleEventsForBackgroundURLSession identifier: String,
                      completionHandler: @escaping () -> Void) {
-        BackgroundCarrier.shared.finished = completionHandler
+        Awake.shared.filesCame(completionHandler)
+        Task { await Self.wake?() }
     }
 }

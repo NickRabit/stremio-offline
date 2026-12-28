@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { existsSync } from "node:fs";
@@ -724,10 +725,88 @@ process.stdout.write("converted");
   assert.equal(args[args.indexOf("-tag:v") + 1], "hvc1");
   assert.equal(args[args.indexOf("-map") + 1], "0:v:0");
   assert.ok(args.includes("0:a:1"));
-  assert.equal(args[args.indexOf("-b:a") + 1], "448k");
+  assert.equal(args[args.indexOf("-b:a:0") + 1], "448k");
   assert.equal(args[args.indexOf("-c:s") + 1], "mov_text");
   assert.ok(args.includes("language=cs"));
   assert.equal(args.at(-1), "pipe:1");
+});
+
+test("a conversion of a known length goes on from the byte the phone has, and starts over for a changed file", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "device-resume-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const ffmpeg = path.join(directory, "ffmpeg");
+  await writeFile(ffmpeg, `#!/usr/bin/env node
+process.stdout.write("converted ".repeat(500));
+`, { mode: 0o755 });
+  const previous = process.env.FFMPEG_PATH;
+  process.env.FFMPEG_PATH = ffmpeg;
+  t.after(() => { if (previous === undefined) delete process.env.FFMPEG_PATH; else process.env.FFMPEG_PATH = previous; });
+  const harness = await mount({ media: phoneMedia({ container: "matroska,webm", size: 5_000, duration: 2 }) });
+  t.after(harness.close);
+
+  const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
+  const { url, size } = await minted.json() as { url: string; size: number };
+  const get = (headers: Record<string, string>, method = "GET") => fetch(`${harness.base}${url}`, { method, headers: { "x-user": "ada", ...headers } });
+  const head = await get({}, "HEAD");
+  assert.equal(head.headers.get("content-length"), String(size));
+  const first = await get({});
+  const tag = first.headers.get("etag")!;
+  assert.equal(first.status, 200);
+  assert.equal(first.headers.get("accept-ranges"), "bytes");
+  const whole = Buffer.from(await first.arrayBuffer());
+  assert.equal(whole.length, size);
+  assert.equal(whole.toString("latin1", 0, 5_000), "converted ".repeat(500));
+
+  const rest = await get({ range: "bytes=1234-", "if-range": tag });
+  assert.equal(rest.status, 206);
+  assert.equal(rest.headers.get("content-range"), `bytes 1234-${size - 1}/${size}`);
+  assert.ok(Buffer.from(await rest.arrayBuffer()).equals(whole.subarray(1234)));
+
+  const other = await get({ range: "bytes=1234-", "if-range": '"another"' });
+  assert.equal(other.status, 200);
+  assert.equal((await other.arrayBuffer()).byteLength, size);
+  assert.equal((await get({ range: `bytes=${size}-` })).status, 416);
+});
+
+test("a film an add-on sends unchanged goes on after a broken connection, and starts over when it is another one", async (t) => {
+  let film = Buffer.from("abcdefghij".repeat(100));
+  const ranges: Array<string | undefined> = [];
+  const upstream = createServer((req, res) => {
+    ranges.push(req.headers.range);
+    const from = Number(/^bytes=(\d+)-$/.exec(req.headers.range ?? "")?.[1] ?? 0);
+    res.writeHead(from ? 206 : 200, {
+      "content-type": "video/mp4", "accept-ranges": "bytes", "content-length": film.length - from,
+      ...(from ? { "content-range": `bytes ${from}-${film.length - 1}/${film.length}` } : {}),
+    });
+    res.end(film.subarray(from));
+  });
+  await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve));
+  const previous = process.env.ALLOW_PRIVATE_ADDONS;
+  process.env.ALLOW_PRIVATE_ADDONS = "1";
+  t.after(() => {
+    upstream.close();
+    if (previous === undefined) delete process.env.ALLOW_PRIVATE_ADDONS; else process.env.ALLOW_PRIVATE_ADDONS = previous;
+  });
+  const harness = await mount({ source: { url: `http://127.0.0.1:${(upstream.address() as AddressInfo).port}/film.mp4`, addonKey: "addon" } });
+  t.after(harness.close);
+  const minted = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film" } });
+  const { url } = await minted.json() as { url: string };
+  const get = (headers: Record<string, string> = {}) => fetch(`${harness.base}${url}`, { headers: { "x-user": "ada", ...headers } });
+
+  const first = await get();
+  const tag = first.headers.get("etag")!;
+  assert.match(tag, /^"[\w-]{27}"$/);
+  await first.text();
+  const rest = await get({ range: "bytes=990-", "if-range": tag });
+  assert.equal(rest.status, 206);
+  assert.equal(rest.headers.get("etag"), tag);
+  assert.equal(await rest.text(), "abcdefghij");
+
+  film = Buffer.from("another film");
+  const other = await get({ range: "bytes=5-", "if-range": tag });
+  assert.equal(other.status, 200);
+  assert.equal(await other.text(), "another film");
+  assert.deepEqual(ranges, [undefined, "bytes=990-", "bytes=5-", undefined]);
 });
 
 test("a media server's own original is looked at and converted through an entry bound to the account", { skip: FAKE_FFMPEG_UNSUPPORTED }, async (t) => {

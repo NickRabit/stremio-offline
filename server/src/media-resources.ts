@@ -28,6 +28,8 @@ export interface DeviceDownloadTicket {
   filename: string;
   copyPlan?: DeviceCopyPlan;
   copyInfo?: ProbeMediaInfo;
+  /** The copy came out longer than its file promised, so the next promise leaves its word aside. */
+  outgrown?: boolean;
   source: { kind: "local"; path: string } | { kind: "remote"; stream: StreamItem; title: string; media?: MediaInfo };
 }
 export type ResourceScope = "source" | "media" | "subtitle";

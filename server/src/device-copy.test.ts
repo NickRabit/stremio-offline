@@ -3,6 +3,7 @@ import { resolve } from "node:path";
 import test from "node:test";
 import {
   DeviceConversionLimiter,
+  deviceCopyBound,
   deviceCopyFilename,
   deviceCopyInput,
   deviceCopyPlan,
@@ -130,23 +131,28 @@ test("the wanted sound becomes track zero and is copied only when MP4 accepts it
     audioTracks: tracks,
   }), { audioLanguage: "cs", secondAudioLanguage: "en" }));
   assert.equal(valueAfter(chosen.args, "-map"), "0:v:0");
-  assert.equal(chosen.args.filter((item, index) => item === "-map" && chosen.args[index + 1]?.startsWith("0:a:")).length, 1);
+  assert.equal(chosen.args.filter((item, index) => item === "-map" && chosen.args[index + 1]?.startsWith("0:a:")).length, 2);
+  assert.ok(chosen.args.indexOf("0:a:1") < chosen.args.indexOf("0:a:0"), "the wanted sound comes first");
+  assert.equal(valueAfter(chosen.args, "-c:a:1"), "copy");
+  assert.equal(valueAfter(chosen.args, "-disposition:a:0"), "default");
+  assert.equal(valueAfter(chosen.args, "-disposition:a:1"), "0");
+  assert.deepEqual(deviceCopyPlayback(info(), chosen).audioTracks.map((track) => [track.index, track.language, track.codec]), [[0, "cs", "aac"], [1, "en", "aac"]]);
   assert.ok(chosen.args.includes("0:a:1"));
-  assert.equal(chosen.audio?.index, 1);
-  assert.equal(chosen.audio?.codec, "aac");
+  assert.equal(chosen.sounds[0]?.index, 1);
+  assert.equal(chosen.sounds[0]?.codec, "aac");
   assert.deepEqual(chosen.args.slice(-5), [
     "-movflags", "frag_keyframe+empty_moov+default_base_moof", "-f", "mp4", "pipe:1",
   ]);
   assert.ok(chosen.args.includes("aformat=channel_layouts=5.1"));
-  assert.equal(valueAfter(chosen.args, "-b:a"), "448k");
+  assert.equal(valueAfter(chosen.args, "-b:a:0"), "448k");
 
   const copied = convert(deviceCopyPlan(info({
     container: "matroska,webm",
     audioTracks: [{ index: 0, codec: "aac", language: "cs", channels: 6 }],
   }), { audioLanguage: "cs" }));
-  assert.equal(valueAfter(copied.args, "-c:a"), "copy");
-  assert.equal(copied.args.includes("-b:a"), false);
-  assert.equal(valueAfter(copied.args, "-bsf:a"), undefined);
+  assert.equal(valueAfter(copied.args, "-c:a:0"), "copy");
+  assert.equal(copied.args.includes("-b:a:0"), false);
+  assert.equal(valueAfter(copied.args, "-bsf:a:0"), undefined);
 });
 
 test("transported AAC is made ASC-compatible and other sounds become stereo AAC", () => {
@@ -154,19 +160,19 @@ test("transported AAC is made ASC-compatible and other sounds become stereo AAC"
     container: "mpegts",
     audioTracks: [{ index: 0, codec: "aac", language: "en", channels: 2 }],
   }), {}));
-  assert.equal(valueAfter(transported.args, "-c:a"), "copy");
-  assert.equal(valueAfter(transported.args, "-bsf:a"), "aac_adtstoasc");
+  assert.equal(valueAfter(transported.args, "-c:a:0"), "copy");
+  assert.equal(valueAfter(transported.args, "-bsf:a:0"), "aac_adtstoasc");
 
   const mp3 = convert(deviceCopyPlan(info({
     container: "matroska,webm",
     audio: { codec: "mp3", channels: 1 },
     audioTracks: [{ index: 0, codec: "mp3", language: "en", channels: 1 }],
   }), {}));
-  assert.equal(valueAfter(mp3.args, "-c:a"), "aac");
-  assert.equal(valueAfter(mp3.args, "-ar"), "48000");
-  assert.equal(valueAfter(mp3.args, "-ac"), "2");
-  assert.equal(valueAfter(mp3.args, "-b:a"), "160k");
-  assert.equal(mp3.audio?.channels, 2);
+  assert.equal(valueAfter(mp3.args, "-c:a:0"), "aac");
+  assert.equal(valueAfter(mp3.args, "-ar:a:0"), "48000");
+  assert.equal(valueAfter(mp3.args, "-ac:a:0"), "2");
+  assert.equal(valueAfter(mp3.args, "-b:a:0"), "160k");
+  assert.equal(mp3.sounds[0]?.channels, 2);
 });
 
 test("a file with no sound stays silent direct, while a wide AAC track converts to 5.1", () => {
@@ -178,9 +184,9 @@ test("a file with no sound stays silent direct, while a wide AAC track converts 
     container: "matroska,webm",
     audioTracks: [{ index: 0, codec: "aac", language: "en", channels: 8 }],
   }), {}));
-  assert.equal(valueAfter(wide.args, "-c:a"), "aac");
-  assert.equal(valueAfter(wide.args, "-af"), "aformat=channel_layouts=5.1");
-  assert.equal(wide.audio?.channels, 6);
+  assert.equal(valueAfter(wide.args, "-c:a:0"), "aac");
+  assert.equal(valueAfter(wide.args, "-filter:a:0"), "aformat=channel_layouts=5.1");
+  assert.equal(wide.sounds[0]?.channels, 6);
 });
 
 test("an HLS master uses the probed rendition and text subtitles keep their order and language", () => {
@@ -245,7 +251,7 @@ test("size is exact for an original and an estimate for a conversion", () => {
   assert.equal(deviceCopySize(info({ duration: undefined, bitrate: undefined }), conversion), undefined);
 });
 
-test("the direct playback description contains only the sound track that arrives", () => {
+test("the direct playback description lists the sounds that arrive, the wanted one first", () => {
   const source = info({
     container: "matroska,webm",
     video: { codec: "hevc", profile: "Main 10", pixelFormat: "yuv420p10le" },
@@ -265,7 +271,7 @@ test("the direct playback description contains only the sound track that arrives
     audio: "aac",
     hardware: false,
     acceleration: false,
-    audioTracks: [{ index: 0, codec: "aac", language: "cs", channels: 2 }],
+    audioTracks: [{ index: 0, codec: "aac", language: "cs", channels: 2 }, { index: 1, codec: "aac", language: "en", channels: 6 }],
     subtitleTracks: [],
     audioTrack: 0,
     subtitleTrack: null,
@@ -296,4 +302,37 @@ test("device conversions wait for one of three slots and a waiting client can le
   releaseFourth();
   first[1]!();
   first[2]!();
+});
+
+test("a copy keeps the wanted sound, the second language and English, each once", () => {
+  const audioTracks: MediaInfo["audioTracks"] = ["de", "en", "cs", "en", "sk"].map((language, index) => ({ index, codec: "ac3", language, channels: 6 }));
+  const kept = (audioLanguage?: string, secondAudioLanguage?: string) => convert(deviceCopyPlan(
+    info({ container: "matroska,webm", audioTracks }), { audioLanguage, secondAudioLanguage })).sounds.map((sound) => sound.index);
+  assert.deepEqual(kept("cs"), [2, 1]);
+  assert.deepEqual(kept("cs", "sk"), [2, 4, 1]);
+  assert.deepEqual(kept("cs", "none"), [2, 1]);
+  assert.deepEqual(kept("en"), [1]);
+  assert.deepEqual(kept("pl", "fr"), [0, 1]);
+});
+
+test("a copy is promised a length only where the source says enough, and never less than it takes", () => {
+  const size = 7_000_000_000;
+  const source = info({
+    container: "matroska,webm", size,
+    video: { ...info().video!, bytes: 5_000_000_000, frameRate: 23.976 },
+    audioTracks: [{ index: 0, codec: "dts", language: "en", channels: 6 }],
+  });
+  const plan = deviceCopyPlan(source, {});
+  const close = deviceCopyBound(source, plan)!;
+  const sound = 448_000 / 8 * 7_200;
+  assert.ok(close > 5_000_000_000 + sound && close < 5_000_000_000 + sound * 1.2, String(close));
+  assert.equal(deviceCopySize(source, plan, 1), close);
+  assert.ok(deviceCopyBound(source, plan, true)! > size + sound);
+  const untold = { ...source, video: { ...source.video!, bytes: undefined } };
+  assert.ok(deviceCopyBound(untold, plan)! > size);
+  const boast = { ...source, video: { ...source.video!, bytes: size * 2 } };
+  assert.ok(deviceCopyBound(boast, plan)! < size * 1.2);
+  assert.equal(deviceCopyBound({ ...source, size: undefined }, plan), undefined);
+  assert.equal(deviceCopyBound({ ...source, duration: undefined }, plan), undefined);
+  assert.equal(deviceCopyBound(source, { fit: "original" }), undefined);
 });

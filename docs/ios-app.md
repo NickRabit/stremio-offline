@@ -77,10 +77,15 @@ items or a whole folder, and from a catalogue a season or a whole show.
 - It is the same right as saving a file to a device on the web. An administrator gives it to an
   account, and child accounts can't save.
 - What the iPhone can't open as it is, an MKV for example, the server repacks on the way. The
-  picture stays the same and the sound is converted when needed. Such a copy has one sound track,
-  the one in your language. The other languages stay on the server.
+  picture stays the same and the sound is converted when needed. Such a copy has the
+  sound in your language, in your second language and in English, whichever the film has. You switch
+  between them in the player. The other languages stay on the server.
 - Films are saved over Wi-Fi only. **Save over mobile data too** in **Downloads** changes that.
-- Saving goes on with the phone locked. If you throw the app out of the app switcher, it stops
+- A broken connection does not matter: the film goes on where it stopped, repacked ones too. Only
+  a film put together from an online stream starts again.
+- Saving goes on with the phone locked or in another app, one film after another. The first thirty
+  in the queue are ready at once. When there are more, iOS decides when the rest gets its turn, so with a whole
+  long show open the app now and then. If you throw the app out of the app switcher, it stops
   and goes on when you open the app again.
 - A torrent has to be downloaded into the server's library first.
 
@@ -98,8 +103,8 @@ themselves**, and say how many you want ahead. The app then keeps those episodes
   fell asleep over it.
 - An episode your library has is taken from it. Anything else is found by the rules you picked.
 - What you saved by hand is never removed. An episode you take out yourself does not come back.
-- It looks when you open the app and every few minutes while it is open. iOS does not let an app
-  do this at a time of its own choosing, so **open the app at home before you leave**.
+- It looks when you open the app and every few minutes while it is open. With the app closed iOS
+  lets it look now and then, at a time iOS picks, so before you leave **open the app at home**.
 
 It is offered only for a show the catalogue knows. **Downloads** lists the shows kept this way and
 turns each of them off. Episodes that are already in the device then stay. Taking out all the

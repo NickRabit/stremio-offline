@@ -48,6 +48,11 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var tendAgain = false
     @ObservationIgnored private var turn: Int
     @ObservationIgnored private var retired = false
+    /// Hears when there is something the app should not be put to sleep in the middle of.
+    @ObservationIgnored public var working: ((Bool) -> Void)?
+    @ObservationIgnored private var work = 0 {
+        didSet { if (oldValue == 0) != (work == 0) { working?(work > 0) } }
+    }
     /// How many seconds a film that arrived waits for the place the server knows.
     @ObservationIgnored var placePatience = 5.0
 
@@ -378,8 +383,9 @@ public enum PocketNews: Sendable {
     /// False when it went away before it said who is signed in.
     @discardableResult public func meet() async -> Bool {
         if let meeting { return await meeting.value }
-        let work = Task { () -> Bool in
-            defer { meeting = nil }
+        let met = Task { () -> Bool in
+            work += 1
+            defer { (meeting, work) = (nil, work - 1) }
             do { try await readServer() } catch { return (error as? ApiError)?.isAway != true }
             await sendEvents()
             for title in titles where title.isReady { await readPlace(of: title) }
@@ -388,9 +394,19 @@ public enum PocketNews: Sendable {
             Task { await tend() }
             return true
         }
-        meeting = work
-        return await work.value
+        meeting = met
+        return await met.value
     }
+
+    /// The system gave the app a moment without a window: files came meanwhile, or it is time to see what is missing.
+    public func wake() async {
+        await resume()
+        await meet()
+        while work > 0, !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+    }
+
+    /// Whether a moment without a window would have anything to do.
+    public var expects: Bool { !rules.isEmpty || titles.contains { $0.state == .waiting || $0.state == .loading } }
 
     /// Tells the server at once what was watched here, when it can be told.
     public func report() async {
@@ -451,7 +467,8 @@ public enum PocketNews: Sendable {
         }
         titles = store.titles
         pumping = true
-        defer { (pumping, recent) = (false, [:]) }
+        work += 1
+        defer { (pumping, recent, work) = (false, [:], work - 1) }
         repeat {
             pumpAgain = false
             await drain()
@@ -571,7 +588,7 @@ public enum PocketNews: Sendable {
     }
 
     private func handResumed(_ title: PocketTitle) async -> Bool? {
-        guard title["resume"].isTrue, title["converted"].bool != true, title["mobile"].isTrue == mobileAllowed else {
+        guard title["resume"].isTrue, title["mobile"].isTrue == mobileAllowed else {
             if title["resume"].isTrue, var title = store.title(title.id) {
                 title["resume"] = .null
                 put(title)
@@ -1201,8 +1218,11 @@ public enum PocketNews: Sendable {
             received[id] = bytes
         case .failed(let offline, let resuming):
             active.remove(id)
-            if resuming, title["converted"].bool != true, title["ticket"]["url"].text != nil {
+            let came = received[id] ?? 0
+            // One that breaks at the same place every time would go on for ever.
+            if resuming, title["ticket"]["url"].text != nil, title["cameTo"].int.map({ came > $0 }) ?? true {
                 var waiting = title
+                waiting["cameTo"] = .number(Double(came))
                 waiting.state = .waiting
                 waiting.reason = nil
                 waiting["resume"] = true
@@ -1270,9 +1290,13 @@ public enum PocketNews: Sendable {
 
     private func check(_ id: String) async {
         guard let title = store.title(id), looking.insert(id).inserted else { return }
-        defer { looking.remove(id) }
-        let file = store.file(title)
-        let whole = await Task.detached { PocketFile.isWhole(file) }.value
+        work += 1
+        defer { (_, work) = (looking.remove(id), work - 1) }
+        let file = store.file(title), converted = title["converted"].isTrue
+        let (whole, trimmed) = await Task.detached {
+            let whole = PocketFile.isWhole(file)
+            return (whole, whole && converted ? PocketFile.trim(file) : nil)
+        }.value
         guard store.title(id) != nil else { return }
         guard whole else {
             try? FileManager.default.removeItem(at: file)
@@ -1321,6 +1345,8 @@ public enum PocketNews: Sendable {
         ready["failures"] = .null
         ready["renewed"] = .null
         ready["resume"] = .null
+        ready["cameTo"] = .null
+        if let trimmed { ready["size"] = .number(Double(trimmed)) }
         ready["measured"] = .null
         active.remove(id)
         // Known before the first start, or a film begun elsewhere would start over here and win as the newer one.
@@ -1346,6 +1372,7 @@ public enum PocketNews: Sendable {
             return
         }
         title["tries"] = .number(Double(tries))
+        title["cameTo"] = .null
         title.state = .waiting
         title.reason = nil
         received[id] = nil
@@ -1360,6 +1387,7 @@ public enum PocketNews: Sendable {
         title["failedAt"] = .string(PocketServer.stamp(now()))
         title["failures"] = .number(Double((title["failures"].int ?? 0) + 1))
         title["resume"] = .null
+        title["cameTo"] = .null
         received[id] = nil
         active.remove(id)
         put(title)
