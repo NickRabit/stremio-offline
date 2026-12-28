@@ -359,7 +359,7 @@ export async function cancelPocketTitles(titles: readonly PocketTitle[], confirm
 }
 
 export async function removeWatchedFromPocket(titles: readonly PocketTitle[], confirmation: { text: string; action: string }): Promise<void> {
-  if (await askConfirm(confirmation.text, confirmation.action)) dropFromPocket(titles.map((title) => title.id));
+  if (await askConfirm(confirmation.text, confirmation.action)) tellApp({ type: "drop", ids: titles.map((title) => title.id), watched: true });
 }
 
 export function catalogueKeepRequest(

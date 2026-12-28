@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { listenToPocket } from "./pocket";
 import { TripCard } from "./TripCard";
 import type { Trip } from "./trip";
+import type { SourceProfile } from "./types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -65,6 +66,30 @@ it("packs what fills the hours, and the person changes it", async () => {
   expect(sent()).toHaveLength(1);
   expect(sent()[0]!.trip).toMatchObject({ bytes: 40_000_000_000, until: "2099-01-04" });
   expect(sent()[0]!.trip!.items.map((item) => [item.id, item.episode])).toEqual([["tt1", undefined], ["tt5", 1], ["tt5", 2], ["tt5", 3], ["tt5", 4]]);
+});
+
+it("packs nothing found by other rules than the chosen ones", async () => {
+  const rules = ["one", "two"].map((id) => ({ id, name: id, revision: 1, template: "rules", operations: ["downloadToDevice"], sizeLimits: {}, policy: {
+    schemaVersion: 1, scope: { mode: "allAvailable" }, criteria: [], nextEpisode: "profile", existingLocalCopy: "meetsRequirements",
+    constraints: { sourceKinds: ["localFile"], audio: { mode: "optional", preferred: { code: "en" } }, subtitles: { mode: "optional", preferred: { code: "en" } }, heightPixels: {}, bytes: {} },
+  } })) as unknown as SourceProfile[];
+  say(null);
+  await render(<TripCard profiles={rules} preferredProfileId="one"/>);
+  await press(host.querySelector("button")!);
+  const choose = document.querySelector<HTMLSelectElement>(".bulk-language-grid select")!;
+  expect(choose.value).toBe("one");
+  expect(button("Save to this device").disabled).toBe(false);
+  fetching.mockImplementationOnce(() => new Promise(() => undefined));
+  await type(choose, "two");
+  expect(button("Save to this device").disabled).toBe(true);
+});
+
+it("says that the hours are a guess when the minutes are not known", async () => {
+  fetching.mockImplementationOnce(async () => new Response(JSON.stringify({ titles: [{ ...offer.titles[0], minutes: undefined }] }), { headers: { "content-type": "application/json" } }));
+  say(null);
+  await render(<TripCard profiles={[]}/>);
+  await press(host.querySelector("button")!);
+  expect(document.querySelector(".dialog-foot")!.textContent).toContain("About 1 h 40 min altogether");
 });
 
 it("changes only the limit of a trip without packing more", async () => {

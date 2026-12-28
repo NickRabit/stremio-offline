@@ -42,6 +42,13 @@ describe("what can be packed", () => {
     const titles = [film("tt4", { path: undefined }), { ...offer.titles[0]!, episodes: [episode(1), episode(2, { path: undefined }), episode(3)] }];
     const rows = tripRows({ titles }, undefined, null, none);
     expect(rows.map((row) => row.units.length)).toEqual([1]);
+    expect(tripRows({ titles: [{ ...offer.titles[0]!, episodes: [episode(1, { path: undefined }), episode(2)] }] }, undefined, null, none)).toEqual([]);
+  });
+  it("counts a file with two episodes once, before and after it came", () => {
+    const [row] = tripRows({ titles: [{ ...offer.titles[0]!, episodes: [episode(1, { path: "one" }), episode(2, { path: "one" }), episode(3)] }] }, undefined, null, none);
+    expect(row!.units.map((unit) => unit.bytes)).toEqual([GB, 0, GB]);
+    const item = (number: number): TripItem => ({ type: "series", id: "tt5", title: "Show", season: 1, episode: number, minutes: 60, state: "ready", size: GB, own: true, download: "a" });
+    expect(tripSum({ bytes: 9 * GB, items: [item(1), item(2)] })).toEqual({ minutes: 120, bytes: GB });
   });
   it("counts what is here to the hours only and leaves out what is packed under any id", () => {
     const trip: Trip = { bytes: GB, items: [{ type: "series", id: "tmdb:5", title: "Show", season: 1, episode: 1, state: "ready" }] };

@@ -181,7 +181,8 @@ looks the same as online, with only the saved titles in it**, not a separate lis
 
 What is in the device is a library of its own, *In this device*, also with the server running. Downloads is only the
 queue: a finished title leaves it, and *Remove unfinished* leaves what is already saved. *Remove watched* takes out, after
-one question, every saved title that was played to its end, here or anywhere else the server knows of.
+one question, every saved title that was played to its end here or is marked as watched on the server. The app asks the
+server for the marks once more right before, so that a mark taken back keeps the film.
 
 - It is the first library in Library, a row on Home, an answer of the search and the first source on the page of a title
   that is here, so *Play* takes the copy in the device.
@@ -313,7 +314,7 @@ The choice is made on the page, not by the app:
   skips what would not fit into the gigabytes and stops with the title that fills the hours.
 - The size of what is not in the library is a guess from its minutes and the chosen rules, and the page calls it one.
   A title without known minutes counts as 100 minutes for a film and 45 for an episode, and the sum then says *about*.
-- Every title can be ticked or not, and of a show any number of episodes from the next one on. The sum changes at once. Once the person changed
+- Every title can be ticked or not, and of a show any number of episodes from the next one on. The sum changes at once. Two episodes in one file count to the gigabytes once. Once the person changed
   the choice, other hours or gigabytes only change what the sum is compared with.
 - What is in the device already is marked, counts to the hours and not to the gigabytes, and is a part of the trip.
 

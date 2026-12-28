@@ -248,6 +248,11 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
         : {};
       if (response.status === 403 && body.messageKey === "err.notAllowed" && childSession()?.child) throw new ChildRefusedError();
       if (response.status >= 502 && response.status <= 504 && !body.error) tellApp({ type: "unreachable" });
+      // The sign-in page of a hotel or a proxy says nothing about our session.
+      if (response.status === 401 && !body.error && !body.messageKey) {
+        tellApp({ type: "unreachable" });
+        throw new ApiError(t("api.badResponse"), 502, "BAD_RESPONSE");
+      }
       const retryAfter = Number(response.headers.get("retry-after"));
       const vars = response.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0 && body.vars?.seconds === undefined
         ? { ...body.vars, seconds: retryAfter }

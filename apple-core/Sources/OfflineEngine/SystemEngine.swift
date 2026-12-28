@@ -149,7 +149,8 @@ public final class SystemEngine: Engine {
                 self.checkedPicture = false
                 return
             }
-            if !(await Self.hasPicture(item)) { self.happened(.unreadable) }
+            let seen = await Self.hasPicture(item)
+            if !seen, !Task.isCancelled, mine == self.turn, self.player.currentItem === item { self.happened(.unreadable) }
         }
     }
 

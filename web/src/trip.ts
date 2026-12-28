@@ -35,16 +35,17 @@ export function sizeOf(type: TripTitle["type"], file: TripFile, profile: SourceP
   return Math.max(least, Math.min(most, guess));
 }
 
-export interface TripUnit { key: string; minutes: number; bytes: number; here: boolean; guessed: boolean; request: TripRequest }
+export interface TripUnit { key: string; minutes: number; bytes: number; here: boolean; guessed: boolean; vague: boolean; request: TripRequest }
 /** A title to choose from: a film is one unit, a show its next episodes in their order. */
 export interface TripRow { title: TripTitle; units: TripUnit[] }
 
 /** What can be asked for. A title that is in the trip already is left out, one in the device costs nothing more. */
 export function tripRows(offer: TripOffer, profile: SourceProfile | undefined, trip: Trip | null, isHere: (title: TripTitle, episode?: TripEpisode) => boolean): TripRow[] {
   const packed = new Set((trip?.items ?? []).map((item) => `${item.type}:${item.id}:${item.season ?? ""}:${item.episode ?? ""}`));
+  const isPacked = (title: TripTitle, episode?: TripEpisode) =>
+    title.ids.some((id) => packed.has(`${title.type}:${id}:${episode?.season ?? ""}:${episode?.episode ?? ""}`));
   const unit = (title: TripTitle, episode?: TripEpisode): TripUnit | undefined => {
     const file = episode ?? title, here = isHere(title, episode);
-    if (title.ids.some((id) => packed.has(`${title.type}:${id}:${episode?.season ?? ""}:${episode?.episode ?? ""}`))) return undefined;
     if (!file.path && !here && !offer.profile) return undefined;
     const named = { type: title.type, id: title.id, title: title.title };
     const place = episode ? { season: episode.season, episode: episode.episode, ...(episode.title ? { episodeTitle: episode.title } : {}) } : {};
@@ -56,16 +57,20 @@ export function tripRows(offer: TripOffer, profile: SourceProfile | undefined, t
     const minutes = minutesOf(title.type, file);
     return {
       key: `${title.type}:${title.id}:${episode ? `${episode.season}:${episode.episode}` : ""}`, minutes, bytes: here ? 0 : sizeOf(title.type, file, profile), here,
-      guessed: file.minutes === undefined || !here && !file.size, request: { ...named, ids: title.ids, ...place, minutes, request },
+      vague: file.minutes === undefined, guessed: file.minutes === undefined || !here && !file.size, request: { ...named, ids: title.ids, ...place, minutes, request },
     };
   };
   return offer.titles.flatMap((title) => {
-    const units: TripUnit[] = [];
+    const units: TripUnit[] = [], files = new Set<string>();
     for (const episode of title.episodes ?? [undefined]) {
+      const path = (episode ?? title).path, shared = path !== undefined && files.has(path);
+      if (path) files.add(path);
+      if (isPacked(title, episode)) continue;
       const one = unit(title, episode);
-      if (one) units.push(one);
-      // Later episodes are no use without this one, unless it is packed already.
-      else if (episode && units.length) break;
+      // Later episodes are no use without this one.
+      if (!one) break;
+      // Two episodes in one file take its place once.
+      units.push(shared ? { ...one, bytes: 0 } : one);
     }
     return units.length ? [{ title, units }] : [];
   });
@@ -97,9 +102,16 @@ export function fillTrip(rows: readonly TripRow[], minutes: number, bytes: numbe
 }
 
 /** What the trip holds so far. The size of what is on its way is known only once the server prepared it. */
-export const tripSum = (trip: Trip | null): { minutes: number; bytes: number } => (trip?.items ?? []).reduce((sum, item) => ({
-  minutes: sum.minutes + minutesOf(item.type, item), bytes: sum.bytes + (item.own && item.state !== "failed" ? item.size ?? 0 : 0),
-}), { minutes: 0, bytes: 0 });
+export function tripSum(trip: Trip | null): { minutes: number; bytes: number } {
+  const sum = { minutes: 0, bytes: 0 }, counted = new Set<string>();
+  for (const item of trip?.items ?? []) {
+    sum.minutes += minutesOf(item.type, item);
+    if (!item.own || item.state === "failed" || item.download && counted.has(item.download)) continue;
+    if (item.download) counted.add(item.download);
+    sum.bytes += item.size ?? 0;
+  }
+  return sum;
+}
 
 export const gigabytes = (count: number): number => count * GB;
 
@@ -107,6 +119,8 @@ export function tripTime(minutes: number): string {
   const whole = Math.round(minutes);
   return whole < 60 ? t("trip.minutes", { minutes: whole }) : whole % 60 ? t("trip.hoursMinutes", { hours: Math.floor(whole / 60), minutes: whole % 60 }) : t("trip.hours", { hours: whole / 60 });
 }
+
+export const tripTimeOf = (minutes: number, vague: boolean): string => vague ? t("trip.about", { size: tripTime(minutes) }) : tripTime(minutes);
 
 /** The end of a day given as 2027-01-31, where the person is. */
 const endOf = (day: string) => new Date(`${day}T23:59:59`).getTime();

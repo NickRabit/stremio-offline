@@ -303,7 +303,8 @@ final class WebBrowser: NSObject, ObservableObject {
             tellPocket()
         case "drop":
             let ids = JSON(body["ids"]).items.compactMap(\.text)
-            session.keeper?.drop(ids, unfinished: body["unfinished"] as? Bool == true)
+            if body["watched"] as? Bool == true { Task { await session.keeper?.dropWatched(ids) } }
+            else { session.keeper?.drop(ids, unfinished: body["unfinished"] as? Bool == true) }
         case "unreachable":
             Task { await session.pageFoundNoServer() }
         case "mobile":

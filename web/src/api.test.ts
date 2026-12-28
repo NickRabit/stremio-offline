@@ -218,9 +218,12 @@ describe("request", () => {
       fetchMock.mockResolvedValueOnce(new Response("<!doctype html>", { status: 200 }));
       await api.addons().catch(() => undefined);
       expect(postMessage).toHaveBeenCalledTimes(3);
+      fetchMock.mockResolvedValueOnce(new Response("<html>Welcome to our Wi-Fi</html>", { status: 401 }));
+      expect(await api.addons().catch((error: unknown) => error)).toMatchObject({ status: 502, code: "BAD_RESPONSE" });
+      expect(postMessage).toHaveBeenCalledTimes(4);
       fetchMock.mockResolvedValueOnce(json({ error: "The addon failed" }, 502));
       await api.addons().catch(() => undefined);
-      expect(postMessage).toHaveBeenCalledTimes(3);
+      expect(postMessage).toHaveBeenCalledTimes(4);
     } finally {
       vi.unstubAllGlobals();
     }

@@ -3,6 +3,7 @@ import { ChevronRight, HardDrive, ListVideo, RefreshCw, Repeat, Trash2, X } from
 import { bytes } from "./download-format";
 import { withoutServer } from "./device-library";
 import { serverText, t } from "./i18n";
+import { tellApp } from "./embedded";
 import { allowMobileData, cancelPocketTitles, isComing, pocketListName, pocketName, removeWatchedFromPocket, retryInPocket, stopListInPocket, stopNextInPocket, type PocketTitle, usePocketLists, usePocketNetwork, usePocketShows, usePocketTrip } from "./pocket";
 import { TripCard } from "./TripCard";
 import type { SourceProfile } from "./types";
@@ -83,6 +84,8 @@ export function PocketSection({ titles, onOpen, profiles = null, preferredProfil
   const shows = (usePocketShows() ?? []).filter((show) => !show.list);
   const lists = usePocketLists() ?? [];
   const moving = useMoving(titles);
+  // What was watched meanwhile changes no title, so the app has not said it.
+  useEffect(() => tellApp({ type: "pocket" }), []);
   const trip = usePocketTrip();
   if (!titles.length && !shows.length && !lists.length && (trip === undefined || !trip && withoutServer())) return null;
   const held = network?.onMobile === true && !network.mobileAllowed;

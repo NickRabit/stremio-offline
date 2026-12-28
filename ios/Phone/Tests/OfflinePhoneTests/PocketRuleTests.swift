@@ -936,6 +936,30 @@ final class PocketRuleTests: XCTestCase {
         XCTAssertEqual(told.map { $0["state"] }, ["loading", "loading"])
     }
 
+    func testAListFetchesAFileTheTripHadNoRoomFor() async {
+        await pack(packed([take(1), take(2, path: "films/2.mkv")], bytes: 100))
+        await until { self.told.last?["reason"] == "err.tripFull" }
+        holds([film(2, path: "films/2.mkv")])
+        await keepList()
+        await until { self.told.last?["state"] == "loading" }
+        XCTAssertEqual(store.titles.first { $0.path == "films/2.mkv" }?.rule?.id == "trip", false)
+    }
+
+    func testWhatWasWatchedElsewhereGoesAndAMarkTakenBackKeepsTheFilm() async {
+        await pack(packed([take(1), take(2)]))
+        finish()
+        let ids = store.titles.map(\.id), second = store.titles.first { $0.subject?.id == "tt102" }!
+        store.write("progress", .object([second.progressKey: ["finished": true, "updatedAt": "2026-12-28T10:00:00.000Z"]]))
+        server.on("GET /api/watched/title/movie/tt101", ["enabled": true, "watched": true])
+        server.on("GET /api/watched/title/movie/tt102", ["enabled": true, "watched": false])
+        await keeper.dropWatched(ids)
+        XCTAssertEqual(films, ["tt102"])
+
+        // Watched once more here.
+        store.write("progress", .object([second.progressKey: ["finished": true, "updatedAt": "2026-12-29T10:00:00.000Z"]]))
+        XCTAssertEqual(keeper.listed.items.map { $0["watched"].isTrue }, [true])
+    }
+
     func testABiggerLimitFetchesWhatDidNotFit() async {
         await pack(packed([take(1), take(2)], bytes: 100, until: "2027-02-01"))
         await until { self.told.last?["state"] == "failed" }

@@ -104,15 +104,14 @@ public enum PocketNews: Sendable {
 
     /// What the web's Downloads page lists.
     public var listed: JSON {
-        let places = store.read("progress")
-        return .array(titles.map { title in
+        .array(titles.map { title in
             var row: [String: JSON] = [
                 "id": .string(title.id), "path": .string(title.path), "name": .string(title.name), "state": .string(title.state.rawValue),
                 "reason": title.reason.map(JSON.string) ?? .null, "received": .number(Double(received[title.id] ?? 0)),
             ]
             if title.size > 0 { row["size"] = .number(Double(title.size)) }
             if title.rule != nil { row["byItself"] = true }
-            if title.isReady, places[title.progressKey]["finished"].isTrue { row["watched"] = true }
+            if title.isReady, isSeen(title) { row["watched"] = true }
             if let show = showName(title) { row["show"] = .string(show) }
             if let folder = title.shelfFolder { row["folder"] = .string(folder) }
             if let season = title.season { row["season"] = .number(Double(season)) }
@@ -357,6 +356,40 @@ public enum PocketNews: Sendable {
     }
 
     private func saveRules() { store.write("rules", rules.isEmpty ? .null : .array(rules.map(\.record))) }
+
+    /// Played to its end here, or marked on the server. A mark taken back there holds until it is played here once more.
+    private func isSeen(_ title: PocketTitle) -> Bool {
+        let place = store.read("progress")[title.progressKey], mark = store.read("marks")[title.progressKey]
+        return place.isNull ? mark.isTrue : place["finished"].isTrue && (mark.isNull || mark != place["updatedAt"])
+    }
+
+    /// A film finished on another device has no place on the server any more, only its mark.
+    private func readMarks(of asked: [PocketTitle], timeout: TimeInterval = 20) async {
+        var answers: [String: JSON] = [:]
+        for title in asked {
+            guard let (type, id) = title.subject, !retired else { continue }
+            let path = "/api/watched/title/\(type)/" + Self.encoded(id), key = title.progressKey
+            if answers[path] == nil { answers[path] = (try? await ask(path, timeout: timeout)) ?? .null }
+            guard let answer = answers[path], answer["enabled"].isTrue, store.title(title.id) != nil else { continue }
+            let place = store.read("progress")[key], known = Watched(answer)
+            if store.read("events").items.contains(where: { $0["key"].words == key }) { continue }
+            let seen = if let season = title.season, let episode = title.episode { known[Episode(season, episode)] } else { known.all }
+            let mark: JSON = seen ? true : place["finished"].isTrue ? place["updatedAt"] : .null
+            guard store.read("marks")[key] != mark else { continue }
+            store.change("marks") { rows in
+                var marks = rows.fields ?? [:]
+                marks[key] = mark.isNull ? nil : mark
+                return .object(marks)
+            }
+        }
+    }
+
+    /// Asked again right before: the page may not know yet that a mark was taken back.
+    public func dropWatched(_ asked: [String]) async {
+        await readMarks(of: asked.compactMap(store.title), timeout: 5)
+        drop(asked.filter { store.title($0).map { $0.isReady && isSeen($0) } ?? false })
+        titles = store.titles
+    }
 
     /// Takes titles out because the person said so: an episode of a show kept here does not come back, and with the last
     /// unseen one the rule brought gone the show is not wanted here any more.
@@ -641,6 +674,8 @@ public enum PocketNews: Sendable {
                     let again = here.map { title in
                         var again = rule == nil && !repeated ? retry(title).byHand : retry(title)
                         again["failures"] = failures
+                        // The limit of the trip no longer holds it back.
+                        if !mark.isNull, title.rule?.id == PocketTrip.owner { again["rule"] = mark }
                         return again
                     }
                     known[path] = again
@@ -760,6 +795,7 @@ public enum PocketNews: Sendable {
             do { try await readServer() } catch { return (error as? ApiError)?.isAway != true }
             await sendEvents()
             for title in titles where title.isReady { await readPlace(of: title) }
+            await readMarks(of: titles.filter(\.isReady))
             await resume()
             await mend()
             startTending()
@@ -932,6 +968,11 @@ public enum PocketNews: Sendable {
                 guard let request = request(for: placed.title) else {
                     await waiting(asked.id)
                     away = true
+                    continue
+                }
+                // The trip may have got a lower limit while the subtitles were on their way.
+                guard fitsTrip(placed.title) else {
+                    fail(placed.title.id, "err.tripFull")
                     continue
                 }
                 hand(placed.title.id, request, resume: false)

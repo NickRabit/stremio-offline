@@ -8,7 +8,7 @@ import { t, useI18n } from "./i18n";
 import { isKept, packTrip, usePocket, usePocketNetwork } from "./pocket";
 import { resolveSourceProfile, usableDeviceProfile } from "./SeriesDownloadDialog";
 import { profileSummary, sourceProfileName } from "./source-profile-copy";
-import { chosenUnits, fillTrip, gigabytes, rowKey, tripRows, tripSum, tripTime, type Trip, type TripChoice, type TripOffer } from "./trip";
+import { chosenUnits, fillTrip, gigabytes, rowKey, tripRows, tripSum, tripTimeOf, type Trip, type TripChoice, type TripOffer } from "./trip";
 import type { SourceProfile } from "./types";
 
 const HOURS = 8;
@@ -33,18 +33,20 @@ export function TripDialog({ trip, profiles, preferredProfileId, onClose }: {
   const [limit, setLimit] = useState(() => String(trip ? Math.round(trip.bytes / gigabytes(1)) : Math.max(1, Math.min(LIMIT, room ?? LIMIT))));
   const [until, setUntil] = useState(trip?.until ?? "");
   const [chosen, setChosen] = useState<string>();
-  const [offer, setOffer] = useState<TripOffer>();
+  const [answer, setAnswer] = useState<{ profileId: string | undefined; offer: TripOffer }>();
   const [error, setError] = useState("");
   const [asked, setAsked] = useState(0);
   const [mine, setMine] = useState<TripChoice>();
   const offered = (profiles ?? []).filter(usableDeviceProfile);
   const profile = resolveSourceProfile(offered, chosen ?? preferredProfileId, false, "downloadToDevice");
   const known = profiles !== null, profileId = profile?.id;
+  // The answer names the rules it was made with, so one for other rules is not packed.
+  const offer = answer?.profileId === profileId ? answer?.offer : undefined;
   useEffect(() => {
     if (!known) return;
     const stop = new AbortController();
     setError("");
-    api.deviceTrip(profileId, stop.signal).then(setOffer, (problem: unknown) => { if (!stop.signal.aborted) setError(describeError(problem)); });
+    api.deviceTrip(profileId, stop.signal).then((offer) => { if (!stop.signal.aborted) setAnswer({ profileId, offer }); }, (problem: unknown) => { if (!stop.signal.aborted) setError(describeError(problem)); });
     return () => stop.abort();
   }, [known, profileId, asked]);
 
@@ -60,6 +62,7 @@ export function TripDialog({ trip, profiles, preferredProfileId, onClose }: {
   const minutes = packed.minutes + units.reduce((sum, unit) => sum + unit.minutes, 0);
   const size = packed.bytes + units.reduce((sum, unit) => sum + unit.bytes, 0);
   const short = !mine && minutes < wantedMinutes && units.length < rows.reduce((sum, row) => sum + row.units.length, 0);
+  const sum = t("trip.sum", { time: tripTimeOf(minutes, units.some((unit) => unit.vague)), size: sizeText(size) });
   const take = (key: string, count: number) => setMine(new Map(choice).set(key, count));
   const title = t(trip ? "trip.change" : "trip.pack");
   const save = () => {
@@ -109,7 +112,7 @@ export function TripDialog({ trip, profiles, preferredProfileId, onClose }: {
                 <input type="checkbox" checked={count > 0} onChange={(event) => take(key, event.target.checked ? row.title.type === "movie" ? 1 : Math.min(3, row.units.length) : 0)}/>
                 {row.title.poster ? <img src={row.title.poster} alt="" loading="lazy"/> : <span className="trip-poster"/>}
                 <span><strong>{row.title.title}</strong>
-                  <small>{[tripTime(taken.reduce((sum, unit) => sum + unit.minutes, 0)),
+                  <small>{[tripTimeOf(taken.reduce((sum, unit) => sum + unit.minutes, 0), taken.some((unit) => unit.vague)),
                     taken.every((unit) => unit.here) ? t("trip.here") : about ? t("trip.about", { size: sizeText(cost) }) : sizeText(cost)].join(" · ")}</small></span>
               </label>
               {row.title.type === "series" && count > 0 && <select aria-label={t("trip.episodesOf", { title: row.title.title })} value={count} onChange={(event) => take(key, Number(event.target.value))}>
@@ -121,7 +124,7 @@ export function TripDialog({ trip, profiles, preferredProfileId, onClose }: {
       </div>
       <footer className="dialog-foot">
         <p className={`identify-hint${size > wantedBytes ? " warn" : ""}`} aria-live="polite">
-          <strong>{t("trip.sum", { time: tripTime(minutes), size: sizeText(size) })}</strong> {t(size > wantedBytes ? "trip.tooMuch" : short ? "trip.short" : "trip.foot")}</p>
+          <strong>{sum[0]!.toUpperCase() + sum.slice(1)}</strong> {t(size > wantedBytes ? "trip.tooMuch" : short ? "trip.short" : "trip.foot")}</p>
         <button type="button" onClick={onClose}>{t("common.cancel")}</button>
         <button type="button" className="primary" disabled={!units.length && !trip || !wantedBytes} onClick={save}>{t(trip ? "common.save" : "trip.start")}</button>
       </footer>

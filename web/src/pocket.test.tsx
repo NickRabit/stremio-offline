@@ -241,7 +241,7 @@ it("frees the place of what was watched after one question", async () => {
   expect(postMessage).not.toHaveBeenCalled();
   sure.mockReturnValue(true);
   await act(async () => { button()!.click(); });
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1", "e1"] });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1", "e1"], watched: true });
 });
 
 it("waits for Wi-Fi in words and lets mobile data be allowed", async () => {

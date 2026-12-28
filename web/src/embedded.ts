@@ -60,6 +60,8 @@ export type AppMessage = {
   ids: string[];
   /** Leaves alone what is ready. */
   unfinished?: boolean;
+  /** Only what the app itself finds watched, asked again on the server. */
+  watched?: boolean;
 } | {
   type: "mobile";
   allowed: boolean;
