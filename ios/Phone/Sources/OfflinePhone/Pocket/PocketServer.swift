@@ -242,6 +242,7 @@ public final class PocketServer: @unchecked Sendable {
             let size = mine.reduce(0) { $0 + $1.size }
             item = item.with("size", .number(Double(size)))
             if item["kind"].string == "file", let title = mine.first {
+                if item["poster"].isNull, let still = title.still { item = item.with("poster", still) }
                 return item.with("knownCount", .null).with("progress", shown(positions[title.progressKey]))
             }
             return item.with("fileCount", .number(Double(mine.count)))
@@ -257,6 +258,10 @@ public final class PocketServer: @unchecked Sendable {
             default:
                 let folders = (one["kind"].string == "file", two["kind"].string == "file")
                 if folders.0 != folders.1 { return folders.1 }
+                if folders.0, !flat, words.isEmpty {
+                    let numbers = [one, two].map { ($0["season"].int ?? .max, $0["episode"].int ?? .max) }
+                    if numbers[0] != numbers[1] { return numbers[0] < numbers[1] }
+                }
                 return label(one).localizedStandardCompare(label(two)) == .orderedAscending
             }
         }

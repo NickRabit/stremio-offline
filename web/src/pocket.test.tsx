@@ -163,7 +163,7 @@ it("shows how much of a film has come and why another one failed", async () => {
   expect(host.textContent).toContain("Downloading");
   expect(host.textContent).toContain("This device cannot play this file.");
   await press("Try again");
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Sintel.mp4" }] });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "keep", titles: [{ kind: "library", path: "Films/Sintel.mp4", again: true }] });
 });
 
 it("keeps only the queue: a finished film is in the library, and one that is coming is dropped at once", async () => {

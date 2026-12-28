@@ -516,18 +516,23 @@ export function App() {
   const savedLanguage = settingsArrived.current ? settings.uiLanguage : null;
   useEffect(() => { if (savedLanguage) tellApp({ type: "language", language: savedLanguage }); }, [savedLanguage]);
   const kept = usePocket();
-  useEffect(() => session ? listenToPocket() : undefined, [session?.username]);
-  const keptStates = useRef(new Map<string, string>());
+  const keptStates = useRef<Map<string, string> | null>(null);
+  useEffect(() => {
+    if (!session) return undefined;
+    const stop = listenToPocket();
+    return () => { stop(); keptStates.current = null; };
+  }, [session?.username]);
   const settled = useRef(new Map<string, PocketTitle>());
   useEffect(() => {
     for (const title of kept ?? []) {
-      const before = keptStates.current.get(title.id);
-      if (before && before !== title.state && !title.byItself) {
+      const before = keptStates.current?.get(title.id);
+      // One that failed at once was never seen on its way.
+      if (keptStates.current && before !== title.state && (before || title.state === "failed") && !title.byItself) {
         if (title.state === "ready" || title.state === "failed") settled.current.set(title.id, title);
         else settled.current.delete(title.id);
       }
     }
-    keptStates.current = new Map((kept ?? []).map((title) => [title.id, title.state]));
+    if (kept) keptStates.current = new Map(kept.map((title) => [title.id, title.state]));
     if (!settled.current.size || kept?.some(isComing)) return;
     const done = [...settled.current.values()];
     settled.current.clear();

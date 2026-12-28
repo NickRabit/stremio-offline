@@ -30,6 +30,18 @@ final class PocketTests: XCTestCase {
     }
 
     @discardableResult
+    func testEpisodesInAFolderGoByTheirNumbersAndShowTheirOwnPicture() throws {
+        for (number, name) in [(2, "Alpha"), (1, "Zulu"), (3, "Mike")] {
+            var title = try episode("Show", 1, number)
+            title["trail"] = .array(title.trail.dropLast() + [title.item.with("catalogName", .string(name))])
+            title["about"] = ["meta": ["videos": [["season": 1, "episode": .number(Double(number)), "thumbnail": .string("/still-\(number)")]]]]
+            store.put(title)
+        }
+        let rows = read("/api/library/browse?path=Show/Season%201")["items"].items
+        XCTAssertEqual(rows.map { $0["episode"] }, [1, 2, 3])
+        XCTAssertEqual(rows.map { $0["poster"] }, ["/still-1", "/still-2", "/still-3"])
+    }
+
     private func episode(_ show: String, _ season: Int, _ episode: Int, id: String? = "tt9") throws -> PocketTitle {
         let folder = "\(show)/Season \(season)"
         return try keep("\(folder)/S\(season)E\(episode).mp4",
