@@ -666,6 +666,8 @@ final class PocketKeeperTests: XCTestCase {
         let meta = json(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/tt9?language=cs")!)))
         XCTAssertEqual(meta["description"].string, "What it is about.")
         XCTAssertEqual(meta["videos"].items.map { $0["title"].words }, ["One", "Two"])
+        XCTAssertEqual(meta["genres"], ["Drama"])
+        XCTAssertTrue(store.titles.allSatisfy { !$0["lacks"].isTrue })
         XCTAssertTrue(meta["url"].isNull)
         XCTAssertTrue(meta["links"].isNull)
         XCTAssertTrue(meta["poster"].words.hasPrefix("/api/library/thumb?kept="))

@@ -477,7 +477,7 @@ public enum PocketNews: Sendable {
         var title = prepared
         let assets = Assets()
         title["lacks"] = .null
-        func saved(_ row: JSON) async -> JSON {
+        func saved(_ row: JSON, addresses: Bool = false) async -> JSON {
             switch row {
             case .object(var fields):
                 for (name, value) in fields {
@@ -495,14 +495,14 @@ public enum PocketNews: Sendable {
                         }
                         fields[name] = assets.pictures[address].map(JSON.string) ?? .null
                     } else if value.isObject || value.list != nil {
-                        fields[name] = await saved(value)
+                        fields[name] = await saved(value, addresses: name == "images" || name == "mosaic")
                     }
                 }
                 return .object(fields)
             case .array(let rows):
                 var done: [JSON] = []
                 for row in rows {
-                    if let address = row.text {
+                    if addresses, let address = row.text {
                         done.append(await saved(["url": .string(address)])["url"])
                     } else {
                         done.append(await saved(row))
