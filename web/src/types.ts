@@ -338,6 +338,8 @@ export interface Stream {
   shuffle?: true;
   subtitles?: Subtitle[]; audioLanguages?: string[]; subtitleLanguages?: string[]; audioLanguagesGuessed?: boolean; addonKey?: string; addonName?: string;
   behaviorHints?: { notWebReady?: boolean; filename?: string; videoSize?: number; bingeGroup?: string };
+  online?: { version: 1; kind: "online-clear" | "online-drm"; provider: string; assetId: string; sourceId: string };
+  onlineOnly?: true;
   /** The same source's handle in every session, minted by the server: a position stored with it
    *  resumes from this source again. */
   stableKey?: string;

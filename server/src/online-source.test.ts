@@ -1,0 +1,69 @@
+import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test from "node:test";
+
+import { DownloadQueue } from "./downloads.js";
+import { MediaResources, stableSourceKey, streamKind } from "./media-resources.js";
+import { onlineSourceOf } from "./online-source.js";
+
+const owner = { userId: "user-a", sid: "owner-a", expiresAt: 10_000_000 };
+const reference = { version: 1 as const, kind: "online-drm" as const, provider: "demo", assetId: "movie-123", sourceId: "variant-1" };
+
+test("an online source is only data, even when an addon also supplies an address", () => {
+  assert.deepEqual(onlineSourceOf({ onlineSource: { ...reference, url: "https://secret.example/film", token: "secret" } }), reference);
+  for (const bad of [
+    { ...reference, version: 2 },
+    { ...reference, kind: "download" },
+    { ...reference, provider: "https://secret.example" },
+    { ...reference, assetId: "../secret" },
+    { ...reference, sourceId: "" },
+  ]) assert.equal(onlineSourceOf({ onlineSource: bad }), undefined);
+});
+
+test("a listed online source keeps its opaque handle and loses every media address", () => {
+  const registry = new MediaResources(() => 0);
+  const listed = registry.listing([{
+    url: "https://secret.example/film.mp4?token=secret",
+    infoHash: "59e11cef8c2152ac73681092844ebd3db19025bc",
+    name: "Prima+ 1080p",
+    onlineSource: reference,
+  }], owner)[0]!;
+  assert.equal(listed.kind, "unsupported");
+  assert.equal(listed.playable, false);
+  assert.equal(listed.onlineOnly, true);
+  assert.deepEqual(listed.online, reference);
+  assert.equal(JSON.stringify(listed).includes("secret.example"), false);
+  assert.equal("url" in listed, false);
+  assert.equal("infoHash" in listed, false);
+  const stored = registry.get(listed.sourceId, owner.sid, "source").stream;
+  assert.deepEqual(stored, {
+    onlineSource: reference,
+    name: "Prima+ 1080p",
+    title: undefined,
+    description: undefined,
+    addonKey: undefined,
+    addonName: undefined,
+    behaviorHints: {},
+  });
+  assert.equal(streamKind(stored), "unsupported");
+  assert.notEqual(stableSourceKey(stored, "unsupported"), stableSourceKey({ ...stored, onlineSource: { ...reference, assetId: "movie-456" } }, "unsupported"));
+});
+
+test("the download queue refuses an online source even if it also carries a direct address", async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), "stremio-online-"));
+  try {
+    const queue = new DownloadQueue(() => 1, () => 1, path.join(directory, "data"), path.join(directory, "downloads"), {
+      libraries: () => [],
+      defaultLibrary: () => undefined,
+    });
+    await assert.rejects(
+      queue.add("Film", { url: "https://secret.example/film.mp4", onlineSource: reference }),
+      (error: unknown) => error instanceof Error && error.message === "Online-only sources cannot be downloaded.",
+    );
+    assert.deepEqual(queue.snapshot().jobs, []);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
