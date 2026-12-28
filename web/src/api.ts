@@ -247,6 +247,7 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
         ? parsed as { error?: string; code?: string; messageKey?: string; vars?: Record<string, string | number>; category?: string; retry?: string; reference?: string }
         : {};
       if (response.status === 403 && body.messageKey === "err.notAllowed" && childSession()?.child) throw new ChildRefusedError();
+      if (response.status >= 502 && response.status <= 504 && !body.error) tellApp({ type: "unreachable" });
       const retryAfter = Number(response.headers.get("retry-after"));
       const vars = response.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0 && body.vars?.seconds === undefined
         ? { ...body.vars, seconds: retryAfter }
@@ -260,7 +261,10 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
       return await response.json();
     } catch (error) {
       // A success that is not JSON is most often a proxy's sign-in page in front of the server.
-      if (error instanceof SyntaxError) throw new ApiError(t("api.badResponse"), response.status, "BAD_RESPONSE");
+      if (error instanceof SyntaxError) {
+        tellApp({ type: "unreachable" });
+        throw new ApiError(t("api.badResponse"), response.status, "BAD_RESPONSE");
+      }
       throw error;
     }
   } catch (error) {

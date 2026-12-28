@@ -1438,4 +1438,23 @@ class ApiClientTest {
     }
     assertTrue("closed on $readers", readers.none { it.startsWith("caller") })
   }
+
+  @Test
+  fun `the sign-in page of a hotel ends no session`() {
+    val server = MockWebServer()
+    repeat(2) { server.enqueue(MockResponse().setResponseCode(401).setBody("<html>Welcome to our Wi-Fi</html>")) }
+    server.start()
+    val address = ServerAddress.parse(server.url("/").toString())!!
+    var ended = 0
+    val api = ApiClient(address, CookieStore(address.origin, Memory())).apply { onUnauthorized = { ended++ } }
+    try {
+      runBlocking {
+        assertEquals(ApiFailure.Incompatible, (runCatching { api.me() }.exceptionOrNull() as ApiError).failure)
+        assertEquals(ApiFailure.Incompatible, (runCatching { api.browse(null) }.exceptionOrNull() as ApiError).failure)
+      }
+    } finally {
+      server.shutdown()
+    }
+    assertEquals(0, ended)
+  }
 }

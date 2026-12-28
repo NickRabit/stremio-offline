@@ -49,6 +49,16 @@ final class ClientTests: XCTestCase {
         await fulfillment(of: [left], timeout: 1)
     }
 
+    func testTheSignInPageOfAHotelEndsNoSession() async throws {
+        let server = FakeServer(), left = expectation(description: "signed out")
+        left.isInverted = true
+        server.on("GET /api/home") { _ in Reply(status: 401, body: Data("<html>Welcome, sign in to our Wi-Fi</html>".utf8)) }
+        let one = client(server)
+        one.onSignedOut { left.fulfill() }
+        do { _ = try await one.home([]); XCTFail("answered") } catch let error as ApiError { XCTAssertEqual(error, .notTheApp) }
+        await fulfillment(of: [left], timeout: 0.2)
+    }
+
     func testTheJournalSaysWhatFailedAndNamesNoFile() async throws {
         let server = FakeServer(), client = client(server)
         server.on("GET /api/progress/file:lib_1/Private film.mkv", ["error": "x"], status: 500)

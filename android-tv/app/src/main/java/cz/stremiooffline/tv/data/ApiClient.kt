@@ -460,7 +460,12 @@ class ApiClient(
     call(request).closing { response ->
       if (!response.isSuccessful) {
         AppLog.apiFailure(request.method, request.url.encodedPath, response.code, System.currentTimeMillis() - started)
-        throw ApiError(if (response.code == 401) ApiFailure.SessionExpired else ApiFailure.Generic, status = response.code)
+        val failure = when {
+          response.code != 401 -> ApiFailure.Generic
+          foreign(readBody(response).decodeOrNull<ErrorBody>()) -> ApiFailure.Incompatible
+          else -> ApiFailure.SessionExpired
+        }
+        throw ApiError(failure, status = response.code)
       }
       val body = readBody(response)
       val parsed = body.decodeOrNull<MeResponse>() ?: throw ApiError(ApiFailure.Incompatible)
@@ -1724,6 +1729,7 @@ class ApiClient(
     val error = readBody(response, logFailure).decodeOrNull<ErrorBody>()
     return when (response.code) {
       401 -> {
+        if (foreign(error)) throw ApiError(ApiFailure.Incompatible, status = response.code)
         onUnauthorized?.invoke()
         throw ApiError(ApiFailure.SessionExpired, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
       }
@@ -1732,6 +1738,9 @@ class ApiClient(
       else -> throw ApiError(ApiFailure.Generic, serverMessage = error?.error, status = response.code, messageKey = error?.messageKey)
     }
   }
+
+  /** The sign-in page of a hotel or a proxy says nothing about our session. */
+  private fun foreign(error: ErrorBody?): Boolean = error?.error == null && error?.messageKey == null
 
   private fun pairingError(response: Response, body: String): PairingErrorInfo {
     val error = body.decodeOrNull<ErrorBody>()

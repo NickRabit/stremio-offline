@@ -211,6 +211,16 @@ describe("request", () => {
       fetchMock.mockRejectedValueOnce(new TypeError("Load failed"));
       await api.addons().catch(() => undefined);
       expect(postMessage).toHaveBeenCalledExactlyOnceWith({ type: "unreachable" });
+      // A proxy whose server is gone, and the page of a hotel in its place.
+      fetchMock.mockResolvedValueOnce(new Response("<html>gateway</html>", { status: 502 }));
+      await api.addons().catch(() => undefined);
+      expect(postMessage).toHaveBeenCalledTimes(2);
+      fetchMock.mockResolvedValueOnce(new Response("<!doctype html>", { status: 200 }));
+      await api.addons().catch(() => undefined);
+      expect(postMessage).toHaveBeenCalledTimes(3);
+      fetchMock.mockResolvedValueOnce(json({ error: "The addon failed" }, 502));
+      await api.addons().catch(() => undefined);
+      expect(postMessage).toHaveBeenCalledTimes(3);
     } finally {
       vi.unstubAllGlobals();
     }

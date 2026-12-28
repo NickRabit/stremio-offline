@@ -219,13 +219,15 @@ public struct ServerInfo: Equatable, Sendable {
             serverMisses = 0
             server = next
             if changed { again(false) } else { catchUp() }
-        } catch let error as ApiError where error.isAway {
+        } catch is CancellationError {
+        } catch {
+            // A proxy without the server behind it and the page of a hotel are no server either.
             serverMisses += 1
             if serverMisses >= 2 {
                 server = server.away(true)
                 lost()
             }
-        } catch {}
+        }
     }
 
     /// What was watched meanwhile goes to the server by itself. After an outage the rest is compared too.

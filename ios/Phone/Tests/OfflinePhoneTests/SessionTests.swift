@@ -309,6 +309,16 @@ import XCTest
         XCTAssertTrue(session.server.away, "nobody waits for the next round")
     }
 
+    func testAProxyWithoutTheServerAndAHotelPageAreNoServer() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        for reply in [Reply(status: 502, body: Data("<html>".utf8)), Reply(status: 200, body: Data("<html>".utf8))] {
+            let session = Session(makeClient(server, store: store), Account(["username": "Ada"]), phoneTexts())
+            server.on("GET /api/status") { _ in reply }
+            await session.watchServer(again: .zero)
+            XCTAssertTrue(session.server.away)
+        }
+    }
+
     func testAPageThatFindsNoServerHasItLookedForAtOnce() async {
         store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
         let session = Session(makeClient(server, store: store), Account(["username": "Ada"]), phoneTexts())
