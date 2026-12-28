@@ -7,6 +7,8 @@ public protocol Engine: AnyObject {
     var happened: (EngineEvent) -> Void { get set }
     /// Opens a stream and stands at `at`, playing when `playing`. `sound` is the wanted sound of a file with more of them.
     func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool)
+    /// Opens a protected film under the protection of this device. It then names its tracks.
+    func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool)
     func play()
     func pause()
     /// `exact` where a fraction of a second matters.
@@ -14,6 +16,8 @@ public protocol Engine: AnyObject {
     func setSpeed(_ speed: Double)
     /// Takes the sound of the file at this place in its list; false when the engine cannot.
     func takeSound(_ index: Int) -> Bool
+    /// Shows subtitles of a protected film, which the engine draws itself.
+    func takeSubtitle(_ index: Int?)
     func close()
     /// Where the stream stands right now; nothing while it is on its way to a place.
     var place: Double? { get }
@@ -23,7 +27,11 @@ public protocol Engine: AnyObject {
     var realSpeed: Double { get }
 }
 
-extension Engine { func seek(_ at: Double) { seek(at, exact: false) } }
+extension Engine {
+    func seek(_ at: Double) { seek(at, exact: false) }
+    func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) {}
+    func takeSubtitle(_ index: Int?) {}
+}
 
 public enum EngineEvent: Equatable, Sendable {
     /// Where the stream stands. Comes only once it has really reached the place it was opened at.
@@ -33,6 +41,10 @@ public enum EngineEvent: Equatable, Sendable {
     case ended
     /// The file does not offer the sound it was opened with.
     case soundMissing(Int)
+    /// A protected film named its tracks.
+    case tracks(OnlineTracks)
+    /// The service of a protected film would not let it play; the key says why.
+    case refused(String)
     /// The file could not be read or decoded.
     case unreadable
     /// The stream could not be reached.
@@ -51,6 +63,8 @@ public final class PlayerModel {
         case unreadable, network, stopped
         /// The source is gone and nothing like it was found.
         case gone
+        /// The service of a protected film refused; the key says why.
+        case online(String)
     }
 
     public private(set) var order: PlayOrder
@@ -160,6 +174,10 @@ public final class PlayerModel {
     private var coming: Track.Kind?
     /// Grows with every choice of subtitles; only the last one may settle what is shown.
     private var chosen = 0
+    /// A protected film has named its tracks.
+    private var isNamed = false
+    /// What was heard and read of it, for the playback that takes over.
+    private var kept: (sound: JSON?, subtitle: JSON?) = (nil, nil)
     /// The next film was asked for and has not come yet.
     private var advancing = false
     /// From where to where the server has read the subtitles of the file.
@@ -230,7 +248,8 @@ public final class PlayerModel {
                 guard mine == turn, !closed, !(error is CancellationError) else { return }
                 let status = (error as? ApiError)?.status ?? 0
                 if [404, 410].contains(status) { return await renew(at: place) }
-                guard [0, 429, 502, 503, 504].contains(status), let pause = left.popFirst() else { return fail(.network) }
+                if let refusal = Online.refusal(error) { return fail(.online(refusal)) }
+                guard [0, 429, 502, 503, 504].contains(status), let pause = left.popFirst() else { return fail((error as? ApiError)?.key == Online.unavailable ? .online(Online.unavailable) : .network) }
                 await wait(pause)
                 guard mine == turn, !closed else { return }
             }
@@ -260,6 +279,8 @@ public final class PlayerModel {
 
     private func carry() {
         guard descriptor.isObject else { return }
+        let read: Int? = if case .embedded(let index) = subtitle { index } else { nil }
+        kept = isOnline && isNamed ? (descriptor["audioTracks"].items.dropFirst(sound).first, read.flatMap { descriptor["subtitleTracks"].items.dropFirst($0).first }) : (nil, nil)
         carried = [:]
         carried["audioLanguage"] = heard.map { .string($0) }
         switch subtitle {
@@ -317,7 +338,7 @@ public final class PlayerModel {
     private func offer(_ found: [JSON]) {
         addonTracks += found.filter { one in !addonTracks.contains { $0["subtitleId"] == one["subtitleId"] } }
         if findAgain() { return starting || !descriptor.isObject ? () : readSubtitles() }
-        guard !starting, descriptor.isObject, automatic, !understood, let wanted = wantedSubtitles else { return }
+        guard !starting, descriptor.isObject, !isOnline || isNamed, automatic, !understood, let wanted = wantedSubtitles else { return }
         var languages: [String]
         switch subtitle {
         case .off: languages = descriptor["sidecarUrl"].text == nil ? wanted : []
@@ -379,7 +400,7 @@ public final class PlayerModel {
     private func apply(_ made: JSON, at place: Double, fresh: Bool = false) {
         starting = false
         guard let url = client.address.url(made["url"].words) else { return fail(.network) }
-        descriptor = made
+        (descriptor, isNamed) = (made, false)
         if made["subtitleIds"].isObject { addonIds = made["subtitleIds"] }
         written = (place, -.infinity)
         serverOffset = made["offset"].double ?? 0
@@ -389,13 +410,34 @@ public final class PlayerModel {
         if case .addon = subtitle {} else if let coming { subtitle = coming } else {
             subtitle = made["subtitleTrack"].int.map { .embedded($0) } ?? .off
             // An addon fills only the gap the file left.
-            if fresh, subtitle == .off, made["sidecarUrl"].text == nil, !understood, let own = addonTrack(wantedSubtitles ?? []) { subtitle = .addon(own) }
+            if fresh, !isOnline, subtitle == .off, made["sidecarUrl"].text == nil, !understood, let own = addonTrack(wantedSubtitles ?? []) { subtitle = .addon(own) }
         }
         // The time line starts it, or the viewer who paused only here.
         if seat?.party != nil { wants = false }
         seat?.opened()
-        engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil, playing: wants)
+        if isOnline { engine.open(online: url, cookies: client.playerCookies, client.licence(made), at: max(0, place), playing: wants) } else {
+            engine.open(url, cookies: client.playerCookies, at: max(0, place - streamStart), sound: !isStream && descriptor["audioTracks"].items.count > 1 ? sound : nil, playing: wants)
+        }
         readSubtitles()
+    }
+
+    /// A protected film named its tracks. What was playing goes on; else the languages of the account decide.
+    private func name(_ film: OnlineTracks) {
+        guard isOnline, !isNamed else { return }
+        isNamed = true
+        let wanted = wantedSubtitles
+        let own = Online.pick(film, sound: (carried["audioLanguage"] ?? preferences.raw["audioLanguage"]).text, understood: carried["subtitleLanguage"] == nil ? preferences.raw["audioLanguage"].text : nil,
+                              wanted: wanted, addons: addonTracks.compactMap { $0["lang"].text })
+        let spoken = kept.sound.flatMap { Online.same(film.sounds, $0) } ?? own.sound
+        descriptor = descriptor.with("audioTracks", .array(film.sounds)).with("audioTrack", .number(Double(spoken))).with("subtitleTracks", .array(film.subtitles))
+        if let length = film.duration, length > 0 { duration = length }
+        if spoken != film.sound { _ = engine.takeSound(spoken) }
+        if case .addon = subtitle { return engine.takeSubtitle(nil) }
+        // What was on screen stays, also when nothing was.
+        let read = kept.sound != nil && kept.subtitle == nil ? nil : kept.subtitle.map { Online.same(film.subtitles, $0) } ?? own.subtitle
+        subtitle = read.map { .embedded($0) } ?? .off
+        engine.takeSubtitle(read)
+        if read == nil, kept.sound == nil, automatic, !understood, let gap = addonTrack(wanted ?? []) { subtitle = .addon(gap); readSubtitles() }
     }
 
     /// Once more from the place it stopped at. Ids of addon subtitles live only for a while, so they are read again.
@@ -472,6 +514,8 @@ public final class PlayerModel {
             let mine = turn
             Task { await ended(mine) }
         case .soundMissing(let index): Task { await change(["audio": .number(Double(index))]) }
+        case .tracks(let film): name(film)
+        case .refused(let key): fail(.online(key))
         case .unreadable: Task { await convert() }
         case .lost: Task { await recover() }
         }
@@ -515,7 +559,7 @@ public final class PlayerModel {
     private func convert() async {
         guard !closed, trouble == nil else { return }
         let direct = descriptor["mode"].string == "direct"
-        if converted || !descriptor.isObject { return fail(.unreadable) }
+        if converted || isOnline || !descriptor.isObject { return fail(.unreadable) }
         let copy = direct && !repacked
         if copy { repacked = true } else { converted = true }
         let place = moving ?? position, mine = turn, wished = wishes
@@ -689,7 +733,7 @@ public final class PlayerModel {
     }
 
     public func choose(_ wanted: Quality) async {
-        guard wanted != quality, trouble == nil, descriptor.isObject else { return }
+        guard wanted != quality, trouble == nil, descriptor.isObject, !isOnline else { return }
         switch wanted {
         case .forced:
             (forced, converted) = (true, true)
@@ -939,6 +983,7 @@ public final class PlayerModel {
         (converted, repacked, restartedAt, renewing, forced, hasEnded, trigger) = (false, false, nil, false, false, false, UpNextTrigger())
         (timing, timings, again, spare, cues, cue) = (.none, [:], nil, (nil, Cues()), Cues(), "")
         if keeping { if played { previous = replaced } } else {
+            kept = (nil, nil)
             (advancing, next, previous) = (false, nil, nil)
             (wants, automatic, carried, skipped, segments, delay) = (!held && !parked, true, order.tracks, [], Segments(), 0)
             if held { slept = true }
@@ -971,12 +1016,12 @@ public final class PlayerModel {
     }
     /// The track that is heard may be converted even when the television knows its codec; the server says what it sends.
     private func isDecoded(_ index: Int, _ codec: JSON) -> Bool {
-        if index == sound, path != "direct" {
+        if index == sound, !isDirect {
             if case .bool(let copied) = descriptor["copy"]["audio"] { return copied }
             let sent = descriptor["playing"], channels = descriptor["audioTracks"].items[index]["channels"].int
             if let made = sent["audioCodec"].text { return made == codec.string && (channels == nil || sent["audioChannels"].int == nil || sent["audioChannels"].int == channels) }
         }
-        return capabilities["audioDecode"].items.contains(codec)
+        return isOnline || capabilities["audioDecode"].items.contains(codec)
     }
     /// The language of what is heard, short enough for a button.
     public var soundLanguage: String { heard.flatMap { $0 == "und" ? nil : Words.label(String($0.prefix(2)).lowercased()) } ?? "" }
@@ -1103,6 +1148,10 @@ public final class PlayerModel {
             (subtitle, automatic) = (track, false)
             (cues, cue, again, isRead) = (Cues(), "", nil, false)
             reading?.cancel()
+            if isOnline {
+                let index: Int? = if case .embedded(let index) = track { index } else { nil }
+                return engine.takeSubtitle(index)
+            }
             var body: JSON = ["subtitle": nil]
             if case .embedded(let index) = track { body = ["subtitle": .number(Double(index))] }
             // The server draws nothing: a subtitle an addon gave is only ours to take away.
@@ -1132,6 +1181,7 @@ public final class PlayerModel {
         (subtitle, coming) = (.addon(id), nil)
         (cues, cue, again, isRead) = (Cues(), "", nil, false)
         chosen += 1
+        if isOnline { engine.takeSubtitle(nil) }
         guard pending || descriptor["subtitleTrack"].int != nil else { return readSubtitles() }
         let mine = turn, ask = chosen
         var sent = false
@@ -1263,7 +1313,10 @@ extension PlayerModel {
     var isBusy: Bool { starting || parked || closed || !descriptor.isObject || moves != nil || moving != nil }
     var isReady: Bool { engine.isReady }
     var isOver: Bool { hasEnded }
-    var isDirect: Bool { descriptor["mode"].string == "direct" }
+    /// The player reads the original itself.
+    var isDirect: Bool { descriptor["mode"].string == "direct" || isOnline }
+    /// Encrypted, straight from its service: the server never converts it.
+    public var isOnline: Bool { descriptor["mode"].string == Online.kind }
     var playsAtOne: Bool { engine.realSpeed == 1 }
     var hasNext: Bool { ownNext != nil }
 

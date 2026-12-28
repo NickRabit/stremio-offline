@@ -1,0 +1,77 @@
+import Foundation
+
+/// How a protected film gets its licence: through the server, which knows the service. The device keeps none.
+public struct OnlineLicence: Sendable {
+    public let certificate: @Sendable () async throws -> Data
+    /// Turns the request of the device's own protection into the service's answer.
+    public let ask: @Sendable (Data) async throws -> Data
+}
+
+/// What a protected film says about itself once the player has read it; the server does not know its tracks.
+public struct OnlineTracks: Equatable, Sendable {
+    public var sounds: [JSON], sound: Int, subtitles: [JSON], duration: Double?
+    public init(sounds: [JSON], sound: Int, subtitles: [JSON], duration: Double?) { (self.sounds, self.sound, self.subtitles, self.duration) = (sounds, sound, subtitles, duration) }
+}
+
+/// Films that play only while their service is online, encrypted all the way to the device.
+public enum Online {
+    static let kind = "online", prefix = "online:", drm = "fairplay"
+    static let unavailable = "err.onlineUnavailable"
+    /// Why the service, the server or the protection refused, and the words for it.
+    static let refusals = ["err.onlineDisabled": "err_online_disabled", "err.onlineSignIn": "err_online_sign_in", "err.onlineNotEntitled": "err_online_not_entitled",
+                           "err.onlineNotAvailable": "err_online_not_available", unavailable: "err_online_unavailable", "err.onlineLicenseRefused": "err_online_license_refused",
+                           "err.onlineNotSupported": "err_online_not_supported"]
+    public static func words(_ key: String) -> String { refusals[key] ?? "tv_player_error" }
+    /// The refusal in an error of ours; nothing for an outage, which may be over in a moment.
+    public static func refusal(_ error: Error) -> String? {
+        guard let key = (error as? ApiError)?.key, key.hasPrefix("err.online"), key != unavailable else { return nil }
+        return key
+    }
+
+    /// Sources this device can play under its own protection become ones to pick. The server leaves the handle out while that is switched off.
+    static func offer(_ raws: [JSON], protected: Bool) -> [JSON] {
+        guard protected else { return raws }
+        return raws.map { one in
+            let handle = one["online"]
+            guard one["kind"].string == "unsupported", handle["kind"].string == "online-drm", handle["drm"].items.contains(.string(drm)), let id = one["sourceId"].text else { return one }
+            return one.with("sourceId", .string(prefix + id)).with("kind", .string(kind)).with("playable", true)
+        }
+    }
+
+    static func id(_ playback: String) -> String? { playback.hasPrefix(prefix) ? String(playback.dropFirst(prefix.count)) : nil }
+
+    /// Where a track is now: a new playback may list the same ones in another order.
+    static func same(_ tracks: [JSON], _ wanted: JSON) -> Int? {
+        func alike(_ one: JSON) -> Bool { Words.code(one["language"].text) == Words.code(wanted["language"].text) && one["forced"].isTrue == wanted["forced"].isTrue }
+        return tracks.firstIndex { alike($0) && $0["title"].text == wanted["title"].text && $0["channels"].int == wanted["channels"].int } ?? tracks.firstIndex(where: alike)
+    }
+
+    /// The tracks a film starts with, by the rules the server has for a file it has read: the viewer's language, and subtitles only for speech
+    /// they do not follow. A language the film has no subtitles in is left to the addons. The web has the same rules in `pickOnlineTracks`.
+    /// `understood` is the language that needs no subtitles, `wanted` the languages of the subtitles in their order, nothing when none are.
+    static func pick(_ film: OnlineTracks, sound: String?, understood: String?, wanted: [String]?, addons: [String]) -> (sound: Int, subtitle: Int?) {
+        func code(_ one: JSON?) -> String? { Words.code(one?["language"].text) }
+        let preferred = Words.code(sound), found = preferred.flatMap { wanted in film.sounds.firstIndex { code($0) == wanted } }
+        let spoken = code(film.sounds.dropFirst(film.sound).first) == preferred ? film.sound : found ?? film.sound
+        guard let wanted else { return (spoken, nil) }
+        func written(_ language: String?, forced: Bool) -> Int? { film.subtitles.firstIndex { language != nil && code($0) == language && $0["forced"].isTrue == forced } }
+        if let understood = Words.code(understood), code(film.sounds.dropFirst(spoken).first) == understood { return (spoken, written(wanted.first, forced: true)) }
+        for language in wanted {
+            if let found = written(language, forced: false) { return (spoken, found) }
+            if addons.contains(where: { Words.code($0) == language }) { return (spoken, nil) }
+        }
+        return (spoken, wanted.lazy.compactMap { written($0, forced: true) }.first)
+    }
+}
+
+extension Client {
+    func startOnline(_ source: String) async throws -> JSON {
+        let made = try await json("/api/online", ["sourceId": .string(source), "drm": .string(Online.drm)], timeout: 90)
+        return made.with("id", .string(Online.prefix + made["id"].words)).with("mode", .string(Online.kind)).with("url", made["manifestUrl"])
+    }
+
+    func licence(_ made: JSON) -> OnlineLicence {
+        let certificate = made["certificateUrl"].words, licence = made["licenseUrl"].words
+        return OnlineLicence(certificate: { [self] in try await data(certificate) }, ask: { [self] in try await exchange(licence, $0) })
+    }
+}

@@ -22,6 +22,9 @@ public final class SystemEngine: Engine {
     private var speed = 1.0
     private var wanted = false
     private var sounds: AVMediaSelectionGroup?
+    /// The subtitles of a protected film, and what gets its licences.
+    private var written: (group: AVMediaSelectionGroup, options: [AVMediaSelectionOption])?
+    private var keys: KeyDesk?
     private var opening: Task<Void, Never>?
     private var watches: [NSKeyValueObservation] = []
     private var notes: [NSObjectProtocol] = []
@@ -46,15 +49,28 @@ public final class SystemEngine: Engine {
     }
 
     public func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) { open(url, cookies, at, sound, playing, tries: 12) }
+    public func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) { open(url, cookies, at, nil, playing, tries: 0, licence) }
+
+    /// Whether this device can show a film under Apple's protection. A simulator cannot; a test there says so itself and plays an open film in its place.
+    public nonisolated static var playsProtected: Bool {
+        #if targetEnvironment(simulator)
+        ProcessInfo.processInfo.environment["PROTECTED_PLAYBACK"] != nil
+        #else
+        true
+        #endif
+    }
 
     /// The server announces a stream a moment before its list is written, so one that is not there yet is asked for again.
-    private func open(_ url: URL, _ cookies: [HTTPCookie], _ at: Double, _ sound: Int?, _ playing: Bool, tries: Int) {
+    private func open(_ url: URL, _ cookies: [HTTPCookie], _ at: Double, _ sound: Int?, _ playing: Bool, tries: Int, _ licence: OnlineLicence? = nil) {
         clear()
         (wanted, ready) = (playing, false)
         let mine = turn
         // The master list says nothing about HDR, and Apple's player then refuses the film. The list behind it plays.
         let plain = url.lastPathComponent == "master.m3u8" ? url.deletingLastPathComponent().appending(path: "index-0.m3u8") : url
         let asset = AVURLAsset(url: plain, options: [AVURLAssetHTTPCookiesKey: cookies])
+        if let licence {
+            keys = KeyDesk(licence, for: asset) { [weak self] error in Task { @MainActor in if let self, mine == self.turn { self.refused(error) } } }
+        }
         let item = AVPlayerItem(asset: asset)
         item.appliesPerFrameHDRDisplayMetadata = true
         watches.append(item.observe(\.status) { [weak self] item, _ in
@@ -77,7 +93,14 @@ public final class SystemEngine: Engine {
     }
 
     private func begin(_ item: AVPlayerItem, _ asset: AVURLAsset, at: Double, sound: Int?, _ mine: Int) async {
-        if asset.url.pathExtension != "m3u8" {
+        if keys != nil {
+            sounds = try? await asset.loadMediaSelectionGroup(for: .audible)
+            written = (try? await asset.loadMediaSelectionGroup(for: .legible)).map { ($0, $0.options.filter { $0.mediaType != .closedCaption }) }
+            if mine != turn { return }
+            let heard = sounds.flatMap { item.currentMediaSelection.selectedMediaOption(in: $0) }
+            happened(.tracks(OnlineTracks(sounds: Self.named(sounds?.options ?? []), sound: heard.flatMap { sounds?.options.firstIndex(of: $0) } ?? 0,
+                                          subtitles: Self.named(written?.options ?? []), duration: item.duration.seconds.isFinite ? item.duration.seconds : nil)))
+        } else if asset.url.pathExtension != "m3u8" {
             if await Self.hidesPicture(asset) { if mine == turn { happened(.unreadable) }; return }
             sounds = try? await asset.loadMediaSelectionGroup(for: .audible)
             if mine != turn { return }
@@ -94,6 +117,24 @@ public final class SystemEngine: Engine {
         ready = true
         happened(.time(item.currentTime().seconds))
         if wanted { play() }
+    }
+
+    /// The tracks as the server describes those of a file. The language says it, so the player's own name is kept only where two share one.
+    private static func named(_ options: [AVMediaSelectionOption]) -> [JSON] {
+        options.map { one in
+            let language = one.extendedLanguageTag ?? one.locale?.identifier, alone = options.filter { ($0.extendedLanguageTag ?? $0.locale?.identifier) == language }.count == 1
+            return .object(["language": language.map { .string($0) } ?? .null, "title": alone ? .null : .string(one.displayName),
+                            "forced": .bool(one.hasMediaCharacteristic(.containsOnlyForcedSubtitles))])
+        }
+    }
+
+    /// The licence did not come. The item fails after it, and is not asked any more.
+    private func refused(_ error: Error) {
+        let said = Online.refusal(error), known = error as? ApiError
+        tells("No licence", ["key": known?.key ?? "", "code": String((error as NSError).code), "domain": (error as NSError).domain])
+        clear()
+        player.replaceCurrentItem(with: nil)
+        happened(said.map { .refused($0) } ?? (known != nil ? .lost : .unreadable))
     }
 
     /// The tracks of a list come with its first piece, a moment after the item says it is ready.
@@ -159,7 +200,8 @@ public final class SystemEngine: Engine {
     private func clear() {
         turn += 1
         opening?.cancel()
-        (opening, sounds, ready, opened, aim) = (nil, nil, false, false, nil)
+        keys?.close()
+        (opening, sounds, written, keys, ready, opened, aim) = (nil, nil, nil, nil, false, false, nil)
         watches.removeLast(watches.count - 1)
         notes.forEach(NotificationCenter.default.removeObserver)
         notes = []
@@ -213,6 +255,11 @@ public final class SystemEngine: Engine {
         guard let sounds, sounds.options.indices.contains(index) else { return false }
         player.currentItem?.select(sounds.options[index], in: sounds)
         return true
+    }
+
+    public func takeSubtitle(_ index: Int?) {
+        guard let written else { return }
+        player.currentItem?.select(index.flatMap { written.options.indices.contains($0) ? written.options[$0] : nil }, in: written.group)
     }
 
     public func close() {

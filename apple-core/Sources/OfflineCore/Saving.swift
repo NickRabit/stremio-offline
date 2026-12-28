@@ -453,7 +453,7 @@ final class SavingModel: ChoiceModel {
     static func home(_ source: JSON) -> String? { source["downloadTarget"]["libraryId"].text ?? source["downloadLibraryId"].text }
     static func canSave(_ raw: JSON, debrid: Bool = false) -> Bool {
         if raw["remoteItem"].isObject { return raw["playable"].isTrue && raw["capabilities"]["downloadToLibrary"].isTrue }
-        return raw["kind"].string != "library" && (raw["playable"].isTrue || debrid && raw["kind"].string == "torrent")
+        return !["library", Online.kind].contains(raw["kind"].string) && (raw["playable"].isTrue || debrid && raw["kind"].string == "torrent")
     }
     static func canSave(_ source: Source?, from library: String, series: Bool) -> Bool {
         if series { return true }

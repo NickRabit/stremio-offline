@@ -19,12 +19,12 @@ extension Source {
     /// One of the same resolution and range that speaks `heard`, or everything this one does. The same addon goes first, then the closest size.
     func similar(in fresh: [Source], heard: String?) -> Source? {
         let heard = Words.code(heard), wanted = heard.map { languages.contains($0) ? [$0] : languages } ?? languages
-        guard !wanted.isEmpty, let resolution else { return nil }
+        guard !isOnline, !wanted.isEmpty, let resolution else { return nil }
         func far(_ one: Source) -> (Int, Double) {
             (one.addonKey == addonKey && one.item?.library == item?.library ? 0 : 1, zip2(one.size, size).map { abs(log($0 / $1)) } ?? .greatestFiniteMagnitude)
         }
         return fresh.filter { one in
-            one.kind != .local && one.id != id && !isSame(as: one) && Words.all(one.raw).match(#"\[(?:RD|AD|PM|DL|TB|ED|OC|PD|DLS)\b[^\]]*(?:download|⏳)[^\]]*\]"#) == nil
+            one.kind != .local && !one.isOnline && one.id != id && !isSame(as: one) && Words.all(one.raw).match(#"\[(?:RD|AD|PM|DL|TB|ED|OC|PD|DLS)\b[^\]]*(?:download|⏳)[^\]]*\]"#) == nil
                 && one.resolution == resolution && one.range == range && wanted.allSatisfy(one.languages.contains)
         }.min { far($0) < far($1) }
     }
