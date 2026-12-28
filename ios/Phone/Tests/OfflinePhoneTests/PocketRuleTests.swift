@@ -266,6 +266,188 @@ final class PocketRuleTests: XCTestCase {
         XCTAssertEqual(server.bodies("POST /api/device-source").count, 2)
     }
 
+    private func byHand(_ episode: Int) -> JSON {
+        ["kind": "catalogue", "type": "series", "id": "tt5", "videoId": .string("tt5:1:\(episode)"), "title": "Show", "season": 1, "episode": .number(Double(episode)), "sourceId": "s"]
+    }
+
+    /// Says the episode was watched and waits until it would go.
+    private func watched(_ seen: [Int]) async {
+        answers([], watched: seen)
+        await later(Self.hour)
+        await later(25 * Self.hour)
+    }
+
+    private func library(_ path: String, id: String) {
+        server.on("GET /api/library/browse", ["items": [
+            ["kind": "library", "path": "lib", "name": "Shows"], ["kind": "folder", "path": "lib/Show", "name": "Show"],
+            ["kind": "file", "path": .string(path), "name": "E", "label": "E", "season": 1, "episode": 1],
+        ], "total": 3])
+        server.on("POST /api/library/source", ["sourceId": "l", "subtitles": []])
+        server.on("GET /api/library/identity", ["kind": "series", "match": "matched", "key": "lib/Show", "bound": ["type": "series", "id": .string(id)], "parsed": ["season": 1, "episode": 1]])
+        server.on("GET /api/library/gallery", ["images": []])
+    }
+
+    func testAnEpisodeHereIsNotFetchedAgainWhenItsFileInTheLibraryChanges() async {
+        answers([row(1)])
+        await follow()
+        finish()
+        for path in ["lib/Show/1.720.mkv", "lib/Show/1.1080.mkv"] {
+            answers([row(1, path: path)])
+            await later(Self.hour)
+            XCTAssertEqual(store.titles.map(\.isReady), [true])
+        }
+    }
+
+    func testAnEpisodeSavedByHandUnderAnotherIdIsNotFetchedAgain() async {
+        library("lib/Show/1.mkv", id: "tmdb:9")
+        keeper.keep([["kind": "library", "path": "lib/Show/1.mkv"]])
+        await settle()
+        finish()
+        XCTAssertEqual(title(1).subject?.id, "tmdb:9")
+        server.on("GET /api/device-next/tt5", ["next": [row(1)], "watched": [], "ids": ["tt5", "tmdb:9"], "profile": ["profileId": "best", "revision": 7]])
+        await follow()
+
+        XCTAssertEqual(store.titles.count, 1)
+    }
+
+    func testAnEpisodeAskedForByHandThatFailedStaysThePersonsWhenTheRuleGetsIt() async {
+        server.on("POST /api/device-download", ["error": "none", "messageKey": "err.noMatchingSource"], status: 404)
+        keeper.keep([byHand(1)])
+        await settle()
+        XCTAssertEqual(title(1).state, .failed)
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": false, "size": 100, "duration": 100, "texts": [], "playback": [:]], status: 201)
+        answers([row(1)])
+        await follow()
+        await later(7 * Self.hour)
+        finish()
+
+        await watched([1])
+        XCTAssertEqual(episodes, [1])
+    }
+
+    func testAFailedEpisodeOfTheRuleAskedForByHandIsThePersons() async {
+        answers([row(1, path: "lib/Show/1.mkv")])
+        await follow()
+        fail("err.downloadIncomplete")
+        keeper.keep([["kind": "library", "path": "lib/Show/1.mkv", "again": true]])
+        XCTAssertNotNil(store.titles[0].rule)
+        fail("err.downloadIncomplete")
+        keeper.keep([["kind": "library", "path": "lib/Show/1.mkv"]])
+        XCTAssertNil(store.titles[0].rule)
+    }
+
+    func testAWholeFolderSavedByHandTakesOverWhatTheRuleBrought() async {
+        library("lib/Show/1.mkv", id: "tt5")
+        answers([row(1, path: "lib/Show/1.mkv")])
+        await follow()
+        finish()
+        server.on("GET /api/library/browse", ["items": [["kind": "file", "path": "lib/Show/1.mkv", "name": "E", "season": 1, "episode": 1]], "total": 1])
+        keeper.keep([["kind": "library", "path": "lib/Show"]])
+        await settle()
+
+        await watched([1])
+        XCTAssertEqual(store.titles.count, 1)
+    }
+
+    func testAnEpisodeAskedForByHandWhileItIsPreparedIsThePersons() async throws {
+        answers([row(1)])
+        server.hold("POST /api/device-source")
+        keeper.follow(Self.show)
+        await keeper.tend()
+        while !server.lines.contains(where: { $0.contains("device-source") }) { try await Task.sleep(for: .milliseconds(2)) }
+        keeper.keep([byHand(1)])
+        server.release("POST /api/device-source")
+        await settle()
+        for _ in 0..<500 where title(1).state != .loading { try await Task.sleep(for: .milliseconds(2)) }
+
+        XCTAssertEqual(title(1).state, .loading)
+        XCTAssertNil(title(1).rule)
+    }
+
+    func testAnEpisodeSavedByHandAndTakenOutDoesNotComeBackByItself() async {
+        keeper.keep([byHand(1)])
+        await settle()
+        answers([row(1), row(2)])
+        await follow()
+        finish()
+        keeper.drop([title(1).id])
+        await later(Self.hour)
+
+        XCTAssertEqual(episodes, [2])
+        XCTAssertEqual(keeper.followed.items.count, 1)
+    }
+
+    func testAFileWithTwoEpisodesTakenOutDoesNotComeBackForTheOther() async {
+        let both = "lib/Show/1-2.mkv"
+        answers([row(1, path: both), row(2, path: both), row(3)])
+        await follow()
+        finish()
+        XCTAssertEqual(store.titles.count, 2)
+        keeper.drop([store.titles.first { $0.path == both }!.id])
+        await later(Self.hour)
+
+        XCTAssertFalse(store.titles.contains { $0.path == both })
+    }
+
+    func testAFileWithTwoEpisodesStaysUntilBothAreWatched() async {
+        let both = "lib/Show/1-2.mkv"
+        answers([row(1, path: both), row(2, path: both)])
+        await follow()
+        finish()
+        await watched([1])
+        XCTAssertEqual(store.titles.count, 1)
+        await watched([1, 2])
+        XCTAssertEqual(store.titles.count, 0)
+    }
+
+    func testAFileThisDeviceCannotPlayIsNotCarriedAgainEverySixHours() async {
+        answers([row(1)])
+        await follow()
+        fail("err.pocketUnplayable")
+        await later(24 * Self.hour)
+        XCTAssertEqual(title(1).state, .failed)
+        // Another file of the same episode is worth trying at once.
+        answers([row(1, path: "lib/Show/1.mkv")])
+        await later(Self.hour)
+        XCTAssertEqual(store.titles.map(\.path), ["lib/Show/1.mkv"])
+        XCTAssertNotEqual(store.titles[0].reason, "err.pocketUnplayable")
+    }
+
+    func testOneThatFailsAgainAndAgainRestsLonger() async {
+        server.on("POST /api/device-download", ["error": "broken", "messageKey": "err.downloadFailed"], status: 500)
+        answers([row(1)])
+        await follow()
+        let tries = { self.server.bodies("POST /api/device-download").count }
+        let first = tries()
+        XCTAssertEqual(title(1).state, .failed)
+        await later(6 * Self.hour)
+        XCTAssertEqual(title(1).state, .failed)
+        let second = tries()
+        XCTAssertGreaterThan(second, first)
+        await later(6 * Self.hour)
+        XCTAssertEqual(tries(), second)
+        await later(6 * Self.hour)
+        XCTAssertGreaterThan(tries(), second)
+    }
+
+    func testAnAnswerWithoutListsTakesNothingAway() async {
+        answers([row(1)])
+        await follow()
+        server.on("GET /api/device-next/tt5", [:])
+        await later(Self.hour)
+
+        XCTAssertEqual(episodes, [1])
+    }
+
+    private func fail(_ reason: String) {
+        store.put(store.titles.map { title in
+            var failed = title
+            (failed.state, failed.reason) = (.failed, reason)
+            failed["failedAt"] = .string(PocketServer.stamp(clock.now))
+            return failed
+        })
+    }
+
     func testAnOlderServerAndOneThatIsAwayChangeNothing() async {
         answers([row(1)])
         await follow()

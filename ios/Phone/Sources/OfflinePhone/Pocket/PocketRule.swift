@@ -30,24 +30,54 @@ public struct PocketRule: Equatable, Sendable {
     var id: String { record["id"].words }
     var count: Int { record["count"].int ?? 1 }
     var title: String { record["title"].words }
-    /// Taken out of the device by hand: they do not come back by themselves.
-    var refused: Set<Part> {
-        get { Set(record["refused"].items.compactMap(Part.init)) }
-        set {
-            let rows = newValue.sorted { ($0.season, $0.episode) < ($1.season, $1.episode) }.map(\.json)
-            record = record.with("refused", rows.isEmpty ? .null : .array(rows))
-        }
+    /// Every id the show goes by, as the server said the last time.
+    var ids: Set<String> {
+        get { Set([id] + record["ids"].items.compactMap(\.text)) }
+        set { record = record.with("ids", .array(newValue.sorted().map(JSON.string))) }
     }
+    /// Taken out of the device by hand: they do not come back by themselves. A file of the library is remembered too,
+    /// because it may hold one more episode.
+    private(set) var refused: [JSON] {
+        get { record["refused"].items }
+        set { record = record.with("refused", newValue.isEmpty ? .null : .array(newValue)) }
+    }
+
+    mutating func refuse(_ parts: Set<Part>, path: String?) {
+        refused = refused.filter { row in Part(row).map { !parts.contains($0) } ?? false }
+            + parts.sorted { ($0.season, $0.episode) < ($1.season, $1.episode) }.map { $0.json.with("path", path.map(JSON.string) ?? .null) }
+    }
+
+    /// What was watched after all needs no remembering.
+    mutating func forget(_ seen: Set<Part>) {
+        let left = refused.filter { row in Part(row).map { !seen.contains($0) } ?? false }
+        if left.count != refused.count { refused = left }
+    }
+
+    /// The episodes of this show a title stands for, whoever brought it.
+    func parts(of title: PocketTitle) -> Set<Part> {
+        if let own = title.rule, own.id == id { return own.parts }
+        guard let subject = title.subject, ids.contains(subject.id), let season = title.season, let episode = title.episode else { return [] }
+        return [Part(season, episode)]
+    }
+
+    private var refusedPaths: Set<String> { Set(refused.compactMap { $0["path"].text }) }
 
     var address: String {
         let profile = record["profile"].text.map { "&profile=" + PocketKeeper.encoded($0) } ?? ""
-        return "/api/device-next/\(PocketKeeper.encoded(id))?count=\(min(Self.answered, count + refused.count))" + profile
+        return "/api/device-next/\(PocketKeeper.encoded(id))?count=\(min(Self.answered, count + refused.count + refusedPaths.count))" + profile
     }
 
     /// The episodes to have here now, from the server's answer.
     func wanted(_ answer: JSON) -> [JSON] {
-        let refused = refused
-        return Array(answer["next"].items.filter { row in Part(row).map { !refused.contains($0) } ?? false }.prefix(count))
+        let parts = Set(refused.compactMap(Part.init)), paths = refusedPaths
+        return Array(answer["next"].items.filter { row in
+            guard let part = Part(row) else { return false }
+            return !parts.contains(part) && !(row["path"].text.map(paths.contains) ?? false)
+        }.prefix(count))
+    }
+
+    func mark(_ parts: Set<Part>) -> JSON {
+        ["id": .string(id), "parts": .array(parts.sorted { ($0.season, $0.episode) < ($1.season, $1.episode) }.map(\.json))]
     }
 
     /// How an episode is asked for: the library's own file as it is, anything else by the chosen rules.
@@ -63,10 +93,10 @@ public struct PocketRule: Equatable, Sendable {
 }
 
 extension PocketTitle {
-    /// The rule that brought the title here and the episode it stands for in it.
-    var rule: (id: String, part: PocketRule.Part)? {
-        guard let id = record["rule"]["id"].text, let part = PocketRule.Part(record["rule"]) else { return nil }
-        return (id, part)
+    /// The rule that brought the title here and the episodes it stands for in it. One file may hold more of them.
+    var rule: (id: String, parts: Set<PocketRule.Part>)? {
+        guard let id = record["rule"]["id"].text else { return nil }
+        return (id, Set(record["rule"]["parts"].items.compactMap(PocketRule.Part.init)))
     }
 
     /// The same title as if the person had asked for it.

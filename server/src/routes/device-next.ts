@@ -3,7 +3,7 @@ import { deviceNext } from "../device-next.js";
 import { mayDownloadToDevice } from "../downloads.js";
 import { AppError } from "../errors.js";
 import type { Viewer } from "../libraries.js";
-import { furthestWatched, watchedUpTo } from "../progress-series.js";
+import { finishedUpTo, furthestWatched, watchedUpTo } from "../progress-series.js";
 import type { MetaItem } from "../types.js";
 import type { UserData } from "../users.js";
 import { seriesWatchState } from "../watch-history.js";
@@ -37,7 +37,8 @@ export function registerDeviceNextRoutes(app: express.Application, deps: DeviceN
     const id = String(req.params.id), viewer = viewerOf(user);
     const meta = await cachedMeta("series", id, prefsOf(req).uiLanguage, viewer);
     const ids = [...new Set([id, ...seriesIds(id)])], data = dataOf(req);
-    const answer = deviceNext(meta?.videos, furthestWatched(ids, (one) => watchedUpTo(data, one)), seriesWatchState(data, ids), count, Date.now());
+    const finished = furthestWatched(ids, (one) => finishedUpTo(data, one));
+    const answer = deviceNext(meta?.videos, furthestWatched(ids, (one) => watchedUpTo(data, one)), { finished, ...seriesWatchState(data, ids) }, count, Date.now());
     if (!answer) throw new AppError("The metadata was not found.", "err.metaNotFound", 404);
     const next = await Promise.all(answer.next.map(async (episode) => {
       const local = await localCopyForDevice("series", episode.videoId, viewer);
@@ -48,6 +49,6 @@ export function registerDeviceNextRoutes(app: express.Application, deps: DeviceN
     const profile = asked ? store.sourceProfiles().find((candidate) => candidate.id === asked) : undefined;
     res.setHeader("cache-control", "private, no-store");
     // Rules change under the same name, and a source is chosen only by their newest wording.
-    res.json({ next, watched: answer.watched, ...(profile ? { profile: { profileId: profile.id, revision: profile.revision } } : {}) });
+    res.json({ next, watched: answer.watched, ids, ...(profile ? { profile: { profileId: profile.id, revision: profile.revision } } : {}) });
   }));
 }

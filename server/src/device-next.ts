@@ -10,12 +10,13 @@ export interface DeviceNext {
 }
 
 /** What a phone keeps of one show: the next `count` released episodes after the place the account has
- *  got to, without those it has seen. Specials are never kept by themselves. Undefined when the listing
+ *  got to, without those it has seen. An episode that was only opened moves the place; what lies before
+ *  it is watched only once it was finished or marked. Specials are never kept by themselves. Undefined when the listing
  *  holds no episodes, which says only that a provider was away. */
 export function deviceNext(
   videos: ShowVideo[] | undefined,
   upTo: EpisodeRef | undefined,
-  state: { floor?: EpisodeRef; episodes: ReadonlyArray<EpisodeRef & { watched: boolean }> },
+  state: { finished?: EpisodeRef; floor?: EpisodeRef; episodes: ReadonlyArray<EpisodeRef & { watched: boolean }> },
   count: number,
   now: number,
 ): DeviceNext | undefined {
@@ -30,7 +31,7 @@ export function deviceNext(
     if (seen.has(key)) continue;
     seen.add(key);
     const passed = markerCovers(upTo, { season, episode });
-    if (marked.get(key) ?? (passed || markerCovers(state.floor, { season, episode }))) watched.push({ season, episode });
+    if (marked.get(key) ?? (markerCovers(state.finished, { season, episode }) || markerCovers(state.floor, { season, episode }))) watched.push({ season, episode });
     else if (!passed && next.length < count && !(Date.parse(String(video.released ?? "")) > now)) {
       const videoId = typeof video.id === "string" ? video.id.trim() : "";
       const title = String(video.name ?? video.title ?? "").trim();

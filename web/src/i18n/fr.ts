@@ -948,7 +948,7 @@ export const fr: Catalog = {
   "seriesBulk.next": "Prochains épisodes tout seuls",
   "seriesBulk.nextHint": "Garde ici les épisodes à venir. Ceux qui sont vus partent au bout d’un jour.",
   "seriesBulk.nextCount": "Combien d’avance",
-  "seriesBulk.nextFoot": "Les nouveaux épisodes arrivent quand l’application est ouverte et en Wi‑Fi. Ce que vous enregistrez à la main reste.",
+  "seriesBulk.nextFoot": "Les nouveaux épisodes arrivent quand l’application est ouverte, en données mobiles seulement si vous l’autorisez. Ce que vous enregistrez à la main reste.",
   "seriesBulk.nextStarted": "Les prochains épisodes arriveront d'eux-mêmes. Vous pouvez arrêter cela dans Téléchargements.",
   "tv.seriesBulk.seasonPicker": "Saison…",
   "tv.seriesBulk.seasonsTitle": "Saisons",

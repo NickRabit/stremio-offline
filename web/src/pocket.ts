@@ -239,7 +239,7 @@ export function keepInPocket(titles: readonly KeepRequest[]): void {
 
 /** Asks again for titles that failed, each the way it was asked for the first time. */
 export function retryInPocket(paths: readonly string[]): void {
-  keepInPocket(paths.map((path) => ({ kind: "library", path })));
+  keepInPocket(paths.map((path) => ({ kind: "library", path, again: true })));
 }
 
 export function dropFromPocket(ids: string | readonly string[]): void {

@@ -950,7 +950,7 @@ export const sk: Catalog = {
   "seriesBulk.next": "Ďalšie diely samy",
   "seriesBulk.nextHint": "Drží v zariadení diely, ktoré sú na rade. Pozreté po dni zmiznú.",
   "seriesBulk.nextCount": "Koľko dielov vopred",
-  "seriesBulk.nextFoot": "Nové diely pribudnú, keď je aplikácia otvorená a na Wi‑Fi. Čo uložíte ručne, zostane.",
+  "seriesBulk.nextFoot": "Nové diely pribudnú, keď je aplikácia otvorená, cez mobilné dáta len s vaším povolením. Čo uložíte ručne, zostane.",
   "seriesBulk.nextStarted": "Ďalšie diely sa budú ukladať samy. Zastaviť to môžete v Sťahovaní.",
   "tv.seriesBulk.seasonPicker": "Séria…",
   "tv.seriesBulk.seasonsTitle": "Série",

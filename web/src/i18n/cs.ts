@@ -1009,7 +1009,7 @@ export const cs: Catalog = {
   "seriesBulk.next": "Další díly samy",
   "seriesBulk.nextHint": "Drží v zařízení díly, které jsou na řadě. Zhlédnuté po dni zmizí.",
   "seriesBulk.nextCount": "Kolik dílů napřed",
-  "seriesBulk.nextFoot": "Nové díly přibudou, když je aplikace otevřená a na Wi‑Fi. Co uložíte ručně, zůstane.",
+  "seriesBulk.nextFoot": "Nové díly přibudou, když je aplikace otevřená, přes mobilní data jen s vaším povolením. Co uložíte ručně, zůstane.",
   "seriesBulk.nextStarted": "Další díly se budou ukládat samy. Zastavit to můžete ve Stahování.",
   "tv.seriesBulk.seasonPicker": "Série…",
   "tv.seriesBulk.seasonsTitle": "Série",

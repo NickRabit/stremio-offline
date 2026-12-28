@@ -948,7 +948,7 @@ export const ptBR: Catalog = {
   "seriesBulk.next": "Próximos episódios sozinhos",
   "seriesBulk.nextHint": "Mantém aqui os episódios da vez. Os assistidos somem depois de um dia.",
   "seriesBulk.nextCount": "Quantos adiantados",
-  "seriesBulk.nextFoot": "Os episódios novos chegam com o aplicativo aberto e no Wi‑Fi. O que você salva à mão fica.",
+  "seriesBulk.nextFoot": "Os episódios novos chegam com o aplicativo aberto, por dados móveis só se você permitir. O que você salva à mão fica.",
   "seriesBulk.nextStarted": "Os próximos episódios serão salvos sozinhos. Você pode parar isso em Downloads.",
   "tv.seriesBulk.seasonPicker": "Temporada…",
   "tv.seriesBulk.seasonsTitle": "Temporadas",

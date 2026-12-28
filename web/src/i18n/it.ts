@@ -948,7 +948,7 @@ export const it: Catalog = {
   "seriesBulk.next": "Prossimi episodi da soli",
   "seriesBulk.nextHint": "Tiene qui gli episodi che stai per guardare. Quelli visti se ne vanno dopo un giorno.",
   "seriesBulk.nextCount": "Quanti in anticipo",
-  "seriesBulk.nextFoot": "I nuovi episodi arrivano con l’app aperta e in Wi‑Fi. Quello che salvi a mano resta.",
+  "seriesBulk.nextFoot": "I nuovi episodi arrivano con l’app aperta, con i dati mobili solo se lo consenti. Quello che salvi a mano resta.",
   "seriesBulk.nextStarted": "I prossimi episodi arriveranno da soli. Puoi fermarli in Download.",
   "tv.seriesBulk.seasonPicker": "Stagione…",
   "tv.seriesBulk.seasonsTitle": "Stagioni",

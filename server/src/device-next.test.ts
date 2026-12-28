@@ -16,7 +16,7 @@ test("a show nobody started is kept from its first episode, without the specials
 });
 
 test("the episodes after the watched place are kept, over the end of a season", () => {
-  const kept = deviceNext(show, { season: 1, episode: 2 }, { episodes: [] }, 3, NOW);
+  const kept = deviceNext(show, { season: 1, episode: 2 }, { finished: { season: 1, episode: 2 }, episodes: [] }, 3, NOW);
   assert.deepEqual(codes(kept?.next), ["1x3", "2x1", "2x2"]);
   assert.deepEqual(codes(kept?.watched), ["1x1", "1x2"]);
 });
@@ -27,10 +27,16 @@ test("an episode that has not come out yet is not asked for", () => {
 });
 
 test("an episode marked by hand counts over the place", () => {
-  const marks = { episodes: [{ season: 2, episode: 1, watched: true }, { season: 1, episode: 1, watched: false }] };
+  const marks = { finished: { season: 1, episode: 2 }, episodes: [{ season: 2, episode: 1, watched: true }, { season: 1, episode: 1, watched: false }] };
   const kept = deviceNext(show, { season: 1, episode: 2 }, marks, 3, NOW);
   assert.deepEqual(codes(kept?.next), ["1x3", "2x2"]);
   assert.deepEqual(codes(kept?.watched), ["1x2", "2x1"]);
+});
+
+test("opening a later episode moves the place but makes nothing watched", () => {
+  const kept = deviceNext(show, { season: 2, episode: 1 }, { finished: { season: 1, episode: 1 }, episodes: [] }, 3, NOW);
+  assert.deepEqual(codes(kept?.next), ["2x2"]);
+  assert.deepEqual(codes(kept?.watched), ["1x1"]);
 });
 
 test("a listing without episodes decides nothing", () => {

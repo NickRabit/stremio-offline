@@ -58,6 +58,8 @@ public enum PocketNews: Sendable {
     static let seenStays: TimeInterval = 24 * 60 * 60
     /// How long an episode nothing was found for is left alone.
     static let failedRests: TimeInterval = 6 * 60 * 60
+    /// The longest rest of one that fails again and again, and of a file this device cannot play: every try carries it whole.
+    static let longestRest: TimeInterval = 7 * 24 * 60 * 60
     /// The same for one that did not fit.
     static let fullRests: TimeInterval = 60 * 60
     /// How long the server is not asked again what comes next, unless something was watched here.
@@ -176,20 +178,22 @@ public enum PocketNews: Sendable {
 
     private func saveRules() { store.write("rules", rules.isEmpty ? .null : .array(rules.map(\.record))) }
 
-    /// Takes titles out because the person said so: an episode a rule brought does not come back, and with the last
-    /// unseen one gone the show is not wanted here any more.
+    /// Takes titles out because the person said so: an episode of a show kept here does not come back, and with the last
+    /// unseen one the rule brought gone the show is not wanted here any more.
     public func drop(_ asked: [String], unfinished: Bool = false) {
         let gone = asked.compactMap(store.title).filter { !unfinished || !$0.isReady }
         let unseen = { (title: PocketTitle) in title["seenAt"].isNull && !self.store.read("progress")[title.progressKey]["finished"].isTrue }
-        let refused = Dictionary(grouping: gone.filter { $0.rule != nil && unseen($0) }, by: { $0.rule!.id })
+        let wanted = gone.filter(unseen)
         remove(gone.map(\.id))
-        for (id, titles) in refused {
-            guard let at = rules.firstIndex(where: { $0.id == id }) else { continue }
-            guard store.titles.contains(where: { $0.rule?.id == id && unseen($0) }) else {
-                unfollow(id)
+        for var rule in rules {
+            let mine = wanted.filter { !rule.parts(of: $0).isEmpty }
+            guard !mine.isEmpty, let at = rules.firstIndex(where: { $0.id == rule.id }) else { continue }
+            if mine.contains(where: { $0.rule?.id == rule.id }), !store.titles.contains(where: { !rule.parts(of: $0).isEmpty && unseen($0) }) {
+                unfollow(rule.id)
                 continue
             }
-            rules[at].refused.formUnion(titles.map { $0.rule!.part })
+            for title in mine { rule.refuse(rule.parts(of: title), path: isLibrary(title) ? title.path : nil) }
+            rules[at] = rule
             saveRules()
         }
     }
@@ -228,30 +232,42 @@ public enum PocketNews: Sendable {
         return true
     }
 
-    private func tend(_ rule: PocketRule, _ answer: JSON) {
-        let wanted = rule.wanted(answer), seen = Set(answer["watched"].items.compactMap(PocketRule.Part.init))
-        let parts = Set(wanted.compactMap(PocketRule.Part.init)), paths = Set(wanted.compactMap { $0["path"].text })
+    private func tend(_ asked: PocketRule, _ answer: JSON) {
+        // Anything else than both lists is no answer, and must not take a thing away.
+        guard answer["next"].list != nil, answer["watched"].list != nil, let place = rules.firstIndex(of: asked) else { return }
+        let seen = Set(answer["watched"].items.compactMap(PocketRule.Part.init))
+        var rule = asked
+        rule.ids = Set([rule.id] + answer["ids"].items.compactMap(\.text))
+        rule.forget(seen)
+        if rule != asked {
+            rules[place] = rule
+            saveRules()
+        }
+        let wanted = rule.wanted(answer), parts = Set(wanted.compactMap(PocketRule.Part.init)), paths = Set(wanted.compactMap { $0["path"].text })
+        let together = answer["next"].items.reduce(into: [String: Set<PocketRule.Part>]()) { files, row in
+            if let path = row["path"].text, let part = PocketRule.Part(row) { files[path, default: []].insert(part) }
+        }
         let at = now()
         var gone: [String] = [], changed: [PocketTitle] = []
-        for var title in store.titles {
-            guard let own = title.rule, own.id == rule.id else { continue }
-            // Two episodes in one file leave together.
-            let stays = parts.contains(own.part) || paths.contains(title.path)
+        for known in store.titles {
+            guard var own = known.rule, own.id == rule.id else { continue }
+            var title = known
+            defer { if title != known { changed.append(title) } }
+            own.parts.formUnion(together[title.path] ?? [])
+            title["rule"] = rule.mark(own.parts)
+            let stays = !own.parts.isDisjoint(with: parts) || paths.contains(title.path)
             guard title.isReady else {
                 if !stays { gone.append(title.id) }
                 continue
             }
-            guard !stays, seen.contains(own.part) else {
-                if !title["seenAt"].isNull {
-                    title["seenAt"] = .null
-                    changed.append(title)
-                }
+            // Two episodes in one file leave together.
+            guard !stays, own.parts.isSubset(of: seen) else {
+                title["seenAt"] = .null
                 continue
             }
             let place = store.read("progress")[title.progressKey], played = place["updatedAt"].words
             guard let since = title["seenAt"].text else {
                 title["seenAt"] = .string(place["finished"].isTrue ? played : PocketServer.stamp(at))
-                changed.append(title)
                 continue
             }
             // Played once more meanwhile, so the day starts again.
@@ -260,60 +276,76 @@ public enum PocketNews: Sendable {
         store.put(changed)
         titles = store.titles
         remove(gone)
-        let resting = store.titles.filter { title in
-            guard title.state == .failed, let failed = title["failedAt"].text.flatMap(PocketServer.date) else { return false }
-            return at.timeIntervalSince(failed) < (title.reason == "err.noSpace" ? Self.fullRests : Self.failedRests)
-        }
-        let rests = { (part: PocketRule.Part, path: String?) in
-            resting.contains { title in
-                title.path == path || title.rule.map { $0.id == rule.id && $0.part == part }
-                    ?? (title.subject?.id == rule.id && title.season == part.season && title.episode == part.episode)
-            }
-        }
         for row in wanted {
-            guard let part = PocketRule.Part(row), !rests(part, row["path"].text), let request = rule.request(row, answer) else { continue }
-            keep([request], for: rule.id, part)
+            guard let part = PocketRule.Part(row), let request = rule.request(row, answer) else { continue }
+            let path = row["path"].text
+            // The same episode from anywhere: another source, another version, or saved by hand.
+            let same = store.titles.filter { $0.path == path || rule.parts(of: $0).contains(part) }
+            guard same.allSatisfy({ $0.state == .failed && !rests($0, path, at) }) else { continue }
+            store.remove(same.filter { $0.path != path }.map(\.id))
+            // What the person asked for stays theirs, even when only the rule gets it here.
+            let mark = same.contains { $0.rule == nil } ? .null : rule.mark(path.flatMap { together[$0] } ?? [part])
+            keep([request], by: (mark, same.compactMap { $0["failures"].int }.max() ?? 0))
         }
+        titles = store.titles
+    }
+
+    /// Whether an episode that failed is left alone for now. Another file of it is worth trying at once.
+    private func rests(_ title: PocketTitle, _ path: String?, _ at: Date) -> Bool {
+        if let path, path != title.path { return false }
+        guard let failed = title["failedAt"].text.flatMap(PocketServer.date) else { return false }
+        let rest = switch title.reason {
+        case "err.noSpace": Self.fullRests
+        case "err.noMatchingSource": Self.failedRests
+        case "err.pocketUnplayable": Self.longestRest
+        default: min(Self.longestRest, Self.failedRests * pow(2, Double(max(1, title["failures"].int ?? 1) - 1)))
+        }
+        return at.timeIntervalSince(failed) < rest
     }
 
     /// Queues every request before any of them goes to the server. What is here or on its way stays, what failed starts again.
-    public func keep(_ requests: [JSON]) { keep(requests, for: nil, nil) }
+    /// `again` in a request only repeats what failed, whoever asked for it.
+    public func keep(_ requests: [JSON]) { keep(requests, by: nil) }
 
-    private func keep(_ requests: [JSON], for rule: String?, _ part: PocketRule.Part?) {
-        let mark = rule.flatMap { rule in part.map { $0.json.with("id", .string(rule)) } } ?? .null
+    private func keep(_ requests: [JSON], by rule: (mark: JSON, failures: Int)?) {
+        let mark = rule?.mark ?? .null, failures: JSON = rule.map { .number(Double($0.failures)) } ?? .null
         let at = PocketServer.stamp(now())
         var known = Dictionary(grouping: store.titles, by: \.path)
         var same = Dictionary(grouping: store.titles.filter { identity($0) != nil }, by: { identity($0)! })
         var fresh: [PocketTitle] = [], replaced: [String] = []
         // Asked for by hand, so it is not the rule's to take away any more.
         let owned = { (here: [PocketTitle]) in
-            guard mark.isNull else { return }
+            guard rule == nil else { return }
             fresh.append(contentsOf: here.filter { $0.rule != nil && $0.state != .failed }.map(\.byHand))
         }
         for request in requests {
             switch request["kind"].string {
             case "library":
                 guard let path = request["path"].text else { continue }
-                let here = known[path] ?? []
+                let here = known[path] ?? [], repeated = request["again"].isTrue
                 if here.contains(where: { $0.state != .failed }) {
-                    owned(here)
+                    if !repeated { owned(here) }
                     continue
                 }
                 if !here.isEmpty {
-                    let again = here.map(retry)
+                    let again = here.map { title in
+                        var again = rule == nil && !repeated ? retry(title).byHand : retry(title)
+                        again["failures"] = failures
+                        return again
+                    }
                     known[path] = again
                     fresh.append(contentsOf: again)
                     continue
                 }
                 var title = PocketTitle(path: path, addedAt: at)
-                title["wish"] = request
-                title["rule"] = mark
+                title["wish"] = ["kind": "library", "path": .string(path)]
+                (title["rule"], title["failures"]) = (mark, failures)
                 known[path] = [title]
                 fresh.append(title)
             case "catalogue":
                 var title = catalogueWaiting(request, at: at)
                 title["wish"] = request
-                title["rule"] = mark
+                (title["rule"], title["failures"]) = (mark, failures)
                 let here = (identity(title).flatMap { same[$0] } ?? []) + (known[title.path] ?? [])
                 if here.contains(where: { $0.state != .failed }) {
                     owned(here)
@@ -630,7 +662,8 @@ public enum PocketNews: Sendable {
             guard alive(title.id) else { throw Gone() }
             if answer["kind"].string == "library" {
                 let path = answer["path"].words
-                if store.titles.contains(where: { $0.id != title.id && $0.path == path && $0.state != .failed }) {
+                if let other = store.titles.first(where: { $0.id != title.id && $0.path == path && $0.state != .failed }) {
+                    if store.title(title.id)?.rule == nil { store.put(other.byHand) }
                     store.remove(title.id)
                     titles = store.titles
                     return nil
@@ -929,12 +962,15 @@ public enum PocketNews: Sendable {
             try await browse(placeholder.path, into: &rows, visited: &visited)
             guard alive(placeholder.id) else { return true }
             var fresh: [PocketTitle] = []
-            var restarted: [PocketTitle] = []
+            var restarted: [PocketTitle] = [], owned: [PocketTitle] = []
             for path in rows.keys.sorted() {
                 let same = store.titles.filter { $0.path == path }
-                if same.contains(where: { $0.state != .failed }) { continue }
+                if same.contains(where: { $0.state != .failed }) {
+                    owned.append(contentsOf: same.filter { $0.rule != nil }.map(\.byHand))
+                    continue
+                }
                 if !same.isEmpty {
-                    restarted.append(contentsOf: same.map(retry))
+                    restarted.append(contentsOf: same.map { retry($0).byHand })
                     continue
                 }
                 var title = PocketTitle(path: path, addedAt: placeholder.addedAt)
@@ -944,7 +980,7 @@ public enum PocketNews: Sendable {
             }
             store.remove(placeholder.id)
             if !fresh.isEmpty { store.put(fresh) }
-            if !restarted.isEmpty { store.put(restarted) }
+            if !restarted.isEmpty || !owned.isEmpty { store.put(restarted + owned) }
             titles = store.titles
             return true
         } catch let error as ApiError where error.isAway {
@@ -1282,6 +1318,7 @@ public enum PocketNews: Sendable {
         ready.reason = nil
         ready["readyAt"] = .string(PocketServer.stamp(now()))
         ready["tries"] = .null
+        ready["failures"] = .null
         ready["renewed"] = .null
         ready["resume"] = .null
         ready["measured"] = .null
@@ -1321,6 +1358,7 @@ public enum PocketNews: Sendable {
         title.state = .failed
         title.reason = reason
         title["failedAt"] = .string(PocketServer.stamp(now()))
+        title["failures"] = .number(Double((title["failures"].int ?? 0) + 1))
         title["resume"] = .null
         received[id] = nil
         active.remove(id)
@@ -1483,7 +1521,10 @@ public enum PocketNews: Sendable {
 
     private func alive(_ id: String) -> Bool { store.title(id) != nil }
 
+    /// Work on a title takes a while, and whose it is may have changed meanwhile.
     private func put(_ title: PocketTitle) {
+        var title = title
+        if let current = store.title(title.id) { (title["rule"], title["seenAt"]) = (current["rule"], current["seenAt"]) }
         store.put(title)
         titles = store.titles
     }

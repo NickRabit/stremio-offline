@@ -950,7 +950,7 @@ export const pl: Catalog = {
   "seriesBulk.next": "Następne odcinki same",
   "seriesBulk.nextHint": "Trzyma w urządzeniu odcinki, które są następne. Obejrzane znikają po dniu.",
   "seriesBulk.nextCount": "Ile naprzód",
-  "seriesBulk.nextFoot": "Nowe odcinki pojawiają się, gdy aplikacja jest otwarta i działa Wi‑Fi. To, co zapiszesz ręcznie, zostaje.",
+  "seriesBulk.nextFoot": "Nowe odcinki pojawiają się, gdy aplikacja jest otwarta, przez dane komórkowe tylko za twoją zgodą. To, co zapiszesz ręcznie, zostaje.",
   "seriesBulk.nextStarted": "Kolejne odcinki będą zapisywać się same. Możesz to zatrzymać w zakładce Pobrane.",
   "tv.seriesBulk.seasonPicker": "Sezon…",
   "tv.seriesBulk.seasonsTitle": "Sezony",

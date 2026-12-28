@@ -110,6 +110,7 @@ public enum Icon: CaseIterable, Sendable {
   case rectangleHorizontal
   case rectangleVertical
   case refreshCw
+  case `repeat`
   case rotateCcw
   case rotateCw
   case search
@@ -244,6 +245,7 @@ public enum Icon: CaseIterable, Sendable {
     case .rectangleHorizontal: return "M 4 5 L 20 5 C 21.1046 5 22 5.8954 22 7 L 22 17 C 22 18.1046 21.1046 19 20 19 L 4 19 C 2.8954 19 2 18.1046 2 17 L 2 7 C 2 5.8954 2.8954 5 4 5 Z"
     case .rectangleVertical: return "M 7 2 L 17 2 C 18.1046 2 19 2.8954 19 4 L 19 20 C 19 21.1046 18.1046 22 17 22 L 7 22 C 5.8954 22 5 21.1046 5 20 L 5 4 C 5 2.8954 5.8954 2 7 2 Z"
     case .refreshCw: return "M 3 12 C 3 7.0294 7.0294 3 12 3 C 14.516 3.0095 16.931 3.9912 18.74 5.74 L 21 8 M 21 3 L 21 8 L 16 8 M 21 12 C 21 16.9706 16.9706 21 12 21 C 9.484 20.9905 7.069 20.0088 5.26 18.26 L 3 16 M 8 16 L 3 16 L 3 21"
+    case .`repeat`: return "M 17 2 L 21 6 L 17 10 M 3 11 L 3 10 C 3 7.7909 4.7909 6 7 6 L 21 6 M 7 22 L 3 18 L 7 14 M 21 13 L 21 14 C 21 16.2091 19.2091 18 17 18 L 3 18"
     case .rotateCcw: return "M 3 12 C 3 16.9706 7.0294 21 12 21 C 16.9706 21 21 16.9706 21 12 C 21 7.0294 16.9706 3 12 3 C 9.484 3.0095 7.069 3.9912 5.26 5.74 L 3 8 M 3 3 L 3 8 L 8 8"
     case .rotateCw: return "M 21 12 C 21 16.9706 16.9706 21 12 21 C 7.0294 21 3 16.9706 3 12 C 3 7.0294 7.0294 3 12 3 C 14.52 3 16.93 4 18.74 5.74 L 21 8 M 21 3 L 21 8 L 16 8"
     case .search: return "M 21 21 L 16.66 16.66 M 3 11 C 3 15.4183 6.5817 19 11 19 C 15.4183 19 19 15.4183 19 11 C 19 6.5817 15.4183 3 11 3 C 6.5817 3 3 6.5817 3 11 Z"

@@ -15,7 +15,8 @@ export type CatalogueKeepRequest = {
   poster?: string;
   background?: string;
 } & ({ sourceId: string; profile?: never } | { profile: KeepProfile; sourceId?: never });
-export type KeepRequest = { kind: "library"; path: string } | CatalogueKeepRequest;
+/** `again` repeats what failed, whoever asked for it first. */
+export type KeepRequest = { kind: "library"; path: string; again?: true } | CatalogueKeepRequest;
 
 /** A show whose next episodes the app keeps in itself, with the rules that choose what the library does not have. */
 export interface PocketShow { id: string; title: string; count: number; profile?: string; poster?: string; background?: string }

@@ -40,9 +40,18 @@ test("GET /api/device-next answers what comes next, with the library's own copy 
       { season: 1, episode: 3, videoId: "tt1:1:3", title: "Episode 3", path: "shows/Show/S01E03.mkv" },
     ],
     watched: [{ season: 1, episode: 1 }],
+    ids: ["tt1", "tmdb:1"],
     profile: { profileId: "best", revision: 7 },
   });
   assert.equal((await (await fetch(`${base}/tt1?count=2&profile=gone`)).json() as { profile?: unknown }).profile, undefined);
+});
+
+test("GET /api/device-next calls nothing watched because a later episode was opened", async (t) => {
+  const progress = { "series:tt1:1:3": { title: "Show", position: 60, duration: 3000, updatedAt: "2026-12-28T10:00:00Z", series: { id: "tt1", season: 1, episode: 3 } } };
+  const base = await mount(t, { data: { progress } as unknown as Partial<UserData> });
+  const answer = await (await fetch(`${base}/tt1?count=1`)).json() as { next: Array<{ episode: number }>; watched: unknown[] };
+  assert.deepEqual(answer.next.map((row) => row.episode), [3]);
+  assert.deepEqual(answer.watched, []);
 });
 
 test("GET /api/device-next needs the right to save to a device and a sensible count", async (t) => {
