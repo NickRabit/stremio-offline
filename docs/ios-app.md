@@ -139,6 +139,17 @@ New in 0.9.24. Both pages have a button with a phone, next to the one that chang
 - A home video no catalogue knows does not come by itself. Save it by hand.
 - While a media server is away, nothing goes. The phone only adds what it learns.
 
+### A trip
+
+New in 0.9.25. Open **Downloads** and choose **Pack for a trip**. Say how many hours you will be away and how much space
+the films may take, and the app offers what you have begun, your favourites and your lists until the hours are full.
+
+- Tick or untick any title before you confirm. What is in the device already counts, too.
+- **Downloads** then shows how much of the trip is ready. Say the day of your return, and it also checks that the app
+  itself will open until then.
+- Nothing goes by itself. After you return, **Remove the trip** clears it in one step, or **Keep in this device** leaves
+  it. What you saved by hand stays either way.
+
 ## Watching without the server
 
 What you saved is a library called **In this device**. It is the first one in **Library**, it
@@ -155,7 +166,7 @@ Offline you see the same pages with only the saved titles in them. Stars, rating
 need the server, so they are not there. The app remembers where you stopped and tells the
 server as soon as it can reach it.
 
-To free some space, choose **Remove from this device** on the title, or select more of them in the
+To free some space, open **Downloads** and choose **Remove watched**. For single titles choose **Remove from this device** on the title, or select more of them in the
 library **In this device**. The files are deleted from the iPhone right away. Nothing changes on
 the server.
 

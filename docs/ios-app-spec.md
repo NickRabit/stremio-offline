@@ -180,7 +180,8 @@ looks the same as online, with only the saved titles in it**, not a separate lis
 ### A library, not a list of downloads
 
 What is in the device is a library of its own, *In this device*, also with the server running. Downloads is only the
-queue: a finished title leaves it, and *Remove unfinished* leaves what is already saved.
+queue: a finished title leaves it, and *Remove unfinished* leaves what is already saved. *Remove watched* takes out, after
+one question, every saved title that was played to its end, here or anywhere else the server knows of.
 
 - It is the first library in Library, a row on Home, an answer of the search and the first source on the page of a title
   that is here, so *Play* takes the copy in the device.
@@ -192,8 +193,9 @@ queue: a finished title leaves it, and *Remove unfinished* leaves what is alread
 - What was watched without a server is sent by itself once it answers. Nobody has to open anything, and a film that
   plays goes on.
 - When the server goes away while the app is open, *Watch offline* takes the place of the server's state in the top bar.
-  A change of the connection, such as airplane mode, is noticed at once, a server that fell silent within about half a
-  minute. The app does not switch by itself. A page that takes long to open offers it as well.
+  A change of the connection, such as airplane mode, is noticed at once. A page that finds no server tells the app, which
+  asks for the server itself, so *Watch offline* is there within a few seconds. An answer of a proxy without the server
+  behind it, or the sign-in page of a hotel, counts as no server and never signs anybody out. The app does not switch by itself. A page that takes long to open offers it as well.
 - A start opens the saved films by itself after two seconds without any answer. A server that did answer and is only
   slow gets ten seconds more, and then *Back to the server* is there at once.
 - Posters show a mark when the title is in the device (`HereMark`). A title is recognised by its catalogue id, and one
@@ -228,7 +230,7 @@ rules are chosen instead. A torrent has to
 be in the server's library first. A show from a catalogue is limited by the right to save to a device, as a film is.
 
 Only the account used last opens without a server, and child accounts cannot save, as before.
-Not in it yet: rules for folders, trips, smaller copies, and removal
+Not in it yet: rules for folders, smaller copies, and removal
 after a right was taken away.
 
 ### The next episodes of a show
