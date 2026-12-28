@@ -475,7 +475,7 @@ export function LibraryTitleDetail({ identityKey, backdropKey, title, poster, on
   const releaseHeight = releaseText ? /\b(2160|1440|1080|720|576|480)[pi]\b/i.exec(releaseText)?.[1] ?? (/\b4k\b|\buhd\b/i.test(releaseText) ? "2160" : undefined) : undefined;
   const addonQuality = shown && (shown.addonName || shown.addonKey) ? streamBadge(shown) : "";
   const subtitleNames = shown ? (shown.subtitleLanguages ?? []).map((code) => languageName(code)).filter(Boolean) : [];
-  const addonSubtitleCount = shown?.subtitles?.length ?? 0;
+  const addonSubtitleCount = shown?.subtitles?.filter((subtitle) => !subtitle.embedded).length ?? 0;
   const fromFileTag = <span className="tag verified" title={t("detail.tech.fromFileHint")}><Check aria-hidden="true"/>{t("detail.tech.fromFile")}</span>;
   const fileName = shown?.behaviorHints?.filename;
   const placeName = shown ? sourcePlace(shown) : "";

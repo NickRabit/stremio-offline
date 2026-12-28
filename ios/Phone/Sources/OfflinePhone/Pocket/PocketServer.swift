@@ -60,7 +60,7 @@ public final class PocketServer: @unchecked Sendable {
         let parts = Array(request.parts.dropFirst())
         let rest = Array(parts.dropFirst())
         switch (request.method, parts.first ?? "") {
-        case ("GET", "status"): return .json(["status": "ok", "version": .string(version), "restricted": false, "secure": false, "searchEverywhere": false, "internet": "online"])
+        case ("GET", "status"): return .json(["status": "ok", "version": .string(version), "restricted": false, "secure": false, "searchEverywhere": true, "internet": "online"])
         case ("GET", "auth") where rest == ["me"]: return .json(account)
         case ("GET", "settings"): return .json(store.read("settings"))
         case ("GET", "network"): return .json(["away": false])
@@ -76,7 +76,6 @@ public final class PocketServer: @unchecked Sendable {
         case (_, "library"): return library(request, rest)
         case ("POST", "playback") where rest.isEmpty: return play(request)
         case (_, "playback"): return request.method == "GET" && rest.last != "preview" ? .missing : .done
-        case ("POST", "inspect"): return inspect(request)
         case ("GET", "media"): return media(rest)
         case ("GET", "subtitle"): return subtitle(rest)
         case (_, "progress"): return progress(request, rest)
@@ -271,17 +270,6 @@ public final class PocketServer: @unchecked Sendable {
         return FileManager.default.fileExists(atPath: file.path(percentEncoded: false)) ? .file(file, "image/jpeg") : .missing
     }
 
-    /// The picture, sound and subtitles of the kept file, as the server found them when it was made.
-    private func inspect(_ request: PocketRequest) -> PocketAnswer {
-        guard let title = store.ready.first(where: { $0.id == request.body["sourceId"].string }) else { return .missing }
-        let made = title["playback"]
-        let texts = title["subtitles"].items.filter { $0["file"].text?.hasPrefix("text-") == true }.enumerated().map { at, one -> JSON in
-            ["index": .number(Double(at)), "codec": "webvtt", "language": one["lang"], "forced": .bool(one["forced"].isTrue)]
-        }
-        return .json(["duration": made["duration"], "video": made["video"].text.map { ["codec": .string($0)] } ?? .null,
-                      "audioTracks": .array(made["audioTracks"].items), "subtitleTracks": .array(texts)])
-    }
-
     static func pictureFile(_ number: Int) -> String { "picture-\(number)" }
     static func pictureAddress(_ id: String, _ number: Int) -> String { "/api/library/thumb?kept=\(id)-\(number)" }
 
@@ -289,6 +277,8 @@ public final class PocketServer: @unchecked Sendable {
 
     private func source(_ title: PocketTitle) -> JSON {
         var row = title["source"].with("sourceId", .string(title.id)).with("playable", true)
+        let inside = title["subtitles"].items.filter { $0["file"].text?.hasPrefix("text-") == true }
+        row = row.with("subtitleLanguages", .array(inside.map { $0["lang"] }))
         row = row.with("subtitles", .array(title["subtitles"].items.enumerated().map { at, one in
             let id = "\(title.id)-\(at)"
             var subtitle: JSON = ["subtitleId": .string(id), "id": .string(id), "url": .string("/api/subtitle/" + id), "lang": one["lang"]]
@@ -297,7 +287,15 @@ public final class PocketServer: @unchecked Sendable {
             if one["forced"].isTrue { subtitle = subtitle.with("forced", true) }
             return subtitle
         }))
-        return row
+        // The kept file may be another than the source it was made from, so what was known of that one gives way.
+        let made = title["playback"], sound = made["audioTracks"].items
+        let first = sound.first { $0["index"].int == made["audioTrack"].int } ?? sound.first
+        let known: (String) -> JSON = { ["h264", "hevc", "av1", "aac", "ac3", "eac3", "mp3", "flac", "opus", "dts", "truehd"].contains($0) ? .string($0) : .null }
+        row = row.with("videoFacts", title["picture"].isObject ? title["picture"] : ["codec": known(made["video"].words)])
+        guard let first else { return row }
+        row = row.with("audioFacts", ["codec": known(first["codec"].text ?? made["audio"].words), "channels": first["channels"]])
+        let spoken = sound.compactMap { $0["language"].text }
+        return spoken.isEmpty ? row : row.with("audioLanguages", .array(spoken.map(JSON.string))).with("audioLanguagesGuessed", .null)
     }
 
     private func play(_ request: PocketRequest) -> PocketAnswer {

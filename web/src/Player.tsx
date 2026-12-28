@@ -894,7 +894,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         : currentAutoSync?.state === "unsure" ? t("player.subtitleSyncUnsure")
           : null;
 
-  const styledTrack = !wantsStyled || !session ? null
+  const styledTrack = !wantsStyled || !session || withoutServer || inDevice(session.id) ? null
     : session.sidecarUrl
       ? session.styled && {
         key: `${session.id}:${session.subtitleTrack}`,
@@ -3347,7 +3347,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       </div>}
       <div className="timeline">
         <span>{fmt(position)}</span>
-        <TimelineBar sessionId={session?.id} chapters={chapters} segments={segments} value={Math.min(position, seekable)} max={seekable}
+        <TimelineBar sessionId={withoutServer || inDevice(session?.id) ? undefined : session?.id} chapters={chapters} segments={segments} value={Math.min(position, seekable)} max={seekable}
           onScrub={(next) => { revealControls(); setScrub(next); }}
           onSeek={(next) => void goTo(next)}
           onReveal={revealControls} />
@@ -3433,7 +3433,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
               {SPEEDS.map((value) => <option key={value} value={value}>{value === 1 ? t("player.speedNormal") : formatSpeed(value)}</option>)}
             </select>
           </label>
-          {session && !withoutServer && <label className="track-picker" title={t("player.quality")}>
+          {session && !withoutServer && !inDevice(session.id) && <label className="track-picker" title={t("player.quality")}>
             <SlidersHorizontal />
             <select aria-label={t("player.quality")} value={session.quality ?? "original"}
               onChange={(event) => changeQuality(event.target.value === "original" ? null : Number(event.target.value))}>

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
 import { DEVICE_ROOT, deviceShelf, inDevice, keptSubtitle, serverPath } from "./device-library";
-import { deviceMembers, searchDevice, withDevice } from "./device-search";
+import { deviceMembers, searchDevice, searchService, withDevice } from "./device-search";
 import { folderLevels, foldersBelow, foldersTo, parentFolder } from "./library-levels";
 import { libraryOfPath, libraryRightsOf } from "./library-rights";
 import { tvRequest } from "./live-tv";
-import { listenToPocket, pocketSaveAction, pocketTitles } from "./pocket";
+import { listenToPocket, pocketSaveAction, pocketTitles, stillHere } from "./pocket";
 import { pickDefaultStream } from "./streams";
 import type { LibraryView, SearchClusterView, SearchSnapshot, Stream } from "./types";
 import { scopeOf } from "./views";
@@ -108,6 +108,21 @@ describe("the device as a library", () => {
     expect(serverPath(film)).toBe("Films/A/Arrival.mp4");
   });
 
+  it("lets go of a copy that was removed, and never of the server's own", () => {
+    const here = { sourceId: `${DEVICE_ROOT}/1`, localPath: film, playable: true, kind: "library" } as Stream;
+    expect(stillHere(here)).toBe(true);
+    say([{ id: "1", path: "Films/A/Arrival.mp4", state: "ready", name: "Arrival", received: 0 }]);
+    expect(stillHere(here)).toBe(true);
+    say([]);
+    expect(stillHere(here)).toBe(false);
+    expect(stillHere({ ...here, sourceId: "s", localPath: "Films/A/Arrival.mp4" })).toBe(true);
+  });
+
+  it("knows its own paths by their beginning", () => {
+    expect(inDevice(`file:${film}`)).toBe(true);
+    expect(inDevice(`Films/${DEVICE_ROOT}/Arrival.mkv`)).toBe(false);
+  });
+
   it("plays the copy of this device by itself, and names the title to a television", () => {
     const here = { sourceId: `${DEVICE_ROOT}/1`, localPath: film, playable: true, kind: "library", stableKey: "f:1" } as Stream;
     const addon = { sourceId: "a", playable: true, kind: "direct", stableKey: "a:1", rules: { r: { status: "meets" } } } as unknown as Stream;
@@ -136,6 +151,19 @@ describe("search", () => {
     expect(alone.order).toEqual([`device:${film}`, "k"]);
     expect(deviceMembers(found, `device:${film}`)?.canonical).toMatchObject({ type: "movie", id: "tt1" });
     expect(deviceMembers(found, "m")).toBeUndefined();
+  });
+
+  it("is answered from the device alone when no server is there, and opens the library", async () => {
+    vi.stubGlobal("location", { protocol: "pocket:", href: "pocket://phone/", origin: "pocket://phone" });
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage: () => undefined } } } });
+    fetching.mockImplementation(async () => new Response(JSON.stringify({ path: "", items: [{ ...item, path: "Films/A/Arrival.mp4" }], total: 1 })));
+    const started = await searchService().searchEverywhereStart({ query: "prich", kind: "all", sources: [], slotId: "s", generation: 1 });
+    expect(String(fetching.mock.calls[0]![0])).toBe("/api/library/browse?query=prich&limit=60&flat=1");
+    expect(started.snapshot).toMatchObject({ state: "complete", clusters: [{ title: "Příchozí", hasLocal: true }] });
+    const page = await searchService().searchEverywhereMembers(started.id, started.snapshot.clusters[0]!.primaryMemberKey);
+    expect(page.canonical).toBeUndefined();
+    expect(page.members[0]!.locator).toMatchObject({ kind: "local", key: "Films/A/Arrival.mp4" });
+    expect(await searchService().searchEverywherePoll(started.id, 1)).toEqual({ changed: false, revision: 1 });
   });
 
   it("opens an unknown file where it lies", async () => {

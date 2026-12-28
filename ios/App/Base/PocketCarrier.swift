@@ -1,6 +1,7 @@
 import AVFoundation
 import Foundation
 import Network
+import OfflineCore
 import OfflinePhone
 
 /// Hands the files over to the system, which goes on carrying them while the app sleeps.
@@ -106,7 +107,21 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
         let tracks = (try? await asset.loadTracks(withMediaType: .subtitle)) ?? []
         // A long film takes seconds to go through.
         let texts = await Task.detached { tracks.map { cues(asset, $0) } }.value
-        return PocketLook(playable: true, duration: duration, texts: texts)
+        return PocketLook(playable: true, duration: duration, texts: texts, picture: await picture(asset))
+    }
+
+    private static func picture(_ asset: AVAsset) async -> JSON {
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first, let size = try? await track.load(.naturalSize) else { return .null }
+        let kind = (try? await track.load(.formatDescriptions))?.first.map(CMFormatDescriptionGetMediaSubType)
+        let vision = kind.map { [kCMVideoCodecType_DolbyVisionHEVC, FourCharCode(0x64766865)].contains($0) } == true
+        let hdr = (try? await track.load(.mediaCharacteristics))?.contains(.containsHDRVideo) == true
+        let codec: JSON = switch kind {
+        case kCMVideoCodecType_H264, FourCharCode(0x61766333): "h264"
+        case kCMVideoCodecType_HEVC, FourCharCode(0x68657631), kCMVideoCodecType_DolbyVisionHEVC, FourCharCode(0x64766865): "hevc"
+        case kCMVideoCodecType_AV1: "av1"
+        default: .null
+        }
+        return ["heightPixels": .number(abs(size.height)), "codec": codec, "range": vision ? "dolbyVision" : hdr ? "hdr" : .null]
     }
 
     private nonisolated static func cues(_ asset: AVAsset, _ track: AVAssetTrack) -> [PocketCue] {

@@ -1,7 +1,7 @@
-import { DEVICE_ROOT, deviceAnswers, devicePath } from "./device-library";
+import { DEVICE_ROOT, deviceAnswers, withoutServer } from "./device-library";
 import { api } from "./api";
 import { t } from "./i18n";
-import type { BrowseItem, SearchClusterView, SearchKindFilter, SearchMemberPage, SearchSnapshot } from "./types";
+import type { BrowseItem, SearchClusterView, SearchKindFilter, SearchMemberPage, SearchSnapshot, SearchStartBody } from "./types";
 
 type Found = Extract<BrowseItem, { kind: "file" | "folder" }>;
 const LIMIT = 60;
@@ -13,8 +13,8 @@ const keyOf = (item: Found) => `device:${item.path}`;
 
 /** What the words name among the films in this device. The answer needs no server. */
 export async function searchDevice(query: string, kind: SearchKindFilter): Promise<Found[]> {
-  if (!deviceAnswers()) return [];
-  const page = await api.browse({ path: DEVICE_ROOT, query, limit: LIMIT }).catch(() => undefined);
+  if (!deviceAnswers() && !withoutServer()) return [];
+  const page = await api.browse({ path: withoutServer() ? "" : DEVICE_ROOT, query, limit: LIMIT, flat: withoutServer() }).catch(() => undefined);
   return (page?.items ?? []).filter((item): item is Found => item.kind === "file" || item.kind === "folder")
     .filter((item) => kind === "all" || kindOf(item) === kind || kind === "series" && kindOf(item) === "episode");
 }
@@ -57,11 +57,11 @@ export function deviceMembers(found: readonly Found[], memberKey: string): Searc
   const whole = kindOf(item) === "movie" || kindOf(item) === "series";
   return {
     clusterKey: memberKey, truncated: false,
-    ...(whole && item.titleType && item.titleId ? {
+    ...(whole && !withoutServer() && item.titleType && item.titleId ? {
       canonical: { type: item.titleType, id: item.titleId, name: nameOf(item), ...(item.poster ? { poster: item.poster } : {}) },
     } : {}),
     members: [{
-      memberKey, sourceId: devicePath(""), sourceClass: "local", sourceLabel: t("downloads.section.pocket"),
+      memberKey, sourceId: DEVICE_ROOT, sourceClass: "local", sourceLabel: t("downloads.section.pocket"),
       kind: kindOf(item), title: nameOf(item),
       ...(item.kind === "file" && item.season != null ? { season: item.season } : {}),
       ...(item.kind === "file" && item.episode != null ? { episode: item.episode } : {}),
@@ -69,3 +69,22 @@ export function deviceMembers(found: readonly Found[], memberKey: string): Searc
     }],
   };
 }
+
+export const emptySnapshot = (): SearchSnapshot => ({ revision: 1, state: "complete", sources: [], clusters: [], unidentified: [], aliases: [], limitReached: false });
+
+/** The search of the app's own pages: the films in the device are all there is, and one answer is the whole of it. */
+let answered: Found[] = [];
+const alone = {
+  searchPreferences: async () => ({ liveSearch: true }),
+  searchEverywhereStart: async (body: SearchStartBody, _signal?: AbortSignal) => {
+    answered = await searchDevice(body.query, body.kind);
+    return { id: DEVICE_ROOT, snapshot: withDevice(emptySnapshot(), [], answered).snapshot };
+  },
+  searchEverywherePoll: async (_id: string, revision: number, _signal?: AbortSignal) => ({ changed: false as const, revision }),
+  searchEverywherePage: async (_id: string) => ({ revision: 1 }),
+  searchEverywhereRetry: async (_id: string, _sourceId: string) => ({ revision: 1 }),
+  searchEverywhereMembers: async (_id: string, memberKey: string, _from = 0): Promise<SearchMemberPage> =>
+    deviceMembers(answered, memberKey) ?? { clusterKey: memberKey, truncated: false, members: [] },
+  searchEverywhereDelete: (_id: string) => undefined,
+};
+export const searchService = () => withoutServer() ? alone : api;

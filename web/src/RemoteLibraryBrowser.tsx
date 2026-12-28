@@ -2424,7 +2424,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
           </nav>
           <div className="browse-tools">
             <div className={`fold browse-fold${compact ? " closed" : ""}`}><div className="browse-fold-inner">
-              {!detail && <div className="search-input"><Search/><input value={searchInput} aria-label={t("library.filter")} placeholder={t("library.filterPlaceholder")} onChange={(event) => setSearchInput(event.target.value)}/></div>}
+              {!detail && <div className="search-input"><Search/><input autoCorrect="off" value={searchInput} aria-label={t("library.filter")} placeholder={t("library.filterPlaceholder")} onChange={(event) => setSearchInput(event.target.value)}/></div>}
               {!detail && <select aria-label={t("common.sorting")} value={sort} onChange={(event) => changeSort(event.target.value as RemoteItemSort)}>
                 {memberMediaServerSorts(selected.provider).map((value) => <option key={value} value={value}>{t(SORT_LABEL[value])}</option>)}
               </select>}

@@ -578,7 +578,7 @@ export function Downloads({ jobs, known = true, failed = false, deviceTransfers:
       <div className="dl-toolbar">
         <label className="dl-search">
           <Search aria-hidden="true"/>
-          <input aria-label={t("downloads.search")} placeholder={t("downloads.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)}/>
+          <input autoCorrect="off" aria-label={t("downloads.search")} placeholder={t("downloads.searchPlaceholder")} value={query} onChange={(event) => setQuery(event.target.value)}/>
         </label>
         <button type="button" className="dl-more-filters" aria-expanded={filtersOpen} onClick={() => setFiltersOpen((open) => !open)}>
           {t("downloads.moreFilters")}{activeFilterCount > 0 && <span>{activeFilterCount}</span>}<ChevronDown aria-hidden="true"/>

@@ -486,7 +486,8 @@ export const api = {
   localStreams: async (type: string, id: string, signal?: AbortSignal): Promise<Stream[]> => {
     const asked = request<Stream[]>(`/api/local-streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal });
     if (!deviceAnswers()) return asked;
-    const here = deviceCopies(type, id).then((copies) => copies.map(namedDevice));
+    asked.catch(() => undefined);
+    const here = api.deviceStreams(type, id);
     try {
       return [...await here, ...await asked];
     } catch (error) {
@@ -495,6 +496,7 @@ export const api = {
       return copies;
     }
   },
+  deviceStreams: async (type: string, id: string): Promise<Stream[]> => (await deviceCopies(type, id)).map(namedDevice),
   subtitles: (type: string, id: string, signal?: AbortSignal) => request<Subtitle[]>(`/api/subtitles/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal }),
   /** `active` answers with the running jobs alone, without building the finished history. */
   downloads: (timeoutMs?: number, active = false) => request<DownloadSnapshot>(`/api/downloads${active ? "?active=1" : ""}`, { timeoutMs }),
@@ -807,7 +809,7 @@ export const api = {
   browseGrants: (path = "") => request<GrantBrowse>(`/api/libraries/browse?${q({ path: path || undefined })}`),
   previewLibrary: (body: { root: string; type: LibraryType }) =>
     request<LibraryEstimate>("/api/libraries/preview", { method: "POST", body: JSON.stringify(body) }),
-  browse: (options: { path?: string; query?: string; skip?: number; limit?: number; sort?: string; order?: string; seed?: string; favorites?: boolean; unconfirmed?: boolean; status?: TitleStatus; prewarm?: boolean; groupSeries?: boolean; series?: number }) =>
+  browse: (options: { path?: string; query?: string; skip?: number; limit?: number; sort?: string; order?: string; seed?: string; favorites?: boolean; unconfirmed?: boolean; status?: TitleStatus; prewarm?: boolean; groupSeries?: boolean; series?: number; flat?: boolean }) =>
     request<BrowseResult>(`/api/library/browse?${q({
       path: options.path || undefined, query: options.query || undefined,
       skip: options.skip || undefined, limit: options.limit ?? 60,
@@ -815,7 +817,7 @@ export const api = {
       favorites: options.favorites ? 1 : undefined,
       unconfirmed: options.unconfirmed ? 1 : undefined,
       status: options.status,
-      prewarm: options.prewarm ? 1 : undefined,
+      flat: options.flat ? 1 : undefined, prewarm: options.prewarm ? 1 : undefined,
       groupSeries: options.groupSeries ? 1 : undefined,
       series: options.series,
     })}`),

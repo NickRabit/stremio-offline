@@ -1,4 +1,5 @@
 import Foundation
+import OfflineCore
 
 public struct PocketCue: Equatable, Sendable {
     public let start: Double
@@ -14,9 +15,11 @@ public struct PocketLook: Equatable, Sendable {
     public let playable: Bool
     public let duration: Double
     public let texts: [[PocketCue]]
+    /// The picture in the words of the server: `heightPixels`, `codec` and `range`.
+    public let picture: JSON
 
-    public init(playable: Bool, duration: Double, texts: [[PocketCue]]) {
-        (self.playable, self.duration, self.texts) = (playable, duration, texts)
+    public init(playable: Bool, duration: Double, texts: [[PocketCue]], picture: JSON = .null) {
+        (self.playable, self.duration, self.texts, self.picture) = (playable, duration, texts, picture)
     }
 }
 

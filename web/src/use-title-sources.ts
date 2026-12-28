@@ -1,7 +1,8 @@
-import { useCallback, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { api } from "./api";
 import { report } from "./diagnostics";
 import { freshPrefetch } from "./next-prefetch";
+import { stillHere, useHere } from "./pocket";
 import { isLocalStream } from "./streams";
 import type { Stream, Subtitle } from "./types";
 
@@ -85,6 +86,9 @@ export function useTitleSources(options: TitleSourcesOptions): TitleSources {
   const resetEpisode = useCallback(() => {
     setStreams([]); setLocalStreams([]); setLocalLoading(false); setSubtitles([]); setPendingSources(0);
   }, []);
+
+  const here = useHere();
+  useEffect(() => { setLocalStreams((current) => current.every(stillHere) ? current : current.filter(stillHere)); }, [here]);
 
   /** One addon's answer, with a failure turned into nothing. */
   const loadStreamPart = useCallback(async (type: string, id: string, source: { key: string; name: string }, onFailed?: () => void) => {

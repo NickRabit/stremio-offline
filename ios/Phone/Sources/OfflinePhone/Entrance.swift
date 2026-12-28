@@ -46,7 +46,7 @@ public protocol Choices {
     private func pocketSession(_ client: Client) async -> Session? {
         guard let account = choices["pocket"], let keeper = keeper(client, account), !keeper.store.ready.isEmpty else { return nil }
         let known = Account(keeper.store.read("account").with("role", "user").with("canSwitch", false))
-        let session = Session(client, known, texts, serverInfo: ServerInfo(away: true), keeper: keeper, pocket: true)
+        let session = Session(client, known, texts, serverInfo: ServerInfo(searchesEverywhere: true, away: true), keeper: keeper, pocket: true)
         await session.readPreferences()
         return session
     }

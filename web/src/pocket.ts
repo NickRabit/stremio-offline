@@ -1,7 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { askConfirm } from "./confirm-dialog";
 import { insideApp, tellApp, type CatalogueKeepRequest, type KeepProfile, type KeepRequest } from "./embedded";
-import { deviceAnswers, serverPath } from "./device-library";
+import { deviceAnswers, isDeviceStream, serverPath } from "./device-library";
+import type { Stream } from "./types";
 import { t } from "./i18n";
 
 /** A film or an episode the phone app keeps in itself, to be played without the server. */
@@ -133,6 +134,14 @@ export const isKept = (titles: readonly PocketTitle[] | null, target: PocketTarg
 
 /** Whether the server's file has a copy in this device that the open page can play. */
 export const isHere = (path: string): boolean => deviceAnswers() && pocketTitleOf(titles, { path })?.state === "ready";
+
+/** Changes when a film comes into the device or leaves it, for the rows an open page has read already. */
+export const useHere = (): string => {
+  const kept = usePocket();
+  return deviceAnswers() ? (kept ?? []).filter((title) => title.state === "ready").map((title) => title.id).join() : "";
+};
+/** A row of the server, or one of a film that has not been removed from the device since. */
+export const stillHere = (stream: Stream): boolean => !titles || !isDeviceStream(stream) || isHere(stream.localPath ?? "");
 
 const titlesOf = (titles: readonly PocketTitle[], target: PocketTarget): PocketTitle[] => {
   if ("path" in target && target.files !== undefined) {

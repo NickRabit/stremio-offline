@@ -31,7 +31,7 @@ import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 import { titleActions, type StatusControl } from "./title-actions";
 import { useTitleStatus } from "./title-status";
 import { devicePath, inDevice } from "./device-library";
-import { isHere, type PocketTarget } from "./pocket";
+import { isHere, stillHere, useHere, type PocketTarget } from "./pocket";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import type { LibraryDeleteTarget } from "./library-delete";
 import type { BrowseFile, BrowseFolder, CatalogueBulkRequest, IdentityPreview, SourceProfile, Stream, Trailer, Video } from "./types";
@@ -264,12 +264,13 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
           if (known) enough = window.setTimeout(() => { if (live()) { setSources([known]); setShownFirst(known); } }, COPIES_WAIT_MS);
           let copies: Stream[] = [];
           try {
+            // The copy in this device needs no server, not even for its name.
+            if (isHere(item.path)) copies = [{ ...await api.librarySource(devicePath(item.path), controller.signal), localPath: devicePath(item.path) }];
             const preview = await api.libraryIdentity(item.path, controller.signal);
             if (!live()) return;
             setIdentity(preview);
             const id = preview.bound ? episodeId(preview, item) : null;
             if (id) copies = await api.localStreams(preview.bound!.type, id, controller.signal);
-            else if (isHere(item.path)) copies = [{ ...await api.librarySource(devicePath(item.path), controller.signal), localPath: devicePath(item.path) }];
           } catch { /* the extra copies are best effort; the exact file still plays */ }
           window.clearTimeout(enough);
           if (!live()) return;
@@ -303,6 +304,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     void run();
     return () => { window.clearTimeout(enough); controller.abort(); if (epoch.current === mine) epoch.current += 1; };
   }, [item.path, nonce]);
+  const here = useHere();
+  useEffect(() => { setSources((current) => current?.every(stillHere) === false ? current.filter(stillHere) : current); }, [here]);
 
   const selectedPath = owner?.kind === "file" ? owner.path : undefined;
   const selectedRemote = owner?.kind === "remote" ? owner.item : null;

@@ -1094,6 +1094,7 @@ public enum PocketNews: Sendable {
         }
         ready["subtitles"] = .array(ready["subtitles"].items + texts)
         ready["duration"] = .number(found.duration)
+        ready["picture"] = found.picture
         ready.state = .ready
         ready.reason = nil
         ready["readyAt"] = .string(PocketServer.stamp(now()))

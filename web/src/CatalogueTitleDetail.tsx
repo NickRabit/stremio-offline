@@ -19,6 +19,8 @@ import { useCatalogueStills } from "./title-enrichment";
 import { useLibrarySources } from "./library-sources";
 import { useSeasonFacts, useSeasonPosters, videoKey } from "./season-facts";
 import { titleLanguage } from "./languages";
+import { isDeviceStream } from "./device-library";
+import { useHere } from "./pocket";
 import { arrangeStreams, catalogSourceRows, compareRuleRank, homeFallback, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId, type StreamOrder } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
@@ -378,6 +380,18 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
       .finally(() => { if (!controller.signal.aborted) setLocalReading(false); });
     return () => controller.abort();
   }, [type, streamId, waitingEpisode]);
+  const here = useHere();
+  const hereRead = useRef(here);
+  useEffect(() => {
+    if (hereRead.current === here) return;
+    hereRead.current = here;
+    if (waitingEpisode) return;
+    let live = true;
+    void api.deviceStreams(type, streamId).then((found) => {
+      if (live) setLocal((current) => [...found, ...current.filter((stream) => !isDeviceStream(stream))]);
+    });
+    return () => { live = false; };
+  }, [here]);
 
   // The catalogue's own order over the same rows: own copies first, then the addon rows by the
   // viewer's language, their addon order and size; torrents only where a debrid service plays them.

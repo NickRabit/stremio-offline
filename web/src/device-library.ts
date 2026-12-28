@@ -17,7 +17,11 @@ const bridge = () => typeof window === "undefined" ? undefined : (window as Devi
 /** Whether the app answers for its films while the server's own pages are open. */
 export const deviceAnswers = (): boolean => bridge() !== undefined;
 
-export const inDevice = (words: string | null | undefined): boolean => words?.includes(DEVICE_ROOT) === true;
+/** Whether a path, an identifier or a key of a row belongs to the device. */
+export const inDevice = (words: string | null | undefined): boolean => words !== null && words !== undefined
+  && (words.startsWith(DEVICE_ROOT) || words.startsWith(`file:${DEVICE_ROOT}`) || words.startsWith(`local:${DEVICE_ROOT}`));
+/** The app's own pages, open while no server answers. Everything they ask goes to the app and needs no mark. */
+export const withoutServer = (): boolean => typeof location !== "undefined" && location.protocol === "pocket:";
 export const devicePath = (path: string): string => path ? `${DEVICE_ROOT}/${path}` : DEVICE_ROOT;
 /** The same file by the path the server and the list of kept titles know it by. */
 export const serverPath = (path: string): string =>
@@ -26,7 +30,7 @@ export const serverPath = (path: string): string =>
 export const isDeviceStream = (stream: Stream): boolean => inDevice(stream.localPath) || inDevice(stream.sourceId);
 
 export const forDevice = (url: string, body?: unknown): boolean =>
-  deviceAnswers() && (inDevice(url) || typeof body === "string" && inDevice(body));
+  deviceAnswers() && (url.includes(DEVICE_ROOT) || typeof body === "string" && body.includes(DEVICE_ROOT));
 
 /** The app's answer in the shape of a server's, so that everything after it is the same. */
 export async function askDevice(url: string, init: { method?: string; body?: unknown } = {}): Promise<Response> {
@@ -66,7 +70,7 @@ export async function keptSubtitle(address: string): Promise<string | undefined>
   const asked = new URL(address, window.location.href).searchParams;
   const said = (name: string) => asked.has(name) ? { [name]: Number(asked.get(name)) } : {};
   try {
-    const response = await (inDevice(address) ? askDevice(address) : fetch(address));
+    const response = await (forDevice(address) ? askDevice(address) : fetch(address));
     return response.ok ? transformVtt(await response.text(), { ...said("offset"), ...said("delay"), ...said("sync"), ...said("stretch") }) : undefined;
   } catch { return undefined; }
 }
