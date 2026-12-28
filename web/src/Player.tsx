@@ -99,7 +99,7 @@ export interface PlayerSources {
 }
 
 interface Props { /** The title a television is asked for; a library file or a media-server version names itself. */
-  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; audioLanguage: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; pocketTarget?: PocketTarget; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
+  tvTitle?: LiveTitle | null; previousTitle?: string; onPrevious?: () => Promise<boolean>; nextTitle?: string; nextBusy?: boolean; onNext?: () => Promise<boolean>; autoNext?: boolean; open: boolean; title: string; stream: Stream | null; subtitles: Subtitle[]; subtitleLanguage: string; secondSubtitleLanguage?: string; subtitleMenuPreferredOnly?: boolean; subtitleAutoSync?: boolean; styledSubtitles?: boolean; audioLanguage: string; secondAudioLanguage?: string; onPreferences?: (preferences: { audioLanguage?: string; subtitleLanguage?: string | null }) => void; progressKey?: string; progressPoster?: string; progressAddonKey?: string; favorite?: boolean; fromBeginning?: boolean; onToggleFavorite?: () => void; onDownload: () => Promise<boolean>; onSaveElsewhere?: () => void; onDeviceDownload: () => Promise<boolean>; pocketTarget?: PocketTarget; onProgressSaved?: (key: string) => void; onClose: () => void; upNextAt?: UpNextAt; skipSegmentsAuto?: boolean; skipBackSubtitles?: boolean; stillWatching?: StillWatching; shuffle?: boolean;
   /** The catalogue title on screen (`series:tt…:1:2`) when the progress key names a library file instead. */
   catalogueKey?: string;
   /** The playing title's sources; absent for a place that offers none at all. */
@@ -285,7 +285,7 @@ const addonSubtitleLabels = (subtitles: Subtitle[]) => {
 const addonSubtitleLabel = (subtitle: Subtitle) =>
   `${t(subtitle.embedded ? "player.embedded" : "player.fromAddon")} · ${trackLanguage(subtitle.lang)}${subtitle.addonName ? ` · ${subtitle.addonName}` : ""}`;
 
-export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, styledSubtitles = false, audioLanguage, onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, pocketTarget, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
+export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious, nextTitle: ownNextTitle, nextBusy, onNext: ownNext, autoNext: ownAutoNext, open, title, stream, subtitles, subtitleLanguage, secondSubtitleLanguage = "en", subtitleMenuPreferredOnly = false, subtitleAutoSync = false, styledSubtitles = false, audioLanguage, secondAudioLanguage = "en", onPreferences, progressKey, progressPoster, progressAddonKey, favorite, fromBeginning = false, onToggleFavorite, onDownload, onSaveElsewhere, onDeviceDownload, pocketTarget, onProgressSaved, onClose, sources, startAtSeconds, sourceProfiles = null, defaultSort, homeSort, upNextAt, skipSegmentsAuto: ownSkipSegments = false, skipBackSubtitles = false, stillWatching, shuffle = false, catalogueKey, subtitleStyle, subtitleStyleHdr }: Props) {
   const { child, pocket: withoutServer = false } = useChildMode();
   const pocket = usePocket();
   // Subscribes the whole overlay to the language, so a switch behind it redraws every label.
@@ -621,6 +621,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
    *  then starts there too, not at zero. */
   const directStartRef = useRef(0);
   const lostRecoveredRef = useRef(false);
+  /** Where an online film went on after a recovery; another is allowed only once it has played on. */
+  const lostRecoveredAtRef = useRef<number | null>(null);
   const lostWhilePausedRef = useRef(false);
   /** Writes the title's position now. A media-server version without a title reports its own. */
   const saveNowRef = useRef<() => Promise<void>>(async () => undefined);
@@ -1203,7 +1205,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (first || audio.length !== before?.audioTracks.length || subtitles.length !== before.subtitleTracks.length) {
       const kept = onlineChoiceRef.current;
       const own = pickOnlineTracks(audio, audioTrack, subtitles, {
-        audio: audioPreferenceRef.current, understood: startUnderstoodRef.current,
+        audio: audioPreferenceRef.current, secondAudio: secondAudioLanguage, understood: startUnderstoodRef.current,
         subtitles: subtitlePreferenceRef.current, secondSubtitles: secondSubtitleLanguage,
         addonLanguages: addonSubtitles.flatMap((item) => item.lang ?? []),
       });
@@ -2979,7 +2981,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     // One switch at a time, and the row already on screen is not a switch at all.
     if (!sources || sourceBusy !== null || isPlayingRow(next)) return;
     // Before anything plays there is no position yet, only the one the start was asked for.
-    const at = sessionRef.current ? (duration > 0 && timeRef.current > duration ? 0 : timeRef.current) : intendedStartRef.current;
+    const at = sessionRef.current ? directStartRef.current || (duration > 0 && timeRef.current > duration ? 0 : timeRef.current) : intendedStartRef.current;
     if (party) partyAccount.alias(tvRequest(next, tvTitle)?.title);
     setSourceBusy(next.sourceId);
     setSourceFailure("");
@@ -3436,6 +3438,11 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
           }
           lastTickRef.current = tick;
           if (replayRef.current) updateReplay(replayAtPosition(replayRef.current, absolute));
+          if (!lostRecoveredRef.current) lostRecoveredAtRef.current = null;
+          else {
+            lostRecoveredAtRef.current = Math.min(lostRecoveredAtRef.current ?? absolute, absolute);
+            if (absolute >= lostRecoveredAtRef.current + SHORT_END_PROGRESS_S) lostRecoveredRef.current = false;
+          }
           if (shortRestartFromRef.current !== null && absolute >= shortRestartFromRef.current + SHORT_END_PROGRESS_S) {
             shortEndsRef.current = 0;
             shortRestartFromRef.current = null;
@@ -3461,7 +3468,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         }}
         onDurationChange={(event) => { const value = event.currentTarget.duration; if (Number.isFinite(value) && modeRef.current === "direct") setDuration(value); }}
         onWaiting={noteStall} onPlaying={() => {
-          playedRef.current = true; stalledCopyRef.current = false; lostRecoveredRef.current = false;
+          playedRef.current = true; stalledCopyRef.current = false;
+          // An online piece that always fails would otherwise ask for a new playback and licence for ever.
+          if (!currentSessionRef.current?.online) lostRecoveredRef.current = false;
           if (seekBeganAtRef.current !== null) { seekBeganAtRef.current = null; seekResumedAtRef.current = Date.now(); }
           clearBuffering();
         }}

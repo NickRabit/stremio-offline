@@ -166,9 +166,13 @@ function templateOf(reference: string): { parts: Part[]; tags: string[] } {
 /** Whether any picture is marked as encrypted. An introduction, sound and subtitles may be clear. */
 function protectedPicture(mpd: Element): boolean {
   const marked = (element: Element) => childrenOf(element, "ContentProtection").length > 0;
-  const other = (element: Element) => /^(?:audio|text|image)\b|ttml|vtt/i.test(element.attrs.get("contentType") ?? element.attrs.get("mimeType") ?? "");
-  return childrenOf(mpd, "Period").flatMap((period) => childrenOf(period, "AdaptationSet")).filter((group) => !other(group))
-    .some((group) => childrenOf(group, "Representation").some((variant) => !other(variant) && (marked(group) || marked(variant))));
+  const picture = (group: Element, variant: Element) => {
+    const of = (name: string) => variant.attrs.get(name) ?? group.attrs.get(name) ?? "";
+    if (/^\s*(?:stpp|wvtt|mp4a|[ae]c-[34]|opus)/i.test(of("codecs"))) return false;
+    return /^video\b/i.test(of("contentType") || of("mimeType")) || (!of("contentType") && /^\s*(?:avc|hvc|hev|dva|dvh|av01|vp0?[89])/i.test(of("codecs")));
+  };
+  return childrenOf(mpd, "Period").flatMap((period) => childrenOf(period, "AdaptationSet"))
+    .some((group) => childrenOf(group, "Representation").some((variant) => picture(group, variant) && (marked(group) || marked(variant))));
 }
 
 export interface RewrittenManifest {

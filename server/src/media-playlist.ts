@@ -68,7 +68,8 @@ export function rewritePlaylist(text: string, resource: (uri: string) => string,
       } else {
         if (!plainText.test(decoded) || /(?:https?:|%|=)/i.test(decoded)) return fail(`${tag} ${name}`);
         if (name === "KEYFORMAT" && decoded !== "identity") return fail(`${tag} ${name}`);
-        const sanitized = safeText(decoded);
+        // An address needs no scheme to name a server.
+        const sanitized = safeText(decoded).replace(/\/\/\S*/g, "");
         parts.push(`${name}=${quoted ? JSON.stringify(sanitized) : sanitized}`);
       }
       remaining = remaining.slice(match[0].length);

@@ -94,7 +94,7 @@ export class HlsFilm {
         const address = unquoted(given);
         return [`URI="${name === "EXT-X-MAP" ? this.piece(address, base, named) : this.playlist(address, base, attributes.get("TYPE") === "VIDEO")}"`];
       }
-      return given.includes("://") || given.length > 1024 ? [] : [`${attribute}=${given}`];
+      return given.includes("//") || given.length > 1024 ? [] : [`${attribute}=${given}`];
     });
     return `#${name}:${kept.join(",")}`;
   }
@@ -122,12 +122,15 @@ export class HlsFilm {
     const master = lines.some((line) => line.startsWith("#EXT-X-STREAM-INF:"));
     if (master && !top) throw new ManifestRefused("The list is not valid HLS.");
     if (!master && !lines.includes("#EXT-X-ENDLIST")) throw new ManifestRefused("A live broadcast is not supported.");
+    // A key protects the pieces that follow it, until one says there is none.
+    let key = false;
     let keyed = false;
     let dropped = false;
     let variantPicture = true;
     const named = new Map<string, string>();
     const output = lines.flatMap((line): string[] => {
       if (line.includes("{$") || /[\u0000-\u001f]/.test(line)) throw new ManifestRefused("The list is not valid HLS.");
+      if (!line.startsWith("#")) keyed ||= key;
       if (!line.startsWith("#")) return [master ? this.playlist(line, base, variantPicture) : this.piece(line, base, named)];
       const colon = line.indexOf(":");
       const name = line.slice(1, colon < 0 ? undefined : colon);
@@ -145,7 +148,7 @@ export class HlsFilm {
       const attributes = attributesOf(value);
       if (name === "EXT-X-STREAM-INF") variantPicture = !attributes.has("CODECS") || PICTURE.test(unquoted(attributes.get("CODECS")));
       const kept = this.tag(name, attributes, base, named);
-      if (name === "EXT-X-KEY") { if (!kept) dropped = true; else if (attributes.get("METHOD") !== "NONE") keyed = true; }
+      if (name === "EXT-X-KEY") { if (!kept) dropped = true; else key = attributes.get("METHOD") !== "NONE"; }
       return kept ? [kept] : [];
     });
     // Sound and subtitles may come in the clear; a picture that does is not the protected film.
