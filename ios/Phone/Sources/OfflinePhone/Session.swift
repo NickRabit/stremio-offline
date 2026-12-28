@@ -145,19 +145,16 @@ public struct ServerInfo: Equatable, Sendable {
     }
 
     private func readAccountOnce(restart: Bool) async {
-        let before = client.cookiesTurn
-        do {
-            accept(Account(try await client.me()), restart: restart, sure: client.cookiesTurn == before)
-        } catch let error as ApiError where error.signedOut {
-            let now = client.cookiesTurn
-            if now != before {
-                do { accept(Account(try await client.me()), restart: restart, sure: client.cookiesTurn == now) }
-                catch let error as ApiError where error.signedOut { ended(.expired) }
-                catch {}
-            } else {
-                ended(.expired)
-            }
-        } catch {}
+        // An answer about a session that was replaced meanwhile says nothing of the new one.
+        for _ in 0..<3 {
+            let before = client.cookiesTurn
+            do {
+                let now = Account(try await client.me())
+                if client.cookiesTurn == before { return accept(now, restart: restart) }
+            } catch let error as ApiError where error.signedOut {
+                if client.cookiesTurn == before { return ended(.expired) }
+            } catch { return }
+        }
     }
 
     /// Another account can have taken the name of a deleted one.
@@ -165,10 +162,9 @@ public struct ServerInfo: Equatable, Sendable {
         !old.raw["id"].isNull && !now.raw["id"].isNull && old.raw["id"] != now.raw["id"]
     }
 
-    private func accept(_ now: Account, restart: Bool, sure: Bool) {
+    private func accept(_ now: Account, restart: Bool) {
         guard !now.name.isEmpty else { return }
-        // An answer about a session that was replaced meanwhile says nothing of the new one.
-        if sure, now.unfinished == nil {
+        if now.unfinished == nil {
             inDoubt = false
             confirmed(now)
         }
@@ -195,10 +191,14 @@ public struct ServerInfo: Equatable, Sendable {
             return
         }
         do {
-            let next = ServerInfo(try await client.serverInfo()), changed = next.restricted != server.restricted
+            let next = ServerInfo(try await client.serverInfo())
+            // The pages start over for the account of this session, so it has to be known whose it is.
+            if inDoubt { await readAccount() }
+            guard !inDoubt else { return }
+            let changed = next.restricted != server.restricted
             serverMisses = 0
             server = next
-            if changed { again(false) } else if inDoubt { await readAccount() }
+            if changed { again(false) }
         } catch let error as ApiError where error.isAway {
             serverMisses += 1
             if serverMisses >= 2 { server = server.away(true) }

@@ -400,7 +400,7 @@ public final class PocketServer: @unchecked Sendable {
         let position = body["position"].double ?? 0, duration = body["duration"].double ?? 0
         let finished = kind == "progress" && duration > 0 && position / duration > PocketServer.done
         let recent = Self.stamp(now().addingTimeInterval(-max(duration, 60)))
-        let told = store.ends(key, at: finished ? at : nil, after: recent)
+        let told = kind == "progress" && store.ends(key, at: finished ? at : nil, after: recent)
         store.change("events") { events in
             let mine = { (event: JSON) in event["key"].string == key && event["kind"].string == "progress" }
             // The credits report the same play again and again. A place in between belongs to a new one.

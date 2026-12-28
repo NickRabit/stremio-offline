@@ -218,6 +218,39 @@ import XCTest
         XCTAssertEqual(server.lines.count, asked, "nothing is left to ask")
     }
 
+    func testAnAnswerAboutAReplacedSessionNamesNobody() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada", "id": "1"]), phoneTexts())
+        var said: [String] = []
+        session.confirmed = { said.append($0.name) }
+        session.again = { _ in said.append("again as " + session.account.name) }
+        session.take(webCookies: [connection("b")])
+        server.on("GET /api/auth/me", ["username": "Ben", "id": "2"])
+        server.hold("GET /api/auth/me")
+        let reading = Task { await session.readAccount() }
+        await until("asked about Ben") { self.server.lines.last == "GET /api/auth/me" }
+        session.take(webCookies: [connection("c")])
+        server.on("GET /api/auth/me", ["username": "Cyd", "id": "3"])
+        server.release("GET /api/auth/me")
+        await reading.value
+        XCTAssertEqual(said, ["Cyd", "again as Cyd"])
+    }
+
+    func testAServerSettingDoesNotStartThePagesOverForAnAccountInDoubt() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "Ada", "id": "1"]), phoneTexts())
+        var said: [String] = []
+        session.again = { _ in said.append(session.account.name) }
+        server.on("GET /api/status", ["status": "ok", "version": "1", "restricted": true])
+        server.fail("GET /api/auth/me")
+        session.take(webCookies: [connection("b")])
+        await session.readServer()
+        XCTAssertEqual(said, [])
+        server.on("GET /api/auth/me", ["username": "Ben", "id": "2"])
+        await session.readServer()
+        XCTAssertEqual(Set(said), ["Ben"])
+    }
+
     func testTheAccountOfThePageIsKnownByItsIdAndNotByItsName() async {
         let session = Session(makeClient(server, store: store), Account(["username": "Ada", "id": "1"]), phoneTexts())
         XCTAssertTrue(session.shows("Ada Renamed", id: "1"))

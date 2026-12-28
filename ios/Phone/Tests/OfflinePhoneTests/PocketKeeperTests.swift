@@ -1109,6 +1109,28 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(store.read("progress")["movie:older"]["position"], 40)
     }
 
+    func testAPlaceTheServerTookAndLaterClearedIsNotKeptHere() async {
+        let server = FakeServer(), store = store()
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.on("POST /api/progress/offline", { request in
+            let body = try! JSON(data: request.httpBody!)
+            return Reply(body: JSON.object(["results": .array(body["events"].items.map { ["id": $0["id"], "outcome": "applied"] })]).data)
+        })
+        for line in ["GET /api/progress/movie:tt1", "GET /api/progress/file:A/Film.mp4"] { server.on(line, .null) }
+        var title = PocketTitle(path: "A/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["trail"] = [["kind": "file", "path": "A/Film.mp4", "label": "Film", "titleType": "movie", "titleId": "tt1"]]
+        title.state = .ready
+        store.put(title)
+        let keeper = keeper(store, server, Carrier()), pages = PocketServer(store, version: "1")
+        let body: JSON = ["key": "file:A/Film.mp4", "path": "A/Film.mp4", "position": 40, "duration": 100]
+        _ = pages.answer(PocketRequest("POST", URL(string: "pocket://phone/api/progress")!, body: body.data))
+        await keeper.report()
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["served"], true)
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 40)
+        await keeper.refreshPlace("movie:tt1")
+        XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
+    }
+
     func testAFilmIsReadyEvenWhenTheServerHangs() async {
         let server = FakeServer(), carrier = Carrier(), store = store()
         libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])

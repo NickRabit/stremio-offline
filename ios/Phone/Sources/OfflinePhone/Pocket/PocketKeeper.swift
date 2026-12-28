@@ -1162,6 +1162,17 @@ public enum PocketNews: Sendable {
                 store.change("events") { rows in
                     .array(rows.items.filter { !answered.contains($0["id"].words) })
                 }
+                // The server knows these places now, so its silence about one later means that it was cleared.
+                let taken = Set(answer["results"].items.filter { $0["outcome"].string == "applied" }.compactMap { $0["id"].text })
+                let places = Set(batch.filter { $0["kind"].string == "progress" && taken.contains($0["id"].words) }.map { $0["at"].words })
+                if !places.isEmpty {
+                    store.change("progress") { rows in
+                        guard case .object(let known) = rows else { return rows }
+                        return .object(known.mapValues { row in
+                            places.contains(row["updatedAt"].words) && !row["finished"].isTrue ? row.with("served", true) : row
+                        })
+                    }
+                }
                 for key in store.read("keep-progress").fields?.keys.sorted() ?? [] {
                     let stillSpoken = store.read("events").items.contains { $0["key"].words == key }
                     guard !stillSpoken else { continue }

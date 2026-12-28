@@ -123,6 +123,17 @@ const groupsOf = (kind: LibrarySourceGroup["kind"]) => (latest?.groups ?? []).fi
 const ids = (streams: Stream[]) => streams.map((row) => row.sourceId).sort();
 
 describe("the copy in this device", () => {
+  it("is offered when the server could not say what it has", async () => {
+    copies = [];
+    localCopies = () => json({ error: "away" }, 503);
+    await render({ open: true });
+    expect(latest!.groups.find((group) => group.key === "local")!.status).toBe("error");
+    copies = [stream(`${DEVICE_ROOT}/a`, { kind: "library", localPath: `${DEVICE_ROOT}/One.mp4` })];
+    await say([{ id: "a", path: "One.mp4", name: "One", state: "ready", received: 1 }]);
+    await flush();
+    expect(latest!.groups.find((group) => group.key === "local")).toMatchObject({ status: "loaded", streams: [{ sourceId: `${DEVICE_ROOT}/a` }] });
+  });
+
   const say = (titles: unknown) => act(async () => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles })); });
   let copies: Stream[];
   let stop = () => undefined as void;

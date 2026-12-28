@@ -376,6 +376,10 @@ final class PocketTests: XCTestCase {
         clock.now += 400
         watch(4990)
         XCTAssertTrue(store.read("events").items.isEmpty, "the server already counted this play")
+        _ = ask("POST", "/api/watched", ["type": "movie", "id": "tt1", "watched": true])
+        store.write("events", [])
+        watch(4995)
+        XCTAssertTrue(store.read("events").items.isEmpty, "a mark is not a new play")
 
         clock.now += 60
         watch(300)
