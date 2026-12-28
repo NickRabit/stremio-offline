@@ -144,6 +144,7 @@ struct InsideFrame: View {
             if browser.offline {
                 OfflinePage(address: session.client.address.base, texts: session.texts,
                             retry: { Task { await browser.retry() } },
+                            watch: savedHere ? watchOffline : nil,
                             changeServer: {
                                 Task {
                                     await browser.clear()
@@ -283,26 +284,58 @@ struct InsideFrame: View {
     @ViewBuilder
     private func serverState(mode: LayoutMode) -> some View {
         let reachability = session.server.reachability
-        if mode == .tablet || reachability != .online {
+        if session.pocket, session.serverIsBack {
+            Button(action: backToServer) {
+                stateLabel(session.texts("pocket_back_to_server"), Shade.green.color)
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 34)
+                    .background(Shade.panel2.color)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay { RoundedRectangle(cornerRadius: 8).strokeBorder(Shade.line.color) }
+                    .padding(.vertical, 5)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel(session.texts("pocket_back_to_server"))
+        } else if mode == .tablet || reachability != .online {
             let label = switch reachability {
             case .offline: session.texts("tv_offline_title")
             case .noInternet: session.texts("app_server_no_internet")
             case .online: session.texts("app_server_online")
             }
             let tone = reachability == .online ? Shade.green.color : Shade.red.color
-            HStack(spacing: 9) {
-                Circle()
-                    .fill(tone)
-                    .frame(width: 8, height: 8)
-                    .shadow(color: tone, radius: 7)
-                Text(label)
-                    .font(Look.font(12, relativeTo: .caption))
-                    .foregroundStyle(Shade.muted.color)
-                    .lineLimit(1)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel(label)
+            stateLabel(label, tone)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(label)
         }
+    }
+
+    private func stateLabel(_ label: String, _ tone: Color) -> some View {
+        HStack(spacing: 9) {
+            Circle()
+                .fill(tone)
+                .frame(width: 8, height: 8)
+                .shadow(color: tone, radius: 7)
+            Text(label)
+                .font(Look.font(12, relativeTo: .caption))
+                .foregroundStyle(Shade.muted.color)
+                .lineLimit(1)
+        }
+    }
+
+    /// Something in this device plays without the server.
+    private var savedHere: Bool {
+        !session.pocket && session.keeper?.titles.contains(where: \.isReady) == true
+    }
+
+    private func watchOffline() {
+        accountOpen = false
+        Task { await entrance.openPocket() }
+    }
+
+    private func backToServer() {
+        accountOpen = false
+        Task { await entrance.leavePocket() }
     }
 
     private func bottomBar(navigation: Navigation) -> some View {
@@ -574,6 +607,12 @@ struct InsideFrame: View {
                         accountHead
                         if session.account.canSwitch {
                             accountProfiles
+                        }
+                        if savedHere {
+                            menuButton(texts: session.texts("pocket_watch_offline"), icon: .hardDrive, action: watchOffline)
+                        }
+                        if session.pocket, session.serverIsBack {
+                            menuButton(texts: session.texts("pocket_back_to_server"), icon: .refreshCw, action: backToServer)
                         }
                         if session.canJoinParty {
                             menuButton(texts: session.texts("party_enter"), icon: .users) {

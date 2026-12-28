@@ -88,7 +88,7 @@ public final class PocketServer: @unchecked Sendable {
         case ("GET", "settings"): return .json(store.read("settings"))
         case ("GET", "network"): return .json(["away": false])
         case ("GET", "live"): return .json(["targets": []])
-        case ("GET", "libraries") where rest.isEmpty: return .json(.array(libraries))
+        case ("GET", "libraries") where rest.isEmpty: return .json([])
         case ("GET", "remote-libraries"): return .json(["libraries": []])
         case ("GET", "addons"), ("GET", "catalogs"), ("GET", "watchlist"), ("GET", "source-profiles"): return .json([])
         case ("GET", "languages"), ("GET", "views"): return .json(store.read(parts[0]))
@@ -128,17 +128,6 @@ public final class PocketServer: @unchecked Sendable {
 
     /// Every path a row of a kept title has.
     var paths: Set<String> { Set(store.ready.flatMap { $0.trail.compactMap { $0["path"].text } }) }
-
-    private var libraries: [JSON] {
-        let ready = store.ready
-        return store.read("libraries").items.compactMap { library in
-            let mine = ready.filter { $0["libraryId"] == library["id"] }
-            guard !mine.isEmpty else { return nil }
-            return library.with("rights", ["editMetadata": false, "manageFiles": false]).with("writable", false).with("readOnly", true).with("unreachable", false)
-                .with("files", .number(Double(mine.count))).with("titles", .number(Double(Set(mine.map(\.unit)).count)))
-                .with("bytes", .number(Double(mine.reduce(0) { $0 + $1.size })))
-        }
-    }
 
     /// The catalogue's words about a title, its episodes put together from the ones that are here.
     private func about(_ rest: [String]) -> PocketAnswer {
@@ -218,15 +207,23 @@ public final class PocketServer: @unchecked Sendable {
     /// The rows the server listed on the way to each kept file, and nothing beside them.
     private func browse(_ query: [String: String]) -> JSON {
         let path = query["path"] ?? "", words = Self.folded(query["query"] ?? "")
-        // The device as one library begins with its films and shows, whatever folders they had on the server.
-        let flat = path.isEmpty && query["flat"] == "1"
+        // The device is one library. It begins with its films and shows, whatever library and folders they had on the server.
+        // What no catalogue knows, such as home videos, keeps its folders.
+        let flat = path.isEmpty
         let positions = store.read("progress")
         var rows: [String: (item: JSON, titles: [PocketTitle])] = [:]
         for title in store.ready {
-            for item in title.trail {
-                guard let own = item["path"].text, !flat || item["kind"].string == "file" || title.showFolder?["path"].string == own else { continue }
+            for row in title.trail {
+                guard let own = row["path"].text else { continue }
+                var item = row
+                // The page opens a known show at once and any other folder as a folder.
+                if item["match"].isNull, own == title.showFolder?["path"].text, let (type, id) = title.subject, type == "series" {
+                    item = item.with("match", "matched").with("titleType", "series").with("titleId", .string(id))
+                }
+                let folder = title.shelfFolder.map { own == $0 || title.showFolder == nil && own.hasPrefix($0 + "/") } ?? false
+                guard !flat || item["kind"].string == "file" || folder else { continue }
                 if flat, words.isEmpty {
-                    if own == title.unit { rows[own, default: (item, [])].titles.append(title) }
+                    if own == title.shelfFolder ?? title.path { rows[own, default: (item, [])].titles.append(title) }
                     continue
                 }
                 let parent = own.lastIndex(of: "/").map { String(own[..<$0]) } ?? ""
@@ -566,4 +563,9 @@ public final class PocketServer: @unchecked Sendable {
 extension PocketTitle {
     /// What counts as one title: a film, or the whole show.
     var unit: String { showFolder?["path"].text ?? path }
+    /// The folder it stands in where the device is one library: that of its show, or the topmost one of a file no catalogue knows.
+    var shelfFolder: String? {
+        if let showFolder { return showFolder["path"].text }
+        return subject == nil ? trail.dropLast().first { $0["kind"].string == "folder" }?["path"].text : nil
+    }
 }

@@ -11,7 +11,7 @@ export interface PocketTitle {
   path: string;
   name: string;
   show?: string;
-  /** The folder of its show. */
+  /** The folder it stands in on the first page of the device's library: its show, or the topmost folder of a home video. */
   folder?: string;
   season?: number;
   episode?: number;
@@ -209,6 +209,12 @@ export function retryInPocket(paths: readonly string[]): void {
 
 export function dropFromPocket(ids: string | readonly string[]): void {
   tellApp({ type: "drop", ids: Array.isArray(ids) ? [...ids] : [ids] });
+}
+
+/** Takes titles out of the queue. The app leaves alone what got ready meanwhile: that one belongs to the library. */
+export async function cancelPocketTitles(titles: readonly PocketTitle[], confirmation?: { text: string; action: string }): Promise<void> {
+  if (!titles.length || confirmation && !await askConfirm(confirmation.text, confirmation.action)) return;
+  tellApp({ type: "drop", ids: titles.map((title) => title.id), unfinished: true });
 }
 
 export function catalogueKeepRequest(

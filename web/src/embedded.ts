@@ -42,6 +42,8 @@ export type AppMessage = {
 } | {
   type: "drop";
   ids: string[];
+  /** Leaves alone what is ready. */
+  unfinished?: boolean;
 } | {
   type: "mobile";
   allowed: boolean;

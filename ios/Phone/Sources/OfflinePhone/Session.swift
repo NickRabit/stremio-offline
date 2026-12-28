@@ -50,7 +50,7 @@ public struct ServerInfo: Equatable, Sendable {
     /// The films of this account in this device.
     public let keeper: PocketKeeper?
     /// The server answers again while the pages still come from this device.
-    public private(set) var serverIsBack = false
+    public private(set) var serverIsBack: Bool
     @ObservationIgnored public var cookiesChanged: () -> Void
 
     public var restricted: Bool { server.restricted }
@@ -70,10 +70,12 @@ public struct ServerInfo: Equatable, Sendable {
     private var pendingRestart = false
     private var readingServer = false
     private var serverMisses = 0
+    /// What was kept in this device was compared with the server since it was last away.
+    @ObservationIgnored private var met: Bool
 
     public init(_ client: Client, _ account: Account, _ texts: Texts, restricted: Bool = false, recoveryLeft: Int? = nil, serverInfo: ServerInfo? = nil,
-                keeper: PocketKeeper? = nil, pocket: Bool = false) {
-        (self.keeper, self.pocket) = (keeper, pocket)
+                keeper: PocketKeeper? = nil, pocket: Bool = false, serverIsBack: Bool = false) {
+        (self.keeper, self.pocket, self.serverIsBack, met) = (keeper, pocket, serverIsBack, serverIsBack || !pocket)
         self.client = client
         self.account = account
         self.texts = texts
@@ -188,6 +190,7 @@ public struct ServerInfo: Equatable, Sendable {
         defer { readingServer = false }
         if pocket {
             serverIsBack = (try? await client.serverInfo()) != nil
+            if serverIsBack { catchUp() } else { met = false }
             return
         }
         do {
@@ -198,11 +201,20 @@ public struct ServerInfo: Equatable, Sendable {
             let changed = next.restricted != server.restricted
             serverMisses = 0
             server = next
-            if changed { again(false) }
+            if changed { again(false) } else { catchUp() }
         } catch let error as ApiError where error.isAway {
             serverMisses += 1
-            if serverMisses >= 2 { server = server.away(true) }
+            if serverMisses >= 2 { (server, met) = (server.away(true), false) }
         } catch {}
+    }
+
+    /// What was watched meanwhile goes to the server by itself. After an outage the rest is compared too.
+    private func catchUp() {
+        guard let keeper else { return }
+        Task {
+            if met { return await keeper.report() }
+            met = await keeper.meet()
+        }
     }
 
     /// Both cookies as the server itself sets them, out of reach of scripts in the page.

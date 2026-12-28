@@ -1195,6 +1195,70 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
     }
 
+    func testTheQueueLeavesAFilmThatGotReadyMeanwhile() {
+        let store = store()
+        let ready = version("A/Film.mp4", in: store)
+        var coming = PocketTitle(path: "B/Film.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        coming.state = .loading
+        store.put(coming)
+        let keeper = keeper(store, FakeServer(), Carrier())
+        keeper.remove([ready.id, coming.id], unfinished: true)
+        XCTAssertEqual(keeper.titles.map(\.id), [ready.id])
+        keeper.remove([ready.id])
+        XCTAssertTrue(keeper.titles.isEmpty)
+    }
+
+    func testWhatWasWatchedReachesTheServerByItselfWhenItIsBack() async throws {
+        let server = FakeServer(), store = store()
+        libraryHandlers(server, rows: [:])
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.on("GET /api/settings", ["uiLanguage": "en", "trackProgress": true])
+        server.on("GET /api/libraries", [])
+        server.on("POST /api/progress/offline", { request in
+            let body = try! JSON(data: request.httpBody!)
+            return Reply(body: JSON.object(["results": .array(body["events"].items.map { ["id": $0["id"], "outcome": "applied"] })]).data)
+        })
+        for line in ["GET /api/progress/movie:tt1", "GET /api/progress/file:A/Film.mp4"] { server.on(line, .null) }
+        _ = version("A/Film.mp4", in: store)
+        let watch = { (position: Double) in
+            _ = PocketServer(store, version: "1").answer(PocketRequest("POST", URL(string: "pocket://phone/api/progress")!,
+                body: JSON.object(["key": "movie:tt1", "position": .number(position), "duration": 100]).data))
+        }
+        let sent = { server.bodies("POST /api/progress/offline").map { $0["events"].items[0]["body"]["position"].int ?? 0 } }
+        let status: JSON = ["status": "ok", "version": "2"]
+        let account = Account(["username": "ada"]), keeper = keeper(store, server, Carrier()), client = makeClient(server)
+
+        let pocket = Session(client, account, phoneTexts(), keeper: keeper, pocket: true)
+        watch(40)
+        server.fail("GET /api/status")
+        await pocket.readServer()
+        XCTAssertFalse(pocket.serverIsBack)
+        XCTAssertEqual(sent(), [])
+        server.on("GET /api/status", status)
+        await pocket.readServer()
+        XCTAssertTrue(pocket.serverIsBack)
+        await until("the server knows") { sent() == [40] && store.read("events").items.isEmpty }
+        await until("the place is compared") { server.lines.contains("GET /api/progress/movie:tt1") }
+        await keeper.meet()
+        server.forgetLog()
+        await pocket.readServer()
+        watch(50)
+        await pocket.readServer()
+        await until("the rest follows") { sent() == [50] }
+        XCTAssertFalse(server.lines.contains("GET /api/libraries"), "the whole account is compared once")
+
+        let online = Session(client, account, phoneTexts(), keeper: keeper)
+        await online.readServer()
+        server.forgetLog()
+        server.fail("GET /api/status")
+        await online.readServer()
+        await online.readServer()
+        watch(60)
+        server.on("GET /api/status", status)
+        await online.readServer()
+        await until("it was told after the outage") { sent() == [60] && server.lines.contains("GET /api/libraries") }
+    }
+
     func testAFilmIsReadyEvenWhenTheServerHangs() async {
         let server = FakeServer(), carrier = Carrier(), store = store()
         libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])

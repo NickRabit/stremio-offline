@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
-import { DEVICE_ROOT, deviceShelf, inDevice, keptSubtitle, serverPath, withDeviceCopies } from "./device-library";
+import { DEVICE_ROOT, devicePath, deviceShelf, inDevice, keptSubtitle, serverPath, withDeviceCopies } from "./device-library";
 import { deviceMembers, searchDevice, searchService, withDevice } from "./device-search";
 import { folderLevels, foldersBelow, foldersTo, parentFolder } from "./library-levels";
 import { libraryOfPath, libraryRightsOf } from "./library-rights";
@@ -92,6 +92,22 @@ describe("the device as a library", () => {
     expect(foldersTo("lib_1/Show/Season 1")).toEqual(["lib_1", "lib_1/Show", "lib_1/Show/Season 1"]);
   });
 
+  it("has the same levels without a server, where its paths carry no mark", () => {
+    vi.stubGlobal("location", { protocol: "pocket:", href: "pocket://phone/", origin: "pocket://phone" });
+    say([{ id: "1", path: "lib_1/A/Arrival.mp4", state: "ready", name: "Arrival", received: 0 },
+      { id: "2", path: "lib_2/Show/Season 1/S01E01.mkv", folder: "lib_2/Show", state: "ready", name: "Pilot", received: 0 }]);
+    expect(parentFolder("lib_1/A/Arrival.mp4")).toBe("");
+    expect(foldersTo("lib_2/Show/Season 1")).toEqual(["lib_2/Show", "lib_2/Show/Season 1"]);
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the folders of home videos", () => {
+    say([{ id: "1", path: "lib_1/Trips/2019/Sea/Beach.mp4", folder: "lib_1/Trips", state: "ready", name: "Beach", received: 0 }]);
+    const sea = `${DEVICE_ROOT}/lib_1/Trips/2019/Sea`;
+    expect(parentFolder(`${sea}/Beach.mp4`)).toBe(sea);
+    expect(foldersTo(sea)).toEqual([DEVICE_ROOT, `${DEVICE_ROOT}/lib_1/Trips`, `${DEVICE_ROOT}/lib_1/Trips/2019`, sea]);
+  });
+
   it("is nobody's to change, not even an administrator's, and has no order on the server", () => {
     const rights = libraryRightsOf(libraries, true);
     expect(rights.at("manageFiles", film)).toBe(false);
@@ -123,6 +139,11 @@ describe("the device as a library", () => {
     expect(withDeviceCopies(rows, [])).toBe(rows);
     expect(withDeviceCopies(rows, [mine])).toEqual([mine, served]);
     expect(withDeviceCopies([mine, served], [])).toEqual([served]);
+  });
+
+  it("marks a path once, however often it is asked to", () => {
+    expect(devicePath(devicePath("Films/Heat.mkv"))).toBe(`${DEVICE_ROOT}/Films/Heat.mkv`);
+    expect(devicePath(devicePath(""))).toBe(DEVICE_ROOT);
   });
 
   it("knows its own paths by their beginning", () => {
@@ -166,7 +187,7 @@ describe("search", () => {
     fetching.mockImplementation(async () => new Response(JSON.stringify({ path: "", items: [{ ...item, path: "Films/A/Arrival.mp4" }], total: 1 })));
     say([{ id: "1", path: "Films/A/Arrival.mp4", state: "ready", name: "Arrival", received: 0 }]);
     const started = await searchService().searchEverywhereStart({ query: "prich", kind: "all", sources: [], slotId: "s", generation: 1 });
-    expect(String(fetching.mock.calls[0]![0])).toBe("/api/library/browse?query=prich&limit=10000&flat=1");
+    expect(String(fetching.mock.calls[0]![0])).toBe("/api/library/browse?query=prich&limit=10000");
     expect(started.snapshot).toMatchObject({ state: "complete", clusters: [{ title: "Příchozí", hasLocal: true }] });
     const page = await searchService().searchEverywhereMembers(started.id, started.snapshot.clusters[0]!.primaryMemberKey);
     expect(page.canonical).toBeUndefined();

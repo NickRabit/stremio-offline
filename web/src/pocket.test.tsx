@@ -176,7 +176,7 @@ it("keeps only the queue: a finished film is in the library, and one that is com
   const sure = vi.spyOn(window, "confirm");
   await press("Remove from this device");
   expect(sure).not.toHaveBeenCalled();
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["3"] });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["3"], unfinished: true });
 });
 
 it("groups one show's coming episodes, opens them, and calls off only those that are not here yet", async () => {
@@ -204,17 +204,20 @@ it("groups one show's coming episodes, opens them, and calls off only those that
   await act(async () => { group.querySelector<HTMLButtonElement>(".dl-stop")!.click(); });
   await act(async () => { await Promise.resolve(); });
   expect(sure).toHaveBeenCalledTimes(1);
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["e2"] });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["e2"], unfinished: true });
 });
 
-it("removes every pocket title after one confirmation", async () => {
+it("calls off everything unfinished after one confirmation and leaves what is here", async () => {
   const sure = vi.spyOn(window, "confirm").mockReturnValue(true);
-  await render(<PocketSection onOpen={() => undefined} titles={[film(), episode()]}/>);
-  const removeAll = [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove all")!;
-  await act(async () => { removeAll.click(); });
+  const cancel = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Remove unfinished");
+  await render(<PocketSection onOpen={() => undefined} titles={[film(), episode(), film({ id: "3", state: "loading" })]}/>);
+  expect(cancel(), "one has its own button").toBeUndefined();
+  await render(<PocketSection onOpen={() => undefined} titles={[film(), episode(), film({ id: "3", state: "loading" }), film({ id: "4", state: "failed" })]}/>);
+  await act(async () => { cancel()!.click(); });
   await act(async () => { await Promise.resolve(); });
   expect(sure).toHaveBeenCalledTimes(1);
-  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1", "e1"] });
+  expect(sure.mock.calls[0]![0]).toContain("Remove 2 downloads");
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["3", "4"], unfinished: true });
 });
 
 it("waits for Wi-Fi in words and lets mobile data be allowed", async () => {

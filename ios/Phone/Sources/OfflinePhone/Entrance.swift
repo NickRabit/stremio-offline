@@ -43,20 +43,27 @@ public protocol Choices {
     static let patience: Duration = .seconds(2)
 
     /// What is in this device for the account that was here last; nothing when there is nothing to play.
-    private func pocketSession(_ client: Client) async -> Session? {
+    private func pocketSession(_ client: Client, serverIsBack: Bool = false) async -> Session? {
         guard let account = choices["pocket"], let keeper = keeper(client, account), !keeper.store.ready.isEmpty else { return nil }
         let known = Account(keeper.store.read("account").with("role", "user").with("canSwitch", false))
-        let session = Session(client, known, texts, serverInfo: ServerInfo(searchesEverywhere: true, away: true), keeper: keeper, pocket: true)
+        let session = Session(client, known, texts, serverInfo: ServerInfo(searchesEverywhere: true, away: true), keeper: keeper, pocket: true,
+                              serverIsBack: serverIsBack)
         await session.readPreferences()
         return session
     }
 
     /// Goes from the server's pages to what is in this device.
     public func openPocket() async {
-        guard case .inside(let session) = place, !session.pocket, let pocket = await pocketSession(session.client),
+        guard case .inside(let session) = place, !session.pocket, let pocket = await pocketSession(session.client, serverIsBack: !session.server.away),
               case .inside(let now) = place, now === session else { return }
         _ = step()
         place = .inside(pocket)
+    }
+
+    /// Goes back to the pages of the server that answers again.
+    public func leavePocket() async {
+        guard case .inside(let session) = place, session.pocket else { return }
+        await open(patient: true)
     }
 
     private func keeper(_ client: Client, _ account: String) -> PocketKeeper? {

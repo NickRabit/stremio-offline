@@ -22,7 +22,7 @@ export const inDevice = (words: string | null | undefined): boolean => words !==
   && (words.startsWith(DEVICE_ROOT) || words.startsWith(`file:${DEVICE_ROOT}`) || words.startsWith(`local:${DEVICE_ROOT}`));
 /** The app's own pages, open while no server answers. Everything they ask goes to the app and needs no mark. */
 export const withoutServer = (): boolean => typeof location !== "undefined" && location.protocol === "pocket:";
-export const devicePath = (path: string): string => path ? `${DEVICE_ROOT}/${path}` : DEVICE_ROOT;
+export const devicePath = (path: string): string => inDevice(path) ? path : path ? `${DEVICE_ROOT}/${path}` : DEVICE_ROOT;
 /** The same file by the path the server and the list of kept titles know it by. */
 export const serverPath = (path: string): string =>
   path === DEVICE_ROOT ? "" : path.startsWith(`${DEVICE_ROOT}/`) ? path.slice(DEVICE_ROOT.length + 1) : path;

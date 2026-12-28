@@ -9,7 +9,7 @@ import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
-import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice } from "./device-library";
+import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
 
 /** The status code has to reach the top, or a sign-out is indistinguishable from an ordinary error. */
 export class ApiError extends Error {
@@ -485,6 +485,7 @@ export const api = {
   /** The copies in the libraries, those in this device first: they need no server and no data. */
   localStreams: async (type: string, id: string, signal?: AbortSignal): Promise<Stream[]> => {
     const asked = request<Stream[]>(`/api/local-streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal });
+    if (withoutServer()) return (await asked).map(namedDevice);
     if (!deviceAnswers()) return asked;
     // The device is asked last: a slow server must not bring back a copy removed meanwhile.
     try {
@@ -665,7 +666,7 @@ export const api = {
   deleteShuffle: (id: string) => request<void>(`/api/shuffle/${encodeURIComponent(id)}`, { method: "DELETE" }),
   librarySource: async (path: string, signal?: AbortSignal) => {
     const source = await request<Stream>("/api/library/source", { method: "POST", body: JSON.stringify({ path }), signal });
-    return inDevice(path) ? namedDevice(source) : source;
+    return inDevice(path) || withoutServer() ? namedDevice(source) : source;
   },
   library: () => request<LibrarySummary[]>("/api/library"),
   deleteLibraryItem: (path: string) => request<void>(`/api/library/item?${q({ path })}`, { method: "DELETE" }),
@@ -810,7 +811,7 @@ export const api = {
   browseGrants: (path = "") => request<GrantBrowse>(`/api/libraries/browse?${q({ path: path || undefined })}`),
   previewLibrary: (body: { root: string; type: LibraryType }) =>
     request<LibraryEstimate>("/api/libraries/preview", { method: "POST", body: JSON.stringify(body) }),
-  browse: (options: { path?: string; query?: string; skip?: number; limit?: number; sort?: string; order?: string; seed?: string; favorites?: boolean; unconfirmed?: boolean; status?: TitleStatus; prewarm?: boolean; groupSeries?: boolean; series?: number; flat?: boolean }) =>
+  browse: (options: { path?: string; query?: string; skip?: number; limit?: number; sort?: string; order?: string; seed?: string; favorites?: boolean; unconfirmed?: boolean; status?: TitleStatus; prewarm?: boolean; groupSeries?: boolean; series?: number }) =>
     request<BrowseResult>(`/api/library/browse?${q({
       path: options.path || undefined, query: options.query || undefined,
       skip: options.skip || undefined, limit: options.limit ?? 60,
@@ -818,7 +819,7 @@ export const api = {
       favorites: options.favorites ? 1 : undefined,
       unconfirmed: options.unconfirmed ? 1 : undefined,
       status: options.status,
-      flat: options.flat ? 1 : undefined, prewarm: options.prewarm ? 1 : undefined,
+      prewarm: options.prewarm ? 1 : undefined,
       groupSeries: options.groupSeries ? 1 : undefined,
       series: options.series,
     })}`),

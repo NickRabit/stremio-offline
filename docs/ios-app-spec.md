@@ -173,10 +173,18 @@ looks the same as online, with only the saved titles in it**, not a separate lis
 ### A library, not a list of downloads
 
 What is in the device is a library of its own, *In this device*, also with the server running. Downloads is only the
-queue: a finished title leaves it.
+queue: a finished title leaves it, and *Remove unfinished* leaves what is already saved.
 
 - It is the first library in Library, a row on Home, an answer of the search and the first source on the page of a title
   that is here, so *Play* takes the copy in the device.
+- It is one library, the same with and without a server. Films and shows stand side by side whatever library or folder of
+  the server they came from, and a show opens straight on its page. Home videos, which have no title in a catalogue,
+  keep their folders.
+- *Watch offline* in the account menu opens the saved films while the server still answers, for example before a
+  flight. *Back to the server* in the top bar leads back, also after an outage, as soon as the server answers again.
+- What was watched without a server is sent by itself once it answers. Nobody has to open anything, and a film that
+  plays goes on.
+- A star and a rating belong to the server and are not offered without it.
 - Its paths and ids start with `--this-device--` (`DEVICE_ROOT` in `web/src/device-library.ts`, `PocketShelf.mark` in
   Swift). `api.ts` hands a request that speaks of them to the app instead of the server, and `PocketShelf` answers it
   with the same `PocketServer` as without a server.

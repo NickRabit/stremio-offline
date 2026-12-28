@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ChevronRight, HardDrive, RefreshCw, Trash2 } from "lucide-react";
 import { bytes } from "./download-format";
 import { serverText, t } from "./i18n";
-import { allowMobileData, isComing, pocketName, removePocketTitles, retryInPocket, type PocketTitle, usePocketNetwork } from "./pocket";
+import { allowMobileData, cancelPocketTitles, isComing, pocketName, retryInPocket, type PocketTitle, usePocketNetwork } from "./pocket";
 
 const WORDS = {
   waiting: "downloads.pocket.waiting", loading: "downloads.device.state.running", checking: "downloads.status.checking",
@@ -61,11 +61,11 @@ export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle
   const lookOf = (state: PocketTitle["state"]) => held && state === "loading" ? LOOK.waiting : LOOK[state];
   const ready = titles.filter((title) => title.state === "ready");
   const queue = groupsOf(titles).filter((group) => group.titles.some(unfinished));
-  const remove = (title: PocketTitle) => { void removePocketTitles([title]); };
-  const removeGroup = async (group: PocketGroup) => {
-    await removePocketTitles(group.titles.filter(unfinished), { text: t("downloads.pocket.removeConfirm", { title: group.name }) });
+  const cancelGroup = (group: PocketGroup) => {
+    void cancelPocketTitles(group.titles.filter(unfinished), { text: t("downloads.pocket.removeConfirm", { title: group.name }), action: t("common.remove") });
   };
-  const removeAll = () => { void removePocketTitles(titles, { text: t("downloads.pocket.removeAllConfirm", { count: titles.length }) }); };
+  const coming = titles.filter(unfinished);
+  const cancelAll = () => { void cancelPocketTitles(coming, { text: t("downloads.pocket.cancelAllConfirm", { count: coming.length }), action: t("downloads.pocket.cancelAll") }); };
   const row = (title: PocketTitle) => {
     const look = lookOf(title.state), coming = title.state === "loading";
     const size = coming && title.size ? t("downloads.row.ofTotal", { received: bytes(title.received), total: bytes(title.size) })
@@ -86,7 +86,7 @@ export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle
       <div className="dl-mobile-meta"><div className="dl-mobile-line">{pill}<span className="dl-mobile-text">{size}</span></div>{bar}</div>
       <div className="dl-cell-menu dl-pair">
         {title.state === "failed" && <button type="button" className="dl-menu-btn" title={t("downloads.retry")} aria-label={t("downloads.retry")} onClick={() => retryInPocket([title.path])}><RefreshCw aria-hidden="true"/></button>}
-        <button type="button" className="dl-stop" title={t("downloads.pocket.remove")} aria-label={t("downloads.pocket.remove")} onClick={() => remove(title)}><Trash2 aria-hidden="true"/></button>
+        <button type="button" className="dl-stop" title={t("downloads.pocket.remove")} aria-label={t("downloads.pocket.remove")} onClick={() => void cancelPocketTitles([title])}><Trash2 aria-hidden="true"/></button>
       </div>
     </div>;
   };
@@ -126,7 +126,7 @@ export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle
         </div>
         <div className="dl-cell-menu dl-pair">
           {failed.length > 0 && <button type="button" className="dl-menu-btn" title={t("downloads.retry")} aria-label={t("downloads.retry")} onClick={() => retryInPocket(failed.map((title) => title.path))}><RefreshCw aria-hidden="true"/></button>}
-          <button type="button" className="dl-stop" title={t("downloads.pocket.remove")} aria-label={t("downloads.pocket.remove")} onClick={() => void removeGroup(group)}><Trash2 aria-hidden="true"/></button>
+          <button type="button" className="dl-stop" title={t("downloads.pocket.remove")} aria-label={t("downloads.pocket.remove")} onClick={() => cancelGroup(group)}><Trash2 aria-hidden="true"/></button>
         </div>
       </div>
       {expanded && <div className="dl-pocket-episodes" id={`dl-pocket-${group.key}`}>{group.titles.filter(unfinished).map(row)}</div>}
@@ -134,9 +134,9 @@ export function PocketSection({ titles, onOpen }: { titles: readonly PocketTitle
   };
   return <section id="dl-pocket" className="dl-section dl-section-device" aria-labelledby="dl-heading-pocket">
     <div className="dl-sec-head">
-      <h2 id="dl-heading-pocket"><span className="dl-dot"/><span>{t("downloads.section.pocket")}</span>{queue.length > 0 && <span className="dl-count">{titles.filter(unfinished).length}</span>}</h2>
+      <h2 id="dl-heading-pocket"><span className="dl-dot"/><span>{t("downloads.section.pocket")}</span>{queue.length > 0 && <span className="dl-count">{coming.length}</span>}</h2>
       <span className="dl-spacer"/>
-      {titles.length > 1 && <button type="button" className="dl-sec-action danger" onClick={removeAll}>{t("downloads.pocket.removeAll")}</button>}
+      {coming.length > 1 && <button type="button" className="dl-sec-action danger" onClick={cancelAll}>{t("downloads.pocket.cancelAll")}</button>}
     </div>
     <div className="dl-section-body">
       {queue.map((group) => group.show ? groupRow(group) : row(group.titles[0]!))}

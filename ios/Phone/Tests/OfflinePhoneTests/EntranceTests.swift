@@ -453,6 +453,40 @@ import XCTest
         await until("the other account is in") { choices["pocket"] == "2" }
     }
 
+    func testSavedFilmsOpenWhileTheServerRunsAndTheServerComesBack() async throws {
+        final class Idle: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] { [:] }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let made = Entrance(store: store, choices: MemoryChoices(["server": base]), language: "en", pockets: { client, account in
+            PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account), carrier: Idle(), look: { _ in nil }, room: { 0 })
+        }) { [self] address in Client(address, transport: server, store: store) }
+        saved("a")
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "1"]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        await made.open()
+        guard case .inside(let first) = made.place, let keeper = first.keeper else { return XCTFail("not signed in") }
+        await made.openPocket()
+        guard case .inside(let same) = made.place, same === first else { return XCTFail("nothing is saved, so nothing opens") }
+
+        var title = PocketTitle(path: "Films/Sintel.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title.state = .ready
+        _ = try keeper.store.prepare(title.id)
+        try Data(count: 10).write(to: keeper.store.file(title))
+        keeper.store.put(title)
+        await made.openPocket()
+        guard case .inside(let pocket) = made.place, pocket.pocket else { return XCTFail("not in the device") }
+        XCTAssertTrue(pocket.serverIsBack, "the way back is there at once")
+        await made.leavePocket()
+        guard case .inside(let back) = made.place else { return XCTFail("not back") }
+        XCTAssertFalse(back.pocket)
+        XCTAssertTrue(back.keeper === keeper)
+    }
+
     func testLeavingAddAccountAtEveryStepRestoresAWorkingSession() async throws {
         let (made, _) = entrance(server: base)
         let original = try await prepareInside(made)

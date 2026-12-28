@@ -30,7 +30,7 @@ import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 import { titleActions, type StatusControl } from "./title-actions";
 import { useTitleStatus } from "./title-status";
-import { devicePath, inDevice, withDeviceCopies } from "./device-library";
+import { devicePath, inDevice, withDeviceCopies, withoutServer } from "./device-library";
 import { isHere, stillHere, useHere, type PocketTarget } from "./pocket";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import type { LibraryDeleteTarget } from "./library-delete";
@@ -567,10 +567,10 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
   const actions = titleActions({
     // A file of an opened show may have no number and still stands for the show here.
     child, name: (titleStatus && isFile && item.series?.name) || title,
-    // A star belongs to the server's file or title, not to the copy in this device.
-    favorite: inDevice(item.path) ? "not-offered" : { on: favorite, toggle: onToggleFavorite },
+    // A star belongs to the server's file or title, not to the copy in this device. Without a server neither it nor a rating has where to be kept.
+    favorite: inDevice(item.path) || withoutServer() ? "not-offered" : { on: favorite, toggle: onToggleFavorite },
     openLists: listTitle ? () => setAddToListOpen(true) : "unknown-title",
-    rated: ratedSeries ? { type: "series", id: `local:${ratedSeries}` }
+    rated: withoutServer() ? "not-offered" : ratedSeries ? { type: "series", id: `local:${ratedSeries}` }
       : ownKind === "series" || (ownKind && bound) ? { type: ownKind, id: `local:${item.path}` } : "unknown-title",
     status: titleStatus ?? (ownKind ? fileTitleStatus : "unknown-title"),
   });

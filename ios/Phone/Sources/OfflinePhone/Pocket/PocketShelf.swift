@@ -17,12 +17,11 @@ public struct PocketShelf: Sendable {
     public func answer(_ method: String, _ address: String, _ body: JSON) -> PocketAnswer {
         guard address.hasPrefix("/api/"), let url = URL(string: base + address) else { return .missing }
         let asked = PocketRequest(method, url)
-        var query = asked.query.mapValues(Self.plain)
+        let query = asked.query.mapValues(Self.plain)
         let parts = asked.parts.map(Self.plain)
         if parts == ["api", "libraries"] {
             return .json(marked(server.shelf.with("path", "").with("libraryId", "")))
         }
-        if parts == ["api", "library", "browse"], query["path"] == "" { query["flat"] = "1" }
         let answer = server.answer(PocketRequest(asked.method, parts, query, Self.plain(body)))
         guard case .json(let said) = answer.body, answer.status < 400 else { return answer }
         return .json(marked(said), status: answer.status)

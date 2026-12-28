@@ -285,7 +285,7 @@ final class WebBrowser: NSObject, ObservableObject {
             tellPocket()
         case "drop":
             let ids = JSON(body["ids"]).items.compactMap(\.text)
-            session.keeper?.remove(ids)
+            session.keeper?.remove(ids, unfinished: body["unfinished"] as? Bool == true)
         case "mobile":
             session.keeper?.allowMobile(body["allowed"] as? Bool == true)
         case "keep":

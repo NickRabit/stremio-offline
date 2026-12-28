@@ -70,12 +70,24 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(me["role"], "user")
     }
 
-    func testOnlyLibrariesWithSomethingHereAreListedAndNothingInThemCanBeChanged() throws {
-        try film("Sintel/Sintel.mp4", size: 30)
-        let libraries = read("/api/libraries").items
-        XCTAssertEqual(libraries.map { $0["id"] }, ["lib_1"])
-        XCTAssertEqual(libraries[0]["rights"], ["editMetadata": false, "manageFiles": false])
-        XCTAssertEqual(libraries[0]["bytes"], 30)
+    func testWithoutAServerTheDeviceIsOneLibraryAsItIsBesideOne() throws {
+        for (library, name, id) in [("lib_1", "Arrival", "tt1"), ("lib_2", "Sintel", "tt2")] {
+            _ = try keep("\(library)/\(name)/\(name).mp4", [["kind": "library", "path": .string(library), "name": "Words of the server"],
+                ["kind": "folder", "path": .string("\(library)/\(name)"), "name": .string(name)]], ["titleType": "movie", "titleId": .string(id)])
+        }
+        XCTAssertEqual(read("/api/libraries").items.count, 0, "their names say nothing here")
+        XCTAssertEqual(paths("/api/library/browse"), ["lib_1/Arrival/Arrival.mp4", "lib_2/Sintel/Sintel.mp4"])
+        XCTAssertEqual(shelf("GET", "/api/library/browse?path=\(PocketShelf.mark)").said["items"].items.map { $0["path"].words },
+                       paths("/api/library/browse").map { PocketShelf.mark + "/" + $0 })
+    }
+
+    func testAKnownShowSaysSoAndItsSeasonsDoNot() throws {
+        try episode("Show", 1, 1)
+        try episode("Unknown", 1, 1, id: nil)
+        let rows = read("/api/library/browse")["items"].items
+        XCTAssertEqual(rows.map { $0["match"] }, ["matched", .null])
+        XCTAssertEqual([rows[0]["titleType"], rows[0]["titleId"]], ["series", "tt9"])
+        XCTAssertTrue(read("/api/library/browse?path=Show")["items"].items[0]["match"].isNull)
     }
 
     func testATitleFromASourceIsToldToTheServerByItsPlaceInTheCatalogueAndAFileByItsPath() throws {
@@ -305,6 +317,28 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(show["items"].items[0]["fileCount"].int, 2)
         let found = shelf("GET", "/api/library/browse?path=\(PocketShelf.mark)&query=arriv").said
         XCTAssertEqual(found["items"].items.compactMap { $0["path"].text }, ["\(PocketShelf.mark)/Films/A/Arrival.mp4"])
+    }
+
+    func testHomeVideosKeepTheirFoldersInTheDevicesLibrary() throws {
+        let library: JSON = ["kind": "library", "path": "lib_1", "name": "Videos"]
+        let folders = { (paths: [String]) -> [JSON] in
+            [library] + paths.map { ["kind": "folder", "path": .string($0), "name": .string(String($0.split(separator: "/").last!))] }
+        }
+        _ = try keep("lib_1/Trips/2019/Beach.mp4", folders(["lib_1/Trips", "lib_1/Trips/2019"]), [:])
+        _ = try keep("lib_1/Trips/Garden.mp4", folders(["lib_1/Trips"]), [:])
+        _ = try keep("lib_1/Loose.mp4", folders([]), [:])
+        _ = try keep("lib_1/Arrival (2016)/Arrival.mp4", folders(["lib_1/Arrival (2016)"]), ["titleType": "movie", "titleId": "tt1"])
+        func rows(_ path: String, _ more: String = "") -> [String] {
+            shelf("GET", "/api/library/browse?path=\(PocketShelf.mark)\(path)\(more)").said["items"].items
+                .compactMap { $0["path"].text.map { String($0.dropFirst(PocketShelf.mark.count)) } }
+        }
+        XCTAssertEqual(rows(""), ["/lib_1/Trips", "/lib_1/Arrival (2016)/Arrival.mp4", "/lib_1/Loose.mp4"])
+        XCTAssertEqual(shelf("GET", "/api/library/browse?path=\(PocketShelf.mark)").said["items"].items[0]["fileCount"].int, 2)
+        XCTAssertEqual(rows("/lib_1/Trips"), ["/lib_1/Trips/2019", "/lib_1/Trips/Garden.mp4"])
+        XCTAssertEqual(rows("/lib_1/Trips/2019"), ["/lib_1/Trips/2019/Beach.mp4"])
+        XCTAssertEqual(rows("", "&query=2019"), ["/lib_1/Trips/2019"])
+        XCTAssertEqual(rows("", "&query=arrival"), ["/lib_1/Arrival (2016)/Arrival.mp4"], "a film's own folder is not a second answer")
+        XCTAssertEqual(shelf("GET", "/api/libraries").said["titles"].int, 4)
     }
 
     func testAFilmOfTheShelfPlaysAndItsPlaceIsKeptForTheServer() throws {

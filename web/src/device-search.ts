@@ -16,7 +16,7 @@ const keyOf = (item: Found) => `device:${item.path}`;
 /** What the words name among the films in this device. The answer needs no server. */
 export async function searchDevice(query: string, kind: SearchKindFilter): Promise<Found[]> {
   if (!deviceAnswers() && !withoutServer()) return [];
-  const page = await api.browse({ path: withoutServer() ? "" : DEVICE_ROOT, query, limit: LIMIT, flat: withoutServer() }).catch(() => undefined);
+  const page = await api.browse({ path: withoutServer() ? "" : DEVICE_ROOT, query, limit: LIMIT }).catch(() => undefined);
   return (page?.items ?? []).filter((item): item is Found => item.kind === "file" || item.kind === "folder")
     .filter((item) => kind === "all" || kindOf(item) === kind || kind === "series" && kindOf(item) === "episode");
 }

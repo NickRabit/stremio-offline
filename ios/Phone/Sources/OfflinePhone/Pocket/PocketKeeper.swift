@@ -39,6 +39,8 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var looking: Set<String> = []
     @ObservationIgnored private var later: Task<Void, Never>?
     @ObservationIgnored private var recent: [String: Data] = [:]
+    @ObservationIgnored private var meeting: Task<Bool, Never>?
+    @ObservationIgnored private var sending: Task<Void, Never>?
     @ObservationIgnored private var turn: Int
     @ObservationIgnored private var retired = false
     /// How many seconds a film that arrived waits for the place the server knows.
@@ -79,7 +81,7 @@ public enum PocketNews: Sendable {
             ]
             if title.size > 0 { row["size"] = .number(Double(title.size)) }
             if let show = showName(title) { row["show"] = .string(show) }
-            if let folder = title.showFolder?["path"].text { row["folder"] = .string(folder) }
+            if let folder = title.shelfFolder { row["folder"] = .string(folder) }
             if let season = title.season { row["season"] = .number(Double(season)) }
             if let episode = title.episode { row["episode"] = .number(Double(episode)) }
             if let type = title["titleType"].text ?? title.subject?.type { row["titleType"] = .string(type) }
@@ -179,12 +181,20 @@ public enum PocketNews: Sendable {
     }
 
     /// The server is there: what was kept about the account is refreshed and sent, then what was left unfinished goes on.
-    public func meet() async {
-        guard (try? await readServer()) != nil else { return }
-        await sendEvents()
-        for title in titles where title.isReady { await readPlace(of: title) }
-        await resume()
-        await mend()
+    /// False when it went away before it said who is signed in.
+    @discardableResult public func meet() async -> Bool {
+        if let meeting { return await meeting.value }
+        let work = Task { () -> Bool in
+            defer { meeting = nil }
+            do { try await readServer() } catch { return (error as? ApiError)?.isAway != true }
+            await sendEvents()
+            for title in titles where title.isReady { await readPlace(of: title) }
+            await resume()
+            await mend()
+            return true
+        }
+        meeting = work
+        return await work.value
     }
 
     /// Tells the server at once what was watched here, when it can be told.
@@ -249,7 +259,9 @@ public enum PocketNews: Sendable {
         } while pumpAgain
     }
 
-    public func remove(_ ids: [String]) {
+    /// Only what is unfinished, when the queue asks: a film can get ready while the person decides.
+    public func remove(_ asked: [String], unfinished: Bool = false) {
+        let ids = unfinished ? asked.filter { store.title($0)?.isReady == false } : asked
         for id in ids {
             guard let title = store.title(id) else { continue }
             carrier.stop(id)
@@ -1150,7 +1162,18 @@ public enum PocketNews: Sendable {
 
     // MARK: Server catch-up
 
+    /// One sending at a time, so that nothing is told twice.
     private func sendEvents() async {
+        while let sending { await sending.value }
+        let work = Task {
+            await deliverEvents()
+            sending = nil
+        }
+        sending = work
+        await work.value
+    }
+
+    private func deliverEvents() async {
         let snapshot = store.read("events").items
         var at = 0
         while at < snapshot.count {

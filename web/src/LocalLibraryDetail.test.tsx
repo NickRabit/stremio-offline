@@ -1107,6 +1107,7 @@ describe("LocalLibraryDetail saved position", () => {
 
 describe("LocalLibraryDetail with a film that comes or goes while it opens", () => {
   let kept: boolean;
+  let asked: string[];
   let stop = () => undefined as void;
   const say = (here: boolean) => act(async () => {
     kept = here;
@@ -1114,9 +1115,10 @@ describe("LocalLibraryDetail with a film that comes or goes while it opens", () 
   });
   beforeEach(() => {
     vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    asked = [];
     Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: {
       stremioOffline: { postMessage: () => undefined },
-      stremioPocket: { postMessage: async () => kept
+      stremioPocket: { postMessage: async (message: unknown) => (asked.push(decodeURIComponent(JSON.stringify(message))), kept)
         ? { status: 200, body: JSON.stringify({ sourceId: `${DEVICE_ROOT}/a`, kind: "library", playable: true, behaviorHints: { filename: "Heat.mkv" } }) } : { status: 404 } },
     } } });
     stop = listenToPocket();
@@ -1134,6 +1136,28 @@ describe("LocalLibraryDetail with a film that comes or goes while it opens", () 
     await act(async () => { answer.resolve(json(identity())); });
     await flush();
     expect(play().disabled).toBe(false);
+  });
+
+  it("asks which title a file of the device's own library is, by a path marked once", async () => {
+    await say(true);
+    await render(file({ path: `${DEVICE_ROOT}/Films/Heat.mkv` }));
+    await flush();
+    expect(asked.some((message) => message.includes("identity"))).toBe(true);
+    expect(asked.filter((message) => message.split(DEVICE_ROOT).length > 2)).toEqual([]);
+  });
+
+  it("offers neither a star nor a rating while no server could keep them", async () => {
+    await say(true);
+    const offered = () => [...host.querySelectorAll("button")].map((button) => button.getAttribute("aria-label") ?? "")
+      .filter((label) => /favorite|rating/i.test(label));
+    await render(file());
+    await flush();
+    expect(offered().length).toBeGreaterThan(0);
+    await act(async () => { root.render(null); });
+    vi.stubGlobal("location", { protocol: "pocket:", origin: "pocket://phone", href: "pocket://phone/", pathname: "/", search: "", hash: "" });
+    await render(file());
+    await flush();
+    expect(offered()).toEqual([]);
   });
 
   it("does not offer the film that went meanwhile", async () => {
