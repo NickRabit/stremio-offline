@@ -11,6 +11,8 @@ export interface DeviceTransferView {
   filename: string;
   source: DeviceTransferSource;
   addonName?: string;
+  /** Saved by the phone app, which lists its own films itself. */
+  app?: true;
   state: DeviceTransferState;
   sent: number;
   total?: number;
@@ -25,6 +27,7 @@ export interface DeviceTransferMeta {
   filename: string;
   source: DeviceTransferSource;
   addonName?: string;
+  app?: boolean;
 }
 
 interface OpenResponse {
@@ -44,6 +47,7 @@ interface Transfer {
   filename: string;
   source: DeviceTransferSource;
   addonName?: string;
+  app?: boolean;
   state: DeviceTransferState;
   total?: number;
   /** Merged half-open intervals [start, end) covering the bytes sent so far. */
@@ -85,7 +89,7 @@ export class DeviceTransfers {
       transfer = {
         id: randomBytes(12).toString("base64url"), ticketId, seq: this.seq++,
         userId: meta.userId, username: meta.username, filename: meta.filename,
-        source: meta.source, addonName: meta.addonName,
+        source: meta.source, addonName: meta.addonName, app: meta.app,
         state: "running", coverage: [], samples: [], open: new Set(),
         wrote: false, aborted: false, startedAt: this.now(),
       };
@@ -228,6 +232,7 @@ export class DeviceTransfers {
       filename: transfer.filename,
       source: transfer.source,
       ...(transfer.addonName ? { addonName: transfer.addonName } : {}),
+      ...(transfer.app ? { app: true as const } : {}),
       state: transfer.state,
       sent: this.sentOf(transfer),
       ...(transfer.total != null ? { total: transfer.total } : {}),

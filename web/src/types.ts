@@ -636,6 +636,8 @@ export interface BulkDownloadOrigin {
 export interface DeviceTransfer {
   id: string; userId: string; username?: string; filename: string;
   source: "library" | "addon" | "hls"; addonName?: string;
+  /** Saved by the phone app. */
+  app?: true;
   state: "running" | "completed" | "interrupted";
   sent: number; total?: number; speed: number;
   startedAt: string; finishedAt?: string;

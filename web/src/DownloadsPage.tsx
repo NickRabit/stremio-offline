@@ -49,10 +49,10 @@ const PAGED_SECTIONS = ["attention", "queued", "paused", "completed"] as const;
 type PagedSection = (typeof PAGED_SECTIONS)[number];
 type MenuState = { kind: "row"; id: string } | { kind: "bar" } | null;
 
-export function Downloads({ jobs, known = true, failed = false, deviceTransfers: allTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, refresh, onError, onReveal, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; /** False until the queue was read once: nothing is known about it yet. */ known?: boolean; /** The last read did not arrive. */ failed?: boolean; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
+export function Downloads({ jobs, known = true, failed = false, deviceTransfers: allTransfers, libraries, halt, queueWindow, speedLimitMbps, admin, userId, refresh, onError, onReveal, prefs, onPrefs, onOpenSettings }: { jobs: DownloadJob[]; /** False until the queue was read once: nothing is known about it yet. */ known?: boolean; /** The last read did not arrive. */ failed?: boolean; deviceTransfers: DeviceTransfer[]; libraries: LibraryView[]; halt: QueueHalt | null; queueWindow: DownloadWindowState | null; speedLimitMbps: number | null; admin: boolean; userId?: string; refresh: () => Promise<void>; onError: (e: unknown) => void; onReveal: (target: string) => void; prefs: DownloadsViewPrefs; onPrefs: (prefs: DownloadsViewPrefs) => void; onOpenSettings?: () => void }) {
   const pocket = usePocket();
   // The app lists its own films itself; the server's record of the same transfer would be a second row.
-  const deviceTransfers = pocket ? allTransfers.filter((item) => item.source !== "library" || !pocket.some((title) => title.path.endsWith(item.filename))) : allTransfers;
+  const deviceTransfers = pocket ? allTransfers.filter((item) => !item.app || item.userId !== userId) : allTransfers;
   const [query, setQuery] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");

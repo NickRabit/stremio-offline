@@ -441,7 +441,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
           ...copyPlan.args,
         ];
         calculateSize = { source: "library", provider: "knihovna", title: ticket.filename, kind: "other" };
-        transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, source: "library" };
+        transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: ticket.copyPlan !== undefined, source: "library" };
       } else {
         const { stream, title, media } = ticket.source;
         let input: string[];
@@ -466,7 +466,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         }
         args = ["-hide_banner", "-loglevel", "error", "-nostdin", ...input, ...copyPlan.args];
         calculateSize = statMeta({ source: "download", url: stream.url, title, addonKey: stream.addonKey, addonName: stream.addonName, kind: media?.kind });
-        transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, source: "addon", addonName: stream.addonName };
+        transfer = { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: ticket.copyPlan !== undefined, source: "addon", addonName: stream.addonName };
       }
       return pipeFfmpeg({
         res, ticketId, args, filename: ticket.filename, local: ticket.source.kind === "local",
@@ -479,7 +479,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
       if (!target) return res.status(404).json({ error: "The file was not found in the library.", messageKey: "err.libraryFileMissing" });
       if (expired()) return expiredAnswer();
       countBytes(res, { source: "library", provider: "knihovna", title: ticket.filename, kind: "other" });
-      deviceTransfers.attach(ticketId, { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, source: "library" }, res);
+      deviceTransfers.attach(ticketId, { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: ticket.copyPlan !== undefined, source: "library" }, res);
       return void res.download(path.basename(target), ticket.filename, { root: path.dirname(target), acceptRanges: true, dotfiles: "deny" }, (error) => {
         if (!error) {
           if (res.writableFinished) record(); else res.once("finish", record);
@@ -514,7 +514,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         ],
         filename: ticket.filename,
         local: false,
-        transfer: { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, source: "hls", addonName: stream.addonName },
+        transfer: { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: ticket.copyPlan !== undefined, source: "hls", addonName: stream.addonName },
         countMeta: statMeta({ source: "download", url: stream.url, title, addonKey: stream.addonKey, addonName: stream.addonName, kind: media?.kind }),
         claim,
         expired,
@@ -543,7 +543,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     if (expired()) { await upstream.body?.cancel(); return expiredAnswer(); }
 
     countBytes(res, statMeta({ source: "download", url: stream.url, title, addonKey: stream.addonKey, addonName: stream.addonName, kind: media?.kind }));
-    deviceTransfers.attach(ticketId, { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, source: "addon", addonName: stream.addonName }, res);
+    deviceTransfers.attach(ticketId, { userId: ticket.owner.userId, username: user?.username, filename: ticket.filename, app: ticket.copyPlan !== undefined, source: "addon", addonName: stream.addonName }, res);
     res.status(upstream.status).attachment(ticket.filename).setHeader("cache-control", "private, no-store");
     for (const name of ["content-type", "content-length", "content-range", "accept-ranges"]) {
       const value = upstream.headers.get(name); if (value) res.setHeader(name, value);

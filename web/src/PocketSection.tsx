@@ -57,7 +57,7 @@ export function PocketSection({ titles, onReveal }: { titles: readonly PocketTit
   // While something is coming the server is there, and the rest only waits for its turn.
   const words = titles.some((title) => title.state === "loading") ? { ...WORDS, waiting: "downloads.status.queued" as const } : WORDS;
   const kept = titles.reduce((sum, title) => sum + (title.state === "ready" ? title.size ?? 0 : 0), 0);
-  const remove = (title: PocketTitle) => { void removePocketTitles([title]); };
+  const remove = (title: PocketTitle) => { void removePocketTitles([title], title.state === "ready" ? { text: t("downloads.pocket.removeConfirm", { title: nameOf(title) }) } : undefined); };
   const removeGroup = async (group: PocketGroup) => {
     await removePocketTitles(group.titles, { text: t("downloads.pocket.removeConfirm", { title: group.name }) });
   };

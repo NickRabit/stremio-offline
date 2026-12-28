@@ -3625,6 +3625,8 @@ button.dl-chip.dl-limit:hover{border-color:var(--accent)}
 /* The compact chips sit beside the title until the page is phone-narrow. */
 @container dl-page (max-width:560px){
   .dl-head{flex-direction:column;align-items:flex-start;gap:10px}
+  .dl-head .heading{margin-bottom:0}
+  .dl-summary:empty{display:none}
   .dl-summary{justify-content:flex-start;gap:6px}
 }
 

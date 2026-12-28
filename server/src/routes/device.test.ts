@@ -339,6 +339,7 @@ test("a finished library download leaves a completed row in the registry", async
   assert.equal(rows[0].filename, "Some Movie.mkv");
   assert.equal(rows[0].source, "library");
   assert.equal("username" in rows[0], false, "an ordinary user never sees a username");
+  assert.equal("app" in rows[0], false);
 });
 
 test("a HEAD request leaves no device transfer row", async (t) => {
@@ -710,6 +711,8 @@ process.stdout.write("converted");
   assert.equal(response.headers.get("content-length"), null);
   assert.equal(response.headers.get("content-range"), null);
   assert.equal(await response.text(), "converted");
+  await settle();
+  assert.equal(harness.transfers.list({ id: ADA_ID, role: "admin" })[0]?.app, true, "the app lists its own films itself");
 
   const invocations = (await readFile(logFile, "utf8")).trim().split("\n")
     .map((line) => JSON.parse(line) as string[]);
