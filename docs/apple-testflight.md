@@ -39,8 +39,22 @@ that often keeps the apps alive.
 Every pull request that touches the apps already builds both of them without a signature
 ([`apple.yml`](../.github/workflows/apple.yml)), so a build that cannot be made shows before the release.
 
-- A tag `vX.Y.Z` starts [the workflow](../.github/workflows/testflight.yml). It can be started again by
-  hand from `main` for a tag that already exists.
+- A tag `vX.Y.Z` starts [the workflow](../.github/workflows/testflight.yml). It sends the app for iPhone
+  and iPad first and the one for Apple TV after it, both from one of GitHub's Macs, because a second
+  one is often not free. Together it takes about a quarter of an hour once a Mac is found.
+- If one app fails, the other is still sent and the run ends as failed. The names of the steps say
+  which one it was. To send only that one, start the workflow by hand:
+
+  ```bash
+  gh workflow run testflight.yml --ref main -f tag=vX.Y.Z -f app=ios
+  ```
+
+  `app` is `ios`, `tvos` or `both`; without it both are sent. The same choice is on the Actions page
+  under Run workflow. "Re-run jobs" on the failed run repeats what that run was started for, so after
+  a tag it sends both apps again. That does no harm, TestFlight only gets one more build of the app
+  it already has.
+- The run writes the key to a file only after the web is built and removes it at the end, even after
+  a failure.
 - `scripts/testflight.sh ios|tvos` does the same on a Mac, with the key's details in the environment.
 - `scripts/testflight.sh ios|tvos archive` only builds, without an account.
 

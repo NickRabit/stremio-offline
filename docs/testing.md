@@ -474,8 +474,8 @@ both apps with `scripts/testflight.sh ios|tvos archive`, the same way as for
 have no tests of their own; they are walked in the simulator. `ci.yml` checks on every pull
 request that the texts, colours and icons still match the web and Android TV.
 
-A release tag starts `testflight.yml`, which sends the apps to TestFlight. Without the Apple
-secrets it passes and sends nothing.
+A release tag starts `testflight.yml`, which sends the apps to TestFlight one after another from
+one machine. Without the Apple secrets it passes and sends nothing.
 
 ### Android and release scheduling
 
