@@ -423,6 +423,8 @@ export const api = {
     request<{ list: ListSummary; items: ListItemView[]; total: number }>(`/api/lists/${encodeURIComponent(id)}?${q({ offset, limit })}`),
   updateList: (id: string, patch: { name?: string; description?: string | null; sort?: ListSort; shares?: string[]; source?: null }) =>
     request<ListSummary>(`/api/lists/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  /** What the phone app will be told when it keeps this list. Refused for an account that may not save to a device. */
+  deviceList: (id: string) => request<unknown>(`/api/device-list/${encodeURIComponent(id)}`, { timeoutMs: 60_000 }),
   deleteList: (id: string) => request<void>(`/api/lists/${encodeURIComponent(id)}`, { method: "DELETE" }),
   addToList: (id: string, item: {
     type: "movie" | "series"; id: string; name: string; year?: string; poster?: string;

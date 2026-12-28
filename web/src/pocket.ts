@@ -191,8 +191,12 @@ export function keepListInPocket(list: PocketList): void {
   tellApp({ type: "list", list });
 }
 
+/** What the two that are no lists are called, in the language of the page. */
+export const pocketListName = (list: Pick<PocketList, "id" | "title">): string =>
+  list.id === "favorites" ? t("favorites.title") : list.id === "resume" ? t("resume.title") : list.title;
+
 export async function stopListInPocket(list: Pick<PocketList, "id" | "title">): Promise<boolean> {
-  if (!await askConfirm(t("downloads.pocket.listOffConfirm", { title: list.title }), t("downloads.pocket.nextOff"), false)) return false;
+  if (!await askConfirm(t("downloads.pocket.listOffConfirm", { title: pocketListName(list) }), t("downloads.pocket.nextOff"), false)) return false;
   tellApp({ type: "listOff", id: list.id });
   return true;
 }

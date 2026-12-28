@@ -45,6 +45,7 @@ import { SeriesBulkDialog } from "./SeriesBulkDialog";
 import { FollowDialog, toEpisodes } from "./FollowDialog";
 import { FollowChip, followKey, TitleFollows, type FollowTitle } from "./title-follow";
 import { FollowingPage } from "./FollowingPage";
+import { KeepListButton } from "./KeepListDialog";
 import { ListsPage } from "./ListsPage";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { ResumeView } from "./ResumeView";
@@ -5450,6 +5451,9 @@ export function App() {
     : previousFile ? () => playAdjacent(previousFile) : undefined;
   const playerStreamKey = playingStream ? sourceIdentity(playingStream) : "none";
 
+  // Without the server there is nobody to say what the titles are.
+  const keepButton = (id: "favorites" | "resume", name: string) => pocket ? undefined
+    : <KeepListButton list={{ id, name }} icon profiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile}/>;
   return <ChildModeProvider child={child} catalogue={childCatalogue} pocket={pocket}>
   <LiveTvProvider account={session!.username} enabled={!restricted && !pocket}>
   <PartyProvider account={session!.username} child={child} enabled={!restricted && !pocket} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
@@ -6209,12 +6213,12 @@ export function App() {
       </section>}
       {view === "resume" && <ResumeView
         filter={resumeFilter} onFilter={setResumeFilter}
-        items={resumeList.items} busy={resumeList.busy} shape={settings.resumeTileShape} onToggleShape={() => void toggleShape("resumeTileShape")} actions={resumeActions} resumePlays={settings.resumeOpen === "play"}
+        items={resumeList.items} busy={resumeList.busy} shape={settings.resumeTileShape} onToggleShape={() => void toggleShape("resumeTileShape")} keep={keepButton("resume", t("resume.title"))} actions={resumeActions} resumePlays={settings.resumeOpen === "play"}
         hasMore={resumeList.hasMore} loadingMore={resumeList.loadingMore}
         onLoadMore={() => void resumeList.loadMore()} failed={resumeList.failed} onRetry={() => void resumeList.refresh()}/>}
       {view === "favorites" && <FavoritesView
         filter={favoritesFilter} onFilter={setFavoritesFilter}
-        items={favoritesList.items} busy={favoritesList.busy} shape={settings.favoritesTileShape} onToggleShape={() => void toggleShape("favoritesTileShape")}
+        items={favoritesList.items} busy={favoritesList.busy} shape={settings.favoritesTileShape} onToggleShape={() => void toggleShape("favoritesTileShape")} keep={keepButton("favorites", t("favorites.title"))}
         onPlay={openFavorite} onOpenFolder={openFavorite} onOpenTitle={openFavoriteTitle}
         onOpenCatalog={(item: FavoriteCatalogItem) => openCatalogueDetail({ type: item.type, id: item.id, name: item.name, ...(item.poster ? { poster: item.poster } : {}) })}
         onOpenRemote={(item: FavoriteRemoteItem) => openRemoteCard(item)}

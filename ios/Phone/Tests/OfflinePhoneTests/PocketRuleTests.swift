@@ -761,6 +761,32 @@ final class PocketRuleTests: XCTestCase {
         XCTAssertEqual(films, ["tt101"])
     }
 
+    func testAnAnswerWithoutAMediaServerOnlyAdds() async {
+        answers([row(1)])
+        holds([film(1), film(2), showRow])
+        await keepList()
+        finish()
+        let short: JSON = ["name": "Weekend", "partial": true, "titles": [film(2, watched: true), film(3)], "profile": ["profileId": "best", "revision": 7]]
+        server.on("GET /api/device-list/lst_1", short)
+        await later(Self.hour)
+        await later(25 * Self.hour)
+        XCTAssertEqual(films, ["tt101", "tt103"])
+        XCTAssertEqual(episodes, [1])
+    }
+
+    func testAFilmTakenOutStaysOutWhenAMediaServerIsSilent() async {
+        holds([film(1)])
+        await keepList()
+        finish()
+        keeper.drop(store.titles.map(\.id))
+        server.on("GET /api/device-list/lst_1", ["partial": true, "titles": []])
+        await later(Self.hour)
+        holds([film(1)])
+        await later(Self.hour)
+        XCTAssertEqual(films, [])
+        XCTAssertEqual(keeper.keptLists.items.first?["title"], "Weekend")
+    }
+
     func testAnOddAnswerAboutAListTakesNothingAway() async {
         holds([film(1)])
         await keepList()

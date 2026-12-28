@@ -187,6 +187,8 @@ export interface FavoritesOptions {
    *  the same title may be left out for. */
   drawnStars?: Set<string>;
 }
+/** A title of the catalogue with what a client needs to name it. */
+export interface NamedTitle { type: "movie" | "series"; id: string; name: string; year?: string; poster?: string }
 export interface FavoritesPage {
   items: FavoriteItem[];
   total: number;
@@ -227,6 +229,8 @@ export interface PersonalApi {
   libraryResumeItems(req: express.Request, options?: ResumeRowOptions): Promise<ResumePage>;
   titleArtwork(req: express.Request, identity: ResumeIdentity, options?: TitleArtworkOptions): Promise<TitleArtwork>;
   favoritesPage(req: express.Request, options?: FavoritesOptions): Promise<FavoritesPage>;
+  /** Every starred film and show the catalogue knows. A star of a home video stands for no title and is left out. */
+  favoriteTitles(req: express.Request): Promise<{ items: NamedTitle[]; partial: boolean }>;
   pathVisible(key: string, viewer: Viewer, libraries: LibraryRecord[]): boolean;
   /** The catalogue keys the account starred: a media-server record of one of them is that title,
    *  so a caller that draws the title itself leaves the record out. */
@@ -2375,7 +2379,27 @@ export function registerPersonalRoutes(app: express.Application, deps: PersonalD
     return index;
   };
 
-  return { recordProgress, progressRows, unwatchFiles, libraryResumeItems, titleArtwork, favoritesPage, pathVisible, titleStatusOfIds, droppedTitles, drawnStarKeys: async (req) => {
+  const favoriteTitles = async (req: express.Request): Promise<{ items: NamedTitle[]; partial: boolean }> => {
+    const drawnStars = new Set<string>();
+    const entries = await favoritesEntries(req, { drawnStars });
+    const remote = await remoteFavorites(req, 0, REMOTE_FAVORITE_LIMIT, false, drawnStars);
+    const records = metaStore.qualifiedMeta(), units = await libraryUnits();
+    const own = entries.flatMap((entry): NamedTitle[] => {
+      if (entry.kind === "catalog") {
+        const poster = entry.poster ? images.proxied(entry.poster) : undefined;
+        return entry.type === "movie" || entry.type === "series"
+          ? [{ type: entry.type, id: entry.id, name: entry.name, ...(poster ? { poster } : {}) }] : [];
+      }
+      const record = entry.title ? favoriteIdentity(entry.key, records, units)?.record : undefined;
+      return entry.title ? [{ ...entry.title, name: record?.name || posixBase(entry.key), ...(record?.year ? { year: record.year } : {}) }] : [];
+    });
+    const current = remote && remoteStillCurrent(remote);
+    const theirs = (current ? remote.items : []).flatMap((item): NamedTitle[] =>
+      item.identity && item.itemType !== "episode" ? [{ ...item.identity, name: item.title, ...(item.poster ? { poster: item.poster } : {}) }] : []);
+    return { items: [...own, ...theirs], partial: !current || remote.partial || remote.total > remote.items.length };
+  };
+
+  return { favoriteTitles, recordProgress, progressRows, unwatchFiles, libraryResumeItems, titleArtwork, favoritesPage, pathVisible, titleStatusOfIds, droppedTitles, drawnStarKeys: async (req) => {
     const drawn = new Set<string>();
     await favoritesEntries(req, { onHome: true, drawnStars: drawn });
     return [...drawn];

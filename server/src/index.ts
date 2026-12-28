@@ -4461,7 +4461,7 @@ const homeBuilder = registerHomeRoutes(app, { ...routeContext, rights: libraryRi
   },
 });
 
-registerDeviceNextRoutes(app, { ...routeContext, cachedMeta, dataOf, filmIds, listTitles: listRoutes.titlesOf, localCopyForDevice, prefsOf, seriesIds });
+registerDeviceNextRoutes(app, { ...routeContext, cachedMeta, dataOf, favoriteTitles: personal.favoriteTitles, filmIds, learnTitleIdentity, listTitles: listRoutes.titlesOf, localCopyForDevice, localTitles: listLocalTitles, startedTitles: homeBuilder.startedTitles, prefsOf, seriesIds });
 registerDeviceRoutes(app, {
   ...routeContext,
   stats,

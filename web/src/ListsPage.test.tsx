@@ -5,6 +5,7 @@ import { ListsPage, TRAKT_POLL_MS } from "./ListsPage";
 import { readPlace, showPlace } from "./page-places";
 import { api } from "./api";
 import { setLocale } from "./i18n";
+import { KeepListButton } from "./KeepListDialog";
 import { listenToPocket } from "./pocket";
 import type { ListItemView, ListSummary, SourceProfile } from "./types";
 
@@ -603,7 +604,7 @@ describe("ListsPage", () => {
         constraints: { sourceKinds: ["http", "torrent"], audio: { mode: "preferred", preferred: { preference: "audio" } }, subtitles: { mode: "optional", preferred: { preference: "subtitle" } } },
       } });
     const sayLists = (lists: unknown) => act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-lists", { detail: lists })); });
-    const button = (name: string) => [...host.querySelectorAll("button")].find((candidate) => candidate.textContent?.trim() === name);
+    const button = (name: string) => [...document.querySelectorAll("button")].find((candidate) => candidate.textContent?.trim() === name);
     const click = (name: string) => act(async () => { button(name)!.click(); });
 
     beforeEach(() => {
@@ -611,6 +612,7 @@ describe("ListsPage", () => {
       Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage } } } });
       vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: true, tmdb: true, lists: [list()] });
       vi.spyOn(api, "list").mockResolvedValue({ list: list(), items: [item("movie", "tt1", "Film")], total: 1 });
+      vi.spyOn(api, "deviceList").mockResolvedValue({});
       stop = listenToPocket();
     });
     afterEach(() => { stop(); postMessage.mockReset(); Reflect.deleteProperty(window, "webkit"); });
@@ -628,13 +630,25 @@ describe("ListsPage", () => {
       await render(undefined, false, [rules("server only", ["downloadToLibrary"]), rules("small"), rules("big")]);
       await open("Weekend");
       await click("Keep in this device");
-      expect([...host.querySelectorAll('input[name="keep-list-rules"]')].map((input) => (input as HTMLInputElement).value)).toEqual(["small", "big"]);
-      await act(async () => { host.querySelector<HTMLInputElement>('input[value="big"]')!.click(); });
-      const count = host.querySelector<HTMLSelectElement>('select[aria-label="Next episodes of each show"]')!;
+      expect([...document.querySelectorAll('input[name="keep-list-rules"]')].map((input) => (input as HTMLInputElement).value)).toEqual(["small", "big"]);
+      await act(async () => { document.querySelector<HTMLInputElement>('input[value="big"]')!.click(); });
+      const count = document.querySelector<HTMLSelectElement>('select[aria-label="Next episodes of each show"]')!;
       await act(async () => { count.value = "5"; count.dispatchEvent(new Event("change", { bubbles: true })); });
       await click("Save");
       expect(postMessage).toHaveBeenCalledWith({ type: "list", list: { id: "lst_own", title: "Weekend", count: 5, profile: "big" } });
-      expect(host.querySelector('[role="dialog"]')).toBeNull();
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it("says why when the account may not save to a device, and keeps nothing", async () => {
+      vi.spyOn(api, "deviceList").mockRejectedValue(new Error("This account may not save to the device."));
+      sayLists([]);
+      await render(undefined, false, []);
+      await open("Weekend");
+      await click("Keep in this device");
+      await click("Save");
+      expect(document.querySelector('[role="alert"]')!.textContent).toBe("This account may not save to the device.");
+      expect(postMessage).not.toHaveBeenCalledWith(expect.objectContaining({ type: "list" }));
+      expect(button("Save")!.disabled).toBe(false);
     });
 
     it("waits for the rules, and does without them when there are none", async () => {
@@ -644,9 +658,21 @@ describe("ListsPage", () => {
       await click("Keep in this device");
       expect(button("Save")!.disabled).toBe(true);
       await render(undefined, false, []);
-      expect(host.textContent).toContain("Only what your library has will come.");
+      expect(document.body.textContent).toContain("Only what your library has will come.");
       await click("Save");
       expect(postMessage).toHaveBeenCalledWith({ type: "list", list: { id: "lst_own", title: "Weekend", count: 3 } });
+    });
+
+    it("offers Favourites and Continue watching by an icon that says whether they are kept", async () => {
+      sayLists([{ id: "resume", title: "Pokračovat", count: 2 }]);
+      const show = (id: string, name: string) => act(async () => { root.render(<KeepListButton list={{ id, name }} icon profiles={[]}/>); });
+      await show("favorites", "Favorites");
+      expect(host.querySelector("button")!.getAttribute("aria-label")).toBe("Keep in this device");
+      await show("resume", "Continue watching");
+      const kept = host.querySelector("button")!;
+      expect([kept.getAttribute("aria-label"), kept.getAttribute("aria-pressed"), kept.textContent]).toEqual(["Kept in this device", "true", ""]);
+      await act(async () => { kept.click(); });
+      expect(document.querySelector('[role="dialog"]')!.textContent).toContain("The five titles you started last");
     });
 
     it("shows a list that is kept and stops it", async () => {
@@ -655,8 +681,8 @@ describe("ListsPage", () => {
       await render(undefined, false, [rules("small"), rules("big")]);
       await open("Weekend");
       await click("Kept in this device");
-      expect(host.querySelector<HTMLInputElement>('input[value="big"]')!.checked).toBe(true);
-      expect(host.querySelector<HTMLSelectElement>('[role="dialog"] select')!.value).toBe("5");
+      expect(document.querySelector<HTMLInputElement>('input[value="big"]')!.checked).toBe(true);
+      expect(document.querySelector<HTMLSelectElement>('[role="dialog"] select')!.value).toBe("5");
       await click("Stop keeping");
       expect(postMessage).toHaveBeenCalledWith({ type: "listOff", id: "lst_own" });
     });

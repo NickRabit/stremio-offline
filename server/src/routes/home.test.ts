@@ -22,6 +22,7 @@ import { emptyUserData, type UserData, type UserRecord } from "../users.js";
 import type { AddonOrders, AddonRecord, MetaItem } from "../types.js";
 import { homeCatalogRowId, homeFeedSelectionKey, homeFilterRowId, type RemoteHomeCard } from "../home.js";
 import { registerPersonalRoutes, type PersonalDeps } from "./personal.js";
+import { asyncRoute } from "./context.js";
 import { registerHomeRoutes, type CompletedJobView, type HomeDeps } from "./home.js";
 import type { StoredTitleStatus } from "../title-status.js";
 
@@ -367,7 +368,10 @@ const mount = async (options: {
       },
     } : {}),
   };
-  registerHomeRoutes(app, homeDeps);
+  const home = registerHomeRoutes(app, homeDeps);
+  app.get("/api/test/titles/:from", asyncRoute(async (req, res) => {
+    res.json(await (req.params.from === "favorites" ? personal.favoriteTitles : home.startedTitles)(req));
+  }));
   app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     const status = typeof (error as { status?: unknown }).status === "number" ? (error as { status: number }).status : 400;
     res.status(status).json({
@@ -2445,6 +2449,34 @@ test("GET /api/favorites merges both sources, library stars first, each newest f
   assert.deepEqual(body.items.map((item) => item.kind), ["library", "library", "catalog", "catalog"]);
   assert.deepEqual(body.items.map((item) => item.path ?? item.id), ["New.mkv", "Old.mkv", "tt2", "tt1"]);
   assert.equal(body.total, 4);
+});
+
+test("the starred titles are named by the catalogue, and a home video or a starred episode is none", async (t) => {
+  const harness = await mount({ libraries: [library({ id: "lib_00000001", root: "/media", visibleTo: [ALICE] })] });
+  t.after(harness.close);
+  harness.records["lib_00000001/Films/heat.1080p.mkv"] = { type: "movie", id: "tt1", name: "Heat", year: "1995" };
+  harness.data(ALICE).favorites = ["lib_00000001/Holiday.mkv", "lib_00000001/Films/heat.1080p.mkv"];
+  harness.data(ALICE).watchlist = { "series:tt2": { type: "series", id: "tt2", name: "Show", addedAt: "2024-01-01T00:00:00.000Z" } };
+  harness.remoteCards = [remoteCard("a", { title: "Film there", identity: { type: "movie", id: "tt3" } }), remoteCard("b"),
+    remoteCard("c", { itemType: "episode", identity: { type: "series", id: "tt4" } })];
+
+  const answer = await (await api(harness.base, "/api/test/titles/favorites", ALICE)).json() as { items: Array<{ type: string; id: string; name: string; year?: string }>; partial: boolean };
+  assert.deepEqual(answer.items.map(({ type, id, name, year }) => [type, id, name, year]), [
+    ["movie", "tt1", "Heat", "1995"], ["series", "tt2", "Show", undefined], ["movie", "tt3", "Film there", undefined],
+  ]);
+  assert.equal(answer.partial, false);
+});
+
+test("the started titles come in the order of Continue watching, shows by their own name", async (t) => {
+  const harness = await mount({ libraries: [library({ id: "lib_00000001", root: "/media", visibleTo: [ALICE] })] });
+  t.after(harness.close);
+  harness.data(ALICE).progress = {
+    "file:lib_00000001/Holiday.mkv": { position: 60, duration: 600, title: "Holiday", path: "lib_00000001/Holiday.mkv", updatedAt: "2024-01-03T00:00:00.000Z" },
+    "series:tt1:1:2": { position: 10, duration: 600, title: "Show · S01E02 · Second", series: { id: "tt1", name: "Show", season: 1, episode: 2 }, updatedAt: "2024-01-02T00:00:00.000Z" },
+    "movie:tt9": { position: 10, duration: 100, title: "A film", updatedAt: "2024-01-01T00:00:00.000Z" },
+  };
+  const answer = await (await api(harness.base, "/api/test/titles/resume", ALICE)).json() as { items: Array<{ type: string; id: string; name: string }> };
+  assert.deepEqual(answer.items.map(({ type, id, name }) => [type, id, name]), [["series", "tt1", "Show"], ["movie", "tt9", "A film"]]);
 });
 
 test("GET /api/favorites filters by source and treats an unknown filter as all", async (t) => {

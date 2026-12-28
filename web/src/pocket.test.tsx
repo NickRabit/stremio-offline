@@ -309,10 +309,10 @@ it("lists the lists kept by themselves, leaves their shows out, and stops one", 
   stop = listenToPocket();
   await act(async () => {
     window.dispatchEvent(new CustomEvent("stremio-offline-pocket-next", { detail: [{ id: "tt-show", title: "Show", count: 2, list: "lst_1" }] }));
-    window.dispatchEvent(new CustomEvent("stremio-offline-pocket-lists", { detail: [{ id: "lst_1", title: "Weekend", count: 2 }] }));
+    window.dispatchEvent(new CustomEvent("stremio-offline-pocket-lists", { detail: [{ id: "lst_1", title: "Weekend", count: 2 }, { id: "favorites", title: "Oblíbené", count: 1 }] }));
   });
   await render(<PocketSection titles={[]} onOpen={() => undefined}/>);
-  expect([...host.querySelectorAll(".dl-pocket-shows li")].map((row) => row.textContent)).toEqual(["WeekendFilms, and next episodes of each show: 2"]);
+  expect([...host.querySelectorAll(".dl-pocket-shows li")].map((row) => row.textContent)).toEqual(["WeekendFilms, and next episodes of each show: 2", "FavouritesFilms, and next episodes of each show: 1"]);
   await press("Stop keeping Weekend");
   expect(postMessage).toHaveBeenLastCalledWith({ type: "listOff", id: "lst_1" });
 });

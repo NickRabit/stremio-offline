@@ -129,7 +129,15 @@ brings it when you next open the app.
 - A film you take out of the device does not come back while it is on the list.
 - **Downloads** and the page of the list turn it off. What is already in the device then stays.
 
-Favourites and Continue watching cannot be kept this way yet.
+### Favourites and Continue watching
+
+New in 0.9.24. Both pages have a button with a phone, next to the one that changes the shape of the pictures.
+
+- **Favourites** behave like a list: star a film on the television and the phone brings it.
+- **Continue watching** brings the five titles you started last. What you finish, or what newer titles
+  push out, goes a day later.
+- A home video no catalogue knows does not come by itself. Save it by hand.
+- While a media server is away, nothing goes. The phone only adds what it learns.
 
 ## Watching without the server
 
@@ -159,7 +167,6 @@ the server.
 
 ## What it does not do yet
 
-- Keep a whole list or Continue watching in the device by itself.
 - Save a smaller version of a film.
 - Notifications. The [web on the Home Screen](notifications.md) has them.
 - Styled subtitles and switching quality in a saved film. It plays the way it was saved.

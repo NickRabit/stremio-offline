@@ -10,7 +10,6 @@ import {
   PinOff,
   Plus,
   RefreshCw,
-  Smartphone,
   Trash2,
   Unlink,
   Users,
@@ -18,8 +17,7 @@ import {
 import { api, describeError } from "./api";
 import { Empty, ShapeToggle } from "./app-chrome";
 import { ListEditDialog, ListImportDialog, ListShareDialog, MdblistListDialog } from "./ListDialogs";
-import { KeepListDialog } from "./KeepListDialog";
-import { usePocketLists } from "./pocket";
+import { KeepListButton } from "./KeepListDialog";
 import { relativeAge } from "./home-cards";
 import { OverviewCard } from "./OverviewCard";
 import { askConfirm } from "./confirm-dialog";
@@ -78,8 +76,6 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
   const [editOpen, setEditOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
-  const [keepOpen, setKeepOpen] = useState(false);
-  const keptLists = usePocketLists();
   const [outsideOpen, setOutsideOpen] = useState(false);
   const [mdblistOpen, setMdblistOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -484,7 +480,6 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
     </div>;
   }
 
-  const keptHere = keptLists?.find((list) => list.id === current?.id);
   return <div className="favorites-view lists-view list-detail-view">
     <button type="button" data-back="" className="lists-back" onClick={() => { changes.current += 1; setOutsideNotice(""); setSelectedId(null); }}><ChevronLeft/> {t("lists.back")}</button>
     {outsideNotice && <p className="notice" role="status">{outsideNotice}</p>}
@@ -520,9 +515,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
             <button type="button" aria-pressed={current.pinned} className={current.pinned ? "active" : ""} onClick={() => void pin()}>
               {current.pinned ? <PinOff/> : <Pin/>} {t(current.pinned ? "lists.unpin" : "lists.pin")}
             </button>
-            {keptLists && <button type="button" aria-pressed={Boolean(keptHere)} className={keptHere ? "active" : ""} onClick={() => setKeepOpen(true)}>
-              <Smartphone/> {t(keptHere ? "lists.kept" : "lists.keep")}
-            </button>}
+            <KeepListButton list={current} profiles={sourceProfiles} preferredProfileId={preferredProfileId}/>
             {current.own && <>
               {current.source && <>
                 <button type="button" disabled={refreshing} onClick={() => void refresh()}><RefreshCw/> {t("lists.linked.refresh")}</button>
@@ -566,7 +559,6 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
           replaceSummary(saved);
           setEditOpen(false);
         }}/>}
-        {keepOpen && <KeepListDialog list={current} kept={keptHere} profiles={sourceProfiles} preferredProfileId={preferredProfileId} onClose={() => setKeepOpen(false)}/>}
         {shareOpen && <ListShareDialog list={current} onClose={() => setShareOpen(false)} onSaved={(saved) => {
           replaceSummary(saved);
           setShareOpen(false);

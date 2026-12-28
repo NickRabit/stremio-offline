@@ -344,13 +344,15 @@ public enum PocketNews: Sendable {
         guard let rows = answer["titles"].list, let place = lists.firstIndex(of: asked) else { return }
         let items = rows.compactMap(PocketList.Item.init), at = now()
         guard items.count == rows.count else { return }
+        // A media server did not answer, so what is missing may still be there.
+        let partial = answer["partial"].isTrue
         var list = asked
-        list.read(answer["name"].text, items)
+        list.read(answer["name"].text, items, partial: partial)
         if list != asked {
             lists[place] = list
             saveLists()
         }
-        tendShows(list, items.filter { !$0.isFilm }, at)
+        tendShows(list, items.filter { !$0.isFilm }, partial: partial, at)
         let films = items.filter(\.isFilm)
         var gone: [String] = [], changed: [PocketTitle] = []
         for known in store.titles where known.rule?.id == list.ruleId {
@@ -359,6 +361,8 @@ public enum PocketNews: Sendable {
             let film = title["rule"]["film"].words
             if films.contains(where: { $0.ids.contains(film) && !$0.watched && !list.refuses($0) }) {
                 title["seenAt"] = .null
+            } else if partial, !films.contains(where: { $0.ids.contains(film) }) {
+                continue
             } else if !title.isReady || dayPassed(&title, at) {
                 gone.append(title.id)
             }
@@ -389,7 +393,7 @@ public enum PocketNews: Sendable {
     }
 
     /// Every show of a list has a rule of its own, unless the person made one.
-    private func tendShows(_ list: PocketList, _ shows: [PocketList.Item], _ at: Date) {
+    private func tendShows(_ list: PocketList, _ shows: [PocketList.Item], partial: Bool, _ at: Date) {
         let before = rules
         for show in shows where !list.refuses(show) {
             guard let wish = list.rule(for: show) else { continue }
@@ -400,7 +404,7 @@ public enum PocketNews: Sendable {
             }
         }
         var gone: [String] = []
-        for rule in rules where rule.list == list.id && !shows.contains(where: { !$0.ids.isDisjoint(with: rule.ids) }) {
+        for rule in rules where !partial && rule.list == list.id && !shows.contains(where: { !$0.ids.isDisjoint(with: rule.ids) }) {
             guard let place = rules.firstIndex(of: rule) else { continue }
             guard let since = rule.offAt else {
                 rules[place].offAt = PocketServer.stamp(at)

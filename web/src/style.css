@@ -2443,6 +2443,8 @@ button,.button{transition:background-color .15s ease,border-color .15s ease,filt
 .section-filter{display:flex;align-items:center;gap:10px}
 .section-filter>.filter-tabs{flex:0 1 auto}
 .section-filter>.shape-toggle{margin-left:auto}
+.section-filter>.keep-toggle{margin-left:0}
+.keep-toggle.active{border-color:var(--accent);color:var(--accent2)}
 @media(max-width:700px){.section-filter>.filter-tabs{flex:1 1 auto}.section-filter>.filter-tabs button{flex:1 1 0;padding:0 6px}}
 /* Each page sets its own poster or landscape frame ratio. */
 .favorites-grid,.section-grid,.following-grid{margin-top:4px}

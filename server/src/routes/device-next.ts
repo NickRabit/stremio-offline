@@ -9,6 +9,7 @@ import type { UserData } from "../users.js";
 import { isFilmWatched, seriesWatchState } from "../watch-history.js";
 import { asyncRoute, viewerOf, type RouteContext } from "./context.js";
 import type { ListRoutes } from "./lists.js";
+import type { NamedTitle } from "./personal.js";
 
 export interface DeviceNextDeps extends RouteContext {
   cachedMeta(type: string, id: string, language?: string, viewer?: Viewer): Promise<MetaItem | null>;
@@ -16,6 +17,12 @@ export interface DeviceNextDeps extends RouteContext {
   /** Every id a film goes by, its own first. */
   filmIds(id: string): string[];
   listTitles: ListRoutes["titlesOf"];
+  favoriteTitles(req: express.Request): Promise<{ items: NamedTitle[]; partial: boolean }>;
+  startedTitles(req: express.Request): Promise<{ items: NamedTitle[]; partial: boolean }>;
+  /** Asks once for the other id of a title known only by its TMDB one. */
+  learnTitleIdentity(type: "movie" | "series", id: string): Promise<void>;
+  /** The titles a library is bound to, by "type:id". */
+  localTitles(viewer: Viewer): ReadonlyMap<string, string>;
   localCopyForDevice(type: string, id: string, viewer: Viewer): Promise<{ path: string; libraryId: string } | undefined>;
   prefsOf(req: express.Request): { uiLanguage: string };
   /** Every id the show goes by, its own first. */
@@ -27,9 +34,11 @@ const MOST = 40;
 /** What a list brings at once, from its top. The rest comes as these are watched. */
 const LIST_FILMS = 50;
 const LIST_SHOWS = 20;
+const STARTED = 5;
+const LEARN_MS = 3_000;
 
 export function registerDeviceNextRoutes(app: express.Application, deps: DeviceNextDeps): void {
-  const { store, currentUser, cachedMeta, dataOf, filmIds, listTitles, localCopyForDevice, prefsOf, requireAccess, seriesIds } = deps;
+  const { store, currentUser, cachedMeta, dataOf, favoriteTitles, filmIds, learnTitleIdentity, listTitles, localCopyForDevice, localTitles, prefsOf, requireAccess, seriesIds, startedTitles } = deps;
 
   const saver = (req: express.Request) => {
     const user = currentUser(req);
@@ -66,26 +75,52 @@ export function registerDeviceNextRoutes(app: express.Application, deps: DeviceN
     res.json({ next, watched: answer.watched, ids, ...newestRules(req) });
   }));
 
+  const idsOf = (item: NamedTitle) => [...new Set([item.id, ...(item.type === "movie" ? filmIds(item.id) : seriesIds(item.id))])];
+  /** The add-on and the media server may know one title by different ids. */
+  const learnIds = async (items: NamedTitle[]): Promise<void> => {
+    const unknown = items.filter((item) => item.id.startsWith("tmdb:") && idsOf(item).length === 1), until = Date.now() + LEARN_MS;
+    for (let at = 0; at < unknown.length && Date.now() < until; at += 8) {
+      await Promise.all(unknown.slice(at, at + 8).map(({ type, id }) => learnTitleIdentity(type, id).catch(() => undefined)));
+    }
+  };
+  /** A title starred or begun in more places is one title. */
+  const once = (items: NamedTitle[]): NamedTitle[] => {
+    const seen = new Set<string>();
+    return items.filter((item) => {
+      const keys = idsOf(item).map((id) => `${item.type}:${id}`), known = keys.some((key) => seen.has(key));
+      for (const key of keys) seen.add(key);
+      return !known;
+    });
+  };
+  /** A list, the stars under "favorites" and what was begun under "resume". No list has such an id. */
+  const titlesOf = async (req: express.Request, id: string): Promise<{ name?: string; items: NamedTitle[]; partial?: boolean }> => {
+    if (id !== "favorites" && id !== "resume") return listTitles(req, id);
+    const { items, partial } = await (id === "favorites" ? favoriteTitles : startedTitles)(req);
+    await learnIds(items);
+    return { items: id === "resume" ? once(items).slice(0, STARTED) : once(items), partial };
+  };
+
   /** What a list holds, which of its films were watched, and which titles the phone app is to have now. */
   app.get("/api/device-list/:id", asyncRoute(async (req, res) => {
-    const user = saver(req), viewer = viewerOf(user);
-    const { name, items, local } = await listTitles(req, String(req.params.id));
-    const data = dataOf(req);
+    const user = saver(req), viewer = viewerOf(user), list = String(req.params.id);
+    const { name, items, partial } = await titlesOf(req, list);
+    const data = dataOf(req), local = localTitles(viewer);
     let films = 0, shows = 0;
     const titles = await Promise.all(items.map(async (item) => {
-      const film = item.type === "movie", ids = film ? filmIds(item.id) : seriesIds(item.id);
-      const watched = film && isFilmWatched(data, ids);
+      const film = item.type === "movie", ids = idsOf(item);
+      // Begun once more, whether it was ever finished says nothing.
+      const watched = film && list !== "resume" && isFilmWatched(data, ids);
       const wanted = film ? !watched && films++ < LIST_FILMS : shows++ < LIST_SHOWS;
       // With one id only, the library may hold it under the other, which is then looked up.
       const copy = film && wanted && local.size && (ids.length < 2 || ids.some((id) => local.has(`movie:${id}`))) ? await localCopyForDevice("movie", item.id, viewer) : undefined;
       return {
-        type: item.type, id: item.id, ids: [...new Set([item.id, ...ids])], title: item.name,
+        type: item.type, id: item.id, ids, title: item.name,
         ...(item.year ? { year: Number.parseInt(item.year, 10) || undefined } : {}), ...(item.poster ? { poster: item.poster } : {}),
         ...(watched ? { watched } : {}), ...(wanted ? { wanted } : {}), ...(copy ? { path: copy.path } : {}),
       };
     }));
     requireAccess(req, { permission: "downloadToDevice" });
     res.setHeader("cache-control", "private, no-store");
-    res.json({ name, titles, ...newestRules(req) });
+    res.json({ ...(name === undefined ? {} : { name }), titles, ...(partial ? { partial } : {}), ...newestRules(req) });
   }));
 }

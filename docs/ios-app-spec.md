@@ -227,7 +227,7 @@ rules are chosen instead. A torrent has to
 be in the server's library first. A show from a catalogue is limited by the right to save to a device, as a film is.
 
 Only the account used last opens without a server, and child accounts cannot save, as before.
-Not in it yet: rules for Continue watching, Favourites and folders, trips, smaller copies, and removal
+Not in it yet: rules for folders, trips, smaller copies, and removal
 after a right was taken away.
 
 ### The next episodes of a show
@@ -271,9 +271,22 @@ Every film of a list, and the next episodes of each of its shows. The switch is 
 - A film taken out by hand, and a show stopped by hand, do not come back while they stay on the list,
   also when the number of episodes or the rules change. Once watched, a title is no longer remembered. To have them
   again at once, stop the list and keep it anew.
+- The page asks for the list before it hands it to the app, so an account that may not save to a device is told at once.
 - When the list is stopped, deleted or no longer shared, what is ready stays as if it was saved by hand.
   Any other error or an answer without titles changes nothing.
 - The web shows it only when the app says it can do it (the event `stremio-offline-pocket-lists`).
+
+### Favourites and Continue watching
+
+They are lists with a fixed name, `favorites` and `resume`, in the same route, the same `lists.json` and by the same rules.
+What differs:
+
+- The answer has no name. The web names them in the language of the page.
+- Favourites are the stars of the catalogue, of the library and of media servers. Continue watching is its first five
+  titles, and a film there is wanted also when it was once watched to the end.
+- A title that appears more than once, also under another id, is one. A file bound to no title is left out.
+- When a media server did not answer, or not everything could be read, the answer says `partial`. The app then only adds.
+  What is missing does not go, and what was taken out by hand is not forgotten.
 
 ## Getting content into the device
 

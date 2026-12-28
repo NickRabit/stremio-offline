@@ -11,9 +11,10 @@ import { registerDeviceNextRoutes, type DeviceNextDeps } from "./device-next.js"
 
 const video = (season: number, episode: number) => ({ id: `tt1:${season}:${episode}`, season, episode, name: `Episode ${episode}`, released: "2026-01-01T00:00:00Z" });
 
-const mount = async (t: { after(done: () => Promise<void>): void }, options: { videos?: unknown[] | null; allowed?: boolean; data?: Partial<UserData>; list?: { items: unknown[]; local?: string[] } } = {}) => {
+const mount = async (t: { after(done: () => Promise<void>): void }, options: { videos?: unknown[] | null; allowed?: boolean; data?: Partial<UserData>; list?: { items: unknown[]; local?: string[] }; favorites?: unknown[]; started?: unknown[]; partial?: boolean } = {}) => {
   const app = express();
   const user = { id: "usr_1", role: "user", permissions: { downloadToDevice: options.allowed ?? true, downloadToLibrary: false } } as unknown as UserRecord;
+  const learned = new Set<string>();
   registerDeviceNextRoutes(app, {
     store: { sourceProfiles: () => [{ id: "best", revision: 7 }] } as unknown as Store,
     currentUser: () => user,
@@ -22,11 +23,15 @@ const mount = async (t: { after(done: () => Promise<void>): void }, options: { v
     dataOf: () => (options.data ?? {}) as UserData,
     localCopyForDevice: async (_type: string, id: string) => id === "tt1:1:3" ? { path: "shows/Show/S01E03.mkv", libraryId: "shows" }
       : id === "tt7" || id === "tmdb:6" ? { path: "films/Film.mkv", libraryId: "films" } : undefined,
-    filmIds: (id: string) => id === "tt7" ? [id, "tmdb:7"] : [id],
+    filmIds: (id: string) => id === "tt7" ? [id, "tmdb:7"] : id === "tmdb:9" && learned.has(id) ? ["tt9", id] : [id],
+    learnTitleIdentity: async (_type: string, id: string) => { if (id === "tmdb:8") throw new Error("no answer"); learned.add(id); },
     listTitles: async (_req: express.Request, id: string) => {
       if (id !== "lst_1") throw new AppError("This list does not exist.", "err.listNotFound", 404);
-      return { name: "Weekend", items: options.list?.items ?? [], local: new Map((options.list?.local ?? []).map((key) => [key, key])) };
+      return { name: "Weekend", items: options.list?.items ?? [] };
     },
+    localTitles: () => new Map((options.list?.local ?? []).map((key) => [key, key])),
+    favoriteTitles: async () => ({ items: options.favorites ?? [], partial: options.partial ?? false }),
+    startedTitles: async () => ({ items: options.started ?? [], partial: options.partial ?? false }),
     prefsOf: () => ({ uiLanguage: "en" }),
     seriesIds: (id: string) => [id, "tmdb:1"],
   } as unknown as DeviceNextDeps);
@@ -82,7 +87,7 @@ test("GET /api/device-next refuses to decide from a listing that did not come", 
   for (const videos of [null, []]) assert.equal((await fetch(`${await mount(t, { videos })}/tt1?count=3`)).status, 404);
 });
 
-const list = async (base: string, words = "") => fetch(`${base.replace("device-next", "device-list")}/lst_1${words}`);
+const list = async (base: string, words = "", id = "lst_1") => fetch(`${base.replace("device-next", "device-list")}/${id}${words}`);
 
 test("GET /api/device-list says what a list wants, with the library's own copy and the newest rules", async (t) => {
   const base = await mount(t, {
@@ -125,4 +130,27 @@ test("GET /api/device-list needs the right to save to a device and a list the ac
 test("GET /api/device-list finds the library's copy of a film whose other id is not known yet", async (t) => {
   const answer = await (await list(await mount(t, { list: { local: ["movie:tt6"], items: [{ type: "movie", id: "tmdb:6", name: "Film" }] } }))).json() as { titles: Array<{ path?: string }> };
   assert.equal(answer.titles[0]!.path, "films/Film.mkv");
+});
+
+type Answer = { name?: string; partial?: boolean; titles: Array<{ id: string; wanted?: true; watched?: true }> };
+const seen = { watched: { [watchedItemKey("movie", "tt7", 0, 0)]: { played: 1 } } } as unknown as Partial<UserData>;
+
+test("GET /api/device-list/favorites names a title starred in two places once and says when a media server was silent", async (t) => {
+  const favorites = [{ type: "movie", id: "tt7", name: "Film" }, { type: "movie", id: "tt9", name: "Other" }, { type: "movie", id: "tt9", name: "Other" }, { type: "series", id: "tt1", name: "Show" }];
+  const answer = await (await list(await mount(t, { data: seen, favorites, partial: true }), "", "favorites")).json() as Answer;
+  assert.deepEqual(answer.titles.map(({ id, wanted, watched }) => [id, wanted, watched]), [["tt7", undefined, true], ["tt9", true, undefined], ["tt1", true, undefined]]);
+  assert.deepEqual([answer.name, answer.partial], [undefined, true]);
+});
+
+test("GET /api/device-list/favorites learns the other id before it calls two stars two titles", async (t) => {
+  const favorites = [{ type: "movie", id: "tt9", name: "Film" }, { type: "movie", id: "tmdb:9", name: "Film" }, { type: "movie", id: "tmdb:8", name: "Unknown" }];
+  const answer = await (await list(await mount(t, { favorites }), "", "favorites")).json() as Answer;
+  assert.deepEqual(answer.titles.map(({ id }) => id), ["tt9", "tmdb:8"]);
+});
+
+test("GET /api/device-list/resume takes the five titles begun last, also a film that is watched once more", async (t) => {
+  const started = [{ type: "movie", id: "tt7", name: "Film" }, ...Array.from({ length: 6 }, (_, at) => ({ type: "movie", id: `tt2${at}`, name: `Film ${at}` }))];
+  const answer = await (await list(await mount(t, { data: seen, started }), "", "resume")).json() as Answer;
+  assert.deepEqual(answer.titles.map(({ id }) => id), ["tt7", "tt20", "tt21", "tt22", "tt23"]);
+  assert.ok(answer.titles.every(({ wanted }) => wanted));
 });

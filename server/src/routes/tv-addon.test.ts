@@ -830,7 +830,7 @@ const mount = async (options: {
         homeRowCalls.push({ req, id, options: rowOptions });
         return options.homeRow ? options.homeRow(req, id, rowOptions) : undefined;
       },
-    } satisfies HomeBuilder,
+    } satisfies Pick<HomeBuilder, "order" | "row">,
     images: {
       rewriteMeta: <T extends MetaItem>(item: T, _detail = false, always = false): T => {
         if (!always && result.secureOff) return item;
