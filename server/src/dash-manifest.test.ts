@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ManifestRefused, rewriteDashManifest } from "./dash-manifest.js";
+
+const SOURCE = "https://cdn.example/films/one/manifest.mpd?signed=secret";
+const PREFIX = "/api/online/abc/media";
+const rewrite = (body: string, attrs = "") => rewriteDashManifest(
+  `<?xml version="1.0"?><MPD xmlns="urn:mpeg:dash:schema:mpd:2011" xmlns:cenc="urn:mpeg:cenc:2013" xmlns:xlink="http://www.w3.org/1999/xlink" type="static"${attrs}>${body}</MPD>`,
+  SOURCE, PREFIX);
+const set = (body: string) => `<Period><AdaptationSet mimeType="video/mp4">${body}</AdaptationSet></Period>`;
+/** The address behind the path a player would build. */
+const reach = (manifest: ReturnType<typeof rewrite>, path: string) => {
+  assert.ok(path.startsWith(`${PREFIX}/`), path);
+  const [entry, ...rest] = path.slice(PREFIX.length + 1).split("/");
+  return manifest.addressOf(entry, rest);
+};
+const attr = (xml: string, name: string) => new RegExp(` ${name}="([^"]*)"`).exec(xml)?.[1] ?? assert.fail(`${name} is missing in ${xml}`);
+
+test("a segment template leads back here and to exactly the addresses it named", () => {
+  const manifest = rewrite(set(`
+    <SegmentTemplate timescale="1" initialization="$RepresentationID$/init.mp4" media="$RepresentationID$/b$Bandwidth%08d$/seg-$Number%05d$.m4s?t=$$1" startNumber="1"/>
+    <Representation id="video/1080" bandwidth="4500000"/><Representation id="low" bandwidth="800000"/>`));
+  const media = attr(manifest.xml, "media");
+  assert.match(media, /^\/api\/online\/abc\/media\/\d+\/\$RepresentationID\$\/\$Number%05d\$$/);
+  assert.equal(reach(manifest, media.replace("$RepresentationID$", "r0").replace("$Number%05d$", "00007")),
+    "https://cdn.example/films/one/video/1080/b04500000/seg-00007.m4s?t=$1");
+  assert.equal(reach(manifest, attr(manifest.xml, "initialization").replace("$RepresentationID$", "r1")),
+    "https://cdn.example/films/one/low/init.mp4");
+  assert.doesNotMatch(manifest.xml, /cdn\.example|secret|seg-|video\/1080/);
+});
+
+test("a template above variants kept in different places is filled in for each one", () => {
+  const manifest = rewrite(`<BaseURL>https://media.example/base/</BaseURL>${set(`
+    <SegmentTemplate media="$Time$.m4s"/>
+    <Representation id="a" bandwidth="1"><BaseURL>a/</BaseURL></Representation>
+    <Representation id="b" bandwidth="2"><BaseURL>https://other.example/b/</BaseURL></Representation>`)}`);
+  const path = attr(manifest.xml, "media").replace("$Time$", "900719925474099312");
+  assert.equal(reach(manifest, path.replace("$RepresentationID$", "r0")), "https://media.example/base/a/900719925474099312.m4s");
+  assert.equal(reach(manifest, path.replace("$RepresentationID$", "r1")), "https://other.example/b/900719925474099312.m4s");
+  assert.doesNotMatch(manifest.xml, /BaseURL|example/);
+});
+
+test("a single-file variant and a segment list keep their ranges", () => {
+  const manifest = rewrite(set(`
+    <Representation id="one" bandwidth="1"><BaseURL>one.mp4</BaseURL><SegmentBase indexRange="100-200"><Initialization range="0-99"/></SegmentBase></Representation>
+    <Representation id="two" bandwidth="2"><BaseURL>two/</BaseURL><SegmentList duration="2"><Initialization sourceURL="i.mp4"/><SegmentURL media="1.m4s"/><SegmentURL mediaRange="5-9"/></SegmentList></Representation>`));
+  const bases = [...manifest.xml.matchAll(/<BaseURL>([^<]+)<\/BaseURL>/g)].map((match) => reach(manifest, match[1]));
+  assert.deepEqual(bases, ["https://cdn.example/films/one/one.mp4", "https://cdn.example/films/one/two/"]);
+  assert.equal(reach(manifest, attr(manifest.xml, "sourceURL")), "https://cdn.example/films/one/two/i.mp4");
+  assert.equal(reach(manifest, attr(manifest.xml, "media")), "https://cdn.example/films/one/two/1.m4s");
+  assert.match(manifest.xml, /indexRange="100-200"/);
+  assert.match(manifest.xml, /mediaRange="5-9"/);
+});
+
+test("only paths the description named are answered", () => {
+  const manifest = rewrite(set(`<SegmentTemplate media="$RepresentationID$-$Number$.m4s"/><Representation id="a" bandwidth="1"/>`)
+    + set(`<Representation id="a" bandwidth="1"><BaseURL>x.mp4</BaseURL></Representation>`));
+  assert.ok(manifest.addressOf("0", ["r0", "1"]));
+  for (const [entry, rest] of [
+    ["0", ["r0"]], ["0", ["r0", "1", "2"]], ["0", ["r0", "../x"]], ["0", ["r0", "1e3"]], ["0", ["a", "1"]], ["0", ["r1", "1"]],
+    ["0", ["__proto__", "1"]], ["1", ["g"]], ["1", []], ["1", ["f", "x"]], ["9", ["f"]], ["-1", ["f"]], ["constructor", ["f"]],
+  ] as Array<[string, string[]]>) assert.equal(manifest.addressOf(entry, rest), undefined, `${entry}/${rest.join("/")}`);
+});
+
+test("only Widevine and the common marking of encryption reach the player", () => {
+  const manifest = rewrite(set(`
+    <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc" cenc:default_KID="1234"/>
+    <ContentProtection schemeIdUri="urn:uuid:EDEF8BA9-79D6-4ACE-A3C8-27DCD51D21ED"><cenc:pssh>AAAA</cenc:pssh><ms:laurl xmlns:ms="urn:microsoft" licenseUrl="https://licence.example/"/></ContentProtection>
+    <ContentProtection schemeIdUri="urn:uuid:9a04f079-9840-4286-ab92-e65be0885f95"><mspr:pro xmlns:mspr="urn:microsoft:playready">QUJD</mspr:pro></ContentProtection>
+    <Representation id="a" bandwidth="1"><BaseURL>a.mp4</BaseURL></Representation>`));
+  assert.match(manifest.xml, /cenc:default_KID="1234"/);
+  assert.match(manifest.xml, /<cenc:pssh>AAAA<\/cenc:pssh>/);
+  assert.doesNotMatch(manifest.xml, /laurl|licence\.example|9a04f079|QUJD/);
+});
+
+test("reports, clocks and outside addresses are left out", () => {
+  const manifest = rewrite(`<ProgramInformation moreInformationURL="https://info.example/"/><Location>https://cdn.example/again.mpd</Location>
+    <Metrics metrics="x"><Reporting schemeIdUri="urn:x" value="https://report.example/"/></Metrics>
+    <UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-iso:2014" value="https://time.example/"/>
+    ${set(`<EssentialProperty schemeIdUri="http://dashif.org/guidelines/trickmode" value="1"/><SupplementalProperty schemeIdUri="urn:x" value="//track.example/"/>
+    <Label>Original &amp; "loud" &lt;5.1&gt;</Label>
+    <Representation id="a" bandwidth="1" note="https://note.example/"><BaseURL>a.mp4</BaseURL></Representation>`)}`);
+  assert.doesNotMatch(manifest.xml, /\.example/);
+  assert.match(manifest.xml, /dashif\.org\/guidelines\/trickmode/);
+  assert.match(manifest.xml, /<Label>Original &amp; &quot;loud&quot; &lt;5\.1&gt;<\/Label>/);
+});
+
+test("a description this server cannot vouch for is refused", () => {
+  const variant = `<Representation id="a" bandwidth="1"><BaseURL>a.mp4</BaseURL></Representation>`;
+  for (const [why, body] of Object.entries({
+    "plain HTTP": set(`<Representation id="a" bandwidth="1"><BaseURL>http://cdn.example/a.mp4</BaseURL></Representation>`),
+    "a file": set(`<Representation id="a" bandwidth="1"><BaseURL>file:///etc/passwd</BaseURL></Representation>`),
+    "credentials": set(`<Representation id="a" bandwidth="1"><BaseURL>https://u:p@cdn.example/a.mp4</BaseURL></Representation>`),
+    "another document": `<Period xlink:href="https://cdn.example/period.xml"/>${set(variant)}`,
+    "an unknown variable": set(`<SegmentTemplate media="$Secret$.m4s"/>${variant}`),
+    "half a variable": set(`<SegmentTemplate media="$Number.m4s"/>${variant}`),
+    "nothing to play": "<Period/>",
+    "an essential address": set(`<EssentialProperty schemeIdUri="urn:x" value="https://x.example/"/>${variant}`),
+    "a shared address": set(`<SegmentList><Initialization sourceURL="i.mp4"/></SegmentList><Representation id="a" bandwidth="1"><BaseURL>a/</BaseURL></Representation>`),
+    "depth": `${"<Period>".repeat(40)}${"</Period>".repeat(40)}`,
+    "broken XML": "<Period>",
+  })) assert.throws(() => rewrite(body), ManifestRefused, why);
+  assert.throws(() => rewriteDashManifest(`<MPD type="dynamic">${set(variant)}</MPD>`, SOURCE, PREFIX), ManifestRefused);
+  assert.throws(() => rewriteDashManifest(`<!DOCTYPE MPD [<!ENTITY a "b">]><MPD>${set(variant)}</MPD>`, SOURCE, PREFIX), ManifestRefused);
+  assert.throws(() => rewriteDashManifest("<html/>", SOURCE, PREFIX), ManifestRefused);
+  assert.throws(() => rewriteDashManifest("", SOURCE, PREFIX), ManifestRefused);
+});

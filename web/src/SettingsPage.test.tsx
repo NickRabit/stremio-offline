@@ -206,6 +206,19 @@ describe("SettingsPage tabs", () => {
     expect(section.querySelector("form.addon-form input")).not.toBeNull();
   });
 
+  it("offers protected sources to an administrator, switched off until they decide", async () => {
+    const { onSave } = await render({}, false, "admin");
+    await selectTab("Addons");
+    const choice = () => host.querySelector<HTMLSelectElement>(`select[aria-label="${en["settings.protectedPlayback"]}"]`);
+    expect(choice()?.value).toBe("0");
+    await act(async () => { choice()!.value = "1"; choice()!.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(onSave).toHaveBeenCalledWith({ protectedPlayback: true });
+    await render({ protectedPlayback: true }, false, "admin");
+    expect(choice()?.value).toBe("1");
+    await render({}, true, "admin");
+    expect(choice()).toBeNull();
+  });
+
   it("keeps Addons visible but read-only for a restricted administrator", async () => {
     await render({}, true, "admin");
     await selectTab("Addons");

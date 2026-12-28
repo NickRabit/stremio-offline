@@ -746,6 +746,8 @@ export interface Settings {
   homeNetworks?: string[];
   /** Away-from-home resolution limit; absent means no limit. */
   remoteQualityDefault?: RemoteQualityTier;
+  /** Whether encrypted sources that exist only online may be played; absent means no. */
+  protectedPlayback?: boolean;
   /** This account's away-from-home limit; absent inherits the server default. */
   remoteQuality?: RemoteQualitySetting;
   /** Encoder state for administrators; returned only to them. */
@@ -776,7 +778,7 @@ type AdminOnlySetting =
   | "downloadWindow" | "downloadSpeedLimitMbps" | "homeNetworks" | "remoteQualityDefault" | "serverTimeZone"
   | "conversion" | "bitrateControl"
   | "libraryAutoScan" | "libraryScanPauseOnDownload" | "logLevel"
-  | "addonRefreshHours" | "tmdbConfigured" | "mdblistConfigured" | "traktClientId";
+  | "addonRefreshHours" | "protectedPlayback" | "tmdbConfigured" | "mdblistConfigured" | "traktClientId";
 /** What GET and PATCH /api/settings answer. An administrator receives every key; everybody
  *  else is missing the ones above, and the interface keeps its own defaults for them. */
 export type SettingsView = Omit<Settings, AdminOnlySetting> & Partial<Pick<Settings, AdminOnlySetting>>;

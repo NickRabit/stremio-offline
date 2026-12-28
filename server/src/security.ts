@@ -32,7 +32,7 @@ export function privateAddressRefusal(host: string, address: string, env: NodeJS
   );
 }
 
-export async function validateRemoteUrl(raw: string): Promise<URL> {
+export async function validateRemoteUrl(raw: string, publicOnly = false): Promise<URL> {
   let url: URL;
   // WHATWG URL refuses an IPv6 zone identifier outright, so a zoned literal never gets this far.
   try { url = new URL(raw.replace(/^stremio:\/\//i, "https://")); }
@@ -41,7 +41,7 @@ export async function validateRemoteUrl(raw: string): Promise<URL> {
   if (url.username || url.password) throw new AppError("The URL must not contain a username or password.", "err.credentialsInUrl");
 
   const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (privateAddressAllowed(host)) return url;
+  if (!publicOnly && privateAddressAllowed(host)) return url;
 
   let results: LookupAddress[];
   try { results = await lookupAll(host); }
@@ -155,13 +155,13 @@ connectivity.useResolver((host) => new Promise((resolve, reject) => {
 
 /** The agent asks this at connection time, so a name whose first answer was public cannot
  *  answer a private address when the socket is actually opened. */
-const checkedLookup: DnsLookup = (hostname, options, callback) => {
+const checkedLookupFor = (privateAllowed: (host: string) => boolean): DnsLookup => (hostname, options, callback) => {
   checkedAndRecordedLookup(hostname, options, (error, address, family) => {
     if (error) { callback(error); return; }
     const answers = Array.isArray(address) ? address : [{ address: address as string, family: family ?? 4 }];
     for (const answer of answers) {
       const reason = privateReason(answer.address);
-      if (!reason || privateAddressAllowed(hostname.toLowerCase())) continue;
+      if (!reason || privateAllowed(hostname.toLowerCase())) continue;
       log("WARN", "Blocked an address outside the public network", { host: hostname, ip: answer.address, reason });
       callback(privateAddressRefusal(hostname, answer.address));
       return;
@@ -171,12 +171,15 @@ const checkedLookup: DnsLookup = (hostname, options, callback) => {
   });
 };
 
-const agent = new Agent({ allowH2: false, connect: { lookup: checkedLookup as unknown as LookupFunction } });
+const agentFor = (privateAllowed: (host: string) => boolean) =>
+  new Agent({ allowH2: false, connect: { lookup: checkedLookupFor(privateAllowed) as unknown as LookupFunction } });
+const agent = agentFor(privateAddressAllowed);
+const publicAgent = agentFor(() => false);
 
-type FetchTransport = (url: URL, init: RequestInit) => Promise<Response>;
+type FetchTransport = (url: URL, init: RequestInit, publicOnly?: boolean) => Promise<Response>;
 
-const pinnedTransport: FetchTransport = (url, init) =>
-  undiciFetch(url, { ...init, dispatcher: agent } as Parameters<typeof undiciFetch>[1]) as unknown as Promise<Response>;
+const pinnedTransport: FetchTransport = (url, init, publicOnly) =>
+  undiciFetch(url, { ...init, dispatcher: publicOnly ? publicAgent : agent } as Parameters<typeof undiciFetch>[1]) as unknown as Promise<Response>;
 
 let transport: FetchTransport = pinnedTransport;
 
@@ -187,9 +190,9 @@ export function setFetchTransport(next?: FetchTransport): void {
 }
 
 /** A refused lookup surfaces as the fetch rejection's `cause`; the caller wants the AppError. */
-const send = async (url: URL, init: RequestInit): Promise<Response> => {
+const send = async (url: URL, init: RequestInit, publicOnly = false): Promise<Response> => {
   try {
-    return await transport(url, init);
+    return await transport(url, init, publicOnly);
   } catch (error) {
     if (error instanceof AppError) throw error;
     if ((error as { cause?: unknown } | null)?.cause instanceof AppError) throw (error as { cause: AppError }).cause;
@@ -221,6 +224,29 @@ export async function safeFetch(raw: string, init: RequestInit = {}, maxRedirect
     url = next;
   }
   throw new Error("The source redirect could not be followed.");
+}
+
+/** For an address an addon's answer names and a browser then reaches through this server: HTTPS
+ *  only, and never the home network, not even where the owner lets addons live on it. Answers
+ *  with the address the response came from, which is what relative links in it start at. */
+export async function publicFetch(raw: string, init: RequestInit = {}, maxRedirects = 3): Promise<{ response: Response; url: string }> {
+  const checked = async (address: string) => {
+    const url = await validateRemoteUrl(address, true);
+    if (url.protocol !== "https:") throw new AppError("Only HTTPS addresses are supported.", "err.onlyHttp");
+    return url;
+  };
+  let url = await checked(raw);
+  let headers = new Headers(init.headers);
+  for (let redirect = 0; ; redirect += 1) {
+    const response = await send(url, { ...init, headers, redirect: "manual" }, true);
+    if (![301, 302, 303, 307, 308].includes(response.status)) return { response, url: url.toString() };
+    const location = response.headers.get("location");
+    await response.body?.cancel();
+    if (!location || redirect >= maxRedirects) throw new Error("The source redirect could not be followed.");
+    const next = await checked(new URL(location, url).toString());
+    headers = redirectedHeaders(headers, url, next);
+    url = next;
+  }
 }
 
 export function redirectedHeaders(input: HeadersInit, from: URL, to: URL): Headers {

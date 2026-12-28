@@ -40,7 +40,6 @@ import { SourceLanding } from "../source-landing.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { UserPrefs } from "../store.js";
 import type { StreamItem } from "../types.js";
-import { onlineSourceOf } from "../online-source.js";
 import { asyncRoute, routeDisconnectSignal, type RouteContext } from "./context.js";
 import { addonBaseUrl } from "./tv-addon.js";
 import type { AddonPlaybacks } from "../addon-playback.js";
@@ -523,7 +522,6 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
   app.post("/api/inspect", asyncRoute(async (req, res) => {
     const owner = ownerOf(req);
     const stream = await httpSourceOf(req);
-    if (onlineSourceOf(stream)) throw new AppError("This online source cannot be played by this client yet.", "err.notAllowed", 409);
     if (stream.url?.startsWith("file://")) await libraryTarget(stream.url.slice(7), currentUser(req));
     const remote = isRemoteMediaStream(stream);
     const controller = new AbortController();
@@ -590,7 +588,6 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (req.body.quality !== undefined) options.quality = req.body.quality === null ? null : Number(req.body.quality);
     const owner = ownerOf(req);
     const stream = await httpSourceOf(req);
-    if (onlineSourceOf(stream)) throw new AppError("This online source cannot be played by this client yet.", "err.notAllowed", 409);
     if (stream.url?.startsWith("file://")) await libraryTarget(stream.url.slice(7), currentUser(req));
     const remote = isRemoteMediaStream(stream);
     const controller = new AbortController();

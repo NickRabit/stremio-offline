@@ -1,0 +1,369 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test, type TestContext } from "node:test";
+import express from "express";
+import { AirPlayAccess } from "../airplay-access.js";
+import { messageKeyOf } from "../errors.js";
+import { flushLog, initLogger, readLog } from "../logger.js";
+import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
+import { OnlinePlaybacks } from "../online-playback.js";
+import { Revocations, type ActiveTransfer } from "../revocation.js";
+import type { AddonRecord, StreamItem } from "../types.js";
+import type { UserRecord } from "../users.js";
+import { registerOnlineRoutes, type OnlineDeps } from "./online.js";
+
+const SECRETS = ["cdn.example", "licence.example", "licence-token", "media-cookie", "install-secret"];
+const MANIFEST = `<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="static"><Period><AdaptationSet mimeType="video/mp4">
+  <ContentProtection schemeIdUri="urn:mpeg:dash:mp4protection:2011" value="cenc"/>
+  <SegmentTemplate media="$RepresentationID$/$Number$.m4s" initialization="$RepresentationID$/init.mp4"/>
+  <Representation id="1080p" bandwidth="1"/></AdaptationSet></Period></MPD>`;
+const HANDLE = { version: 1 as const, kind: "online-drm" as const, provider: "demo", assetId: "film-1", sourceId: "dash-widevine" };
+const ANSWER = {
+  version: 1, drm: "widevine", protocol: "dash", manifestUrl: "https://cdn.example/one/manifest.mpd",
+  headers: { "X-Media": "media-cookie", Host: "evil.example", "Content-Length": "1" },
+  license: { url: "https://licence.example/widevine", headers: { "X-Token": "licence-token" } },
+};
+
+type Upstream = (url: string, init: RequestInit, redirects?: number) => Response | Promise<Response>;
+
+const mount = async (t: TestContext) => {
+  const settings: { protectedPlayback?: boolean } = { protectedPlayback: true };
+  const addon = { key: "film-addon", enabled: true, allowedUsers: ["ada", "bob"], manifestUrl: "https://addon.example/install-secret/manifest.json", manifest: { id: "a", name: "Films", version: "1", resources: ["stream"] } } as unknown as AddonRecord;
+  const addons = [addon];
+  const users = ["ada", "bob"].map((id) => ({ id, username: id, role: "user", secret: id })) as unknown as UserRecord[];
+  const state = { now: Date.now(), access: true };
+  const asked: Array<{ url: string; init: RequestInit; redirects?: number }> = [];
+  const upstream = {
+    addon: (() => Response.json(ANSWER)) as Upstream,
+    public: ((url) => url.endsWith(".mpd") ? new Response(MANIFEST)
+      : url.startsWith("https://licence.example") ? new Response("licence-bytes")
+        : new Response("encrypted", { headers: { "content-type": "video/mp4", "content-length": "9", "set-cookie": "a=b", "x-origin": "cdn.example" } })) as Upstream,
+  };
+  const activeMedia = new Set<ActiveTransfer>();
+  const playbackOwners = new Map<string, { owner: ResourceOwner; resourceId: string; sourceId?: string }>();
+  const counted: unknown[] = [];
+  const online = new OnlinePlaybacks({
+    enabled: () => settings.protectedPlayback === true,
+    addon: (key) => addons.find((item) => item.key === key && item.enabled),
+    onStop: (id, resourceId) => {
+      mediaResources.remove(resourceId, true);
+      for (const active of activeMedia) if (active.resourceId === resourceId) active.res.destroy();
+      playbackOwners.delete(id);
+    },
+    now: () => state.now,
+    fetchAddon: async (url, init) => { asked.push({ url, init }); return upstream.addon(url, init); },
+    fetchPublic: async (url, init = {}, redirects) => { asked.push({ url, init, redirects }); return { response: await upstream.public(url, init, redirects), url }; },
+  });
+  const revocations = new Revocations({
+    source: { users: () => users, addons: () => addons, libraries: () => [], mediaConnections: () => [], remoteLibraries: () => [] },
+    resources: mediaResources, airplay: new AirPlayAccess(mediaResources), playbackOwners, activeMedia, deviceTickets: new Map(),
+    stopPlayback: async (id) => { online.stop(id); },
+    queue: { ownerOf: () => undefined, pauseMatching: async () => 0, removeMatching: async () => 0 },
+  });
+  const sidOf = (req: express.Request) => req.get("x-sid");
+  const ownerOf = (req: express.Request): ResourceOwner => {
+    const sid = sidOf(req);
+    if (!sid) throw new ResourceError(401, "AUTH_REQUIRED");
+    return { userId: sid.split("-")[0], sid, expiresAt: Date.now() + 60 * 60_000 };
+  };
+  const app = express();
+  app.use(express.json());
+  registerOnlineRoutes(app, {
+    online, ownerOf, playbackOwners,
+    sourceOf: (req: express.Request) => mediaResources.get(String(req.body?.sourceId ?? ""), sidOf(req), "source").stream,
+    store: { settings: () => settings },
+    currentSession: (req: express.Request) => sidOf(req) ? ownerOf(req) : undefined,
+    currentUser: (req: express.Request) => users.find((user) => user.id === sidOf(req)?.split("-")[0]),
+    requireAccess: () => { if (!state.access) throw new ResourceError(404, "RESOURCE_NOT_FOUND"); },
+    trackMedia: (owner: ResourceOwner, res: express.Response, resourceId?: string) => {
+      const active = { owner, res, resourceId };
+      activeMedia.add(active);
+      res.once("close", () => activeMedia.delete(active));
+    },
+    countBytes: (_res: express.Response, meta: unknown) => { counted.push(meta); },
+    playbackMeta: (stream: StreamItem) => ({ source: "catalog", provider: "unknown", title: stream.name ?? "", kind: "other" }),
+    stats: { complete: async () => undefined, activity: { record: (entry: unknown) => { counted.push(entry); } } },
+  } as unknown as OnlineDeps);
+  app.use(((error: { status?: number; message: string }, _req, res, _next) => {
+    res.status(error.status ?? 500).json({ error: error.message, messageKey: messageKeyOf(error) });
+  }) as express.ErrorRequestHandler);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  t.after(async () => { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); mediaResources.revoke(); });
+
+  const call = (sid: string, method: string, path: string, body?: BodyInit, headers: Record<string, string> = {}) =>
+    fetch(`${base}${path}`, { method, headers: { "x-sid": sid, ...headers }, body });
+  const list = (sid: string, stream: Partial<StreamItem> = {}) =>
+    mediaResources.add({ onlineSource: HANDLE, name: "Demo", addonKey: addon.key, addonName: "Films", ...stream } as StreamItem, ownerOf({ get: () => sid } as unknown as express.Request), "source");
+  const start = (sid: string, sourceId = list(sid)) =>
+    call(sid, "POST", "/api/online", JSON.stringify({ sourceId }), { "content-type": "application/json" });
+  const started = async (sid: string) => {
+    const response = await start(sid);
+    assert.equal(response.status, 201);
+    return await response.json() as { id: string; manifestUrl: string; licenseUrl: string };
+  };
+  const license = (sid: string, id: string, body: BodyInit = "challenge", type = "application/octet-stream") =>
+    call(sid, "POST", `/api/online/${id}/license`, body, { "content-type": type });
+  return { settings, addon, users, state, asked, upstream, online, revocations, playbackOwners, activeMedia, counted, call, list, start, started, license };
+};
+
+const SEGMENT = "media/0/r0/7";
+
+test("a film plays through this server and the player never learns where it comes from", async (t) => {
+  const folder = await mkdtemp(path.join(tmpdir(), "online-log-"));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  await initLogger(folder);
+  const h = await mount(t);
+  const response = await h.start("ada-phone");
+  assert.equal(response.status, 201);
+  assert.equal(response.headers.get("cache-control"), "private, no-store");
+  const text = await response.text();
+  const { id, ...rest } = JSON.parse(text);
+  assert.deepEqual(rest, { manifestUrl: `/api/online/${id}/manifest.mpd`, licenseUrl: `/api/online/${id}/license`, drm: "widevine", protocol: "dash" });
+
+  const manifest = await h.call("ada-phone", "GET", rest.manifestUrl);
+  assert.match(manifest.headers.get("content-type") ?? "", /^application\/dash\+xml/);
+  const xml = await manifest.text();
+  assert.match(xml, new RegExp(`media="/api/online/${id}/media/0/\\$RepresentationID\\$/\\$Number\\$"`));
+
+  const segment = await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`, undefined, { range: "bytes=0-8" });
+  assert.equal(await segment.text(), "encrypted");
+  const sent = h.asked.at(-1)!;
+  assert.equal(sent.url, "https://cdn.example/one/1080p/7.m4s");
+  assert.deepEqual(sent.init.headers, { "x-media": "media-cookie", "accept-encoding": "identity", range: "bytes=0-8" });
+
+  const license = await h.license("ada-phone", id);
+  assert.equal(await license.text(), "licence-bytes");
+  assert.equal(String(h.asked.at(-1)!.init.body), String(new TextEncoder().encode("challenge")));
+  const untyped = await h.call("ada-phone", "POST", rest.licenseUrl, new TextEncoder().encode("challenge"));
+  assert.equal(untyped.status, 200, "a player names no type");
+  assert.deepEqual(h.asked.at(-1)!.init.headers, { "x-token": "licence-token", "content-type": "application/octet-stream" });
+  assert.equal(h.asked.at(-1)!.redirects, 0, "a licence request follows no redirect");
+
+  h.upstream.public = () => { throw new Error("connect https://cdn.example/one licence-token"); };
+  assert.equal((await h.license("ada-phone", id)).status, 502);
+  await flushLog();
+  const lines = JSON.stringify(await readLog());
+  const seen = [text, xml, JSON.stringify([...response.headers, ...manifest.headers, ...segment.headers, ...license.headers]), JSON.stringify(h.counted), lines].join("\n");
+  assert.match(lines, /Online playback started/);
+  assert.match(lines, /An online source failed/);
+  for (const secret of [...SECRETS, "set-cookie"]) assert.equal(seen.includes(secret), false, secret);
+  assert.equal(h.asked[0].url, "https://addon.example/install-secret/online/resolve");
+  assert.deepEqual(JSON.parse(String(h.asked[0].init.body)), HANDLE);
+});
+
+test("a playback answers only the sign-in that started it", async (t) => {
+  const h = await mount(t);
+  const { id } = await h.started("ada-phone");
+  for (const sid of ["bob-phone", "ada-television"]) {
+    for (const [method, path] of [["GET", "manifest.mpd"], ["GET", SEGMENT], ["POST", "ping"]]) assert.equal((await h.call(sid, method, `/api/online/${id}/${path}`)).status, 404, `${sid} ${path}`);
+    assert.equal((await h.license(sid, id)).status, 404);
+    await h.call(sid, "DELETE", `/api/online/${id}`);
+  }
+  assert.equal((await h.call("ada-phone", "POST", `/api/online/${id}/ping`)).status, 204, "nobody else could end it");
+  assert.equal((await h.start("bob-phone", h.list("ada-phone"))).status, 404, "a listed source is personal too");
+});
+
+test("only what the description named can be reached", async (t) => {
+  const h = await mount(t);
+  const { id } = await h.started("ada-phone");
+  const before = h.asked.length;
+  for (const path of ["media/0/r0", "media/0/r0/x", "media/0/1080p/7", "media/9/f", "media/0/r0/7/8", "media/0/r0/..%2F..%2Fsecret", "media/https:/evil.example/x"]) {
+    assert.equal((await h.call("ada-phone", "GET", `/api/online/${id}/${path}`)).status, 404, path);
+  }
+  assert.equal((await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`, undefined, { range: "bytes=0-1,5-6" })).status, 416);
+  assert.equal(h.asked.length, before, "nothing was asked for");
+});
+
+test("the switch is off by default and switching it off ends what is playing", async (t) => {
+  const h = await mount(t);
+  const { id } = await h.started("ada-phone");
+  delete h.settings.protectedPlayback;
+  assert.equal((await h.call("ada-phone", "GET", `/api/online/${id}/manifest.mpd`)).status, 404);
+  assert.equal(h.online.size, 0);
+  const asked = h.asked.length;
+  const refused = await h.start("ada-phone");
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json()).messageKey, "err.onlineDisabled");
+  assert.equal(h.asked.length, asked, "the addon is not asked either");
+});
+
+test("whatever takes access away ends the playback and cuts the piece on its way", async (t) => {
+  const h = await mount(t);
+  const ends: Record<string, () => Promise<void>> = {
+    "the device signs out": () => h.revocations.stopSession("ada-phone"),
+    "the account signs out everywhere": () => h.revocations.stopUserSessions("ada"),
+    "the account is deleted": () => h.revocations.deleteUser("ada"),
+    "the addon is taken away": () => h.revocations.stopContent({ userId: "ada", addonKey: "film-addon" }),
+    "the addon is switched off": () => h.revocations.stopContent({ addonKey: "film-addon" }),
+    "the account loses the catalogue": () => h.revocations.stopUnreachable({ ...h.users[0], child: true } as UserRecord),
+  };
+  for (const [why, end] of Object.entries(ends)) {
+    const { id } = await h.started("ada-phone");
+    let cancelled = false;
+    const usual = h.upstream.public;
+    h.upstream.public = (url, init) => {
+      init.signal?.addEventListener("abort", () => { cancelled = true; });
+      return new Response(new ReadableStream({ start: (controller) => controller.enqueue(new Uint8Array(10)) }));
+    };
+    const response = await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`);
+    await end();
+    await assert.rejects(response.arrayBuffer());
+    assert.equal(cancelled, true, `${why}: the source is let go`);
+    assert.equal(h.online.size, 0, why);
+    assert.equal(h.playbackOwners.size, 0, why);
+    assert.equal((await h.license("ada-phone", id)).status, 404, why);
+    h.upstream.public = usual;
+  }
+});
+
+test("access withdrawn while the addon was thinking starts nothing", async (t) => {
+  const h = await mount(t);
+  for (const withdraw of [() => { h.state.access = false; }, () => { h.state.access = true; void h.revocations.stopSession("ada-phone"); }, () => { h.settings.protectedPlayback = false; }]) {
+    const sourceId = h.list("ada-phone");
+    h.upstream.addon = () => { withdraw(); return Response.json(ANSWER); };
+    assert.ok((await h.start("ada-phone", sourceId)).status >= 400);
+    assert.equal(h.online.size, 0);
+    assert.equal(h.playbackOwners.size, 0);
+  }
+});
+
+test("a playback nobody watches any more is forgotten, one that pings is not", async (t) => {
+  const h = await mount(t);
+  const { id } = await h.started("ada-phone");
+  h.state.now += 4 * 60_000;
+  assert.equal((await h.call("ada-phone", "POST", `/api/online/${id}/ping`)).status, 204);
+  h.state.now += 4 * 60_000;
+  h.online.sweep();
+  assert.equal(h.online.size, 1);
+  h.state.now += 60_001;
+  h.online.sweep();
+  assert.equal(h.online.size, 0);
+  assert.equal(h.playbackOwners.size, 0);
+
+  const other = await h.started("ada-phone");
+  assert.equal((await h.call("ada-phone", "DELETE", `/api/online/${other.id}`)).status, 204);
+  assert.equal(h.online.size, 0);
+  assert.equal((await h.call("ada-phone", "GET", `/api/online/${other.id}/manifest.mpd`)).status, 404);
+});
+
+test("one sign-in keeps at most four playbacks, the oldest makes room", async (t) => {
+  const h = await mount(t);
+  const other = await h.started("bob-phone");
+  const ids: string[] = [];
+  for (let index = 0; index < 5; index += 1) ids.push((await h.started("ada-phone")).id);
+  assert.equal(h.online.size, 5);
+  assert.equal((await h.call("ada-phone", "POST", `/api/online/${ids[0]}/ping`)).status, 404);
+  assert.equal((await h.call("ada-phone", "POST", `/api/online/${ids[4]}/ping`)).status, 204);
+  assert.equal((await h.call("bob-phone", "POST", `/api/online/${other.id}/ping`)).status, 204);
+});
+
+test("a refused licence is final, an outage is not", async (t) => {
+  const h = await mount(t);
+  const { id } = await h.started("ada-phone");
+  h.upstream.public = () => new Response("down at licence.example", { status: 503 });
+  const down = await h.license("ada-phone", id);
+  assert.equal(down.status, 502);
+  assert.doesNotMatch(await down.text(), /licence\.example/);
+  h.upstream.public = () => new Response("no", { status: 403 });
+  const refused = await h.license("ada-phone", id);
+  assert.equal(refused.status, 409);
+  assert.equal((await refused.json()).messageKey, "err.onlineLicenseRefused");
+  const asked = h.asked.length;
+  h.upstream.public = () => new Response("licence-bytes");
+  assert.equal((await h.license("ada-phone", id)).status, 409);
+  assert.equal(h.asked.length, asked, "the service is not asked a second time");
+});
+
+test("the licence address takes small binary requests only, and not many of them", async (t) => {
+  const h = await mount(t);
+  const { id } = await h.started("ada-phone");
+  const before = h.asked.length;
+  assert.equal((await h.license("ada-phone", id, new Uint8Array(64 * 1024 + 1))).status, 413);
+  assert.equal((await h.license("ada-phone", id, "")).status, 400);
+  assert.equal((await h.license("ada-phone", id, "{}", "application/json")).status, 400);
+  assert.equal(h.asked.length, before);
+  for (let index = 0; index < 30; index += 1) assert.equal((await h.license("ada-phone", id)).status, 200);
+  assert.equal((await h.license("ada-phone", id)).status, 429);
+  h.state.now += 60_001;
+  assert.equal((await h.license("ada-phone", id)).status, 200);
+  h.upstream.public = () => new Response(new Uint8Array(256 * 1024 + 1));
+  assert.equal((await h.license("ada-phone", id)).status, 502);
+});
+
+test("an expired token is renewed once for requests that meet, and the variant stays", async (t) => {
+  const h = await mount(t);
+  const answer = (token: string, minutes: number) => Response.json({ ...ANSWER, license: { ...ANSWER.license, headers: { "X-Token": token } }, expiresAt: new Date(h.state.now + minutes * 60_000).toISOString() });
+  h.upstream.addon = () => answer("first", 1);
+  const { id } = await h.started("ada-phone");
+  await h.license("ada-phone", id);
+  assert.equal(new Headers(h.asked.at(-1)!.init.headers).get("x-token"), "first");
+  h.state.now += 2 * 60_000;
+  h.upstream.addon = async () => { await new Promise((resolve) => setTimeout(resolve, 30)); return answer("second", 10); };
+  const from = h.asked.length;
+  await Promise.all([h.license("ada-phone", id), h.license("ada-phone", id)]);
+  const calls = h.asked.slice(from);
+  assert.equal(calls.filter(({ url }) => url.endsWith("/online/resolve")).length, 1);
+  assert.deepEqual(JSON.parse(String(calls[0].init.body)), HANDLE);
+  assert.deepEqual(calls.filter(({ url }) => url.startsWith("https://licence")).map(({ init }) => new Headers(init.headers).get("x-token")), ["second", "second"]);
+});
+
+test("each answer of the addon has its own words and an odd one is not played", async (t) => {
+  const h = await mount(t);
+  const cases: Array<[Upstream, string]> = [
+    [() => Response.json({ error: "sign-in" }, { status: 409 }), "err.onlineSignIn"],
+    [() => Response.json({ error: "not-entitled" }, { status: 409 }), "err.onlineNotEntitled"],
+    [() => Response.json({ error: "not-available" }, { status: 404 }), "err.onlineNotAvailable"],
+    [() => Response.json({ error: "constructor" }, { status: 409 }), "err.onlineUnavailable"],
+    [() => new Response("<html>Not found</html>", { status: 404 }), "err.onlineUnavailable"],
+    [() => new Response("x".repeat(70_000)), "err.onlineUnavailable"],
+    [() => { throw new Error("connect https://addon.example/install-secret"); }, "err.onlineUnavailable"],
+    [() => Response.json({ ...ANSWER, drm: "none" }), "err.onlineNotAvailable"],
+    [() => Response.json({ ...ANSWER, protocol: "hls" }), "err.onlineNotAvailable"],
+    [() => Response.json({ ...ANSWER, version: 2 }), "err.onlineUnavailable"],
+    [() => Response.json({ ...ANSWER, manifestUrl: "http://cdn.example/a.mpd" }), "err.onlineUnavailable"],
+    [() => Response.json({ ...ANSWER, license: { url: "file:///etc/passwd" } }), "err.onlineUnavailable"],
+    [() => Response.json({ ...ANSWER, license: { ...ANSWER.license, headers: { "X-Token": "a\r\nHost: b" } } }), "err.onlineUnavailable"],
+  ];
+  for (const [answer, key] of cases) {
+    h.upstream.addon = answer;
+    const response = await h.start("ada-phone");
+    const text = await response.text();
+    assert.equal(JSON.parse(text).messageKey, key);
+    for (const secret of SECRETS) assert.equal(text.includes(secret), false, secret);
+  }
+  h.upstream.addon = () => Response.json(ANSWER);
+  for (const [manifest, key] of [[new Response("<html/>"), "err.onlineUnavailable"], [new Response("", { status: 403 }), "err.onlineNotAvailable"], [new Response("", { status: 500 }), "err.onlineUnavailable"]] as const) {
+    h.upstream.public = () => manifest;
+    assert.equal((await (await h.start("ada-phone")).json()).messageKey, key);
+  }
+  assert.equal(h.online.size, 0);
+  assert.equal(h.playbackOwners.size, 0);
+});
+
+test("an ordinary source is not started here", async (t) => {
+  const h = await mount(t);
+  const ordinary = h.list("ada-phone", { onlineSource: undefined, url: "https://film.example/a.mp4" });
+  assert.equal((await h.start("ada-phone", ordinary)).status, 400);
+  const clear = h.list("ada-phone", { onlineSource: { ...HANDLE, kind: "online-clear" } });
+  assert.equal((await h.start("ada-phone", clear)).status, 409);
+  assert.equal(h.asked.length, 0);
+});
+
+test("a piece the source refuses answers with its status alone", async (t) => {
+  const h = await mount(t);
+  const { id } = await h.started("ada-phone");
+  for (const [status, expected] of [[403, 403], [404, 404], [500, 502], [302, 502]]) {
+    h.upstream.public = () => new Response("see https://cdn.example/", { status });
+    const response = await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`);
+    assert.equal(response.status, expected);
+    assert.equal(await response.text(), "");
+  }
+  h.upstream.public = () => new Response("<script>", { headers: { "content-type": "text/html" } });
+  assert.equal((await h.call("ada-phone", "GET", `/api/online/${id}/${SEGMENT}`)).headers.get("content-type"), "application/octet-stream");
+});

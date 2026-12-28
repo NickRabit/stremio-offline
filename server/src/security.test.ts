@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import test, { type TestContext } from "node:test";
-import { privateAddressRefusal, publicAddon, publicAddonRestricted, redirectedHeaders, restoreAddonHosts, safeFetch, setDnsLookup, setFetchTransport, upstreamRequestHeaders, validateRemoteUrl } from "./security.js";
+import { messageKeyOf } from "./errors.js";
+import { privateAddressRefusal, publicAddon, publicAddonRestricted, publicFetch, redirectedHeaders, restoreAddonHosts, safeFetch, setDnsLookup, setFetchTransport, upstreamRequestHeaders, validateRemoteUrl } from "./security.js";
 import { connectivity, OfflineError, isOfflineError, resetConnectivityForTests } from "./connectivity.js";
 import { defaultDownloadSettings } from "./naming.js";
 import type { AddonRecord } from "./types.js";
@@ -412,4 +413,40 @@ test("the desktop app's own backend points at its switch, not at an environment 
   assert.deepEqual(desktop.vars, { host: "nas.local", address: "192.168.1.20" });
   assert.doesNotMatch(desktop.message, /ALLOW_/);
   assert.match(desktop.message, /Allow addons on my home network/);
+});
+
+test("an address reached for a browser stays off the home network even where addons may live on it", async (t) => {
+  withEnv(t, "ALLOW_PRIVATE_ADDONS", "1");
+  withEnv(t, "ALLOW_ADDON_HOSTS", "nas.example");
+  useLookup(t, { "nas.example": ["192.168.1.2"], "turning.example": ["93.184.216.34", "127.0.0.1"], "film.example": ["93.184.216.34"] });
+  const asked: string[] = [];
+  setFetchTransport(async (url) => { asked.push(url.href); return new Response("ok"); });
+  t.after(() => setFetchTransport());
+  for (const address of ["https://nas.example/a", "https://127.0.0.1/a", "https://[::1]/a", "https://[::ffff:10.0.0.1]/a", "https://2130706433/a", "http://film.example/a", "file:///etc/passwd", "https://u:p@film.example/a"]) {
+    await assert.rejects(publicFetch(address), address);
+  }
+  assert.deepEqual(asked, []);
+  assert.equal((await publicFetch("https://film.example/a")).url, "https://film.example/a");
+  assert.equal((await validateRemoteUrl("https://nas.example/a")).hostname, "nas.example", "an addon there keeps working");
+
+  // The name changes its mind between the check and the connection.
+  setFetchTransport();
+  await assert.rejects(publicFetch("https://turning.example/a"), (error) => messageKeyOf(error) === "err.privateAddon");
+});
+
+test("a redirect of such an address is checked again and carries no token to another host", async (t) => {
+  useLookup(t, { "film.example": ["93.184.216.34"], "other.example": ["93.184.216.35"], "nas.example": ["192.168.1.2"] });
+  let next = "https://other.example/b";
+  const seen: Array<[string, string | null]> = [];
+  setFetchTransport(async (url, init) => {
+    seen.push([url.href, new Headers(init.headers).get("x-token")]);
+    return url.hostname === "film.example" ? new Response(null, { status: 302, headers: { location: next } }) : new Response("ok");
+  });
+  t.after(() => setFetchTransport());
+  const init = { headers: { "x-token": "secret" } };
+  assert.equal((await publicFetch("https://film.example/a", init)).url, "https://other.example/b");
+  assert.deepEqual(seen, [["https://film.example/a", "secret"], ["https://other.example/b", null]]);
+  for (next of ["https://nas.example/b", "http://other.example/b", "https://film.example/a"]) await assert.rejects(publicFetch("https://film.example/a", init), next);
+  next = "https://other.example/b";
+  await assert.rejects(publicFetch("https://film.example/a", { method: "POST" }, 0), "no redirect where none is allowed");
 });

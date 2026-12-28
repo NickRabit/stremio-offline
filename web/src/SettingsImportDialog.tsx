@@ -24,6 +24,7 @@ const SETTING_NAMES: Record<ImportedSetting, MessageKey | null> = {
   secureMode: "settings.secureMode",
   logLevel: "diag.logLevel",
   addonRefreshHours: "settings.addonRefresh",
+  protectedPlayback: "settings.protectedPlayback",
   traktClientId: "traktAdmin.title",
   realDebridToken: "debrid.title",
   tmdbApiKey: "tmdb.title",

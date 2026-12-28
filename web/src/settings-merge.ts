@@ -18,7 +18,7 @@ const ACCOUNT_OPTIONAL = ["subtitleAutoSync", "styledSubtitles", "subtitleStyle"
  *  signed-in account's default, never a value kept from whoever was signed in before. */
 /** Optional instance keys the server stores as their absence once cleared: an answer without
  *  one means it is gone, perhaps cleared elsewhere, never that the old value still holds. */
-const INSTANCE_OPTIONAL = ["homeNetworks", "remoteQualityDefault"] as const;
+const INSTANCE_OPTIONAL = ["homeNetworks", "remoteQualityDefault", "protectedPlayback"] as const;
 
 export function loadedSettings(current: Settings, next: Partial<Settings>): Settings {
   const merged = { ...current, ...next };

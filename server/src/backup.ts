@@ -202,6 +202,7 @@ function parseSettings(value: unknown): Settings {
     ...(typeof downloadSpeedLimitMbps === "number" ? { downloadSpeedLimitMbps } : {}),
     ...(homeNetworks?.length ? { homeNetworks } : {}),
     ...(remoteQualityDefault !== undefined ? { remoteQualityDefault } : {}),
+    ...(source.protectedPlayback === true ? { protectedPlayback: true } : {}),
     ...(BACKUP_SCHEDULES.includes(source.instanceBackup as BackupSchedule) ? { instanceBackup: source.instanceBackup as BackupSchedule } : {}),
     ...(remoteQuality !== undefined ? { remoteQuality } : {}),
     ...(streamSortAway !== undefined ? { streamSortAway } : {}),
