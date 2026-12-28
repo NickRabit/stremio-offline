@@ -486,12 +486,12 @@ export const api = {
   localStreams: async (type: string, id: string, signal?: AbortSignal): Promise<Stream[]> => {
     const asked = request<Stream[]>(`/api/local-streams/${encodeURIComponent(type)}/${encodeURIComponent(id)}`, { signal });
     if (!deviceAnswers()) return asked;
-    asked.catch(() => undefined);
-    const here = api.deviceStreams(type, id);
+    // The device is asked last: a slow server must not bring back a copy removed meanwhile.
     try {
-      return [...await here, ...await asked];
+      const served = await asked;
+      return [...await api.deviceStreams(type, id), ...served];
     } catch (error) {
-      const copies = await here;
+      const copies = await api.deviceStreams(type, id);
       if (signal?.aborted || !copies.length) throw error;
       return copies;
     }

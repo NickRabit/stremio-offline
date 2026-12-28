@@ -14,6 +14,12 @@ final class PocketScheme: NSObject, WKURLSchemeHandler {
     private let queue = DispatchQueue(label: "pocket", qos: .userInitiated, attributes: .concurrent)
     private let lock = NSLock()
     private var running: Set<ObjectIdentifier> = []
+    private var shut = false
+    /// The page shows another account now, whose films these are not.
+    var closed: Bool {
+        get { lock.withLock { shut } }
+        set { lock.withLock { shut = newValue } }
+    }
 
     init(_ server: PocketServer) {
         self.server = server
@@ -40,6 +46,7 @@ final class PocketScheme: NSObject, WKURLSchemeHandler {
     private func answer(_ request: URLRequest, _ url: URL, _ task: any WKURLSchemeTask, _ id: ObjectIdentifier) {
         let path = url.path(percentEncoded: false)
         guard path == "/api" || path.hasPrefix("/api/") else { return page(path, request, url, task, id) }
+        if closed { return send(403, "text/plain", Data(), url, task, id) }
         let reply = server.answer(PocketRequest(request.httpMethod ?? "GET", url, body: request.httpBody ?? request.httpBodyStream.map(Self.read)))
         switch reply.body {
         case .json(let value): send(reply.status, reply.type, value.data, url, task, id)

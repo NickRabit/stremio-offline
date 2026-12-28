@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "./api";
-import { DEVICE_ROOT, deviceShelf, inDevice, keptSubtitle, serverPath } from "./device-library";
+import { DEVICE_ROOT, deviceShelf, inDevice, keptSubtitle, serverPath, withDeviceCopies } from "./device-library";
 import { deviceMembers, searchDevice, searchService, withDevice } from "./device-search";
 import { folderLevels, foldersBelow, foldersTo, parentFolder } from "./library-levels";
 import { libraryOfPath, libraryRightsOf } from "./library-rights";
@@ -118,6 +118,13 @@ describe("the device as a library", () => {
     expect(stillHere({ ...here, sourceId: "s", localPath: "Films/A/Arrival.mp4" })).toBe(true);
   });
 
+  it("puts what the device holds now before the server's rows", () => {
+    const mine = { sourceId: `${DEVICE_ROOT}/1`, localPath: film } as Stream, served = { sourceId: "s" } as Stream, rows = [served];
+    expect(withDeviceCopies(rows, [])).toBe(rows);
+    expect(withDeviceCopies(rows, [mine])).toEqual([mine, served]);
+    expect(withDeviceCopies([mine, served], [])).toEqual([served]);
+  });
+
   it("knows its own paths by their beginning", () => {
     expect(inDevice(`file:${film}`)).toBe(true);
     expect(inDevice(`Films/${DEVICE_ROOT}/Arrival.mkv`)).toBe(false);
@@ -157,6 +164,7 @@ describe("search", () => {
     vi.stubGlobal("location", { protocol: "pocket:", href: "pocket://phone/", origin: "pocket://phone" });
     Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage: () => undefined } } } });
     fetching.mockImplementation(async () => new Response(JSON.stringify({ path: "", items: [{ ...item, path: "Films/A/Arrival.mp4" }], total: 1 })));
+    say([{ id: "1", path: "Films/A/Arrival.mp4", state: "ready", name: "Arrival", received: 0 }]);
     const started = await searchService().searchEverywhereStart({ query: "prich", kind: "all", sources: [], slotId: "s", generation: 1 });
     expect(String(fetching.mock.calls[0]![0])).toBe("/api/library/browse?query=prich&limit=60&flat=1");
     expect(started.snapshot).toMatchObject({ state: "complete", clusters: [{ title: "Příchozí", hasLocal: true }] });
@@ -164,6 +172,15 @@ describe("search", () => {
     expect(page.canonical).toBeUndefined();
     expect(page.members[0]!.locator).toMatchObject({ kind: "local", key: "Films/A/Arrival.mp4" });
     expect(await searchService().searchEverywherePoll(started.id, 1)).toEqual({ changed: false, revision: 1 });
+    // A search typed over answers late: what is shown still opens.
+    const over = new AbortController();
+    fetching.mockImplementation(async () => new Response(JSON.stringify({ path: "", items: [], total: 0 })));
+    const late = searchService().searchEverywhereStart({ query: "pri", kind: "all", sources: [], slotId: "s", generation: 2 }, over.signal);
+    over.abort();
+    await expect(late).rejects.toMatchObject({ name: "AbortError" });
+    expect((await searchService().searchEverywhereMembers(started.id, started.snapshot.clusters[0]!.primaryMemberKey)).members).toHaveLength(1);
+    say([]);
+    expect(await searchService().searchEverywherePoll(started.id, 1)).toMatchObject({ changed: true, snapshot: { revision: 2, clusters: [] } });
   });
 
   it("opens an unknown file where it lies", async () => {

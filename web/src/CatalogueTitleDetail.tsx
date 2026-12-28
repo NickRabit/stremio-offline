@@ -19,7 +19,7 @@ import { useCatalogueStills } from "./title-enrichment";
 import { useLibrarySources } from "./library-sources";
 import { useSeasonFacts, useSeasonPosters, videoKey } from "./season-facts";
 import { titleLanguage } from "./languages";
-import { isDeviceStream } from "./device-library";
+import { withDeviceCopies } from "./device-library";
 import { useHere } from "./pocket";
 import { arrangeStreams, catalogSourceRows, compareRuleRank, homeFallback, isLocalStream, pickDefaultStream, resolveStreamSort, sortRuleId, type StreamOrder } from "./streams";
 import type { CatalogueBulkRequest, Meta, SiteLink, SourceProfile, Stream, Trailer, Video } from "./types";
@@ -388,7 +388,7 @@ export function CatalogueTitleDetail(props: CatalogueTitleDetailProps) {
     if (waitingEpisode) return;
     let live = true;
     void api.deviceStreams(type, streamId).then((found) => {
-      if (live) setLocal((current) => [...found, ...current.filter((stream) => !isDeviceStream(stream))]);
+      if (live) setLocal((current) => withDeviceCopies(current, found));
     });
     return () => { live = false; };
   }, [here]);

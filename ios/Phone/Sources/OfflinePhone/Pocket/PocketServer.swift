@@ -293,10 +293,11 @@ public final class PocketServer: @unchecked Sendable {
         let known: (String) -> JSON = { ["h264", "hevc", "av1", "aac", "ac3", "eac3", "mp3", "flac", "opus", "dts", "truehd"].contains($0) ? .string($0) : .null }
         if title.size > 0 { row = row.with("behaviorHints", (row["behaviorHints"].isObject ? row["behaviorHints"] : [:]).with("videoSize", .number(Double(title.size)))) }
         row = row.with("videoFacts", title["picture"].isObject ? title["picture"] : ["codec": known(made["video"].words)])
+        row = row.with("audioFacts", .null).with("audioLanguages", .null).with("audioLanguagesGuessed", .null)
         guard let first else { return row }
         row = row.with("audioFacts", ["codec": known(first["codec"].text ?? made["audio"].words), "channels": first["channels"]])
         let spoken = sound.compactMap { $0["language"].text }
-        return spoken.isEmpty ? row : row.with("audioLanguages", .array(spoken.map(JSON.string))).with("audioLanguagesGuessed", .null)
+        return spoken.isEmpty ? row : row.with("audioLanguages", .array(spoken.map(JSON.string)))
     }
 
     private func play(_ request: PocketRequest) -> PocketAnswer {

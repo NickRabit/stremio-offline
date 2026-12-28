@@ -30,7 +30,7 @@ import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, filmWatched, useWatchedTitle } from "./watch-history";
 import { titleActions, type StatusControl } from "./title-actions";
 import { useTitleStatus } from "./title-status";
-import { devicePath, inDevice } from "./device-library";
+import { devicePath, inDevice, withDeviceCopies } from "./device-library";
 import { isHere, stillHere, useHere, type PocketTarget } from "./pocket";
 import type { CatalogueDetailTarget } from "./CatalogueTitleDetail";
 import type { LibraryDeleteTarget } from "./library-delete";
@@ -305,7 +305,19 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     return () => { window.clearTimeout(enough); controller.abort(); if (epoch.current === mine) epoch.current += 1; };
   }, [item.path, nonce]);
   const here = useHere();
-  useEffect(() => { setSources((current) => current?.every(stillHere) === false ? current.filter(stillHere) : current); }, [here]);
+  const hereRead = useRef(here);
+  useEffect(() => {
+    if (hereRead.current === here) return;
+    hereRead.current = here;
+    if (inDevice(item.path)) { setSources((current) => current?.every(stillHere) === false ? current.filter(stillHere) : current); return; }
+    let live = true;
+    const bound = identity?.bound;
+    const id = !identity || !bound ? null : item.kind === "file" ? episodeId(identity, item) : bound.type === "movie" ? bound.id : null;
+    const own = async (): Promise<Stream[]> => isHere(item.path) ? [{ ...await api.librarySource(devicePath(item.path)), localPath: devicePath(item.path) }] : [];
+    void (id ? api.deviceStreams(bound!.type, id) : own().catch(() => []))
+      .then((found) => { if (live) setSources((current) => current && withDeviceCopies(current, found)); });
+    return () => { live = false; };
+  }, [here]);
 
   const selectedPath = owner?.kind === "file" ? owner.path : undefined;
   const selectedRemote = owner?.kind === "remote" ? owner.item : null;

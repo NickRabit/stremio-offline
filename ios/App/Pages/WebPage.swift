@@ -47,6 +47,7 @@ final class WebBrowser: NSObject, ObservableObject {
     private var messageBridge: MessageBridge!
     private var cookieBridge: CookieBridge!
     private var shelfBridge: ShelfBridge?
+    private var scheme: PocketScheme?
     private var prepared = false
     private var reported = false
     private var processEnded = false
@@ -80,7 +81,11 @@ final class WebBrowser: NSObject, ObservableObject {
         configuration.defaultWebpagePreferences.allowsContentJavaScript = true
         // Pages of the server show the kept films too, so their pictures and films have an address there as well.
         let device = (session.keeper?.store).map { PocketServer($0, version: version) }
-        if let device { configuration.setURLSchemeHandler(PocketScheme(device), forURLScheme: PocketScheme.name) }
+        if let device {
+            let scheme = PocketScheme(device)
+            configuration.setURLSchemeHandler(scheme, forURLScheme: PocketScheme.name)
+            self.scheme = scheme
+        }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init()
 
@@ -264,7 +269,10 @@ final class WebBrowser: NSObject, ObservableObject {
               let body = message.body as? [String: Any],
               let type = body["type"] as? String else { return }
         // Another account in the page gets nothing of this one's until the app has followed it.
-        if type == "session" { said = .some(body["account"] as? String) }
+        if type == "session" {
+            said = .some(body["account"] as? String)
+            scheme?.closed = foreign
+        }
         switch type {
         case "pocket", "drop", "mobile", "keep":
             if foreign { return }

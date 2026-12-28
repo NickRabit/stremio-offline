@@ -74,3 +74,7 @@ export async function keptSubtitle(address: string): Promise<string | undefined>
     return response.ok ? transformVtt(await response.text(), { ...said("offset"), ...said("delay"), ...said("sync"), ...said("stretch") }) : undefined;
   } catch { return undefined; }
 }
+
+/** The rows of a title with the copies the device holds now, which stand first. */
+export const withDeviceCopies = (rows: Stream[], found: Stream[]): Stream[] =>
+  found.length || rows.some(isDeviceStream) ? [...found, ...rows.filter((row) => !isDeviceStream(row))] : rows;

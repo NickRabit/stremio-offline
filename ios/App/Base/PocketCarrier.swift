@@ -111,7 +111,8 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
     }
 
     private static func picture(_ asset: AVAsset) async -> JSON {
-        guard let track = try? await asset.loadTracks(withMediaType: .video).first, let size = try? await track.load(.naturalSize) else { return .null }
+        guard let track = try? await asset.loadTracks(withMediaType: .video).first, let laid = try? await track.load(.naturalSize) else { return .null }
+        let size = laid.applying((try? await track.load(.preferredTransform)) ?? .identity)
         let kind = (try? await track.load(.formatDescriptions))?.first.map(CMFormatDescriptionGetMediaSubType)
         let vision = kind.map { [kCMVideoCodecType_DolbyVisionHEVC, FourCharCode(0x64766865)].contains($0) } == true
         let hdr = (try? await track.load(.mediaCharacteristics))?.contains(.containsHDRVideo) == true
@@ -121,7 +122,7 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
         case kCMVideoCodecType_AV1: "av1"
         default: .null
         }
-        return ["heightPixels": .number(abs(size.height)), "codec": codec, "range": vision ? "dolbyVision" : hdr ? "hdr" : .null]
+        return ["heightPixels": .number(PocketLook.lines(size)), "codec": codec, "range": vision ? "dolbyVision" : hdr ? "hdr" : .null]
     }
 
     private nonisolated static func cues(_ asset: AVAsset, _ track: AVAssetTrack) -> [PocketCue] {

@@ -1,4 +1,5 @@
 import { DEVICE_ROOT, deviceAnswers, withoutServer } from "./device-library";
+import { pocketTitles } from "./pocket";
 import { api } from "./api";
 import { t } from "./i18n";
 import type { BrowseItem, SearchClusterView, SearchKindFilter, SearchMemberPage, SearchSnapshot, SearchStartBody } from "./types";
@@ -72,19 +73,27 @@ export function deviceMembers(found: readonly Found[], memberKey: string): Searc
 
 export const emptySnapshot = (): SearchSnapshot => ({ revision: 1, state: "complete", sources: [], clusters: [], unidentified: [], aliases: [], limitReached: false });
 
-/** The search of the app's own pages: the films in the device are all there is, and one answer is the whole of it. */
-let answered: Found[] = [];
+/** The search of the app's own pages: the films in the device are all there is, and one answer is the whole of it
+ *  until a film comes or goes. */
+let answered: { found: Found[]; body: SearchStartBody; here: string } | null = null;
+const hereNow = () => (pocketTitles() ?? []).filter((title) => title.state === "ready").map((title) => title.id).join();
+const answer = async (body: SearchStartBody, revision: number, signal?: AbortSignal): Promise<SearchSnapshot> => {
+  const here = hereNow(), found = await searchDevice(body.query, body.kind);
+  // A search typed over must not replace what the shown cards open.
+  if (signal?.aborted) throw new DOMException("", "AbortError");
+  answered = { found, body, here };
+  return { ...withDevice(emptySnapshot(), [], found).snapshot, revision };
+};
 const alone = {
   searchPreferences: async () => ({ liveSearch: true }),
-  searchEverywhereStart: async (body: SearchStartBody, _signal?: AbortSignal) => {
-    answered = await searchDevice(body.query, body.kind);
-    return { id: DEVICE_ROOT, snapshot: withDevice(emptySnapshot(), [], answered).snapshot };
-  },
-  searchEverywherePoll: async (_id: string, revision: number, _signal?: AbortSignal) => ({ changed: false as const, revision }),
+  searchEverywhereStart: async (body: SearchStartBody, signal?: AbortSignal) => ({ id: DEVICE_ROOT, snapshot: await answer(body, 1, signal) }),
+  searchEverywherePoll: async (_id: string, revision: number, signal?: AbortSignal) =>
+    !answered || answered.here === hereNow() ? { changed: false as const, revision }
+      : { changed: true as const, snapshot: await answer(answered.body, revision + 1, signal) },
   searchEverywherePage: async (_id: string) => ({ revision: 1 }),
   searchEverywhereRetry: async (_id: string, _sourceId: string) => ({ revision: 1 }),
   searchEverywhereMembers: async (_id: string, memberKey: string, _from = 0): Promise<SearchMemberPage> =>
-    deviceMembers(answered, memberKey) ?? { clusterKey: memberKey, truncated: false, members: [] },
+    deviceMembers(answered?.found ?? [], memberKey) ?? { clusterKey: memberKey, truncated: false, members: [] },
   searchEverywhereDelete: (_id: string) => undefined,
 };
 export const searchService = () => withoutServer() ? alone : api;

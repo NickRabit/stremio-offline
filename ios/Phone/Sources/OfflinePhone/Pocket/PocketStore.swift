@@ -65,7 +65,7 @@ public final class PocketStore: @unchecked Sendable {
     public func remove(_ ids: [String]) {
         let gone = Set(ids)
         lock.withLock {
-            removed = Array((removed + all().filter { gone.contains($0.id) }).suffix(20))
+            removed += all().filter { gone.contains($0.id) }
             known = all().filter { !gone.contains($0.id) }
             for id in ids { try? FileManager.default.removeItem(at: folder(of: id)) }
             removeEmptyTitlesDirectory()

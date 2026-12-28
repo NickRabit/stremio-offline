@@ -149,6 +149,11 @@ public struct ServerInfo: Equatable, Sendable {
         } catch {}
     }
 
+    /// Another account can have taken the name of a deleted one.
+    private static func replaced(_ old: Account, _ now: Account) -> Bool {
+        !old.raw["id"].isNull && !now.raw["id"].isNull && old.raw["id"] != now.raw["id"]
+    }
+
     private func accept(_ now: Account, restart: Bool) {
         guard !now.name.isEmpty else { return }
         if let unfinished = now.unfinished {
@@ -157,7 +162,7 @@ public struct ServerInfo: Equatable, Sendable {
         } else if restart {
             account = now
             again(false)
-        } else if now.isChild != account.isChild || now.seesCatalogue != account.seesCatalogue {
+        } else if Self.replaced(account, now) || now.isChild != account.isChild || now.seesCatalogue != account.seesCatalogue {
             account = now
             again(false)
         } else if now != account {

@@ -101,6 +101,17 @@ import XCTest
         XCTAssertNil(ended)
     }
 
+    func testAnotherAccountUnderTheSameNameStartsOver() async {
+        store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
+        let session = Session(makeClient(server, store: store), Account(["username": "ada", "id": "1"]), phoneTexts())
+        var restarted = 0
+        session.again = { _ in restarted += 1 }
+        server.on("GET /api/auth/me", ["username": "ada", "id": "2"])
+        await session.webSaid("ada", again: true)
+        XCTAssertEqual(restarted, 1)
+        XCTAssertEqual(session.account.raw["id"].string, "2")
+    }
+
     func testANewPictureOrLanguageChosenOnThePageReachesTheBars() async {
         store.kept["http://tv.test:8090"] = ["stremio_offline_session": "a"]
         let session = Session(makeClient(server, store: store), Account(["username": "ada"]), phoneTexts())

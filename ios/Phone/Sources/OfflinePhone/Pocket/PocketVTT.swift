@@ -21,6 +21,12 @@ public struct PocketLook: Equatable, Sendable {
     public init(playable: Bool, duration: Double, texts: [[PocketCue]], picture: JSON = .null) {
         (self.playable, self.duration, self.texts, self.picture) = (playable, duration, texts, picture)
     }
+
+    /// The class the server gives a picture: a wide film cut to 1600 lines is still 2160.
+    public static func lines(_ size: CGSize) -> Double {
+        let lines = max(abs(size.height), abs(size.width) * 9 / 16)
+        return [2160, 1440, 1080, 720, 576, 480, 360].first { lines >= $0 * 0.9 } ?? lines.rounded()
+    }
 }
 
 public enum PocketVTT {

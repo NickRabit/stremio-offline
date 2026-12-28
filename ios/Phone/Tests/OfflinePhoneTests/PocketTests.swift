@@ -338,6 +338,18 @@ final class PocketTests: XCTestCase {
         title["picture"] = ["heightPixels": 1080, "codec": "hevc", "range": "hdr"]
         store.put(title)
         XCTAssertEqual(copy()["videoFacts"]["range"].string, "hdr")
+        title["source"] = title["source"].with("audioFacts", ["codec": "eac3"])
+        title["playback"] = ["duration": 100, "video": "h264"]
+        store.put(title)
+        XCTAssertTrue(copy()["audioFacts"].isNull, "nothing of the source it was made from")
+        XCTAssertTrue(copy()["audioLanguages"].isNull)
+    }
+
+    func testAPictureHasTheServersClass() {
+        XCTAssertEqual(PocketLook.lines(CGSize(width: 3840, height: 1600)), 2160)
+        XCTAssertEqual(PocketLook.lines(CGSize(width: 1920, height: 804)), 1080)
+        XCTAssertEqual(PocketLook.lines(CGSize(width: 1280, height: 720)), 720)
+        XCTAssertEqual(PocketLook.lines(CGSize(width: 320, height: 180)), 180)
     }
 
     func testAFilmRemovedWhileItPlaysStillTellsTheServerWhereItEnded() throws {
