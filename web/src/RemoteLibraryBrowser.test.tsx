@@ -1,3 +1,4 @@
+import { listenToPocket } from "./pocket";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -970,6 +971,36 @@ describe("RemoteLibraryBrowser listing", () => {
     expect(asked).toEqual(Array.from({ length: pages }, (_, number) => number));
   });
 
+  it("lets the app pick films and whole shows and keeps their own files in the device", async () => {
+    const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: { imdb: "tt7" } };
+    const film: RemoteItem = { id: "m1", name: "Film", type: "movie", year: 2020, providerIds: { imdb: "tt5" } };
+    const episode = (number: number): RemoteItem => ({ id: `e${number}`, name: `Part ${number}`, type: "episode", season: 1, episode: number, seriesId: "ser1", providerIds: {} });
+    browse = (url) => json(url.searchParams.get("type") !== "episode" ? page([show, film])
+      : url.searchParams.get("cursor") ? page([episode(2)]) : { ...page([episode(1)]), cursor: "more" });
+    const post = vi.fn();
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage: post } } } });
+    const stop = listenToPocket();
+    try {
+      window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: [] }));
+      await render();
+      await click(host.querySelector(".remote-libraries button.library-open")!);
+      await click(host.querySelector('button[aria-label="Select items"]')!);
+      await click(tileButtons()[0]!);
+      await click(tileButtons()[1]!);
+      expect(host.querySelector(".library-bulk-bar strong")!.textContent).toBe("2 selected");
+      await click(byText(".library-bulk-bar button", "Save to this device")!);
+      await flush();
+      const kept = post.mock.calls.map(([message]) => message).find((message) => message.type === "keep");
+      expect(kept.titles).toEqual([
+        { kind: "catalogue", type: "series", id: "tt7", videoId: "tt7:1:1", title: "Show", season: 1, episode: 1, episodeTitle: "Part 1", remote: { libraryId: "rlib_a", itemId: "e1" } },
+        { kind: "catalogue", type: "series", id: "tt7", videoId: "tt7:1:2", title: "Show", season: 1, episode: 2, episodeTitle: "Part 2", remote: { libraryId: "rlib_a", itemId: "e2" } },
+        { kind: "catalogue", type: "movie", id: "tt5", videoId: "tt5", title: "Film", year: 2020, remote: { libraryId: "rlib_a", itemId: "m1" } },
+      ]);
+      expect(host.querySelector(".library-bulk-bar")).toBeNull();
+    } finally { stop(); Reflect.deleteProperty(window, "webkit"); }
+  });
+
   it("offers whole-series copying on a series page only when the caller authorizes it", async () => {
     const show: RemoteItem = { id: "ser1", name: "Show", type: "series", providerIds: {} };
     const episode: RemoteItem = { id: "e1", name: "Pilot", type: "episode", season: 1, episode: 1, seriesId: "ser1", providerIds: {} };
@@ -991,6 +1022,7 @@ describe("RemoteLibraryBrowser listing", () => {
       libraryName: "Music videos",
       provider: "jellyfin",
       seriesItemId: "ser1",
+      series: show,
     });
     act(() => root.unmount());
     root = createRoot(host);
@@ -2499,7 +2531,7 @@ describe("RemoteLibraryBrowser addon sources", () => {
     expect(playbackCalls[0]!.sourceId).toBe("src-ms1");
     expect(addonCalls.subtitles.map((url) => url.pathname)).toEqual(["/api/subtitles/movie/tt5000"]);
     // The player offers subtitles only once it has some: the toggle is the sign they arrived.
-    expect(host.querySelector('.player-overlay button[aria-label="Hide subtitles"]')).not.toBeNull();
+    expect(host.querySelector('.player-overlay button[aria-label="Show subtitles"]')).not.toBeNull();
   });
 
   it("reads every group the moment the chooser opens, and clears addon progress without a native patch", async () => {

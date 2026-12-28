@@ -11,6 +11,8 @@ import { SaveTargetFields } from "./SaveTargetFields";
 import { readRememberedTarget, rememberTarget, type SaveTarget } from "./save-target";
 import { catalogueKeepRequest, isKept, keepInPocket, readSavePlace, rememberSavePlace, keepNextInPocket, stopNextInPocket, usePocket, usePocketShows, type SavePlace } from "./pocket";
 import type { KeepRequest } from "./embedded";
+import { listTitleIdentity } from "./native-addon-sources";
+import { remoteKeepRequest, showEpisodes } from "./remote-keep";
 import { resolveSourceProfile, SavePlaceChoice, usableDeviceProfile, usableProfile, usableProfileFor } from "./SeriesDownloadDialog";
 import { profileSummary, sourceProfileName } from "./source-profile-copy";
 import type {
@@ -22,6 +24,7 @@ import type {
   PreparedBulkEpisode,
   ProfileSelection,
   RemoteBulkRequest,
+  RemoteItem,
   SeriesBulkRequest,
   SourceProfile,
 } from "./types";
@@ -34,8 +37,8 @@ const catalogueText = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value : undefined;
 const episodeCode = (episode: PreparedBulkEpisode) =>
   episode.season === undefined || episode.episode === undefined ? "" : `S${pad(episode.season)}E${pad(episode.episode)}`;
-const inScope = (episode: PreparedBulkEpisode, scope: "season" | "series", season: number | undefined, specials: boolean) =>
-  scope === "season"
+const inScope = (episode: PreparedBulkEpisode, scope: "season" | "series" | "pick", season: number | undefined, specials: boolean) =>
+  scope !== "series"
     ? episode.season === season
     : episode.season !== undefined && (episode.season >= 1 || (specials && episode.season === 0));
 const episodeOrder = (left: PreparedBulkEpisode, right: PreparedBulkEpisode) =>
@@ -68,9 +71,11 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const userChosePlace = useRef(false);
   const shows = usePocketShows();
   const keptShow = remote ? undefined : shows?.find((show) => show.id === catalogueText(request.media.id));
-  const [scope, setScope] = useState<"season" | "series" | "next">(keptShow && request.scope === "series" ? "next" : request.scope);
+  const [scope, setScope] = useState<"season" | "series" | "pick" | "next">(keptShow && request.scope === "series" ? "next" : request.scope);
   const [ahead, setAhead] = useState(keptShow?.count ?? 3);
   const [season, setSeason] = useState<number | undefined>(request.scope === "season" ? request.season : undefined);
+  const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
+  const [ownEpisodes, setOwnEpisodes] = useState<RemoteItem[] | null>(null);
   const [includeSpecials, setIncludeSpecials] = useState(false);
   const [sourceMode, setSourceMode] = useState<"library" | "catalogue">(remote ? "library" : "catalogue");
   const [target, setTarget] = useState<SaveTarget | null>(() => own?.target ?? readRememberedTarget("series", libraries));
@@ -99,8 +104,10 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   const serverOnly = remote && sourceMode === "library";
   const deviceProfiles = pocket ? (profiles ?? []).filter(usableDeviceProfile) : [];
   const libraryProfiles = (profiles ?? []).filter(usableProfile);
-  const deviceOffered = !serverOnly && Boolean(pocket) && (deviceProfiles.length > 0 || (!remote && Boolean(request.held?.length)));
+  const deviceOffered = serverOnly ? Boolean(pocket) && request.series !== undefined : Boolean(pocket) && (deviceProfiles.length > 0 || (!remote && Boolean(request.held?.length)));
   const usingDevice = deviceOffered && (place === "device" || scope === "next");
+  /** The media server's own files go straight to the device, so no rules choose them. */
+  const ownToDevice = usingDevice && serverOnly;
   const offeredProfiles = profiles?.filter((candidate) => usableProfileFor(candidate, usingDevice ? "downloadToDevice" : "downloadToLibrary")) ?? null;
   const profile = offeredProfiles?.find((candidate) => candidate.id === profileId);
   const catalogueId = remote ? resolvedCatalogueId : undefined;
@@ -195,6 +202,19 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
   }), [preparedOrigin, destinationTitle, profile, target]);
 
   useEffect(() => {
+    if (!ownToDevice || ownEpisodes) return;
+    const { libraryId, seriesItemId } = request as RemoteBulkRequest;
+    const controller = new AbortController();
+    setPrepareError("");
+    setPreparing(true);
+    void showEpisodes(libraryId, seriesItemId, controller.signal).then(setOwnEpisodes, (error) => {
+      if (!controller.signal.aborted) setPrepareError(describeError(error));
+    }).finally(() => { if (!controller.signal.aborted) setPreparing(false); });
+    return () => controller.abort();
+  }, [ownToDevice, ownEpisodes, request, nonce]);
+
+  useEffect(() => {
+    if (ownToDevice) { prepareAbort.current?.abort(); return; }
     if (usingDevice && !remote) {
       prepareAbort.current?.abort();
       setAnswer(null);
@@ -251,7 +271,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [prepareKey, profile, preparedOrigin, destinationTitle, target, nonce, remote, sourceMode, catalogueId, catalogueMeta, sourceError, usingDevice]);
+  }, [prepareKey, profile, preparedOrigin, destinationTitle, target, nonce, remote, sourceMode, catalogueId, catalogueMeta, sourceError, usingDevice, ownToDevice]);
 
   useEffect(() => () => prepareAbort.current?.abort(), []);
   useEffect(() => {
@@ -267,34 +287,43 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
 
   const listEpisodes = useMemo<PreparedBulkEpisode[]>(() => {
     if (!usingDevice) return answer?.episodes ?? [];
+    if (ownToDevice) return (ownEpisodes ?? []).map((episode) => ({
+      id: episode.id, title: episode.name,
+      ...(episode.season != null ? { season: episode.season } : {}),
+      ...(episode.episode != null ? { episode: episode.episode } : {}),
+      status: episode.season == null || episode.episode == null ? "unnumbered" : "ready",
+    }));
     const origin = preparedOrigin?.origin;
     return origin?.kind === "catalogue" ? origin.episodes.map((episode) => ({
       ...episode,
       status: episode.season === undefined || episode.episode === undefined ? "unnumbered"
         : episode.released && Date.parse(episode.released) > Date.now() ? "unreleased" : "ready",
     })) : [];
-  }, [answer, preparedOrigin, usingDevice]);
+  }, [answer, preparedOrigin, usingDevice, ownToDevice, ownEpisodes]);
   const seasons = useMemo(() => [...new Set(listEpisodes.map((episode) => episode.season)
     .filter((value): value is number => value !== undefined))]
     .sort((left, right) => (left === 0 ? 1 : right === 0 ? -1 : left - right)), [listEpisodes]);
   const hasSpecials = seasons.includes(0);
 
   useEffect(() => {
-    if (scope !== "season" || !listEpisodes.length) return;
+    if (scope !== "season" && scope !== "pick" || !listEpisodes.length) return;
     if (season !== undefined && seasons.includes(season)) return;
     setSeason(seasons.find((value) => value >= 1) ?? seasons[0]);
   }, [scope, listEpisodes.length, seasons, season]);
 
-  const filtered = useMemo(() => listEpisodes
+  const listed = useMemo(() => listEpisodes
     .filter((episode) => scope !== "next" && inScope(episode, scope, season, includeSpecials))
     .sort(episodeOrder), [listEpisodes, scope, season, includeSpecials]);
+  const filtered = useMemo(() => scope === "pick"
+    ? listEpisodes.filter((episode) => picked.has(episode.id)).sort(episodeOrder) : listed, [listEpisodes, listed, scope, picked]);
   const held = new Map((remote ? [] : request.held ?? []).map((episode) => [`${episode.season}:${episode.episode}`, episode.path]));
   const statusOf = (episode: PreparedBulkEpisode): PreparedBulkEpisode["status"] =>
     !usingDevice && episode.status === "ready" && episode.season !== undefined && episode.episode !== undefined
       && held.has(`${episode.season}:${episode.episode}`) ? "inTarget" : episode.status;
   const sent = queued.current.get(prepareKey)?.ids;
   const deviceMedia = preparedOrigin?.origin.kind === "catalogue" ? preparedOrigin.origin.media : {};
-  const deviceCatalogueId = catalogueText(deviceMedia.id);
+  const deviceCatalogueId = catalogueText(deviceMedia.id)
+    ?? (ownToDevice ? listTitleIdentity((request as RemoteBulkRequest).series, null)?.id : undefined);
   const heldPath = (episode: PreparedBulkEpisode) => held.get(`${episode.season}:${episode.episode}`);
   const inDevice = (episode: PreparedBulkEpisode) => {
     const path = heldPath(episode);
@@ -306,7 +335,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
     }) || (path !== undefined && isKept(pocket, { path }));
   };
   const ready = usingDevice
-    ? filtered.filter((episode) => episode.status === "ready" && !inDevice(episode) && (profile || heldPath(episode)))
+    ? filtered.filter((episode) => episode.status === "ready" && !inDevice(episode) && (profile || ownToDevice || heldPath(episode)))
     : filtered.filter((episode) => statusOf(episode) === "ready" && !sent?.has(episode.id));
   const skipped = filtered.filter((episode) => statusOf(episode) !== "ready");
   const counts = {
@@ -318,9 +347,9 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
     unreleased: filtered.filter((episode) => statusOf(episode) === "unreleased").length,
     unnumbered: filtered.filter((episode) => statusOf(episode) === "unnumbered" || statusOf(episode) === "invalid").length,
   };
-  const matches = usingDevice ? preparedOrigin?.origin.kind === "catalogue" : answer !== null && preparedKey === prepareKey;
+  const matches = ownToDevice ? ownEpisodes !== null : usingDevice ? preparedOrigin?.origin.kind === "catalogue" : answer !== null && preparedKey === prepareKey;
   const kept = shows?.find((show) => show.id === deviceCatalogueId);
-  const nextOffered = shows !== null && deviceOffered && deviceCatalogueId !== undefined;
+  const nextOffered = shows !== null && !serverOnly && deviceOffered && deviceCatalogueId !== undefined;
   const complete = usingDevice ? Boolean(matches) : matches && answer !== null && answer.listing.complete;
   const canQueue = scope === "next" ? nextOffered && profiles !== null
     : complete && counts.ready > 0 && !committing && !preparing;
@@ -343,7 +372,9 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
         ? t("seriesBulk.reasonUnreleased")
         : t("seriesBulk.reasonUnnumbered");
   const targetName = !usingDevice && answer && preparedKey === prepareKey ? answer.target.libraryName : "";
-  const deviceRequests = usingDevice ? ready.flatMap((episode, at): KeepRequest[] => {
+  const deviceRequests = ownToDevice ? (ownEpisodes ?? []).filter((episode) => ready.some(({ id }) => id === episode.id))
+    .map((episode) => remoteKeepRequest((request as RemoteBulkRequest).libraryId, episode, (request as RemoteBulkRequest).series!))
+    : usingDevice ? ready.flatMap((episode, at): KeepRequest[] => {
     const path = heldPath(episode);
     if (path) return ready.findIndex((other) => heldPath(other) === path) < at ? [] : [{ kind: "library", path }];
     return profile ? [catalogueKeepRequest({
@@ -358,6 +389,11 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
     ...(catalogueText(deviceMedia.background) ? { background: catalogueText(deviceMedia.background) } : {}),
   }, { profile: { profileId: profile.id, revision: profile.revision } })] : [];
   }) : [];
+  const pick = (episodes: readonly PreparedBulkEpisode[], on: boolean) => setPicked((current) => {
+    const next = new Set(current);
+    for (const { id } of episodes) if (on) next.add(id); else next.delete(id);
+    return next;
+  });
   const commit = async () => {
     if (!canQueue) return;
     if (scope === "next") {
@@ -442,17 +478,31 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
               <input type="radio" name="series-bulk-scope" value="series" checked={scope === "series"} onChange={() => setScope("series")}/>
               <span><strong>{t("seriesBulk.wholeSeries")}</strong></span>
             </label>
+            <label className={scope === "pick" ? "selected" : ""}>
+              <input type="radio" name="series-bulk-scope" value="pick" checked={scope === "pick"} onChange={() => setScope("pick")}/>
+              <span><strong>{t("seriesBulk.pick")}</strong></span>
+            </label>
             {nextOffered && <label className={scope === "next" ? "selected" : ""}>
               <input type="radio" name="series-bulk-scope" value="next" checked={scope === "next"} onChange={() => setScope("next")}/>
               <span><strong>{t("seriesBulk.next")}</strong><small>{t("seriesBulk.nextHint")}</small></span>
             </label>}
           </div>
-          {scope === "season" && <div className="bulk-language-grid">
+          {(scope === "season" || scope === "pick") && <div className="bulk-language-grid">
             <label><span>{t("seriesBulk.season")}</span><select aria-label={t("seriesBulk.season")} value={season ?? ""}
               onChange={(event) => setSeason(Number(event.target.value))}>
               {seasons.map((value) => <option key={value} value={value}>{value === 0 ? t("episodes.specials") : t("episodes.seasonNumber", { season: value })}</option>)}
             </select></label>
           </div>}
+          {scope === "pick" && listed.length > 0 && <ul className="series-bulk-picks">
+            <li><label><input type="checkbox" checked={listed.every((episode) => picked.has(episode.id))}
+              onChange={(event) => pick(listed, event.target.checked)}/><span>{t("seriesBulk.pickSeason")}</span></label></li>
+            {listed.map((episode) => <li key={episode.id}><label>
+              <input type="checkbox" checked={picked.has(episode.id)} onChange={(event) => pick([episode], event.target.checked)}/>
+              <span>{[episodeCode(episode), episode.title].filter(Boolean).join(" · ")}
+                {usingDevice && inDevice(episode) ? <small>{t("downloads.section.pocket")}</small>
+                  : statusOf(episode) !== "ready" && <small>{reason(episode)}</small>}</span>
+            </label></li>)}
+          </ul>}
           {scope === "next" && <div className="bulk-language-grid">
             <label><span>{t("seriesBulk.nextCount")}</span><select aria-label={t("seriesBulk.nextCount")} value={ahead}
               onChange={(event) => setAhead(Number(event.target.value))}>
@@ -489,7 +539,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
             setPlace(next);
           }} serverAvailable={libraryProfiles.length > 0}/>}
 
-        {(!usingDevice || scope === "next" || filtered.some((episode) => !heldPath(episode))) && <section className="bulk-section">
+        {!ownToDevice && (!usingDevice || scope === "next" || filtered.some((episode) => !heldPath(episode))) && <section className="bulk-section">
           <div className="bulk-section-head"><ListFilter/><div><h3>{t("rules.title")}</h3></div></div>
           {offeredProfiles === null && <p className="identify-hint">{t("common.loading")}</p>}
           {profilesError && <><p className="login-error" role="alert">{profilesError}</p><button type="button" className="secondary" onClick={() => setProfilesTry((count) => count + 1)}>{t("common.retry")}</button></>}
@@ -514,7 +564,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
           {preparing
             ? <p className="identify-hint"><span className="loading-spinner"/>{t("seriesBulk.preparing")}</p>
             : matches && <p className="identify-hint series-bulk-count">{summary}</p>}
-          <p className="identify-hint">{t("seriesBulk.sourcesLater")}</p>
+          {!ownToDevice && <p className="identify-hint">{t("seriesBulk.sourcesLater")}</p>}
           {skipped.length > 0 && <>
             <button type="button" className="link-button" aria-expanded={skippedOpen} onClick={() => setSkippedOpen((value) => !value)}>
               {skippedOpen ? t("seriesBulk.hideSkipped") : t("seriesBulk.showSkipped", { count: skipped.length })}
@@ -532,6 +582,7 @@ export function SeriesBulkDialog({ request, libraries, downloadSourceProfileId, 
             }}>{t("home.retry")}</button>
           </div>}
           {prepareError && <p className="login-error" role="alert">{prepareError}</p>}
+          {prepareError && ownToDevice && <button type="button" className="secondary" onClick={() => setNonce((value) => value + 1)}>{t("common.retry")}</button>}
         </section>}
       </div>
       <footer className="dialog-foot">

@@ -221,6 +221,11 @@ function SubtitleTrack({ src: address, kept, srcLang, label: name, onSettled }: 
   return src ? <track ref={element} kind="subtitles" src={src} srcLang={srcLang} label={name} default /> : null;
 }
 
+/** Room for three lines of subtitles between an upright phone's picture and the controls. */
+const SUBTITLE_ROOM_PX = 96;
+/** The empty strip under a picture that does not fill the height of the screen. */
+const pictureGap = (screen: { width: number; height: number }, { videoWidth, videoHeight }: { videoWidth: number; videoHeight: number }): number | null =>
+  videoWidth > 0 && videoHeight > 0 ? Math.max(0, (screen.height - screen.width * videoHeight / videoWidth) / 2) : null;
 const SUBTITLE_DELAY_STEP_S = 0.25;
 const SUBTITLE_DELAY_LIMIT_S = 30;
 
@@ -785,9 +790,21 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     void loadHls().catch(() => undefined);
     const bottom = bottomRef.current;
     if (!bottom) return;
-    const measure = () => overlayRef.current?.style.setProperty("--player-bottom-height", `${toCssPx(bottom.getBoundingClientRect().height)}px`);
+    const overlay = overlayRef.current, video = videoRef.current;
+    const measure = () => {
+      const height = toCssPx(bottom.getBoundingClientRect().height);
+      overlay?.style.setProperty("--player-bottom-height", `${height}px`);
+      if (!overlay || !video) return;
+      const under = pictureGap(overlay.getBoundingClientRect(), video);
+      const below = under !== null && toCssPx(under) > height + SUBTITLE_ROOM_PX;
+      if (below) overlay.style.setProperty("--picture-gap", `${toCssPx(under)}px`);
+      overlay.toggleAttribute("data-subtitles-below", below);
+    };
     const observer = new ResizeObserver(measure);
     observer.observe(bottom);
+    if (overlay) observer.observe(overlay);
+    video?.addEventListener("resize", measure);
+    video?.addEventListener("loadedmetadata", measure);
     measure();
     setFullscreenSupported(supportsPlayerFullscreen(overlayRef.current));
     const sync = () => setBrowserFullscreen(playerIsFullscreen(overlayRef.current));
@@ -796,6 +813,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     sync();
     return () => {
       observer.disconnect();
+      video?.removeEventListener("resize", measure);
+      video?.removeEventListener("loadedmetadata", measure);
       for (const event of events) document.removeEventListener(event, sync);
     };
   }, [open]);
@@ -875,7 +894,17 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const quietReveals = quiet && replaySource() !== "none";
   /** With subtitles off and no sound, the button lends one and takes it back. */
   const lends = silent && replaySource() === "addon";
-  const subtitlesOut = lends ? !quiet : subtitlesHidden && !quietReveals;
+  const noSubtitles = subtitleValue === "off" && !session?.sidecarUrl;
+  const subtitlesOut = lends ? !quiet : (subtitlesHidden || noSubtitles) && !quietReveals;
+  /** What one tap turns on while none are chosen: the viewer's languages first, the file's own before an addon's, whole ones before forced. */
+  const firstSubtitle = (): string | undefined => {
+    const offered = [
+      ...embeddedSubtitleOptions.map((track) => ({ value: `embedded:${track.index}`, code: languageCode(track.language), forced: track.forced === true })),
+      ...addonSubtitleOptions.map(({ item, index }) => ({ value: `addon:${index}`, code: languageCode(item.lang), forced: false })),
+    ].sort((one, other) => Number(one.forced) - Number(other.forced));
+    return (offered.find(({ code }) => code && code === preferredSubtitleCode)
+      ?? offered.find(({ code }) => code && code === secondSubtitleCode) ?? offered[0])?.value;
+  };
   const replayAddonSubtitle = (replay !== null || quiet) && replaySource() === "addon" ? replaySubtitle : null;
   const shownAddonSubtitle = replayAddonSubtitle ?? addonSubtitle;
   const [failedSubtitle, setFailedSubtitle] = useState<string | null>(null);
@@ -2247,6 +2276,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const toggleSubtitles = () => {
     updateReplay(null);
     if (lends) { setQuiet(!quiet); return; }
+    const first = noSubtitles && !quietReveals ? firstSubtitle() : undefined;
+    if (first) { void chooseSubtitle(first); return; }
     setQuiet(false);
     if (!quietReveals) setSubtitlesHidden((value) => !value);
   };
@@ -3405,7 +3436,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         <input aria-label={t("player.volume")} className="volume" type="range" min="0" max="100" value={muted ? 0 : Math.round(volume * 100)}
           onChange={(event) => { const next = clampVolume(Number(event.target.value) / 100); setMuted(false); setVolume(next); writeVolume(next); }} />
 
-        {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || session?.sidecarUrl) && <button disabled={subtitleValue === "off" && !session?.sidecarUrl && !lends} aria-label={subtitlesOut ? t("player.showSubtitles") : t("player.hideSubtitles")} title={subtitlesOut ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")} aria-pressed={!subtitlesOut} onClick={toggleSubtitles}>{subtitlesOut ? <CaptionsOff /> : <Captions />}</button>}
+        {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || session?.sidecarUrl) && <button disabled={noSubtitles && !lends && !firstSubtitle()} aria-label={subtitlesOut ? t("player.showSubtitles") : t("player.hideSubtitles")} title={subtitlesOut ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")} aria-pressed={!subtitlesOut} onClick={toggleSubtitles}>{subtitlesOut ? <CaptionsOff /> : <Captions />}</button>}
         <div className="player-view-controls">
           <button className="player-fill-toggle" aria-label={t("player.fillScreen")} title={t("player.fillScreen")} aria-pressed={pictureFilled} onClick={() => setPictureFilled(!pictureFilled)}><RectangleHorizontal /></button>
           {sources && <button className="player-action player-sources-toggle" aria-label={t("sources.heading")} title={t("sources.heading")} aria-expanded={sourcesOpen} aria-controls="player-sources" onClick={() => sourcesOpen ? setSourcesOpen(false) : openSources()}><ListVideo /> <span>{t("sources.heading")}</span></button>}
@@ -3538,9 +3569,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
         {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0 || subtitleValue !== "off" || Boolean(session?.sidecarUrl)) && <section className="player-settings-group" aria-labelledby="player-settings-subtitles">
           <strong id="player-settings-subtitles">{t("player.subtitles")}</strong>
           {((session?.subtitleTracks.length ?? 0) > 0 || addonSubtitles.length > 0) && <div className="track-picker">
-            <button className={`picker-toggle${subtitlesOut ? " off" : ""}`} disabled={subtitleValue === "off" && !lends}
+            <button className={`picker-toggle${subtitlesOut ? " off" : ""}`} disabled={noSubtitles && !lends && !firstSubtitle()}
               onClick={toggleSubtitles}
-              title={subtitleValue === "off" && !lends ? t("player.subtitles") : subtitlesOut ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
+              title={subtitlesOut ? t("player.showSubtitlesKey") : t("player.hideSubtitlesKey")}
               aria-pressed={!subtitlesOut} aria-label={subtitlesOut ? t("player.showSubtitles") : t("player.hideSubtitles")}>
               {subtitlesOut ? <CaptionsOff /> : <Captions />}
             </button>

@@ -50,6 +50,7 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var retired = false
     /// Hears when there is something the app should not be put to sleep in the middle of.
     @ObservationIgnored public var working: ((Bool) -> Void)?
+    @ObservationIgnored private var measured: (room: Int, at: Date)?
     @ObservationIgnored private var work = 0 {
         didSet { if (oldValue == 0) != (work == 0) { working?(work > 0) } }
     }
@@ -112,13 +113,25 @@ public enum PocketNews: Sendable {
         })
     }
 
+    /// The system takes its time to answer, and the web is told twice a second.
+    private func roomSeen() -> Int {
+        if let measured, abs(measured.at.timeIntervalSince(now())) < 10 { return measured.room }
+        let found = (room: room(), at: now())
+        measured = found
+        return found.room
+    }
+
     /// The shows the web says are kept by themselves.
     public var followed: JSON {
         .array(rules.map { ["id": .string($0.id), "title": $0.record["title"], "count": .number(Double($0.count)), "profile": $0.record["profile"]] })
     }
 
     /// What the web says about the network under that list.
-    public var network: JSON { ["mobileAllowed": .bool(mobileAllowed), "onMobile": .bool(onMobile)] }
+    public var network: JSON {
+        // In steps, or it would change with every piece that comes.
+        let step = 100_000_000, free = max(0, roomSeen() - Self.spare) / step * step
+        return ["mobileAllowed": .bool(mobileAllowed), "onMobile": .bool(onMobile), "free": .number(Double(free))]
+    }
 
     public func allowMobile(_ allowed: Bool) {
         guard allowed != mobileAllowed else { return }
@@ -666,7 +679,11 @@ public enum PocketNews: Sendable {
     private func prepared(_ asked: PocketTitle) async throws -> PocketTitle? {
         var title = asked
         var supplied: (source: JSON, subtitles: [JSON])?
-        if isCatalogue(title), title["wish"]["sourceId"].text == nil {
+        if isCatalogue(title), !title["wish"]["remote"].isNull {
+            let source = try await ownVersion(title["wish"]["remote"])
+            guard alive(title.id) else { throw Gone() }
+            supplied = (source, [])
+        } else if isCatalogue(title), title["wish"]["sourceId"].text == nil {
             let profile = title["wish"]["profile"]
             let answer: JSON
             do {
@@ -703,6 +720,20 @@ public enum PocketNews: Sendable {
         ], timeout: 100)
         guard alive(title.id) else { throw Gone() }
         return saveTicket(ticket, to: draft)
+    }
+
+    /// The first version a media server lets out of itself. Asked for when the turn comes: what it says does not last a long queue.
+    private func ownVersion(_ item: JSON) async throws -> JSON {
+        let path = "/api/remote-libraries" + Self.parts(item["libraryId"].words, "items", item["itemId"].words, "sources")
+        do {
+            let streams = try await ask(path, timeout: 60)["streams"].items
+            guard let source = streams.first(where: { $0["playable"].isTrue && $0["capabilities"]["downloadToDevice"].isTrue }) else {
+                throw ApiError(404, "err.noMatchingSource")
+            }
+            return source
+        } catch let error as ApiError where error.status == 404 {
+            throw ApiError(404, "err.noMatchingSource")
+        }
     }
 
     private func draft(_ title: PocketTitle, supplied: (source: JSON, subtitles: [JSON])?) async throws -> Draft {

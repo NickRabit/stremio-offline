@@ -10,7 +10,7 @@ import type {
   CatalogueBulkRequest,
   LibraryView,
   PreparedBulkEpisode,
-  RemoteBulkRequest,
+  RemoteBulkRequest, RemoteItem,
   SourceProfile,
 } from "./types";
 
@@ -397,14 +397,37 @@ describe("SeriesBulkDialog", () => {
     expect(scopeOf("next")).toBeNull();
   });
 
-  it("keeps a remote library's own episodes on the server even inside the app", async () => {
+  it("saves a media server's own episodes to this device, without rules", async () => {
     usePocket();
-    vi.mocked(api.sourceProfiles).mockResolvedValue([profile, deviceProfile]);
-    await renderDialog(remoteRequest());
-    expect(host.querySelector('input[name="save-place"]')).toBeNull();
-    expect(host.querySelector<HTMLInputElement>('input[name="series-bulk-rules"]:checked')?.value).toBe("balanced");
-    expect(api.prepareBulk).toHaveBeenCalledOnce();
-    expect(pocketPost).not.toHaveBeenCalledWith(expect.objectContaining({ type: "keep" }));
+    vi.mocked(api.sourceProfiles).mockResolvedValue([profile]);
+    const episode = (number: number): RemoteItem => ({ id: `item-${number}`, name: `Part ${number}`, type: "episode", season: 1, episode: number, providerIds: {} });
+    vi.spyOn(api, "remoteBrowse").mockResolvedValue({ items: [episode(1), episode(2)], total: 2, asOf: "", stale: false, capabilities: {} } as never);
+    await renderDialog({ ...remoteRequest(), series: { id: "ser1", name: "Show", type: "series", providerIds: { imdb: "tt123" } } });
+    await click(host.querySelector('input[name="save-place"][value="device"]')!);
+    await settlePrepare();
+    expect(host.querySelector('input[name="series-bulk-rules"]')).toBeNull();
+    expect(summary().textContent).toContain("2 episodes ready");
+    await click(primary());
+    expect(pocketPost).toHaveBeenLastCalledWith({ type: "keep", titles: [1, 2].map((number) => ({
+      kind: "catalogue", type: "series", id: "tt123", videoId: `tt123:1:${number}`, title: "Show", season: 1, episode: number, episodeTitle: `Part ${number}`,
+      remote: { libraryId: "rlib_a", itemId: `item-${number}` },
+    })) });
+  });
+
+  it("takes only the ticked episodes, from more seasons too", async () => {
+    vi.mocked(api.downloadBulk).mockResolvedValue({ added: 2, skipped: 0, results: [] });
+    await renderDialog();
+    await click(scopeOf("pick")!);
+    expect(primary().disabled).toBe(true);
+    const boxes = () => [...host.querySelectorAll<HTMLInputElement>(".series-bulk-picks input")];
+    expect(boxes()).toHaveLength(2);
+    await click(boxes()[1]!);
+    expect(boxes()[0]!.checked, "the season has one episode").toBe(true);
+    const season = host.querySelector<HTMLSelectElement>('select[aria-label="Season"]')!;
+    await act(async () => { season.value = "2"; season.dispatchEvent(new Event("change", { bubbles: true })); });
+    await click(boxes()[0]!);
+    await click(primary());
+    expect(vi.mocked(api.downloadBulk).mock.calls[0]![2].map((episode) => episode.id)).toEqual(["tt-show:1:1", "tt-show:2:1"]);
   });
 
   it("saves to this device the show's own files and finds a source only for the missing episodes", async () => {

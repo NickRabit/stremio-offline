@@ -355,6 +355,32 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(title["identity"]["key"], "lib_series/Show")
     }
 
+    func testAnEpisodeOfAMediaServerIsAskedForWhenItsTurnComes() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: [:])
+        server.on("GET /api/remote-libraries/rlib_a/items/e 1/sources", ["streams": [
+            ["sourceId": "closed", "playable": true, "capabilities": ["downloadToDevice": false]],
+            ["sourceId": "own", "playable": true, "capabilities": ["downloadToDevice": true]],
+        ]])
+        server.on("POST /api/device-download", [
+            "url": "/ticket", "filename": "episode.mp4", "converted": false, "size": 20, "duration": 50, "texts": [], "playback": [:],
+        ], status: 201)
+        let keeper = keeper(store, server, carrier)
+
+        keeper.keep([["kind": "catalogue", "type": "series", "title": "Show", "season": 1, "episode": 1, "episodeTitle": "Pilot",
+                      "remote": ["libraryId": "rlib_a", "itemId": "e 1"]]])
+        await until("the episode is handed over") { carrier.handed.count == 1 }
+
+        XCTAssertEqual(server.bodies("POST /api/device-download").last?["sourceId"], "own")
+        XCTAssertTrue(server.bodies("POST /api/device-source").isEmpty)
+        XCTAssertEqual(store.titles.first?.path.hasSuffix("Show S01E01.mp4"), true)
+    }
+
+    func testTheRoomLeftIsToldInStepsAndWithoutTheReserve() {
+        let keeper = keeper(store(), FakeServer(), Carrier(), room: { PocketKeeper.spare + 1_234_567_890 })
+        XCTAssertEqual(keeper.network["free"], 1_200_000_000)
+    }
+
     func testAStoredWishGoesOnAfterTheAppStartsAgain() async {
         let firstServer = FakeServer()
         firstServer.fail("GET /api/library/browse")

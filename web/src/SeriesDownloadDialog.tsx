@@ -3,11 +3,12 @@ import { Bell, CalendarClock, FolderOpen, HardDrive, ListFilter, Trash2, X } fro
 import { api, describeError } from "./api";
 import { useChildMode } from "./child-mode";
 import { useDialogFocus } from "./dialog-focus";
+import { bytes } from "./download-format";
 import { inlineLanguageName, t, useI18n } from "./i18n";
 import { SaveTargetFields } from "./SaveTargetFields";
 import { readRememberedTarget, rememberTarget, type SaveTarget } from "./save-target";
 import { profileAudioLanguage, profileAudioMode, profileSummary, sourceProfileName } from "./source-profile-copy";
-import { catalogueKeepRequest, isKept, keepInPocket, readSavePlace, rememberSavePlace, usePocket, type SavePlace } from "./pocket";
+import { catalogueKeepRequest, isKept, keepInPocket, readSavePlace, rememberSavePlace, usePocket, usePocketNetwork, type SavePlace } from "./pocket";
 import type { FollowAutoDownload, FollowPreview, FollowStartMode, FollowView, LibraryView, ProfileSelection, SourceProfile, Stream } from "./types";
 
 interface Episode { id: string; season?: number; episode?: number; title?: string; released?: string }
@@ -70,12 +71,13 @@ export function SavePlaceChoice({ place, onChange, serverAvailable }: {
   onChange: (place: SavePlace) => void;
   serverAvailable: boolean;
 }) {
+  const free = usePocketNetwork()?.free;
   return <section className="bulk-section">
     <div className="bulk-section-head"><HardDrive/><div><h3>{t("saveTarget.whereTo")}</h3></div></div>
     <div className="bulk-strategy save-place" role="radiogroup" aria-label={t("saveTarget.whereTo")}>
       <label className={place === "device" ? "selected" : ""}>
         <input type="radio" name="save-place" value="device" checked={place === "device"} onChange={() => onChange("device")}/>
-        <span><strong>{t("saveTarget.thisDevice")}</strong></span>
+        <span><strong>{t("saveTarget.thisDevice")}</strong>{free !== undefined && <small>{t("downloads.pocket.free", { size: bytes(free) })}</small>}</span>
       </label>
       {serverAvailable && <label className={place === "server" ? "selected" : ""}>
         <input type="radio" name="save-place" value="server" checked={place === "server"} onChange={() => onChange("server")}/>

@@ -1,9 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { askConfirm } from "./confirm-dialog";
-import { insideApp, tellApp, type CatalogueKeepRequest, type KeepProfile, type KeepRequest, type PocketShow } from "./embedded";
+import { insideApp, tellApp, type CatalogueKeepRequest, type KeepSource, type KeepRequest, type PocketShow } from "./embedded";
 import { deviceAnswers, isDeviceStream, serverPath } from "./device-library";
 import type { Stream } from "./types";
-import { t } from "./i18n";
+import { t, type Key } from "./i18n";
 
 /** A film or an episode the phone app keeps in itself, to be played without the server. */
 export interface PocketTitle {
@@ -47,14 +47,19 @@ let titles: readonly PocketTitle[] | null = null;
 const listeners = new Set<() => void>();
 
 /** Films come over mobile data only when that was allowed. Null in an app that does not say. */
-export interface PocketNetwork { mobileAllowed: boolean; onMobile: boolean }
+export interface PocketNetwork {
+  mobileAllowed: boolean;
+  onMobile: boolean;
+  /** Bytes films can still take. An older app does not say. */
+  free?: number;
+}
 const NETWORK_EVENT = "stremio-offline-pocket-network";
 let network: PocketNetwork | null = null;
 
 const heardNetwork = (event: Event) => {
   const next = (event as CustomEvent<PocketNetwork | null>).detail;
   if (typeof next?.mobileAllowed !== "boolean" || typeof next.onMobile !== "boolean") return;
-  if (network?.mobileAllowed === next.mobileAllowed && network.onMobile === next.onMobile) return;
+  if (network?.mobileAllowed === next.mobileAllowed && network.onMobile === next.onMobile && network.free === next.free) return;
   network = next;
   for (const listener of listeners) listener();
 };
@@ -69,10 +74,37 @@ const heardShows = (event: Event) => {
   for (const listener of listeners) listener();
 };
 
+/** What can be played here: files and the folders above them, films, episodes, and shows with at least one. */
+export type HereIndex = ReadonlySet<string>;
+let here: HereIndex = new Set();
+let hereWords = "";
+
+const indexHere = () => {
+  const ready = (titles ?? []).filter((title) => title.state === "ready");
+  const words = ready.map((title) => title.id).join();
+  if (words === hereWords) return;
+  hereWords = words;
+  const found = new Set<string>();
+  for (const title of ready) {
+    for (let path = title.path; path; path = path.slice(0, Math.max(0, path.lastIndexOf("/")))) found.add(`path:${path}`);
+    if (!title.titleType || !title.titleId) continue;
+    found.add(`title:${title.titleType}:${title.titleId}`);
+    if (title.season !== undefined && title.episode !== undefined) found.add(`title:${title.titleType}:${title.titleId}:${title.season}:${title.episode}`);
+  }
+  here = found;
+};
+
+export const hereNow = (): HereIndex => here;
+export const onPocketChange = (listener: () => void): (() => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+
 const heard = (event: Event) => {
   const next = (event as CustomEvent<unknown>).detail;
   if (!Array.isArray(next)) return;
   titles = next as PocketTitle[];
+  indexHere();
   for (const listener of listeners) listener();
 };
 
@@ -88,6 +120,7 @@ export function listenToPocket(): () => void {
     window.removeEventListener(NETWORK_EVENT, heardNetwork);
     window.removeEventListener(NEXT_EVENT, heardShows);
     titles = null;
+    indexHere();
     shows = null;
     network = null;
   };
@@ -103,29 +136,20 @@ export const pocketName = (title: PocketTitle, whole = false): string =>
 export const pocketTitles = (): readonly PocketTitle[] | null => titles;
 
 export function usePocket(): readonly PocketTitle[] | null {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => { listeners.delete(listener); };
-  }, pocketTitles, pocketTitles);
+  return useSyncExternalStore(onPocketChange, pocketTitles, pocketTitles);
 }
 
 const pocketNetwork = (): PocketNetwork | null => network;
 
 export function usePocketNetwork(): PocketNetwork | null {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => { listeners.delete(listener); };
-  }, pocketNetwork, pocketNetwork);
+  return useSyncExternalStore(onPocketChange, pocketNetwork, pocketNetwork);
 }
 
 const pocketShows = (): readonly PocketShow[] | null => shows;
 
 /** The shows whose next episodes come by themselves. Null in an app that cannot keep them. */
 export function usePocketShows(): readonly PocketShow[] | null {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => { listeners.delete(listener); };
-  }, pocketShows, pocketShows);
+  return useSyncExternalStore(onPocketChange, pocketShows, pocketShows);
 }
 
 export function keepNextInPocket(show: PocketShow): void {
@@ -206,6 +230,9 @@ export function pocketSaveAction(
   return { kind: "save" };
 }
 
+export const pocketLabel = (action: PocketSaveAction, fallback: Key): string =>
+  t(action.kind === "saving" ? "downloads.pocket.saving" : action.kind === "remove" ? "downloads.pocket.remove" : fallback);
+
 export async function removePocketTitles(
   titles: readonly PocketTitle[],
   confirmation?: { text: string; action?: string },
@@ -265,7 +292,7 @@ export function catalogueKeepRequest(
     poster?: string;
     background?: string;
   },
-  source: { sourceId: string } | { profile: KeepProfile },
+  source: KeepSource,
 ): CatalogueKeepRequest {
   return {
     kind: "catalogue",

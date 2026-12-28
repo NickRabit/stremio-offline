@@ -36,6 +36,9 @@ final class WebBrowser: NSObject, ObservableObject {
     /// Where the web is, or was before a person or a row covered it.
     private(set) var activePage: Page
     @Published private(set) var shown = false
+    /// The page has not come to life for a while, though nobody says that the server is away.
+    @Published private(set) var slow = false
+    private var watch: Task<Void, Never>?
     /// What of the web lies over the whole page.
     @Published private(set) var cover: Cover?
 
@@ -219,6 +222,13 @@ final class WebBrowser: NSObject, ObservableObject {
         cover = nil
         folded = false
         processEnded = false
+        slow = false
+        watch?.cancel()
+        watch = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, let self, !self.reported else { return }
+            self.slow = true
+        }
         webView.load(URLRequest(url: url))
     }
 
@@ -280,7 +290,7 @@ final class WebBrowser: NSObject, ObservableObject {
         }
         switch type {
         case "session" where session.pocket:
-            (reported, shown) = (true, true)
+            (reported, shown, slow) = (true, true, false)
         case "pocket":
             tellPocket()
         case "drop":
@@ -305,6 +315,7 @@ final class WebBrowser: NSObject, ObservableObject {
                 session.take(webCookies: now)
                 reported = true
                 shown = true
+                slow = false
                 let signedOut = account == nil && !now.contains {
                     $0.name == Client.sessionCookie && !$0.value.isEmpty
                 }

@@ -54,7 +54,7 @@ import { label, titleLanguage } from "./languages";
 import { askConfirm } from "./confirm-dialog";
 import { DEVICE_ROOT, deviceAnswers, devicePath, inDevice, isDeviceStream, serverPath } from "./device-library";
 import { useDeviceLibrary, useHomeWithDevice } from "./use-device-library";
-import { isComing, keepInPocket, listenToPocket, pocketName, pocketSaveAction, runPocketAction, usePocket, type PocketTarget, type PocketTitle } from "./pocket";
+import { isComing, keepInPocket, listenToPocket, pocketLabel, pocketName, pocketSaveAction, runPocketAction, usePocket, type PocketTarget, type PocketTitle } from "./pocket";
 import { locale, localeTag, setLocale, t, useI18n, type Key, serverText } from "./i18n";
 import { changeViewer, reconcileViewer } from "./push-viewer";
 import { linkPushAfterSignIn } from "./DeviceList";
@@ -107,6 +107,7 @@ import { useLibraryBrowse } from "./use-library-browse";
 import { firstVisibleAnchor, useScrollMemory, type PlaybackAnchor } from "./use-scroll-memory";
 import { useFolderScroll } from "./use-folder-scroll";
 import { useTitleSources } from "./use-title-sources";
+import { HereMark } from "./HereMark";
 import type { HomeCardActions } from "./HomeCard";
 import { useHome } from "./useHome";
 import type { ShowAllTarget } from "./home-cards";
@@ -626,7 +627,7 @@ export function App() {
   const [serverAway, setServerAway] = useState(false);
   const home = useHome({ active: view === "home" && buildKnown && !restricted, account: session?.username ?? null, admin: session?.role === "admin", playerOpen, serverAway });
   const device = useDeviceLibrary(kept, `${view}:${playerOpen}`);
-  const homeRows = useHomeWithDevice(home.rows, home.order, device.cards, session?.role === "admin");
+  const homeRows = useHomeWithDevice(home.rows, home.order, device, session?.role === "admin");
   const [resumeFilter, setResumeFilter] = useState<ResumeFilter>("all");
   const [favoritesFilter, setFavoritesFilter] = useState<FavoriteFilter>("all");
   const [libraries, setLibraries] = useState<LibraryView[]>([]);
@@ -4173,8 +4174,6 @@ export function App() {
     keepInPocket(paths.map((path) => ({ kind: "library" as const, path })));
     notify(t("save.startedCount", { count }));
   };
-  const pocketLabel = (action: ReturnType<typeof pocketSaveAction>, fallback: Key) =>
-    t(action.kind === "saving" ? "downloads.pocket.saving" : action.kind === "remove" ? "downloads.pocket.remove" : fallback);
   const seriesBulkQueued = (added: number, skipped: number) => {
     setScanEpoch((value) => value + 1);
     notify(t("episodes.bulkAdded", { count: added }) + (skipped ? ` ${t("episodes.bulkSkipped", { count: skipped })}` : ""));
@@ -5822,7 +5821,7 @@ export function App() {
           downloadLibraries={libraries} onDownloadQueued={() => { notify(t("downloads.queued")); void loadDownloads(); }}
           mayManageFiles={(library) => libraryRights.inLibrary("manageFiles", library)} onLibraryJob={(id) => void trackQueuedOp(id)}
           onCatalogueDownload={(stream, detail) => openCatalogueDownload(detail, stream, false)}
-          {...(bulkDownloadAllowed ? { onSeriesBulk: setSeriesBulk } : {})}
+          {...(!child && (bulkDownloadAllowed || pocketDevice) ? { onSeriesBulk: setSeriesBulk } : {})}
           onNotify={notify}
           accountScope={session!.username} addons={addons} realDebridConfigured={settings.realDebridConfigured}
          /></Suspense></LazyScreenBoundary>
@@ -6118,6 +6117,7 @@ export function App() {
                           ? <PosterMosaic posters={item.posters ?? []} label={t("library.mosaicAlt", { count: item.posters?.length ?? 0 })}/>
                           : <TileArt shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<FolderOpen/>}/>}
                       <i className="browse-badge">{item.fileCount}</i>{item.favorite && <i className="fav-mark"><Star/></i>}
+                      <HereMark path={item.path}/>
                     </>}
                     title={folderTitle(item)} meta={folderMeta(item)} description={rowDescription(item)}
                     action={item.match === "matched" && (item.titleType === "movie" || (item.titleType === "series" && !localFolderActive))
@@ -6156,6 +6156,7 @@ export function App() {
                 : <LibraryItem key={item.path} focused={browseFocus === item.path} selected={selectedPaths.has(item.path)} dataPath={item.path}
                     onOpen={() => selectionMode ? toggleSelection(item.path) : openLocalDetail(item)}
                     art={<><TileArt shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<Film/>}/>{item.favorite && <i className="fav-mark"><Star/></i>}
+                      <HereMark path={item.path}/>
                       {browseFocus === item.path && <i className="browse-focus-mark">{t("library.thisFile")}</i>}
                       {item.progress && <i className="resume-bar"><i style={{ width: `${Math.min(100, Math.round(item.progress.position / (item.progress.duration || 1) * 100))}%` }}/></i>}</>}
                     title={item.season != null ? `${item.season}×${String(item.episode ?? 0).padStart(2, "0")} ${item.label}` : deviceFilmName(item)}

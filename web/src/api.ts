@@ -8,6 +8,7 @@ import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/s
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
+import type { CatalogueKeepRequest, KeepSource } from "./embedded";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
 import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
 
@@ -1086,6 +1087,32 @@ const catalogueNumber = (value: unknown): number | undefined => {
 const catalogueText = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value : undefined;
 
+/** What the app is asked to keep for a title the server's download would be described by. */
+export function mediaKeepRequest(
+  media: Record<string, unknown>, source: KeepSource, spare: { title: string; videoId?: string; episodeTitle?: string },
+): CatalogueKeepRequest {
+  const kind = catalogueText(media.kind);
+  const type = kind === "episode" || catalogueText(media.metaType) === "series" ? "series" : "movie";
+  const id = catalogueText(media.id);
+  const year = catalogueNumber(media.year), season = catalogueNumber(media.season), episode = catalogueNumber(media.episode);
+  const videoId = spare.videoId ?? catalogueText(media.videoId)
+    ?? (type === "series" && id && season !== undefined && episode !== undefined ? `${id}:${season}:${episode}` : id);
+  const episodeTitle = spare.episodeTitle ?? catalogueText(media.episodeTitle);
+  const poster = catalogueText(media.poster), background = catalogueText(media.background);
+  return catalogueKeepRequest({
+    type,
+    ...(id ? { id } : {}),
+    ...(videoId ? { videoId } : {}),
+    title: catalogueText(media.title) ?? spare.title,
+    ...(year !== undefined ? { year } : {}),
+    ...(season !== undefined ? { season } : {}),
+    ...(episode !== undefined ? { episode } : {}),
+    ...(episodeTitle ? { episodeTitle } : {}),
+    ...(poster ? { poster } : {}),
+    ...(background ? { background } : {}),
+  }, source);
+}
+
 /** Hand the same-origin ticket to the browser so large files never pass through JavaScript memory. */
 export async function saveToDevice(payload: {
   title?: string;
@@ -1105,37 +1132,12 @@ export async function saveToDevice(payload: {
       keepInPocket([{ kind: "library", path: payload.stream.localPath }]);
       return payload.stream.localPath.split("/").at(-1)!;
     }
-    const media = payload.media ?? {};
-    const kind = catalogueText(media.kind);
-    const metaType = catalogueText(media.metaType);
-    const type = kind === "episode" || metaType === "series" ? "series" : "movie";
-    const title = catalogueText(media.title) ?? payload.title ?? payload.stream.title ?? payload.stream.name ?? "Video";
-    const id = catalogueText(media.id);
-    const season = catalogueNumber(media.season);
-    const episode = catalogueNumber(media.episode);
-    const videoId = payload.videoId ?? catalogueText(media.videoId)
-      ?? (type === "series" && id && season !== undefined && episode !== undefined ? `${id}:${season}:${episode}` : id);
-    const catalogue = id || kind || metaType || season !== undefined || episode !== undefined
-      || media.year !== undefined || media.poster || media.background || media.episodeTitle;
-    if (!catalogue) {
-      keepInPocket([catalogueKeepRequest({ type: "movie", title }, { sourceId: payload.stream.sourceId })]);
-      return title;
-    }
-    keepInPocket([catalogueKeepRequest({
-      type,
-      ...(id ? { id } : {}),
-      ...(videoId ? { videoId } : {}),
-      title,
-      ...(catalogueNumber(media.year) !== undefined ? { year: catalogueNumber(media.year) } : {}),
-      ...(season !== undefined ? { season } : {}),
-      ...(episode !== undefined ? { episode } : {}),
-      ...(payload.episodeTitle ?? catalogueText(media.episodeTitle) ? {
-        episodeTitle: payload.episodeTitle ?? catalogueText(media.episodeTitle),
-      } : {}),
-      ...(catalogueText(media.poster) ? { poster: catalogueText(media.poster) } : {}),
-      ...(catalogueText(media.background) ? { background: catalogueText(media.background) } : {}),
-    }, { sourceId: payload.stream.sourceId })]);
-    return title;
+    const request = mediaKeepRequest(payload.media ?? {}, { sourceId: payload.stream.sourceId }, {
+      title: payload.title ?? payload.stream.title ?? payload.stream.name ?? "Video",
+      videoId: payload.videoId, episodeTitle: payload.episodeTitle,
+    });
+    keepInPocket([request]);
+    return request.title;
   }
   const stream = payload.stream ?? (payload.path ? await api.librarySource(payload.path) : undefined);
   const prepared = await api.prepareDeviceDownload({ title: payload.title, stream, media: payload.media, path: payload.path });

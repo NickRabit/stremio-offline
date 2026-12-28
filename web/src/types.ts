@@ -626,6 +626,8 @@ export interface RemoteBulkRequest {
   libraryName: string;
   provider: MediaServerProvider;
   seriesItemId: string;
+  /** The show itself, for the app that keeps its episodes in the device. */
+  series?: RemoteItem;
 }
 export type SeriesBulkRequest = CatalogueBulkRequest | RemoteBulkRequest;
 export interface BulkDownloadOrigin {

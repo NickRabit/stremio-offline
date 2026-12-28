@@ -2,6 +2,7 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { savedText, saveToDevice } from "./api";
+import { HereMark, type HereSubject } from "./HereMark";
 import { PocketSection } from "./PocketSection";
 import { dropFromPocket, isKept, keepInPocket, listenToPocket, pocketSaveAction, pocketTitleOf, pocketTitles, runPocketAction, type PocketTitle } from "./pocket";
 import { viewAllowed } from "./view-allowed";
@@ -234,6 +235,43 @@ it("waits for Wi-Fi in words and lets mobile data be allowed", async () => {
   network({ mobileAllowed: true, onMobile: true });
   expect(host.querySelector(".dl-pill")!.textContent).not.toBe("Waiting for Wi‑Fi");
   expect(host.querySelector<HTMLInputElement>(".dl-pocket-mobile input")!.checked).toBe(true);
+});
+
+it("tells what is coming from what only waits", async () => {
+  vi.useFakeTimers();
+  try {
+    const pills = () => [...host.querySelectorAll(".dl-row")].map((row) => row.querySelector(".dl-pill")!.textContent);
+    const show = (received: number) => render(<PocketSection onOpen={() => undefined} titles={[film({ id: "a", state: "loading", received }), film({ id: "b", state: "loading" }), film({ id: "c", state: "waiting" })]}/>);
+    await show(0);
+    expect(pills()).toEqual(["Waiting for the server", "Waiting for the server", "Waiting for the server"]);
+    await show(5000);
+    expect(pills()).toEqual(["Downloading", "Queued", "Queued"]);
+    await act(async () => { vi.advanceTimersByTime(20_000); });
+    expect(pills()).toEqual(["Waiting for the server", "Waiting for the server", "Waiting for the server"]);
+  } finally { vi.useRealTimers(); }
+});
+
+it("says how much room is left, where the queue is and where a place is chosen", async () => {
+  stop = listenToPocket();
+  act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail: { mobileAllowed: true, onMobile: false, free: 12_300_000_000 } })); });
+  await render(<PocketSection titles={[film({ state: "loading" })]} onOpen={() => undefined}/>);
+  expect(host.querySelector(".dl-pocket-free")!.textContent).toContain("Free for films: 12.3");
+});
+
+it("marks what is in the device: the file, the folders above it, the title and its episode", async () => {
+  stop = listenToPocket();
+  const marked = async (subject: HereSubject) => { await render(<HereMark {...subject}/>); return host.querySelector(".here-mark") !== null; };
+  say([episode(), film({ state: "loading" })]);
+  expect(await marked({ path: "Show/S01E01.mkv" })).toBe(true);
+  expect(await marked({ path: "Show" })).toBe(true);
+  expect(await marked({ type: "series", id: "tt-show" })).toBe(true);
+  expect(await marked({ type: "series", id: "tt-show", season: 1, episode: 1 })).toBe(true);
+  expect(await marked({ type: "series", id: "tt-show", season: 1, episode: 2 })).toBe(false);
+  expect(await marked({ path: "Films/Sintel.mp4" }), "still coming").toBe(false);
+  expect(await marked({ path: "--this-device--/Show" }), "the device's own library").toBe(false);
+  say([]);
+  expect(host.querySelector(".here-mark")).toBeNull();
+  expect(await marked({ path: "Show" })).toBe(false);
 });
 
 it("opens Downloads without a server, and nothing else that needs one", () => {

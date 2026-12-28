@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { placesOutdated, usePagePlace } from "./page-places";
 import { genreLabel } from "./genres";
 import { useCrumbsAtEnd } from "./crumbs";
-import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Film, FolderInput, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Pencil, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, RefreshCw, Sparkles, Star, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, CirclePlay, Download, Film, FolderInput, FolderOpen, HardDrive, LayoutGrid, List, ListPlus, Pencil, Play, RectangleHorizontal, RectangleVertical, Search, Shuffle, SlidersHorizontal, RefreshCw, Sparkles, Star, Trash2, X } from "lucide-react";
 import { ApiError, api, describeError, savedText, saveToDevice, type ShuffleItem } from "./api";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { useChildMode } from "./child-mode";
@@ -11,7 +11,9 @@ import { formatRuntime } from "./runtime-format";
 import { localeTag, t, useI18n } from "./i18n";
 import { clampMediaServerSort, mediaServerLabel, memberMediaServerSorts, type MediaServerSort } from "./media-server-kinds";
 import { LibraryItem, LibraryItemMenu } from "./library-item";
-import type { PocketTarget } from "./pocket";
+import { HereMark } from "./HereMark";
+import { keepInPocket, pocketLabel, pocketSaveAction, runPocketAction, usePocket, type PocketTarget } from "./pocket";
+import { remoteKeepRequests } from "./remote-keep";
 import { RemoteDeleteDialog, type RemoteDeleteTarget } from "./RemoteDeleteDialog";
 import { RemoteMoveDialog, type RemoteMoveKind } from "./RemoteMoveDialog";
 import { RemoteIdentifyDialog } from "./RemoteIdentifyDialog";
@@ -352,6 +354,16 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   const [targetAttempt, setTargetAttempt] = useState(0);
   /** The one overflow menu that may be open, its item's state and how that read went. */
   const [menuFor, setMenuFor] = useState<string | null>(null);
+  const kept = usePocket();
+  const pocketDevice = kept !== null && !child;
+  /** The tiles picked for the device, null while nothing is being picked. */
+  const [picks, setPicks] = useState<ReadonlySet<string> | null>(null);
+  const [keeping, setKeeping] = useState(false);
+  const togglePick = (id: string) => setPicks((current) => {
+    const next = new Set(current);
+    if (!next.delete(id)) next.add(id);
+    return next;
+  });
   const [menuState, setMenuState] = useState<RemoteItemState | null>(null);
   const [menuLoading, setMenuLoading] = useState(false);
   const [menuError, setMenuError] = useState("");
@@ -1048,6 +1060,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
   // A menu belongs to the listing it was opened on: a new library, folder, query, sort or detail
   // dismisses it, so its state read and its writes can never belong to a listing that is gone.
   useEffect(() => { closeMenu(); }, [selected, parentId, mode, query, sort, desc, nonce, detail]);
+  useEffect(() => { setPicks(null); }, [selected, parentId, detail]);
 
   const openLibrary = (library: RemoteLibrary) => {
     endShuffle();
@@ -1772,6 +1785,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       libraryName: selected.name,
       provider: selected.provider,
       seriesItemId: series.id,
+      series,
     };
   };
   // How far the viewer got in each episode, from the states this browser already holds.
@@ -2199,6 +2213,18 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     onDownloadQueued?.();
     return true;
   };
+  const keepRemote = async (items: readonly RemoteItem[]) => {
+    const library = selectedRef.current;
+    if (!library || !items.length) return false;
+    setKeeping(true);
+    try {
+      const requests = await remoteKeepRequests(library.id, items, series);
+      keepInPocket(requests);
+      onNotify?.(t("save.startedCount", { count: requests.length }));
+      return true;
+    } catch (error) { onError(error); return false; }
+    finally { setKeeping(false); }
+  };
   const saveAddonToDevice = async (request: { stream: Stream; media: Record<string, unknown>; title: string }) => {
     try {
       const filename = await saveToDevice({ title: request.title, stream: request.stream, media: request.media });
@@ -2215,8 +2241,9 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
       return true;
     } catch (error) { onError(error); return false; }
   };
-  const pocketTargetFor = (stream: Stream, item: RemoteItem, parent: RemoteItem | null): PocketTarget | undefined => {
-    if (stream.localPath) return { path: stream.localPath };
+  const pocketTargetFor = (stream: Stream, item: RemoteItem, parent: RemoteItem | null): PocketTarget | undefined =>
+    stream.localPath ? { path: stream.localPath } : pocketTargetOf(item, parent);
+  const pocketTargetOf = (item: RemoteItem, parent: RemoteItem | null) => {
     const ref = listTitleIdentity(item, parent);
     if (!ref) return undefined;
     return {
@@ -2311,18 +2338,22 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
     // A show the server could not identify has no picture of its own; it borrows the folder fan,
     // which the server draws from its episodes when its seasons have none either.
     const unpictured = item.type === "series" && !item.poster && !item.wide;
-    return <LibraryItem key={item.id} dataRemoteId={item.id} artRef={artRef(key)} onOpen={() => onOpen(item)}
+    const pickable = picks !== null;
+    return <LibraryItem key={item.id} dataRemoteId={item.id} artRef={artRef(key)} selected={pickable && picks.has(item.id)} onOpen={() => pickable ? togglePick(item.id) : onOpen(item)}
       art={<>
         {unpictured
           ? <RemoteFolderArt {...previewKey} parentId={item.id} enabled={preview.enabled} target={artRef(key)} shape={libraryTileShape}/>
           : <RemoteTileArt shape={libraryTileShape} poster={item.poster} wide={item.wide} fallback={<Film/>}/>}
         {stored?.favorite && <i className="fav-mark"><Star/></i>}
         {stored?.watched && <i className="browse-badge">{t("mediaServer.watched")}</i>}
+        <HereMark {...pocketTargetOf(item, series)}/>
       </>}
       title={item.type === "episode" ? `${t("mediaServer.episodeLabel", { season: item.season ?? 0, episode: item.episode ?? 0 })} · ${item.name}` : item.name}
       meta={itemMetaLine(item)} description={item.overview}
       action={playable ? <><Play/> {t("player.play")}</> : <><FolderOpen/> {t("library.openFolder")} <ChevronRight/></>}>
-      <LibraryItemMenu name={item.name} open={menuFor === item.id} onToggle={() => toggleItemMenu(item)}>
+      {pickable && <button className="browse-select" aria-label={t("library.selectItem", { name: item.name })} aria-pressed={picks.has(item.id)}
+        onClick={(event) => { event.stopPropagation(); togglePick(item.id); }}>{picks.has(item.id) && <Check/>}</button>}
+      {!pickable && <LibraryItemMenu name={item.name} open={menuFor === item.id} onToggle={() => toggleItemMenu(item)}>
         {menuLoading && <span className="identify-hint" role="status">{t("common.loading")}</span>}
         {menuError && <span className="identify-hint" role="alert">{menuError}</span>}
         <button disabled={locked || !menuState} aria-pressed={menuState?.favorite ?? false} onClick={() => void writeMenuState({ favorite: !(menuState?.favorite ?? false) })}>
@@ -2334,6 +2365,18 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         {/* Only a playable original can be copied; a folder, a series or a season never is. The
             versions are read once when this is pressed, never while the tile merely draws. */}
         {!child && selected && rowListRef(item) && <button onClick={() => { closeMenu(); setRowListTitle(rowListEntry(item, selected.id)); }}><ListPlus/> {t("detail.action.list")}</button>}
+        {pocketDevice && selected && playable && (() => {
+          const wanted = pocketTargetOf(item, series);
+          const action = wanted ? pocketSaveAction(kept, wanted) : { kind: "save" as const };
+          return <button disabled={action.kind === "saving"} onClick={() => {
+            closeMenu();
+            void runPocketAction(kept, wanted ?? [], () => keepRemote([item]), { text: t("downloads.pocket.removeConfirm", { title: item.name }) });
+          }}>{action.kind === "remove" ? <Trash2/> : <Download/>} {pocketLabel(action, "library.downloadToDevice")}</button>;
+        })()}
+        {item.type === "series" && !child && selected && onSeriesBulk && <button onClick={() => {
+          closeMenu();
+          onSeriesBulk({ scope: "series", title: item.name, libraryId: selected.id, libraryName: selected.name, provider: selected.provider, seriesItemId: item.id, series: item });
+        }}><Download/> {t("episodes.downloadShow")}</button>}
         {!child && playable && <button onClick={() => { closeMenu(); if (selectedRef.current) setSaveRequest({ library: saveLibrary(selectedRef.current), item, knownSources: null }); }}><HardDrive/> {t("save.toLibrary")}</button>}
         <button onClick={() => { closeMenu(); onOpen(item); }}>{item.type === "series" ? <><FolderOpen/> {t("library.openFolder")}</> : <><CirclePlay/> {t("mediaServer.versions")}</>}</button>
         {selected && allowed[stateKey(selected.id, item.id)]?.identify && <button
@@ -2346,7 +2389,7 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
         </>}
         {selected && allowed[stateKey(selected.id, item.id)]?.delete && <button className="danger"
           onClick={() => { closeMenu(); setDeleting({ libraryId: selected.id, targets: [{ id: item.id, label: item.name }] }); }}><Trash2/> {t("common.delete")}</button>}
-      </LibraryItemMenu>
+      </LibraryItemMenu>}
     </LibraryItem>;
   };
 
@@ -2433,6 +2476,8 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
               {!detail && <button title={t("library.playRandom")} aria-label={t("library.playRandom")} onClick={() => void startRandom()}><Shuffle/></button>}
               {!detail && <button title={t(view === "grid" ? "library.viewRows" : "library.viewTiles")} aria-label={t(view === "grid" ? "library.viewRows" : "library.viewTiles")} aria-pressed={view === "list"}
                 onClick={changeView}>{view === "grid" ? <List/> : <LayoutGrid/>}</button>}
+              {!detail && pocketDevice && <button className={picks ? "active-filter" : ""} title={t("library.selectMode")} aria-label={t("library.selectMode")} aria-pressed={picks !== null}
+                onClick={() => { closeMenu(); setPicks(picks ? null : new Set()); }}><Check/></button>}
             </div></div>
             <div className="browse-keep">
               {!child && !detail && view === "grid" && <button className="shape-toggle" title={t(libraryTileShape === "wide" ? "library.shapePoster" : "library.shapeWide")} aria-pressed={libraryTileShape === "wide"} onClick={onToggleLibraryShape}>{libraryTileShape === "wide" ? <RectangleVertical/> : <RectangleHorizontal/>}</button>}
@@ -2440,6 +2485,12 @@ export function RemoteLibraryBrowser({ onRootPresenceChange, hideRoots, audioLan
             </div>
           </div>
         </div>
+        {picks && !detail && <div className="library-bulk-bar" role="toolbar" aria-label={t("library.bulkActions")}>
+          <strong>{t("library.selectedCount", { count: picks.size })}</strong>
+          <button disabled={!picks.size || keeping} aria-busy={keeping} onClick={() => void keepRemote(listing.items.filter((item) => picks.has(item.id))).then((sent) => { if (sent) setPicks(null); })}>
+            <Download/> {t("library.downloadToDevice")}</button>
+          <button onClick={() => setPicks(null)}><X/> {t("common.cancel")}</button>
+        </div>}
       </div>
       <div className="browse-scroll" ref={scrollRef} onScroll={onBrowseScroll}>
         <ArtworkProximity scroller={scrollRef}>

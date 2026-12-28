@@ -14,7 +14,9 @@ export type CatalogueKeepRequest = {
   episodeTitle?: string;
   poster?: string;
   background?: string;
-} & ({ sourceId: string; profile?: never } | { profile: KeepProfile; sourceId?: never });
+} & KeepSource;
+/** A chosen source, the rules that find one, or a film of a media server, whose version is asked for when its turn comes. */
+export type KeepSource = { sourceId: string } | { profile: KeepProfile } | { remote: { libraryId: string; itemId: string } };
 /** `again` repeats what failed, whoever asked for it first. */
 export type KeepRequest = { kind: "library"; path: string; again?: true } | CatalogueKeepRequest;
 

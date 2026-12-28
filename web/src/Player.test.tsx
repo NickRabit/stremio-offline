@@ -765,6 +765,23 @@ describe("Player sound off", () => {
     expect(track()).toBeNull();
   });
 
+  it("turns subtitles on with one tap, in the viewer's language and whole ones before forced", async () => {
+    sessionShape = { subtitleTrack: null, subtitleTracks: [
+      { index: 0, codec: "subrip", language: "de" }, { index: 1, codec: "subrip", language: "en", forced: true },
+    ] };
+    await render({ subtitles, subtitleLanguage: "en" });
+    await turnSubtitlesOff();
+    const button = () => host.querySelector<HTMLButtonElement>('.player-controls button[aria-label="Show subtitles"], .player-controls button[aria-label="Hide subtitles"]')!;
+    expect(button().getAttribute("aria-label")).toBe("Show subtitles");
+    expect(button().disabled).toBe(false);
+    act(() => button().click());
+    await settle();
+    expect(track()).toContain("/api/subtitle/sub-en");
+    expect(button().getAttribute("aria-label")).toBe("Hide subtitles");
+    act(() => button().click());
+    expect(button().getAttribute("aria-label")).toBe("Show subtitles");
+  });
+
   it("lets C hide what muting brought up", async () => {
     await render({ subtitles, subtitleLanguage: "en" });
     await turnSubtitlesOff();
@@ -986,6 +1003,23 @@ describe("Player subtitle languages", () => {
     await openSettings();
     expect([...subtitleSelect()!.options].slice(1).map((option) => option.text))
       .toEqual(["Embedded · Czech · forced (subrip)", "Embedded · Czech · Signs · forced (subrip)"]);
+  });
+
+  it("puts subtitles right under the picture only where there is room for them", async () => {
+    await render();
+    await settle();
+    const overlay = host.querySelector<HTMLElement>(".player-overlay")!, video = host.querySelector("video")!;
+    const shape = (width: number, height: number) => {
+      vi.spyOn(overlay, "getBoundingClientRect").mockReturnValue(DOMRect.fromRect({ width, height }));
+      Object.defineProperty(video, "videoWidth", { configurable: true, value: 1920 });
+      Object.defineProperty(video, "videoHeight", { configurable: true, value: 1080 });
+      act(() => { video.dispatchEvent(new Event("resize")); });
+    };
+    shape(400, 865);
+    expect(overlay.hasAttribute("data-subtitles-below")).toBe(true);
+    expect(overlay.style.getPropertyValue("--picture-gap")).toBe("320px");
+    shape(865, 400);
+    expect(overlay.hasAttribute("data-subtitles-below")).toBe(false);
   });
 
   it("does not report an automatically chosen second language as the subtitle preference", async () => {

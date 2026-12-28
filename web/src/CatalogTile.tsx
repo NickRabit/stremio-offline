@@ -1,5 +1,6 @@
 import { memo } from "react";
 import { Film, MoreVertical, RotateCcw, Star } from "lucide-react";
+import { HereMark } from "./HereMark";
 import { TileArt } from "./TileArt";
 import { TileMenu } from "./tile-menu";
 import { useI18n } from "./i18n";
@@ -58,6 +59,7 @@ export const CatalogTile = memo(function CatalogTile({ item, shape, metadata, fa
     <span className="poster-wrap">
       <TileArt shape={shape} poster={item.poster} wide={item.background} fallback={<div className="poster-fallback"><Film/></div>}/>
       {favorite && <i className="fav-mark"><Star/></i>}
+      <HereMark type={item.type || "movie"} id={item.id}/>
       {progress && !progress.pending && <i className="resume-bar"><i style={{ width: `${Math.min(100, Math.round(progress.position / (progress.duration || 1) * 100))}%` }}/></i>}
       <span className="browse-menu" onClick={(event) => { event.stopPropagation(); toggleMenu(); }}><MoreVertical/></span>
     </span>
