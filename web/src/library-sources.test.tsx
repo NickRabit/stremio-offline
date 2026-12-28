@@ -132,6 +132,10 @@ describe("the copy in this device", () => {
     await say([{ id: "a", path: "One.mp4", name: "One", state: "ready", received: 1 }]);
     await flush();
     expect(latest!.groups.find((group) => group.key === "local")).toMatchObject({ status: "loaded", streams: [{ sourceId: `${DEVICE_ROOT}/a` }] });
+    localCopies = () => json([stream("local-1", { kind: "library", localPath: "Films/One.mp4" })]);
+    await act(async () => { latest!.renew(); });
+    await flush();
+    expect(latest!.groups.find((group) => group.key === "local")!.streams.map((entry) => entry.sourceId)).toEqual([`${DEVICE_ROOT}/a`, "local-1"]);
   });
 
   const say = (titles: unknown) => act(async () => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles })); });

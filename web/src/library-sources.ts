@@ -432,6 +432,8 @@ export function useLibrarySources(options: LibrarySourcesOptions): LibrarySource
       if (mine !== epoch.current || hereRead.current !== here) return;
       const streams = withDeviceCopies(answeredRows.current.get(LOCAL_GROUP) ?? rows, found);
       answeredRows.current.set(LOCAL_GROUP, streams);
+      // The server has not answered for its own copies yet, so the next look asks it again.
+      if (!answeredAt.current.has(LOCAL_GROUP)) answeredAt.current.set(LOCAL_GROUP, 0);
       setGroup(LOCAL_GROUP, { streams, ...(found.length ? { status: "loaded", error: "" } : {}) });
     });
   }, [here, scope]);

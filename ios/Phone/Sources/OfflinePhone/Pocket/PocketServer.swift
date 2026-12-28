@@ -118,7 +118,10 @@ public final class PocketServer: @unchecked Sendable {
     /// Everything that is here as one library beside the server's own.
     var shelf: JSON {
         let ready = store.ready
-        let pictures = Array(recent(ready).compactMap { $0["poster"].text }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }.prefix(4))
+        // One picture of each film or show, as the server chooses them.
+        var units = Set<String>()
+        let pictures = ready.filter { ($0.showFolder ?? $0.item)["poster"].text != nil && units.insert($0.unit).inserted }
+            .prefix(4).compactMap { ($0.showFolder ?? $0.item)["poster"].text }
         return ["kind": "library", "fileCount": .number(Double(ready.count)), "titles": .number(Double(Set(ready.map(\.unit)).count)),
                 "size": .number(Double(ready.reduce(0) { $0 + $1.size })), "posters": .array(pictures.map(JSON.string))]
     }
@@ -428,10 +431,10 @@ public final class PocketServer: @unchecked Sendable {
             let mine = { (event: JSON) in event["key"].string == key && event["kind"].string == "progress" }
             // The credits report the same play again and again. A place in between belongs to a new one.
             let last = events.items.last(where: mine), same = finished && last?["finished"].isTrue == true && (last?["at"].words ?? "") > recent
-            if told, !same { return events }
+            // The first word about the end keeps its name and time, or a lost answer would make it two plays.
+            if told || same { return events }
             let kept = events.items.filter { event in
-                guard kind == "progress", mine(event) else { return true }
-                return event["finished"].isTrue && !(same && event["id"] == last?["id"])
+                kind != "progress" || !mine(event) || event["finished"].isTrue
             }
             return .array(kept + [["id": .string(UUID().uuidString), "kind": .string(kind), "key": .string(key), "at": .string(at), "body": body,
                                    "finished": .bool(finished)]])

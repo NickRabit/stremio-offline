@@ -1131,6 +1131,70 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
     }
 
+    private func version(_ path: String, in store: PocketStore) -> PocketTitle {
+        var title = PocketTitle(path: path, addedAt: "2026-01-01T00:00:00.000Z")
+        title["trail"] = JSON([["kind": "file", "path": path, "label": "Film", "titleType": "movie", "titleId": "tt1"]])
+        title.state = .ready
+        store.put(title)
+        return title
+    }
+
+    func testAPlaceForgottenHereDoesNotComeBackBeforeTheServerHearsOfIt() async {
+        let server = FakeServer(), store = store()
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.fail("POST /api/progress/offline")
+        server.on("GET /api/progress/movie:tt1", ["position": 40, "duration": 100, "updatedAt": "2026-01-01T00:00:00.000Z"])
+        server.on("GET /api/progress/file:A/Film.mp4", .null)
+        _ = version("A/Film.mp4", in: store)
+        let keeper = keeper(store, server, Carrier())
+        await keeper.refreshPlace("movie:tt1")
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 40)
+        for (key, address) in [("movie:tt1", "movie%3Att1"), ("movie:tt1", "file%3AA%2FFilm.mp4")] {
+            _ = PocketServer(store, version: "1").answer(PocketRequest("DELETE", URL(string: "pocket://phone/api/progress/" + address)!))
+            await keeper.refreshPlace("movie:tt1")
+            XCTAssertTrue(store.read("progress")[key].isNull)
+        }
+        server.on("GET /api/progress/movie:tt1", ["position": 70, "duration": 100, "updatedAt": "2099-01-01T00:00:00.000Z"])
+        await keeper.refreshPlace("movie:tt1")
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 70, "somebody watched it elsewhere after that")
+    }
+
+    func testAPlaceOlderThanTheServersEndIsNotKeptHere() async {
+        let server = FakeServer(), store = store()
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.on("POST /api/progress/offline", { request in
+            let body = try! JSON(data: request.httpBody!)
+            return Reply(body: JSON.object(["results": .array(body["events"].items.map { ["id": $0["id"], "outcome": "older"] })]).data)
+        })
+        for line in ["GET /api/progress/movie:tt1", "GET /api/progress/file:A/Film.mp4"] { server.on(line, .null) }
+        _ = version("A/Film.mp4", in: store)
+        let body: JSON = ["key": "movie:tt1", "position": 40, "duration": 100]
+        _ = PocketServer(store, version: "1").answer(PocketRequest("POST", URL(string: "pocket://phone/api/progress")!, body: body.data))
+        await keeper(store, server, Carrier()).refreshPlace("movie:tt1")
+        XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
+    }
+
+    func testAPlaceStaysWhileAnotherVersionOfTheFilmIsHere() async {
+        let server = FakeServer(), store = store()
+        server.on("GET /api/auth/me", ["username": "ada"])
+        server.on("POST /api/progress/offline", { request in
+            let body = try! JSON(data: request.httpBody!)
+            return Reply(body: JSON.object(["results": .array(body["events"].items.map { ["id": $0["id"], "outcome": "applied"] })]).data)
+        })
+        let versions = ["A/Film.mp4", "B/Film.mp4", "C/Film.mp4"].map { version($0, in: store) }
+        let place: JSON = ["position": 40, "duration": 100, "updatedAt": "2026-01-01T00:00:00.000Z"]
+        store.write("progress", ["movie:tt1": place])
+        let keeper = keeper(store, server, Carrier())
+        keeper.remove(versions[0].id)
+        XCTAssertEqual(store.read("progress")["movie:tt1"], place)
+        store.write("events", [["id": "e1", "kind": "progress", "key": "movie:tt1", "at": "2026-01-01T00:00:00.000Z", "body": [:]]])
+        keeper.remove(versions[1].id)
+        await keeper.report()
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 40)
+        keeper.remove(versions[2].id)
+        XCTAssertTrue(store.read("progress")["movie:tt1"].isNull)
+    }
+
     func testAFilmIsReadyEvenWhenTheServerHangs() async {
         let server = FakeServer(), carrier = Carrier(), store = store()
         libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])

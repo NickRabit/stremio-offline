@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, describeError } from "./api";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { catalogueBulkRequest } from "./catalogue-bulk";
@@ -140,7 +140,15 @@ function withListedFacts(opened: Stream, listed: Stream): Stream {
 export function LocalLibraryDetail({ item, favorite, progress, progressRevision = 0, onToggleFavorite, onResetProgress, onToggleWatched, watchState, ratedSeries, titleStatus, onPlay, onOpenFolder, onIdentify, deleteTargets, onDelete, isDeleting, uiLanguage, secureMode, onTrailer, onGallery, accountScope = "", onPlayAlternative, onSaveAlternative, onDownloadToDevice: downloadToDevice, preferredLanguage, onBulkDownload, realDebridConfigured = false, sourceProfiles = null, defaultSort, homeSort, episodes, seriesPoster, seriesKey, hideSpoilers }: Props) {
   useI18n();
   const { child, pocket } = useChildMode();
-  const [sources, setSources] = useState<Stream[] | null>(null);
+  const [listed, setSources] = useState<Stream[] | null>(null);
+  // What the device has now, once it changed under the open page: the list above may still be on its way.
+  const [deviceRows, setDeviceRows] = useState<Stream[] | null>(null);
+  const here = useHere();
+  const hereRead = useRef(here);
+  const sources = useMemo(() => {
+    const rows = listed && deviceRows ? withDeviceCopies(listed, deviceRows) : listed;
+    return rows?.every(stillHere) === false ? rows.filter(stillHere) : rows;
+  }, [listed, deviceRows, here]);
   const [error, setError] = useState("");
   const [nonce, setNonce] = useState(0);
   const [identity, setIdentity] = useState<IdentityPreview | null>(null);
@@ -242,6 +250,8 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     const mine = ++epoch.current;
     const live = () => mine === epoch.current && !controller.signal.aborted;
     setSources(null);
+    hereRead.current = here;
+    setDeviceRows(null);
     setError("");
     setIdentity(null);
     setShownFirst(null);
@@ -304,20 +314,17 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     void run();
     return () => { window.clearTimeout(enough); controller.abort(); if (epoch.current === mine) epoch.current += 1; };
   }, [item.path, nonce]);
-  const here = useHere();
-  const hereRead = useRef(here);
+  // Read again after a film came or went, and once more when the title gets its name.
   useEffect(() => {
-    if (hereRead.current === here) return;
-    hereRead.current = here;
-    if (inDevice(item.path)) { setSources((current) => current?.every(stillHere) === false ? current.filter(stillHere) : current); return; }
+    if (hereRead.current === here || inDevice(item.path)) return;
     let live = true;
     const bound = identity?.bound;
     const id = !identity || !bound ? null : item.kind === "file" ? episodeId(identity, item) : bound.type === "movie" ? bound.id : null;
     const own = async (): Promise<Stream[]> => isHere(item.path) ? [{ ...await api.librarySource(devicePath(item.path)), localPath: devicePath(item.path) }] : [];
     void (id ? api.deviceStreams(bound!.type, id) : own().catch(() => []))
-      .then((found) => { if (live) setSources((current) => current && withDeviceCopies(current, found)); });
+      .then((found) => { if (live) setDeviceRows(found); });
     return () => { live = false; };
-  }, [here, item.path]);
+  }, [here, item.path, identity]);
 
   const selectedPath = owner?.kind === "file" ? owner.path : undefined;
   const selectedRemote = owner?.kind === "remote" ? owner.item : null;
@@ -607,7 +614,7 @@ export function LocalLibraryDetail({ item, favorite, progress, progressRevision 
     {...(shownFirst ? { initialSource: shownFirst } : {})}
     {...(folderSource ? { preferredSource: folderSource } : {})}
     {...(resumeStableKey ? { resumeStableKey } : {})}
-    {...(error ? { sourceError: error } : {})}
+    {...(error && !sources?.length ? { sourceError: error } : {})}
     onRetry={() => setNonce((value) => value + 1)}
     onSourceChange={(stream) => {
       setSelected(stream);

@@ -255,7 +255,9 @@ public enum PocketNews: Sendable {
             carrier.stop(id)
             active.remove(id)
             received[id] = nil
-            let keys = progressKeys(title)
+            // Another version of the same film still has its place here.
+            let others = store.titles.filter { !ids.contains($0.id) }.reduce(into: Set<String>()) { $0.formUnion(progressKeys($1)) }
+            let keys = progressKeys(title).subtracting(others)
             let spoken = store.read("events").items.contains { event in
                 keys.contains(event["key"].words)
             }
@@ -1162,8 +1164,8 @@ public enum PocketNews: Sendable {
                 store.change("events") { rows in
                     .array(rows.items.filter { !answered.contains($0["id"].words) })
                 }
-                // The server knows these places now, so its silence about one later means that it was cleared.
-                let taken = Set(answer["results"].items.filter { $0["outcome"].string == "applied" }.compactMap { $0["id"].text })
+                // The server has these places or something newer, so its silence about one later means that it was cleared.
+                let taken = Set(answer["results"].items.filter { ["applied", "older"].contains($0["outcome"].words) }.compactMap { $0["id"].text })
                 let places = Set(batch.filter { $0["kind"].string == "progress" && taken.contains($0["id"].words) }.map { $0["at"].words })
                 if !places.isEmpty {
                     store.change("progress") { rows in
@@ -1176,11 +1178,12 @@ public enum PocketNews: Sendable {
                 for key in store.read("keep-progress").fields?.keys.sorted() ?? [] {
                     let stillSpoken = store.read("events").items.contains { $0["key"].words == key }
                     guard !stillSpoken else { continue }
-                    store.change("progress") { rows in
+                    let used = store.titles.contains { progressKeys($0).contains(key) }
+                    if !used { store.change("progress") { rows in
                         guard case .object(var known) = rows else { return rows }
                         known[key] = nil
                         return .object(known)
-                    }
+                    } }
                     store.change("keep-progress") { rows in
                         guard case .object(var known) = rows else { return rows }
                         known[key] = nil
@@ -1209,12 +1212,15 @@ public enum PocketNews: Sendable {
         }
         guard store.title(title.id) != nil else { return }
         let row = rows.max { $0["updatedAt"].words < $1["updatedAt"].words }
-        let waits = store.read("events").items.contains { [title.serverKey, key].contains($0["key"].words) }
+        let mine = progressKeys(title)
+        let told = store.read("events").items.filter { mine.contains($0["key"].words) }.map { $0["at"].words }.max(), waits = told != nil
         store.change("progress") { rows in
             let known = rows.isObject ? rows : .object([:])
             // What was watched here meanwhile is newer than the answer.
             guard known[key] == before else { return known }
             if let row {
+                // The server has not heard yet what was done here after this place.
+                if let told, row["updatedAt"].words < told { return known }
                 return row["updatedAt"].words >= before["updatedAt"].words || before["served"].isTrue && !waits
                     ? known.with(key, row.with("key", .string(key)).with("served", true)) : known
             }

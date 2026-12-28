@@ -224,6 +224,10 @@ public protocol Choices {
         ask(server: client.address.base)
     }
 
+    /// Another account's session is about to be stored. The app may be closed right after that,
+    /// and the films of the account before must not open for it.
+    public func leaving() { choices["pocket"] = nil }
+
     /// Another account's session has arrived.
     public func switched() {
         _ = step()
@@ -446,7 +450,7 @@ public protocol Choices {
         let model = ProfilesModel(client, texts, chooser: true, asksCode: true, empty: { [weak self] in
             guard let self, mine == self.turn else { return }
             self.ask(server: client.address.base, error: signedOut ? self.texts("auth_signed_out_remotely") : nil)
-        }, switched: { [weak self] in self?.switched() })
+        }, leaving: { [weak self] in self?.leaving() }, switched: { [weak self] in self?.switched() })
         place = .chooser(model)
         await model.load()
     }

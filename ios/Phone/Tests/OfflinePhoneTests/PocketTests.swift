@@ -190,7 +190,28 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(store.read("events").items.map { $0["body"]["position"] }, [97, 40])
         // The credits tell the end several times, a second end is a second play.
         for position in [96, 98] { _ = ask("POST", "/api/progress", ["key": "movie:tt1", "position": .number(Double(position)), "duration": 100]) }
-        XCTAssertEqual(store.read("events").items.map { $0["body"]["position"] }, [97, 98])
+        XCTAssertEqual(store.read("events").items.map { $0["body"]["position"] }, [97, 96])
+    }
+
+    func testTheEndKeepsItsNameWhileItsAnswerIsOnTheWay() throws {
+        try film("Sintel/Sintel.mp4", id: "tt1")
+        _ = ask("POST", "/api/progress", ["key": "movie:tt1", "position": 97, "duration": 100])
+        let first = store.read("events")
+        clock.now += 20
+        _ = ask("POST", "/api/progress", ["key": "movie:tt1", "position": 99, "duration": 100])
+        XCTAssertEqual(store.read("events"), first, "a new name or time would be a second play")
+    }
+
+    func testTheShelfShowsEveryTitleOnce() throws {
+        for number in 1...3 { try episode("Show", 1, number) }
+        try film("Sintel/Sintel.mp4", id: "tt1")
+        for title in store.ready {
+            var title = title
+            title["trail"] = .array(title.trail.map { $0.with("poster", .string("/api/library/thumb?kept=\(title.id)-\($0["path"].words)")) })
+            store.put(title)
+        }
+        XCTAssertEqual(server.shelf["posters"].items.count, 2)
+        XCTAssertEqual(server.shelf["titles"], 2)
     }
 
     func testTrackingTurnedOffKeepsNothing() throws {

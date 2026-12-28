@@ -750,7 +750,7 @@ struct InsideFrame: View {
     private func readProfiles() async {
         guard session.account.canSwitch else { return }
         let model = ProfilesModel(session.client, session.texts, child: session.account.isChild,
-                                  switched: { entrance.switched() })
+                                  leaving: { entrance.leaving() }, switched: { entrance.switched() })
         await model.load()
         if model.failure == nil || !accountLoaded { (accountModel, accountLoaded) = (model, true) }
     }
@@ -886,7 +886,7 @@ private struct ProfileSheet: View {
         self.signOut = signOut
         _model = State(initialValue: ProfilesModel(
             session.client, texts, child: session.account.isChild, asksCode: true,
-            switched: { entrance.switched() }))
+            leaving: { entrance.leaving() }, switched: { entrance.switched() }))
     }
 
     var body: some View {

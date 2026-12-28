@@ -372,6 +372,25 @@ import XCTest
         XCTAssertEqual(store.kept[base]?[Client.sessionCookie], "b")
     }
 
+    /// The app can be closed right after the new session is stored.
+    func testFilmsOfTheAccountBeforeAreNobodysBeforeANewSessionIsStored() async throws {
+        let (made, choices) = entrance(server: base)
+        let session = try await prepareInside(made)
+        choices["pocket"] = "ada-1"
+        server.on("GET /api/profiles", ["profiles": [["id": "b", "username": "Ben", "unlock": "none"]]])
+        server.on("POST /api/profiles/switch", [:], status: 204, cookies: ["stremio_offline_session=b"])
+        var arrived = false
+        let model = ProfilesModel(session.client, phoneTexts(), leaving: { [store, base] in
+            XCTAssertNotEqual(store.kept[base]?[Client.sessionCookie], "b")
+            made.leaving()
+        }, switched: { arrived = true })
+        await model.load()
+        model.choose(model.profiles[0])
+        await until("the session is stored") { arrived }
+        XCTAssertEqual(store.kept[base]?[Client.sessionCookie], "b")
+        XCTAssertNil(choices["pocket"])
+    }
+
     func testALateSignInCompletionCannotCoverTheRestoredAccount() async throws {
         let (made, _) = entrance(server: base)
         let original = try await prepareInside(made)

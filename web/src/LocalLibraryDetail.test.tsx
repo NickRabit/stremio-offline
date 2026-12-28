@@ -3,6 +3,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { LocalLibraryDetail, type LocalDetailItem } from "./LocalLibraryDetail";
 import { ChildModeProvider } from "./child-mode";
+import { DEVICE_ROOT } from "./device-library";
+import { listenToPocket } from "./pocket";
 import { EpisodePicker } from "./EpisodePicker";
 import { LocalEpisodePicker } from "./LocalEpisodePicker";
 import { clearSeasonRatingsCache } from "./episode-ratings";
@@ -1100,6 +1102,49 @@ describe("LocalLibraryDetail saved position", () => {
     await click(startOver!);
     expect(onPlay.mock.calls.at(-1)![1]).toBe(true);
     expect(props.onResetProgress).not.toHaveBeenCalled();
+  });
+});
+
+describe("LocalLibraryDetail with a film that comes or goes while it opens", () => {
+  let kept: boolean;
+  let stop = () => undefined as void;
+  const say = (here: boolean) => act(async () => {
+    kept = here;
+    window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: here ? [{ id: "a", path: "Films/Heat.mkv", name: "Heat", state: "ready", received: 1 }] : [] }));
+  });
+  beforeEach(() => {
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: {
+      stremioOffline: { postMessage: () => undefined },
+      stremioPocket: { postMessage: async () => kept
+        ? { status: 200, body: JSON.stringify({ sourceId: `${DEVICE_ROOT}/a`, kind: "library", playable: true, behaviorHints: { filename: "Heat.mkv" } }) } : { status: 404 } },
+    } } });
+    stop = listenToPocket();
+    source = () => json({ error: "away" }, 503);
+  });
+  afterEach(() => { stop(); Reflect.deleteProperty(window, "webkit"); });
+  const play = () => host.querySelector<HTMLButtonElement>(".library-detail-actions button")!;
+
+  it("offers the film that came while the server was still being asked", async () => {
+    await say(false);
+    const answer = deferred<Response>();
+    identityHandler = () => answer.promise;
+    await render(file());
+    await say(true);
+    await act(async () => { answer.resolve(json(identity())); });
+    await flush();
+    expect(play().disabled).toBe(false);
+  });
+
+  it("does not offer the film that went meanwhile", async () => {
+    await say(true);
+    const answer = deferred<Response>();
+    identityHandler = () => answer.promise;
+    await render(file());
+    await say(false);
+    await act(async () => { answer.resolve(json(identity())); });
+    await flush();
+    expect(play().disabled).toBe(true);
   });
 });
 
