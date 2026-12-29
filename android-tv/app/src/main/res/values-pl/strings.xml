@@ -992,4 +992,12 @@
   <string name="err_party_code">Ten kod jest już nieważny. Poproś o nowy.</string>
   <string name="err_party_full">Więcej urządzeń nie może dołączyć.</string>
   <string name="err_party_busy">Zbyt wiele wspólnych seansów. Spróbuj później.</string>
+  <string name="player_mode_online">ONLINE</string>
+  <string name="err_online_disabled">Odtwarzanie chronionych źródeł jest na tym serwerze wyłączone.</string>
+  <string name="err_online_sign_in">Usługa online odrzuciła logowanie. Sprawdź konto w dodatku.</string>
+  <string name="err_online_not_entitled">Konto ustawione w dodatku nie może odtworzyć tego tytułu.</string>
+  <string name="err_online_not_available">Ten tytuł nie jest już dostępny online.</string>
+  <string name="err_online_unavailable">Usługa online nie odpowiedziała. Spróbuj ponownie za chwilę.</string>
+  <string name="err_online_license_refused">Usługa online nie wydała licencji na ten tytuł.</string>
+  <string name="err_online_not_supported">Ta aplikacja nie potrafi jeszcze odtworzyć tego źródła online.</string>
 </resources>

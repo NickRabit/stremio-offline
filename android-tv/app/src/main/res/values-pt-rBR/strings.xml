@@ -950,4 +950,12 @@
   <string name="err_party_code">Este código não é mais válido. Peça um novo.</string>
   <string name="err_party_full">Não cabem mais dispositivos.</string>
   <string name="err_party_busy">Há sessões demais abertas. Tente mais tarde.</string>
+  <string name="player_mode_online">ONLINE</string>
+  <string name="err_online_disabled">A reprodução de fontes protegidas está desativada neste servidor.</string>
+  <string name="err_online_sign_in">O serviço online recusou o login. Verifique a conta no complemento.</string>
+  <string name="err_online_not_entitled">A conta configurada no complemento não pode reproduzir este título.</string>
+  <string name="err_online_not_available">Este título não está mais disponível online.</string>
+  <string name="err_online_unavailable">O serviço online não respondeu. Tente novamente em instantes.</string>
+  <string name="err_online_license_refused">O serviço online não emitiu uma licença para este título.</string>
+  <string name="err_online_not_supported">Este aplicativo ainda não consegue reproduzir esta fonte online.</string>
 </resources>

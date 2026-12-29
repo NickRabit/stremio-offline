@@ -98,6 +98,15 @@ class PlayerQualityPanelTest {
   }
 
   @Test
+  fun `an online film has no heights and no conversion, only what the television does itself`() {
+    mount(FakeTvApi().apply { startAnswer = PlaybackDescriptorDto(id = "online:p1", mode = "online", url = "/m.mpd") })
+    openQuality()
+    compose.onNodeWithTag(TagSpeedRow).assertIsFocused()
+    compose.onNodeWithTag(TagFillRow).assertExists()
+    for (row in listOf("original", "1080", "720", "480", "force")) compose.onNodeWithTag(qualityRowTag(row)).assertDoesNotExist()
+  }
+
+  @Test
   fun `away from home the panel names the server's cap and marks the heights above it`() {
     val api = FakeTvApi()
     api.startAnswer = PlaybackDescriptorDto(

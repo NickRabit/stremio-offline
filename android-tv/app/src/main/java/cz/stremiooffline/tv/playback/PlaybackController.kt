@@ -1,6 +1,7 @@
 package cz.stremiooffline.tv.playback
 
 import cz.stremiooffline.tv.catalog.Languages
+import cz.stremiooffline.tv.data.ONLINE_KIND
 import cz.stremiooffline.tv.data.AddonSubtitleDto
 import cz.stremiooffline.tv.data.ApiError
 import cz.stremiooffline.tv.data.ApiFailure
@@ -107,7 +108,14 @@ interface PlaybackApi {
   )
 }
 
-enum class PlaybackMode { Direct, Remux, Transcode }
+enum class PlaybackMode {
+  Direct, Remux, Transcode,
+  /** An encrypted film that plays only while its service is online; the server never converts it. */
+  Online;
+
+  /** The player reads the original itself, so tracks are chosen and places found inside it. */
+  val inPlayer: Boolean get() = this == Direct || this == Online
+}
 
 sealed interface PlaybackError {
   /** A stable name for the logs: a release build minifies class names, so `Expired` reached the
@@ -118,6 +126,7 @@ sealed interface PlaybackError {
     Session -> "session"
     SourceStopped -> "source-stopped"
     Expired -> "expired"
+    is Online -> messageKey.removePrefix("err.")
   }
 
   data object Decoder : PlaybackError
@@ -126,6 +135,14 @@ sealed interface PlaybackError {
   data object SourceStopped : PlaybackError
   /** The server no longer knows the listed source id: the list it came from has to be read again. */
   data object Expired : PlaybackError
+  /** The service of an online film, or its protection, refused; the server's own message key says why. */
+  data class Online(val messageKey: String) : PlaybackError
+
+  companion object {
+    const val ONLINE_KEYS = "err.online"
+    /** The one refusal that is an outage: the same may work in a moment. */
+    const val ONLINE_UNAVAILABLE = "err.onlineUnavailable"
+  }
 }
 
 /** The subtitle the viewer has chosen. The server never learns of an addon choice; the app
@@ -158,6 +175,7 @@ data class PlaybackState(
   /** This session took over from one the server had dropped, at the same place. */
   val recovered: Boolean = false,
   val url: String? = null,
+  val licenseUrl: String? = null,
   val playlist: Boolean = false,
   /** What the server times subtitles against; the picture itself starts at [streamStart]. */
   val offset: Double = 0.0,
@@ -176,6 +194,8 @@ data class PlaybackState(
   val escalatedByViewer: Boolean = false,
   val audioTracks: List<DescriptorTrack> = emptyList(),
   val audioTrackIndex: Int = 0,
+  /** The language an online film starts in, before it names its tracks. */
+  val preferredAudio: String? = null,
   val subtitleTracks: List<DescriptorTrack> = emptyList(),
   val subtitle: SubtitleChoice = SubtitleChoice.Off,
   val sidecarUrl: String? = null,
@@ -248,6 +268,12 @@ class PlaybackController(
   private var subtitleTracks: List<DescriptorTrack> = emptyList()
   private var subtitle: SubtitleChoice = SubtitleChoice.Off
   private var autoSubtitle = true
+  /** An online film has named its tracks; what the viewer picked by hand is kept for its next playback. */
+  private var tracksKnown = false
+  /** The language an online film is heard in when it has none of the first one. */
+  var secondAudio: String = "en"
+  private var pickedAudio: DescriptorTrack? = null
+  private var pickedSubtitle: DescriptorTrack? = null
   private var sidecarStart = Double.NEGATIVE_INFINITY
   private var sidecarCoverage = Double.NEGATIVE_INFINITY
   private var sidecarSeekSequence = 0L
@@ -463,6 +489,7 @@ class PlaybackController(
     } else {
       trackChoice?.let { it.subtitle == null && !it.subtitleOff } ?: true
     }
+    if (!keepRunning) forgetPicked()
     val next = startPlan(sourceId, key, title, path, at, resume, poster, addonKey, subtitles, audioPreference, subtitlePreference, secondSubtitlePreference, trackChoice = trackChoice, stableKey = stableKey, mint = mint, remote = remoteItem, shuffle = shuffle)
     if (keepRunning) beginKeeping(next, seeksBefore) else begin(next)
   }
@@ -480,6 +507,11 @@ class PlaybackController(
     plan = current.copy(subtitles = merged)
     val snapshot = _state.value
     if (!snapshot.started) return
+    // An online film decides about them once it has named its own.
+    if (mode == PlaybackMode.Online && !tracksKnown) {
+      _state.update { it.copy(addonSubtitles = merged) }
+      return
+    }
     val currentLanguage = when (val shown = subtitle) {
       is SubtitleChoice.Embedded -> subtitleTracks.getOrNull(shown.index)?.language
       is SubtitleChoice.Addon -> snapshot.addonSubtitles.firstOrNull { it.subtitleId == shown.subtitleId }?.lang
@@ -530,6 +562,7 @@ class PlaybackController(
     hasPlayed = false
     endWakeWait()
     autoSubtitle = true
+    forgetPicked()
     begin(startPlan(
       sourceId,
       key,
@@ -745,6 +778,7 @@ class PlaybackController(
     audioTracks = emptyList()
     subtitleTracks = emptyList()
     subtitle = SubtitleChoice.Off
+    tracksKnown = false
     // An accepted switch stands where it was asked for, so a sleep before it lands resumes it there.
     if (prepared != null) lastPosition = next.explicitTime ?: 0.0
     _state.value = PlaybackState(
@@ -805,7 +839,8 @@ class PlaybackController(
         )
       }.getOrElse { error ->
         val failure = startErrorOf(error)
-        if (mine == generation && !(failure == PlaybackError.Network && !answered(error) && waitForNetwork(mine, next))) failStart(failure)
+        val outage = failure == PlaybackError.Network || failure == PlaybackError.Online(PlaybackError.ONLINE_UNAVAILABLE)
+        if (mine == generation && !(outage && !answered(error) && waitForNetwork(mine, next))) failStart(failure)
         return@launch
       }
       if (mine != generation) {
@@ -1104,6 +1139,7 @@ class PlaybackController(
   fun selectAudio(index: Int) {
     if (stopped || sessionId == null) return
     val track = audioTracks.getOrNull(index) ?: return
+    pickedAudio = track
     when (audioRoute(mode, track, capabilities)) {
       AudioRoute.Direct -> setAudioLocal(index)
       // A conversion restart must not take an app-drawn addon subtitle with it: the server is told
@@ -1129,6 +1165,8 @@ class PlaybackController(
     // playing from where the viewer is, not from where they chose.
     if (!canKeep()) restartAt = at
     AppLog.info("Source switch", mapOf("source" to sourceId))
+    // Another source names its tracks its own way: they are found again by their language.
+    forgetPicked()
     autoSubtitle = autoSubtitle && trackChoice.subtitle == null
     beginKeeping(
       current.copy(
@@ -1147,7 +1185,7 @@ class PlaybackController(
    * inside the session -- the server never copies that source again -- so it starts a new one.
    */
   fun selectQuality(quality: Int?) {
-    if (stopped || sessionId == null) return
+    if (stopped || sessionId == null || mode == PlaybackMode.Online) return
     val row = when (quality) {
       null -> QualityChoice.Original
       1080 -> QualityChoice.P1080
@@ -1179,6 +1217,7 @@ class PlaybackController(
   fun selectSubtitle(choice: SubtitleChoice) {
     if (stopped || sessionId == null) return
     autoSubtitle = false
+    pickedSubtitle = (choice as? SubtitleChoice.Embedded)?.let { subtitleTracks.getOrNull(it.index) }
     selectSubtitleInternal(choice)
   }
 
@@ -1289,6 +1328,11 @@ class PlaybackController(
   fun onDecoderError(details: Map<String, String> = emptyMap(), container: Boolean = false) {
     if (stopped || sessionId == null) return
     val context = details + mapOf("source" to (sourceId ?: ""))
+    if (mode == PlaybackMode.Online) {
+      AppLog.error("Online film could not be played", context)
+      _state.update { it.copy(error = PlaybackError.Decoder, lastErrorDetails = context) }
+      return
+    }
     if (container && mode == PlaybackMode.Direct && !repacked) {
       AppLog.warn("Player could not read the file, repacking", context)
       repacked = true
@@ -1309,10 +1353,70 @@ class PlaybackController(
    * only way back to a copy is a new session; a failure here is a decoder error like any other.
    */
   fun escalate() {
-    if (stopped || sessionId == null) return
+    if (stopped || sessionId == null || mode == PlaybackMode.Online) return
     AppLog.info("Escalated by viewer", mapOf("source" to (sourceId ?: "")))
     escalatedByViewer = true
     convert()
+  }
+
+  /** The server refused the licence or the online film itself, so another try would end the same. */
+  fun onOnlineRefused(messageKey: String, details: Map<String, String> = emptyMap()) {
+    if (stopped || sessionId == null) return
+    val context = details + mapOf("source" to (sourceId ?: ""), "refused" to messageKey)
+    AppLog.error("Online film refused", context)
+    _state.update { it.copy(error = PlaybackError.Online(messageKey), lastErrorDetails = context) }
+  }
+
+  private fun forgetPicked() {
+    pickedAudio = null
+    pickedSubtitle = null
+  }
+
+  /**
+   * An online film named its tracks, which the server cannot do before it is loaded. What the viewer
+   * has not picked by hand their languages decide, as the server does for a file it has read.
+   */
+  fun onOnlineTracks(audio: List<DescriptorTrack>, active: Int, subtitles: List<DescriptorTrack>) {
+    val plan = plan ?: return
+    if (stopped || sessionId == null || mode != PlaybackMode.Online) return
+    if (tracksKnown && audio == audioTracks && subtitles == subtitleTracks) return
+    val known = tracksKnown
+    // A film that lists a track more goes on with what is playing.
+    val heard = pickedAudio ?: audioTracks.getOrNull(_state.value.audioTrackIndex).takeIf { known }
+    val read = pickedSubtitle ?: (subtitle as? SubtitleChoice.Embedded)?.let { subtitleTracks.getOrNull(it.index) }.takeIf { known }
+    tracksKnown = true
+    audioTracks = audio
+    subtitleTracks = subtitles
+    val choice = plan.trackChoice
+    val addons = this.plan?.subtitles.orEmpty()
+    val own = pickOnlineTracks(
+      audio, active, subtitles,
+      preferredAudio = choice?.audio ?: plan.audioPreference,
+      understood = if (choice?.subtitle != null) null else plan.audioPreference,
+      subtitleOff = choice?.subtitleOff == true,
+      preferredSubtitle = choice?.subtitle ?: plan.subtitlePreference,
+      secondAudio = secondAudio,
+      secondSubtitle = plan.secondSubtitlePreference,
+      addonLanguages = addons.mapNotNull { it.lang },
+    )
+    val spoken = heard?.let { sameOnlineTrack(audio, it) } ?: own.audio
+    val embedded = if (read != null) sameOnlineTrack(subtitles, read) else own.subtitle.takeIf { !known && (autoSubtitle || choice?.subtitle != null) }
+    subtitle = when {
+      subtitle is SubtitleChoice.Addon -> subtitle
+      embedded != null -> SubtitleChoice.Embedded(embedded)
+      !known && autoSubtitle -> addonFor(plan, audio.getOrNull(spoken)?.language, addons)?.let { SubtitleChoice.Addon(it.subtitleId) } ?: SubtitleChoice.Off
+      else -> SubtitleChoice.Off
+    }
+    _state.update {
+      it.copy(audioTracks = audio, audioTrackIndex = spoken, subtitleTracks = subtitles, subtitle = subtitle, trackRevision = it.trackRevision + 1)
+    }
+  }
+
+  /** The length of an online film, which only the player knows. */
+  fun onOnlineDuration(seconds: Double) {
+    if (stopped || mode != PlaybackMode.Online || seconds <= 0 || seconds == duration) return
+    duration = seconds
+    _state.update { it.copy(duration = seconds) }
   }
 
   /** Starts at a seek still unanswered, which it replaces. */
@@ -1601,7 +1705,7 @@ class PlaybackController(
     // the start began with.
     val addons = plan?.let { started -> this.plan?.takeIf { it == started.copy(subtitles = it.subtitles) } ?: started }?.subtitles
       ?: _state.value.addonSubtitles
-    val defaultAddon = if (!subtitleChange && addon == null && carried == null && descriptor.subtitleTrack == null && descriptor.sidecarUrl == null) {
+    val defaultAddon = if (mode != PlaybackMode.Online && !subtitleChange && addon == null && carried == null && descriptor.subtitleTrack == null && descriptor.sidecarUrl == null) {
       plan?.let { defaultAddon(it, descriptor, addons) }
     } else null
     val shown = defaultAddon?.let { SubtitleChoice.Addon(it.subtitleId) } ?: chosen
@@ -1624,6 +1728,8 @@ class PlaybackController(
         sessionId = descriptor.id,
         recovered = recovered,
         url = descriptor.url,
+        licenseUrl = descriptor.licenseUrl,
+        preferredAudio = plan?.let { started -> started.trackChoice?.audio ?: started.audioPreference } ?: it.preferredAudio,
         playlist = playlist,
         offset = descriptor.offset,
         streamStart = streamStart,
@@ -1738,11 +1844,15 @@ class PlaybackController(
   /** The addon fills only a gap the file left, by the viewer's own choice when the session carries
    *  one and by the account's language otherwise, the way the web does. */
   private fun defaultAddon(plan: StartPlan, descriptor: PlaybackDescriptorDto, addons: List<AddonSubtitleDto>): AddonSubtitleDto? {
+    val spoken = audioTracks.getOrNull(descriptor.audioTrack.coerceIn(0, maxOf(0, audioTracks.size - 1)))?.language
+    return addonFor(plan, spoken, addons)
+  }
+
+  private fun addonFor(plan: StartPlan, spoken: String?, addons: List<AddonSubtitleDto>): AddonSubtitleDto? {
     val choice = plan.trackChoice
     // The viewer turned subtitles off, so nothing may turn one back on behind their back.
     if (choice?.subtitleOff == true) return null
     val preferred = choice?.subtitle ?: plan.subtitlePreference ?: return null
-    val spoken = audioTracks.getOrNull(descriptor.audioTrack.coerceIn(0, maxOf(0, audioTracks.size - 1)))?.language
     // A viewer who was reading this subtitle keeps it whatever the sound is; "the audio is already
     // in a language they know" is the account's own rule, and it governs only an automatic pick.
     val understood = if (choice != null) null else plan.audioPreference
@@ -1752,6 +1862,7 @@ class PlaybackController(
   private fun modeOf(value: String): PlaybackMode = when (value) {
     "remux" -> PlaybackMode.Remux
     "transcode" -> PlaybackMode.Transcode
+    ONLINE_KIND -> PlaybackMode.Online
     else -> PlaybackMode.Direct
   }
 
@@ -1760,7 +1871,8 @@ class PlaybackController(
   /** A start names nothing but its source, so a 404 is the id the server forgot altogether, as it
    *  does when it restarts: the row has to be looked up again exactly like an expired one. */
   private fun startErrorOf(error: Throwable): PlaybackError =
-    if ((error as? ApiError)?.status == 404) PlaybackError.Expired else errorOf(error)
+    (error as? ApiError)?.messageKey?.takeIf { it.startsWith(PlaybackError.ONLINE_KEYS) }?.let(PlaybackError::Online)
+      ?: if ((error as? ApiError)?.status == 404) PlaybackError.Expired else errorOf(error)
 
   /** The server itself refused: waiting for it to come back would only ask the same again. */
   private fun answered(error: Throwable): Boolean =

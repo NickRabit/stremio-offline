@@ -85,6 +85,8 @@ fun PlayerQualityPanel(
   /** The server's away-from-home cap. Rows above it stay selectable, so focus never skips a row,
    *  but say that the server plays them at the cap. */
   limit: Int? = null,
+  /** False for an online film: the player picks its quality by the connection and nothing is converted. */
+  heights: Boolean = true,
 ) {
   val chosenHeight = when (choice) {
     QualityChoice.P1080 -> 1080
@@ -114,7 +116,7 @@ fun PlayerQualityPanel(
       supportingText = if (speedHeld) speedText + "\n" + stringResource(R.string.tv_speed_held) else speedText,
       // OK goes round the steps; LEFT and RIGHT stop at the ends, so a held RIGHT never drops to 0.5×.
       onClick = { onSpeedStep(if (speed >= PLAYBACK_SPEEDS.last()) -(PLAYBACK_SPEEDS.size - 1) else 1) },
-      modifier = Modifier
+      modifier = (if (!heights && initialFocus != null) Modifier.focusRequester(initialFocus) else Modifier)
         .testTag(TagSpeedRow)
         .onPreviewKeyEvent { event ->
           val step = when (event.key) {
@@ -133,7 +135,7 @@ fun PlayerQualityPanel(
       supportingText = "$fillValue · $fillNote",
       selected = fill,
       onClick = onFill,
-      modifier = Modifier.testTag(TagFillRow),
+      modifier = (if (!heights && onSpeedStep == null && initialFocus != null) Modifier.focusRequester(initialFocus) else Modifier).testTag(TagFillRow),
     )
     val zoomValue = if (zoom <= PictureZoomSteps.OFF) stringResource(R.string.player_zoom_off) else formatZoom(zoom, locale)
     val zoomNote = stringResource(R.string.player_zoom_note)
@@ -171,6 +173,7 @@ fun PlayerQualityPanel(
           true
         },
     )
+    if (!heights) return@SidePanel
     PanelOption(
       text = originalLabel(limit),
       onClick = onOriginal,

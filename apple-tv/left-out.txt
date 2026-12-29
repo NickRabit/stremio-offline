@@ -34,3 +34,7 @@ resume_title nav_resume
 series_bulk_title the panel starts with the choice of seasons and is named after it
 tv_chapters_button player_chapters
 library_mosaic_alt the pictures of a card are hidden from VoiceOver, which reads its name
+
+# Protected online films: the Apple TV part is a change of its own
+player_mode_online the Apple TV app does not play these films yet
+err_online_* the Apple TV app does not play these films yet

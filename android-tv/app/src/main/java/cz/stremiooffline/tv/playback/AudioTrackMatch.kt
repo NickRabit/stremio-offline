@@ -18,6 +18,8 @@ data class DescriptorTrack(
   val title: String? = null,
   val forced: Boolean = false,
   val default: Boolean = false,
+  /** What else tells two tracks of an online film apart, such as sound for the blind. */
+  val roles: Int = 0,
 )
 
 /** One track the player offers, in the player's own order. */
@@ -171,6 +173,9 @@ private val MIME_TYPES = mapOf(
   "hdmv_pgs_subtitle" to "application/pgs",
   "dvd_subtitle" to "application/vobsub",
 )
+
+/** The codec as the server names it for a file, read from the MIME the player reports. */
+internal fun codecOf(mime: String?): String? = MIME_TYPES.entries.firstOrNull { it.value == mime }?.key ?: mime?.substringAfter('/')
 
 internal fun mimeOf(codec: String?): String? = codec?.let { MIME_TYPES[it.trim().lowercase()] }
 

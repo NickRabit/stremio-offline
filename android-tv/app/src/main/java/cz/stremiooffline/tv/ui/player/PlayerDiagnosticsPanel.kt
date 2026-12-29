@@ -45,7 +45,7 @@ fun PlayerDiagnosticsPanel(
   onClose: () -> Unit,
 ) {
   SidePanel(title = stringResource(R.string.diag_title), onClose = onClose, modifier = Modifier.testTag(TagDiagPanel)) {
-    DiagRow("path", stringResource(R.string.tv_diag_path), stringResource(pathLabel(path)), good = path == DiagPath.Direct)
+    DiagRow("path", stringResource(R.string.tv_diag_path), stringResource(pathLabel(path)), good = path == DiagPath.Direct || path == DiagPath.Online)
     DiagRow("container", stringResource(R.string.tv_diag_container), diagValue(container))
     DiagRow("video", stringResource(R.string.tv_diag_video), diagValue(video))
     DiagRow("hdr", stringResource(R.string.tv_diag_hdr), diagValue(hdr))
@@ -63,6 +63,7 @@ fun PlayerDiagnosticsPanel(
 
 internal fun pathLabel(path: DiagPath): Int = when (path) {
   DiagPath.Direct -> R.string.tv_path_direct
+  DiagPath.Online -> R.string.player_mode_online
   DiagPath.Audio -> R.string.tv_path_audio
   DiagPath.Remux -> R.string.tv_path_remux
   DiagPath.Transcode -> R.string.tv_path_transcode

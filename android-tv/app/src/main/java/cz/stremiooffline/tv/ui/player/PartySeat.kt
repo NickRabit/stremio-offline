@@ -322,7 +322,7 @@ class PartySeat internal constructor(
   override fun ready(): Boolean = player.playbackState == Player.STATE_READY
   override fun paused(): Boolean = !player.playWhenReady
   override fun ended(): Boolean = player.playbackState == Player.STATE_ENDED
-  override fun direct(): Boolean = controller.state.value.mode == PlaybackMode.Direct
+  override fun direct(): Boolean = controller.state.value.mode.inPlayer
 
   override fun fixedRate(): Boolean {
     if (askedRate != 1.0 && !rateRefused && SystemClock.elapsedRealtime() - askedRateAt > RATE_REFUSED_MS) {

@@ -156,6 +156,8 @@ data class PlaybackDescriptorDto(
   val streamStart: Double? = null,
   val duration: Double? = null,
   val playlist: Boolean = false,
+  /** Where an online film gets its licence from, on this server. */
+  val licenseUrl: String? = null,
   /** The server kept the stream it had when a seek was refused. */
   val seekRestored: Boolean = false,
   val audioTracks: List<JsonObject> = emptyList(),
