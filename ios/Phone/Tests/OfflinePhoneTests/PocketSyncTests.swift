@@ -83,6 +83,33 @@ final class PocketSyncTests: XCTestCase {
         keeper.retire()
     }
 
+    func testAServerThatBreaksHalfwayLeavesTheFormerTime() async {
+        let server = FakeServer(), store = store(), clock = Clock()
+        allowComparison(server)
+        store.write("synced", ["at": "former"])
+        server.on("GET /api/languages", ["error": "busy"], status: 503)
+        let keeper = keeper(store, server, clock: clock)
+
+        _ = await keeper.meet()
+
+        XCTAssertEqual(store.read("synced")["at"], "former")
+        keeper.retire()
+    }
+
+    func testWhoWatchesTheNetworkHearsOfANewComparison() async {
+        let server = FakeServer(), store = store(), clock = Clock()
+        allowComparison(server)
+        let keeper = keeper(store, server, clock: clock)
+        let heard = Box(0)
+        withObservationTracking { _ = keeper.synced } onChange: { heard.value += 1 }
+
+        _ = await keeper.meet()
+
+        XCTAssertEqual(heard.value, 1)
+        XCTAssertEqual(keeper.network["synced"], keeper.synced)
+        keeper.retire()
+    }
+
     func testARefusedSessionWritesNoComparison() async {
         let server = FakeServer(), store = store(), clock = Clock()
         allowComparison(server)

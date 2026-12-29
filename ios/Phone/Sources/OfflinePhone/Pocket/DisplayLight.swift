@@ -16,25 +16,33 @@ import Observation
         var shown = false
         defer { if shown { setLight(false) } }
         while !Task.isCancelled {
-            let (changes, change) = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+            // True for a change, false for the end of the two minutes.
+            let (news, tell) = AsyncStream<Bool>.makeStream()
             // Read and registered in one step, so that no change falls between the two.
             let lit = withObservationTracking {
                 let lit = keeper.lightsDisplay
                 // Bytes matter only after a stall. While it is on they would wake it all the time.
                 if !lit, keeper.staysLit { _ = keeper.received }
                 return lit
-            } onChange: { change.yield() }
+            } onChange: { tell.yield(true) }
             if lit != shown {
                 shown = lit
                 setLight(lit)
             }
-            let until = keeper.cameAt.addingTimeInterval(PocketKeeper.litFor)
-            let timer = lit ? Task { [sleepUntil] in
-                try await sleepUntil(until)
-                change.yield()
-            } : nil
-            for await _ in changes { break }
+            var timer = lit ? wake(tell) : nil
+            for await changed in news {
+                if changed || !keeper.lightsDisplay { break }
+                timer = wake(tell)
+            }
             timer?.cancel()
+        }
+    }
+
+    private func wake(_ tell: AsyncStream<Bool>.Continuation) -> Task<Void, Error> {
+        let until = keeper.cameAt.addingTimeInterval(PocketKeeper.litFor)
+        return Task { [sleepUntil] in
+            try await sleepUntil(until)
+            tell.yield(false)
         }
     }
 }
