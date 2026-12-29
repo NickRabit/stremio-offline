@@ -450,7 +450,7 @@ public final class PlayerModel {
         let read = kept.sound != nil && kept.subtitle == nil ? nil : kept.subtitle.map { Online.same(film.subtitles, $0) } ?? own.subtitle
         subtitle = read.map { .embedded($0) } ?? .off
         engine.takeSubtitle(read)
-        if read == nil, kept.sound == nil, automatic, !understood, let gap = addonTrack(wanted ?? []) { subtitle = .addon(gap); readSubtitles() }
+        if read == nil, kept.subtitle != nil || kept.sound == nil && automatic, !understood, let gap = addonTrack(wanted ?? []) { subtitle = .addon(gap); readSubtitles() }
     }
 
     /// Once more from the place it stopped at. Ids of addon subtitles live only for a while, so they are read again.

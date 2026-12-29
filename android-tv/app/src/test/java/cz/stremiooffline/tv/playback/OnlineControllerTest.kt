@@ -130,6 +130,21 @@ class OnlineControllerTest {
   }
 
   @Test
+  fun `a full subtitle the next film does not have is filled in by an addon`() = runTest {
+    val controller = controller()
+    val offered = AddonSubtitleDto(subtitleId = "sid", lang = "cs", addonName = "Subs")
+    controller.start(
+      ONLINE, "movie:tt1", "Film", "", resume = false, subtitles = listOf(offered),
+      audioPreference = "cs", subtitlePreference = "cs",
+      trackChoice = TrackPreferences("en", "cs", subtitleOff = false, subtitleForced = false),
+    )
+    runCurrent()
+    controller.onOnlineTracks(listOf(en), 0, listOf(cs.copy(forced = true)))
+
+    assertEquals(SubtitleChoice.Addon("sid"), controller.state.value.subtitle)
+  }
+
+  @Test
   fun `subtitles turned off stay off in the playback that takes over`() = runTest {
     val controller = started()
     controller.onOnlineTracks(listOf(en), 0, listOf(cs))
