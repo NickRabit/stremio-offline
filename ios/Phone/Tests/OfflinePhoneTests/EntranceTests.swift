@@ -472,7 +472,8 @@ import XCTest
         }
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let made = Entrance(store: store, choices: MemoryChoices(["server": base]), language: "en", pockets: { client, account in
+        let choices = MemoryChoices(["server": base])
+        let made = Entrance(store: store, choices: choices, language: "en", pockets: { client, account in
             PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account), carrier: Idle(), look: { _ in nil }, room: { 0 })
         }) { [self] address in Client(address, transport: server, store: store) }
         saved("a")
@@ -489,12 +490,18 @@ import XCTest
         try Data(count: 10).write(to: keeper.store.file(title))
         keeper.store.put(title)
         await made.openPocket()
-        guard case .inside(let pocket) = made.place, pocket.pocket else { return XCTFail("not in the device") }
-        XCTAssertTrue(pocket.serverIsBack, "the way back is there at once")
+        guard case .inside(let old) = made.place, old === first, let pocket = made.arriving, pocket.pocket else {
+            return XCTFail("the new session is not arriving")
+        }
+        XCTAssertFalse(pocket.serverIsBack, "the server has not been verified")
+        made.arrived(pocket)
+        guard case .inside(let shownPocket) = made.place, shownPocket === pocket else { return XCTFail("not in the device") }
         await made.leavePocket()
-        guard case .inside(let back) = made.place else { return XCTFail("not back") }
-        XCTAssertFalse(back.pocket)
-        XCTAssertTrue(back.keeper === keeper)
+        guard case .inside(let still) = made.place, still === pocket, let back = made.arriving else { return XCTFail("return is not arriving") }
+        made.arrived(back)
+        guard case .inside(let returned) = made.place, returned === back else { return XCTFail("not back") }
+        XCTAssertFalse(returned.pocket)
+        XCTAssertTrue(returned.keeper === keeper)
     }
 
     func testAStartWaitsLongerForASlowServerThanForASilentOne() async throws {
@@ -526,9 +533,17 @@ import XCTest
             if back { guard case .opening = made.place else { return XCTFail("a slow server is waited for") } }
             await until("the device's films are open") { if case .inside(let session) = made.place { session.pocket } else { false } }
             guard case .inside(let session) = made.place else { return }
-            XCTAssertEqual(session.serverIsBack, back)
+            XCTAssertFalse(session.serverIsBack, "an account answer is needed before the way back is offered")
             server.release(held)
             await opening.value
+            await until("the server session arrives") {
+                if let arriving = made.arriving, !arriving.pocket { return true }
+                return false
+            }
+            guard let back = made.arriving else { return XCTFail("no return") }
+            made.arrived(back)
+            guard case .inside(let returned) = made.place else { return XCTFail("did not return") }
+            XCTAssertFalse(returned.pocket)
         }
     }
 
@@ -681,5 +696,262 @@ import XCTest
         await until("signed out") { if case .signIn = made.place { return true } else { return false } }
         guard case .signIn(let page) = made.place else { return }
         XCTAssertEqual(page.error, second.texts("auth_signed_out_remotely"))
+    }
+
+    func testAChoiceOfTheDeviceSurvivesARestartWithoutAskingTheServer() async throws {
+        final class Idle: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] { [:] }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let choices = MemoryChoices(["server": base])
+        let make: ((Client, String) -> PocketKeeper) = { client, account in
+            PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account),
+                         carrier: Idle(), look: { _ in nil }, room: { 0 })
+        }
+        let made = Entrance(store: store, choices: choices, language: "en", pockets: make) { [self] address in
+            Client(address, transport: server, store: store)
+        }
+        saved("a")
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "1"]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        await made.open()
+        guard case .inside(let serverSession) = made.place, let keeper = serverSession.keeper else {
+            return XCTFail("not signed in")
+        }
+        var title = PocketTitle(path: "Films/Sintel.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title.state = .ready
+        _ = try keeper.store.prepare(title.id)
+        try Data([1]).write(to: keeper.store.file(title))
+        keeper.store.put(title)
+
+        await made.openPocket()
+        guard let arriving = made.arriving else { return XCTFail("no arriving device page") }
+        made.arrived(arriving)
+        XCTAssertNotNil(choices["offline-by-hand"])
+        await until("server verified") { arriving.serverIsBack }
+        server.forgetLog()
+
+        let restarted = Entrance(store: store, choices: choices, language: "en", pockets: make) { [self] address in
+            Client(address, transport: server, store: store)
+        }
+        await restarted.open()
+        guard case .inside(let pocket) = restarted.place else { return XCTFail("did not reopen the device") }
+        XCTAssertTrue(pocket.pocket)
+        XCTAssertTrue(server.lines.isEmpty, "a restart with a hand choice asks no server")
+    }
+
+    func testAFailedReturnKeepsThePocketUntilThePersonReturnsAgain() async throws {
+        final class Idle: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] { [:] }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let choices = MemoryChoices(["server": base])
+        let made = Entrance(store: store, choices: choices, language: "en", pockets: { client, account in
+            PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account),
+                         carrier: Idle(), look: { _ in nil }, room: { 0 })
+        }) { [self] address in Client(address, transport: server, store: store) }
+        saved("a")
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "1"]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        await made.open()
+        guard case .inside(let serverSession) = made.place, let keeper = serverSession.keeper else {
+            return XCTFail("not signed in")
+        }
+        var title = PocketTitle(path: "Films/Sintel.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title.state = .ready
+        _ = try keeper.store.prepare(title.id)
+        try Data([1]).write(to: keeper.store.file(title))
+        keeper.store.put(title)
+        await made.openPocket()
+        guard let pocket = made.arriving else { return XCTFail("no device session") }
+        made.arrived(pocket)
+
+        await made.leavePocket()
+        guard let failed = made.arriving else { return XCTFail("no server session") }
+        made.failed(failed)
+        guard case .inside(let still) = made.place else { return XCTFail("lost the pocket") }
+        XCTAssertTrue(still === pocket)
+        XCTAssertNotNil(choices["offline-by-hand"])
+
+        await made.leavePocket()
+        guard let returned = made.arriving, returned !== failed else { return XCTFail("no second server session") }
+        made.arrived(returned)
+        guard case .inside(let now) = made.place else { return XCTFail("did not return") }
+        XCTAssertTrue(now === returned && !now.pocket)
+        XCTAssertNil(choices["offline-by-hand"])
+    }
+
+    func testAnArrivalWithoutAWordAndOneHeldMeanwhileKeepTheOldPage() async throws {
+        final class Idle: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] { [:] }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let made = Entrance(store: store, choices: MemoryChoices(["server": base]), language: "en", pockets: { client, account in
+            PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account),
+                         carrier: Idle(), look: { _ in nil }, room: { 0 })
+        }) { [self] address in Client(address, transport: server, store: store) }
+        saved("a")
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "1"]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        await made.open()
+        guard case .inside(let original) = made.place, let keeper = original.keeper else { return XCTFail("not signed in") }
+        var title = PocketTitle(path: "Films/Sintel.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title.state = .ready
+        _ = try keeper.store.prepare(title.id)
+        try Data([1]).write(to: keeper.store.file(title))
+        keeper.store.put(title)
+
+        made.arrivalPatience = .milliseconds(20)
+        await made.openPocket()
+        await until("the silent arrival fails") { made.arriving == nil }
+        guard case .inside(let afterTimeout) = made.place else { return XCTFail("lost the page") }
+        XCTAssertTrue(afterTimeout === original)
+
+        await made.openPocket()
+        XCTAssertNotNil(made.arriving)
+        made.held(true)
+        XCTAssertNil(made.arriving)
+        guard case .inside(let afterHold) = made.place else { return XCTFail("lost the held page") }
+        XCTAssertTrue(afterHold === original)
+    }
+
+    func testWithoutAPathTheStartOpensTheDeviceWithoutAskingAndReturnsWhenPathIsBack() async throws {
+        final class Idle: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] { [:] }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = PocketStore(folder, server: base, account: "1")
+        store.write("account", ["id": "1", "username": "Ada"])
+        var title = PocketTitle(path: "Films/Sintel.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title.state = .ready
+        _ = try store.prepare(title.id)
+        try Data([1]).write(to: store.file(title))
+        store.put(title)
+        let made = Entrance(store: self.store, choices: MemoryChoices(["server": base, "pocket": "1"]), language: "en", pockets: { client, account in
+            PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account),
+                         carrier: Idle(), look: { _ in nil }, room: { 0 })
+        }) { [self] address in Client(address, transport: server, store: self.store) }
+        saved("a")
+
+        made.network(isThere: false)
+        await made.open()
+        guard case .inside(let pocket) = made.place else { return XCTFail("did not open the device") }
+        XCTAssertTrue(pocket.pocket)
+        XCTAssertTrue(server.lines.isEmpty)
+
+        server.on("GET /api/status", ["status": "ok", "version": "1"])
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "1"]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        made.network(isThere: true)
+        await until("the server session arrives") {
+            if let arriving = made.arriving, !arriving.pocket { return true }
+            return false
+        }
+    }
+
+    func testTheFirstArrivedPlaceIsNotAMovementAndThePersonsMovementWinsOnReturn() async throws {
+        final class Idle: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] { [:] }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let made = Entrance(store: store, choices: MemoryChoices(["server": base]), language: "en", pockets: { client, account in
+            PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account),
+                         carrier: Idle(), look: { _ in nil }, room: { 0 })
+        }) { [self] address in Client(address, transport: server, store: store) }
+        saved("a")
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "1"]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        await made.open()
+        guard case .inside(let serverSession) = made.place, let keeper = serverSession.keeper else {
+            return XCTFail("not signed in")
+        }
+        var title = PocketTitle(path: "Films/Sintel.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title["trail"] = [
+            ["kind": "folder", "path": "Films"],
+            ["kind": "file", "path": "Films/Sintel.mp4", "titleType": "movie", "titleId": "tt1"],
+        ]
+        title.state = .ready
+        _ = try keeper.store.prepare(title.id)
+        try Data([1]).write(to: keeper.store.file(title))
+        keeper.store.put(title)
+
+        let left = PagePlace(view: .favorites, title: .init(type: "movie", id: "tt1"))
+        made.moved(to: left)
+        await made.openPocket()
+        XCTAssertEqual(made.arrivingQuery, "?open=title&type=movie&id=tt1&under=home")
+        guard let pocket = made.arriving else { return XCTFail("no device session") }
+        made.arrived(pocket)
+        made.moved(to: PagePlace(view: .home, title: .init(type: "movie", id: "tt1")))
+
+        await made.leavePocket()
+        XCTAssertEqual(made.arrivingQuery, WebAddress.query(left), "the first place reports where it was opened")
+        guard let failed = made.arriving else { return XCTFail("no server session") }
+        made.failed(failed)
+
+        let moved = PagePlace(view: .home)
+        made.moved(to: moved)
+        await made.leavePocket()
+        XCTAssertEqual(made.arrivingQuery, WebAddress.query(moved))
+    }
+
+    func testAnotherChangeAndSignOutDropAnArrivingSession() async throws {
+        final class Idle: PocketCarrier {
+            var told: ((String, PocketNews) -> Void)?
+            func carry(_ id: String, _ request: URLRequest, resume: Bool) {}
+            func stop(_ id: String) {}
+            func carried() async -> [String: Bool] { [:] }
+        }
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let choices = MemoryChoices(["server": base])
+        let made = Entrance(store: store, choices: choices, language: "en", pockets: { client, account in
+            PocketKeeper(client, PocketStore(folder, server: client.address.base, account: account),
+                         carrier: Idle(), look: { _ in nil }, room: { 0 })
+        }) { [self] address in Client(address, transport: server, store: store) }
+        saved("a")
+        server.on("GET /api/auth/me", answerAccount("Ada", ["id": "1"]))
+        server.on("GET /api/settings", ["uiLanguage": "en"])
+        await made.open()
+        guard case .inside(let original) = made.place, let keeper = original.keeper else { return XCTFail("not signed in") }
+        var title = PocketTitle(path: "Films/Sintel.mp4", addedAt: "2026-01-01T00:00:00.000Z")
+        title.state = .ready
+        _ = try keeper.store.prepare(title.id)
+        try Data([1]).write(to: keeper.store.file(title))
+        keeper.store.put(title)
+
+        await made.openPocket()
+        guard let first = made.arriving else { return XCTFail("no first arrival") }
+        await made.openPocket()
+        guard let second = made.arriving, second !== first else { return XCTFail("no second arrival") }
+        XCTAssertTrue(first !== second)
+        guard case .inside(let shown) = made.place else { return XCTFail("lost the shown page") }
+        XCTAssertTrue(shown === original)
+
+        server.on("POST /api/auth/logout", ["remaining": 1])
+        server.on("GET /api/profiles", ["profiles": [], "canAdd": true, "canSignOut": true, "canRemove": true])
+        await made.signOut()
+        XCTAssertNil(made.arriving)
+        XCTAssertNil(choices["offline-by-hand"])
+        if case .inside = made.place { XCTFail("signing out kept a session") }
     }
 }

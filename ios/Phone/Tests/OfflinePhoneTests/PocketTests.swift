@@ -124,6 +124,18 @@ final class PocketTests: XCTestCase {
                        paths("/api/library/browse").map { PocketShelf.mark + "/" + $0 })
     }
 
+    func testAnUnsavedListIsReportedAndProgressAnswers507() throws {
+        let blocked = store.folder.appending(path: "blocked.json")
+        try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: true)
+        XCTAssertFalse(store.write("blocked", ["saved": true]))
+        XCTAssertFalse(store.change("blocked") { _ in ["saved": true] })
+
+        let progress = store.folder.appending(path: "progress.json")
+        try FileManager.default.createDirectory(at: progress, withIntermediateDirectories: true)
+        let answer = ask("POST", "/api/progress", ["key": "movie:tt1", "position": 40, "duration": 100])
+        XCTAssertEqual(answer.status, 507)
+    }
+
     func testAKnownShowSaysSoAndItsSeasonsDoNot() throws {
         try episode("Show", 1, 1)
         try episode("Unknown", 1, 1, id: nil)
