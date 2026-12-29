@@ -680,7 +680,7 @@ export const api = {
   },
   setTrack: (id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; maxAudioChannels?: number | null; note?: true; time: number }) => request<PlaybackSession>(`/api/playback/${id}/track`, { method: "POST", body: JSON.stringify(changes), timeoutMs: PLAYBACK_RESTART_MS }),
   understoodSound: (id: string, audioTrack: number, understood: boolean) =>
-    request<{ language?: string | null } | undefined>(`/api/playback/${id}/understood`, { method: "POST", body: JSON.stringify({ audioTrack, understood }) }),
+    request<unknown>(`/api/playback/${id}/understood`, { method: "POST", body: JSON.stringify({ audioTrack, understood }) }),
   subtitleSync: (id: string, body: { subtitleId: string; lang?: string; audioTrack: number; label?: string }, signal?: AbortSignal) =>
     request<{ outcome: "shifted"; shift: number; stretch: number } | { outcome: "inStep" | "unsure" | "unsupported" }>(
       `/api/playback/${id}/subtitle-sync`, { method: "POST", body: JSON.stringify(body), signal, timeoutMs: 105_000 },

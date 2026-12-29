@@ -1033,6 +1033,7 @@ export class PlaybackManager {
         second: options.secondSubtitleLanguage,
         spoken: audioTracks[audioTrack]?.language,
         understood: options.audioLanguage,
+        said: audioTracks[audioTrack]?.said,
         addonLanguages: options.addonSubtitleLanguages,
       });
 
@@ -1400,13 +1401,13 @@ export class PlaybackManager {
   }
 
   /** Names a sound the file says nothing about, or takes the name back; undefined when it was never the viewer's to name. */
-  understand(id: string, audioTrack: number, language: string | undefined): Track[] | undefined {
+  understand(id: string, audioTrack: number, understood: boolean): Track[] | undefined {
     const session = this.playing(id);
     const track = session?.info?.audioTracks[audioTrack];
-    if (!session?.info || !track || (track.language && !track.said)) return undefined;
-    const { language: _language, said: _said, ...plain } = track;
+    if (!session?.info || !track || track.language) return undefined;
+    const { said: _said, ...plain } = track;
     const audioTracks = session.info.audioTracks.map((one, index) =>
-      index === audioTrack ? { ...plain, ...(language ? { language, said: true as const } : {}) } : one);
+      index === audioTrack ? { ...plain, ...(understood ? { said: true as const } : {}) } : one);
     session.info = { ...session.info, audioTracks };
     return audioTracks;
   }

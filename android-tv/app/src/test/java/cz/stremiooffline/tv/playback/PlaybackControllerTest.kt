@@ -2193,6 +2193,42 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `a sound the viewer said they understand gets no addon subtitles, at the start or later`() = runTest {
+    for (said in listOf(false, true)) {
+      val api = FakeApi()
+      api.descriptor = PlaybackDescriptorDto(
+        id = "p1",
+        mode = "remux",
+        url = "start.m3u8",
+        offset = 0.0,
+        duration = 600.0,
+        playlist = true,
+        audioTracks = trackList("""[{"index":0,"codec":"aac","channels":2,"said":$said}]"""),
+        audioTrack = 0,
+      )
+      val czech = AddonSubtitleDto(subtitleId = "cs", lang = "cs", addonName = "OpenSubtitles")
+      val expected = if (said) SubtitleChoice.Off else SubtitleChoice.Addon("cs")
+      for (late in listOf(false, true)) {
+        val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+        controller.start(
+          "src",
+          "file:a",
+          "A",
+          "a",
+          resume = false,
+          subtitles = if (late) emptyList() else listOf(czech),
+          audioPreference = "cs",
+          subtitlePreference = "cs",
+        )
+        runCurrent()
+        if (late) controller.offerSubtitles("file:a", listOf(czech))
+        runCurrent()
+        assertEquals("said $said, late $late", expected, controller.state.value.subtitle)
+      }
+    }
+  }
+
+  @Test
   fun `a late first-language addon does not replace a second-language track the viewer chose`() = runTest {
     val api = FakeApi()
     api.descriptor = PlaybackDescriptorDto(

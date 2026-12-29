@@ -1148,7 +1148,7 @@ describe("Player with a sound nothing names", () => {
 
   it("keeps late addon subtitles off once the viewer said they understand", async () => {
     await start({ subtitleTrack: 0, subtitleTracks: [{ index: 0, codec: "subrip", language: "en" }] }, { subtitles: [] });
-    trackShape = (body) => ({ subtitleTrack: body.subtitle ?? null, audioTracks: sound({ language: "cs", said: true }) });
+    trackShape = (body) => ({ subtitleTrack: body.subtitle ?? null, audioTracks: sound({ said: true }) });
     await click(understood());
     await waitUntil(() => trackRequests.length === 1);
     expect(trackRequests[0]!.subtitle).toBeNull();
@@ -1169,7 +1169,7 @@ describe("Player with a sound nothing names", () => {
   });
 
   it("takes the answer back in the settings, and the subtitles return", async () => {
-    await start({ audioTracks: sound({ language: "cs", said: true }) });
+    await start({ audioTracks: sound({ said: true }) });
     expect(offer()).toBeNull();
     await openSettings();
     expect(subtitleSelect()!.value).toBe("off");
@@ -1178,11 +1178,33 @@ describe("Player with a sound nothing names", () => {
     await settle();
     expect(understoodPosts).toEqual([{ audioTrack: 0, understood: false }]);
     expect(toggle()!.checked).toBe(false);
+    expect(offer(), "whoever has just answered is not asked again").toBeNull();
     expect(subtitleSelect()!.value).toBe("addon:0");
   });
 
+  it("brings back subtitles in the second language without making it the one for the next episode", async () => {
+    const preferences = vi.fn();
+    const english = [{ index: 0, codec: "subrip", language: "en" }];
+    await start({ audioTracks: sound({ said: true }), subtitleTracks: english }, { subtitles: [], onPreferences: preferences });
+    trackShape = (body) => ({ subtitleTrack: body.subtitle ?? null, audioTracks: sound(), subtitleTracks: english });
+    await openSettings();
+    preferences.mockClear();
+    await click(toggle()!);
+    await waitUntil(() => trackRequests.length === 1);
+    await settle();
+    expect(trackRequests[0]!.subtitle).toBe(0);
+    expect(preferences).not.toHaveBeenCalled();
+  });
+
+  it("knows an understood sound whatever language the viewer's sound is set to", async () => {
+    await start({ audioTracks: sound({ said: true }) }, { audioLanguage: "en" });
+    expect(offer()).toBeNull();
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("off");
+  });
+
   it("does not put a language it does not know into the list of sounds", async () => {
-    await start({ audioTracks: [{ index: 0, codec: "aac", language: "cs", said: true }, { index: 1, codec: "aac", language: "en" }] });
+    await start({ audioTracks: [{ index: 0, codec: "aac", said: true }, { index: 1, codec: "aac", language: "en" }] });
     await openSettings();
     const names = [...host.querySelectorAll<HTMLOptionElement>('select[aria-label="Audio track"] option')].map((option) => option.textContent);
     expect(names[0]).not.toContain("Czech");

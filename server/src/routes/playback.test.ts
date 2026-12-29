@@ -334,28 +334,28 @@ test("subtitle sync refuses another account's session, an unknown subtitle and a
 });
 
 const understoodHarness = async (t: TestContext) => {
-  const said = new Map<string, Map<number, string>>();
-  const at = (userId: string, key: string) => said.get(`${userId} ${key}`) ?? new Map<number, string>();
+  const said = new Map<string, Set<number>>();
+  const at = (userId: string, key: string) => said.get(`${userId} ${key}`) ?? new Set<number>();
   const harness = await mount(undefined, {
     prefsOf: () => ({ ...defaultPrefs(), audioLanguage: "cs" }),
     understoodSounds: {
       of: async (userId: string, key: string) => at(userId, key),
-      say: async (userId: string, key: string, track: number, language: string) => {
-        said.set(`${userId} ${key}`, new Map([...at(userId, key), [track, language]]));
+      say: async (userId: string, key: string, track: number) => {
+        said.set(`${userId} ${key}`, new Set([...at(userId, key), track]));
       },
       forget: async (userId: string, key: string, track: number) => {
-        said.set(`${userId} ${key}`, new Map([...at(userId, key)].filter(([one]) => one !== track)));
+        said.set(`${userId} ${key}`, new Set([...at(userId, key)].filter((one) => one !== track)));
       },
     } as unknown as UnderstoodSoundStore,
   });
   t.after(harness.close);
-  const starts: Array<Record<number, string>> = [];
+  const starts: number[][] = [];
   harness.playback.start = async (_stream: StreamItem, _capabilities: unknown, options: PlaybackOptions) => {
-    starts.push(Object.fromEntries(options.understoodSounds ?? []));
+    starts.push([...options.understoodSounds ?? []]);
     return { id: "pb_sound", url: "/api/playback/pb_sound/0/master.m3u8" };
   };
-  harness.playback.understand = (_id: string, track: number, language?: string) =>
-    track === 0 ? [{ index: 0, codec: "aac", ...(language ? { language, said: true } : {}) }] : undefined;
+  harness.playback.understand = (_id: string, track: number, understood: boolean) =>
+    track === 0 ? [{ index: 0, codec: "aac", ...(understood ? { said: true } : {}) }] : undefined;
   const start = async (user: "ada" | "bob" = "ada") => {
     assert.equal((await api(harness.base, "/api/playback", { method: "POST", user, body: { sourceId: "s" } })).status, 201);
     return starts.at(-1);
@@ -368,14 +368,14 @@ const understoodHarness = async (t: TestContext) => {
 test("a sound the viewer said they understand is known at the next start of the same source, and only there", async (t) => {
   const { harness, start, say } = await understoodHarness(t);
   harness.useSource({ url: "https://example.test/a.mkv", addonKey: "addon" } as StreamItem);
-  assert.deepEqual(await start(), {});
+  assert.deepEqual(await start(), []);
   const response = await say({ audioTrack: 0, understood: true });
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { language: "cs" });
-  assert.deepEqual(await start(), { 0: "cs" });
-  assert.deepEqual(await start("bob"), {}, "another account did not say so");
+  assert.deepEqual(await response.json(), { understood: true });
+  assert.deepEqual(await start(), [0]);
+  assert.deepEqual(await start("bob"), [], "another account did not say so");
   harness.useSource({ url: "https://example.test/b.mkv", addonKey: "addon" } as StreamItem);
-  assert.deepEqual(await start(), {}, "another source may speak differently");
+  assert.deepEqual(await start(), [], "another source may speak differently");
 });
 
 test("a sound the viewer said they understand can be taken back", async (t) => {
@@ -383,8 +383,8 @@ test("a sound the viewer said they understand can be taken back", async (t) => {
   await start();
   await say({ audioTrack: 0, understood: true });
   const response = await say({ audioTrack: 0, understood: false });
-  assert.deepEqual(await response.json(), { language: null });
-  assert.deepEqual(await start(), {});
+  assert.deepEqual(await response.json(), { understood: false });
+  assert.deepEqual(await start(), []);
 });
 
 test("saying a sound is understood refuses another account's session and a bad request, and remembers nothing", async (t) => {

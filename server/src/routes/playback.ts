@@ -747,12 +747,10 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (typeof understood !== "boolean") throw new ResourceError(400, "INVALID_UNDERSTOOD");
     const { owner, soundKey } = playbackOwners.get(id)!;
     if (!soundKey) throw new ResourceError(400, "INVALID_AUDIO_TRACK");
-    const language = understood ? prefsOf(req).audioLanguage : undefined;
-    const audioTracks = playback.understand(id, audioTrack, language);
-    if (!audioTracks) throw new ResourceError(400, "INVALID_AUDIO_TRACK");
-    if (language) await understoodSounds.say(owner.userId, soundKey, audioTrack, language);
+    if (!playback.understand(id, audioTrack, understood)) throw new ResourceError(400, "INVALID_AUDIO_TRACK");
+    if (understood) await understoodSounds.say(owner.userId, soundKey, audioTrack);
     else await understoodSounds.forget(owner.userId, soundKey, audioTrack);
-    res.json({ language: audioTracks[audioTrack]!.language ?? null });
+    res.json({ understood });
   }));
   app.post("/api/playback/:id/subtitle-sync", asyncRoute(async (req, res) => {
     const id = String(req.params.id);

@@ -325,7 +325,7 @@ public final class PocketServer: @unchecked Sendable {
         row = row.with("audioFacts", .null).with("audioLanguages", .null).with("audioLanguagesGuessed", .null)
         guard let first else { return row }
         row = row.with("audioFacts", ["codec": known(first["codec"].text ?? made["audio"].words), "channels": first["channels"]])
-        let spoken = sound.compactMap { $0["said"].isTrue ? nil : $0["language"].text }
+        let spoken = sound.compactMap { $0["language"].text }
         return spoken.isEmpty ? row : row.with("audioLanguages", .array(spoken.map(JSON.string)))
     }
 
@@ -346,13 +346,12 @@ public final class PocketServer: @unchecked Sendable {
         guard playback.hasPrefix("pocket-"), var title = store.title(String(playback.dropFirst("pocket-".count))) else { return .missing }
         var sounds = title["playback"]["audioTracks"].items
         guard let at = said["audioTrack"].int, sounds.indices.contains(at), let understood = said["understood"].bool, var sound = sounds[at].fields,
-              sounds[at]["language"].text == nil || sounds[at]["said"].isTrue else { return .refused(400, "err.invalidRequest", "The request was not understood.") }
-        let language: JSON = understood ? store.read("settings")["audioLanguage"] : .null
-        if language.text == nil { sound["language"] = nil; sound["said"] = nil } else { sound["language"] = language; sound["said"] = true }
+              sounds[at]["language"].text == nil else { return .refused(400, "err.invalidRequest", "The request was not understood.") }
+        sound["said"] = understood ? true : nil
         sounds[at] = .object(sound)
         title["playback"] = title["playback"].with("audioTracks", .array(sounds))
         store.put(title)
-        return .json(["language": language])
+        return .json(["understood": .bool(understood)])
     }
 
     private func media(_ rest: [String]) -> PocketAnswer {

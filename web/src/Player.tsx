@@ -63,6 +63,8 @@ interface PlaybackHandoff {
   addonSubtitle: Subtitle | null;
   addonSubtitleIndex: number | null;
   subtitlesHidden: boolean;
+  /** The subtitles came by themselves, the viewer did not choose them. */
+  autoSubtitle: boolean;
 }
 
 type SubtitleHandoff = Pick<PlaybackHandoff, "addonSubtitle" | "addonSubtitleIndex">;
@@ -182,7 +184,7 @@ const trackLanguage = (tag?: string) => {
 /** Files routinely tag several tracks with the same language, so a track has to be
  *  recognisable by something else as well. */
 const trackLabel = (track: Track) => {
-  const parts = [trackLanguage(track.said ? undefined : track.language)];
+  const parts = [trackLanguage(track.language)];
   if (track.title && !(track.forced && /^forced$/i.test(track.title.trim()))) parts.push(track.title);
   if (track.channels) parts.push(CHANNELS[track.channels] ?? `${track.channels}ch`);
   if (track.forced) parts.push(t("tv.subtitleForced"));
@@ -889,7 +891,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     ? `embedded:${session.subtitleTrack}`
     : addonSubtitle ? `addon:${addonSubtitles.indexOf(addonSubtitle)}` : "off";
   const playingSound = session && !session.online ? session.audioTracks[session.audioTrack] : undefined;
-  const soundUnnamed = Boolean(playingSound && (!playingSound.language || playingSound.said));
+  const soundUnnamed = Boolean(playingSound && !playingSound.language);
   const soundKey = `${stream?.sourceId ?? ""}:${session?.audioTrack ?? 0}`;
   const replaySubtitle = pickReplaySubtitle(addonSubtitles, subtitleLanguage, session?.audioTracks[session.audioTrack]?.language, secondSubtitleLanguage);
   const filterSubtitleMenu = subtitleMenuPreferredOnly && !allSubtitleLanguages;
@@ -1573,6 +1575,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       addonSubtitle: addonSubtitleRef.current,
       addonSubtitleIndex: addonSubtitleRef.current ? addonSubtitles.indexOf(addonSubtitleRef.current) : null,
       subtitlesHidden: viewerSubtitlesHiddenRef.current,
+      autoSubtitle: autoSubtitleRef.current,
     };
   };
 
@@ -1592,7 +1595,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const handoffSubtitle = carriedSubtitle(handoff, addonSubtitles);
     onlineChoiceRef.current = {};
     // Track numbers of another source mean nothing in an online film: its own are picked by language.
-    autoSubtitleRef.current = !handoff || (stream?.kind === "online" && handoff.addonSubtitle === null) || (handoff.subtitleTrack === null && handoff.addonSubtitle === null);
+    autoSubtitleRef.current = !handoff || handoff.autoSubtitle || (stream?.kind === "online" && handoff.addonSubtitle === null) || (handoff.subtitleTrack === null && handoff.addonSubtitle === null);
     soundLimitedSessionRef.current = null;
     pendingSubtitleRef.current = handoff?.addonSubtitle && !handoffSubtitle && stream.sourceId
       ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
@@ -1661,7 +1664,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       }
       // The server has chosen among the tracks the film carries; an addon fills the gap only
       // where the film left one, and by the same rule -- silence over understood dialogue.
-      if (!handoff && created.subtitleTrack === null && !created.sidecarUrl && !created.online) {
+      if (!handoff && created.subtitleTrack === null && !created.sidecarUrl && !created.online && !created.audioTracks[created.audioTrack]?.said) {
         if (subtitlePreferenceRef.current !== null) setAddonSubtitle(pickAddonSubtitle(
           addonSubtitles, subtitlePreferenceRef.current ?? subtitleLanguage,
           created.audioTracks[created.audioTrack]?.language, startUnderstoodRef.current, secondSubtitleLanguage,
@@ -2106,8 +2109,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     void seekTo(timeRef.current, true, !userPausedRef.current);
   };
 
-  /** Subtitles are read beside the conversion, so switching them leaves the picture alone. */
-  const changeSubtitle = async (subtitle: number | null) => {
+  /** Subtitles are read beside the conversion, so switching them leaves the picture alone. Ones picked by
+   *  themselves say nothing about the language the viewer wants next. */
+  const changeSubtitle = async (subtitle: number | null, picked: "viewer" | "itself" = "viewer") => {
     const id = sessionRef.current; if (!id) return;
     if (currentSessionRef.current?.online) {
       const language = subtitle === null ? undefined : currentSessionRef.current.subtitleTracks[subtitle]?.language;
@@ -2124,8 +2128,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     try {
       const next = await api.setTrack(id, { subtitle, time: timeRef.current });
       if (sessionRef.current !== next.id) return;
-      if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
-      onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
+      if (picked === "viewer") {
+        if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
+        onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
+      }
       // An answer that names another stream than the one attached since it left is older: that
       // stream's descriptor stays, or the player would judge the audio it plays (the channel cap
       // above all) by a retired one. An answer about the attached stream itself is adopted.
@@ -2153,7 +2159,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (session.online && !session.tracksKnown) return;
     // Late addon subtitles can only improve a choice the start made by itself: the language the
     // viewer reads before the second one, and never over dialogue they already understand.
-    const spoken = session.audioTracks[session.audioTrack]?.language;
+    const heard = session.audioTracks[session.audioTrack];
+    const spoken = heard?.language;
+    if (heard?.said) return;
     if (startUnderstoodRef.current && spoken === startUnderstoodRef.current) return;
     const preferred = languageCode(subtitlePreferenceRef.current ?? undefined);
     const second = secondSubtitleLanguage === "none" || languageCode(secondSubtitleLanguage) === preferred
@@ -2449,22 +2457,22 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (!id || before?.id !== id || soundBusy) return;
     const audioTrack = before.audioTrack;
     setSoundBusy(true);
+    // Answered in the settings: taking it back must not bring the question up again.
+    if (!understood) setSoundOfferGone(soundKey);
     try {
-      const answer = await api.understoodSound(id, audioTrack, understood);
-      const language = understood ? answer?.language ?? audioLanguage : undefined;
+      await api.understoodSound(id, audioTrack, understood);
       const held = currentSessionRef.current;
       if (sessionRef.current !== id || held?.id !== id) return;
-      const audioTracks = held.audioTracks.map((track, index) => index === audioTrack ? { ...track, language, said: understood || undefined } : track);
+      const audioTracks = held.audioTracks.map((track, index) => index === audioTrack ? { ...track, said: understood || undefined } : track);
       setSession((current) => current?.id === id ? { ...current, audioTracks } : current);
       if (held.audioTrack !== audioTrack || !autoSubtitleRef.current || subtitlePreferenceRef.current === null) return;
-      if (language) startUnderstoodRef.current = language;
       const { subtitleTrack } = pickOnlineTracks(audioTracks, audioTrack, held.subtitleTracks, {
         understood: startUnderstoodRef.current, subtitles: subtitlePreferenceRef.current, secondSubtitles: secondSubtitleLanguage,
         addonLanguages: addonSubtitles.flatMap((item) => item.lang ?? []),
       });
-      setAddonSubtitle(subtitleTrack === null
-        ? pickAddonSubtitle(addonSubtitles, subtitlePreferenceRef.current, language, startUnderstoodRef.current, secondSubtitleLanguage) : null);
-      if (subtitleTrack !== held.subtitleTrack) await changeSubtitle(subtitleTrack);
+      setAddonSubtitle(subtitleTrack === null && !understood
+        ? pickAddonSubtitle(addonSubtitles, subtitlePreferenceRef.current, undefined, startUnderstoodRef.current, secondSubtitleLanguage) : null);
+      if (subtitleTrack !== held.subtitleTrack) await changeSubtitle(subtitleTrack, "itself");
     } catch (value) {
       report("ERROR", `Understood sound not saved: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
       if (sessionRef.current === id) setError(describeError(value));

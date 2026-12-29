@@ -517,11 +517,13 @@ class PlaybackController(
       is SubtitleChoice.Addon -> snapshot.addonSubtitles.firstOrNull { it.subtitleId == shown.subtitleId }?.lang
       SubtitleChoice.Off -> null
     }
+    val heard = audioTracks.getOrNull(snapshot.audioTrackIndex)
     val canUpgrade = autoSubtitle &&
+      heard?.said != true &&
       current.trackChoice?.subtitleOff != true &&
       !(subtitle == SubtitleChoice.Off && snapshot.sidecarUrl != null)
     val upgrade = if (canUpgrade) {
-      val spoken = audioTracks.getOrNull(snapshot.audioTrackIndex)?.language
+      val spoken = heard?.language
       upgradedAddon(
         subtitle,
         currentLanguage,
@@ -1847,8 +1849,9 @@ class PlaybackController(
   /** The addon fills only a gap the file left, by the viewer's own choice when the session carries
    *  one and by the account's language otherwise, the way the web does. */
   private fun defaultAddon(plan: StartPlan, descriptor: PlaybackDescriptorDto, addons: List<AddonSubtitleDto>): AddonSubtitleDto? {
-    val spoken = audioTracks.getOrNull(descriptor.audioTrack.coerceIn(0, maxOf(0, audioTracks.size - 1)))?.language
-    return addonFor(plan, spoken, addons)
+    val heard = audioTracks.getOrNull(descriptor.audioTrack.coerceIn(0, maxOf(0, audioTracks.size - 1)))
+    if (heard?.said == true && plan.trackChoice == null) return null
+    return addonFor(plan, heard?.language, addons)
   }
 
   private fun addonFor(plan: StartPlan, spoken: String?, addons: List<AddonSubtitleDto>): AddonSubtitleDto? {

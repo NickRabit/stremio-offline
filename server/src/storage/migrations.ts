@@ -236,7 +236,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 31,
     statements: [
-      "CREATE TABLE understood_sound (user_id TEXT NOT NULL, source_key TEXT NOT NULL, audio_stream INTEGER NOT NULL, language TEXT NOT NULL, PRIMARY KEY (user_id, source_key, audio_stream)) STRICT",
+      "CREATE TABLE understood_sound (user_id TEXT NOT NULL, source_key TEXT NOT NULL, audio_stream INTEGER NOT NULL, PRIMARY KEY (user_id, source_key, audio_stream)) STRICT",
     ],
   },
 ];

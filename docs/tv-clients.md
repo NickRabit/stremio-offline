@@ -135,8 +135,9 @@ says. It gets a column of its own once its pages are native. Until then these ar
     is a change of its own.
 14. Kodi plays them only through an extra component with a separately downloaded Widevine
     library, which nobody has tried with this add-on.
-15. The server keeps what was said on the web or in the phone and starts the same file without
-    subtitles on every client. The televisions do not ask themselves.
+15. The televisions do not ask themselves. The server keeps what was said on the web or in the
+    phone and marks the sound with `said`; Android TV and Apple TV then start that file without
+    subtitles. Kodi hands the subtitles it found to its own player whatever the sound is.
 
 ## Keeping it true
 

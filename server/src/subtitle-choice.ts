@@ -5,6 +5,8 @@ export interface SubtitleChoiceInput {
   second?: string;
   spoken?: string;
   understood?: string;
+  /** The viewer said they understand the sound, whatever its language is. */
+  said?: boolean;
   addonLanguages?: readonly string[];
 }
 
@@ -17,7 +19,7 @@ export function preferredSubtitleTrack(tracks: readonly Track[], input: Subtitle
   const preferred = input.preferred;
   const second = input.second && input.second !== "none" && input.second !== preferred ? input.second : undefined;
   const inLanguage = (language?: string) => language ? tracks.filter((track) => track.language === language) : [];
-  if (input.understood && input.spoken === input.understood) {
+  if (input.said || input.understood && input.spoken === input.understood) {
     return inLanguage(preferred).find((track) => track.forced)?.index ?? null;
   }
   const embeddedFull = (language?: string) => inLanguage(language).find((track) => !track.forced);

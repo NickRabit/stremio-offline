@@ -20,6 +20,8 @@ data class DescriptorTrack(
   val default: Boolean = false,
   /** What else tells two tracks of an online film apart, such as sound for the blind. */
   val roles: Int = 0,
+  /** Nothing names the language of the sound, and the viewer said they understand it. */
+  val said: Boolean = false,
 )
 
 /** One track the player offers, in the player's own order. */
@@ -53,6 +55,7 @@ private fun trackOf(track: JsonObject, position: Int): DescriptorTrack = Descrip
   title = (track["title"] as? JsonPrimitive)?.contentOrNull,
   forced = (track["forced"] as? JsonPrimitive)?.booleanOrNull ?: false,
   default = (track["default"] as? JsonPrimitive)?.booleanOrNull ?: false,
+  said = (track["said"] as? JsonPrimitive)?.booleanOrNull ?: false,
 )
 
 /**

@@ -64,7 +64,7 @@ const mount = async (options: {
   }) => Promise<RulesProfileResolution>;
   sourceDeadlineMs?: number;
   deviceInput?: (stream: StreamItem) => string;
-  understood?: (userId: string) => Map<number, string>;
+  understood?: (userId: string) => Set<number>;
   remoteLibraries?: Array<{ id: string; remoteUuid?: string }>;
   /** The links a server that ended left behind. */
   tickets?: DeviceDeps["deviceDownloadTickets"];
@@ -108,7 +108,7 @@ const mount = async (options: {
     stats: { activity: { record: (entry: Record<string, unknown>) => activities.push(entry) } } as unknown as DeviceDeps["stats"],
     deviceDownloadTickets: tickets,
     deviceTransfers: transfers,
-    understoodSounds: { of: async (userId: string) => options.understood?.(userId) ?? new Map() } as unknown as DeviceDeps["understoodSounds"],
+    understoodSounds: { of: async (userId: string) => options.understood?.(userId) ?? new Set() } as unknown as DeviceDeps["understoodSounds"],
     DEVICE_TICKET_TTL: TTL,
     httpSourceOf: async () => options.source ?? ({ url: `file://${SOURCE}` } as StreamItem),
     libraryTarget: async (value: string) => {
@@ -565,13 +565,13 @@ for (const away of [false, true]) {
       media,
       inspect: async () => media,
       source: { url: away ? sealed() : `file://${SOURCE}`, addonKey: "addon", title: "Film", behaviorHints: { videoSize: 11 } },
-      understood: (userId) => new Map(userId === ADA_ID ? [[0, "cs"]] : []),
+      understood: (userId) => new Set(userId === ADA_ID ? [0] : []),
     });
     t.after(harness.close);
     const response = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
     assert.equal(response.status, 201, await response.clone().text());
     const body = await response.json() as { playback: { audioTracks: unknown[] } };
-    assert.deepEqual(body.playback.audioTracks, [{ index: 0, codec: "aac", channels: 2, language: "cs", said: true }]);
+    assert.deepEqual(body.playback.audioTracks, [{ index: 0, codec: "aac", channels: 2, said: true }]);
   });
 }
 

@@ -556,6 +556,8 @@ private actor Waits {
         XCTAssertEqual(known.subtitle, .off, "the film is in the language of the account")
         let off = await player(preferences: ["audioLanguage": "sk", "subtitleLanguage": "none"], subtitles: german)
         XCTAssertEqual(off.subtitle, .off)
+        let said = await player(Self.direct.with("audioTracks", [["index": 0, "codec": "aac", "said": true]]), preferences: ["audioLanguage": "sk", "subtitleLanguage": "de"], subtitles: german)
+        XCTAssertEqual(said.subtitle, .off, "the viewer said they understand it")
     }
 
     func testSubtitlesOfAddonsJoinAFileOfOursLater() async {

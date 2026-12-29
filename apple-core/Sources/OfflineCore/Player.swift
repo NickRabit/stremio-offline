@@ -341,9 +341,11 @@ public final class PlayerModel {
     private func addonTrack(_ languages: [String]) -> String? {
         languages.lazy.compactMap { code in self.addonTracks.first { Words.code($0["lang"].text) == code }?["subtitleId"].text }.first
     }
-    /// The film is in the language of the account, so nothing is written on the screen by itself.
+    /// The film is in the language of the account, or the viewer said they understand it, so nothing is written on the screen by itself.
     private var understood: Bool {
-        guard carried.isEmpty, let known = Words.code(preferences.raw["audioLanguage"].text) else { return false }
+        guard carried.isEmpty else { return false }
+        if descriptor["audioTracks"].items.dropFirst(sound).first?["said"].isTrue == true { return true }
+        guard let known = Words.code(preferences.raw["audioLanguage"].text) else { return false }
         return Words.code(heard) == known
     }
 
