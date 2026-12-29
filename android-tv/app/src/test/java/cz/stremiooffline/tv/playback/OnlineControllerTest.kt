@@ -131,10 +131,10 @@ class OnlineControllerTest {
 
   @Test
   fun `a full subtitle the next film does not have is filled in by an addon`() = runTest {
-    val controller = controller()
+    val controller = PlaybackController(api, backgroundScope, { 0L }, ClientCapabilitiesDto())
     val offered = AddonSubtitleDto(subtitleId = "sid", lang = "cs", addonName = "Subs")
     controller.start(
-      ONLINE, "movie:tt1", "Film", "", resume = false, subtitles = listOf(offered),
+      "online:s", "movie:tt1", "It", null, resume = false, subtitles = listOf(offered),
       audioPreference = "cs", subtitlePreference = "cs",
       trackChoice = TrackPreferences("en", "cs", subtitleOff = false, subtitleForced = false),
     )
