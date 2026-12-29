@@ -14,6 +14,8 @@ final class Stage: @unchecked Sendable {
         case empty
         case broken
     }
+    struct Broken: Sendable {}
+    static let broken = Broken()
 
     private struct Request {
         let method: String
@@ -281,7 +283,10 @@ final class Stage: @unchecked Sendable {
         condition.lock()
         let other = others[request.path]
         condition.unlock()
-        if let other { return json(other(request.query)) }
+        if let other {
+            let made = other(request.query)
+            return made is Broken ? json(["error": "broken"], status: 503) : json(made)
+        }
         if request.path == "/api/home", !homeWorks { return json(["error": "away"], status: 503) }
 
         switch request.path {

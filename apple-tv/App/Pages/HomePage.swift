@@ -80,6 +80,7 @@ struct HomePage: View {
             changed(from: before, to: now)
             hand()
         }
+        .onChange(of: standing) { _, now in if let now { current = now } }
         .onChange(of: entered) { _, now in
             if now == 0 { return }
             if hasFailed { model.startOver() } else { model.load() }
@@ -125,6 +126,9 @@ struct HomePage: View {
         let cards = row.state == .failed ? [] : row.cards.map(\.id) + (model.whole(row) == nil ? [] : [Self.all])
         return Stops(row: row.id, cards: cards, retry: row.state == .failed || row.partial, grey: row.cards.isEmpty && (row.state == .waiting || row.state == .loading))
     }
+
+    /// The card the focus is on, as the last answer has it.
+    private var standing: Card? { last.flatMap { at in model.rows.first { $0.id == at.row }?.cards.first { $0.id == at.card } } }
 
     private var hasFailed: Bool { if case .failed = model.phase { true } else { false } }
 
@@ -385,14 +389,27 @@ private extension View {
 /// The picture behind the upper part of a page.
 struct Backdrop: View {
     let path: String?
+    @Environment(Session.self) private var session
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown: String?
+
     var body: some View {
         ZStack {
-            if let path { Artwork(path: path, side: 1920).id(path).transition(.opacity) }
+            if let shown { Artwork(path: shown, side: 1920).id(shown).transition(.opacity) }
         }
-        .animation(.easeInOut(duration: 0.35), value: path)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.35), value: shown)
         .frame(maxWidth: .infinity).frame(height: 300.dp).clipped()
         .overlay { LinearGradient(stops: [.init(color: Tone.bg.color, location: 0), .init(color: Tone.bg.color.opacity(0.85), location: 0.55), .init(color: Tone.bg.color.opacity(0.25), location: 0.8), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing) }
         .overlay { LinearGradient(colors: [.clear, Tone.bg.color.opacity(0.7), Tone.bg.color], startPoint: .top, endPoint: .bottom) }
+        .task(id: path) {
+            guard path != shown else { return }
+            if shown == nil || path.map({ Pictures.shared.ready($0, 1920, session.pictures) != nil }) == true {
+                shown = path
+                return
+            }
+            do { try await Task.sleep(for: HomeModel.rest) } catch { return }
+            shown = path
+        }
     }
 }
 

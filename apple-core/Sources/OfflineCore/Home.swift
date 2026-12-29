@@ -35,7 +35,8 @@ public final class HomeModel {
 
     /// Catalogues are asked for when the focus comes this near; the first ones at once.
     static let near = 3, firstCatalogues = 2, partialTries = 3
-    static let rest: Duration = .milliseconds(300), partialWait: Duration = .milliseconds(2500)
+    public nonisolated static let rest: Duration = .milliseconds(300)
+    static let partialWait: Duration = .milliseconds(2500)
     static let refreshWaits: [Duration] = [.seconds(3), .seconds(10), .seconds(30)]
     private static let names = ["resume": "home_continue", "favorites": "home_favorites", "tonight": "home_tonight", "because": "home_because_row",
                                 "episodes": "home_new_episodes", "completed": "home_ready_to_play", "recent": "home_recent"]
