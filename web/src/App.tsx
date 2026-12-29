@@ -4385,7 +4385,10 @@ export function App() {
   };
   const openPocketHere = (here: PocketHere, title: string, poster?: string) => {
     if (here.folder) {
-      openLocalSeriesAt(here.path, title);
+      if (here.episodes !== undefined) { openLocalSeriesAt(here.path, title); return; }
+      navigated.current = true;
+      goLocalFolder(here.path);
+      setView("library");
       return;
     }
     navigated.current = true;

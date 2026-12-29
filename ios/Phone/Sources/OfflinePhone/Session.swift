@@ -236,6 +236,7 @@ public enum ServerProbe: Equatable, Sendable {
         } else if Self.replaced(account, now) || now.isChild != account.isChild || now.seesCatalogue != account.seesCatalogue {
             account = now
             cancelCopies()
+            if sameOwner, now.isChild { keeper?.store.write("copy-lists", .null) }
             again(false)
         } else {
             if now != account { account = now }

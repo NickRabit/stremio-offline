@@ -666,7 +666,7 @@ describe("ListsPage", () => {
   });
 
   it("is read only in the pocket, on the overview and inside a list", async () => {
-    const own = list({ count: 1 });
+    const own = list({ count: 1, source: { kind: "trakt", syncedAt: "2026-12-29T17:40:00.000Z" } as ListSummary["source"] });
     vi.spyOn(api, "lists").mockResolvedValue({
       available: true, mdblist: true, tmdb: true, syncedAt: "2026-12-29T17:40:00.000Z", lists: [own],
     });
@@ -681,6 +681,8 @@ describe("ListsPage", () => {
     expect(host.querySelector(".browse-menu")).toBeNull();
     await open("Weekend");
 
+    expect(host.querySelector(".list-linked-status")).not.toBeNull();
+    expect(host.querySelector(".list-linked-status a")).toBeNull();
     expect(host.querySelector(".list-sort")).toBeNull();
     expect(host.querySelector(".list-detail-actions button")).toBeNull();
     expect(host.querySelector(".browse-menu")).toBeNull();

@@ -640,7 +640,7 @@ public final class PocketServer: @unchecked Sendable {
         let skip = max(0, query["skip"].flatMap(Int.init) ?? 0)
         let limit = pageLimit(query, most: 120)
         let items = kept.dropFirst(skip).prefix(limit).map { item -> JSON in
-            lookup.favorite(item).map { item.with("here", $0) } ?? item
+            lookup.dressed(item, lookup.favorite(item))
         }
         return ["items": .array(Array(items)), "total": .number(Double(kept.count)), "pending": false, "syncedAt": .string(at)]
     }
@@ -650,9 +650,11 @@ public final class PocketServer: @unchecked Sendable {
         guard let at = copy["at"].text, copy["lists"].list != nil else {
             return ["lists": [], "available": false, "mdblist": false, "tmdb": false]
         }
+        let lookup = PocketPlayable(store.ready)
         let lists = copy["lists"].items.compactMap { item -> JSON? in
-            guard let clean = PocketSnapshots.listSummary(item, store: store) else { return nil }
-            return clean.with("own", false).with("editable", false)
+            guard let clean = PocketSnapshots.listSummary(item, store: store), let id = clean["id"].text else { return nil }
+            let posters = copy["items"][id]["items"].items.lazy.compactMap { lookup.dressed($0, lookup.item($0))["poster"].text }.prefix(4)
+            return clean.with("editable", false).with("posters", .array(posters.map(JSON.string)))
         }
         return ["lists": .array(lists), "available": true, "mdblist": false, "tmdb": false, "syncedAt": .string(at)]
     }
@@ -664,11 +666,11 @@ public final class PocketServer: @unchecked Sendable {
               let saved = copy["items"][id].fields, let at = saved["at"]?.text, let rows = saved["items"]?.list else { return .missing }
         let lookup = PocketPlayable(store.ready)
         let all = rows.compactMap { PocketSnapshots.listItem($0, store: store) }.map { item -> JSON in
-            lookup.item(item).map { item.with("here", $0) } ?? item
+            lookup.dressed(item, lookup.item(item))
         }
         let offset = max(0, query["offset"].flatMap(Int.init) ?? 0)
         let limit = pageLimit(query, most: 200)
-        return .json(["list": clean.with("own", false).with("editable", false),
+        return .json(["list": clean.with("editable", false),
                       "items": .array(Array(all.dropFirst(offset).prefix(limit))), "total": .number(Double(all.count)),
                       "syncedAt": .string(at)])
     }

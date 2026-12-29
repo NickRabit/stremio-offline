@@ -11,6 +11,9 @@ public final class PocketStore: @unchecked Sendable {
     private var removed: [PocketTitle] = []
     /// When each title last ended, so that its credits stay one play even after the server has heard of it.
     private var endings: [String: String] = [:]
+    private var wipes = 0
+    /// Grows whenever everything of the account is deleted.
+    var wiped: Int { lock.withLock { wipes } }
     private var lists: [String: JSON] = [:]
     private let root: URL
     private let server: String
@@ -102,6 +105,7 @@ public final class PocketStore: @unchecked Sendable {
     public func removeAll() {
         lock.withLock {
             (known, lists, removed, endings) = ([], [:], [], [:])
+            wipes += 1
             try? FileManager.default.removeItem(at: folder)
         }
     }

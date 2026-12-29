@@ -62,8 +62,8 @@ final class PocketSnapshots: @unchecked Sendable {
             case .wait:
                 do { try await Task.sleep(for: .milliseconds(10)) } catch { return false }
             case .run(let ticket):
-                let turn = client.cookiesTurn
-                let result = await update(client, turn: turn, ticket: ticket)
+                let turn = client.cookiesTurn, wiped = store.wiped
+                let result = await update(client, turn: turn, ticket: ticket, wiped: wiped)
                 lock.withLock {
                     running = false
                     if ticket == generation, result != .stopped { last = now() }
@@ -74,7 +74,7 @@ final class PocketSnapshots: @unchecked Sendable {
         return false
     }
 
-    private func update(_ client: Client, turn: Int, ticket: Int) async -> Result {
+    private func update(_ client: Client, turn: Int, ticket: Int, wiped: Int) async -> Result {
         let favorites = await favorites(client, turn: turn, ticket: ticket)
         if case .unauthorized = favorites { return .unauthorized }
         if case .stopped = favorites { return .stopped }
@@ -82,7 +82,7 @@ final class PocketSnapshots: @unchecked Sendable {
         if case .ready(let value) = favorites { changes.append(("copy-favorites", value)) }
         if child {
             changes.append(("copy-lists", .null))
-            return commit(changes, client, turn, ticket) ? .complete : .stopped
+            return commit(changes, client, turn, ticket, wiped) ? .complete : .stopped
         }
         let lists = await lists(client, turn: turn, ticket: ticket)
         switch lists {
@@ -97,7 +97,7 @@ final class PocketSnapshots: @unchecked Sendable {
         case .keep:
             break
         }
-        return commit(changes, client, turn, ticket) ? .complete : .stopped
+        return commit(changes, client, turn, ticket, wiped) ? .complete : .stopped
     }
 
     private func favorites(_ client: Client, turn: Int, ticket: Int) async -> Copy {
@@ -128,7 +128,11 @@ final class PocketSnapshots: @unchecked Sendable {
                 }
                 count = total
                 let fresh = rows.filter { seen.insert(Self.favoriteKey($0)).inserted }
-                guard !fresh.isEmpty else { break }
+                // A page that brings nothing before the end is a cut answer, not the end.
+                guard !fresh.isEmpty else {
+                    if total == 0 { break }
+                    return .keep
+                }
                 items += fresh
                 offset += rows.count
                 if offset >= total { break }
@@ -233,7 +237,11 @@ final class PocketSnapshots: @unchecked Sendable {
                 }
                 count = total
                 let fresh = rows.filter { seen.insert(Self.itemKey($0)).inserted }
-                guard !fresh.isEmpty else { break }
+                // A page that brings nothing before the end is a cut answer, not the end.
+                guard !fresh.isEmpty else {
+                    if total == 0 { break }
+                    return .keep
+                }
                 items += fresh
                 offset += rows.count
                 if offset >= total { break }
@@ -254,12 +262,14 @@ final class PocketSnapshots: @unchecked Sendable {
         !Task.isCancelled && client.cookiesTurn == turn && lock.withLock { ticket == generation }
     }
 
-    private func commit(_ changes: [(String, JSON)], _ client: Client, _ turn: Int, _ ticket: Int) -> Bool {
+    private func commit(_ changes: [(String, JSON)], _ client: Client, _ turn: Int, _ ticket: Int, _ wiped: Int) -> Bool {
         lock.withLock {
-            guard !Task.isCancelled, ticket == generation, client.cookiesTurn == turn else { return false }
-            var done = true
-            for (name, value) in changes { done = store.write(name, value) && done }
-            return done
+            store.together {
+                guard !Task.isCancelled, ticket == generation, client.cookiesTurn == turn, store.wiped == wiped else { return false }
+                var done = true
+                for (name, value) in changes { done = store.write(name, value) && done }
+                return done
+            }
         }
     }
 
@@ -416,6 +426,19 @@ struct PocketPlayable {
         self.remoteShows = remoteShows
     }
 
+    /// A row with what can be played of it here, and with the device's own picture of that.
+    func dressed(_ row: JSON, _ here: JSON?) -> JSON {
+        guard let here, let path = here["path"].text else { return row }
+        var row = row.with("here", here)
+        let folder = here["folder"].isTrue
+        guard let title = folder ? shows[Self.key(path)]?.first : files[Self.key(path)] else { return row }
+        for name in ["poster", "wide"] where row[name].isNull {
+            let picture = folder ? title.showFolder?[name] ?? .null : title.item[name].isNull ? title.picture(name) : title.item[name]
+            if !picture.isNull { row = row.with(name, picture) }
+        }
+        return row
+    }
+
     func favorite(_ item: JSON) -> JSON? {
         switch item["kind"].string {
         case "library":
@@ -424,6 +447,7 @@ struct PocketPlayable {
                     return film(title)
                 }
                 if let group = shows[Self.key(path)] { return series(group) }
+                if item["itemKind"].string == "folder", let inside = folder(Self.key(path), film: item["title"]["type"].string == "movie") { return inside }
             }
             if let title = item["title"].fields, let type = title["type"]?.text, let id = title["id"]?.text {
                 return subject(type, id)
@@ -446,6 +470,13 @@ struct PocketPlayable {
         default:
             return nil
         }
+    }
+
+    /// A folder with one film is that film. Any other one, such as home videos, stays a folder.
+    private func folder(_ path: String, film isFilm: Bool) -> JSON? {
+        let inside = files.values.filter { $0.path.hasPrefix(path + "/") }.sorted { $0.path < $1.path }
+        guard let first = inside.first else { return nil }
+        return isFilm || inside.count == 1 ? film(first) : ["path": .string(path), "folder": true]
     }
 
     func item(_ item: JSON) -> JSON? {

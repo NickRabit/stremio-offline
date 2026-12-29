@@ -408,6 +408,69 @@ final class PocketSnapshotTests: XCTestCase {
         XCTAssertEqual(server.lines.filter { $0.hasPrefix("GET /api/favorites") }.count, 2)
     }
 
+    func testAPageThatBringsNothingBeforeTheEndKeepsTheOldCopies() async throws {
+        let server = FakeServer()
+        let client = makeClient(server)
+        store.write("copy-favorites", ["at": "2020-01-01T00:00:00.000Z", "items": [favorite("old", "Old")]])
+        store.write("copy-lists", ["at": "2020-01-01T00:00:00.000Z", "lists": [listSummary("lst_1", "List")],
+                                   "items": ["lst_1": ["at": "2020-01-01T00:00:00.000Z", "items": [listItem("movie", "old", "Old")]]]])
+        server.on("GET /api/favorites") { request in
+            self.reply(["items": (self.query(request, "skip") ?? 0) == 0 ? [self.favorite("tt1", "One")] : [], "total": 2, "pending": false])
+        }
+        server.on("GET /api/lists") { _ in self.reply(["lists": [self.listSummary("lst_1", "List")], "available": true, "mdblist": false, "tmdb": false]) }
+        server.on("GET /api/lists/lst_1") { _ in
+            self.reply(["list": self.listSummary("lst_1", "List"), "items": [self.listItem("movie", "tt1", "One")], "total": 2])
+        }
+        await PocketSnapshots(store, now: { [clock] in clock.now }).refresh(client, force: true)
+        XCTAssertEqual(store.read("copy-favorites")["items"].items.map { $0["id"] }, ["old"])
+        XCTAssertEqual(store.read("copy-lists")["items"]["lst_1"]["items"].items.map { $0["id"] }, ["old"])
+    }
+
+    func testDataDeletedDuringTheCopyingStayDeleted() async throws {
+        let server = FakeServer()
+        let client = makeClient(server)
+        server.on("GET /api/favorites") { _ in
+            self.store.removeAll()
+            return self.reply(["items": [self.favorite("tt1", "One")], "total": 1, "pending": false])
+        }
+        server.on("GET /api/lists") { _ in self.reply(["lists": [], "available": true, "mdblist": false, "tmdb": false]) }
+        await PocketSnapshots(store, now: { [clock] in clock.now }).refresh(client, force: true)
+        XCTAssertTrue(store.read("copy-favorites").isNull)
+        XCTAssertTrue(store.read("copy-lists").isNull)
+    }
+
+    func testAStarredFolderOpensTheFilmInItOrTheFolderItself() throws {
+        for name in ["Sintel (2010)/Sintel", "Trips/One", "Trips/Two"] {
+            var title = PocketTitle(path: name + ".mp4", addedAt: "2026-01-01T00:00:00.000Z")
+            title["trail"] = [["kind": "folder", "path": .string(String(name.split(separator: "/")[0]))], ["kind": "file", "path": .string(name + ".mp4")]]
+            title.state = .ready
+            _ = try store.prepare(title.id)
+            try Data([1]).write(to: store.file(title))
+            store.put(title)
+        }
+        let star = { (path: JSON) -> JSON in ["kind": "library", "itemKind": "folder", "path": path, "label": path] }
+        store.write("copy-favorites", ["at": "now", "items": [star("Sintel (2010)").with("title", ["type": "movie", "id": "tt1"]), star("Trips"), star("Trip")]])
+        XCTAssertEqual(read("/api/favorites")["items"].items.map { $0["here"] },
+                       [["path": "Sintel (2010)/Sintel.mp4", "folder": false], ["path": "Trips", "folder": true], .null])
+    }
+
+    func testASavedTitleHasTheDevicesOwnPicture() throws {
+        var film = try keep("Films/Film.mp4", type: "movie", id: "tt1")
+        var show = try keep("Shows/Show/S1E1.mp4", type: "series", id: "tt9", season: 1, episode: 1)
+        let pictures = [film, show].map { PocketServer.pictureAddress($0.id, 0) }
+        film["trail"] = .array(film.trail.map { $0["kind"].string == "file" ? $0.with("poster", .string(pictures[0])) : $0 })
+        show["trail"] = .array(show.trail.map { $0["kind"].string == "folder" ? $0.with("poster", .string(pictures[1])) : $0 })
+        store.put([film, show])
+        store.write("copy-favorites", ["at": "now", "items": [favorite("tt1", "Film"), favorite("missing", "Missing")]])
+        store.write("copy-lists", ["at": "now", "lists": [listSummary("lst_1", "List")],
+                                   "items": ["lst_1": ["at": "now", "items": [listItem("series", "tt9", "Show"), listItem("movie", "missing", "Missing")]]]])
+        XCTAssertEqual(read("/api/favorites")["items"].items.map { $0["poster"] }, [.string(pictures[0]), .null])
+        XCTAssertEqual(read("/api/lists/lst_1")["items"].items.map { $0["poster"] }, [.string(pictures[1]), .null])
+        XCTAssertEqual(read("/api/lists")["lists"].items[0]["posters"], [.string(pictures[1])])
+        XCTAssertEqual(read("/api/lists")["lists"].items[0]["own"], true, "an own list is not one somebody shared")
+        XCTAssertEqual(read("/api/lists")["lists"].items[0]["editable"], false)
+    }
+
     func testRemovingTheAccountsDataRemovesItsCopies() {
         store.write("copy-favorites", ["at": "now", "items": []])
         store.write("copy-lists", ["at": "now", "lists": [], "items": [:]])
@@ -439,6 +502,22 @@ final class PocketSnapshotTests: XCTestCase {
         pocket.copyFavoritesAndLists()
         try await Task.sleep(for: .milliseconds(30))
         XCTAssertTrue(server.lines.filter { $0.hasPrefix("GET /api/favorites") }.isEmpty)
+    }
+
+    @MainActor
+    func testAnAccountThatBecomesAChildsLosesTheCopyOfItsLists() async throws {
+        let server = FakeServer()
+        let client = makeClient(server)
+        server.on("GET /api/auth/me", ["id": "user_ada", "username": "ada", "child": true])
+        store.write("copy-favorites", ["at": "now", "items": []])
+        store.write("copy-lists", ["at": "now", "lists": [listSummary("lst_1", "List")], "items": [:]])
+        let keeper = PocketKeeper(client, store, carrier: IdleCarrier(), look: { _ in nil }, room: { 0 })
+        let session = Session(client, Account(["id": "user_ada", "username": "ada"]), phoneTexts(), keeper: keeper)
+
+        await session.readAccount()
+
+        XCTAssertTrue(store.read("copy-lists").isNull)
+        XCTAssertFalse(store.read("copy-favorites").isNull)
     }
 
     func testFavoritesFilterRunsBeforePagingAndHereMatchesEveryKindOfKeptTitle() throws {

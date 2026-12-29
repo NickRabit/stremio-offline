@@ -467,6 +467,7 @@ public protocol Choices {
     /// Another account's session is about to be stored. The app may be closed right after that,
     /// and the films of the account before must not open for it.
     public func leaving() {
+        cancelCopies()
         dropArrival()
         clearHeldActions()
         choices["pocket"] = nil
@@ -475,12 +476,18 @@ public protocol Choices {
 
     /// Another account's session has arrived.
     public func switched() {
+        cancelCopies()
         dropArrival()
         _ = step()
         place = .opening
         (choices["forget"], choices["pocket"], choices["offline-by-hand"]) = (nil, nil, nil)
         forgetPlaces()
         Task { [weak self] in await self?.open() }
+    }
+
+    private func cancelCopies() {
+        if case .inside(let session) = place { session.cancelCopies() }
+        arriving?.cancelCopies()
     }
 
     private func step() -> Int {

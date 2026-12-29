@@ -525,9 +525,11 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
           <small>{caption(current)}</small>
           <h2>{current.name}</h2>
           {current.source && <div className="list-linked-status">
-            <a className="scope-badge" href={current.source.url} target="_blank" rel="noreferrer">
-              {t(current.source.kind === "trakt" ? "lists.linkedTrakt" : "lists.linked")} <ExternalLink/>
-            </a>
+            {pocket
+              ? <span className="scope-badge">{t(current.source.kind === "trakt" ? "lists.linkedTrakt" : "lists.linked")}</span>
+              : <a className="scope-badge" href={current.source.url} target="_blank" rel="noreferrer">
+                {t(current.source.kind === "trakt" ? "lists.linkedTrakt" : "lists.linked")} <ExternalLink/>
+              </a>}
             <span>
               {current.source.error
                 ? current.source.kind === "trakt"
