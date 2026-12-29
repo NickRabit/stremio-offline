@@ -516,6 +516,7 @@ public protocol Choices {
     private func clearHeldActions() {
         pendingRestart = nil
         pendingRefusal = nil
+        refusing = false
     }
 
     private func client(_ address: Address) -> Client {
@@ -1052,7 +1053,7 @@ public protocol Choices {
             if pendingRefusal?.client === session.client { pendingRefusal = nil }
             refusing = false
             server = (session.client.address.base, info)
-            if session.pocket, session.keeper != nil { choices["pocket"] = owner(account) }
+            if session.keeper != nil { choices["pocket"] = owner(account) }
             if let turn = session.verifiedTurn, turn == session.client.cookiesTurn {
                 lastVerified = Verified(account: account, turn: turn, client: session.client)
             } else {

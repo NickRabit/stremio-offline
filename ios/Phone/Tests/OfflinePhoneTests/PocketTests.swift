@@ -37,6 +37,16 @@ final class PocketTests: XCTestCase {
         XCTAssertTrue(read("/api/progress").items.isEmpty)
     }
 
+    func testAPlacePutAsideKeepsTheTimeItWasSentAt() {
+        let earlier = PocketServer.stamp(clock.now.addingTimeInterval(-5)), later = PocketServer.stamp(clock.now.addingTimeInterval(60))
+        let body: JSON = ["key": "movie:tt9", "position": 600, "duration": 1200, "final": true]
+        _ = shelf("POST", "/api/progress", body.with("at", .string(earlier)))
+        _ = shelf("POST", "/api/progress", body.with("key", "movie:tt8").with("at", .string(later)))
+        let events = store.read("events").items
+        XCTAssertEqual(events.map { $0["at"].words }, [earlier, PocketServer.stamp(clock.now)])
+        XCTAssertTrue(events.allSatisfy { $0["body"]["at"].isNull })
+    }
+
     func testAnEndThatCouldNotBeWrittenIsWrittenTheNextTime() throws {
         try film("Films/One.mp4")
         let body: JSON = ["key": "file:Films/One.mp4", "path": "Films/One.mp4", "position": 99, "duration": 100, "final": true]

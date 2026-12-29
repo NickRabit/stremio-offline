@@ -318,9 +318,10 @@ const namedDevice = (stream: Stream): Stream => ({ ...stream, libraryName: t("do
 function putAside(payload: ProgressPayload): [(() => Promise<unknown>)?, ((error: unknown) => boolean)?] {
   const body = JSON.stringify(payload);
   if (!payload.final || !deviceAnswers() || forDevice("/api/progress", body)) return [];
+  const at = new Date().toISOString();
   return [
-    () => askDevice("/api/progress", { method: "POST", body }),
-    (error) => !(error instanceof ApiError) || error.status === 0 || error.status === 408 || error.status >= 500,
+    () => askDevice("/api/progress", { method: "POST", body: JSON.stringify({ ...payload, at }) }),
+    (error) => !(error instanceof ApiError) || error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500,
   ];
 }
 

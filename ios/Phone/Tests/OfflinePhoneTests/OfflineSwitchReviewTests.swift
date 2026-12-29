@@ -388,6 +388,25 @@ import XCTest
         server.on("GET /api/auth/me", ["id": "1", "username": "Ada"])
     }
 
+    func testAnAccountTheServerKnowsAgainKeepsItsFilms() async throws {
+        let (made, choices, original, pocketStore) = try await serverDevice()
+        try addFilm(to: pocketStore)
+        made.held(true)
+        original.doubted()
+        server.fail("GET /api/status")
+        _ = await original.readServer()
+        server.on("GET /api/status", ["status": "ok", "version": "1"])
+        server.on("GET /api/auth/me", ["id": "2", "username": "Eve"])
+        _ = await original.readServer()
+        XCTAssertNil(choices["pocket"])
+        server.on("GET /api/auth/me", ["id": "1", "username": "Ada"])
+        server.fail("GET /api/status")
+        _ = await original.readServer()
+        server.on("GET /api/status", ["status": "ok", "version": "1"])
+        _ = await original.readServer()
+        XCTAssertEqual(choices["pocket"], "1")
+    }
+
     func testTheLastRemovedFilmDoesNotShutTheWayBack() async throws {
         let (made, device) = try await handDevice()
         device.keeper?.store.removeAll()

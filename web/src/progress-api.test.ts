@@ -82,7 +82,7 @@ describe("progress saves and leaving", () => {
       api.saveProgressOnUnload(last);
       await waitForProgressSaves();
       expect(postMessage.mock.calls.map(([asked]) => [asked.method, asked.address, JSON.parse(asked.body!)]))
-        .toEqual([["POST", "/api/progress", last], ["POST", "/api/progress", last]]);
+        .toEqual(Array(2).fill(["POST", "/api/progress", { ...last, at: expect.stringMatching(/^\d{4}-.*Z$/) }]));
     });
 
     it("leaves it with the app once when the answer does not come in time", async () => {

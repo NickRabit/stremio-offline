@@ -73,6 +73,9 @@ public final class PocketStore: @unchecked Sendable {
         }
     }
 
+    /// Several steps nobody else comes between.
+    func together<Answer>(_ steps: () -> Answer) -> Answer { lock.withLock(steps) }
+
     /// Notes that a title ended, or that it plays again; answers the end noted before.
     @discardableResult func ends(_ key: String, at: String?) -> String? {
         lock.withLock {

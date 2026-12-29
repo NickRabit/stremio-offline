@@ -415,7 +415,10 @@ public final class PocketServer: @unchecked Sendable {
         let done = duration > 0 && position / duration > PocketServer.done
         // The very beginning says nothing, as on the server.
         guard done || duration <= 0 || position >= 30 else { return true }
-        let spoken = store.spoken(asked), key = spoken?.title.progressKey ?? asked, at = time
+        let spoken = store.spoken(asked), key = spoken?.title.progressKey ?? asked
+        // A place the server's page put aside happened when that page first sent it.
+        let sent = said["at"].text.flatMap(Self.date).map(Self.stamp)
+        let at = min(sent ?? time, time), said = said.with("at", .null)
         // A removed film has no place here any more, nor has one that the server's page played, but the server learns where it ended.
         let left = spoken?.gone != false && !store.titles.contains { $0.progressKey == key }
         // What the server must hear is written first: the app can be closed between the two.
@@ -454,22 +457,24 @@ public final class PocketServer: @unchecked Sendable {
         let position = body["position"].double ?? 0, duration = body["duration"].double ?? 0
         let finished = kind == "progress" && duration > 0 && position / duration > PocketServer.done
         let recent = Self.stamp(now().addingTimeInterval(-max(duration, 60)))
-        let before = kind == "progress" ? store.ends(key, at: finished ? at : nil) : nil
-        let told = finished && (before ?? "") > recent
-        let stored = store.change("events") { events in
-            let mine = { (event: JSON) in event["key"].string == key && event["kind"].string == "progress" }
-            // The credits report the same play again and again. A place in between belongs to a new one.
-            let last = events.items.last(where: mine), same = finished && last?["finished"].isTrue == true && (last?["at"].words ?? "") > recent
-            // The first word about the end keeps its name and time, or a lost answer would make it two plays.
-            if told || same { return events }
-            let kept = events.items.filter { event in
-                kind != "progress" || !mine(event) || event["finished"].isTrue
+        return store.together {
+            let before = kind == "progress" ? store.ends(key, at: finished ? at : nil) : nil
+            let told = finished && (before ?? "") > recent
+            let stored = store.change("events") { events in
+                let mine = { (event: JSON) in event["key"].string == key && event["kind"].string == "progress" }
+                // The credits report the same play again and again. A place in between belongs to a new one.
+                let last = events.items.last(where: mine), same = finished && last?["finished"].isTrue == true && (last?["at"].words ?? "") > recent
+                // The first word about the end keeps its name and time, or a lost answer would make it two plays.
+                if told || same { return events }
+                let kept = events.items.filter { event in
+                    kind != "progress" || !mine(event) || event["finished"].isTrue
+                }
+                return .array(kept + [["id": .string(UUID().uuidString), "kind": .string(kind), "key": .string(key), "at": .string(at), "body": body,
+                                       "finished": .bool(finished)]])
             }
-            return .array(kept + [["id": .string(UUID().uuidString), "kind": .string(kind), "key": .string(key), "at": .string(at), "body": body,
-                                   "finished": .bool(finished)]])
+            if !stored, kind == "progress" { store.ends(key, at: before) }
+            return stored
         }
-        if !stored, kind == "progress" { store.ends(key, at: before) }
-        return stored
     }
 
     private func titles(_ type: String, _ id: String) -> [PocketTitle] {
