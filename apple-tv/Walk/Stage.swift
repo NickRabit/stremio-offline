@@ -44,6 +44,7 @@ final class Stage: @unchecked Sendable {
     private var startupError: Error?
     private var stateRows: [Row] = []
     private var stateHomeWorks = true
+    private var others: [String: @Sendable (String) -> Any] = [:]
     private var pending: [Pending] = []
     private var holds: Set<String> = []
     private var requests: [String] = []
@@ -141,6 +142,13 @@ final class Stage: @unchecked Sendable {
         }
     }
 
+    /// What a path of the server answers, by its query. It goes before the answers the stage has of its own.
+    func answer(_ path: String, _ made: @escaping @Sendable (_ query: String) -> Any) {
+        condition.lock()
+        others[path] = made
+        condition.unlock()
+    }
+
     func hold(_ part: String) {
         condition.lock()
         holds.insert(part)
@@ -166,6 +174,13 @@ final class Stage: @unchecked Sendable {
         for item in ready {
             send(answer(item.request, rows: rows, homeWorks: works), on: item.connection)
         }
+    }
+
+    /// Every request so far whose decoded path and query contains `part`, in their order.
+    func asked(_ part: String) -> [String] {
+        condition.lock()
+        defer { condition.unlock() }
+        return requests.filter { matches($0, part) }
     }
 
     func count(_ part: String) -> Int {
@@ -263,6 +278,10 @@ final class Stage: @unchecked Sendable {
 
     private func answer(_ request: Request, rows: [Row], homeWorks: Bool) -> Response {
         guard request.method == "GET" else { return missing }
+        condition.lock()
+        let other = others[request.path]
+        condition.unlock()
+        if let other { return json(other(request.query)) }
         if request.path == "/api/home", !homeWorks { return json(["error": "away"], status: 503) }
 
         switch request.path {
@@ -298,7 +317,10 @@ final class Stage: @unchecked Sendable {
             return json(["id": id, "type": "movie", "name": name, "description": "About \(name)"])
         }
         if suffix(of: request.path, after: "/api/stream-sources/movie/") != nil { return json([]) }
-        if let number = pictureNumber(of: request.path) { return picture(number) }
+        // As large as the real ones, for what counts and weighs pictures.
+        for (prefix, size) in [("/picture/", CGSize(width: 40, height: 60)), ("/poster/", CGSize(width: 500, height: 750)), ("/wide/", CGSize(width: 1920, height: 1080))] {
+            if let number = pictureNumber(of: request.path, prefix) { return picture(number, size) }
+        }
         return missing
     }
 
@@ -341,9 +363,9 @@ final class Stage: @unchecked Sendable {
                 "poster": picture, "wide": picture]
     }
 
-    private func pictureNumber(of path: String) -> Int? {
-        guard path.hasPrefix("/picture/"), path.hasSuffix(".png") else { return nil }
-        let number = path.dropFirst("/picture/".count).dropLast(".png".count)
+    private func pictureNumber(of path: String, _ prefix: String) -> Int? {
+        guard path.hasPrefix(prefix), path.hasSuffix(".png") else { return nil }
+        let number = path.dropFirst(prefix.count).dropLast(".png".count)
         guard !number.isEmpty, number.allSatisfy({ $0 >= "0" && $0 <= "9" }) else { return nil }
         return Int(number)
     }
@@ -357,13 +379,13 @@ final class Stage: @unchecked Sendable {
         return Response(status: status, type: "application/json", body: body)
     }
 
-    private func picture(_ number: Int) -> Response {
+    private func picture(_ number: Int, _ size: CGSize) -> Response {
         let hue = CGFloat(number % 360) / 360
         let colour = UIColor(hue: hue, saturation: 0.6, brightness: 0.85, alpha: 1)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
         format.opaque = true
-        let bounds = CGRect(x: 0, y: 0, width: 40, height: 60)
+        let bounds = CGRect(origin: .zero, size: size)
         let image = UIGraphicsImageRenderer(size: bounds.size, format: format).image { context in
             colour.setFill()
             context.fill(bounds)
