@@ -13,6 +13,7 @@ import { browserDrm, drmFor, offerOnline } from "./online-playback";
 import { tellApp, type CatalogueKeepRequest, type KeepRemote, type KeepSource } from "./embedded";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
 import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
+import { trackProgressSave } from "./progress-wait";
 
 const ONLINE_SESSION = "online:";
 /** Where one playback is kept alive and ended. An online film has its own place on the server. */
@@ -789,14 +790,19 @@ export const api = {
   saveProgressOnUnload: (payload: ProgressPayload) => {
     if (childBlocks("POST", "/api/progress")) return;
     const body = JSON.stringify(payload);
-    if (forDevice("/api/progress", body)) { void askDevice("/api/progress", { method: "POST", body }).catch(() => undefined); return; }
-    void fetch("/api/progress", {
-      method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body,
-    }).catch(() => undefined);
+    const save = forDevice("/api/progress", body)
+      ? askDevice("/api/progress", { method: "POST", body })
+      : fetch("/api/progress", {
+        method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body,
+      });
+    trackProgressSave(save);
   },
   progressOf: (key: string, signal?: AbortSignal) => request<ProgressEntry | null>(`/api/progress/${encodeURIComponent(key)}`, { signal }),
-  saveProgress: (payload: ProgressPayload) =>
-    reported(request<void>("/api/progress", { method: "POST", headers: partyHeader(), body: JSON.stringify(payload) })),
+  saveProgress: (payload: ProgressPayload) => {
+    const save = reported(request<void>("/api/progress", { method: "POST", headers: partyHeader(), body: JSON.stringify(payload) }));
+    trackProgressSave(save);
+    return save;
+  },
   clearProgress: () => request<void>("/api/progress", { method: "DELETE" }),
   watchedTitle: (type: "movie" | "series", id: string) =>
     request<WatchedTitleAnswer>(`/api/watched/title/${type}/${encodeURIComponent(id)}`),

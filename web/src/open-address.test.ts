@@ -21,6 +21,44 @@ describe("readOpenAddress", () => {
     expect(readOpenAddress("?open=avatar")).toEqual({ kind: "avatar" });
   });
 
+  it("reads the list and filter a page opens with", () => {
+    expect(readOpenAddress("?open=lists&list=lst%20one")).toEqual({ kind: "view", view: "lists", list: "lst one" });
+    expect(readOpenAddress("?open=resume&filter=movie")).toEqual({ kind: "view", view: "resume", filter: "movie" });
+    expect(readOpenAddress("?open=resume&filter=movies")).toEqual({ kind: "view", view: "resume", filter: "movies" });
+    expect(readOpenAddress("?open=favorites&filter=series")).toEqual({ kind: "view", view: "favorites", filter: "series" });
+    expect(readOpenAddress("?open=favorites&filter=all")).toEqual({ kind: "view", view: "favorites", filter: "all" });
+  });
+
+  it("reads the page and its selection under a detail", () => {
+    expect(readOpenAddress("?open=title&type=series&id=tt1&season=2&episode=3&under=lists&list=lst%201")).toEqual({
+      kind: "title", type: "series", id: "tt1", season: 2, episode: 3, under: "lists", list: "lst 1",
+    });
+    expect(readOpenAddress("?open=file&path=%2Ffilms%2FHeat.mkv&under=favorites&filter=movies")).toEqual({
+      kind: "file", path: "/films/Heat.mkv", under: "favorites", filter: "movies",
+    });
+    expect(readOpenAddress("?open=folder&path=Shows&under=resume&filter=series")).toEqual({
+      kind: "folder", path: "Shows", under: "resume", filter: "series",
+    });
+    expect(readOpenAddress("?open=item&library=l&item=i&under=home")).toEqual({
+      kind: "item", libraryId: "l", itemId: "i", under: "home",
+    });
+    expect(readOpenAddress("?open=item&library=l&item=i&under=resume&filter=movie")).toEqual({
+      kind: "item", libraryId: "l", itemId: "i", under: "resume", filter: "movie",
+    });
+  });
+
+  it("leaves out unknown selections while keeping the rest of the address", () => {
+    expect(readOpenAddress("?open=lists&list=")).toEqual({ kind: "view", view: "lists" });
+    expect(readOpenAddress("?open=resume&filter=documentary")).toEqual({ kind: "view", view: "resume" });
+    expect(readOpenAddress("?open=favorites&filter=movie")).toEqual({ kind: "view", view: "favorites" });
+    expect(readOpenAddress("?open=title&type=movie&id=tt1&under=missing&list=one&filter=documentary")).toEqual({
+      kind: "title", type: "movie", id: "tt1", list: "one",
+    });
+    expect(readOpenAddress("?open=folder&path=Shows&under=elsewhere&filter=movies")).toEqual({
+      kind: "folder", path: "Shows", filter: "movies",
+    });
+  });
+
   it("reads titles with or without an episode", () => {
     expect(readOpenAddress("?open=title&type=movie&id=tt1")).toEqual({
       kind: "title", type: "movie", id: "tt1",
@@ -90,6 +128,11 @@ describe("withoutOpenAddress", () => {
     expect(withoutOpenAddress(url)).toBe(
       "https://example.test/page?keep=a%20b&plus=%2B&many=one&many=two#section?open=keep",
     );
+  });
+
+  it("removes the page and selection under a detail too", () => {
+    expect(withoutOpenAddress("/page?keep=1&open=title&type=movie&id=t&under=lists&list=l&filter=movies#place"))
+      .toBe("/page?keep=1#place");
   });
 
   it("does nothing when open is absent", () => {

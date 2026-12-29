@@ -91,6 +91,11 @@ export type AppMessage = {
   /** `keep` leaves here what is ready. */
   type: "tripOff";
   keep: boolean;
+} | {
+  type: "place";
+  place: PagePlace;
+} | {
+  type: "placed";
 };
 
 /** What the app's own bars show, all of it decided here. */
@@ -107,6 +112,22 @@ export type AppFrame = {
 
 /** What lies over the whole page, the strongest first. */
 export type Cover = "player" | "dialog" | "question";
+
+export type PagePlace = {
+  view: View;
+  list?: string;
+  filter?: "all" | "movie" | "movies" | "series";
+  title?: { type: "movie" | "series"; id: string; season?: number; episode?: number };
+  file?: string;
+  folder?: string;
+  item?: { library: string; item: string };
+};
+
+declare global {
+  interface Window {
+    stremioOfflineLeave?: () => Promise<{ busy: boolean }>;
+  }
+}
 
 type WebKitWindow = Window & {
   webkit?: {
@@ -175,6 +196,21 @@ export function useAppFrame(frame: AppFrame | null): void {
     watch.observe(bar);
     return () => watch.disconnect();
   }, [shown]);
+}
+
+export function useAppPlace(place: PagePlace | null, session: string): void {
+  const said = useRef("");
+  const words = place && insideApp() ? JSON.stringify(place) : "";
+  useEffect(() => {
+    if (!words) {
+      said.current = "";
+      return;
+    }
+    const now = `${session}\u0000${words}`;
+    if (now === said.current) return;
+    said.current = now;
+    tellApp({ type: "place", place: JSON.parse(words) as PagePlace });
+  }, [session, words]);
 }
 
 /** The part of the window that no bar of the app covers. In a browser a menu may lie over the bars. */

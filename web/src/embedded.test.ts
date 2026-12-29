@@ -1,13 +1,26 @@
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { insideApp, coverInApp, tellApp, type AppMessage } from "./embedded";
+import { insideApp, coverInApp, tellApp, useAppPlace, type AppMessage, type PagePlace } from "./embedded";
 
 const message: AppMessage = { type: "session", account: "alice" };
 const viewMessage: AppMessage = { type: "frame", view: "library", downloads: 1, following: 0, collapsed: false, scale: 1 };
+let host: HTMLDivElement | undefined;
+let root: Root | undefined;
 
 afterEach(() => {
+  if (root) act(() => root!.unmount());
+  host?.remove();
+  root = undefined;
+  host = undefined;
   Reflect.deleteProperty(window, "webkit");
   vi.unstubAllGlobals();
 });
+
+function Place({ place, session }: { place: PagePlace | null; session: string }) {
+  useAppPlace(place, session);
+  return null;
+}
 
 describe("embedded app bridge", () => {
   it.each([
@@ -66,5 +79,38 @@ describe("embedded app bridge", () => {
     dialog();
     question();
     expect(said()).toEqual(["question", "player", "dialog", "question", null]);
+  });
+
+  it("sends a place only when it changes, and starts again for another session", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    const postMessage = vi.fn();
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage } } } });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    const place: PagePlace = { view: "resume", filter: "movies" };
+    await act(async () => { root!.render(createElement(Place, { place, session: "alice" })); });
+    await act(async () => { root!.render(createElement(Place, { place: { ...place }, session: "alice" })); });
+    expect(postMessage.mock.calls.map(([message]) => message)).toEqual([{ type: "place", place }]);
+    await act(async () => { root!.render(createElement(Place, { place: { view: "favorites", filter: "series" }, session: "alice" })); });
+    await act(async () => { root!.render(createElement(Place, { place: { view: "favorites", filter: "series" }, session: "alice:new" })); });
+    expect(postMessage.mock.calls.map(([message]) => message)).toEqual([
+      { type: "place", place },
+      { type: "place", place: { view: "favorites", filter: "series" } },
+      { type: "place", place: { view: "favorites", filter: "series" } },
+    ]);
+  });
+
+  it("sends no place in a browser", async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 Safari/605.1.15" });
+    const postMessage = vi.fn();
+    Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage } } } });
+    host = document.createElement("div");
+    document.body.appendChild(host);
+    root = createRoot(host);
+    await act(async () => { root!.render(createElement(Place, { place: { view: "home" }, session: "alice" })); });
+    expect(postMessage).not.toHaveBeenCalled();
   });
 });
