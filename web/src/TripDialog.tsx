@@ -62,7 +62,8 @@ export function TripDialog({ trip, profiles, preferredProfileId, onClose }: {
   const minutes = packed.minutes + units.reduce((sum, unit) => sum + unit.minutes, 0);
   const size = packed.bytes + units.reduce((sum, unit) => sum + unit.bytes, 0);
   const short = !mine && minutes < wantedMinutes && units.length < rows.reduce((sum, row) => sum + row.units.length, 0);
-  const sum = t("trip.sum", { time: tripTimeOf(minutes, units.some((unit) => unit.vague)), size: sizeText(size) });
+  const time = tripTimeOf(minutes, units.some((unit) => unit.vague));
+  const sum = size ? t("trip.sum", { time, size: sizeText(size) }) : `${time}.`;
   const take = (key: string, count: number) => setMine(new Map(choice).set(key, count));
   const title = t(trip ? "trip.change" : "trip.pack");
   const save = () => {
