@@ -24,6 +24,9 @@ import { OverviewCard } from "./OverviewCard";
 import { askConfirm } from "./confirm-dialog";
 import { localeTag, t, useI18n } from "./i18n";
 import { PosterMosaic, TileArt } from "./TileArt";
+import { usePocket } from "./pocket";
+import { PocketLaterAction } from "./PocketLater";
+import { pocketLaterState } from "./pocket-later";
 import { episodesHere, PocketCopyNotice } from "./PocketPages";
 import type { ListItemView, ListSort, ListSummary, SourceProfile, TileShape } from "./types";
 import { TileMenu } from "./tile-menu";
@@ -63,6 +66,7 @@ const itemKey = (item: Pick<ListItemView, "type" | "id">) => `${item.type}:${ite
 export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered = false, sourceProfiles = null, preferredProfileId, openList, onOpenList }: ListsPageProps) {
   const { locale } = useI18n();
   const pocket = useChildMode().pocket === true;
+  const kept = usePocket();
   const [overview, setOverview] = useState<{
     lists: ListSummary[];
     available: boolean;
@@ -571,30 +575,41 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
           : <div className={`browse-grid favorites-grid lists-items-grid tile-shape-${shape}`}>
             {items.map((item, index) => {
               const menu = menuFor === itemKey(item);
-              const unavailable = pocket && !item.here;
+              const later = pocket ? pocketLaterState(kept, item) : undefined;
+              const here = later?.here ?? item.here;
+              const unavailable = pocket && !here;
               const caption = !pocket
                 ? item.year ?? ""
-                : !item.here
-                  ? t("pocket.notSaved")
-                  : [item.year ?? "", episodesHere(item.here)].filter(Boolean).join(" · ");
+                : !here
+                  ? t(later?.waiting ? "pocket.waitsForServer" : "pocket.notSaved")
+                  : [item.year ?? "", episodesHere(here)].filter(Boolean).join(" · ");
+              const opened = here && here !== item.here ? { ...item, here } : item;
+              const actions = !pocket
+                ? current.own && current.editable ? {
+                    label: t("home.menu", { title: item.name }),
+                    open: menu,
+                    onToggle: () => setMenuFor(menu ? null : itemKey(item)),
+                    children: <>
+                      {!current.source && current.sort === "manual" && <>
+                        <button type="button" disabled={index <= 0 || moving !== null} onClick={() => void move(item, -1)}><ChevronDown className="list-move-up-icon"/>{t("lists.moveUp")}</button>
+                        <button type="button" disabled={index >= items.length - 1 || moving !== null} onClick={() => void move(item, 1)}><ChevronDown/>{t("lists.moveDown")}</button>
+                      </>}
+                      <button type="button" className="danger" disabled={moving !== null} onClick={() => void remove(item)}><Trash2/>{t("lists.remove")}</button>
+                    </>,
+                  } : undefined
+                : later?.request && !here ? {
+                    label: t("home.menu", { title: item.name }),
+                    open: menu,
+                    onToggle: () => setMenuFor(menu ? null : itemKey(item)),
+                    children: <PocketLaterAction later={later} onDone={() => setMenuFor(null)}/>,
+                  } : undefined;
               return <OverviewCard key={itemKey(item)} className={`list-title-tile${unavailable ? " pocket-unsaved" : ""}`} open={
                 <button type="button" className="browse-open" aria-disabled={unavailable ? "true" : undefined}
-                  onClick={unavailable ? undefined : () => onOpenTitle(item)}>
+                  onClick={unavailable ? undefined : () => onOpenTitle(opened)}>
                   <span className="browse-art"><TileArt shape={shape} poster={item.poster} fallback={<ListVideo/>}/></span>
                   <strong>{item.name}</strong>
                   <small>{caption}</small>
-                </button>} menu={!pocket && current.own && current.editable ? {
-                  label: t("home.menu", { title: item.name }),
-                  open: menu,
-                  onToggle: () => setMenuFor(menu ? null : itemKey(item)),
-                  children: <>
-                    {!current.source && current.sort === "manual" && <>
-                      <button type="button" disabled={index <= 0 || moving !== null} onClick={() => void move(item, -1)}><ChevronDown className="list-move-up-icon"/>{t("lists.moveUp")}</button>
-                      <button type="button" disabled={index >= items.length - 1 || moving !== null} onClick={() => void move(item, 1)}><ChevronDown/>{t("lists.moveDown")}</button>
-                    </>}
-                    <button type="button" className="danger" disabled={moving !== null} onClick={() => void remove(item)}><Trash2/>{t("lists.remove")}</button>
-                  </>,
-                } : undefined}/>;
+                </button>} menu={actions}/>;
             })}
           </div>}
         {items.length < total && <div className="load-more" ref={loadMoreRef}>
