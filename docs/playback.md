@@ -546,7 +546,7 @@ shows subtitles by its own settings. Another source of the same film, or the
 next episode, is another file, and the player asks again; so it does when an
 addon gives the same file a new address each time. To take it back, turn off
 **I understand this sound** in the player's settings, under **Sound**. Subtitles
-you picked yourself are left alone. New in 0.9.27.
+you picked yourself are left alone. New in 0.9.28.
 
 In the source list, language is guessed from the title the addon sent. The
 selected source also shows the real languages found by probing the file.

@@ -72,7 +72,7 @@ extension Client {
 extension Source {
     /// A debrid service would start a download only to look inside.
     var canBeInspected: Bool {
-        kind == .addon && provider.isEmpty
+        kind == .addon && provider.isEmpty && !isOnline
             && ![raw["name"], raw["title"]].contains { $0.string?.match(#"\[(?:RD|AD|PM|DL|TB|ED|OC|PD|DLS)\b[^\]]*(?:download|⏳)[^\]]*\]"#) != nil }
     }
 

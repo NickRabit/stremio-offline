@@ -250,7 +250,7 @@ extension Client {
     public func localSources(_ kind: String, _ id: String) async throws -> [JSON] { try await json("/api/local-streams" + at(kind, id), timeout: 60).items }
     public func addonsWith(_ kind: String, _ id: String) async throws -> [JSON] { try await json("/api/stream-sources" + at(kind, id), timeout: 30).items }
     public func addonSources(_ kind: String, _ id: String, addon: String) async throws -> [JSON] {
-        try await addonList("/api/streams" + at(kind, id) + query(["addon": addon]), timeout: 60).items
+        Online.offer(try await addonList("/api/streams" + at(kind, id) + query(["addon": addon]), timeout: 60).items, protected: protectedPlayback)
     }
     public func sourceProfiles() async throws -> [JSON] {
         do { return try await json("/api/source-profiles")["profiles"].items } catch let error as ApiError where error.status == 403 { return [] }
@@ -298,7 +298,8 @@ extension Client {
     /// `subtitles` are ids of addon subtitles; the answer maps each to the id this playback must use.
     /// `more` names languages and a quality; what it leaves out the account decides.
     public func play(_ source: String, _ capabilities: JSON, at start: Double, subtitles: [String] = [], _ more: [String: JSON] = [:]) async throws -> JSON {
-        try await json("/api/playback", .object(["sourceId": .string(source), "capabilities": capabilities, "time": .number(start),
+        if let online = Online.id(source) { return try await startOnline(online) }
+        return try await json("/api/playback", .object(["sourceId": .string(source), "capabilities": capabilities, "time": .number(start),
                                                  "subtitleIds": .array(subtitles.prefix(50).map { .string($0) })].merging(more) { $1 }), timeout: 90)
     }
     public func seek(_ playback: String, _ time: Double) async throws -> JSON { try await json("/api/playback" + at(playback, "seek"), ["time": .number(time)], timeout: 90) }
@@ -316,8 +317,9 @@ extension Client {
         try await json("/api/playback" + at(playback, "sidecar", "seek"), ["position": .number(time), "seekId": .number(Double(number))])
     }
     public func conversion(_ playback: String) async throws -> String { try await json("/api/playback" + at(playback, "status"), timeout: 10)["conversion"].string ?? "" }
-    public func ping(_ playback: String, paused: Bool) async throws { _ = try await json("/api/playback" + at(playback, "ping"), ["paused": .bool(paused)], timeout: 10) }
-    public func stop(_ playback: String) async throws { _ = try await json("/api/playback" + at(playback), method: "DELETE", timeout: 10) }
+    private func place(_ playback: String, _ rest: String...) -> String { (Online.id(playback).map { "/api/online" + at($0) } ?? "/api/playback" + at(playback)) + rest.map { at($0) }.joined() }
+    public func ping(_ playback: String, paused: Bool) async throws { _ = try await json(place(playback, "ping"), ["paused": .bool(paused)], timeout: 10) }
+    public func stop(_ playback: String) async throws { _ = try await json(place(playback), method: "DELETE", timeout: 10) }
     public func subtitles(_ kind: String, _ id: String) async throws -> [JSON] { try await json("/api/subtitles" + at(kind, id)).items }
     public func subtitle(_ id: String, language: String?) async throws -> String {
         String(decoding: try await data("/api/subtitle" + at(id) + query(["lang": language])), as: UTF8.self)

@@ -74,9 +74,11 @@ public final class Client: @unchecked Sendable {
     /// The party what is watched from now on belongs to: the server records it from one device of an account.
     private var party: String?
     private var partyReports = 0
+    /// This device plays protected films with its own FairPlay.
+    let protectedPlayback: Bool
 
-    public init(_ address: Address, transport: Transport, store: SessionStore? = nil, device: DeviceChoices = DeviceChoices()) {
-        (self.address, self.transport, self.store, self.device) = (address, transport, store, device)
+    public init(_ address: Address, transport: Transport, store: SessionStore? = nil, device: DeviceChoices = DeviceChoices(), protectedPlayback: Bool = false) {
+        (self.address, self.transport, self.store, self.device, self.protectedPlayback) = (address, transport, store, device, protectedPlayback)
         cookies = store?.load(address.base) ?? [:]
     }
 
@@ -101,7 +103,7 @@ public final class Client: @unchecked Sendable {
 
     /// A separate client for one sign-in; its cookies count only once `adopt` takes them.
     public func staged(includeSession: Bool = true) -> Client {
-        let other = Client(address, transport: transport, device: device)
+        let other = Client(address, transport: transport, device: device, protectedPlayback: protectedPlayback)
         other.cookies = lock.withLock { cookies }.filter { includeSession || $0.key == Self.deviceCookie }
         return other
     }
@@ -179,6 +181,14 @@ public final class Client: @unchecked Sendable {
         try await reply(path, body, method: method, timeout: timeout, turn: turn, party: party).body
     }
 
+    /// Sends and brings back bytes only the player understands.
+    func exchange(_ path: String, _ body: Data) async throws -> Data {
+        var (request, asked) = try asked(path, nil, method: "POST", timeout: 20)
+        request.httpBody = body
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        return try await answer(to: request, path, asked).body
+    }
+
     func report(for party: String?) { lock.withLock { self.party = party } }
 
     /// Sends what was watched, for the party when there is one.
@@ -217,6 +227,10 @@ public final class Client: @unchecked Sendable {
 
     private func reply(_ path: String, _ body: JSON? = nil, method: String? = nil, timeout: TimeInterval = 20, allowed: Set<Int> = [], readingBody: Bool = true, turn: Int? = nil, party: String? = nil) async throws -> Reply {
         let (request, asked) = try asked(path, body, method: method, timeout: timeout, turn: turn, party: party)
+        return try await answer(to: request, path, asked, allowed, readingBody: readingBody)
+    }
+
+    private func answer(to request: URLRequest, _ path: String, _ asked: Int, _ allowed: Set<Int> = [], readingBody: Bool = true) async throws -> Reply {
         let reply: Reply
         do {
             reply = try await transport.send(request, readingBody: readingBody)
@@ -295,7 +309,7 @@ public final class Client: @unchecked Sendable {
         account addons api at auth avatar browse by-meta bulk bundle cancel catalog catalogs client client-log clock code command
         connect containing delay device downloads episodes escalate everywhere extras favorites film-series filter fit follows forget history
         home inspect intro-segments items join key languages layout libraries library limit list lists live local-streams login logout me
-        member members meta movie next page pair parties password person personal pin ping playback playing poll position prepare presets
+        member members meta movie next online page pair parties password person personal pin ping playback playing poll position prepare presets
         preview profiles progress ratings receiver remote-libraries reply resume retry rows run search searchable season seasons seek series settings
         shuffle sidecar source source-profiles sources start state status stream-sources streams subtitle subtitle-sync subtitles switch sync timing title
         title-status track trackers trakt two-factor setup enable watched watchlist

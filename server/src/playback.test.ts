@@ -2121,6 +2121,7 @@ test("a film whose sound the viewer said they understand starts without subtitle
     assert.equal((await start([0], { audioLanguage })).subtitleTrack, null, `understood with the audio language ${audioLanguage}`);
   }
   assert.equal((await start([0], { subtitleAsked: true })).subtitleTrack, 0, "a television brings back what its viewer was reading");
+  manager.spawnAt = async () => "/hls";
   const browser = await manager.start({ url: "https://cdn.example/movie.mkv" }, { h264: true }, {
     audioLanguage: "cs", subtitleLanguage: "cs", subtitleAsked: true, understoodSounds: new Set([0]),
   });

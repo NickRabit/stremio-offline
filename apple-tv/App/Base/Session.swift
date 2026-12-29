@@ -1,4 +1,5 @@
 import OfflineCore
+import OfflineEngine
 import Security
 import SwiftUI
 
@@ -90,7 +91,7 @@ final class Entrance {
     }
 
     private func client(_ address: Address) -> Client {
-        Client(address, transport: Web(), store: Keys(), device: DeviceChoices(model: "Apple TV", read: { UserDefaults.standard.string(forKey: $0) }, write: { UserDefaults.standard.set($1, forKey: $0) }))
+        Client(address, transport: Web(), store: Keys(), device: DeviceChoices(model: "Apple TV", read: { UserDefaults.standard.string(forKey: $0) }, write: { UserDefaults.standard.set($1, forKey: $0) }), protectedPlayback: SystemEngine.playsProtected)
     }
 
     func serverReturns(_ server: String, _ outage: ServerReturn) async -> Bool {

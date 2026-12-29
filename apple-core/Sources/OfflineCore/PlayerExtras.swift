@@ -89,9 +89,9 @@ extension PlayerModel {
     /// How the film gets here, nothing before the server answers.
     public var path: String? {
         guard let mode = descriptor["mode"].string else { return nil }
-        return mode == "direct" ? "direct" : mode == "remux" ? descriptor["copy"]["audio"].bool == false ? "audio" : "remux" : "transcode"
+        return ["direct", Online.kind].contains(mode) ? mode : mode == "remux" ? descriptor["copy"]["audio"].bool == false ? "audio" : "remux" : "transcode"
     }
-    public var pathLine: String { path.map { texts("tv_path_" + $0) } ?? "" }
+    public var pathLine: String { path.map { texts($0 == Online.kind ? "player_mode_online" : "tv_path_" + $0) } ?? "" }
     public var heading: String { [order.name, order.line].joinedBy(" · ") }
 
     public var facts: [Fact] {
@@ -102,14 +102,14 @@ extension PlayerModel {
         default: texts("tv_subtitle_embedded")
         }
         func dash(_ text: String) -> String { text.isEmpty ? "—" : text }
-        return [Fact(id: "path", value: dash(pathLine), good: path == "direct"),
+        return [Fact(id: "path", value: dash(pathLine), good: isDirect),
                 Fact(id: "container", value: "—"),
                 Fact(id: "video", value: dash([playing["videoCodec"].words.uppercased(), playing["resolution"].int.map { "\($0)p" } ?? ""].joinedBy(" · "))),
                 Fact(id: "hdr", value: dash(playing["hdr"].words)),
                 Fact(id: "audio", value: dash(sounds.first { $0.id == .sound(sound) }?.label ?? "")),
                 Fact(id: "subtitles", value: written)]
     }
-    public var isConverted: Bool { descriptor["mode"].string != "direct" }
+    public var isConverted: Bool { !isDirect }
 }
 
 extension Words {

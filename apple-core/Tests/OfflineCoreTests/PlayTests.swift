@@ -12,6 +12,9 @@ import XCTest
         log.append("open \(url.path) \(Int(at)) \(playing)")
     }
     var sounds: [Int?] = []
+    var licence: OnlineLicence?
+    func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) { self.licence = licence; log.append("online \(url.path) \(Int(at)) \(playing)") }
+    func takeSubtitle(_ index: Int?) { log.append("subtitle \(index.map(String.init) ?? "off")") }
     func play() { log.append("play"); happened(.playing(true)) }
     func pause() { log.append("pause"); happened(.playing(false)) }
     func seek(_ at: Double, exact: Bool) { log.append("seek \(Int(at))") }

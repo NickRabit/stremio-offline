@@ -32,7 +32,7 @@ public struct Source: Identifiable, Hashable, Sendable {
     /// Nothing for a source that cannot be played here, or saved when `torrents` are wanted as well.
     public init?(_ raw: JSON, titleLanguage: String? = nil, torrents: Bool = false) {
         guard let id = raw["sourceId"].text, let kind = raw["kind"].string else { return nil }
-        plays = raw["playable"].isTrue && ["library", "remote"].contains(kind)
+        plays = raw["playable"].isTrue && ["library", "remote", Online.kind].contains(kind)
         guard plays || torrents && kind == "torrent" else { return nil }
         self.id = id
         self.raw = raw
@@ -67,11 +67,14 @@ public struct Source: Identifiable, Hashable, Sendable {
         return reasons.isEmpty ? "" : texts("sources_rule_breaks", reasons.joined(separator: ", "))
     }
 
+    /// It lives at a service: there is no file to save, and nothing stands in for it.
+    public var isOnline: Bool { raw["kind"].string == Online.kind }
+
     public func badge(_ texts: Texts) -> String {
         switch kind {
         case .local: texts("sources_local_badge")
         case .server: texts("media_server_source_badge")
-        case .addon: plays ? "HTTP" : "RD"
+        case .addon: isOnline ? texts("player_mode_online") : plays ? "HTTP" : "RD"
         }
     }
 
