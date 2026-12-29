@@ -254,6 +254,73 @@ import XCTest
         }
     }
 
+    func testAnotherAccountsCookieWhileThePagesStartOverIsNotTakenForTheOldAccount() async throws {
+        let (made, choices, original, _) = try await serverDevice()
+        server.forgetLog()
+        server.hold("GET /api/settings")
+        original.againNeedsPage = true
+        original.again(false)
+        await until("the settings were asked") { self.server.lines.contains("GET /api/settings") }
+        original.client.adopt(webCookies: [HTTPCookie(properties: [
+            .name: Client.sessionCookie, .value: "other", .domain: "tv.test", .path: "/",
+        ])!])
+        server.on("GET /api/auth/me", ["id": "2", "username": "Bob"])
+        server.release("GET /api/settings")
+        await until("somebody is in") { if case .inside = made.place { true } else { false } }
+        guard case .inside(let now) = made.place else { return }
+        XCTAssertEqual(now.account.name, "Bob")
+        XCTAssertEqual(choices["pocket"], "2")
+    }
+
+    func testAMissingPathSaidAgainAfterTheBackgroundGoesOffline() async throws {
+        let (made, _, _, pocketStore) = try await serverDevice()
+        try addFilm(to: pocketStore)
+        made.network(isThere: false)
+        made.active(false)
+        made.active(true)
+        try await Task.sleep(for: .milliseconds(30))
+        XCTAssertNil(made.arriving, "nothing was observed since the app is back")
+        made.network(isThere: false)
+        await until("the device's page") { made.arriving?.pocket == true }
+    }
+
+    func testAnEverydayProbeEndsAfterItsLimit() async throws {
+        let (_, _, original, _) = try await serverDevice()
+        original.probeWait = .milliseconds(30)
+        server.hold("GET /api/status")
+        let answer = await original.readServer()
+        XCTAssertEqual(answer, .failed)
+        server.release("GET /api/status")
+    }
+
+    func testAMovementWhileTheNewPageComesWins() async throws {
+        let (made, _, original, pocketStore) = try await serverDevice()
+        try addFilm(to: pocketStore)
+        made.moved(to: PagePlace(view: .home), in: original)
+        await made.openPocket()
+        guard let first = made.arriving else { return XCTFail("no arrival") }
+        made.moved(to: PagePlace(view: .home), in: original)
+        XCTAssertTrue(made.arriving === first, "the same place is no movement")
+        made.moved(to: PagePlace(view: .library), in: original)
+        await until("another arrival") { made.arriving != nil && made.arriving !== first }
+        XCTAssertEqual(made.arrivingQuery, "?open=library")
+    }
+
+    func testAPlaceSaidBeforeTheArrivalIsNoMovement() async throws {
+        let (made, _, original, pocketStore) = try await serverDevice()
+        try addFilm(to: pocketStore)
+        let left = PagePlace(view: .favorites, filter: "series")
+        made.moved(to: left, in: original)
+        await made.openPocket()
+        guard let device = made.arriving else { return XCTFail("no arrival") }
+        made.moved(to: PagePlace(view: .home), in: device)
+        made.arrived(device)
+        made.network(isThere: true)
+        await until("the way back is offered") { device.serverIsBack }
+        await made.leavePocket()
+        XCTAssertEqual(made.arrivingQuery, WebAddress.query(left))
+    }
+
     func testAPatientStartAlsoFallsBackToTheDeviceOnFailure() async throws {
         let (made, _, _) = try savedDevice()
         server.fail("GET /api/status")

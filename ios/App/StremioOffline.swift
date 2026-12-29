@@ -89,8 +89,7 @@ struct StremioOffline: App {
             EntranceView(entrance: entrance, choices: choices)
                 .preferredColorScheme(.dark)
         }
-        .onChange(of: phase, initial: true) { _, now in
-            entrance.active(now == .active)
+        .onChange(of: phase) { _, now in
             if now == .background, entrance.expects { Awake.askForMore() }
         }
         .backgroundTask(.appRefresh(Awake.refresh)) {
@@ -104,6 +103,7 @@ private struct EntranceView: View {
     let entrance: Entrance
     let choices: Choices
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var phase
     @StateObject private var network: NetworkWatch
     @StateObject private var coordinator: FrameCoordinator
     @State private var changeNotice: OfflineStripNotice?
@@ -142,8 +142,13 @@ private struct EntranceView: View {
                         .zIndex(3)
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(reduceMotion ? .easeInOut(duration: 0.16) : .easeOut(duration: 0.22),
                        value: activeNotice?.id)
+        }
+        .onChange(of: phase, initial: true) { _, now in
+            entrance.active(now == .active)
+            if now == .active { network.look() }
         }
         .onReceive(network.$isThere) { isThere in
             if let isThere { entrance.network(isThere: isThere) }
@@ -256,6 +261,11 @@ final class NetworkWatch: ObservableObject {
     }
 
     deinit { monitor.cancel() }
+
+    /// Says the present state once more: what was heard before the app slept proves nothing.
+    func look() {
+        if isThere != nil { isThere = monitor.currentPath.status == .satisfied }
+    }
 }
 
 /// Hears that files came while the app slept.

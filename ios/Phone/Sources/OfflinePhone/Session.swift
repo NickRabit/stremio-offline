@@ -336,12 +336,24 @@ public enum ServerProbe: Equatable, Sendable {
     }
 
     private func statusProbe() async -> ServerProbe {
-        do {
-            return .answered(ServerInfo(try await client.serverInfo()))
-        } catch is CancellationError {
-            return .ignored
-        } catch {
-            return .failed
+        let client = client, limit = probeWait
+        return await withTaskGroup(of: ServerProbe.self) { group in
+            group.addTask {
+                do {
+                    return .answered(ServerInfo(try await client.serverInfo()))
+                } catch is CancellationError {
+                    return .ignored
+                } catch {
+                    return .failed
+                }
+            }
+            group.addTask {
+                do { try await Task.sleep(for: limit) } catch { return .ignored }
+                return .failed
+            }
+            let first = await group.next() ?? .ignored
+            group.cancelAll()
+            return first
         }
     }
 

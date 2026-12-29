@@ -170,8 +170,16 @@ struct InsideFrame: View {
     private var besideWeb: some View {
         ZStack {
             if !browser.loaded, !browser.offline {
-                LookSpinner()
+                VStack(spacing: 26) {
+                    LookSpinner()
+                    if browser.slow, savedHere {
+                        LookButton(title: session.texts("pocket_watch_offline"), icon: .hardDrive, action: watchOffline)
+                            .frame(maxWidth: 320)
+                            .transition(.opacity)
+                    }
+                }
                 .padding(24)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: browser.slow)
             }
             if browser.offline {
                 OfflinePage(address: session.client.address.base, texts: session.texts,
@@ -318,6 +326,8 @@ struct InsideFrame: View {
         let reachability = session.server.reachability
         if session.pocket, session.serverIsBack {
             stateButton(session.texts("pocket_back_to_server"), Shade.green.color, action: backToServer)
+        } else if savedHere, browser.slow, browser.loaded, entrance.offer != .device {
+            stateButton(session.texts("pocket_watch_offline"), Shade.red.color, action: watchOffline)
         } else if mode == .tablet || reachability != .online {
             let label = switch reachability {
             case .offline: session.texts("tv_offline_title")

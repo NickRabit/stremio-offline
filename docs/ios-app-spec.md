@@ -212,7 +212,7 @@ server for the marks once more right before, so that a mark taken back keeps the
 - When the server stops answering while the app is open, the first failed check offers *Watch offline* in a strip under
   the top bar. After 30 seconds without an answer the app opens the saved films by itself. With no network path it does
   so after 2 seconds. A change of the connection, such as airplane mode, is noticed at once. A page that finds no server
-  tells the app, which asks for the server itself, so the offer is there within a few seconds. An answer of a proxy
+  tells the app, which asks for the server itself, so the offer is there within a few seconds. A page that takes long to open offers it as well. An answer of a proxy
   without the server behind it, or the sign-in page of a hotel, counts as no server and never signs anybody out.
 - On the saved films the app keeps checking the server. When an ordinary change has opened them, a verified server
   opens the server pages by itself. A refusal also ends the stay, including one chosen by hand. After a choice by hand,

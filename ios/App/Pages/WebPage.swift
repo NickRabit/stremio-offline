@@ -493,7 +493,7 @@ final class WebBrowser: NSObject, ObservableObject {
     private func reportPlace() {
         guard isShown, belongs, let lastPlace, reportedPlace != lastPlace else { return }
         reportedPlace = lastPlace
-        entrance.moved(to: lastPlace)
+        entrance.moved(to: lastPlace, in: session)
     }
 
     private func tellPocket() {
@@ -712,6 +712,11 @@ extension WebBrowser: WKNavigationDelegate {
         guard isShown else {
             failedArrival()
             return
+        }
+        if recoveringCover {
+            // The film is over with the page it played in.
+            recoveringCover = false
+            cover = nil
         }
         offline = true
     }

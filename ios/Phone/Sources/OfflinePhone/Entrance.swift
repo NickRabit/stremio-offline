@@ -64,6 +64,7 @@ public protocol Choices {
     private var returnPlace: PagePlace?
     private var movedSinceChange = false
     private var ignoreFirstPlace = false
+    private var arrivingPlace: PagePlace?
 
     private struct Transition {
         enum Direction {
@@ -243,7 +244,23 @@ public protocol Choices {
         publishWish()
     }
 
-    public func moved(to place: PagePlace) {
+    /// Where a page is now. The first word of a page that has just arrived is where it was opened.
+    public func moved(to place: PagePlace, in session: Session? = nil) {
+        if let session, session === arriving {
+            arrivingPlace = place
+            return
+        }
+        if let session {
+            guard contains(session) else { return }
+        }
+        if arriving != nil, place != lastPlace {
+            // The new page was being opened where the person no longer is.
+            lastPlace = place
+            if case .inside(let shown) = self.place, shown.pocket { movedSinceChange = true }
+            dropArrival()
+            publishWish()
+            return
+        }
         if ignoreFirstPlace {
             ignoreFirstPlace = false
             lastPlace = place
@@ -661,7 +678,18 @@ public protocol Choices {
     }
 
     private func enter(_ client: Client, _ account: Account, recoveryLeft: Int?, mine: Int) async {
+        let cookies = client.cookiesTurn
         guard let prepared = await prepareServerSession(client, account, recoveryLeft: recoveryLeft, mine: mine) else { return }
+        if client.cookiesTurn != cookies {
+            // The page may have brought another account's session meanwhile.
+            let now = try? await client.me()
+            guard mine == turn else { return }
+            guard let now, owner(Account(now)) == prepared.owner else {
+                if prepared.keeper !== keeper?.keeper { prepared.keeper?.retire() }
+                await open()
+                return
+            }
+        }
         let session = commit(prepared), owner = prepared.owner
         texts = session.texts
         wire(session, owner: owner)
@@ -905,6 +933,7 @@ public protocol Choices {
 
     private func setArriving(_ session: Session, from old: Session, direction: Transition.Direction) {
         arriving = session
+        arrivingPlace = nil
         if direction == .device, let keeper = old.keeper {
             let mapped = lastPlace.map { PocketPlaces(keeper.store).toDevice($0) }
             arrivingQuery = mapped.map { WebAddress.query($0) }
@@ -944,7 +973,8 @@ public protocol Choices {
         self.transition = nil
         place = .inside(session)
         texts = session.texts
-        ignoreFirstPlace = true
+        ignoreFirstPlace = arrivingPlace == nil
+        if let arrivingPlace { lastPlace = arrivingPlace }
         movedSinceChange = false
         refreshOpens(at: ContinuousClock().now)
         switch transition.direction {
