@@ -269,6 +269,7 @@ export const en = {
   "api.unreachable": "The server cannot be reached. Check that it is running and try again.",
 
   "api.badResponse": "The server answered with something the app cannot read. If a proxy sits in front of it, sign in to the proxy again.",
+  "api.olderServer": "The server cannot do this yet. Update it to a newer version.",
   "api.copyRefused": "The browser refused to copy. Select the text and copy it by hand.",
 
   // Application shell.

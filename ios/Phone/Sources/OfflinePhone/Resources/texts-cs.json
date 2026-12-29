@@ -143,6 +143,7 @@
 "addons_where_to_store_hint": "Každý druh míří do knihovny, kterou vyberete, do podsložky pod ní.",
 "api_bad_response": "Server odpověděl něčím, co aplikace neumí přečíst. Pokud je před ním proxy, přihlaste se k ní znovu.",
 "api_copy_refused": "Prohlížeč kopírování nepovolil. Označte text a zkopírujte ho ručně.",
+"api_older_server": "Tohle server ještě neumí. Aktualizujte ho na novější verzi.",
 "api_timeout": "Server neodpověděl včas.",
 "api_unreachable": "Server není dostupný. Zkontrolujte, že běží, a zkuste to znovu.",
 "app_active_addons": "AKTIVNÍ DOPLŇKY",

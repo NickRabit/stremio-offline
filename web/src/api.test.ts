@@ -236,6 +236,18 @@ describe("request", () => {
     expect(describeError(error)).not.toMatch(/Unexpected token|JSON/);
   });
 
+  it("reads Safari's own error for an answer that is not JSON, and tells our older server from a foreign page", async () => {
+    const page = (headers?: HeadersInit) => Object.assign(new Response("<!doctype html>", { headers }), {
+      json: () => Promise.reject(new DOMException("The string did not match the expected pattern.", "SyntaxError")),
+    });
+    fetchMock.mockResolvedValueOnce(page());
+    expect(await api.addons().catch((value: unknown) => value)).toMatchObject({ status: 200, code: "BAD_RESPONSE" });
+    fetchMock.mockResolvedValueOnce(page({ "x-app-version": "0.9.21" }));
+    const error = await api.addons().catch((value: unknown) => value);
+    expect(error).toMatchObject({ status: 404, code: "OLDER_SERVER" });
+    expect(describeError(error)).toBe("The server cannot do this yet. Update it to a newer version.");
+  });
+
   it("leaves a caller's own abort as it was", async () => {
     fetchMock.mockRejectedValue(new DOMException("aborted", "AbortError"));
     await expect(api.addons()).rejects.toMatchObject({ name: "AbortError" });

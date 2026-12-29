@@ -266,7 +266,10 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
       return await response.json();
     } catch (error) {
       // A success that is not JSON is most often a proxy's sign-in page in front of the server.
-      if (error instanceof SyntaxError) {
+      // Safari throws a DOMException of that name here, not a SyntaxError.
+      if ((error as Error | undefined)?.name === "SyntaxError") {
+        // Our server answers an address it does not know with the page of the application.
+        if (header("x-app-version")) throw new ApiError(t("api.olderServer"), 404, "OLDER_SERVER");
         tellApp({ type: "unreachable" });
         throw new ApiError(t("api.badResponse"), response.status, "BAD_RESPONSE");
       }

@@ -137,6 +137,7 @@
 "addons_where_to_store_hint": "Cada tipo vai para a biblioteca que você escolher, na subpasta abaixo dela.",
 "api_bad_response": "O servidor respondeu algo que o aplicativo não consegue ler. Se houver um proxy na frente dele, entre nele novamente.",
 "api_copy_refused": "O navegador se recusou a copiar. Selecione o texto e copie-o manualmente.",
+"api_older_server": "O servidor ainda não consegue fazer isso. Atualize-o para uma versão mais recente.",
 "api_timeout": "O servidor não respondeu a tempo.",
 "api_unreachable": "Não foi possível conectar ao servidor. Verifique se ele está em execução e tente novamente.",
 "app_active_addons": "COMPLEMENTOS ATIVOS",

@@ -265,6 +265,7 @@ export const cs: Catalog = {
   "api.unreachable": "Server není dostupný. Zkontrolujte, že běží, a zkuste to znovu.",
 
   "api.badResponse": "Server odpověděl něčím, co aplikace neumí přečíst. Pokud je před ním proxy, přihlaste se k ní znovu.",
+  "api.olderServer": "Tohle server ještě neumí. Aktualizujte ho na novější verzi.",
   "api.copyRefused": "Prohlížeč kopírování nepovolil. Označte text a zkopírujte ho ručně.",
 
   // Kostra aplikace.

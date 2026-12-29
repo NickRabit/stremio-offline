@@ -143,6 +143,7 @@
 "addons_where_to_store_hint": "Każdy rodzaj trafia do wybranej biblioteki, do podfolderu poniżej.",
 "api_bad_response": "Serwer odpowiedział czymś, czego aplikacja nie potrafi odczytać. Jeśli przed nim działa proxy, zaloguj się do niego ponownie.",
 "api_copy_refused": "Przeglądarka odmówiła kopiowania. Wybierz tekst i skopiuj go ręcznie.",
+"api_older_server": "Serwer jeszcze tego nie potrafi. Zaktualizuj go do nowszej wersji.",
 "api_timeout": "Serwer nie odpowiedział na czas.",
 "api_unreachable": "Nie można połączyć się z serwerem. Sprawdź, czy działa, i spróbuj ponownie.",
 "app_active_addons": "AKTYWNE DODATKI",

@@ -225,6 +225,7 @@ export const ptBR: Catalog = {
   "api.timeout": "O servidor não respondeu a tempo.",
   "api.unreachable": "Não foi possível conectar ao servidor. Verifique se ele está em execução e tente novamente.",
   "api.badResponse": "O servidor respondeu algo que o aplicativo não consegue ler. Se houver um proxy na frente dele, entre nele novamente.",
+  "api.olderServer": "O servidor ainda não consegue fazer isso. Atualize-o para uma versão mais recente.",
   "api.copyRefused": "O navegador se recusou a copiar. Selecione o texto e copie-o manualmente.",
   "app.goToCleanCatalog": "Voltar para um catálogo limpo",
   "app.goToStart": "Ir para a página inicial",
