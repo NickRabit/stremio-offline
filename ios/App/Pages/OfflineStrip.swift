@@ -70,9 +70,10 @@ struct OfflineStrip: View {
         .padding(.trailing, notice.kind == .offer ? 8 : 2)
         .padding(.vertical, 4)
         .frame(maxWidth: .infinity, minHeight: 52)
-        .background(Color(rgb: 0x0b0e13, alpha: 0.97))
-        .overlay(alignment: .bottom) {
-            Shade.line.color.frame(height: 1)
+        .background {
+            Color(rgb: 0x0b0e13, alpha: 0.97)
+                .overlay(alignment: .bottom) { Shade.line.color.frame(height: 1) }
+                .ignoresSafeArea(.container, edges: .trailing)
         }
     }
 

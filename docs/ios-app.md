@@ -169,6 +169,9 @@ is one. Home videos keep their folders.
   back when you are ready.
 - A film is never interrupted by either change. Before replacing the page, the app asks it to
   finish its last save, for up to 5 seconds. If the page is busy, the app waits and asks again.
+- The title, folder or list you had open stays open, if it is saved in the device.
+
+Changing the pages by itself is new in 0.9.33.
 
 Offline you see the same pages with only the saved titles in them. Stars, ratings and settings
 need the server, so they are not there. The app remembers where you stopped and tells the

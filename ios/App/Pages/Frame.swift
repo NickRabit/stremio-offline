@@ -187,7 +187,6 @@ struct InsideFrame: View {
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
             }
         }
-        .clipped()
         .animation(reduceMotion ? .easeInOut(duration: 0.16) : .easeOut(duration: 0.22), value: notice?.id)
         .animation(reduceMotion ? nil : .timingCurve(0.22, 0.7, 0.26, 1, duration: 0.34), value: folded)
     }
