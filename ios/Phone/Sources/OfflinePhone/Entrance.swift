@@ -62,6 +62,8 @@ public protocol Choices {
     private var waitingForChange = false
     private var lastPlace: PagePlace?
     private var returnPlace: PagePlace?
+    /// Where the device's pages were opened for the place the server's page was left at.
+    private var openedPlace: PagePlace?
     private var movedSinceChange = false
     private var ignoreFirstPlace = false
     private var arrivingPlace: PagePlace?
@@ -256,7 +258,7 @@ public protocol Choices {
         if arriving != nil, place != lastPlace {
             // The new page was being opened where the person no longer is.
             lastPlace = place
-            if case .inside(let shown) = self.place, shown.pocket { movedSinceChange = true }
+            if case .inside(let shown) = self.place, shown.pocket { movedSinceChange = place != openedPlace }
             dropArrival()
             publishWish()
             return
@@ -268,7 +270,8 @@ public protocol Choices {
         }
         lastPlace = place
         if transition == nil, case .inside(let session) = self.place, session.pocket {
-            movedSinceChange = true
+            // A page that opens a film says its library first, and the film a moment later.
+            movedSinceChange = place != openedPlace
         }
     }
 
@@ -938,6 +941,7 @@ public protocol Choices {
         arrivingPlace = nil
         if direction == .device, let keeper = old.keeper {
             let mapped = lastPlace.map { PocketPlaces(keeper.store).toDevice($0) }
+            openedPlace = mapped
             arrivingQuery = mapped.map { WebAddress.query($0) }
         } else if direction == .server, let keeper = old.keeper {
             let mapped: PagePlace?
@@ -1100,6 +1104,7 @@ public protocol Choices {
     private func forgetPlaces() {
         lastPlace = nil
         returnPlace = nil
+        openedPlace = nil
         movedSinceChange = false
         ignoreFirstPlace = false
         arrivingQuery = nil

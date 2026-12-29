@@ -5528,9 +5528,9 @@ export function App() {
       : expected.kind === "title"
         ? catalogueDetail?.type === expected.type && catalogueDetail.id === expected.id
           && (expected.under === undefined || view === expected.under)
-        : view === "library";
+        : view === "library" && !browseBusy && (Boolean(listedBrowse) || Boolean(browseFailed));
     if (shown) markPlaced();
-  }, [placementCheck, view, catalogueDetail?.type, catalogueDetail?.id]);
+  }, [placementCheck, view, catalogueDetail?.type, catalogueDetail?.id, browseBusy, listedBrowse, browseFailed]);
   useAppPlace(appShellMounted ? place : null, session ? `${session.username}\u0000${session.id ?? ""}` : "");
   useAppFrame(appShellMounted ? {
     view: personCoversNav ? null : view, downloads: child && !pocket ? 0 : downloadsBadge, following: child ? 0 : followingBadge ?? 0,

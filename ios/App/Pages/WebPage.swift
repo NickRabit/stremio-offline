@@ -76,6 +76,8 @@ final class WebBrowser: NSObject, ObservableObject {
     private var recoveringCover = false
     private var pageSentCover = false
     @Published private(set) var isShown: Bool
+    /// A menu or a sheet of the app is open over the page, so the page cannot be changed under it.
+    var menuOpen = false
     private var pocketWaits = false
     private var downloads: [ObjectIdentifier: (file: URL, folder: URL)] = [:]
 
@@ -533,6 +535,7 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     func asksToLeave() async -> Bool {
+        if menuOpen { return true }
         guard isShown, belongs, webView.url != nil else { return false }
         return await withCheckedContinuation { continuation in
             let answer = LeaveAnswer(continuation)

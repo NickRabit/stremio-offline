@@ -901,6 +901,7 @@ import XCTest
         XCTAssertEqual(made.arrivingQuery, "?open=title&type=movie&id=tt1&under=home")
         guard let pocket = made.arriving else { return XCTFail("no device session") }
         made.arrived(pocket)
+        made.moved(to: PagePlace(view: .home))
         made.moved(to: PagePlace(view: .home, title: .init(type: "movie", id: "tt1")))
 
         await made.leavePocket()

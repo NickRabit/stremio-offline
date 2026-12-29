@@ -58,7 +58,8 @@ struct InsideFrame: View {
                     .accessibilityHidden(!shown || browser.offline)
                     .ignoresSafeArea()
                 ZStack(alignment: .topLeading) {
-                    besideWeb.padding(mode.bars(sidebar(window)))
+                    // Not on the whole frame: said outside, "not hidden" would uncover the bars a player hides.
+                    besideWeb.padding(mode.bars(sidebar(window))).accessibilityHidden(!shown)
                     strip(mode: mode).padding(mode.bars(sidebar(window)))
                     navigationBars(window: window, mode: mode, navigation: navigation, safe: safe)
                     if moreOpen { moreOverlay(geometry: size, mode: mode, navigation: navigation) }
@@ -72,12 +73,15 @@ struct InsideFrame: View {
         .ignoresSafeArea(.keyboard)
         .opacity(shown ? 1 : 0)
         .allowsHitTesting(shown)
-        .accessibilityHidden(!shown)
         .background { if playing { Color.black.ignoresSafeArea() } else { Look.pageBackground } }
         .onChange(of: collapsed) { _, collapsed in choices["sidebar-collapsed"] = collapsed ? "1" : "0" }
         .onChange(of: moreOpen || accountOpen) { _, open in
             // The bars take a tap for a moment more while the player is opening over them.
             if open, playing { (moreOpen, accountOpen) = (false, false) } else if open { browser.closeMenus() }
+        }
+        .onChange(of: moreOpen || accountOpen || profileRequest != nil) { _, open in
+            browser.menuOpen = open
+            coordinator.coverChanged(for: browser)
         }
         .onChange(of: browser.cover) { _, cover in
             if cover != nil { (moreOpen, accountOpen) = (false, false) }
@@ -137,23 +141,23 @@ struct InsideFrame: View {
         let folded = browser.folded && mode != .tablet
         return VStack(spacing: 0) {
             topBar(geometry: window, mode: mode, navigation: navigation, safe: safe)
-                .modifier(Veil(cover: browser.cover, away: folded))
+                .modifier(Veil(cover: browser.cover, away: folded || !shown))
                 .offset(y: folded ? -mode.top - safe.top : 0)
                 .zIndex(1)
             switch mode {
             case .tablet:
                 sidebar(geometry: window, navigation: navigation)
-                    .modifier(Veil(cover: browser.cover))
+                    .modifier(Veil(cover: browser.cover, away: !shown))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
             case .landscape:
                 rail(navigation: navigation)
-                    .modifier(Veil(cover: browser.cover))
+                    .modifier(Veil(cover: browser.cover, away: !shown))
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
                     .padding(.top, folded ? -mode.top : 0)
             case .portrait:
                 Spacer(minLength: 0)
                 bottomBar(navigation: navigation)
-                    .modifier(Veil(cover: browser.cover))
+                    .modifier(Veil(cover: browser.cover, away: !shown))
             }
         }
         .animation(reduceMotion ? nil : .timingCurve(0.22, 0.7, 0.26, 1, duration: 0.34), value: folded)
