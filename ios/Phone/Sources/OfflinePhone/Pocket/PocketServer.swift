@@ -416,8 +416,8 @@ public final class PocketServer: @unchecked Sendable {
         // The very beginning says nothing, as on the server.
         guard done || duration <= 0 || position >= 30 else { return true }
         let spoken = store.spoken(asked), key = spoken?.title.progressKey ?? asked, at = time
-        // A removed film has no place here any more, but the server learns where it ended.
-        let left = spoken?.gone == true && !store.titles.contains { $0.progressKey == key }
+        // A removed film has no place here any more, nor has one that the server's page played, but the server learns where it ended.
+        let left = spoken?.gone != false && !store.titles.contains { $0.progressKey == key }
         // What the server must hear is written first: the app can be closed between the two.
         let notified: Bool
         if let title = spoken?.title {
@@ -454,7 +454,8 @@ public final class PocketServer: @unchecked Sendable {
         let position = body["position"].double ?? 0, duration = body["duration"].double ?? 0
         let finished = kind == "progress" && duration > 0 && position / duration > PocketServer.done
         let recent = Self.stamp(now().addingTimeInterval(-max(duration, 60)))
-        let told = kind == "progress" && store.ends(key, at: finished ? at : nil, after: recent)
+        let before = kind == "progress" ? store.ends(key, at: finished ? at : nil) : nil
+        let told = finished && (before ?? "") > recent
         let stored = store.change("events") { events in
             let mine = { (event: JSON) in event["key"].string == key && event["kind"].string == "progress" }
             // The credits report the same play again and again. A place in between belongs to a new one.
@@ -467,7 +468,7 @@ public final class PocketServer: @unchecked Sendable {
             return .array(kept + [["id": .string(UUID().uuidString), "kind": .string(kind), "key": .string(key), "at": .string(at), "body": body,
                                    "finished": .bool(finished)]])
         }
-        if !stored, told { _ = store.ends(key, at: nil, after: recent) }
+        if !stored, kind == "progress" { store.ends(key, at: before) }
         return stored
     }
 

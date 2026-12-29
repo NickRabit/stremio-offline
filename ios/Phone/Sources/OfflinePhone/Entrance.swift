@@ -48,6 +48,7 @@ public protocol Choices {
     private var crossing = Crossing(opens: false)
     private var lookTask: Task<Void, Never>?
     private var arrivalTask: Task<Void, Never>?
+    private var retryTask: Task<Void, Never>?
     private var networkThere: Bool?
     private var appActive = true
     private var pageHeld = false
@@ -103,6 +104,8 @@ public protocol Choices {
     /// and then, when it is only slow, for the rest.
     var patience: (first: Duration, rest: Duration) = (.seconds(2), .seconds(10))
     var arrivalPatience: Duration = Entrance.arrivalWait
+    /// How long a change to the device rests after its page did not come.
+    var retryPatience: Duration = .seconds(30)
 
     /// What is in this device for the account that was here last; nothing when there is nothing to play.
     private func pocketSession(_ client: Client) async -> Session? {
@@ -217,7 +220,12 @@ public protocol Choices {
     public func active(_ now: Bool) {
         appActive = now
         let instant = ContinuousClock().now
-        if !now { lookTask?.cancel(); lookTask = nil }
+        if !now {
+            lookTask?.cancel()
+            lookTask = nil
+            // What was found out before the app slept is asked again when it wakes.
+            dropArrival()
+        }
         refreshOpens(at: instant)
         crossing.active(now, at: instant)
         if now, networkThere != false, case .inside(let session) = place {
@@ -1001,15 +1009,18 @@ public protocol Choices {
 
     public func failed(_ session: Session) {
         guard arriving === session else { return }
-        invalidateChanges()
-        arriving = nil
-        arrivingQuery = nil
-        transition = nil
-        arrivalTask?.cancel()
-        arrivalTask = nil
+        let toDevice = transition?.direction == .device
+        dropArrival()
         waitingForChange = true
-        offer = .none
-        if case .inside(let shown) = place { listenSignedOut(shown) }
+        // Without a network no answer of the server comes to end the wait.
+        guard toDevice else { return }
+        retryTask = Task { [weak self] in
+            do { try await Task.sleep(for: self?.retryPatience ?? .seconds(30)) } catch { return }
+            guard let self, self.waitingForChange, self.arriving == nil else { return }
+            self.waitingForChange = false
+            self.refreshOpens(at: ContinuousClock().now)
+            self.publishWish()
+        }
     }
 
     private func dropArrival() {
@@ -1019,6 +1030,8 @@ public protocol Choices {
         transition = nil
         arrivalTask?.cancel()
         arrivalTask = nil
+        retryTask?.cancel()
+        retryTask = nil
         waitingForChange = false
         offer = .none
         if case .inside(let shown) = place { listenSignedOut(shown) }
@@ -1050,8 +1063,8 @@ public protocol Choices {
             publishWish()
         case .failed:
             if transition?.direction == .server { dropArrival() }
-            if pendingRefusal?.client === session.client { pendingRefusal = nil }
-            refusing = false
+            // Silence does not take back a refusal that waits for the end of a film.
+            if pendingRefusal == nil { refusing = false }
             lastVerified = nil
             waitingForChange = false
             crossing.probeFailed(at: now)
@@ -1059,6 +1072,8 @@ public protocol Choices {
         case .refused:
             if arriving != nil { dropArrival() }
             refusing = true
+            // Until the server knows this account again, its films do not open without it.
+            choices["pocket"] = nil
             lastVerified = nil
             waitingForChange = true
             crossing.probeRefused(at: now)

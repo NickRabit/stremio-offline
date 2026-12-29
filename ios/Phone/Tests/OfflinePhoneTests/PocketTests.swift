@@ -29,6 +29,26 @@ final class PocketTests: XCTestCase {
                  ["titleType": id == nil ? .null : "movie", "titleId": id.map(JSON.string) ?? .null], state: state, file: file, size: size)
     }
 
+    func testAPlaceTheServerDidNotTakeWaitsForItButIsNoFilmOfTheDevice() {
+        let answer = shelf("POST", "/api/progress", ["key": "movie:tt9", "path": "Films/Nine.mkv", "position": 600, "duration": 1200, "final": true])
+        XCTAssertEqual(answer.status, 204)
+        XCTAssertEqual(store.read("events").items.map { $0["body"]["position"] }, [600])
+        XCTAssertEqual(store.read("events").items.map { $0["body"]["path"] }, ["Films/Nine.mkv"])
+        XCTAssertTrue(read("/api/progress").items.isEmpty)
+    }
+
+    func testAnEndThatCouldNotBeWrittenIsWrittenTheNextTime() throws {
+        try film("Films/One.mp4")
+        let body: JSON = ["key": "file:Films/One.mp4", "path": "Films/One.mp4", "position": 99, "duration": 100, "final": true]
+        let file = store.folder(of: "x").deletingLastPathComponent().deletingLastPathComponent().appending(path: "events.json")
+        try FileManager.default.createDirectory(at: file.appending(path: "in the way"), withIntermediateDirectories: true)
+        _ = server.answer(PocketRequest("POST", ["api", "progress"], [:], body))
+        XCTAssertTrue(store.read("events").items.isEmpty)
+        try FileManager.default.removeItem(at: file)
+        _ = server.answer(PocketRequest("POST", ["api", "progress"], [:], body))
+        XCTAssertEqual(store.read("events").items.count, 1)
+    }
+
     @discardableResult
     func testASoundTheViewerUnderstandsIsKeptWithTheFilmAndCanBeTakenBack() throws {
         var title = try film("Films/One.mp4")
@@ -130,6 +150,7 @@ final class PocketTests: XCTestCase {
         XCTAssertFalse(store.write("blocked", ["saved": true]))
         XCTAssertFalse(store.change("blocked") { _ in ["saved": true] })
 
+        try film("Films/One.mp4", id: "tt1")
         let progress = store.folder.appending(path: "progress.json")
         try FileManager.default.createDirectory(at: progress, withIntermediateDirectories: true)
         let answer = ask("POST", "/api/progress", ["key": "movie:tt1", "position": 40, "duration": 100])

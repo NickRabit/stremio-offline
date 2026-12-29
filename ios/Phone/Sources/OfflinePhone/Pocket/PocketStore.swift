@@ -73,12 +73,12 @@ public final class PocketStore: @unchecked Sendable {
         }
     }
 
-    /// Notes that a title ended, or that it plays again; answers whether this is still the end it told of after `recent`.
-    func ends(_ key: String, at: String?, after recent: String) -> Bool {
+    /// Notes that a title ended, or that it plays again; answers the end noted before.
+    @discardableResult func ends(_ key: String, at: String?) -> String? {
         lock.withLock {
             let before = endings[key]
             endings[key] = at
-            return at != nil && (before ?? "") > recent
+            return before
         }
     }
 

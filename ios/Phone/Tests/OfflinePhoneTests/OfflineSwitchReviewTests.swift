@@ -370,6 +370,69 @@ import XCTest
         XCTAssertEqual(made.arrivingQuery, "?open=library")
     }
 
+    func testARefusalHeardDuringAFilmOutlivesAFailedQuestion() async throws {
+        let (made, device, _) = try await automaticDevice()
+        made.held(true)
+        made.network(isThere: true)
+        server.on("GET /api/auth/me", ["id": "2", "username": "Eve"])
+        _ = await device.readServer()
+        server.fail("GET /api/status")
+        _ = await device.readServer()
+        made.held(false)
+        await until("the device's pages closed") {
+            if case .inside(let shown) = made.place { return shown !== device && !shown.pocket }
+            return true
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        if case .inside(let shown) = made.place { XCTAssertFalse(shown.pocket) }
+        server.on("GET /api/auth/me", ["id": "1", "username": "Ada"])
+    }
+
+    func testTheLastRemovedFilmDoesNotShutTheWayBack() async throws {
+        let (made, device) = try await handDevice()
+        device.keeper?.store.removeAll()
+        await made.leavePocket()
+        XCTAssertNotNil(made.arriving)
+    }
+
+    func testAChangeIsNotFinishedWhileTheAppSleeps() async throws {
+        let (made, device) = try await handDevice()
+        await made.leavePocket()
+        guard let coming = made.arriving else { return XCTFail("no arrival") }
+        made.active(false)
+        made.arrived(coming)
+        guard case .inside(let shown) = made.place else { return XCTFail("lost the page") }
+        XCTAssertTrue(shown === device)
+        made.active(true)
+        await until("the return starts anew") { made.arriving != nil }
+    }
+
+    func testAFailedDevicePageIsTriedAgainWithoutANetwork() async throws {
+        let (made, _, _, pocketStore) = try await serverDevice()
+        try addFilm(to: pocketStore)
+        made.retryPatience = .milliseconds(80)
+        made.network(isThere: false)
+        await until("the device's page comes", 4) { made.arriving != nil }
+        guard let first = made.arriving else { return }
+        made.failed(first)
+        XCTAssertNil(made.arriving)
+        await until("it comes again") { made.arriving != nil }
+    }
+
+    func testAShownServerPageKeepsHearingOfCookiesAfterAGivenUpChange() async throws {
+        let (made, _, original, pocketStore) = try await serverDevice()
+        try addFilm(to: pocketStore)
+        var heard = 0
+        original.cookiesChanged = { heard += 1 }
+        await made.openPocket()
+        XCTAssertNotNil(made.arriving)
+        made.held(true)
+        XCTAssertNil(made.arriving)
+        server.on("GET /api/auth/me", ["id": "1", "username": "Ada"], cookies: ["\(Client.sessionCookie)=renewed; Path=/"])
+        _ = try await original.client.me()
+        await until("the page hears of the cookie") { heard == 1 }
+    }
+
     func testAPatientStartAlsoFallsBackToTheDeviceOnFailure() async throws {
         let (made, _, _) = try savedDevice()
         server.fail("GET /api/status")

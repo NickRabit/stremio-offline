@@ -221,6 +221,13 @@ server for the marks once more right before, so that a mark taken back keeps the
   `stremioOfflineLeave()`, for at most 5 seconds. A player, or an answer of `busy`, holds the change. While a page is
   busy, the app asks again whenever the cover changes and every 10 seconds until it is free and no player is open. A page
   from an older server has no such function and is held only by the player.
+- A last place in a film that the server did not take, because it was already gone or did not answer within 4 seconds,
+  waits in the device and is sent when the server answers. A place in a film of a connected media server is not kept
+  this way.
+- When the server says that the session belongs to somebody else, the saved films stay closed until it knows the account
+  again, also when it falls silent meanwhile.
+- A change that was being prepared when the app went to the background starts anew when it comes back. When the page of
+  the saved films does not come, the app tries again after 30 seconds.
 - The arriving page loads in a hidden frame with the last place as its address. It is shown only after the page names the
   right account and says `placed`; if `placed` does not come within 3 seconds after the session, that is enough. An
   arrival that does not settle within 15 seconds, or fails, leaves the shown page alone. Messages and cookies from a

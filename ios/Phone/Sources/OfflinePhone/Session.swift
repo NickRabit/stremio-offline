@@ -104,6 +104,8 @@ public enum ServerProbe: Equatable, Sendable {
         server = serverInfo ?? ServerInfo(restricted: restricted)
         preferences = Preferences()
         cookiesChanged = {}
+        // The device's own pages have no cookies, and the server's page may stay when they do not come.
+        guard !pocket else { return }
         client.onCookiesChanged { [weak self] in
             guard let self else { return }
             Task { @MainActor in self.cookiesChanged() }

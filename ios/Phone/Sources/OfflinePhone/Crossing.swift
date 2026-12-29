@@ -136,11 +136,9 @@ struct Crossing {
 
     mutating func hasSomething(toOpen value: Bool, at now: ContinuousClock.Instant) {
         hasSomethingToOpen = value
-        if !value {
+        if !value, shown == .server {
             missingSince = nil
             outageSince = nil
-            serverVerified = false
-            serverRefused = false
         }
         settle(at: now)
     }
@@ -166,10 +164,11 @@ struct Crossing {
     private mutating func settle(at now: ContinuousClock.Instant) {
         wish = .nothing
         nextLook = nil
-        guard hasSomethingToOpen, isActive, !isHeld else { return }
+        guard isActive, !isHeld else { return }
 
         switch shown {
         case .server:
+            guard hasSomethingToOpen else { return }
             if choseOfflineByHand {
                 wish = .goToDevice
                 return

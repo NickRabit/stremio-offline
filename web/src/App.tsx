@@ -4753,6 +4753,7 @@ export function App() {
     if (address?.kind === "view" && (address.view === "following" || address.view === "downloads")) {
       placement.current = { kind: "view", view: address.view };
       placementRequestDone.current = false;
+      history.replaceState(history.state, "", cleaned);
       requestViewRef.current(address.view, finishPlacementRequest);
       setPlacementCheck((value) => value + 1);
       return;

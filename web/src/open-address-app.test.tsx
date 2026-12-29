@@ -810,6 +810,23 @@ describe("opening web addresses", () => {
     await until(() => host.querySelector("[data-testid=home]") !== null, "address after sign-in");
     expect(location.search).toBe("?keep=1");
   });
+
+  it.each(["downloads", "following"])("takes the address of %s away once it is opened after sign-in", async (view) => {
+    state.account = null;
+    await render(`/?open=${view}&keep=1`, false);
+    await until(() => host.querySelector("form.login-card") !== null, "sign-in screen");
+    state.account = { username: "alice", role: "admin", language: "en", canSwitch: true };
+    const inputs = host.querySelectorAll<HTMLInputElement>("form.login-card input");
+    await act(async () => {
+      for (const [index, words] of ["alice", "password"].entries()) {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(inputs[index]!, words);
+        inputs[index]!.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    });
+    await act(async () => { host.querySelector<HTMLButtonElement>("form.login-card button.primary")!.click(); });
+    await until(() => host.querySelector("form.login-card") === null, "signed in");
+    await until(() => location.search === "?keep=1", "address taken away");
+  });
 });
 
 describe("the native app shell", () => {

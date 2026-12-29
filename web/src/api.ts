@@ -314,6 +314,16 @@ function postOnce<T>(url: string, body?: string): Promise<T> {
 
 const namedDevice = (stream: Stream): Stream => ({ ...stream, libraryName: t("downloads.section.pocket") });
 
+/** The last place in a film the server did not take waits in the phone app, which tells it when it answers again. */
+function putAside(payload: ProgressPayload): [(() => Promise<unknown>)?, ((error: unknown) => boolean)?] {
+  const body = JSON.stringify(payload);
+  if (!payload.final || !deviceAnswers() || forDevice("/api/progress", body)) return [];
+  return [
+    () => askDevice("/api/progress", { method: "POST", body }),
+    (error) => !(error instanceof ApiError) || error.status === 0 || error.status === 408 || error.status >= 500,
+  ];
+}
+
 export const api = {
   startPairing: (deviceLabel: string, signal?: AbortSignal) =>
     request<PairingStart>("/api/auth/pair/start", { method: "POST", body: JSON.stringify({ deviceLabel }), signal }),
@@ -795,12 +805,12 @@ export const api = {
       : fetch("/api/progress", {
         method: "POST", keepalive: true, headers: { "content-type": "application/json", ...partyHeader() }, body,
       });
-    trackProgressSave(save);
+    trackProgressSave(save.then((answer) => { if (answer.status >= 500) throw new TypeError("The server did not take it"); }), ...putAside(payload));
   },
   progressOf: (key: string, signal?: AbortSignal) => request<ProgressEntry | null>(`/api/progress/${encodeURIComponent(key)}`, { signal }),
   saveProgress: (payload: ProgressPayload) => {
     const save = reported(request<void>("/api/progress", { method: "POST", headers: partyHeader(), body: JSON.stringify(payload) }));
-    trackProgressSave(save);
+    trackProgressSave(save, ...putAside(payload));
     return save;
   },
   clearProgress: () => request<void>("/api/progress", { method: "DELETE" }),
