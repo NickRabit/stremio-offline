@@ -182,18 +182,13 @@ public protocol Choices {
         networkThere = isThere
         if changed { networkGeneration += 1 }
         guard case .inside(let session) = place else {
-            if changed, isThere, opened, case .opening = place {
-                Task { [weak self] in await self?.open() }
-                return
-            }
             if changed, !isThere, opened, case .opening = place, let saved = choices["server"], let address = Address(saved),
                let client, client.address == address, client.signedIn {
-                let mine = step()
-                let cookies = client.cookiesTurn, generation = networkGeneration
+                let mine = turn
                 Task { [weak self] in
                     guard let self, mine == self.turn, let pocket = await self.pocketSession(client),
-                          mine == self.turn, generation == self.networkGeneration,
-                          client.cookiesTurn == cookies, case .opening = self.place else { return }
+                          mine == self.turn, self.networkThere == false, case .opening = self.place else { return }
+                    _ = self.step()
                     await self.beginDevice(with: pocket, automatic: true)
                 }
             }
@@ -265,7 +260,6 @@ public protocol Choices {
         let first = !opened
         opened = true
         let mine = step()
-        let change = nextChange()
         let saved = choices["server"] ?? ""
         guard let address = Address(saved) else {
             ask(server: saved)
@@ -283,11 +277,9 @@ public protocol Choices {
             return
         }
         if client.signedIn {
-            let generation = networkGeneration, cookies = client.cookiesTurn
             // On a plane nobody waits for a server that is not there.
             if let available = await pocketSession(client) {
-                guard mine == turn, isCurrent(change), generation == networkGeneration,
-                      client.cookiesTurn == cookies else { return }
+                guard mine == turn else { return }
                 let offlineByHand = choseOfflineByHand(for: client, owner: offlineOwner())
                 if networkThere == false || (!patient && offlineByHand) {
                     guard mine == turn, case .opening = place else { return }
@@ -300,9 +292,7 @@ public protocol Choices {
                     Task { [weak self] in
                         try? await Task.sleep(for: patience.first)
                         if let self, self.answeredTurn == mine { try? await Task.sleep(for: patience.rest) }
-                        guard let self, mine == self.turn, self.isCurrent(change),
-                              generation == self.networkGeneration, client.cookiesTurn == cookies,
-                              case .opening = self.place else { return }
+                        guard let self, mine == self.turn, case .opening = self.place else { return }
                         _ = self.step()
                         await self.beginDevice(with: available, automatic: true)
                     }
@@ -330,8 +320,7 @@ public protocol Choices {
             } catch {
                 guard mine == turn else { return }
                 let available = await pocketSession(client)
-                guard mine == turn, isCurrent(change), case .opening = place,
-                      client.cookiesTurn == cookies else { return }
+                guard mine == turn, case .opening = place else { return }
                 if let available {
                     answeredTurn = -1
                     _ = step()
@@ -449,6 +438,7 @@ public protocol Choices {
     /// and the films of the account before must not open for it.
     public func leaving() {
         dropArrival()
+        clearHeldActions()
         choices["pocket"] = nil
         choices["offline-by-hand"] = nil
     }
@@ -466,6 +456,7 @@ public protocol Choices {
     private func step() -> Int {
         turn += 1
         dropArrival()
+        clearHeldActions()
         return turn
     }
 
@@ -491,7 +482,6 @@ public protocol Choices {
     private func invalidateChanges() {
         changeSequence += 1
         activeAction = nil
-        clearHeldActions()
     }
 
     private func clearHeldActions() {
@@ -716,6 +706,7 @@ public protocol Choices {
         session.doubted = { [weak self, weak session] in
             guard let self, let session, self.contains(session) else { return }
             self.dropArrival()
+            self.clearHeldActions()
             self.lastVerified = nil
             self.choices["pocket"] = nil
         }
@@ -945,6 +936,7 @@ public protocol Choices {
         arriving = nil
         arrivingQuery = nil
         invalidateChanges()
+        clearHeldActions()
         self.transition = nil
         place = .inside(session)
         texts = session.texts

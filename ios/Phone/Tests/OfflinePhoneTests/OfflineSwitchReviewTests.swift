@@ -199,6 +199,61 @@ import XCTest
         XCTAssertTrue(session.pocket)
     }
 
+    func testAStartWithoutAPathAndWithoutFilmsEndsOnTheOfflinePage() async throws {
+        store.kept[base] = [Client.sessionCookie: "a"]
+        let made = Entrance(store: store, choices: MemoryChoices(["server": base]), language: "en") { [self] address in
+            Client(address, transport: server, store: store)
+        }
+        server.fail("GET /api/status")
+        server.hold("GET /api/status")
+        server.on("GET /api/status") { _ in Thread.sleep(forTimeInterval: 0.05); throw ApiError.unreachable }
+        let opening = Task { await made.open() }
+        await until("the server was asked") { self.server.lines.contains("GET /api/status") }
+        made.network(isThere: false)
+        server.release("GET /api/status")
+        await opening.value
+        await until("the offline page") { if case .offline = made.place { true } else { false } }
+    }
+
+    func testTheFirstWordOfThePathDoesNotStartTheStartAgain() async throws {
+        let (made, _, _) = try savedDevice()
+        made.patience = (.milliseconds(150), .seconds(30))
+        server.hold("GET /api/status")
+        let opening = Task { await made.open() }
+        await until("the server was asked") { self.server.lines.contains("GET /api/status") }
+        made.network(isThere: true)
+        await until("the device's films are open") { if case .inside(let session) = made.place { session.pocket } else { false } }
+        XCTAssertLessThanOrEqual(server.lines.filter { $0 == "GET /api/auth/me" }.count, 0)
+        XCTAssertLessThanOrEqual(server.lines.filter { $0 == "GET /api/status" }.count, 2, "one for the start, one for the way back")
+        server.release("GET /api/status")
+        await opening.value
+    }
+
+    func testARenewedCookieDoesNotStopTheStartFromOpeningTheDevice() async throws {
+        let (made, _, _) = try savedDevice()
+        made.patience = (.seconds(30), .seconds(30))
+        server.on("GET /api/status", ["status": "ok", "version": "1"], cookies: ["\(Client.sessionCookie)=renewed; Path=/"])
+        server.fail("GET /api/auth/me")
+        await made.open()
+        guard case .inside(let session) = made.place else { return XCTFail("stayed at the start") }
+        XCTAssertTrue(session.pocket)
+    }
+
+    func testARestartWaitsForTheWholeTimeThePageIsHeld() async throws {
+        let (made, _, original, _) = try await serverDevice()
+        made.held(true)
+        original.againNeedsPage = true
+        original.again(false)
+        made.held(true)
+        made.network(isThere: false)
+        made.network(isThere: true)
+        made.held(false)
+        await until("the pages started over") {
+            if case .inside(let now) = made.place { return now !== original && !now.pocket }
+            return false
+        }
+    }
+
     func testAPatientStartAlsoFallsBackToTheDeviceOnFailure() async throws {
         let (made, _, _) = try savedDevice()
         server.fail("GET /api/status")
