@@ -51,13 +51,15 @@ struct OfflineStrip: View {
                         .foregroundStyle(Shade.text.color)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 11)
-                        .frame(minHeight: 44)
+                        .frame(minHeight: 34)
                         .background(Shade.panel2.color)
                         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay {
                             RoundedRectangle(cornerRadius: 8, style: .continuous)
                                 .strokeBorder(Shade.line.color)
                         }
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(PressStyle())
             } else if let close {
@@ -66,7 +68,8 @@ struct OfflineStrip: View {
         }
         .padding(.leading, 13)
         .padding(.trailing, notice.kind == .offer ? 8 : 2)
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .padding(.vertical, 4)
+        .frame(maxWidth: .infinity, minHeight: 52)
         .background(Color(rgb: 0x0b0e13, alpha: 0.97))
         .overlay(alignment: .bottom) {
             Shade.line.color.frame(height: 1)

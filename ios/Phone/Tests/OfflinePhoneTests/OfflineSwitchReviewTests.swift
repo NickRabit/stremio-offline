@@ -37,6 +37,19 @@ import XCTest
         XCTAssertTrue(shown === pocket)
     }
 
+    func testARenewedCookieOfTheComingPageDoesNotDropIt() async throws {
+        let (made, _) = try await handDevice()
+        await made.leavePocket()
+        guard let coming = made.arriving else { return XCTFail("no arrival") }
+        coming.take(webCookies: [HTTPCookie(properties: [
+            .name: Client.sessionCookie, .value: "renewed", .domain: "tv.test", .path: "/",
+        ])!])
+        XCTAssertTrue(made.arriving === coming)
+        made.arrived(coming)
+        guard case .inside(let shown) = made.place else { return XCTFail("lost the page") }
+        XCTAssertTrue(shown === coming)
+    }
+
     func testACookieChangeDuringMakeServerSessionCancelsTheReturn() async throws {
         let (made, pocket) = try await handDevice()
         server.forgetLog()

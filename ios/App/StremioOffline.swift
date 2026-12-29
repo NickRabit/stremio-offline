@@ -102,7 +102,6 @@ struct StremioOffline: App {
 private struct EntranceView: View {
     let entrance: Entrance
     let choices: Choices
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var phase
     @StateObject private var network: NetworkWatch
     @StateObject private var coordinator: FrameCoordinator
@@ -116,35 +115,15 @@ private struct EntranceView: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let safe = geometry.safeAreaInsets
-            let window = CGSize(width: geometry.size.width + safe.leading + safe.trailing,
-                                height: geometry.size.height + safe.top + safe.bottom)
-            let mode = LayoutMode(window)
-            ZStack(alignment: .top) {
-                placeView
-                ForEach(frames) { frame in
-                    InsideFrame(entrance: entrance, session: frame.session, choices: choices,
-                                shown: frame.shown, initialQuery: frame.query, coordinator: coordinator)
-                        .id(frame.id)
-                        .zIndex(frame.shown ? 1 : 0)
-                }
-                if let notice = activeNotice, !coordinator.playing {
-                    OfflineStrip(texts: entrance.texts, notice: notice,
-                                 watchOffline: { Task { await entrance.openPocket() } },
-                                 close: notice.kind == .offer ? nil : { changeNotice = nil })
-                        .padding(.top, isInside ? mode.top : 0)
-                        .padding(.leading, max(safe.leading, 0))
-                        .padding(.trailing, max(safe.trailing, 0))
-                        .transition(reduceMotion
-                            ? .opacity
-                            : .move(edge: .top).combined(with: .opacity))
-                        .zIndex(3)
-                }
+        ZStack {
+            placeView
+            ForEach(frames) { frame in
+                InsideFrame(entrance: entrance, session: frame.session, choices: choices,
+                            shown: frame.shown, initialQuery: frame.query, coordinator: coordinator,
+                            notice: frame.shown ? activeNotice : nil, closeNotice: { changeNotice = nil })
+                    .id(frame.id)
+                    .zIndex(frame.shown ? 1 : 0)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .animation(reduceMotion ? .easeInOut(duration: 0.16) : .easeOut(duration: 0.22),
-                       value: activeNotice?.id)
         }
         .onChange(of: phase, initial: true) { _, now in
             entrance.active(now == .active)
@@ -228,10 +207,6 @@ private struct EntranceView: View {
     private var shownSession: ObjectIdentifier? {
         if case .inside(let session) = entrance.place { ObjectIdentifier(session) }
         else { nil }
-    }
-
-    private var isInside: Bool {
-        if case .inside = entrance.place { true } else { false }
     }
 
     private var activeNotice: OfflineStripNotice? {

@@ -735,10 +735,12 @@ public protocol Choices {
         }
         session.doubted = { [weak self, weak session] in
             guard let self, let session, self.contains(session) else { return }
+            self.choices["pocket"] = nil
+            // The coming page only had its cookie renewed. It is shown after it names the right account.
+            if self.arriving === session { return }
             self.dropArrival()
             self.clearHeldActions()
             self.lastVerified = nil
-            self.choices["pocket"] = nil
         }
         session.confirmed = { [weak self, weak session] now in
             guard let self, let session, self.contains(session), session.keeper != nil,
@@ -1032,6 +1034,7 @@ public protocol Choices {
             if pendingRefusal?.client === session.client { pendingRefusal = nil }
             refusing = false
             server = (session.client.address.base, info)
+            if session.pocket, session.keeper != nil { choices["pocket"] = owner(account) }
             if let turn = session.verifiedTurn, turn == session.client.cookiesTurn {
                 lastVerified = Verified(account: account, turn: turn, client: session.client)
             } else {

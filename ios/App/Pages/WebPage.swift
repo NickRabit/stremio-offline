@@ -155,7 +155,11 @@ final class WebBrowser: NSObject, ObservableObject {
         Task { await prepare(initialQuery: initialQuery) }
     }
 
-    deinit { placedWait?.cancel() }
+    deinit {
+        placedWait?.cancel()
+        let store = store, bridge = cookieBridge
+        Task { @MainActor in if let bridge { store.httpCookieStore.remove(bridge) } }
+    }
 
     private var belongs: Bool { entrance.contains(session) }
 
@@ -275,6 +279,7 @@ final class WebBrowser: NSObject, ObservableObject {
             recoveringCover = false
         }
         folded = false
+        if processEnded { loaded = false }
         processEnded = false
         slow = false
         said = nil
@@ -855,6 +860,7 @@ private final class CookieBridge: NSObject, WKHTTPCookieStoreObserver {
 
 struct WebSurface: UIViewRepresentable {
     let browser: WebBrowser
+    let shown: Bool
 
     func makeUIView(context: Context) -> WKWebView {
         update(browser.webView)
@@ -866,7 +872,7 @@ struct WebSurface: UIViewRepresentable {
     }
 
     private func update(_ webView: WKWebView) {
-        webView.isUserInteractionEnabled = browser.isShown
-        webView.accessibilityElementsHidden = !browser.isShown
+        webView.isUserInteractionEnabled = shown
+        webView.accessibilityElementsHidden = !shown
     }
 }

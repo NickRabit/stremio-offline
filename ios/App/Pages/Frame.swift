@@ -9,6 +9,8 @@ struct InsideFrame: View {
     let choices: Choices
     let shown: Bool
     let coordinator: FrameCoordinator
+    let notice: OfflineStripNotice?
+    let closeNotice: () -> Void
     @Environment(\.scenePhase) private var phase
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var browser: WebBrowser
@@ -19,12 +21,14 @@ struct InsideFrame: View {
     @State private var profileRequest: ProfileRequest?
 
     init(entrance: Entrance, session: Session, choices: Choices, shown: Bool,
-         initialQuery: String?, coordinator: FrameCoordinator) {
+         initialQuery: String?, coordinator: FrameCoordinator,
+         notice: OfflineStripNotice?, closeNotice: @escaping () -> Void) {
         self.entrance = entrance
         self.session = session
         self.choices = choices
         self.shown = shown
         self.coordinator = coordinator
+        (self.notice, self.closeNotice) = (notice, closeNotice)
         let navigation = Navigation(account: session.account, preferences: session.preferences,
                                     restricted: session.server.restricted, pocket: session.pocket)
         let start = navigation.start
@@ -48,13 +52,14 @@ struct InsideFrame: View {
                 if shown {
                     WindowButtons { browser.windowButtons = $0 }.ignoresSafeArea().accessibilityHidden(true)
                 }
-                WebSurface(browser: browser)
+                WebSurface(browser: browser, shown: shown)
                     .opacity(browser.offline || !browser.loaded ? 0 : 1)
                     .allowsHitTesting(shown && !browser.offline)
                     .accessibilityHidden(!shown || browser.offline)
                     .ignoresSafeArea()
                 ZStack(alignment: .topLeading) {
                     besideWeb.padding(mode.bars(sidebar(window)))
+                    strip(mode: mode).padding(mode.bars(sidebar(window)))
                     navigationBars(window: window, mode: mode, navigation: navigation, safe: safe)
                     if moreOpen { moreOverlay(geometry: size, mode: mode, navigation: navigation) }
                     if accountOpen { accountOverlay(geometry: size, mode: mode) }
@@ -165,6 +170,23 @@ struct InsideFrame: View {
     private func litMore(_ navigation: Navigation) -> Bool { selected.map(navigation.more.contains) ?? false }
 
     private var playing: Bool { browser.cover == .player }
+
+    /// Says that the server is away or that the pages were changed, over the top edge of the page.
+    private func strip(mode: LayoutMode) -> some View {
+        let folded = browser.folded && mode != .tablet
+        return ZStack(alignment: .top) {
+            Color.clear.allowsHitTesting(false)
+            if let notice, browser.cover == nil {
+                OfflineStrip(texts: session.texts, notice: notice, watchOffline: watchOffline,
+                             close: notice.kind == .offer ? nil : closeNotice)
+                    .offset(y: folded ? -mode.top : 0)
+                    .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+            }
+        }
+        .clipped()
+        .animation(reduceMotion ? .easeInOut(duration: 0.16) : .easeOut(duration: 0.22), value: notice?.id)
+        .animation(reduceMotion ? nil : .timingCurve(0.22, 0.7, 0.26, 1, duration: 0.34), value: folded)
+    }
 
     /// What the app shows in the page's place, or over it.
     private var besideWeb: some View {
@@ -328,6 +350,8 @@ struct InsideFrame: View {
             stateButton(session.texts("pocket_back_to_server"), Shade.green.color, action: backToServer)
         } else if savedHere, browser.slow, browser.loaded, entrance.offer != .device {
             stateButton(session.texts("pocket_watch_offline"), Shade.red.color, action: watchOffline)
+        } else if notice?.kind == .offer, reachability == .offline {
+            // The strip says it.
         } else if mode == .tablet || reachability != .online {
             let label = switch reachability {
             case .offline: session.texts("tv_offline_title")
@@ -859,8 +883,6 @@ struct InsideFrame: View {
 
 @MainActor
 final class FrameCoordinator: ObservableObject {
-    @Published private(set) var playing = false
-
     private weak var entrance: Entrance?
     private weak var shownBrowser: WebBrowser?
     private var held = false
@@ -877,8 +899,7 @@ final class FrameCoordinator: ObservableObject {
     func show(_ browser: WebBrowser, shown: Bool) {
         guard shown else { return }
         shownBrowser = browser
-        playing = browser.cover == .player
-        if playing {
+        if browser.cover == .player {
             waiting = nil
             busy = false
             retry?.cancel()
@@ -893,7 +914,6 @@ final class FrameCoordinator: ObservableObject {
     func retire(_ browser: WebBrowser) {
         guard shownBrowser === browser else { return }
         shownBrowser = nil
-        playing = false
         waiting = nil
         busy = false
         retry?.cancel()
@@ -903,8 +923,7 @@ final class FrameCoordinator: ObservableObject {
 
     func coverChanged(for browser: WebBrowser) {
         guard shownBrowser === browser else { return }
-        playing = browser.cover == .player
-        if playing {
+        if browser.cover == .player {
             waiting = nil
             busy = false
             retry?.cancel()
@@ -961,13 +980,19 @@ final class FrameCoordinator: ObservableObject {
             checkAgain = false
             return
         }
+        let live = (waiting ?? target).map { entrance?.arriving === $0 } ?? false
         if browser.cover == .player {
             waiting = nil
             busy = false
             retry?.cancel()
             retry = nil
             setHeld(true)
-        } else if busyAnswer {
+        } else if checkAgain, live || busy {
+            // Something opened or closed while the page was answering.
+            checkAgain = false
+            requestCheck()
+            return
+        } else if busyAnswer, live || busy {
             waiting = nil
             busy = true
             setHeld(true)
@@ -986,10 +1011,7 @@ final class FrameCoordinator: ObservableObject {
                 setHeld(false)
             }
         }
-        if checkAgain {
-            checkAgain = false
-            if busy { requestCheck() }
-        }
+        checkAgain = false
     }
 
     private func scheduleRetry() {
