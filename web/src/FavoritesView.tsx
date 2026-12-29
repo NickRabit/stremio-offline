@@ -7,7 +7,7 @@ import { FilterTabs } from "./FilterTabs";
 import { t } from "./i18n";
 import { HereMark } from "./HereMark";
 import { usePocket } from "./pocket";
-import { PocketLaterAction } from "./PocketLater";
+import { PocketLaterAction, pocketLaterCaption } from "./PocketLater";
 import { pocketLaterState } from "./pocket-later";
 import { episodesHere, PocketCopyNotice } from "./PocketPages";
 import { TileArt } from "./TileArt";
@@ -74,7 +74,7 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
   const caption = (item: FavoriteItem, ordinary: string) => !pocket
     ? ordinary
     : !hereFor(item)
-      ? t(laterFor(item)?.waiting ? "pocket.waitsForServer" : "pocket.notSaved")
+      ? pocketLaterCaption(laterFor(item))
       : [ordinary, episodesHere(hereFor(item))].filter(Boolean).join(" · ");
   const opened = <T extends FavoriteItem>(item: T): T => {
     const here = hereFor(item);

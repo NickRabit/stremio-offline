@@ -858,7 +858,8 @@ describe("ListsPage", () => {
         id: "wish-1", path: "", name: "Heat", titleType: "movie", titleId: "tt0113277",
         state: "failed" as const, received: 0,
       };
-      sayTitles([waiting]);
+      sayTitles([{ ...waiting, reason: "err.noMatchingSource" }]);
+      expect(titleTile("Heat").textContent).toContain("No matching source");
 
       await tileMenu("Heat", "Download when the server is back");
       expect(postMessage).toHaveBeenLastCalledWith({

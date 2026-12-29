@@ -1,7 +1,14 @@
 import { Download, X } from "lucide-react";
-import { t } from "./i18n";
+import { serverText, t } from "./i18n";
 import { cancelPocketTitles, isComing, keepInPocket } from "./pocket";
 import type { PocketLaterState } from "./pocket-later";
+
+/** What a card says about a film that is not in this device. */
+export function pocketLaterCaption(later: PocketLaterState | undefined): string {
+  if (later?.waiting) return t("pocket.waitsForServer");
+  const failed = later?.titles.find((title) => title.state === "failed");
+  return failed ? serverText(failed.reason, t("err.downloadIncomplete")) : t("pocket.notSaved");
+}
 
 /** The one action of a film that is not in this device: to come when the server is back, or not after all. */
 export function PocketLaterAction({ later, onDone }: { later: PocketLaterState; onDone: () => void }) {

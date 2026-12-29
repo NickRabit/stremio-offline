@@ -185,7 +185,7 @@ not offer changes without the server. New in 0.9.35.
 
 For a dimmed film, open the menu on its poster and choose **Download when the server is back**. The
 film then waits in **Downloads** and comes by itself once the server answers and the app is open.
-A film from the catalogue uses your own rules for downloads. Series don't have this choice: without
+A film from the catalogue uses your own rules for downloads, and its card says so when no source fits them. Series don't have this choice: without
 the server the app can't know which episodes you mean. **Downloads** also say when the device was
 last matched with the server. New in 0.9.38, and the server needs that version too.
 

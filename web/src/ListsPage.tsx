@@ -25,7 +25,7 @@ import { askConfirm } from "./confirm-dialog";
 import { localeTag, t, useI18n } from "./i18n";
 import { PosterMosaic, TileArt } from "./TileArt";
 import { usePocket } from "./pocket";
-import { PocketLaterAction } from "./PocketLater";
+import { PocketLaterAction, pocketLaterCaption } from "./PocketLater";
 import { pocketLaterState } from "./pocket-later";
 import { episodesHere, PocketCopyNotice } from "./PocketPages";
 import type { ListItemView, ListSort, ListSummary, SourceProfile, TileShape } from "./types";
@@ -581,7 +581,7 @@ export function ListsPage({ shape, onToggleShape, onOpenTitle, onPinned, covered
               const caption = !pocket
                 ? item.year ?? ""
                 : !here
-                  ? t(later?.waiting ? "pocket.waitsForServer" : "pocket.notSaved")
+                  ? pocketLaterCaption(later)
                   : [item.year ?? "", episodesHere(here)].filter(Boolean).join(" · ");
               const opened = here && here !== item.here ? { ...item, here } : item;
               const actions = !pocket

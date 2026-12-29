@@ -282,7 +282,8 @@ describe("FavoritesView", () => {
       id: "wish-1", path: item.path, name: "Heat", titleType: "movie", titleId: "tt0113277",
       state: "failed" as const, received: 0,
     };
-    say([waiting]);
+    say([{ ...waiting, reason: "err.noMatchingSource" }]);
+    expect(cards()[0]!.textContent).toContain("No matching source");
 
     await click(menus()[0]!);
     await click([...host.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
