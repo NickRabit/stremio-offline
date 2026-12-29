@@ -77,6 +77,13 @@ public final class HomeModel {
         return task
     }
 
+    /// Reads a Home that failed. The page is loading until the answer, whatever it knew before.
+    @discardableResult
+    public func startOver() -> Task<Void, Never> {
+        phase = .loading
+        return load()
+    }
+
     private func load(again: Int) async {
         do {
             let order = try await client.home([])["order"].items.filter { $0["id"].text != nil && $0["id"].string != "confirm" }
@@ -185,6 +192,36 @@ public final class HomeModel {
     }
 
     public func retry(_ row: String) { start { try? await $0.ask([row]) } }
+
+    /// Where the focus goes when Home owes it to somebody.
+    public enum Landing: Equatable {
+        case card(row: String, card: String)
+        case retry(row: String)
+        case wait(ask: String?)
+    }
+
+    public static func landing(_ rows: [Row], left place: String?, memory: RowMemory, stops: (Row) -> [String] = { $0.cards.map(\.id) }) -> Landing {
+        func card(_ row: Row) -> Landing? {
+            guard let first = row.cards.first else { return nil }
+            let cards = stops(row)
+            return .card(row: row.id, card: memory.card(row.id, of: cards) ?? first.id)
+        }
+        func retries(_ row: Row) -> Bool { row.state == .failed || row.partial }
+        if let place, let row = rows.first(where: { $0.id == place }) {
+            if let card = card(row) { return card }
+            if retries(row) { return .retry(row: row.id) }
+            if row.state == .loading { return .wait(ask: nil) }
+            if row.state == .waiting { return .wait(ask: row.id) }
+        }
+        var failed: String?
+        for row in rows {
+            if row.state == .loading { return .wait(ask: nil) }
+            if row.state == .waiting { return .wait(ask: row.id) }
+            if let first = row.cards.first { return .card(row: row.id, card: first.id) }
+            if retries(row), failed == nil { failed = row.id }
+        }
+        return failed.map { .retry(row: $0) } ?? .wait(ask: nil)
+    }
 
     // Words and ways
 

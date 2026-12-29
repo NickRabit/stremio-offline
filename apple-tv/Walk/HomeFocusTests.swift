@@ -76,12 +76,12 @@ import XCTest
     }
 
     @discardableResult
-    private func onTheRail(line: UInt = #line) -> XCUIElement {
+    private func onTheRail(line: UInt = #line) -> String {
         until("the focus is not on the rail", line: line) {
             let element = self.focused
             return element.exists && element.frame.maxX <= 130
         }
-        return focused
+        return focused.label
     }
 
     private func comes(_ name: String, line: UInt = #line) {
@@ -168,7 +168,7 @@ import XCTest
         press(.down)
         until("Down did not move the rail") {
             let element = self.focused
-            return element.exists && element.label != first.label && element.frame.maxX <= 130
+            return element.exists && element.label != first && element.frame.maxX <= 130
         }
         let kept = focused.label
         stage.release("rows=recent")
@@ -184,7 +184,7 @@ import XCTest
         press(.down)
         until("Down did not move the rail") {
             let element = self.focused
-            return element.exists && element.label != first.label && element.frame.maxX <= 130
+            return element.exists && element.label != first && element.frame.maxX <= 130
         }
         press(.select)
         XCTAssertTrue(stage.waits(for: "/api/catalogs"), "the catalogue page did not open")
@@ -214,7 +214,7 @@ import XCTest
         rows[1].answer = .empty
         try launch(rows)
         let rail = onTheRail()
-        stays(onTheRail: rail.label)
+        stays(onTheRail: rail)
         stage.rows = standard
         press(.select)
         stands(on: "Alpha 1")
@@ -230,6 +230,97 @@ import XCTest
         stands(on: "Alpha 1")
         heroSays("Alpha 1")
         opens("Alpha 1")
+    }
+
+    func testAHomeThatKeepsFailingLetsGo() throws {
+        // The order comes, the rows under it do not.
+        try launch { $0.hold("rows=recent") }
+        XCTAssertTrue(stage.waits(for: "rows=recent"), "Home was not asked for the first row")
+        stage.homeWorks = false
+        stage.release("rows=recent")
+        let button = app.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10) && button.frame.minX > 130, "no retry button has the focus among \(shown)")
+        let reads = stage.count("/api/home?rows=$")
+        press(.select)
+        XCTAssertTrue(stage.waits(for: "/api/home?rows=$", atLeast: reads + 1), "Home was not read again")
+        until("the retry button is not back") { button.exists && button.frame.minX > 130 }
+        press(.menu)
+        onTheRail()
+        stage.homeWorks = true
+        press(.select)
+        stands(on: "Alpha 1")
+        heroSays("Alpha 1")
+    }
+
+    func testTwoFailedRowsLeadToRetryAndThenTheFirstFilm() throws {
+        var rows = standard
+        rows[0].answer = .broken
+        rows[1].answer = .broken
+        try launch(rows)
+        let button = app.buttons.matching(NSPredicate(format: "hasFocus == true")).firstMatch
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "no retry button has the focus among \(shown)")
+        XCTAssertGreaterThan(button.frame.minX, 130, "the focused retry button is on the rail among \(shown)")
+        stage.rows = standard
+        press(.select)
+        stands(on: "Alpha 1")
+        heroSays("Alpha 1")
+    }
+
+    func testMenuReachesTheRailWhileTheFirstAnswerIsHeld() throws {
+        try launch { $0.hold("rows=recent") }
+        XCTAssertTrue(stage.waits(for: "rows=recent"), "Home was not asked for the first row")
+        until("the waiting place does not have the focus") {
+            let element = self.focused
+            return element.exists && element.label.isEmpty && element.frame.maxX > 130
+        }
+        press(.menu)
+        onTheRail()
+        XCTAssertEqual(app.state, .runningForeground)
+    }
+
+    func testMenuInTheMomentTheFirstCardComes() throws {
+        for late in stride(from: 0, through: 0.35, by: 0.05) {
+            try launch { $0.hold("rows=recent") }
+            XCTAssertTrue(stage.waits(for: "rows=recent"), "Home was not asked for the first row")
+            until("the waiting place does not have the focus") { self.focused.exists && self.focused.frame.maxX > 130 }
+            let stage = stage!
+            DispatchQueue.global().asyncAfter(deadline: .now() + late) { stage.release("rows=recent") }
+            press(.menu)
+            comes("Alpha 1")
+            stays("Menu was lost with the card \(late) s after it") { self.focused.exists && self.focused.frame.maxX <= 130 }
+            app.terminate()
+        }
+    }
+
+    func testTheFilmOpenedFromTheSecondCardIsReplacedAfterItsReturn() throws {
+        try launch()
+        stands(on: "Alpha 1")
+        press(.right)
+        stands(on: "Alpha 2")
+        opens("Alpha 2")
+        var rows = stage.rows
+        rows[0].answer = .films(alpha.filter { $0 != "Alpha 2" })
+        stage.rows = rows
+        press(.menu)
+        stands(on: alpha.filter { $0 != "Alpha 2" })
+    }
+
+    func testTheWaitingPlaceKeepsItsFocusAndDoesNotOpenAnything() throws {
+        try launch { $0.hold("rows=recent") }
+        XCTAssertTrue(stage.waits(for: "rows=recent"), "Home was not asked for the first row")
+        until("the waiting place does not have the focus") {
+            let element = self.focused
+            return element.exists && element.label.isEmpty && element.frame.maxX > 130
+        }
+        let waiting = focused.frame
+        press(.down)
+        stays("Down changed the waiting place") { self.focused.exists && self.focused.frame == waiting }
+        press(.right)
+        stays("Right changed the waiting place") { self.focused.exists && self.focused.frame == waiting }
+        press(.select)
+        stays("Select changed the waiting place") { self.focused.exists && self.focused.frame == waiting }
+        XCTAssertEqual(app.state, .runningForeground)
+        XCTAssertEqual(stage.count("/api/stream-sources/movie/"), 0)
     }
 
     func testBackFromATitle() throws {
@@ -263,6 +354,54 @@ import XCTest
         XCTAssertTrue(stage.waits(for: "/api/home?rows=recent", atLeast: reads + 1), "the rail did not read Home again")
         stands(on: "Alpha 2")
         stays(on: "Alpha 2")
+    }
+
+    func testEachRowKeepsItsCard() throws {
+        try launch(standard + [Stage.Row(id: "catalog:demo:movie:new", title: "C", answer: .films((1...8).map { "Gamma \($0)" }))])
+        stands(on: "Alpha 1")
+        press(.right, .right, .right)
+        stands(on: "Alpha 4")
+        press(.down)
+        stands(on: beta)
+        let below = focused.label
+        press(.up)
+        stands(on: "Alpha 4")
+        for _ in 0..<3 {
+            press(.down, .down, .up, .up)
+            stands(on: "Alpha 4")
+            heroSays("Alpha 4")
+        }
+        press(.down)
+        stands(on: below)
+    }
+
+    func testDownIntoARowThatIsStillLoading() throws {
+        try launch { $0.hold("rows=catalog") }
+        stands(on: "Alpha 1")
+        press(.down)
+        until("Down did not leave the first row") { !self.focused.exists || !self.focused.label.hasPrefix("Alpha") }
+        press(.up)
+        stands(on: "Alpha 1")
+        press(.down)
+        stage.release("rows=catalog")
+        stands(on: beta)
+        heroSays("Beta 1")
+    }
+
+    func testTheRowInFocusGoesFarDownThePage() throws {
+        let many = (0..<10).map { row in Stage.Row(id: "catalog:demo:movie:r\(row)", title: "R\(row)", answer: .films((1...8).map { "Row \(row) film \($0)" })) }
+        try launch(many)
+        stands(on: "Row 0 film 1")
+        for row in 1...8 {
+            press(.down)
+            stands(on: "Row \(row) film 1")
+        }
+        press(.menu)
+        onTheRail()
+        stage.rows = many.filter { !$0.id.hasSuffix("r8") }
+        press(.select)
+        stands(on: "Row 0 film 1")
+        heroSays("Row 0 film 1")
     }
 
     func testRefreshThatDropsTheCard() throws {

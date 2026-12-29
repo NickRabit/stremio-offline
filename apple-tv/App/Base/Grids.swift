@@ -11,6 +11,8 @@ extension EnvironmentValues {
     @Entry var isTopLevel = true
     /// Whether the section, or the level of it, is the one beside the rail.
     @Entry var isOnScreen = true
+    /// Whether the rail currently holds the focus.
+    @Entry var isRailFocused = false
     /// Closes the level that is embedded in its section.
     @Entry var popLevel: (() -> Void)?
 }

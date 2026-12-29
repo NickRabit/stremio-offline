@@ -36,6 +36,18 @@ import XCTest
         XCTAssertEqual(page.phase, .ready)
     }
 
+    func testLoadingAgainAfterAFailureShowsThatItIsLoading() async {
+        let page = home()
+        await page.load().value
+        XCTAssertEqual(page.phase, .failed(english("tv_home_unavailable")))
+        order("resume")
+        server.on("GET /api/home?rows=resume", ["rows": ["resume": ["items": [["kind": "recent", "path": "A.mkv", "title": "A"]]]]])
+        let again = page.startOver()
+        XCTAssertEqual(page.phase, .loading)
+        await again.value
+        XCTAssertEqual(page.rows.first?.cards.map(\.name), ["A"])
+    }
+
     func testWithoutAnythingItSaysSo() async {
         order("resume")
         server.on("GET /api/home?rows=resume", ["rows": [:]])
@@ -81,6 +93,59 @@ import XCTest
         XCTAssertEqual(memory.card("resume", of: ["a", "b"]), "b", "a button above the cards is no place in the row")
         memory.forget("resume")
         XCTAssertEqual(memory.card("resume", of: ["a", "b"]), "a")
+    }
+
+    private func landingRow(_ id: String, _ state: HomeModel.Row.State, _ cards: [String] = [], partial: Bool = false) -> HomeModel.Row {
+        var row = HomeModel.Row(id: id, name: id, state: state)
+        row.cards = cards.compactMap { Card(film($0), english) }
+        row.partial = partial
+        return row
+    }
+
+    func testLandingKeepsTheCardLeftInTheLastRow() {
+        var memory = RowMemory()
+        let ids = ["tt1", "tt2", "tt3"].compactMap { Card(film($0), english)?.id }
+        memory.stands("recent", on: ids[1], of: ids)
+        let rows = [landingRow("recent", .ready, ["tt1", "tt2", "tt3"]), landingRow("other", .ready, ["tt4"])]
+        XCTAssertEqual(HomeModel.landing(rows, left: "recent", memory: memory), .card(row: "recent", card: ids[1]))
+    }
+
+    func testLandingKeepsShowAllInTheLastRow() {
+        let ids = ["tt1", "tt2"].compactMap { Card(film($0), english)?.id }
+        var memory = RowMemory()
+        memory.stands("recent", on: "all", of: ids + ["all"])
+        let rows = [landingRow("recent", .ready, ["tt1", "tt2"])]
+        let landing = HomeModel.landing(rows, left: "recent", memory: memory) { $0.cards.map(\.id) + ["all"] }
+        XCTAssertEqual(landing, .card(row: "recent", card: "all"))
+    }
+
+    func testLandingReturnsToTheLastRowsRetryWaitOrQuestion() {
+        var memory = RowMemory()
+        memory.stands("recent", on: "tt2", of: ["tt1", "tt2"])
+        XCTAssertEqual(HomeModel.landing([landingRow("recent", .failed)], left: "recent", memory: memory), .retry(row: "recent"))
+        XCTAssertEqual(HomeModel.landing([landingRow("recent", .loading)], left: "recent", memory: memory), .wait(ask: nil))
+        XCTAssertEqual(HomeModel.landing([landingRow("recent", .waiting)], left: "recent", memory: memory), .wait(ask: "recent"))
+    }
+
+    func testLandingWorksDownFromTheTop() {
+        let memory = RowMemory()
+        let one = Card(film("tt1"), english)!.id
+        XCTAssertEqual(HomeModel.landing([landingRow("recent", .loading), landingRow("other", .ready, ["tt1"])], left: nil, memory: memory), .wait(ask: nil))
+        XCTAssertEqual(HomeModel.landing([landingRow("recent", .waiting), landingRow("other", .ready, ["tt1"])], left: nil, memory: memory), .wait(ask: "recent"))
+        XCTAssertEqual(HomeModel.landing([landingRow("recent", .ready, ["tt1", "tt2"])], left: nil, memory: memory), .card(row: "recent", card: one))
+        XCTAssertEqual(HomeModel.landing([landingRow("recent", .ready, ["tt1", "tt2"])], left: "gone", memory: memory), .card(row: "recent", card: one))
+        XCTAssertEqual(HomeModel.landing([landingRow("partial", .ready, ["tt1"], partial: true)], left: nil, memory: memory), .card(row: "partial", card: one))
+    }
+
+    func testLandingPassesFailedRowsAndFallsBackToTheirRetry() {
+        let memory = RowMemory()
+        let one = Card(film("tt1"), english)!.id
+        let failed = landingRow("failed", .failed), other = landingRow("other", .ready, ["tt1"])
+        XCTAssertEqual(HomeModel.landing([failed, other], left: nil, memory: memory), .card(row: "other", card: one))
+        XCTAssertEqual(HomeModel.landing([failed, landingRow("loading", .loading)], left: nil, memory: memory), .wait(ask: nil))
+        XCTAssertEqual(HomeModel.landing([failed, landingRow("waiting", .waiting)], left: nil, memory: memory), .wait(ask: "waiting"))
+        XCTAssertEqual(HomeModel.landing([failed, landingRow("failed-again", .failed)], left: nil, memory: memory), .retry(row: "failed"))
+        XCTAssertEqual(HomeModel.landing([], left: nil, memory: memory), .wait(ask: nil))
     }
 
     func testTheCardThatTookThePlaceGetsTheFocus() {

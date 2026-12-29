@@ -5,6 +5,7 @@ import SwiftUI
 struct Spot: Hashable {
     let row: String
     let card: String
+    static let waiting = Spot(row: "", card: "")
 }
 
 struct CardFrame<Inside: View>: View {
