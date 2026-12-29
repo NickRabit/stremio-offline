@@ -674,6 +674,7 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
         return facts === undefined ? [] : [[candidate.sourceId, facts] as const];
       }));
       const listed = mediaResources.listing(items, owner);
+      const playsOnline = store.settings().protectedPlayback === true;
       // A header, not an error status: TV apps already installed read the empty list.
       if (addonKey && addonFailed) res.setHeader("x-source-failed", "1");
       res.setHeader("x-network", requestIsAway(req, store) ? "away" : "home");
@@ -683,6 +684,8 @@ export function registerCatalogRoutes(app: express.Application, deps: CatalogDep
         const facts = candidate === undefined ? undefined : videoFacts.get(candidate.sourceId);
         return {
           ...stream,
+          // With the switch off a player has nothing to try.
+          ...(playsOnline ? {} : { online: undefined }),
           ...(verdict === undefined ? {} : { rules: verdict }),
           ...(facts === undefined ? {} : { videoFacts: facts }),
         };

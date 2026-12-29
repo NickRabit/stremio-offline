@@ -112,6 +112,15 @@ picture or a redirect, and the server fetches it for the attacker.
   loopback is always refused:
   [`notifications/outbound.test.ts`](../server/src/notifications/outbound.test.ts) "loopback stays refused even with allowLan and never opens a request".
 
+- A protected online source goes further. Its addresses have to be HTTPS and public
+  even where addons may live at home:
+  [`security.test.ts`](../server/src/security.test.ts) "an address reached for a browser stays off the home network even where addons may live on it".
+  A viewer can reach only what the film's description or its playlists name:
+  [`dash-manifest.test.ts`](../server/src/dash-manifest.test.ts) "only paths the description named are answered",
+  [`hls-manifest.test.ts`](../server/src/hls-manifest.test.ts) "only what the lists named is answered".
+  The service's addresses and tokens stay on the server:
+  [`routes/online.test.ts`](../server/src/routes/online.test.ts) "a film plays through this server and the player never learns where it comes from".
+
 What remains: `ALLOW_PRIVATE_ADDONS=1` opens the whole local network to every
 installed addon, and `ALLOW_ADDON_HOSTS` opens the hosts it names. Both are the
 operator's decision and off by default.

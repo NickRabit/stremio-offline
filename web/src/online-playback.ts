@@ -1,0 +1,82 @@
+import { t } from "./i18n";
+import { languageCode } from "./languages";
+import type { OnlineDrm, Stream, Track } from "./types";
+
+const PROBES: Record<OnlineDrm, { system: string; initDataTypes: string[] }> = {
+  widevine: { system: "com.widevine.alpha", initDataTypes: ["cenc"] },
+  fairplay: { system: "com.apple.fps", initDataTypes: ["cenc", "sinf", "skd"] },
+};
+
+async function detect(): Promise<OnlineDrm[]> {
+  // Missing on a page that is neither HTTPS nor localhost.
+  if (typeof navigator === "undefined" || typeof navigator.requestMediaKeySystemAccess !== "function") return [];
+  const found = await Promise.all((Object.keys(PROBES) as OnlineDrm[]).map(async (drm) => {
+    const { system, initDataTypes } = PROBES[drm];
+    try {
+      await navigator.requestMediaKeySystemAccess(system, [{ initDataTypes, videoCapabilities: [{ contentType: 'video/mp4; codecs="avc1.42E01E"' }] }]);
+      return [drm];
+    } catch { return []; }
+  }));
+  return found.flat();
+}
+
+let detected: Promise<OnlineDrm[]> | undefined;
+/** The protections this browser can play, asked for once a page. */
+export const browserDrm = (): Promise<OnlineDrm[]> => detected ??= detect();
+export const forgetBrowserDrm = (): void => { detected = undefined; };
+
+/** The protection a source is played under here, or nothing when this browser has none it comes in. */
+export const drmFor = (stream: Stream, supported: readonly OnlineDrm[]): OnlineDrm | undefined =>
+  (stream.online?.drm ?? ["widevine"]).find((drm) => supported.includes(drm));
+
+/** It lives at the service: there is no file anybody could copy. */
+const NOTHING_TO_COPY = { rename: false, move: false, delete: false, identify: false, writeArtwork: false, downloadToLibrary: false, downloadToDevice: false };
+
+/** Listed online sources, turned into ones to pick where this browser can play them. The server
+ *  leaves the handle out while playing them is switched off, and then nothing changes here. */
+export async function offerOnline(streams: Stream[]): Promise<Stream[]> {
+  if (!streams.some((stream) => stream.online)) return streams;
+  const supported = await browserDrm();
+  return streams.map((stream) => stream.online?.kind === "online-drm" && drmFor(stream, supported)
+    ? { ...stream, kind: "online", playable: true, capabilities: NOTHING_TO_COPY } : stream);
+}
+
+/** Why an online source the server would play is not on offer here. */
+export const onlineRefusal = (stream: Stream): string | undefined => {
+  if (stream.kind !== "unsupported" || !stream.online) return undefined;
+  return t(globalThis.isSecureContext === false ? "sources.onlineNeedsHttps" : "sources.onlineNoProtection");
+};
+
+/** Where a track picked by hand is now: a new playback may list the same ones in another order. */
+export function sameTrack(tracks: readonly Track[], wanted: Track): number | undefined {
+  const alike = (track: Track) => track.language === wanted.language && Boolean(track.forced) === Boolean(wanted.forced);
+  const found = tracks.find((track) => alike(track) && track.title === wanted.title && track.channels === wanted.channels) ?? tracks.find(alike);
+  return found && tracks.indexOf(found);
+}
+
+export interface OnlineChoice { audioTrack: number; subtitleTrack: number | null }
+
+/** The tracks an online film starts with, by the rules the server has for a file it has read:
+ *  the viewer's language, and subtitles only for dialogue they do not follow. A language the
+ *  film has no subtitles in is left to the addons. */
+export function pickOnlineTracks(audio: readonly Track[], active: number, subtitles: readonly Track[], wanted: {
+  audio?: string; secondAudio?: string; understood?: string; subtitles?: string | null; secondSubtitles?: string; addonLanguages?: readonly string[];
+}): OnlineChoice {
+  const code = (value: string | null | undefined) => languageCode(value ?? undefined);
+  const heard = [code(wanted.audio), wanted.secondAudio === "none" ? "" : code(wanted.secondAudio)]
+    .find((language) => language && audio.some((track) => code(track.language) === language));
+  const audioTrack = heard && code(audio[active]?.language) !== heard ? audio.findIndex((track) => code(track.language) === heard) : active;
+  if (wanted.subtitles === null) return { audioTrack, subtitleTrack: null };
+  const inLanguage = (language: string, forced: boolean) =>
+    language ? subtitles.find((track) => code(track.language) === language && Boolean(track.forced) === forced)?.index : undefined;
+  const first = code(wanted.subtitles), second = wanted.secondSubtitles === "none" ? "" : code(wanted.secondSubtitles);
+  if (wanted.understood && code(audio[audioTrack]?.language) === code(wanted.understood)) {
+    return { audioTrack, subtitleTrack: inLanguage(first, true) ?? null };
+  }
+  for (const language of [first, second]) {
+    const full = inLanguage(language, false);
+    if (full !== undefined) return { audioTrack, subtitleTrack: full };
+    if (language && wanted.addonLanguages?.some((item) => code(item) === language)) return { audioTrack, subtitleTrack: null };
+  }
+  return { audioTrack, subtitleTrack: inLanguage(first, true) ?? inLanguage(second, true) ?? null };
+}

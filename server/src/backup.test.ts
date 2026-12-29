@@ -170,6 +170,16 @@ test("remote quality settings survive a backup and invalid values are dropped", 
   assert.equal("remoteQualityDefault" in older, false);
 });
 
+test("playing protected sources comes back from a backup only when it was plainly on", () => {
+  const restored = (protectedPlayback: unknown) => parseSettingsBackup({
+    format: "stremio-offline-settings", version: 2, settings: { protectedPlayback }, addons: [],
+  }).settings.protectedPlayback;
+  assert.equal(restored(true), true);
+  for (const value of [false, "true", 1, null, undefined]) assert.equal(restored(value), undefined, String(value));
+  const kept = JSON.parse(JSON.stringify(createSettingsBackup({ ...defaultSettings(), protectedPlayback: true }, [])));
+  assert.equal(parseSettingsBackup(kept).settings.protectedPlayback, true);
+});
+
 test("an away source order survives a backup and invalid values are dropped", () => {
   for (const streamSortAway of ["size-asc", "rule:existing-profile"]) {
     const settings = { ...defaultSettings(), streamSortAway };

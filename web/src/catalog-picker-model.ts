@@ -2,7 +2,9 @@ import { catalogTypeTag } from "./catalog-labels";
 import type { Catalog, CatalogRef, SearchableCatalog } from "./types";
 export type { CatalogRef } from "./types";
 export const browseMembers = Symbol("browseMembers");
-export type BrowseCatalog = Catalog & { [browseMembers]?: Catalog[] };
+/** On a member: the ids of all of them, for the halves of one catalogue may each have their own. */
+const browseIds = Symbol("browse-ids");
+export type BrowseCatalog = Catalog & { [browseMembers]?: Catalog[]; [browseIds]?: string[] };
 export type TypeBucket = "all" | "movie" | "series" | "other";
 export const BUCKETS: readonly TypeBucket[] = ["all", "movie", "series", "other"];
 
@@ -120,15 +122,19 @@ export function browseCatalogs(raw: Catalog[]): BrowseCatalog[] {
     const options = [...new Set(members.flatMap(genreOptions))];
     combined.push({ ...primary, [browseMembers]: members, extraRequired: [], extra: [{ name: "genre", options }] });
   }
-  return [...combined, ...raw];
+  const ids = new Map(combined.flatMap((catalog) => {
+    const members = catalog[browseMembers]!;
+    return members.map((member) => [member, members.map(({ id }) => id)] as const);
+  }));
+  return [...combined, ...raw.map((catalog): BrowseCatalog => new Set(ids.get(catalog)).size > 1 ? { ...catalog, [browseIds]: ids.get(catalog) } : catalog)];
 }
 
 export const browseBucket = (c: BrowseCatalog): TypeBucket => c[browseMembers] ? "all" : typeBucket(c.type);
 
-/** One catalogue in another type: the same id of one addon, or a mixed entry and one of its types. */
+/** One catalogue in another type: the same id of one addon, its other half, or a mixed entry and one of its types. */
 export function samePair(a: BrowseCatalog, b: BrowseCatalog): boolean {
   if (a.addonKey !== b.addonKey) return false;
-  const ids = (c: BrowseCatalog) => (c[browseMembers] ?? [c]).map((member) => member.id);
+  const ids = (c: BrowseCatalog) => c[browseMembers]?.map((member) => member.id) ?? c[browseIds] ?? [c.id];
   return ids(a).some((id) => ids(b).includes(id));
 }
 
@@ -230,7 +236,7 @@ export function bucketsPresent(catalogs: BrowseCatalog[]): TypeBucket[] {
 export function fallbackForBucket(catalogs: BrowseCatalog[], current: CatalogRef, bucket: TypeBucket, hiddenAddons: readonly string[]): { ref: CatalogRef; sameId: boolean } | null {
   const combined = catalogs.find((c) => c[browseMembers]?.some((member) => member.addonKey === current.addonKey && member.type === current.type && member.id === current.id));
   if (bucket === "all" && combined) return { ref: refOf(combined), sameId: true };
-  const member = current.combined && combined?.[browseMembers]?.find((c) => c.type === bucket);
+  const member = combined?.[browseMembers]?.find((c) => c.type === bucket);
   if (member) return { ref: refOf(member), sameId: true };
   const sameId = catalogs.find((catalog) =>
     catalog.addonKey === current.addonKey && catalog.id === current.id

@@ -486,6 +486,13 @@ class StreamsTest {
   }
 
   @Test
+  fun `a source that plays online only is neither a message nor an offer`() {
+    val online = stream(sourceId = "o1", kind = "unsupported", playable = false, title = "1080p").copy(onlineOnly = true)
+    assertEquals(emptyList<StreamDto>(), Streams.addonNotices(listOf(online)))
+    assertEquals(emptyList<StreamDto>(), Streams.offeredStreams(listOf(online)))
+  }
+
+  @Test
   fun `addonNotices drops a notice with nothing to say`() {
     assertEquals(emptyList<StreamDto>(), Streams.addonNotices(listOf(stream(kind = "unsupported", playable = false))))
   }

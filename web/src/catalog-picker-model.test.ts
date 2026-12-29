@@ -14,6 +14,7 @@ import {
   pinnedCatalog,
   recentCatalogs,
   refOf,
+  sameRef,
   requiredExtras,
   scopeGroups,
   typeBucket,
@@ -200,6 +201,23 @@ describe("catalog choices", () => {
       ref: { addonKey: "cinemeta", type: "series", id: "top" },
       sameId: true,
     });
+  });
+
+  it("switches between the halves of one catalogue that have different ids", () => {
+    const catalogs = browseCatalogs([
+      catalog("a", "A", "movie", "other", "Other"),
+      catalog("a", "A", "series", "other-series", "Other series"),
+      catalog("a", "A", "movie", "service", "Service"),
+      catalog("a", "A", "series", "service-series", "Service"),
+    ]);
+    const films = { addonKey: "a", type: "movie", id: "service" };
+    const series = { addonKey: "a", type: "series", id: "service-series" };
+    expect(fallbackForBucket(catalogs, films, "series", [])).toEqual({ ref: series, sameId: true });
+    expect(fallbackForBucket(catalogs, series, "movie", [])).toEqual({ ref: films, sameId: true });
+    const found = (ref: ReturnType<typeof refOf>) => catalogs.find((item) => sameRef(refOf(item), ref))!;
+    expect(samePair(found(films), found(series))).toBe(true);
+    expect(samePair(found(films), found({ ...series, id: "other-series" }))).toBe(false);
+    expect(recentCatalogs(catalogs, [series, films], 5)).toEqual([found(series)]);
   });
 
   it("walks the current addon and then other non-hidden addons without choosing search", () => {

@@ -210,7 +210,7 @@ public enum Sources {
     public static func notices(_ raws: [JSON]) -> [String] {
         var said = Set<String>()
         return raws.compactMap { one in
-            guard one["kind"].string == "unsupported", let text = [one["title"], one["description"], one["name"]].compactMap(\.text).first else { return nil }
+            guard one["kind"].string == "unsupported", one["onlineOnly"].bool != true, let text = [one["title"], one["description"], one["name"]].compactMap(\.text).first else { return nil }
             let line = text.replacing(#"\s+"#, with: " ").trimmed
             return !line.isEmpty && said.insert(line).inserted ? line : nil
         }

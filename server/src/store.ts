@@ -170,6 +170,8 @@ export interface InstanceSettings {
   homeNetworks?: string[];
   /** Away-from-home resolution limit. Absent means no limit. */
   remoteQualityDefault?: RemoteQualityTier;
+  /** Whether sources that exist only online, encrypted, may be played. Absent means no. */
+  protectedPlayback?: boolean;
   /** Where a download lands when the addon rule names no library. An empty id falls
    *  back to the first enabled library of the kind, then to the first `mixed` one. */
   defaultMovieLibrary: string; defaultSeriesLibrary: string;

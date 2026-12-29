@@ -337,11 +337,14 @@ export interface AudioFacts {
   channels?: number;
 }
 export interface Stream {
-  sourceId: string; kind: "remote" | "library" | "torrent" | "unsupported"; playable: boolean; localPath?: string; libraryName?: string; name?: string; title?: string; description?: string;
+  sourceId: string; kind: "remote" | "library" | "torrent" | "unsupported" | "online"; playable: boolean; localPath?: string; libraryName?: string; name?: string; title?: string; description?: string;
   /** A local play opened by Play random, so every progress write for it keeps shuffle semantics. */
   shuffle?: true;
   subtitles?: Subtitle[]; audioLanguages?: string[]; subtitleLanguages?: string[]; audioLanguagesGuessed?: boolean; addonKey?: string; addonName?: string;
   behaviorHints?: { notWebReady?: boolean; filename?: string; videoSize?: number; bingeGroup?: string };
+  online?: { version: 1; kind: "online-clear" | "online-drm"; provider: string; assetId: string; sourceId: string; drm?: OnlineDrm[] };
+  /** Plays only while the service is online; `kind` is "online" where this browser can play it. */
+  onlineOnly?: true;
   /** The same source's handle in every session, minted by the server: a position stored with it
    *  resumes from this source again. */
   stableKey?: string;
@@ -748,6 +751,8 @@ export interface Settings {
   homeNetworks?: string[];
   /** Away-from-home resolution limit; absent means no limit. */
   remoteQualityDefault?: RemoteQualityTier;
+  /** Whether encrypted sources that exist only online may be played; absent means no. */
+  protectedPlayback?: boolean;
   /** This account's away-from-home limit; absent inherits the server default. */
   remoteQuality?: RemoteQualitySetting;
   /** Encoder state for administrators; returned only to them. */
@@ -778,7 +783,7 @@ type AdminOnlySetting =
   | "downloadWindow" | "downloadSpeedLimitMbps" | "homeNetworks" | "remoteQualityDefault" | "serverTimeZone"
   | "conversion" | "bitrateControl"
   | "libraryAutoScan" | "libraryScanPauseOnDownload" | "logLevel"
-  | "addonRefreshHours" | "tmdbConfigured" | "mdblistConfigured" | "traktClientId";
+  | "addonRefreshHours" | "protectedPlayback" | "tmdbConfigured" | "mdblistConfigured" | "traktClientId";
 /** What GET and PATCH /api/settings answer. An administrator receives every key; everybody
  *  else is missing the ones above, and the interface keeps its own defaults for them. */
 export type SettingsView = Omit<Settings, AdminOnlySetting> & Partial<Pick<Settings, AdminOnlySetting>>;
@@ -840,7 +845,15 @@ export interface PlaybackFacts {
 }
 export interface SegmentRange { start: number; end: number }
 export interface IntroSegments { intro?: SegmentRange; recap?: SegmentRange; outro?: SegmentRange }
+export type OnlineDrm = "widevine" | "fairplay";
+/** Where the browser's own protection finds an online film, all of it on this server. */
+export interface OnlineAccess { drm: OnlineDrm; protocol: "dash" | "hls"; manifestUrl: string; licenseUrl: string; certificateUrl?: string }
 export interface PlaybackSession {
+  /** An encrypted film played by the browser's own protection. The server only passes it on:
+   *  nothing about it can be converted, and its tracks are known once it is loaded. */
+  online?: OnlineAccess;
+  /** An online film has been loaded and named its tracks. */
+  tracksKnown?: true;
   seekRestored?: boolean;
   id: string; mode: PlaybackMode; url: string; offset: number; duration?: number; video?: string; audio?: string; hardware: boolean; acceleration: boolean;
   audioTracks: Track[]; subtitleTracks: Track[]; audioTrack: number; subtitleTrack: number | null;

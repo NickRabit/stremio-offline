@@ -193,6 +193,7 @@ cp data/downloads.json.damaged-2026-10-05T12-00-00-000Z-a1b2c3 data/downloads.js
 | The NAS freezes during playback | [Keeping the NAS responsive](install-synology.md#keeping-the-nas-responsive) |
 | `unknown libva error` | [When the driver does not start](hardware-acceleration.md#when-the-driver-does-not-start) |
 | A stream is listed but will not play | A raw torrent needs a Real-Debrid token, or it is still leeching on their side; see [Real-Debrid](downloads.md#real-debrid-and-other-debrid-services) |
+| A film offered online only cannot be played | Open the app over HTTPS, in Chrome, Edge, Firefox or Safari; see [Online-only sources](online-sources.md#where-it-plays) |
 | A queue or library job list came up empty | [When a state file is damaged](#when-a-state-file-is-damaged) |
 | Locked out of the account | [Accounts → Recovering a lockout](users.md#recovering-a-lockout) |
 | Two-factor codes are always refused | The phone's clock or the server's is off by more than a minute; set both to automatic time. A code that was already used is refused too: wait for the next one. |

@@ -500,7 +500,8 @@ import XCTest
 
     func testWhatAnAddonSaysIsShownOnceAndASourceListedTwiceToo() async {
         let said = stream("a", kind: "unsupported", ["playable": false, "title": "Set up  your\naccount"])
-        film([good, good, other, said, said])
+        let online = stream("o", kind: "unsupported", ["playable": false, "onlineOnly": true, "title": "1080p"])
+        film([good, good, other, said, said, online])
         let page = await page(.title(TitleRef("movie", "tt1"), nil, Origin()))
         await until("sources") { !page.asking }
         XCTAssertEqual(page.sources.map(\.id), ["good", "other"])

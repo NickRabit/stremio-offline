@@ -622,6 +622,21 @@ test("PATCH /api/settings stores, reads and clears the remote quality default", 
   assert.equal("remoteQualityDefault" in harness.state.settings, false);
 });
 
+test("only an administrator switches protected sources on, and an ordinary account is not told", async (t) => {
+  const harness = await mount();
+  t.after(harness.close);
+  const patch = (user: "ada" | "carol", protectedPlayback: unknown) => api(harness.base, "/api/settings", { method: "PATCH", user, body: { protectedPlayback } });
+  assert.equal((await patch("carol", true)).status, 403);
+  assert.equal(harness.state.settings.protectedPlayback, undefined);
+  assert.equal((await (await patch("ada", true)).json() as { protectedPlayback?: boolean }).protectedPlayback, true);
+  const member = await (await api(harness.base, "/api/settings", { user: "carol" })).json() as Record<string, unknown>;
+  assert.equal("protectedPlayback" in member, false);
+  // The answer names the value, or the page would keep showing the old one.
+  assert.equal((await (await patch("ada", false)).json() as { protectedPlayback?: boolean }).protectedPlayback, false);
+  await patch("ada", "yes");
+  assert.equal(harness.state.settings.protectedPlayback, false);
+});
+
 test("PATCH /api/settings refuses invalid remote quality defaults before writing", async (t) => {
   const harness = await mount();
   t.after(harness.close);

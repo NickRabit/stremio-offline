@@ -3,6 +3,7 @@ import { domainToUnicode } from "node:url";
 import { INTERNAL_TOKEN } from "./auth.js";
 import { normalizeLanguage } from "./language.js";
 import { isRemoteMediaStream, openRemoteContent } from "./media-server-reference.js";
+import { claimsOnline, onlineSourceOf } from "./online-source.js";
 import {
   MediaServerError,
   READ_ONLY_MEDIA_CAPABILITIES,
@@ -227,6 +228,7 @@ export const isRemoteSubtitleStream = (stream: Pick<StreamItem, "url">): boolean
 };
 
 export function streamKind(stream: StreamItem): PublicStream["kind"] {
+  if (claimsOnline(stream)) return "unsupported";
   if (isRemoteMediaStream(stream)) return openRemoteContent(stream.url) ? "remote" : "unsupported";
   if (stream.url?.startsWith("file://")) return "library";
   if (/^https?:\/\//i.test(stream.url ?? "")) return "remote";
@@ -237,6 +239,8 @@ export function streamKind(stream: StreamItem): PublicStream["kind"] {
 /** The same source's handle in every session: a short hash, never an address. */
 export function stableSourceKey(stream: StreamItem, kind: PublicStream["kind"]): string {
   const h = (...parts: string[]) => createHash("sha256").update(parts.join("\n")).digest("hex").slice(0, 24);
+  const online = onlineSourceOf(stream);
+  if (online) return `o:${h(stream.addonKey ?? "", online.provider, online.assetId, online.sourceId)}`;
   if (kind === "remote") {
     const ref = openRemoteContent(stream.url);
     if (ref) return `m:${h(ref.libraryId, ref.itemId, ref.mediaSourceId)}`;
@@ -262,8 +266,24 @@ export function proxyRequestHeaders(request: Record<string, string> | undefined)
   return headers;
 }
 
+/** An online source without anything else an addon sent that could be downloaded or opened. */
+export function onlineOnly(input: StreamItem): StreamItem {
+  if (!claimsOnline(input)) return input;
+  const online = onlineSourceOf(input);
+  return {
+    ...(online ? { onlineSource: online } : {}),
+    name: safeSourceText(input.name, input),
+    title: safeSourceText(input.title, input),
+    description: safeSourceText(input.description, input),
+    addonKey: input.addonKey,
+    addonName: safeSourceText(input.addonName, input),
+    behaviorHints: {},
+  };
+}
+
 function normalizedStream(input: StreamItem): StreamItem {
   if (isRemoteMediaStream(input) && !openRemoteContent(input.url)) throw new ResourceError(404, "RESOURCE_NOT_FOUND");
+  if (claimsOnline(input)) return onlineOnly(input);
   const headers = proxyRequestHeaders(input.behaviorHints?.proxyHeaders?.request);
   const infoHash = infoHashOf(input);
   const fileIdx = Number.isInteger(input.fileIdx) && (input.fileIdx as number) >= 0 ? input.fileIdx : undefined;
@@ -560,6 +580,7 @@ export class MediaResources {
         ...(record.audioLanguagesGuessed ? { audioLanguagesGuessed: true as const } : {}),
       } : {}),
       ...(record.subtitleLanguages?.length ? { subtitleLanguages: record.subtitleLanguages } : {}),
+      ...(onlineSourceOf(record) ? { online: onlineSourceOf(record), onlineOnly: true as const } : {}),
       behaviorHints: { filename: record.behaviorHints?.filename, videoSize: record.behaviorHints?.videoSize,
         bingeGroup: record.behaviorHints?.bingeGroup },
       subtitles: (stream.subtitles ?? []).filter((item) => isRemoteSubtitleStream(item) || /^https?:\/\//i.test(item.url) || (kind === "library" && item.url.startsWith("file://"))).map((item) => ({

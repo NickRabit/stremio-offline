@@ -318,6 +318,8 @@ data class StreamDto(
   val sourceId: String = "",
   val kind: String = "",
   val playable: Boolean = false,
+  /** Playable online only, by a client that can play protected sources. This one cannot yet. */
+  val onlineOnly: Boolean = false,
   val name: String? = null,
   val title: String? = null,
   val description: String? = null,

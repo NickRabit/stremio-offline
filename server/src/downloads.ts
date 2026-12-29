@@ -25,6 +25,7 @@ import { log } from "./logger.js";
 import { ffmpegPath, mediaStopping, trackMedia } from "./media-tools.js";
 import { internalUrl, redactMediaText } from "./internal-url.js";
 import { mediaResources } from "./media-resources.js";
+import { onlineSourceOf } from "./online-source.js";
 import { retryAfterMs } from "./outbound.js";
 import {
   classifyFailure, connectionLost, describeFailure, expectedSize, HttpSourceError, IncompleteDownloadError, parseContentRange,
@@ -1894,6 +1895,7 @@ export class DownloadQueue {
 
   async add(title: string, stream: StreamItem, media?: MediaInfo, targetSettings: DownloadTargetSettings = defaultDownloadSettings().movie, ownerUserId?: string, remoteDownload?: RemoteDownloadReference) {
     if (this.unreadable) throw new AppError("The download queue file could not be read.", "err.queueUnreadable", 503);
+    if (onlineSourceOf(stream)) throw new AppError("Online-only sources cannot be downloaded.", "err.notAllowed", 409);
     if (isRemoteDownloadSource(stream) && remoteDownload === undefined) throw remoteDownloadRefused();
     return this.admit(() => this.admitDirect(title, stream, media, targetSettings, ownerUserId, remoteDownload));
   }

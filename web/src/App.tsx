@@ -2608,7 +2608,7 @@ export function App() {
   // Only a file probe knows the exact languages, so we run one for the chosen stream.
   useEffect(() => {
     setInspection(null);
-    if (!selectedStream?.playable) return;
+    if (!selectedStream?.playable || selectedStream.kind === "online") return;
     let stale = false;
     api.inspect(selectedStream).then((value) => { if (!stale) setInspection(value); }).catch(() => undefined);
     return () => { stale = true; };
@@ -4014,7 +4014,7 @@ export function App() {
   const canOpenSingleDownload = Boolean(selected && selectedStream
     && (selected.type === "movie" || selected.type === "series")
     && (selected.type !== "series" || (selectedVideo?.id != null && String(selectedVideo.id).trim() !== "")));
-  const canSaveToDevice = Boolean(selectedStream?.playable);
+  const canSaveToDevice = Boolean(selectedStream?.playable && selectedStream.kind !== "online");
   /** When the picked source is a library copy, its path drives Play, To device and Show in library. */
   const selectedLocalPath = selectedStream && isLocalStream(selectedStream) ? selectedStream.localPath : undefined;
   const selectedPocketTarget: PocketTarget | undefined = selectedLocalPath ? { path: selectedLocalPath }
@@ -4026,7 +4026,7 @@ export function App() {
       }
       : undefined;
   const selectedPocketAction = kept && selectedPocketTarget ? pocketSaveAction(kept, selectedPocketTarget) : { kind: "save" as const };
-  const canOpenCatalogueSave = Boolean(selectedStream && selectedStream.playable
+  const canOpenCatalogueSave = Boolean(selectedStream && selectedStream.playable && selectedStream.kind !== "online"
     && (canQueue(selectedStream, settings.realDebridConfigured)
       || (kept !== null && !child && Boolean(sourceProfiles?.some(usableDeviceProfile)))));
   /** A local row plays the library file the way the Library view plays it; every other row
@@ -4109,7 +4109,7 @@ export function App() {
   /** The device action of the panel\u2019s player: the server fetches the row, its own proxy included,
    *  so a copy of a media server reaches the device the same way an addon answer does. */
   const downloadStreamToDevice = async () => {
-    if (!selectedStream?.playable) return false;
+    if (!selectedStream?.playable || selectedStream.kind === "online") return false;
     try {
       const filename = await saveToDevice({
         title: videoTitle, stream: selectedStream, media: selectedMedia(),
@@ -4131,7 +4131,7 @@ export function App() {
    *  from its own path, and every other row is fetched by the server on the viewer's behalf. */
   const downloadAlternativeToDevice = async (stream: Stream): Promise<boolean> => {
     if (stream.localPath) return downloadLibraryFile(stream.localPath);
-    if (!stream.playable) return false;
+    if (!stream.playable || stream.kind === "online") return false;
     try {
       const filename = await saveToDevice({ title: localDetail?.item.kind === "file" ? localDetail.item.label : localDetail?.item.name ?? "", stream });
       notify(savedText(filename, true));
@@ -5035,7 +5035,7 @@ export function App() {
   };
   /** A title the account owns is saved from its own path; anything else is the source itself. */
   const downloadCatalogueStream = async (detail: CatalogueDetailTarget, stream: Stream) => {
-    if (!stream.playable) return false;
+    if (!stream.playable || stream.kind === "online") return false;
     try {
       if (stream.localPath) {
         const filename = await saveToDevice({ path: stream.localPath });
@@ -5792,7 +5792,7 @@ export function App() {
               <div className="source-footer"><div className="source-info"><Subtitles/> {t("sources.subtitleCount", { count: selectedLocalPath ? 0 : subtitles.length + (selectedStream?.subtitles?.length || 0) })}
                 {inspection && <> · <b>{t("sources.audioInFile")}</b> {inspection.audioTracks.length ? inspection.audioTracks.map((track, index) => <em className="lang-badge" key={index}>{label(track.language)}</em>) : "—"}
                 · <b>{t("sources.subtitlesInFile")}</b> {inspection.subtitleTracks.length ? inspection.subtitleTracks.map((track, index) => <em className="lang-badge" key={index}>{label(track.language)}</em>) : "—"}</>}
-              {selectedStream?.playable && !inspection && <> · {t("sources.probing")}</>}</div><div className="action-slot"><div className="actions"><button className="primary" disabled={!canPlay} onClick={startCatalogPlayback}><CirclePlay/> {t("player.play")}</button>{selectedLocalPath ? <button onClick={() => revealLibraryCopy(selectedLocalPath)}><FolderOpen/> {t("library.showInLibrary")}</button> : !child && <div className="split-button"><button disabled={!selectedStream || !canQueue(selectedStream, settings.realDebridConfigured)} onClick={primarySave}><HardDrive/> {t("save.toLibrary")}</button><button className="split-button-toggle" disabled={!canOpenCatalogueSave} aria-haspopup="dialog" aria-label={t("save.toLibraryElsewhere")} title={t("save.toLibraryElsewhere")} onClick={() => openSingleDownload()}><ChevronDown/></button></div>}{!child && (() => {
+              {selectedStream?.playable && selectedStream.kind !== "online" && !inspection && <> · {t("sources.probing")}</>}</div><div className="action-slot"><div className="actions"><button className="primary" disabled={!canPlay} onClick={startCatalogPlayback}><CirclePlay/> {t("player.play")}</button>{selectedLocalPath ? <button onClick={() => revealLibraryCopy(selectedLocalPath)}><FolderOpen/> {t("library.showInLibrary")}</button> : !child && <div className="split-button"><button disabled={!selectedStream || !canQueue(selectedStream, settings.realDebridConfigured)} onClick={primarySave}><HardDrive/> {t("save.toLibrary")}</button><button className="split-button-toggle" disabled={!canOpenCatalogueSave} aria-haspopup="dialog" aria-label={t("save.toLibraryElsewhere")} title={t("save.toLibraryElsewhere")} onClick={() => openSingleDownload()}><ChevronDown/></button></div>}{!child && (() => {
                 const action = selectedPocketAction;
                 const disabled = action.kind === "saving" || (action.kind === "save"
                   && (!canSaveToDevice || (!kept && Boolean(selectedStream && isRemoteStream(selectedStream)))));
@@ -6249,7 +6249,7 @@ export function App() {
       onClose={() => setAvatarPickerOpen(false)}
     />}
     <ViewBoundary resetKey={playerOpen ? `open:${playerStreamKey}` : "closed"} {...(playerOpen ? { onClose: stopPlayback } : {})}>
-    <Player nextTitle={playerNextTitle} nextBusy={nextBusy} onNext={playerOnNext} autoNext={playerAutoNext} previousTitle={playerPreviousTitle} onPrevious={playerOnPrevious} open={playerOpen} title={localStream ? localTitle : detailPlaying ? detailPlaying.title : playerSubject?.title || localTitle} stream={localStream ?? detailPlaying?.stream ?? selectedStream} subtitles={localStream ? fileSubtitles : detailPlaying ? detailPlaying.subtitles : subtitles} subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} subtitleAutoSync={settings.subtitleAutoSync === true} styledSubtitles={settings.styledSubtitles === true} audioLanguage={settings.audioLanguage} subtitleStyle={settings.subtitleStyle} subtitleStyleHdr={settings.subtitleStyleHdr} upNextAt={settings.upNextAt} skipSegmentsAuto={settings.skipSegmentsAuto} skipBackSubtitles={settings.skipBackSubtitles !== false} stillWatching={settings.stillWatching} shuffle={shuffleActive} onPreferences={setPlaybackPreferences}
+    <Player nextTitle={playerNextTitle} nextBusy={nextBusy} onNext={playerOnNext} autoNext={playerAutoNext} previousTitle={playerPreviousTitle} onPrevious={playerOnPrevious} open={playerOpen} title={localStream ? localTitle : detailPlaying ? detailPlaying.title : playerSubject?.title || localTitle} stream={localStream ?? detailPlaying?.stream ?? selectedStream} subtitles={localStream ? fileSubtitles : detailPlaying ? detailPlaying.subtitles : subtitles} subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} subtitleAutoSync={settings.subtitleAutoSync === true} styledSubtitles={settings.styledSubtitles === true} audioLanguage={settings.audioLanguage} secondAudioLanguage={settings.secondAudioLanguage ?? "en"} subtitleStyle={settings.subtitleStyle} subtitleStyleHdr={settings.subtitleStyleHdr} upNextAt={settings.upNextAt} skipSegmentsAuto={settings.skipSegmentsAuto} skipBackSubtitles={settings.skipBackSubtitles !== false} stillWatching={settings.stillWatching} shuffle={shuffleActive} onPreferences={setPlaybackPreferences}
       catalogueKey={localStream && playingCatalogue ? `${playingCatalogue.type}:${playingCatalogue.id}` : undefined}
       pocketTarget={localStream?.localPath ? { path: localStream.localPath }
         : detailPlaying ? {
@@ -6296,7 +6296,7 @@ export function App() {
     </ViewBoundary>
     <ViewBoundary resetKey={alternative ? `open:${sourceIdentity(alternative.stream)}` : "closed"} {...(alternative ? { onClose: () => { setAlternative(null); } } : {})}>
     {alternative && <Player open title={alternative.stream.localPath ? alternative.stream.behaviorHints?.filename ?? alternative.title : alternative.title} stream={alternative.stream} subtitles={alternative.subtitles}
-      subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} subtitleAutoSync={settings.subtitleAutoSync === true} styledSubtitles={settings.styledSubtitles === true} audioLanguage={settings.audioLanguage}
+      subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} subtitleAutoSync={settings.subtitleAutoSync === true} styledSubtitles={settings.styledSubtitles === true} audioLanguage={settings.audioLanguage} secondAudioLanguage={settings.secondAudioLanguage ?? "en"}
       {...(alternative.stream.localPath ? { progressKey: `file:${alternative.stream.localPath}` } : alternative.owner.kind === "remote" ? {} : { progressKey: alternative.owner.progressKey })}
       progressPoster={alternative.poster}
       tvTitle={namedTitle(alternative.catalogue)}
