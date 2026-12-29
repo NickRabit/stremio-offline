@@ -23,6 +23,8 @@ export interface MediaChapter { start: number; end: number; title?: string }
 export interface MediaInfo {
   container: string;
   duration?: number;
+  /** Only the opening is in the file, though it says it is as long as the whole title. */
+  excerpt?: boolean;
   /** The whole file's bitrate in bits per second, picture and sound together. */
   bitrate?: number;
   /** The whole file in bytes, as whoever serves it says. */
@@ -66,6 +68,8 @@ interface ProbeStream {
   color_transfer?: string;
   avg_frame_rate?: string;
   r_frame_rate?: string;
+  nb_frames?: string;
+  sample_rate?: string;
   width?: number;
   height?: number;
   channels?: number;
@@ -99,6 +103,17 @@ export const streamBytes = (stream: ProbeStream, container: string): number | un
   const counted = /mov|mp4/.test(container) ? Math.ceil(Number(stream.bit_rate) / 8 * Number(stream.duration) * 1.001) : Number.NaN;
   const bytes = said === undefined ? counted : Number(said);
   return Number.isSafeInteger(bytes) && bytes > 0 ? bytes : undefined;
+};
+
+const SOUND_FRAME: Record<string, number> = { aac: 1024, mp3: 1152, ac3: 1536, eac3: 1536 };
+
+/** Some sites hand out the first minute or two with the length of the whole film in its header. Both the
+ *  picture and the sound have to end early: a recording of a still screen may have few pictures too. */
+export const isExcerpt = (duration: number, video?: ProbeStream, audio?: ProbeStream): boolean => {
+  const [pictures, seconds = 1] = (video?.r_frame_rate ?? "").split("/").map(Number);
+  const seen = Number(video?.nb_frames) * seconds / pictures;
+  const heard = Number(audio?.nb_frames) * (SOUND_FRAME[audio?.codec_name ?? ""] ?? Number.NaN) / Number(audio?.sample_rate);
+  return seen > 0 && heard > 0 && Math.max(seen, heard) < duration * 0.2;
 };
 
 const toTrack = (stream: ProbeStream, index: number): Track => ({
@@ -281,6 +296,7 @@ async function inspect(input: string, limits: string[], timeout: number, stage: 
         duration: Number.isFinite(duration) && duration > 0 ? duration : undefined,
         bitrate: Number.isFinite(bitrate) && bitrate > 0 ? bitrate : undefined,
         ...(Number.isSafeInteger(size) && size > 0 ? { size } : {}),
+        ...(isExcerpt(duration, video, audio) ? { excerpt: true } : {}),
         video: video?.codec_name ? {
           codec: video.codec_name,
           ...measured(video),

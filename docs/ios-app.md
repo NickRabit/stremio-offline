@@ -86,7 +86,7 @@ whole show say how much room is left for films.
   picture stays the same and the sound is converted when needed. Such a copy has the
   sound in your language, in your second language and in English, whichever the film has. You switch
   between them in the player. The other languages stay on the server.
-- Films are saved over Wi-Fi only. **Save over mobile data too** in **Downloads** changes that.
+- Films are saved over Wi-Fi only. **Save over mobile data too** in **Downloads** or in **Settings → General** changes that.
 - A broken connection does not matter: the film goes on where it stopped, repacked ones too. It
   starts again when the source changed in the meantime or can't say how long it is, and when the film
   is put together from an online stream.
@@ -94,6 +94,8 @@ whole show say how much room is left for films.
   in the queue are ready at once. When there are more, iOS decides when the rest gets its turn, so with a whole
   long show open the app now and then. If you throw the app out of the app switcher, it stops
   and goes on when you open the app again.
+- If you would rather watch it, **Keep the display on while saving** in **Settings → General** stops the display
+  from turning off by itself. New in 0.9.25.
 - A torrent has to be downloaded into the server's library first.
 
 **Downloads** shows only what is still on its way. **Remove unfinished** clears that and leaves

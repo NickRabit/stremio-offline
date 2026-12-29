@@ -45,6 +45,10 @@ test("an ordinary MP4 with its wanted sound first is handed over unchanged", () 
   assert.deepEqual(plan, { fit: "original" });
 });
 
+test("the opening of a film is never taken for the whole", () => {
+  assert.equal(deviceCopyPlan(info({ excerpt: true })).fit, "no");
+});
+
 test("an H.264 source must be an eight-bit 4:2:0 picture in a supported profile", () => {
   for (const profile of ["Baseline", "Constrained Baseline", "Main", "High"]) {
     assert.equal(deviceCopyPlan(info({ video: { ...info().video!, profile } }), {}).fit, "original", profile);

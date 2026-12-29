@@ -227,7 +227,7 @@ const conversionArgs = (
 
 export function deviceCopyPlan(info: MediaInfo, options: DeviceCopyOptions = {}): DeviceCopyPlan {
   const container = containerOf(info);
-  if (!container || container === "hls" && !options.playlist || !playableVideo(info)) return { fit: "no" };
+  if (info.excerpt || !container || container === "hls" && !options.playlist || !playableVideo(info)) return { fit: "no" };
 
   const tracks = wantedAudio(info, options);
   const [track] = tracks;

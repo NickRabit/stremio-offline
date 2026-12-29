@@ -4,7 +4,7 @@ import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { chaptersFrom, codecTag, dolbyVisionProfile, frameRate, hasDolbyVisionEnhancementLayer, hasDolbyVisionSideData, looksUnreachable, pickVariant, playlistArgsFrom, probe } from "./probe.js";
+import { chaptersFrom, codecTag, dolbyVisionProfile, frameRate, hasDolbyVisionEnhancementLayer, hasDolbyVisionSideData, isExcerpt, looksUnreachable, pickVariant, playlistArgsFrom, probe } from "./probe.js";
 
 test("the picky segment options are passed only to a build that has them", () => {
   assert.deepEqual(
@@ -14,6 +14,19 @@ test("the picky segment options are passed only to a build that has them", () =>
   // An older FFmpeg dies on an option it does not know, so it must be left out entirely.
   assert.deepEqual(playlistArgsFrom("  -allowed_extensions <string>"), ["-allowed_extensions", "ALL"]);
   assert.deepEqual(playlistArgsFrom(""), ["-allowed_extensions", "ALL"]);
+});
+
+test("the opening of a film with the length of the whole one is recognized", () => {
+  const video = (nb_frames?: string, r_frame_rate = "24000/1001") => ({ nb_frames, r_frame_rate });
+  const audio = (nb_frames?: string, codec_name = "aac") => ({ nb_frames, codec_name, sample_rate: "48000" });
+  // Numbers of a real one: 95 seconds of an episode of an hour.
+  assert.equal(isExcerpt(3689.5, video("2275"), audio("4448")), true);
+  assert.equal(isExcerpt(3689.5, video("88460"), audio("172945")), false);
+  assert.equal(isExcerpt(3689.5, video("2275", "60/1"), audio("172945")), false, "few pictures, all of the sound");
+  assert.equal(isExcerpt(3689.5, video(), audio()), false, "a container that does not count");
+  assert.equal(isExcerpt(3689.5, video("2275"), audio("4448", "opus")), false);
+  assert.equal(isExcerpt(Number.NaN, video("2275"), audio("4448")), false);
+  assert.equal(isExcerpt(3689.5, video("2275")), false);
 });
 
 test("the frame rate is one of the usual ones, or none when the pictures come unevenly", () => {

@@ -401,7 +401,7 @@ export function inspectedAddonSourceEvidence(
       durationSeconds: inspectedNumber(info.duration),
       heightPixels: inspectedNumber(videoResolutionClass(info.video?.width, info.video?.height)),
       releaseKind: candidate.facts.releaseKind,
-      sampleOrTrailer: unknown(),
+      sampleOrTrailer: info.excerpt ? { evidence: "inspected", value: true } : unknown(),
       ...inspectedVideoFacts(info.video),
     },
     ...(candidate.hints === undefined ? {} : { hints: { ...candidate.hints } }),

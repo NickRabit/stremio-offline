@@ -175,6 +175,9 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   account used last, takes them in and hands over what is next. It asks not to be put to sleep until that is done.
 - Films come over Wi-Fi only until mobile data are allowed under the list on the Downloads page or in the *General* settings. The system keeps the
   permission a transfer started with, so a change starts the affected ones anew.
+- Some sites now and then hand out only the first minute or two of a film, with the length of the whole one in its
+  header. The server counts the pictures and the sound frames of an MP4 (`isExcerpt` in `probe.ts`) and passes such a
+  source over, for devices, the library and playback by rules alike. A film already in the phone is not looked at again.
 - A switch in the *General* settings, off by default, keeps the display on while a film comes and the app is open. It
   lets go two minutes after the last piece came. The Lock button always wins, and the transfer goes on anyway.
 - The size of a film on its way is what the transfer says. Until then it is the guess of the server, and one that turns out too small is not shown.
