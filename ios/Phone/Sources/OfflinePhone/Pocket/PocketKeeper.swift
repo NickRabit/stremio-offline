@@ -1422,25 +1422,33 @@ public enum PocketNews: Sendable {
         return .object(kept)
     }
 
-    /// A file nobody knew when it was saved may have been matched since. Asked for once an hour at most.
+    /// Files nobody knew when they were saved. Each is asked for once an hour at most, and not all at once.
+    private var unknown: Set<String> {
+        Set(titles.filter { title in
+            title.isReady && !isCatalogue(title) && title["wish"]["remote"].isNull && title.subject == nil
+                && askedWho[title.id].map { now().timeIntervalSince($0) >= 3600 } ?? true
+        }.prefix(20).map(\.id))
+    }
+
+    /// The server may have matched the file since it was saved.
     private func identified(_ title: PocketTitle) async -> PocketTitle {
-        guard !isCatalogue(title), title["wish"]["remote"].isNull, title.subject == nil else { return title }
-        if let asked = askedWho[title.id], now().timeIntervalSince(asked) < 3600 { return title }
-        guard let answer = try? await ask("/api/library/identity?path=" + Self.encoded(title.path)), var known = store.title(title.id), known.isReady else { return title }
         askedWho[title.id] = now()
+        guard let answer = try? await ask("/api/library/identity?path=" + Self.encoded(title.path)), var known = store.title(title.id), known.isReady else { return title }
         known["identity"] = answer.with("suggestion", .null)
         guard known.subject != nil else { return title }
         // Its words and pictures come with the next lines, or at another comparison.
         (known["lacks"], known["mended"]) = (true, 0)
-        // From now on its place is kept under the title's key.
-        for name in ["progress", "marks"] {
-            store.change(name) { rows in
+        // From now on its place is kept under the title's key. A player may be saving one right now.
+        store.together {
+            store.change("progress") { rows in
                 guard case .object(var kept) = rows, let place = kept.removeValue(forKey: title.progressKey) else { return rows }
-                if kept[known.progressKey] == nil { kept[known.progressKey] = place.isObject ? place.with("key", .string(known.progressKey)) : place }
+                if place["updatedAt"].words > kept[known.progressKey]?["updatedAt"].words ?? "" {
+                    kept[known.progressKey] = place.with("key", .string(known.progressKey))
+                }
                 return .object(kept)
             }
+            put(known)
         }
-        put(known)
         return known
     }
 
@@ -1454,8 +1462,9 @@ public enum PocketNews: Sendable {
                 titles = store.titles
             }
         }
+        let unknown = unknown
         for known in titles where known.isReady {
-            let title = await identified(known)
+            let title = unknown.contains(known.id) ? await identified(known) : known
             guard title["about"].isNull || title["lacks"].isTrue && (title["mended"].int ?? 0) < 3 else { continue }
             var fresh = title
             fresh["mended"] = .number(Double((title["mended"].int ?? 0) + 1))

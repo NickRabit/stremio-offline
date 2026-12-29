@@ -402,7 +402,7 @@ public final class PocketServer: @unchecked Sendable {
             let row = store.read("progress")[key(asked)]
             return .json(row["finished"].isTrue ? .null : row)
         case ("POST", nil):
-            return save(request.body) ? .done : .storage
+            return store.together { save(request.body) } ? .done : .storage
         case ("POST", "forget"):
             var saved = true
             for asked in request.body["keys"].items.compactMap(\.text) { saved = forget(asked, request.query) && saved }

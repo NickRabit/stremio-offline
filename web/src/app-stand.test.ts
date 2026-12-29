@@ -129,6 +129,14 @@ describe("taking the page stand", () => {
     },
   );
 
+  it("leaves the page alone under a finger that came first", async () => {
+    viewport(() => 900);
+    await mount({ view: "lists" });
+    act(() => { window.dispatchEvent(new Event("touchstart")); });
+    take({ view: "lists", top: 300 });
+    expect(scrollTo).not.toHaveBeenCalled();
+  });
+
   it("gives up when the view changes before the page is tall enough", async () => {
     let height = 500;
     viewport(() => height);

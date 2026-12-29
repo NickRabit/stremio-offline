@@ -167,6 +167,45 @@ final class PocketSyncTests: XCTestCase {
         keeper.retire()
     }
 
+    func testAFilmMatchedLaterKeepsTheNewerOfTwoPlaces() async throws {
+        for (at, kept) in [("2026-01-03T00:00:00.000Z", 40.0), ("2026-01-01T00:00:00.000Z", 10.0)] {
+            let server = FakeServer(), store = store()
+            allowComparison(server)
+            try ready(store)
+            var saved = store.titles[0]
+            saved["about"] = [:]
+            saved["identity"] = ["path": "Films/Film.mp4", "match": "none", "bound": .null]
+            store.put(saved)
+            store.write("progress", ["file:Films/Film.mp4": ["position": 40, "duration": 100, "updatedAt": .string(at)],
+                                     "movie:tt1": ["position": 10, "duration": 100, "updatedAt": "2026-01-02T00:00:00.000Z"]])
+            server.on("GET /api/library/identity", ["path": "Films/Film.mp4", "match": "matched", "bound": ["type": "movie", "id": "tt1"]])
+            let keeper = keeper(store, server, clock: Clock())
+
+            _ = await keeper.meet()
+
+            XCTAssertEqual(store.read("progress")["movie:tt1"]["position"].double, kept)
+            XCTAssertTrue(store.read("progress")["file:Films/Film.mp4"].isNull)
+            keeper.retire()
+        }
+    }
+
+    func testAFilmTheServerCannotTellAboutIsNotAskedForAtEveryComparison() async throws {
+        let server = FakeServer(), store = store(), clock = Clock()
+        allowComparison(server)
+        try ready(store)
+        var saved = store.titles[0]
+        saved["about"] = [:]
+        saved["identity"] = ["path": "Films/Film.mp4", "match": "none", "bound": .null]
+        store.put(saved)
+        let keeper = keeper(store, server, clock: clock)
+
+        _ = await keeper.meet()
+        _ = await keeper.meet()
+
+        XCTAssertEqual(server.lines.filter { $0.hasPrefix("GET /api/library/identity") }.count, 1)
+        keeper.retire()
+    }
+
     func testWhoWatchesTheNetworkHearsOfANewComparison() async {
         let server = FakeServer(), store = store(), clock = Clock()
         allowComparison(server)

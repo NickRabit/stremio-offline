@@ -313,10 +313,12 @@ export function useAppStand(options: AppStandOptions): void {
   useEffect(() => {
     let used = false;
     let typedHere = false;
+    let moved = false;
     let release: (() => void) | null = null;
     const onInput = (event: Event) => {
       if (event.target instanceof HTMLInputElement && event.target.matches("[data-search-input]")) typedHere = true;
     };
+    const onMove = () => { moved = true; };
     const take = (value: unknown) => {
       if (used) return;
       used = true;
@@ -328,7 +330,7 @@ export function useAppStand(options: AppStandOptions): void {
         if (stand.query && !typedHere) current.takeQuery(stand.query);
         return;
       }
-      if (stand.top !== undefined) {
+      if (stand.top !== undefined && !moved) {
         release = followScroll(stand.top, arriving, () => {
           const now = latest.current.place;
           return now && now.view === arriving.view ? now : null;
@@ -336,10 +338,14 @@ export function useAppStand(options: AppStandOptions): void {
       }
     };
     window.addEventListener("input", onInput, true);
+    window.addEventListener("touchstart", onMove, { passive: true });
+    window.addEventListener("wheel", onMove, { passive: true });
     window.stremioOfflineStand = take;
     return () => {
       release?.();
       window.removeEventListener("input", onInput, true);
+      window.removeEventListener("touchstart", onMove);
+      window.removeEventListener("wheel", onMove);
       if (window.stremioOfflineStand === take) delete window.stremioOfflineStand;
     };
   }, [view, list, filter]);
