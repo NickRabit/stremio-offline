@@ -789,6 +789,97 @@ describe("ListsPage", () => {
     expect(host.textContent).not.toContain("As of");
   });
 
+  describe("wishes for a film while the server is away", () => {
+    const postMessage = vi.fn();
+    let stop = () => undefined as void;
+    const sayTitles = (titles: unknown) => act(() => {
+      window.dispatchEvent(new CustomEvent("stremio-offline-pocket", { detail: titles }));
+    });
+    const tileMenu = async (name: string, action: string) => {
+      const card = titleTile(name);
+      await act(async () => { card.querySelector<HTMLButtonElement>(".browse-menu")!.click(); });
+      const button = [...card.querySelectorAll<HTMLButtonElement>(".browse-actions button")]
+        .find((candidate) => candidate.textContent?.trim() === action)!;
+      await act(async () => { button.click(); });
+    };
+
+    beforeEach(() => {
+      vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+      Object.defineProperty(window, "webkit", { configurable: true, value: { messageHandlers: { stremioOffline: { postMessage } } } });
+      stop = listenToPocket();
+      postMessage.mockClear();
+    });
+    afterEach(() => {
+      stop();
+      postMessage.mockReset();
+      Reflect.deleteProperty(window, "webkit");
+    });
+
+    it("asks once for a film, waits for the server and offers to cancel it", async () => {
+      const own = list({ count: 1 });
+      const film = item("movie", "tt0113277", "Heat", { year: "1995" });
+      vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [own] });
+      vi.spyOn(api, "list").mockResolvedValue({ list: own, items: [film], total: 1 });
+      await render(undefined, false, undefined, true);
+      await open("Weekend");
+
+      const card = titleTile("Heat");
+      expect(card.textContent).toContain("Not saved in this device");
+      await tileMenu("Heat", "Download when the server is back");
+      expect(postMessage).toHaveBeenLastCalledWith({
+        type: "keep",
+        titles: [{
+          kind: "catalogue", type: "movie", id: "tt0113277", videoId: "tt0113277",
+          title: "Heat", year: 1995, later: true,
+        }],
+      });
+
+      sayTitles([{
+        id: "wish-1", path: "", name: "Heat", titleType: "movie", titleId: "tt0113277",
+        state: "waiting", received: 0,
+      }]);
+      expect(titleTile("Heat").textContent).toContain("Waits for the server");
+      await tileMenu("Heat", "Cancel");
+      expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["wish-1"], unfinished: true });
+
+      sayTitles([]);
+      expect(titleTile("Heat").textContent).toContain("Not saved in this device");
+    });
+
+    it("asks again after a failure and recognizes a film saved meanwhile", async () => {
+      const own = list({ count: 1 });
+      const film = item("movie", "tt0113277", "Heat", { year: "1995" });
+      const onOpenTitle = vi.fn();
+      vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [own] });
+      vi.spyOn(api, "list").mockResolvedValue({ list: own, items: [film], total: 1 });
+      await render(undefined, false, undefined, true, onOpenTitle);
+      await open("Weekend");
+      const waiting = {
+        id: "wish-1", path: "", name: "Heat", titleType: "movie", titleId: "tt0113277",
+        state: "failed" as const, received: 0,
+      };
+      sayTitles([waiting]);
+
+      await tileMenu("Heat", "Download when the server is back");
+      expect(postMessage).toHaveBeenLastCalledWith({
+        type: "keep",
+        titles: [{
+          kind: "catalogue", type: "movie", id: "tt0113277", videoId: "tt0113277",
+          title: "Heat", year: 1995, later: true,
+        }],
+      });
+
+      sayTitles([{ ...waiting, path: "Heat/Heat.mkv", state: "ready" }]);
+      expect(titleTile("Heat").classList.contains("pocket-unsaved")).toBe(false);
+      expect(titleTile("Heat").querySelector(".browse-menu")).toBeNull();
+      await act(async () => { titleTile("Heat").querySelector<HTMLButtonElement>(".browse-open")!.click(); });
+      expect(onOpenTitle).toHaveBeenCalledWith({
+        ...film,
+        here: { path: "Heat/Heat.mkv", folder: false },
+      });
+    });
+  });
+
   describe("inside the phone app", () => {
     const postMessage = vi.fn();
     let stop = () => undefined as void;

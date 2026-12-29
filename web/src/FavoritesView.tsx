@@ -6,6 +6,9 @@ import { OverviewCard } from "./OverviewCard";
 import { FilterTabs } from "./FilterTabs";
 import { t } from "./i18n";
 import { HereMark } from "./HereMark";
+import { usePocket } from "./pocket";
+import { PocketLaterAction } from "./PocketLater";
+import { pocketLaterState } from "./pocket-later";
 import { episodesHere, PocketCopyNotice } from "./PocketPages";
 import { TileArt } from "./TileArt";
 import type { FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, TileShape } from "./types";
@@ -62,24 +65,38 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
   syncedAt?: string;
 }) {
   const pocket = useChildMode().pocket === true;
+  const kept = usePocket();
   const empty = EMPTY[filter];
   const [menuFor, setMenuFor] = useState<string | null>(null);
-  const unavailable = (item: FavoriteItem) => pocket && !item.here;
+  const laterFor = (item: FavoriteItem) => pocket ? pocketLaterState(kept, item) : undefined;
+  const hereFor = (item: FavoriteItem) => laterFor(item)?.here ?? item.here;
+  const unavailable = (item: FavoriteItem) => pocket && !hereFor(item);
   const caption = (item: FavoriteItem, ordinary: string) => !pocket
     ? ordinary
-    : !item.here
-      ? t("pocket.notSaved")
-      : [ordinary, episodesHere(item.here)].filter(Boolean).join(" · ");
+    : !hereFor(item)
+      ? t(laterFor(item)?.waiting ? "pocket.waitsForServer" : "pocket.notSaved")
+      : [ordinary, episodesHere(hereFor(item))].filter(Boolean).join(" · ");
+  const opened = <T extends FavoriteItem>(item: T): T => {
+    const here = hereFor(item);
+    return here && here !== item.here ? { ...item, here } as T : item;
+  };
   /** The card's open button plus the menu the Continue watching cards draw on the artwork. */
   const card = (item: FavoriteItem, open: JSX.Element) => {
     const key = favoriteKey(item);
     const menuOpen = menuFor === key;
-    return <OverviewCard key={key} className={pocket && !item.here ? "pocket-unsaved" : undefined} open={open} menu={pocket ? undefined : {
-      label: t("home.menu", { title: itemTitle(item) }),
-      open: menuOpen,
-      onToggle: () => setMenuFor(menuOpen ? null : key),
-      children: <button onClick={() => { setMenuFor(null); onRemove(item); }}><StarOff/> {t("favorite.remove")}</button>,
-    }}/>;
+    const later = laterFor(item);
+    const menu = !pocket ? {
+        label: t("home.menu", { title: itemTitle(item) }),
+        open: menuOpen,
+        onToggle: () => setMenuFor(menuOpen ? null : key),
+        children: <button onClick={() => { setMenuFor(null); onRemove(item); }}><StarOff/> {t("favorite.remove")}</button>,
+      } : later?.request && !later.here ? {
+        label: t("home.menu", { title: itemTitle(item) }),
+        open: menuOpen,
+        onToggle: () => setMenuFor(menuOpen ? null : key),
+        children: <PocketLaterAction later={later} onDone={() => setMenuFor(null)}/>,
+      } : undefined;
+    return <OverviewCard key={key} className={pocket && !hereFor(item) ? "pocket-unsaved" : undefined} open={open} menu={menu}/>;
   };
   return <div className="favorites-view">
     <div className="heading"><small>{t("home.eyebrow")}</small><h2>{t("favorites.title")}</h2></div>
@@ -103,7 +120,7 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
             {items.map((item) => card(item, item.kind === "library"
               ? <button className="browse-open" data-path={item.path} data-kind="favorite-library"
                   aria-disabled={unavailable(item) ? "true" : undefined}
-                  onClick={unavailable(item) ? undefined : () => item.title ? onOpenTitle(item) : item.itemKind === "folder" ? onOpenFolder(item) : onPlay(item)}>
+                  onClick={unavailable(item) ? undefined : () => item.title ? onOpenTitle(opened(item)) : item.itemKind === "folder" ? onOpenFolder(opened(item)) : onPlay(opened(item))}>
                   <span className="browse-art">
                     <TileArt shape={shape} poster={item.poster} wide={item.wide} fallback={item.itemKind === "folder" ? <FolderOpen/> : <Film/>}/>
                     <i className="fav-mark"><Star/></i>
@@ -116,14 +133,14 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
               : item.kind === "catalog"
                 ? <button className="browse-open" data-catalog-key={`${item.type}:${item.id}`} data-kind="favorite-catalog"
                     aria-disabled={unavailable(item) ? "true" : undefined}
-                    onClick={unavailable(item) ? undefined : () => onOpenCatalog(item)}>
+                    onClick={unavailable(item) ? undefined : () => onOpenCatalog(opened(item))}>
                     <span className="browse-art"><TileArt shape={shape} poster={item.poster} wide={item.wide} fallback={<Film/>}/><i className="fav-mark"><Star/></i><HereMark type={item.type} id={item.id}/></span>
                     <strong>{item.name}</strong>
                     <small>{caption(item, item.year ?? "")}</small>
                   </button>
                 : <button className="browse-open" data-remote-id={item.itemId} data-kind="favorite-remote"
                     aria-disabled={unavailable(item) ? "true" : undefined}
-                    onClick={unavailable(item) ? undefined : () => onOpenRemote(item)}>
+                    onClick={unavailable(item) ? undefined : () => onOpenRemote(opened(item))}>
                     <span className="browse-art"><TileArt shape={shape} poster={item.poster} wide={item.wide} fallback={<HardDrive/>}/><i className="fav-mark"><Star/></i></span>
                     <strong>{item.title}</strong>
                     {/* A list never names its source, and the card projection carries no year of
