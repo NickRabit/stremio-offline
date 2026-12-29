@@ -502,7 +502,8 @@ favourite, a list, a status. When the server answers, they are sent together.
 - Continue watching, Favourites and Lists stay in the pocket. Continue watching reaches
   past the 20 cards on Home, with the same film and series filters and paging as the server.
   Favourites and lists show what the pages draw, and each title that is here says which file
-  or show folder to open. A title that is not here keeps its place and shows the usual placeholder.
+  or show folder to open, and takes the device's own picture when the copy has none. A title that
+  is not here keeps its place and shows the usual placeholder.
 - A list opens only when its items were copied. Otherwise the place falls back to Lists. Lists
   are read-only in the pocket. The side bar puts Continue watching, Favourites and Lists after
   Library, and More contains them. A child account keeps the server's child pages and gains

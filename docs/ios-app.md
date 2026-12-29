@@ -181,7 +181,10 @@ server as soon as it can reach it.
 and Lists show the last complete copy from the server, or say that the page will be filled in
 next time the app connects. A title saved in the device opens from there. Anything else stays
 visible on Favourites and Lists, dimmed and marked **Not saved in this device**. These pages do
-not offer changes without the server.
+not offer changes without the server. New in 0.9.35.
+
+A title you match on the server only after you saved it stays dimmed in a list. Remove it from the
+device and save it again, and the list opens it.
 
 To free some space, open **Downloads** and choose **Remove watched**. For single titles choose **Remove from this device** on the title, or select more of them in the
 library **In this device**. The files are deleted from the iPhone right away. Nothing changes on
