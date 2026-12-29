@@ -46,6 +46,7 @@ final class Stage: @unchecked Sendable {
     private var startupError: Error?
     private var stateRows: [Row] = []
     private var stateHomeWorks = true
+    private var stateHomeRefuses = false
     private var others: [String: @Sendable (String) -> Any] = [:]
     private var pending: [Pending] = []
     private var holds: Set<String> = []
@@ -140,6 +141,19 @@ final class Stage: @unchecked Sendable {
         set {
             condition.lock()
             stateHomeWorks = newValue
+            condition.unlock()
+        }
+    }
+
+    var homeRefuses: Bool {
+        get {
+            condition.lock()
+            defer { condition.unlock() }
+            return stateHomeRefuses
+        }
+        set {
+            condition.lock()
+            stateHomeRefuses = newValue
             condition.unlock()
         }
     }
@@ -287,6 +301,7 @@ final class Stage: @unchecked Sendable {
             let made = other(request.query)
             return made is Broken ? json(["error": "broken"], status: 503) : json(made)
         }
+        if request.path == "/api/home", homeRefuses { return json(["error": "refused"], status: 403) }
         if request.path == "/api/home", !homeWorks { return json(["error": "away"], status: 503) }
 
         switch request.path {

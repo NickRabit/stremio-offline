@@ -40,7 +40,7 @@ struct HomePage: View {
             Backdrop(path: current?.wide)
             hero.padding(.leading, 32.dp).padding(.top, 48.dp)
             switch model.phase {
-            case .failed(let why): Note(text: why, button: texts("home_retry")) { startOver() }
+            case .failed(let why): Note(text: why, button: texts("home_retry"), place: $focus, appeared: hand) { startOver() }
             case .empty: Note(title: texts("home_empty_title"), text: model.emptyText)
             case .loading:
                 // On a clear ground, because rows taller than the screen would push the whole page up.
@@ -59,7 +59,7 @@ struct HomePage: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background {
-            if owed, model.phase == .loading || model.phase == .ready {
+            if canWait {
                 Color.clear.frame(width: 600, height: 300).focusable().focused($focus, equals: .waiting).onAppear { hand() }
             }
         }
@@ -67,7 +67,8 @@ struct HomePage: View {
         .onChange(of: session.changes) { if hasFailed, isOnScreen, !isRailFocused { startOver() } else { model.load() } }
         .onChange(of: model.phase, initial: true) { _, now in
             if case .empty = now { railLocked = false }
-            if case .failed = now { railLocked = false }
+            // A refresh that is refused takes the cards away under the focus.
+            if hasFailed, isOnScreen, isUncovered, !isRailFocused { (owed, railLocked) = (true, true) } else if hasFailed { railLocked = false }
             hand()
         }
         .onChange(of: owed) { _, now in if now { hand() } }
@@ -90,6 +91,12 @@ struct HomePage: View {
         .onChange(of: isUncovered) { _, now in
             if now { lost() }
             hand()
+        }
+        // After a page over this one closes, the system gives the focus back a moment later, and what was asked for before is lost.
+        // Only then does it come from nowhere; a move of the remote always comes from somewhere.
+        .onReceive(NotificationCenter.default.publisher(for: UIFocusSystem.didUpdateNotification)) { news in
+            let update = news.userInfo?[UIFocusSystem.focusUpdateContextUserInfoKey] as? UIFocusUpdateContext
+            if let update, update.previouslyFocusedItem == nil, update.nextFocusedItem != nil, focus == nil, isOnScreen, isUncovered, !isRailFocused { hand() }
         }
         .onChange(of: isRailFocused) { _, now in
             if now {
@@ -141,8 +148,8 @@ struct HomePage: View {
     private var canWait: Bool {
         guard owed else { return false }
         switch model.phase {
-        case .loading, .ready: return true
-        case .empty, .failed: return false
+        case .loading, .ready, .failed: return true
+        case .empty: return false
         }
     }
 
@@ -152,6 +159,7 @@ struct HomePage: View {
             focus = .waiting
             return
         }
+        if hasFailed { focus = .again }
         // The rows of a page that starts over are the old ones.
         guard model.phase == .ready else { return }
         let target = HomeModel.landing(model.rows, left: place, memory: memory) { rowStops($0).cards }
@@ -177,8 +185,9 @@ struct HomePage: View {
     }
 
     private func lost() {
-        guard !owed, let last, isOnScreen, isUncovered, !isRailFocused else { return }
-        if !stops.contains(where: { $0.row == last.row && $0.has(last.card) }) { owed = true }
+        guard !owed, focus != .again, let last, isOnScreen, isUncovered, !isRailFocused else { return }
+        // The cards of a Home that failed are kept, but not shown.
+        if hasFailed { (owed, railLocked) = (true, true) } else if !stops.contains(where: { $0.row == last.row && $0.has(last.card) }) { owed = true }
     }
 
     /// Cards came, went or changed places.
@@ -192,6 +201,10 @@ struct HomePage: View {
     private func moved(to now: Spot?) {
         guard let now, now != .waiting else {
             if now == nil { lost() }
+            return
+        }
+        if now == .again {
+            owed = false
             return
         }
         let row = stops.first { $0.row == now.row }
@@ -413,18 +426,23 @@ struct Backdrop: View {
     }
 }
 
-/// A sentence in the middle of a page. A button under it takes the focus.
+/// A sentence in the middle of a page. A button under it takes the focus, unless the page has a `place` and hands it over by itself.
 struct Note: View {
     var title = ""
     let text: String
     var button: String?
+    var place: FocusState<Spot?>.Binding?
+    var appeared: () -> Void = {}
     var act: () -> Void = {}
     @FocusState private var focus: Bool?
     var body: some View {
         VStack(spacing: 10.dp) {
             if !title.isEmpty { Text(title).type(20, .heavy) }
             Text(text).type(12, .regular, .muted).multilineTextAlignment(.center)
-            if let button { FocusButton(button, .primary, act: act).focused($focus, equals: true).padding(.top, 6.dp).task { await claim($focus, true) } }
+            if let button {
+                let shown = FocusButton(button, .primary, act: act).padding(.top, 6.dp)
+                if let place { shown.focused(place, equals: .again).onAppear(perform: appeared) } else { shown.focused($focus, equals: true).task { await claim($focus, true) } }
+            }
         }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
