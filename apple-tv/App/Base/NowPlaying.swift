@@ -5,11 +5,16 @@ import OfflineCore
 @MainActor final class NowPlaying {
     private let player: PlayerModel
     private let client: Client
+    private let scope: PictureScope
     private var held: [(MPRemoteCommand, Any)] = []
-    private var pictured: (path: String, picture: MPMediaItemArtwork)?
+    private var pictured: (key: Pictures.Key, picture: MPMediaItemArtwork)?
+    private var pending: Pictures.Key?
+    private var failed: Pictures.Key?
+    private var asking: Task<Void, Never>?
+    private var generation = 0
 
-    init(_ player: PlayerModel, _ client: Client) {
-        (self.player, self.client) = (player, client)
+    init(_ player: PlayerModel, _ client: Client, _ scope: PictureScope) {
+        (self.player, self.client, self.scope) = (player, client, scope)
         let center = MPRemoteCommandCenter.shared()
         hear(center.playCommand) { player, _ in if !player.isMeantToPlay { player.resume() } }
         hear(center.pauseCommand) { player, _ in if player.isMeantToPlay { player.pause() } }
@@ -30,21 +35,44 @@ import OfflineCore
     }
 
     func tell() {
+        guard !held.isEmpty else { return }
         var info: [String: Any] = [MPMediaItemPropertyTitle: player.order.name, MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.video.rawValue,
                                    MPNowPlayingInfoPropertyElapsedPlaybackTime: player.onScreen, MPNowPlayingInfoPropertyPlaybackRate: player.playing ? player.speed : 0,
                                    MPNowPlayingInfoPropertyDefaultPlaybackRate: player.speed]
         if !player.order.line.isEmpty { info[MPMediaItemPropertyArtist] = player.order.line }
         if player.duration > 0 { info[MPMediaItemPropertyPlaybackDuration] = player.duration }
         if let path = player.order.poster {
-            if pictured?.path == path { info[MPMediaItemPropertyArtwork] = pictured?.picture } else { picture(path) }
+            let key = Pictures.Key(scope: scope, path: path, side: 660)
+            if pictured?.key == key { info[MPMediaItemPropertyArtwork] = pictured?.picture } else if failed != key { picture(path, key) }
+        } else {
+            generation += 1
+            asking?.cancel()
+            asking = nil
+            pending = nil
+            failed = nil
+            pictured = nil
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
     }
 
-    private func picture(_ path: String) {
-        Task {
-            guard let found = await Pictures.shared.load(path, 660, client), player.order.poster == path, !held.isEmpty else { return }
-            pictured = (path, Self.artwork(found))
+    private func picture(_ path: String, _ key: Pictures.Key) {
+        guard pending != key else { return }
+        generation += 1
+        let mine = generation
+        asking?.cancel()
+        pending = key
+        failed = nil
+        asking = Task {
+            let found = await Pictures.shared.load(path, 660, client, scope)
+            guard !Task.isCancelled, mine == generation, pending == key, !held.isEmpty else { return }
+            asking = nil
+            pending = nil
+            guard player.order.poster == path else { return }
+            guard let found else {
+                failed = key
+                return
+            }
+            pictured = (key, Self.artwork(found))
             tell()
         }
     }
@@ -52,6 +80,12 @@ import OfflineCore
     private nonisolated static func artwork(_ picture: UIImage) -> MPMediaItemArtwork { MPMediaItemArtwork(boundsSize: picture.size) { _ in picture } }
 
     func end() {
+        generation += 1
+        asking?.cancel()
+        asking = nil
+        pending = nil
+        failed = nil
+        pictured = nil
         held.forEach { $0.0.removeTarget($0.1) }
         held = []
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil

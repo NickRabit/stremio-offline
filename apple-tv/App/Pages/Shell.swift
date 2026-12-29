@@ -213,7 +213,7 @@ struct Shell: View {
                                     Circle().fill(Tone.accent2.color).padding(2.dp).background(Tone.bg.color, in: Circle()).frame(width: 8.dp, height: 8.dp)
                                 }
                             }
-                    } else { Face(name: session.account.name, avatar: session.account.avatar, client: session.client) }
+                    } else { Face(name: session.account.name, avatar: session.account.avatar, client: session.client, scope: session.pictures) }
                 }
                 .frame(width: 38.dp, height: 36.dp).background(focused ? Tone.panel2.color : .clear, in: shape)
                 .overlay { if focused { shape.strokeBorder(Tone.accent2.color, lineWidth: 3) } }
