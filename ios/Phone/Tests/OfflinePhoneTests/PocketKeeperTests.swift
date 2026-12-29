@@ -766,6 +766,21 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(keeper.titles.first?.size, 144)
     }
 
+    func testWhatCameOfAFilmThatGaveUpIsLetGo() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": true, "size": 700, "duration": 100, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        for step in 1...6 {
+            await until("transfer \(step)") { carrier.handed.count == step }
+            XCTAssertTrue(carrier.stopped.isEmpty)
+            carrier.told?(carrier.handed[0].id, .failed(offline: false, resuming: true))
+        }
+        await until("it gave up") { keeper.titles.first?.state == .failed }
+        XCTAssertEqual(carrier.stopped, [carrier.handed[0].id])
+    }
+
     func testTheTransferCorrectsAGuessedSize() async {
         let server = FakeServer(), carrier = Carrier(), store = store()
         libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])

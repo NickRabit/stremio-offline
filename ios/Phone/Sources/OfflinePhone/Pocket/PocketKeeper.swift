@@ -1855,6 +1855,8 @@ public enum PocketNews: Sendable {
         title["cameTo"] = .null
         received[id] = nil
         active.remove(id)
+        // The part that came would take up room and nobody would come back for it.
+        carrier.stop(id)
         put(title)
         schedulePump()
     }

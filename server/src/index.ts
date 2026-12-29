@@ -14,7 +14,7 @@ import { addonInstallationSid, readAddonInstallation } from "./addon-installatio
 import { CatalogPageCache } from "./catalog-page-cache.js";
 import { StreamListingCache } from "./stream-listing-cache.js";
 import { autoRefreshEnabled, refreshDue, refreshManifests, type RefreshOutcome } from "./addon-refresh.js";
-import { defaultDownloadLibrary, DownloadQueue, mayDownloadToLibrary, ownerMayDownload, volumeSpace, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
+import { defaultDownloadLibrary, DownloadQueue, mayDownloadToDevice, mayDownloadToLibrary, ownerMayDownload, volumeSpace, type DownloadJob, type RemoteDownloadBackend } from "./downloads.js";
 import { serverTimeZone } from "./download-window.js";
 import { applyAddonManifestRefreshes } from "./addon-identity.js";
 import { createCachedMeta } from "./cached-meta.js";
@@ -87,6 +87,7 @@ import { applyPendingRestore } from "./restore-swap.js";
 import { createMaintenance } from "./maintenance.js";
 import { SignInPolicy } from "./sign-in-policy.js";
 import { createShutdown, installSignalHandlers } from "./server-shutdown.js";
+import { saveDeviceTickets, takeDeviceTickets } from "./device-tickets.js";
 import { saveHandover, takeHandover } from "./playback-handover.js";
 import { switchRerootedRoot } from "./library-admin.js";
 import { starredPath, titleOfPath } from "./favorite-identity.js";
@@ -4734,6 +4735,16 @@ try {
 } catch (error) {
   log("WARN", "Sources of running playback could not be read back", { reason: error instanceof Error ? error.message : String(error) });
 }
+// A phone in the middle of a film asks for the rest under the link it was given.
+try {
+  const kept = await takeDeviceTickets(DATA_DIR, deviceDownloadTickets, Date.now(), (owner) => {
+    const user = store.users().find((candidate) => candidate.id === owner.userId);
+    return Boolean(user && !user.disabled && mayDownloadToDevice(user));
+  });
+  if (kept) log("INFO", "Links of downloads to devices kept across the restart", { kept });
+} catch (error) {
+  log("WARN", "Links of downloads to devices could not be read back", { reason: error instanceof Error ? error.message : String(error) });
+}
 // Every store has loaded, so what follows can no longer be the backup's fault.
 await orEnd(unconfirmedRestore?.confirm());
 try {
@@ -4806,10 +4817,15 @@ const shutdown = createShutdown({
   followService,
   killRunningMedia,
   handOverPlayback: async () => {
+    // On its own: neither may take the other down with it.
+    const links = saveDeviceTickets(DATA_DIR, deviceDownloadTickets, Date.now()).then((kept) => {
+      if (kept) log("INFO", "Links of downloads to devices kept for the restart", { kept });
+    }, (error) => log("WARN", "Links of downloads to devices could not be kept for the restart", { reason: error instanceof Error ? error.message : String(error) }));
     const sids = new Set([...playbackOwners.values()].map((owned) => owned.owner.sid));
     if (await saveHandover(DATA_DIR, mediaResources.snapshot(sids), Date.now())) {
       log("INFO", "Sources of running playback kept for the restart", { sessions: sids.size });
     }
+    await links;
   },
   flushes: [() => nfoWriter.stop(), () => instanceBackups.stop(), () => filmSeriesBackfill.stop(), () => notificationSender.stop(), () => trackerShutdown(), flushDatabaseStores, () => libraryOps.flush(), () => libraryScan.flush(), () => mediaServerGuard.close(), () => closePlaybackReporting(playbackReports, mediaServers)],
   lateFlushes: [flushDatabaseStores],

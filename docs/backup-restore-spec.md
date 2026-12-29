@@ -63,7 +63,7 @@ reason. A file that refuses to move is handled the same way, at once.
 | `media-server-secrets/`, `tracker-secrets/` | Replaced, together with the state that names them |
 | `media-server.key` | Replaced only when the backup has one. A key kept elsewhere (`MEDIA_SERVER_KEY_FILE`, the desktop apps) is never touched |
 | `library-ops.json`, `library-rename-intents/`, `remote-moves.json` | **Kept as they are.** They describe files on the disk, and the disk does not go back |
-| `library-scan.json`, `playback-handover.json` | Dropped. A scan can run again and nobody is watching any more |
+| `library-scan.json`, `playback-handover.json`, `device-tickets.json` | Dropped. A scan can run again, and nobody is watching or saving to a phone any more |
 | `images/`, `artwork/`, `remote-images/`, `mosaics/`, `title-extras/`, `client-logs/`, `migration-backup/`, `app.log`, `*.bak`, `*.damaged-*`, `backups/` | Left alone. The caches tidy themselves up at the start |
 
 The dialog warns when the backup holds sign-ins to media servers or Trakt that the key in place

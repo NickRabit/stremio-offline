@@ -484,7 +484,7 @@ What is missing:
 
 | Need | Why |
 | --- | --- |
-| **An order that lasts.** Bound to the device, valid for days, surviving a restart of the server | Today's link lasts a day at most, lives in memory and belongs to one sign-in. A restart of the server ends it |
+| **An order that lasts.** Bound to the device, valid for days, not only for a day | Today's link lasts a day at most and belongs to one sign-in. A server that is shut down properly hands the open links to its next start (`device-tickets.ts`), one that is killed loses them and the film starts over |
 | **Preparation in advance**, one at a time, with progress, a size and an end | Today a conversion exists only while somebody watches |
 | **Everything of a title in one answer**: descriptions, pictures, segments, subtitles as files | The page has to work without another question |
 | **A stable representation** with a strong validator, length and range support | So that two halves of different files are never joined |

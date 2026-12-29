@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import express from "express";
+import { saveDeviceTickets, takeDeviceTickets } from "../device-tickets.js";
 import { DeviceTransfers } from "../device-transfers.js";
 import { HLS_STALL_MS } from "../downloads.js";
 import { messageKeyOf } from "../errors.js";
@@ -64,12 +65,14 @@ const mount = async (options: {
   sourceDeadlineMs?: number;
   deviceInput?: (stream: StreamItem) => string;
   remoteLibraries?: Array<{ id: string; remoteUuid?: string }>;
+  /** The links a server that ended left behind. */
+  tickets?: DeviceDeps["deviceDownloadTickets"];
 } = {}): Promise<Harness> => {
   const dir = await mkdtemp(path.join(tmpdir(), "routes-device-"));
   const file = path.join(dir, "Some Movie.mkv");
   await writeFile(file, "movie bytes");
   const activities: Array<Record<string, unknown>> = [];
-  const tickets: DeviceDeps["deviceDownloadTickets"] = new Map();
+  const tickets: DeviceDeps["deviceDownloadTickets"] = options.tickets ?? new Map();
   const transfers = new DeviceTransfers();
   const resolverCalls: Array<{ tried: string[]; cursor?: unknown }> = [];
   let libraryCalls = 0;
@@ -1303,4 +1306,27 @@ test("POST /api/device-source stops probing after its deadline", async (t) => {
   });
   assert.equal(response.status, 404);
   assert.equal(stopped, true);
+});
+
+test("a phone goes on with a film where it stopped after the server was started again", async (t) => {
+  const { at, url: source } = await sourceServer(t);
+  at.film = Buffer.from("0123456789".repeat(100));
+  at.headers = { etag: '"one"' };
+  const dataDir = await mkdtemp(path.join(tmpdir(), "device-restart-"));
+  t.after(() => rm(dataDir, { recursive: true, force: true }));
+  const before = await mount({ source: { url: source, addonKey: "addon" } });
+  const { url } = await (await api(before.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film" } })).json() as { url: string };
+  const first = await fetch(`${before.base}${url}`, { headers: { "x-user": "ada" } });
+  await first.text();
+  await saveDeviceTickets(dataDir, before.tickets, Date.now());
+  await before.close();
+
+  const tickets: Harness["tickets"] = new Map();
+  await takeDeviceTickets(dataDir, tickets, Date.now(), () => true);
+  const after = await mount({ source: { url: source, addonKey: "addon" }, tickets });
+  t.after(after.close);
+  const rest = await fetch(`${after.base}${url}`, { headers: { "x-user": "ada", range: "bytes=400-", "if-range": first.headers.get("etag")! } });
+  assert.equal(rest.status, 206);
+  assert.equal(await rest.text(), "0123456789".repeat(60));
+  assert.equal((await api(after.base, url, { user: "bob" })).status, 404, "the link still belongs to one sign-in");
 });
