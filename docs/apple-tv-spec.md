@@ -247,6 +247,7 @@ page behaves.
 | The page needs a server with the common search; the older way of searching is not carried over | The app is new, so no older server has to be served |
 | A folder opened from Home covers the rail | Home stays as it was under it |
 | No louder speech and no limit of loudness | The system player offers no filter for the sound |
+| Protected online films come in HLS with FairPlay | Apple devices have no Widevine |
 | Subtitles inside the file cannot be moved in time | The system player draws them itself |
 | "Send diagnostics" holds failed requests and crashes, not every line of the app | The app keeps no other journal |
 | Continue watching is not on the home screen of the television | Top Shelf, see below |

@@ -52,7 +52,7 @@ a difference from it needs a reason, and the reason is here.
 | DTS and TrueHD | Converted | Yes | Converted to 5.1 [7] | Yes |
 | HDR | Yes | Yes | Yes; Dolby Vision as HDR10 [7] | System |
 | Screen at the frame rate of the film | No [2] | Yes, off at first | System, *Match Content* | System |
-| [Protected films](online-sources.md) that play only online | Yes | Yes [13] | Not yet [13] | No [14] |
+| [Protected films](online-sources.md) that play only online | Yes | Yes [13] | Yes [13] | No [14] |
 | Audio, subtitles, their look, size and position | Yes | Yes | Yes | System |
 | Moving subtitles by hand | Yes | Yes | Yes, except those inside the file [9] | System |
 | Timing of subtitles by itself | Yes | Yes | Yes | Not yet |
@@ -130,8 +130,7 @@ says. It gets a column of its own once its pages are native. Until then these ar
 12. Apple allows it only through the App Store or TestFlight. The app is built from the source.
 13. The television plays them with its own protection: Widevine on Android TV, FairPlay on Apple
     TV. They cannot be saved, the player picks their quality and the screen does not switch to
-    their frame rate. A television without that protection does not offer them. The Apple TV part
-    is a change of its own.
+    their frame rate. A television without that protection does not offer them.
 14. Kodi plays them only through an extra component with a separately downloaded Widevine
     library, which nobody has tried with this add-on.
 

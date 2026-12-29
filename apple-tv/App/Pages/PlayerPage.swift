@@ -256,7 +256,7 @@ struct PlayerPage: View {
                     round(.forward, "10", texts("tv_forward10"), mark: SeekMark(forward: true)) { seek(10) }
                     round(.tracks, player.soundLanguage.isEmpty ? "CC" : player.soundLanguage, texts("tv_tracks_title")) { panel = .tracks }
                     if hasSources { round(.sources, texts("sources_heading"), texts("sources_heading"), mark: SourcesMark()) { panel = .sources } }
-                    round(.quality, player.label(player.quality), texts("player_quality")) { panel = .quality }
+                    round(.quality, player.isOnline ? texts("player_quality") : player.label(player.quality), texts("player_quality")) { panel = .quality }
                     if player.chapters.count >= 2 { round(.chapters, "☰", texts("player_chapters")) { panel = .chapters } }
                     if player.next != nil { round(.next, "»", texts("player_next_episode")) { player.takeNext() } }
                     // It stays while everybody goes on to the next title, or it would lose the focus.
@@ -344,6 +344,7 @@ struct PlayerPage: View {
         case .stopped: "player_source_stopped_early"
         case .network: "tv_err_unreachable"
         case .gone: "tv_player_source_not_found"
+        case .online(let key): Online.words(key)
         default: "tv_player_error"
         }
     }
@@ -581,7 +582,7 @@ private struct QualityPanel: View {
     var body: some View {
         let texts = session.texts, zoomed = (Double(zoom) / 100).formatted(.percent.locale(texts.locale))
         SidePanel(title: texts("player_quality")) {
-            PanelList(start: Place.quality(player.quality)) { focus in
+            PanelList(start: !player.isOnline ? .quality(player.quality) : together ? .fill : Place.speed) { focus in
                 if !together {
                     StepOption(texts("player_speed"), value: player.speedLabel, press: { player.speed == PlayerModel.speeds.last ? player.setSpeed(PlayerModel.speeds[0]) : player.step(speed: 1) }) { player.step(speed: $0) }
                         .focused(focus, equals: .speed)
@@ -593,10 +594,12 @@ private struct QualityPanel: View {
                     StepOption(texts("player_sleep"), value: "\(player.sleepLine ?? texts("player_sleep_off")) · \(texts("player_sleep_note"))", selected: player.sleep != .off, press: { player.cycleSleep() }) { player.step(sleep: $0) }
                         .focused(focus, equals: .sleep)
                 }
-                row(.original, focus)
-                ForEach(PlayerModel.heights, id: \.self) { row(.height($0), focus, under: $0 > player.qualityLimit ?? 9999 ? texts("player_quality_above_limit") : "") }
-                row(.forced, focus)
-                Text(texts("tv_force_conversion_note")).type(10.5, .regular, .muted, line: 15).padding(.horizontal, 12.dp)
+                if !player.isOnline {
+                    row(.original, focus)
+                    ForEach(PlayerModel.heights, id: \.self) { row(.height($0), focus, under: $0 > player.qualityLimit ?? 9999 ? texts("player_quality_above_limit") : "") }
+                    row(.forced, focus)
+                    Text(texts("tv_force_conversion_note")).type(10.5, .regular, .muted, line: 15).padding(.horizontal, 12.dp)
+                }
             }
         }
     }
