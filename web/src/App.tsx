@@ -139,8 +139,9 @@ import { streamGroupLabel } from "./source-rows";
 import { playbackIdentity } from "./playback-identity";
 import { episodeWatched, useWatchedTitle } from "./watch-history";
 import { useTitleStatus } from "./title-status";
-import { insideApp, tellApp, useAppFrame } from "./embedded";
+import { insideApp, tellApp, useAppFrame, useAppPlace, type PagePlace } from "./embedded";
 import { readOpenAddress, withoutOpenAddress, type OpenAddress } from "./open-address";
+import { waitForProgressSaves } from "./progress-wait";
 import type { Addon, Avatar, BuildInfo, BrowseFile, BrowseItem, BrowseLibrary, BrowseSeries, CatalogueBulkRequest, DeviceTransfer, DownloadsViewPrefs, FavoriteCatalogItem, FavoriteFilter, FavoriteItem, FavoriteLibraryItem, FavoriteRemoteItem, FollowView, LibraryOp, LibraryOpsState, LibrarySort, LibraryRight, LibraryView, LibraryViewPrefs, LiveTitle, PartyTitle, MediaServerProvider, NewEpisode, ProfileSelection, ProfilesAnswer, ProgressEntry, RemoteLibrary, ResumeFilter, SeriesBulkRequest, TitleStatus, UserViews, WatchlistEntry, AddonDownloadSettings, Catalog, CatalogViewPrefs, Download as DownloadJob, DownloadSelection, Inspection, Meta, QueueHalt, ScanState, SearchableCatalog, Session, Settings as AppSettings, SettingsPatch, SiteLink, SourceProfile, Stream, Subtitle, TitleRow, Trailer, Video, SearchState } from "./types";
 import type { DownloadDrainView, DownloadWindowState } from "../../server/src/api-types";
 import { AddonLogo } from "./AddonLogo";
@@ -263,6 +264,8 @@ type DetailStackEntry =
   | { kind: "title"; target: CatalogueDetailState; scrollTop: number }
   | { kind: "person"; person: PersonLayer; scroll: ScrollSnapshot }
   | { kind: "row"; row: RowLayer; scroll: ScrollSnapshot };
+type AddressWithPlace = Extract<OpenAddress, { kind: "view" | "title" | "file" | "folder" | "item" }>;
+type AddressedUnder = Extract<AddressWithPlace, { kind: "file" | "folder" | "item" }> & { under: View };
 /** One accessible remote library and the sources it reported for the title on screen. */
 type RemoteGroup = { libraryId: string; name: string; provider: MediaServerProvider; order: number; streams: Stream[]; error: string };
 /** What the open player plays under: the title a play was started from, with the picture and
@@ -469,6 +472,7 @@ export function App() {
   const [remoteCompact, setRemoteCompact] = useState(false);
   const [remoteRootsPresent, setRemoteRootsPresent] = useState(false);
   const [remoteTarget, setRemoteTarget] = useState<{ libraryId: string; itemId: string; nonce: number; play?: boolean; mediaSourceId?: string } | null>(null);
+  const [remotePlaceReport, setRemotePlaceReport] = useState<{ known: boolean; place: PagePlace["item"] | null }>({ known: false, place: null });
   const remoteAbortRef = useRef<AbortController | null>(null);
   const remoteEpochRef = useRef(0);
   /** The title a remote-source load was opened for, with the resolved name hint so a retry sends
@@ -590,7 +594,30 @@ export function App() {
   }, []);
   const requestViewRef = useRef<(target: View) => void>(() => undefined);
   const openAddressRef = useRef<(address: OpenAddress) => boolean>(() => false);
+  const leaveBusy = useRef<() => boolean>(() => false);
   const pendingOpenAddress = useRef<OpenAddress | null>(null);
+  const startupViewAddress = useRef<View | null>(null);
+  const placed = useRef(false);
+  const markPlaced = () => {
+    if (placed.current) return;
+    placed.current = true;
+    queueMicrotask(() => tellApp({ type: "placed" }));
+  };
+  const addressUnder = useRef<AddressedUnder | null>(null);
+  const remoteAddressOpened = useRef(false);
+  const reportRemotePlace = useCallback((place: PagePlace["item"] | null) => {
+    setRemotePlaceReport({ known: true, place });
+    if (place) {
+      remoteAddressOpened.current = true;
+      return;
+    }
+    const under = addressUnder.current;
+    if (remoteAddressOpened.current && under?.kind === "item") {
+      addressUnder.current = null;
+      remoteAddressOpened.current = false;
+      requestViewRef.current(under.under);
+    }
+  }, []);
   const partyAddressRef = useRef<(() => void) | null>(null);
   const rememberedLibraryRootCount = useMemo(() => view === "library" ? rememberedRootCount(session?.username ?? "") : 0, [view, session?.username]);
   const remoteRootsFallback = rememberedLibraryRootCount > 0 ? <RemoteRootsPlaceholder count={rememberedLibraryRootCount}/> : null;
@@ -632,6 +659,7 @@ export function App() {
   const homeRows = useHomeWithDevice(home.rows, home.order, device, session?.role === "admin");
   const [resumeFilter, setResumeFilter] = useState<ResumeFilter>("all");
   const [favoritesFilter, setFavoritesFilter] = useState<FavoriteFilter>("all");
+  const [listsOpen, setListsOpen] = useState<string | null>(null);
   const [libraries, setLibraries] = useState<LibraryView[]>([]);
   /** Counts the answers that did not come; without the list a library shows the wrong
    *  controls and no dialog knows where to save, so it is asked for again. */
@@ -2010,6 +2038,9 @@ export function App() {
     drafts: hasUnsavedDrafts(),
     edits: draftEdits(),
   });
+  const reloadBlocked = (interactions = blockingInteractions()) =>
+    interactions.player || interactions.dialog || interactions.drafts;
+  leaveBusy.current = () => reloadBlocked();
   const hasNewInteraction = (before: ReturnType<typeof blockingInteractions>) => {
     const now = blockingInteractions();
     return (!before.player && now.player)
@@ -2030,9 +2061,7 @@ export function App() {
         restricted: buildInfoRef.current ? buildInfoRef.current.restricted === true : undefined,
         pocket: currentSession?.pocket,
       })
-      && !interactions.player
-      && !interactions.dialog
-      && !interactions.drafts;
+      && !reloadBlocked(interactions);
   };
   const tryUpdateReload = (target: View, ticket: number, account = sessionRef.current?.username) => {
     if (target === view || !updatePending() || !account) return false;
@@ -2043,6 +2072,7 @@ export function App() {
   const openViewNow = (target: View) => {
     if (child && !narrowViewAllowed(target)) target = "home";
     navigated.current = true;
+    if (view === "lists" && target !== "lists") setListsOpen(null);
     setSearchReturn(null);
     dropPersonLayer();
     dropRowLayer();
@@ -2417,7 +2447,12 @@ export function App() {
         const cleaned = withoutOpenAddress(location.href);
         if (requestedView === "following" || requestedView === "downloads") {
           if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
-          window.setTimeout(() => requestViewRef.current(requestedView), 0);
+          startupViewAddress.current = requestedView;
+          window.setTimeout(() => {
+            requestViewRef.current(requestedView);
+            startupViewAddress.current = null;
+            markPlaced();
+          }, 0);
         } else if (!("setup" in status) && (requested || cleaned !== location.href)) {
           if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
           pendingOpenAddress.current = requested;
@@ -2989,6 +3024,13 @@ export function App() {
     setLocalDetail({ item });
   };
   const closeLocalDetail = () => {
+    const under = addressUnder.current;
+    if (under?.kind === "file" && localDetail?.item.path === under.path) {
+      addressUnder.current = null;
+      setLocalDetail(null);
+      requestViewRef.current(under.under);
+      return;
+    }
     if (localDetail) {
       pendingLocalFocus.current = localDetail.item.path;
       scrollByView.current.library = localDetailScroll.current;
@@ -3013,6 +3055,12 @@ export function App() {
     setMenuFor(null);
     if (localDetail) { closeLocalDetail(); return; }
     if (openSeries) { closeOpenSeries(true); return; }
+    const under = addressUnder.current;
+    if (under?.kind === "folder" && browsePath === under.path) {
+      addressUnder.current = null;
+      requestViewRef.current(under.under);
+      return;
+    }
     setBrowseQuery("");
     pendingSeriesFocus.current = null;
     if (browsePath.startsWith(":")) setFromFavorites(false);
@@ -3020,8 +3068,11 @@ export function App() {
   };
   /** How many times the device's Back presses `libraryBack`: up to the library's first page, or to
    *  the folder a search result opened, where it goes back to the results. */
-  const libraryLevels = (localDetail ? 1 : 0) + (openSeries ? 1 : 0) + (searchReturn?.folder === undefined
-    ? folderLevels(browsePath, fromFavorites) : foldersBelow(browsePath, searchReturn.folder) ?? folderLevels(browsePath, fromFavorites));
+  const addressedFolder = addressUnder.current?.kind === "folder" && browsePath === addressUnder.current.path;
+  const addressedFile = addressUnder.current?.kind === "file" && localDetail?.item.path === addressUnder.current.path;
+  const folderDepth = searchReturn?.folder === undefined
+    ? folderLevels(browsePath, fromFavorites) : foldersBelow(browsePath, searchReturn.folder) ?? folderLevels(browsePath, fromFavorites);
+  const libraryLevels = addressedFile ? 1 : (localDetail ? 1 : 0) + (openSeries ? 1 : 0) + (addressedFolder ? 1 : folderDepth);
   /** A crumb that names an ancestor: the detail closes even when the crumb repeats the current
    *  folder, so clicking it always lands on the listing. */
   const goLocalFolder = (path: string) => {
@@ -4522,8 +4573,22 @@ export function App() {
     resetLibrary();
     setRemoteOpen(false);
   };
+  const showAddressPage = (target: View, address: AddressWithPlace, direct: boolean) => {
+    if (direct) openViewNow(target);
+    else requestViewRef.current(target);
+    if (target === "lists") setListsOpen(address.list ?? null);
+    else if (target === "resume") {
+      const filter = address.filter === "movie" ? "movies" : address.filter;
+      if (filter === "all" || filter === "movies" || filter === "series") setResumeFilter(filter);
+    } else if (target === "favorites") {
+      const filter = address.filter;
+      if (filter === "all" || filter === "movies" || filter === "series") setFavoritesFilter(filter);
+    }
+  };
   const applyOpenAddress = (address: OpenAddress): boolean => {
     if (!session || playerOpen) return false;
+    addressUnder.current = null;
+    remoteAddressOpened.current = false;
     if (address.kind !== "avatar") setAvatarPickerOpen(false);
     if (address.kind === "view") {
       if (address.view === "home" && !buildKnown) return false;
@@ -4533,7 +4598,7 @@ export function App() {
         childCatalogue,
         restricted: buildKnown ? restricted : undefined,
         pocket,
-      })) requestViewRef.current(address.view);
+      })) showAddressPage(address.view, address, false);
       return true;
     }
     if (address.kind === "settings") {
@@ -4546,9 +4611,18 @@ export function App() {
       return true;
     }
     if (address.kind === "title") {
+      if (address.under === "home" && !buildKnown) return false;
       dropPersonLayer();
       dropRowLayer();
-      if (view === "library") {
+      const under = address.under && (address.under !== "home" || buildKnown) && viewAllowed(address.under, {
+        role: session.role,
+        child,
+        childCatalogue,
+        restricted: buildKnown ? restricted : undefined,
+        pocket,
+      }) ? address.under : undefined;
+      if (under) showAddressPage(under, address, true);
+      else if (view === "library") {
         scrollByView.current.library = 0;
         folderScroll.forget();
         resetLibrary();
@@ -4563,6 +4637,11 @@ export function App() {
         ...(address.episode !== undefined ? { episode: address.episode } : {}),
       });
       if (opened) setAddressTitle({ type: address.type, id: address.id });
+      if (opened && under) {
+        detailReturn.current = {
+          ...sectionPlace(), view: under, windowY: 0, pane: null, paneY: 0, anchor: null,
+        };
+      }
       return true;
     }
     if (address.kind === "party") {
@@ -4574,6 +4653,19 @@ export function App() {
       if (!buildKnown) return false;
       if (!restricted) setAvatarPickerOpen(true);
       return true;
+    }
+    if (address.under) {
+      if (address.under === "home" && !buildKnown) return false;
+      if (viewAllowed(address.under, {
+        role: session.role,
+        child,
+        childCatalogue,
+        restricted: buildKnown ? restricted : undefined,
+        pocket,
+      })) {
+        showAddressPage(address.under, address, true);
+        addressUnder.current = address as AddressedUnder;
+      }
     }
     resetLibraryForAddress();
     const mine = ++addressRow.current;
@@ -4621,22 +4713,35 @@ export function App() {
     };
   }, []);
   useEffect(() => {
-    if (!session) return;
+    if (session === null) {
+      if (!startupViewAddress.current) markPlaced();
+      return;
+    }
+    if (!session || startupViewAddress.current) return;
     const queued = pendingOpenAddress.current;
     if (queued) {
       if (!openAddressRef.current(queued)) return;
       pendingOpenAddress.current = null;
       const cleaned = withoutOpenAddress(location.href);
       if (cleaned !== location.href) history.replaceState(history.state, "", cleaned);
+      markPlaced();
       return;
     }
     const cleaned = withoutOpenAddress(location.href);
-    if (cleaned === location.href) return;
+    if (cleaned === location.href) {
+      markPlaced();
+      return;
+    }
     const address = readOpenAddress(location.search);
-    if (address?.kind === "view" && (address.view === "following" || address.view === "downloads")) return;
+    if (address?.kind === "view" && (address.view === "following" || address.view === "downloads")) {
+      requestViewRef.current(address.view);
+      markPlaced();
+      return;
+    }
     if (address && !openAddressRef.current(address)) return;
     history.replaceState(history.state, "", cleaned);
-  }, [session?.username, buildKnown, playerOpen]);
+    markPlaced();
+  }, [session === null ? null : session?.username, buildKnown, playerOpen]);
   useEffect(() => {
     if (!addressTitle) return;
     if (!catalogueDetail || catalogueDetail.type !== addressTitle.type || catalogueDetail.id !== addressTitle.id) {
@@ -5369,10 +5474,55 @@ export function App() {
   const personCoversNav = personLayer !== null || rowLayer !== null;
   const addonsShown = !child || childCatalogue;
   const addonsEnabled = catalogsKnown ? addons.filter((addon) => addon.enabled).length : null;
-  useAppFrame(ready && !addAccount && !session?.mustChangePassword && !session?.twoFactorSetupRequired ? {
+  const appShellMounted = ready && !addAccount && !session?.mustChangePassword && !session?.twoFactorSetupRequired;
+  const screenDetail = detailOnScreen();
+  const remotePlace = view === "library" ? remotePlaceReport.known
+    ? remotePlaceReport.place
+    : remoteOpen && remoteTarget ? { library: remoteTarget.libraryId, item: remoteTarget.itemId } : null : null;
+  const openedUnder = addressUnder.current;
+  const fileUnder = openedUnder?.kind === "file" && view === "library" && localDetail?.item.path === openedUnder.path;
+  const folderUnder = openedUnder?.kind === "folder" && view === "library" && !localDetail && !remotePlace
+    && browsePath === openedUnder.path;
+  const itemUnder = openedUnder?.kind === "item" && remotePlace?.library === openedUnder.libraryId
+    && remotePlace?.item === openedUnder.itemId;
+  const placeView = fileUnder || folderUnder || itemUnder ? openedUnder!.under : view;
+  const place: PagePlace = {
+    view: placeView,
+    ...(placeView === "lists" && listsOpen ? { list: listsOpen } : {}),
+    ...(placeView === "resume" && resumeFilter !== "all"
+      ? { filter: resumeFilter === "movies" ? "movie" : resumeFilter } : {}),
+    ...(placeView === "favorites" && favoritesFilter !== "all" ? { filter: favoritesFilter } : {}),
+    ...(screenDetail
+      ? { title: {
+          type: screenDetail.type,
+          id: screenDetail.id,
+          ...(screenDetail.season !== undefined ? { season: screenDetail.season } : {}),
+          ...(screenDetail.episode !== undefined ? { episode: screenDetail.episode } : {}),
+        } }
+      : remotePlace
+        ? { item: remotePlace }
+        : localDetail
+          ? { file: localDetail.item.path }
+          : view === "library" && (openSeries || browsePath)
+            ? { folder: openSeries?.tilePath ?? browsePath }
+            : {}),
+  };
+  useAppPlace(appShellMounted ? place : null, session ? `${session.username}\u0000${session.id ?? ""}` : "");
+  useAppFrame(appShellMounted ? {
     view: personCoversNav ? null : view, downloads: child && !pocket ? 0 : downloadsBadge, following: child ? 0 : followingBadge ?? 0,
     ...(addonsShown ? { addons: addonsEnabled } : {}), collapsed: sidebarCollapsed, scale: uiScale.effective,
   } : null);
+  useEffect(() => {
+    if (!embedded || !appShellMounted) return;
+    const leave = async () => {
+      await waitForProgressSaves();
+      return { busy: leaveBusy.current() };
+    };
+    window.stremioOfflineLeave = leave;
+    return () => {
+      if (window.stremioOfflineLeave === leave) delete window.stremioOfflineLeave;
+    };
+  }, [embedded, appShellMounted]);
 
   if (session === undefined && unreachable) return <div className="login-screen"><div role="status"><Empty icon={<WifiOff/>} title={t("tv.offlineTitle")} onRetry={() => startRef.current()}/></div></div>;
   if (session === undefined) return <div className="login-screen"><div className="loading">{t("common.loading")}</div></div>;
@@ -5458,7 +5608,7 @@ export function App() {
   <TitleExtrasActions.Provider value={{ searchPerson, openTitle: openRelatedTitle, openRow, ...(bulkDialogAllowed ? { downloadFilmSeries: setFilmSeriesDownload } : {}) }}>
   <div className={`app-shell${embedded ? " inside-app" : ""}${tilesKnown ? "" : " tiles-pending"} tile-size-${settings.tileSize} catalog-shape-${settings.catalogTileShape} library-shape-${settings.libraryTileShape} home-shape-${settings.homeTileShape}${sidebarCollapsed ? " sidebar-collapsed" : ""}`}>
     <header className="topbar"><button className="brand brand-home" title={t(startHome ? "app.goToStart" : "app.goToCleanCatalog")} onClick={goToStart}><div className="brand-mark"><CirclePlay/></div><div><small>{t("auth.brandEyebrow")}</small><h1>Stremio <span>Offline</span></h1></div></button><div className="topbar-right">{restricted && <div className="restricted-chip">{t("restricted.chip")}</div>}{buildInfo?.searchEverywhere && <button className="topbar-search" aria-label={t("searchAll.open")} title={t("searchAll.open")} onClick={() => openSearch()}><Search/><span>{t("searchAll.open")}</span></button>}{serverAway
-        ? <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
+        ? embedded ? null : <div className="online offline" role="status"><i/> {t("tv.offlineTitle")}</div>
         : internet.status === "offline"
         ? <div className="online offline" title={t("app.serverNoInternetHint")} role="status"><i/> {t("app.serverNoInternet")}</div>
         : <div className="online"><i/> {t("app.serverOnline")}</div>}
@@ -5815,7 +5965,7 @@ export function App() {
       {view === "library" && <section ref={libraryPageRef} hidden={catalogueDetail ? true : undefined} {...(catalogueDetail || personLayer || rowLayer ? { "data-covered": "" } : {})} className={`library-page${remoteRootsPresent && !remoteOpen && !browsePath && !localDetail ? " library-remote-roots" : ""}${(remoteOpen ? remoteCompact : libraryCompact) ? " library-compact" : ""}`} {...chromeGestures(() => browseScrollRef.current)} onKeyDown={(event) => { if (event.key === "Escape") setMenuFor(null); }} onClick={() => menuFor && setMenuFor(null)}>
         {searchReturn && <button type="button" data-back="" className="search-return" onClick={returnToSearch}><ChevronLeft/> {t("searchAll.backToSearch")}</button>}
         <Heading eyebrow={t("library.eyebrow")} title={t("library.title")}/>
-        <LazyScreenBoundary><Suspense fallback={remoteRootsFallback}><RemoteLibraryBrowser.Screen onRootPresenceChange={setRemoteRootsPresent} hideRoots={Boolean(browsePath) || Boolean(localDetail)} audioLanguage={settings.audioLanguage} subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} onError={fail} hideSpoilers={settings.hideSpoilers === true}
+        <LazyScreenBoundary><Suspense fallback={remoteRootsFallback}><RemoteLibraryBrowser.Screen onRootPresenceChange={setRemoteRootsPresent} hideRoots={Boolean(browsePath) || Boolean(localDetail)} audioLanguage={settings.audioLanguage} subtitleLanguage={settings.subtitleLanguage} secondSubtitleLanguage={settings.secondSubtitleLanguage ?? "en"} subtitleMenuPreferredOnly={settings.subtitleMenuPreferredOnly === true} onError={fail} hideSpoilers={settings.hideSpoilers === true} onOpenItemChange={reportRemotePlace}
           sourceProfiles={sourceProfiles} defaultSort={defaultStreamSort} homeSort={homeStreamSort}
           libraryTileShape={settings.libraryTileShape} onToggleLibraryShape={() => void toggleShape("libraryTileShape")}
           views={views} onPersistPrefs={persistRemotePrefs}
@@ -6221,7 +6371,7 @@ export function App() {
         onRemove={(item) => void removeFavorite(item)}
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
-      {view === "lists" && <div {...underTitle}><ListsPage covered={Boolean(catalogueDetail)} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
+      {view === "lists" && <div {...underTitle}><ListsPage covered={Boolean(catalogueDetail)} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} openList={listsOpen} onOpenList={setListsOpen} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
       {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown || pocket} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} userId={session!.id} refresh={loadDownloads} onError={fail} onOpenDevice={() => openDeviceLibrary()} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <div {...underTitle}><FollowingPage covered={Boolean(catalogueDetail)} read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={openCatalogueDetail} onNotify={notify}/></div>}

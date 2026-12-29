@@ -93,10 +93,11 @@ vi.mock("./CatalogueTitleDetail", async () => {
 vi.mock("./RemoteLibraryBrowser", async () => {
   const React = await import("react");
   return {
-    RemoteLibraryBrowser: ({ initialTarget, resetSignal, onOpenChange }: {
+    RemoteLibraryBrowser: ({ initialTarget, resetSignal, onOpenChange, onOpenItemChange }: {
       initialTarget?: { libraryId: string; itemId: string; nonce: number; play?: boolean };
       resetSignal?: number;
       onOpenChange?: (open: boolean) => void;
+      onOpenItemChange?: (item: { library: string; item: string } | null) => void;
     }) => {
       const [target, setTarget] = React.useState<typeof initialTarget>(initialTarget);
       const seenReset = React.useRef(resetSignal ?? 0);
@@ -111,6 +112,10 @@ vi.mock("./RemoteLibraryBrowser", async () => {
         setTarget(initialTarget);
         onOpenChange?.(true);
       }, [initialTarget?.libraryId, initialTarget?.itemId, initialTarget?.nonce]);
+      React.useEffect(() => {
+        onOpenItemChange?.(target ? { library: target.libraryId, item: target.itemId } : null);
+      }, [target?.libraryId, target?.itemId, onOpenItemChange]);
+      React.useEffect(() => () => { onOpenItemChange?.(null); }, [onOpenItemChange]);
       return <div data-testid="remote" data-target={JSON.stringify(target ?? null)}
         data-play={target?.play === true ? "yes" : "no"}>
         {target && <button data-testid="remote-back" onClick={() => {
@@ -137,6 +142,7 @@ vi.mock("./AvatarPicker", () => ({
 }));
 
 import { App } from "./App";
+import { api } from "./api";
 import { resetDraftsForTests } from "./unsaved-drafts";
 
 const settings: Settings = {
@@ -160,6 +166,16 @@ const json = (body: unknown, status = 200) =>
 
 const setUserAgent = (value: string) => {
   Object.defineProperty(window.navigator, "userAgent", { configurable: true, get: () => value });
+};
+const phoneBridge = () => {
+  setUserAgent("Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Mobile/15E148 StremioOfflinePhone/0.9.18");
+  Object.defineProperty(window.navigator, "serviceWorker", { configurable: true, value: undefined });
+  const postMessage = vi.fn();
+  Object.defineProperty(window, "webkit", {
+    configurable: true,
+    value: { messageHandlers: { stremioOffline: { postMessage } } },
+  });
+  return postMessage;
 };
 
 beforeEach(() => {
@@ -722,7 +738,10 @@ describe("the native app shell", () => {
       && messages().some((message) => message.type === "frame"), "initial session and frame messages");
     expect(messages()[0]).toEqual({ type: "session", account: "alice" });
     expect(views()).toEqual(["home", "catalog"]);
-    expect(messages().at(-1)).toEqual({ type: "frame", view: "catalog", downloads: 0, following: 0, addons: expect.any(Number), collapsed: false, scale: 1 });
+    expect(messages().filter((message) => message.type === "frame").at(-1)).toEqual({
+      type: "frame", view: "catalog", downloads: 0, following: 0, addons: expect.any(Number), collapsed: false, scale: 1,
+    });
+    expect(messages().filter((message) => message.type === "placed")).toEqual([{ type: "placed" }]);
     expect(vi.mocked(console.error)).not.toHaveBeenCalled();
     expect(state.requests.filter((request) => request.path.startsWith("/api/notifications"))).toEqual([]);
 
@@ -738,7 +757,7 @@ describe("the native app shell", () => {
     await until(() => messages().filter((message) => message.type === "session").length === 2, "a word about the new picture");
 
     act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-sidebar")); });
-    expect(messages().at(-1)).toMatchObject({ type: "frame", collapsed: true });
+    expect(messages().filter((message) => message.type === "frame").at(-1)).toMatchObject({ type: "frame", collapsed: true });
     act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-sidebar")); });
 
     state.expired = true;
@@ -769,5 +788,88 @@ describe("the native app shell", () => {
     await act(async () => { favorites!.click(); });
     await flush();
     expect(postMessage).not.toHaveBeenCalled();
+  });
+
+  it("reports every kind of place, and reports Back as another place", async () => {
+    const postMessage = phoneBridge();
+    state.browseRows = [
+      { kind: "folder", path: "/shows/Show", name: "Show", fileCount: 1, size: 1, match: "unmatched" },
+      { kind: "file", path: "/films/Heat.mkv", label: "Heat", season: null, episode: null, size: 1, modified: "", match: "matched" },
+    ];
+    const summary = {
+      id: "lst", name: "Weekend", sort: "manual" as const, own: true, owner: { id: "me", name: "Ada" },
+      editable: true, pinned: false, count: 0, posters: [], updatedAt: "2026-01-01T00:00:00.000Z", shares: [],
+    };
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [summary] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: summary, items: [], total: 0 });
+    await render();
+    const places = () => postMessage.mock.calls
+      .map(([message]) => message)
+      .filter((message) => message.type === "place")
+      .map((message) => message.place as Record<string, unknown>);
+    const latest = async (expected: Record<string, unknown>) => until(
+      () => JSON.stringify(places().at(-1)) === JSON.stringify(expected), JSON.stringify(expected),
+    );
+
+    await latest({ view: "catalog" });
+    await sendAddress("open=title&type=series&id=show&season=2&episode=7");
+    await latest({ view: "catalog", title: { type: "series", id: "show", season: 2, episode: 7 } });
+    await act(async () => { host.querySelector<HTMLButtonElement>(".library-back")!.click(); });
+    await latest({ view: "catalog" });
+
+    await sendAddress("open=file&path=%2Ffilms%2FHeat.mkv");
+    await latest({ view: "library", file: "/films/Heat.mkv" });
+    await sendAddress("open=folder&path=%2Fshows%2FShow");
+    await latest({ view: "library", folder: "/shows/Show" });
+    await sendAddress("open=item&library=lib%201&item=item%202");
+    await latest({ view: "library", item: { library: "lib 1", item: "item 2" } });
+    await sendAddress("open=resume&filter=movie");
+    await latest({ view: "resume", filter: "movie" });
+    await sendAddress("open=favorites&filter=series");
+    await latest({ view: "favorites", filter: "series" });
+    await sendAddress("open=lists&list=lst");
+    await latest({ view: "lists", list: "lst" });
+    expect(places().some((place, index) => index > 0 && JSON.stringify(place) === JSON.stringify(places()[index - 1]))).toBe(false);
+  });
+
+  it("opens a title over its list, and Back returns to that list", async () => {
+    const postMessage = phoneBridge();
+    const summary = {
+      id: "lst", name: "Weekend", sort: "manual" as const, own: true, owner: { id: "me", name: "Ada" },
+      editable: true, pinned: false, count: 1, posters: [], updatedAt: "2026-01-01T00:00:00.000Z", shares: [],
+    };
+    vi.spyOn(api, "lists").mockResolvedValue({ available: true, mdblist: false, tmdb: false, lists: [summary] });
+    vi.spyOn(api, "list").mockResolvedValue({ list: summary, items: [], total: 0 });
+    await render("/?open=title&type=movie&id=tt-over&under=lists&list=lst");
+    await until(() => host.querySelector("[data-testid=title]")?.getAttribute("data-id") === "tt-over"
+      && host.querySelector(".list-detail-heading h2")?.textContent === "Weekend", "title over list");
+    const places = () => postMessage.mock.calls.map(([message]) => message)
+      .filter((message) => message.type === "place").map((message) => message.place);
+    await until(() => JSON.stringify(places().at(-1)) === JSON.stringify({
+      view: "lists", list: "lst", title: { type: "movie", id: "tt-over" },
+    }), "title over list place");
+    await act(async () => { host.querySelector<HTMLButtonElement>(".library-back")!.click(); });
+    await until(() => JSON.stringify(places().at(-1)) === JSON.stringify({ view: "lists", list: "lst" }), "list after Back");
+    expect(host.querySelector("[data-testid=title]")).toBeNull();
+    expect(host.querySelector(".list-detail-heading h2")?.textContent).toBe("Weekend");
+  });
+
+  it.each([
+    ["without one", "/"],
+    ["with one", "/?open=title&type=movie&id=tt-start"],
+    ["with one that leads nowhere", "/?open=title&type=movie"],
+  ])("sends placed once %s", async (_label, url) => {
+    const postMessage = phoneBridge();
+    await render(url);
+    await until(() => postMessage.mock.calls.some(([message]) => message.type === "placed"), "placed");
+    expect(postMessage.mock.calls.filter(([message]) => message.type === "placed")).toEqual([[{ type: "placed" }]]);
+  });
+
+  it("sends placed when nobody is signed in", async () => {
+    const postMessage = phoneBridge();
+    state.account = null;
+    await render("/", false);
+    await until(() => postMessage.mock.calls.some(([message]) => message.type === "placed"), "placed on sign-in");
+    expect(postMessage.mock.calls.filter(([message]) => message.type === "placed")).toHaveLength(1);
   });
 });
