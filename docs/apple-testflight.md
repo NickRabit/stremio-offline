@@ -41,7 +41,8 @@ Every pull request that touches the apps already builds both of them without a s
 
 - A tag `vX.Y.Z` starts [the workflow](../.github/workflows/testflight.yml). It sends the app for iPhone
   and iPad first and the one for Apple TV after it, both from one of GitHub's Macs, because a second
-  one is often not free. Together it takes about a quarter of an hour once a Mac is found.
+  one is often not free. Together it takes about a quarter of an hour once a Mac is found. When none
+  is, [another workflow](../.github/workflows/retry-lost-runners.yml) starts it again by itself.
 - If one app fails, the other is still sent and the run ends as failed. The names of the steps say
   which one it was. To send only that one, start the workflow by hand:
 

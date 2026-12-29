@@ -13,6 +13,8 @@ test("the update notice follows the stand-in feed and goes away when the check i
     html_url: "https://github.com/NickRabit/stremio-offline/releases/tag/v9.9.9",
     draft: false,
     prerelease: false,
+    assets: ["Stremio-Offline-9.9.9-arm64-unsigned.dmg", "Stremio-Offline-9.9.9-x64-unsigned-setup.exe", "stremio-offline_9.9.9_amd64-unsigned.deb"]
+      .map((name) => ({ name, state: "uploaded" })),
   };
   let hits = 0;
   const feed = createServer((_req, res) => {

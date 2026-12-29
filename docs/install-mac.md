@@ -10,6 +10,10 @@ Open the [latest release](https://github.com/NickRabit/stremio-offline/releases/
 and download `Stremio-Offline-<version>-arm64-unsigned.dmg`. Open the disk
 image, then drag **Stremio Offline** into **Applications**.
 
+The Mac app is sometimes added a few hours after the rest of a release. If the
+newest release has no `.dmg` yet, wait a little or take the one from the
+[release before it](https://github.com/NickRabit/stremio-offline/releases).
+
 ## The first launch
 
 The app is not signed with an Apple Developer ID, so macOS refuses to open it
@@ -69,7 +73,7 @@ The welcome screen offers two choices:
 ## Updating
 
 The app checks GitHub for a newer release at launch and once a day, and says
-so when one is out. You can turn this off in **Settings → General**. The check
+so once the Mac app of that release can be downloaded. You can turn this off in **Settings → General**. The check
 is a plain request to GitHub's release feed that names the app and its
 version; like any request, it shows GitHub your IP address. Nothing about you
 or your library is sent.

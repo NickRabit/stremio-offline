@@ -41,6 +41,25 @@ test("a GitHub release waits for the image and the attestations", () => {
   assert.ok(release.release.needs.includes("attest"));
 });
 
+test("a GitHub release does not wait for a Mac, and the macOS app follows it", () => {
+  const waitsFor = (name, seen = new Set()) => {
+    for (const need of [release[name].needs ?? []].flat()) if (!seen.has(need)) waitsFor(need, seen.add(need));
+    return seen;
+  };
+  for (const [name, job] of Object.entries(release)) {
+    if (/^(macos|xcode)/.test(job["runs-on"] ?? "")) assert.ok(!waitsFor("release-notes").has(name), name);
+  }
+  assert.ok(waitsFor("release-macos").has("release"));
+  assert.ok(waitsFor("release-macos").has("release-notes"), "one job at a time edits the notes");
+  // The release takes every release-* artifact, and a Mac that was quick must not change what it finds.
+  const upload = release.desktop.steps.find((item) => item.uses?.startsWith("actions/upload-artifact@")).with.name;
+  assert.ok(!upload.startsWith("release-"));
+  for (const job of ["attest-macos", "release-macos"]) {
+    assert.ok(release[job].steps.some((item) => item.uses?.startsWith("actions/download-artifact@") && item.with.name === upload), job);
+  }
+  assert.match(step(release["release-macos"], "Attach the macOS app").run, /\.dmg$/, "the disk image goes last");
+});
+
 test("a GitHub release waits for the scan of the TV app's dependencies", () => {
   assert.equal(release["android-dependencies"].uses, "./.github/workflows/android-dependencies.yml");
   assert.equal(release["android-dependencies"].if, undefined);
@@ -63,10 +82,10 @@ test("the release scan keeps the policy and the scanner of the weekly scan", () 
 test("the scanner cannot write packages, and only the attesting jobs can sign", () => {
   assert.deepEqual(image.scan.permissions, { contents: "read", packages: "read" });
   const signing = (jobs) => Object.keys(jobs).filter((name) => jobs[name].permissions?.["id-token"]);
-  assert.deepEqual(signing(release), ["attest"]);
+  assert.deepEqual(signing(release), ["attest", "attest-macos"]);
   assert.deepEqual(signing(image), []);
   assert.deepEqual(signing(workflow("desktop-release.yml").jobs), ["publish"]);
-  assert.equal(release.attest.permissions.contents, "read");
+  for (const job of ["attest", "attest-macos"]) assert.equal(release[job].permissions.contents, "read");
 });
 
 test("the TV certificate is decided on before anything is built, and checked on the APK", () => {

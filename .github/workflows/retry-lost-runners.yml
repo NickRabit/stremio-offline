@@ -1,0 +1,35 @@
+name: Retry lost runners
+
+# GitHub often has no Mac free. The job then ends after about sixteen minutes without a single
+# step, and somebody had to notice and press "Re-run failed jobs". This does it, up to eight
+# attempts, and only when that was the one thing that failed (scripts/retry-lost-runners.mjs).
+on:
+  # The privileged trigger is safe here: the code comes from main, nothing from the finished run is
+  # checked out or executed, and the only thing used from it is its number.
+  workflow_run: # zizmor: ignore[dangerous-triggers]
+    workflows: [Release, TestFlight, Apple apps, Desktop package macOS]
+    types: [completed]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: retry-${{ github.event.workflow_run.id }}
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: node scripts/retry-lost-runners.mjs "$RUN_ID"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}

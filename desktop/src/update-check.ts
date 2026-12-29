@@ -24,6 +24,23 @@ export function isNewer(a: [number, number, number], b: [number, number, number]
   return false;
 }
 
+/** What a computer installs from a release, as the release workflow names it, signed or not. */
+const DOWNLOADS: Partial<Record<NodeJS.Platform, (version: string) => string[]>> = {
+  darwin: (version) => [`Stremio-Offline-${version}-arm64.dmg`, `Stremio-Offline-${version}-arm64-unsigned.dmg`],
+  win32: (version) => [`Stremio-Offline-${version}-x64-setup.exe`, `Stremio-Offline-${version}-x64-unsigned-setup.exe`],
+  linux: (version) => [`Stremio-Offline-${version}-x86_64-unsigned.AppImage`, `stremio-offline_${version}_amd64-unsigned.deb`],
+};
+
+/** Whether the release already carries the app for this computer. The files are attached after the
+ *  release appears, and the one for macOS may come hours later. */
+export function hasDownload(json: unknown, version: string, platform: NodeJS.Platform): boolean {
+  const names = DOWNLOADS[platform]?.(version);
+  if (!names) return true;
+  const assets = (json as { assets?: unknown } | null)?.assets;
+  return Array.isArray(assets) && assets.some((asset: { name?: unknown; state?: unknown } | null) =>
+    typeof asset?.name === "string" && names.includes(asset.name) && asset.state === "uploaded");
+}
+
 /** The release a GitHub feed entry names, or null when it is a draft, a pre-release, malformed
  *  or points somewhere other than this project's releases. */
 export function readRelease(json: unknown): Release | null {
@@ -39,13 +56,14 @@ export function readRelease(json: unknown): Release | null {
   return parsed ? { version: parsed.join("."), url } : null;
 }
 
-/** The release behind `feedUrl` when it is newer than the running app, else null. Answers null
+/** The release behind `feedUrl` when it is newer than the running app and can be downloaded, else null. Answers null
  *  rather than throwing for every failure: an update notice is never worth an error. */
 export async function checkForUpdate(
   current: string,
   fetchImpl: typeof fetch,
   feedUrl: string,
   timeoutMs = 5_000,
+  platform: NodeJS.Platform = process.platform,
 ): Promise<Release | null> {
   const running = parseVersion(current);
   if (!running) return null;
@@ -62,8 +80,9 @@ export async function checkForUpdate(
       clearTimeout(timer);
     }
     if (!response.ok) return null;
-    const release = readRelease(await response.json());
-    if (!release) return null;
+    const body: unknown = await response.json();
+    const release = readRelease(body);
+    if (!release || !hasDownload(body, release.version, platform)) return null;
     const published = parseVersion(release.version);
     return published && isNewer(published, running) ? release : null;
   } catch {

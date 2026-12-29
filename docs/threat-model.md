@@ -300,10 +300,13 @@ is a flaw here. The weekly image scan is what notices a known one.
 - Every action is pinned by commit and every container action by digest:
   [`check-pinned-actions.mjs`](../scripts/check-pinned-actions.mjs). zizmor and
   actionlint check the workflows in [`ci.yml`](../.github/workflows/ci.yml).
-- The job that signs attestations builds nothing, and the scanner cannot write
+- The jobs that sign attestations build nothing, and the scanner cannot write
   packages: [`release-workflows.test.mjs`](../scripts/release-workflows.test.mjs) "the scanner cannot write packages, and only the attesting jobs can sign".
 - No tag is put on an image that was not scanned at its exact digest:
   [`image-scan-gate.test.mjs`](../scripts/image-scan-gate.test.mjs) "an image without a scan of its exact digest blocks the index".
+- The workflow that starts lost runs again has a token that can do only that. It runs the code
+  of `main` and takes nothing but a number from the run it follows:
+  [`retry-lost-runners.test.mjs`](../scripts/retry-lost-runners.test.mjs) "the workflow follows every workflow that needs a Mac and can do nothing but start runs".
 - Only the files a release was planned with get a checksum and an attestation:
   [`release-verification.test.mjs`](../scripts/release-verification.test.mjs) "a file nobody planned is refused, however close its name is to a package".
 - The TV app is released only with the pinned certificate

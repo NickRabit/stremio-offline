@@ -494,10 +494,18 @@ Release packages build alongside the Docker image after version validation. Each
 package job verifies its output before uploading a run-local artifact, including
 the corresponding FFmpeg sources. Only the publishing job has release write access;
 it waits for the image workflow, the scan of the Android TV libraries and all package
-jobs. Missing Android signing secrets fail the release unless `RELEASE_WITHOUT_APK`
+jobs except the macOS one. Missing Android signing secrets fail the release unless `RELEASE_WITHOUT_APK`
 names its tag. GitHub Release publication waits for
-all package checks; Docker publication retains its existing CI and image checks.
+all those package checks; Docker publication retains its existing CI and image checks.
 Existing release assets are never overwritten on a rerun.
+
+GitHub often has no Mac free, so the macOS app is added to the release afterwards by
+`release-macos`, with its own `SHA256SUMS-macos`. A release whose Mac job failed is therefore
+out without the macOS app until that job is run again. A job that never got a machine ends
+after about sixteen minutes without a step. `retry-lost-runners.yml` starts such a run again, up
+to eight attempts, for the release, TestFlight and the checks of the Apple and macOS apps. It
+leaves a run with any other failure alone. It runs only from `main`, so a change to it can be
+tried only after a merge; `scripts/retry-lost-runners.test.mjs` covers the decisions.
 
 ## Complexity report
 

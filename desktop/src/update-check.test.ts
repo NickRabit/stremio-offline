@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { checkForUpdate, isNewer, parseVersion, readRelease, UPDATE_FEED_URL } from "./update-check.js";
+import { checkForUpdate, hasDownload, isNewer, parseVersion, readRelease, UPDATE_FEED_URL } from "./update-check.js";
 
 const releaseBody = (overrides: Record<string, unknown> = {}) => ({
   tag_name: "v0.5.0",
   html_url: "https://github.com/NickRabit/stremio-offline/releases/tag/v0.5.0",
   draft: false,
   prerelease: false,
+  assets: ["Stremio-Offline-0.5.0-arm64-unsigned.dmg", "Stremio-Offline-0.5.0-x64-unsigned-setup.exe", "stremio-offline_0.5.0_amd64-unsigned.deb"]
+    .map((name) => ({ name, state: "uploaded" })),
   ...overrides,
 });
 
@@ -68,6 +70,29 @@ test("the newest release comes back only when it is newer than this app", async 
   assert.equal(await checkForUpdate("0.4.86", same.fetchImpl, UPDATE_FEED_URL), null);
   const older = answering(releaseBody({ tag_name: "v0.4.1", html_url: "https://github.com/NickRabit/stremio-offline/releases/tag/v0.4.1" }));
   assert.equal(await checkForUpdate("0.4.86", older.fetchImpl, UPDATE_FEED_URL), null);
+});
+
+test("a release is announced only once it carries the app for this computer", async () => {
+  const check = (assets: unknown, platform: NodeJS.Platform) =>
+    checkForUpdate("0.4.86", answering(releaseBody({ assets })).fetchImpl, UPDATE_FEED_URL, 5_000, platform);
+  const named = (name: string, state = "uploaded") => [{ name, state }];
+  const linux = named("stremio-offline_0.5.0_amd64-unsigned.deb");
+  assert.equal(await check(linux, "darwin"), null, "the Mac app is still being built");
+  assert.equal((await check(linux, "linux"))?.version, "0.5.0");
+  assert.equal(await check(named("Stremio-Offline-0.5.0-arm64-unsigned.dmg", "starter"), "darwin"), null, "still uploading");
+  assert.equal(await check(named("Stremio-Offline-0.4.99-arm64-unsigned.dmg"), "darwin"), null, "another version's file");
+  assert.equal((await check(named("Stremio-Offline-0.5.0-arm64-unsigned.dmg"), "darwin"))?.version, "0.5.0");
+  assert.equal((await check(named("Stremio-Offline-0.5.0-arm64.dmg"), "darwin"))?.version, "0.5.0", "a signed one counts too");
+  assert.equal((await check(named("Stremio-Offline-0.5.0-x64-unsigned-setup.exe"), "win32"))?.version, "0.5.0");
+  for (const assets of [undefined, null, "x", [null], [{}]]) assert.equal(hasDownload({ assets }, "0.5.0", "darwin"), false);
+});
+
+test("the names are the ones a release is checked for", async () => {
+  const { expectedMacPackages, expectedPackages } = await import(new URL("../../scripts/release-verification.mjs", import.meta.url).href);
+  const assets = [...expectedMacPackages("0.5.0"), ...expectedPackages("0.5.0", true)].map((name: string) => ({ name, state: "uploaded" }));
+  for (const platform of ["darwin", "win32", "linux"] as const) {
+    assert.equal(hasDownload({ assets }, "0.5.0", platform), true, platform);
+  }
 });
 
 test("the check asks the feed for this app and asks for nothing else", async () => {
