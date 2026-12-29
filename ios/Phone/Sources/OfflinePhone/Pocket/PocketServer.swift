@@ -98,6 +98,7 @@ public final class PocketServer: @unchecked Sendable {
         case ("GET", "meta") where rest.count == 2 || (rest.count == 3 && rest[2] == "extras"): return about(rest)
         case (_, "library"): return library(request, rest)
         case ("POST", "playback") where rest.isEmpty: return play(request)
+        case ("POST", "playback") where rest.count == 2 && rest[1] == "understood": return understand(request.body, rest[0])
         case (_, "playback"): return request.method == "GET" && rest.last != "preview" ? .missing : .done
         case ("GET", "media"): return media(rest)
         case ("GET", "subtitle"): return subtitle(rest)
@@ -324,7 +325,7 @@ public final class PocketServer: @unchecked Sendable {
         row = row.with("audioFacts", .null).with("audioLanguages", .null).with("audioLanguagesGuessed", .null)
         guard let first else { return row }
         row = row.with("audioFacts", ["codec": known(first["codec"].text ?? made["audio"].words), "channels": first["channels"]])
-        let spoken = sound.compactMap { $0["language"].text }
+        let spoken = sound.compactMap { $0["said"].isTrue ? nil : $0["language"].text }
         return spoken.isEmpty ? row : row.with("audioLanguages", .array(spoken.map(JSON.string)))
     }
 
@@ -338,6 +339,20 @@ public final class PocketServer: @unchecked Sendable {
             .with("id", .string("pocket-" + title.id)).with("mode", "direct").with("playlist", false)
             .with("url", .string("/api/media/" + title.id)).with("offset", 0).with("sidecarUrl", .null)
             .with("subtitleIds", .object(Dictionary(ids.map { ($0, .string($0)) }, uniquingKeysWith: { $1 }))), status: 201)
+    }
+
+    /// The viewer understands a sound the file does not name, or takes it back. Kept with the film, like the rest of its sound.
+    private func understand(_ said: JSON, _ playback: String) -> PocketAnswer {
+        guard playback.hasPrefix("pocket-"), var title = store.title(String(playback.dropFirst("pocket-".count))) else { return .missing }
+        var sounds = title["playback"]["audioTracks"].items
+        guard let at = said["audioTrack"].int, sounds.indices.contains(at), let understood = said["understood"].bool, var sound = sounds[at].fields,
+              sounds[at]["language"].text == nil || sounds[at]["said"].isTrue else { return .refused(400, "err.invalidRequest", "The request was not understood.") }
+        let language: JSON = understood ? store.read("settings")["audioLanguage"] : .null
+        if language.text == nil { sound["language"] = nil; sound["said"] = nil } else { sound["language"] = language; sound["said"] = true }
+        sounds[at] = .object(sound)
+        title["playback"] = title["playback"].with("audioTracks", .array(sounds))
+        store.put(title)
+        return .json(["language": language])
     }
 
     private func media(_ rest: [String]) -> PocketAnswer {

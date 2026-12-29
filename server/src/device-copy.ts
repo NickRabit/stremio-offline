@@ -156,6 +156,7 @@ const audioFor = (track: Track): DeviceCopyAudio => ({
   codec: "aac",
   ...(copiedAudio(track) ? { channels: track.channels } : { channels: track.channels !== undefined && track.channels >= 1 && track.channels <= 2 ? 2 : 6 }),
   ...(track.language ? { language: track.language } : {}),
+  ...(track.said ? { said: track.said } : {}),
   ...(track.title ? { title: track.title } : {}),
 });
 
@@ -315,6 +316,7 @@ export function deviceCopyPlayback(info: MediaInfo, plan: Exclude<DeviceCopyPlan
     codec: sound.codec,
     ...(sound.channels !== undefined ? { channels: sound.channels } : {}),
     ...(sound.language ? { language: sound.language } : {}),
+    ...(sound.said ? { said: sound.said } : {}),
     ...(sound.title ? { title: sound.title } : {}),
   }));
   return {

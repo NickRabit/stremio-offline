@@ -133,6 +133,8 @@ const rights = (over: Partial<RemoteCapabilities> = {}): RemoteCapabilities => (
 });
 /** What the next `/api/playback` start answers beyond the defaults. */
 let sessionShape: Record<string, unknown> = {};
+let understoodPosts: Array<Record<string, unknown>> = [];
+let understoodFails = false;
 const session = () => ({
   id: "sess1", mode: "direct", url: "/api/stream/sess1", offset: 0, duration: 3600, hardware: false,
   acceleration: false, audioTracks: [], subtitleTracks: [], audioTrack: 0, subtitleTrack: null, quality: null,
@@ -306,6 +308,11 @@ beforeEach(() => {
       return Promise.resolve(json(session()));
     }
     if (/^\/api\/playback\/[^/]+$/.test(path) && init?.method === "DELETE") return Promise.resolve(new Response(null, { status: 204 }));
+    if (/^\/api\/playback\/[^/]+\/understood$/.test(path) && init?.method === "POST") {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+      understoodPosts.push(body);
+      return Promise.resolve(understoodFails ? json({ error: "broken" }, 500) : json({ language: body.understood ? "cs" : null }));
+    }
     if (/^\/api\/playback\/[^/]+\/subtitle-sync$/.test(path) && init?.method === "POST") {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>;
       const signal = init.signal ?? undefined;
@@ -1101,6 +1108,147 @@ describe("Player subtitle languages", () => {
 
     expect([...subtitleSelect()!.options].map((option) => option.value))
       .toEqual(["off", "embedded:0", "embedded:1", "embedded:2", "embedded:3", "embedded:4", "addon:0"]);
+  });
+});
+
+describe("Player with a sound nothing names", () => {
+  const offer = () => host.querySelector(".player-sound-offer");
+  const understood = () => [...(offer()?.querySelectorAll("button") ?? [])].find((button) => button.textContent === "I understand it")!;
+  const subtitleSelect = () => host.querySelector<HTMLSelectElement>('select[aria-label="Subtitles"]');
+  const toggle = () => host.querySelector<HTMLInputElement>('input[aria-label="I understand this sound"]');
+  const czech: Subtitle = { subtitleId: "cs", lang: "cs" };
+  const shared = { stream: addonRow(), subtitles: [czech], subtitleLanguage: "cs", secondSubtitleLanguage: "en", audioLanguage: "cs" };
+  const sound = (over: Record<string, unknown> = {}) => [{ index: 0, codec: "aac", ...over }];
+  const start = async (shape: Record<string, unknown> = {}, over: Partial<Parameters<typeof Player>[0]> = {}) => {
+    sessionShape = { audioTracks: sound(), ...shape };
+    await render({ ...shared, ...over });
+    await waitUntil(() => playbackPosts.length > 0);
+    await settle();
+  };
+  beforeEach(() => { understoodPosts = []; understoodFails = false; });
+
+  it("asks whether the viewer understands it, and an answer takes the subtitles that came by themselves away", async () => {
+    const preferences = vi.fn();
+    await start({}, { onPreferences: preferences });
+    expect(offer()?.textContent).toContain("We don't know what language this is in");
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("addon:0");
+    expect(toggle()!.checked).toBe(false);
+    preferences.mockClear();
+
+    await click(understood());
+    await settle();
+
+    expect(understoodPosts).toEqual([{ audioTrack: 0, understood: true }]);
+    expect(offer()).toBeNull();
+    expect(subtitleSelect()!.value).toBe("off");
+    expect(toggle()!.checked).toBe(true);
+    expect(preferences, "the next episode keeps the viewer's subtitles").not.toHaveBeenCalled();
+  });
+
+  it("keeps late addon subtitles off once the viewer said they understand", async () => {
+    await start({ subtitleTrack: 0, subtitleTracks: [{ index: 0, codec: "subrip", language: "en" }] }, { subtitles: [] });
+    trackShape = (body) => ({ subtitleTrack: body.subtitle ?? null, audioTracks: sound({ language: "cs", said: true }) });
+    await click(understood());
+    await waitUntil(() => trackRequests.length === 1);
+    expect(trackRequests[0]!.subtitle).toBeNull();
+    await rerender({ ...shared, subtitles: [czech] });
+    await settle();
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("off");
+    expect(trackRequests).toHaveLength(1);
+  });
+
+  it("leaves the forced lines, as the start does for an understood film", async () => {
+    await start({ subtitleTrack: 1, subtitleTracks: [
+      { index: 0, codec: "subrip", language: "cs", forced: true }, { index: 1, codec: "subrip", language: "cs" },
+    ] }, { subtitles: [] });
+    await click(understood());
+    await waitUntil(() => trackRequests.length === 1);
+    expect(trackRequests[0]!.subtitle).toBe(0);
+  });
+
+  it("takes the answer back in the settings, and the subtitles return", async () => {
+    await start({ audioTracks: sound({ language: "cs", said: true }) });
+    expect(offer()).toBeNull();
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("off");
+    expect(toggle()!.checked).toBe(true);
+    await click(toggle()!);
+    await settle();
+    expect(understoodPosts).toEqual([{ audioTrack: 0, understood: false }]);
+    expect(toggle()!.checked).toBe(false);
+    expect(subtitleSelect()!.value).toBe("addon:0");
+  });
+
+  it("does not put a language it does not know into the list of sounds", async () => {
+    await start({ audioTracks: [{ index: 0, codec: "aac", language: "cs", said: true }, { index: 1, codec: "aac", language: "en" }] });
+    await openSettings();
+    const names = [...host.querySelectorAll<HTMLOptionElement>('select[aria-label="Audio track"] option')].map((option) => option.textContent);
+    expect(names[0]).not.toContain("Czech");
+    expect(names[1]).toContain("English");
+  });
+
+  it("does not ask about a named sound, without subtitles, or once the viewer chose theirs", async () => {
+    await start({ audioTracks: sound({ language: "en" }) });
+    expect(offer()).toBeNull();
+    await openSettings();
+    expect(toggle()).toBeNull();
+
+    await render({ ...shared, open: false, stream: null });
+    sessionShape = { audioTracks: sound() };
+    await render({ ...shared, stream: addonRow({ sourceId: "bare" }), subtitles: [] });
+    await waitUntil(() => playbackPosts.length === 2);
+    await settle();
+    expect(offer()).toBeNull();
+
+    await render({ ...shared, open: false, stream: null });
+    await render({ ...shared, stream: addonRow({ sourceId: "chosen" }), subtitles: [czech, { subtitleId: "en", lang: "en" }] });
+    await waitUntil(() => playbackPosts.length === 3);
+    await settle();
+    expect(offer()).not.toBeNull();
+    await openSettings();
+    await act(async () => {
+      subtitleSelect()!.value = "addon:1";
+      subtitleSelect()!.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+    expect(offer()).toBeNull();
+    await click(toggle()!);
+    await settle();
+    expect(subtitleSelect()!.value, "chosen subtitles stay").toBe("addon:1");
+  });
+
+  it("goes away when closed and stays away for that film", async () => {
+    await start();
+    await click(offer()!.querySelector('button[aria-label="Dismiss"]')!);
+    expect(offer()).toBeNull();
+    await rerender({ ...shared, subtitles: [czech, { subtitleId: "en", lang: "en" }] });
+    await settle();
+    expect(offer()).toBeNull();
+    expect(understoodPosts).toEqual([]);
+  });
+
+  it("goes away by itself after a while", async () => {
+    const set = vi.spyOn(globalThis, "setTimeout");
+    await start();
+    const leaving = set.mock.calls.filter(([, delay]) => delay === 15_000).map(([run]) => run as () => void);
+    expect(offer()).not.toBeNull();
+    expect(leaving.length).toBeGreaterThan(0);
+    await act(async () => { leaving.at(-1)!(); });
+    expect(offer()).toBeNull();
+    set.mockRestore();
+  });
+
+  it("says so and keeps the subtitles when the answer could not be kept", async () => {
+    await start();
+    understoodFails = true;
+    await click(understood());
+    await settle();
+    expect(host.querySelector(".player-error")).not.toBeNull();
+    await openSettings();
+    expect(subtitleSelect()!.value).toBe("addon:0");
+    expect(toggle()!.checked).toBe(false);
   });
 });
 
@@ -3030,7 +3178,8 @@ describe("Player sound adjustments", () => {
     expect(group?.textContent).toContain("Quiets the sides so speech stands out. Plays in stereo.");
     expect(group?.textContent).toContain("Even out loudness");
     expect(group?.textContent).toContain("Quiets loud scenes and lifts quiet ones. Works less at a low volume.");
-    expect(soundGroup()?.querySelectorAll('input[role="switch"]')).toHaveLength(2);
+    expect([...soundGroup()!.querySelectorAll('input[role="switch"]')].map((one) => one.getAttribute("aria-label")))
+      .toEqual(["I understand this sound", "Boost dialogue", "Even out loudness"]);
     expect(host.querySelector('select[aria-label="Audio track"]')).toBeNull();
   });
 

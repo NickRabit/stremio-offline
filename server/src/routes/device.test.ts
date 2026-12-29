@@ -64,6 +64,7 @@ const mount = async (options: {
   }) => Promise<RulesProfileResolution>;
   sourceDeadlineMs?: number;
   deviceInput?: (stream: StreamItem) => string;
+  understood?: (userId: string) => Map<number, string>;
   remoteLibraries?: Array<{ id: string; remoteUuid?: string }>;
   /** The links a server that ended left behind. */
   tickets?: DeviceDeps["deviceDownloadTickets"];
@@ -107,6 +108,7 @@ const mount = async (options: {
     stats: { activity: { record: (entry: Record<string, unknown>) => activities.push(entry) } } as unknown as DeviceDeps["stats"],
     deviceDownloadTickets: tickets,
     deviceTransfers: transfers,
+    understoodSounds: { of: async (userId: string) => options.understood?.(userId) ?? new Map() } as unknown as DeviceDeps["understoodSounds"],
     DEVICE_TICKET_TTL: TTL,
     httpSourceOf: async () => options.source ?? ({ url: `file://${SOURCE}` } as StreamItem),
     libraryTarget: async (value: string) => {
@@ -553,6 +555,23 @@ for (const away of [false, true]) {
     const body = await response.json() as { converted: boolean; playback: { audioTracks: unknown[] } };
     assert.equal(body.converted, false);
     assert.deepEqual(body.playback.audioTracks, [{ index: 0, codec: "aac", channels: 2, language: "cs" }]);
+  });
+}
+
+for (const away of [false, true]) {
+  test(`the phone learns that its viewer understands ${away ? "a remote" : "a library"} film nothing else names`, async (t) => {
+    const media = phoneMedia({ audioTracks: [{ index: 0, codec: "aac", channels: 2 }] });
+    const harness = await mount({
+      media,
+      inspect: async () => media,
+      source: { url: away ? sealed() : `file://${SOURCE}`, addonKey: "addon", title: "Film", behaviorHints: { videoSize: 11 } },
+      understood: (userId) => new Map(userId === ADA_ID ? [[0, "cs"]] : []),
+    });
+    t.after(harness.close);
+    const response = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
+    assert.equal(response.status, 201, await response.clone().text());
+    const body = await response.json() as { playback: { audioTracks: unknown[] } };
+    assert.deepEqual(body.playback.audioTracks, [{ index: 0, codec: "aac", channels: 2, language: "cs", said: true }]);
   });
 }
 

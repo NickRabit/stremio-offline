@@ -997,6 +997,8 @@ html.dialog-locked,html.dialog-locked body{overflow:hidden;overscroll-behavior-y
 .player-settings .player-pip-row{justify-content:flex-start;gap:10px;width:100%}
 .player-settings .player-save-split{width:100%;min-width:0}
 .player-settings .player-save-split>button{white-space:nowrap}
+.player-sound-offer .icon-button{padding:2px;color:var(--muted)}
+.player-sound-offer svg{display:block;width:14px;height:14px}
 .player-sound-option{display:flex;align-items:flex-start;gap:10px}
 .player-sound-convert{justify-self:start}
 .player-sound-option .switch{flex:0 0 auto}

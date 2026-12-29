@@ -182,7 +182,7 @@ const trackLanguage = (tag?: string) => {
 /** Files routinely tag several tracks with the same language, so a track has to be
  *  recognisable by something else as well. */
 const trackLabel = (track: Track) => {
-  const parts = [trackLanguage(track.language)];
+  const parts = [trackLanguage(track.said ? undefined : track.language)];
   if (track.title && !(track.forced && /^forced$/i.test(track.title.trim()))) parts.push(track.title);
   if (track.channels) parts.push(CHANNELS[track.channels] ?? `${track.channels}ch`);
   if (track.forced) parts.push(t("tv.subtitleForced"));
@@ -238,6 +238,9 @@ const isSessionGone = (value: unknown): boolean =>
  *  never heard of it. Either way the row has to be found again in a fresh list. */
 const sourceIdGone = (value: unknown): boolean =>
   value instanceof ApiError && (value.code === "RESOURCE_EXPIRED" || value.code === "RESOURCE_NOT_FOUND");
+
+/** How long the player asks whether the viewer understands a sound nothing names. */
+const SOUND_OFFER_MS = 15_000;
 
 /** A proxy in front of a server that is starting answers for it with one of these. */
 const serverUnreachable = (value: unknown): boolean => value instanceof ApiError
@@ -749,6 +752,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const [deviceDownloadBusy, setDeviceDownloadBusy] = useState(false);
   const [resumedFrom, setResumedFrom] = useState(0);
   const [seekKept, setSeekKept] = useState(false);
+  /** The sound whose offer went away, by itself or closed: once is enough for one film. */
+  const [soundOfferGone, setSoundOfferGone] = useState<string | null>(null);
+  const [soundBusy, setSoundBusy] = useState(false);
   const [subtitleText, setSubtitleText] = useState("");
   const [nativeSubtitles, setNativeSubtitles] = useState(false);
   const [pip, setPip] = useState(false);
@@ -882,6 +888,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const subtitleValue = session?.subtitleTrack !== null && session?.subtitleTrack !== undefined
     ? `embedded:${session.subtitleTrack}`
     : addonSubtitle ? `addon:${addonSubtitles.indexOf(addonSubtitle)}` : "off";
+  const playingSound = session && !session.online ? session.audioTracks[session.audioTrack] : undefined;
+  const soundUnnamed = Boolean(playingSound && (!playingSound.language || playingSound.said));
+  const soundKey = `${stream?.sourceId ?? ""}:${session?.audioTrack ?? 0}`;
   const replaySubtitle = pickReplaySubtitle(addonSubtitles, subtitleLanguage, session?.audioTracks[session.audioTrack]?.language, secondSubtitleLanguage);
   const filterSubtitleMenu = subtitleMenuPreferredOnly && !allSubtitleLanguages;
   const keepsEmbeddedSubtitle = (track: Track) => {
@@ -2433,6 +2442,35 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (!quietReveals) setSubtitlesHidden((value) => !value);
   };
 
+  /** The viewer says whether they understand a sound nothing names. The subtitles that came by themselves are
+   *  then picked again as the start would pick them; the ones the viewer chose stay, and so does their language. */
+  const sayUnderstood = async (understood: boolean) => {
+    const id = sessionRef.current, before = currentSessionRef.current;
+    if (!id || before?.id !== id || soundBusy) return;
+    const audioTrack = before.audioTrack;
+    setSoundBusy(true);
+    try {
+      const answer = await api.understoodSound(id, audioTrack, understood);
+      const language = understood ? answer?.language ?? audioLanguage : undefined;
+      const held = currentSessionRef.current;
+      if (sessionRef.current !== id || held?.id !== id) return;
+      const audioTracks = held.audioTracks.map((track, index) => index === audioTrack ? { ...track, language, said: understood || undefined } : track);
+      setSession((current) => current?.id === id ? { ...current, audioTracks } : current);
+      if (held.audioTrack !== audioTrack || !autoSubtitleRef.current || subtitlePreferenceRef.current === null) return;
+      if (language) startUnderstoodRef.current = language;
+      const { subtitleTrack } = pickOnlineTracks(audioTracks, audioTrack, held.subtitleTracks, {
+        understood: startUnderstoodRef.current, subtitles: subtitlePreferenceRef.current, secondSubtitles: secondSubtitleLanguage,
+        addonLanguages: addonSubtitles.flatMap((item) => item.lang ?? []),
+      });
+      setAddonSubtitle(subtitleTrack === null
+        ? pickAddonSubtitle(addonSubtitles, subtitlePreferenceRef.current, language, startUnderstoodRef.current, secondSubtitleLanguage) : null);
+      if (subtitleTrack !== held.subtitleTrack) await changeSubtitle(subtitleTrack);
+    } catch (value) {
+      report("ERROR", `Understood sound not saved: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
+      if (sessionRef.current === id) setError(describeError(value));
+    } finally { setSoundBusy(false); }
+  };
+
   const chooseSubtitle = async (value: string) => {
     if (value === "more") return;
     autoSubtitleRef.current = false;
@@ -3361,6 +3399,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const shownPausedRef = useRef(shownPaused);
   shownPausedRef.current = shownPaused;
 
+  // Only subtitles that came by themselves raise the question: whoever chose theirs has answered it.
+  const offersSound = soundUnnamed && !playingSound?.said && soundOfferGone !== soundKey && autoSubtitleRef.current
+    && subtitleValue !== "off" && !subtitlesOut && !resumedFrom && !seekKept && !buffering && !error;
+  useEffect(() => {
+    if (!offersSound) return;
+    const timer = setTimeout(() => setSoundOfferGone(soundKey), SOUND_OFFER_MS);
+    return () => clearTimeout(timer);
+  }, [offersSound, soundKey]);
+
   if (!open) return null;
   const waitingFor = party?.waitingFor ?? [];
   const partySays = !party ? "" : !partyAccount.connected ? t("party.reconnecting")
@@ -3540,6 +3587,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       {subtitleText && styledDrawn !== styledTrack?.key && <div className="player-subtitles" aria-live="off"><SubtitleText text={subtitleText} style={subtitleStyleForSession}/></div>}
       {resumedFrom > 0 && <div className="player-resumed">{t("player.resumedAt", { time: fmt(resumedFrom) })}<button onClick={() => { setResumedFrom(0); void goTo(0); }}>{t("player.playFromStart")}</button></div>}
       {seekKept && !resumedFrom && !error && <div className="player-resumed" role="status">{t("player.seekRestored")}</div>}
+      {offersSound && <div className="player-resumed player-sound-offer" role="status"><span>{t("player.soundUnknown")}</span>
+        <button disabled={soundBusy} title={t("player.understandSoundNote")} onClick={() => void sayUnderstood(true)}>{t("player.soundUnderstood")}</button>
+        <button className="icon-button" aria-label={t("player.hideHint")} onClick={() => setSoundOfferGone(soundKey)}><X /></button>
+      </div>}
       {buffering && !error && <div className="player-buffer">{t("common.loading")}</div>}
       {error && <div className="player-error"><div>
         <p role="alert">{error}</p>
@@ -3716,6 +3767,18 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             <select aria-label={t("player.audioTrack")} value={session?.audioTrack ?? 0} onChange={(event) => void changeTrack({ audio: Number(event.target.value) })}>
               {session?.audioTracks.map((track) => <option key={track.index} value={track.index}>{trackLabel(track)}</option>)}
             </select>
+          </label>}
+          {soundUnnamed && <label className="player-sound-option">
+            <span className="switch">
+              <input type="checkbox" role="switch" aria-checked={Boolean(playingSound?.said)}
+                aria-label={t("player.understandSound")} aria-describedby="player-sound-understood-note"
+                checked={Boolean(playingSound?.said)} disabled={soundBusy}
+                onChange={(event) => void sayUnderstood(event.target.checked)}/><span/>
+            </span>
+            <span>
+              <strong>{t("player.understandSound")}</strong>
+              <small id="player-sound-understood-note">{t("player.understandSoundNote")}</small>
+            </span>
           </label>}
           <label className="player-sound-option" title={soundUnavailable ?? undefined}>
             <span className="switch">

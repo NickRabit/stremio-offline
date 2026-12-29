@@ -608,7 +608,7 @@ reportProgress();
 void images.preheat();
 void preheatFileSnaps(fileSnaps, () => artworks.hotFiles());
 void remoteImages.preheat();
-const playbackOwners = new Map<string, { owner: ResourceOwner; resourceId: string; sourceId?: string }>();
+const playbackOwners = new Map<string, { owner: ResourceOwner; resourceId: string; sourceId?: string; soundKey?: string }>();
 const airplayAccess = new AirPlayAccess(mediaResources);
 const libraryProbe = createLibraryProbe();
 const libraryHealth = new Map<string, LibraryHealth>();

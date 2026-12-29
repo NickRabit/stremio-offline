@@ -65,7 +65,7 @@ export interface PlaybackDeps extends RouteContext {
   ownerOf(req: express.Request): ResourceOwner;
   playback: PlaybackManager;
   playbackMeta(stream: StreamItem): TrafficMeta;
-  playbackOwners: Map<string, { owner: ResourceOwner; resourceId: string; sourceId?: string }>;
+  playbackOwners: Map<string, { owner: ResourceOwner; resourceId: string; sourceId?: string; soundKey?: string }>;
   playbackResponse: <T extends { id: string; url: string }>(value: T) => T;
   prefsOf(req?: express.Request): UserPrefs;
   quietSources: Map<string, number>;
@@ -746,6 +746,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     if (typeof audioTrack !== "number" || !Number.isInteger(audioTrack) || audioTrack < 0) throw new ResourceError(400, "INVALID_AUDIO_TRACK");
     if (typeof understood !== "boolean") throw new ResourceError(400, "INVALID_UNDERSTOOD");
     const { owner, soundKey } = playbackOwners.get(id)!;
+    if (!soundKey) throw new ResourceError(400, "INVALID_AUDIO_TRACK");
     const language = understood ? prefsOf(req).audioLanguage : undefined;
     const audioTracks = playback.understand(id, audioTrack, language);
     if (!audioTracks) throw new ResourceError(400, "INVALID_AUDIO_TRACK");

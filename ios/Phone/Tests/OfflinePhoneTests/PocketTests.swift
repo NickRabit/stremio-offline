@@ -30,6 +30,29 @@ final class PocketTests: XCTestCase {
     }
 
     @discardableResult
+    func testASoundTheViewerUnderstandsIsKeptWithTheFilmAndCanBeTakenBack() throws {
+        store.write("settings", ["audioLanguage": "cs"])
+        var title = try film("Films/One.mp4")
+        title["playback"] = ["duration": 100, "audioTrack": 0, "audioTracks": [["index": 0, "codec": "aac"], ["index": 1, "language": "en"]]]
+        store.put(title)
+        let say = { (body: JSON) in self.shelf("POST", "/api/playback/pocket-\(title.id)/understood", body) }
+        let sound = { self.shelf("POST", "/api/playback", ["sourceId": .string(title.id), "audioLanguage": "cs"]).said["audioTracks"].items[0] }
+
+        XCTAssertEqual(say(["audioTrack": 0, "understood": true]).said, ["language": "cs"])
+        XCTAssertEqual(sound(), ["index": 0, "codec": "aac", "language": "cs", "said": true])
+        XCTAssertEqual(PocketStore(root, server: "http://home:8080", account: "ada").title(title.id)?["playback"]["audioTracks"].items[0]["said"], true)
+        let row = shelf("POST", "/api/library/source", ["path": .string(title.path)]).said
+        XCTAssertEqual(row["audioLanguages"], ["en"], "the word of the viewer is no fact about the file")
+
+        XCTAssertEqual(say(["audioTrack": 0, "understood": false]).said, [:])
+        XCTAssertEqual(sound(), ["index": 0, "codec": "aac"])
+
+        for body: JSON in [["audioTrack": 1, "understood": true], ["audioTrack": 2, "understood": true], ["audioTrack": 0], ["understood": true]] {
+            XCTAssertEqual(say(body).status, 400, "\(body)")
+        }
+        XCTAssertEqual(shelf("POST", "/api/playback/pocket-gone/understood", ["audioTrack": 0, "understood": true]).status, 404)
+    }
+
     func testEpisodesInAFolderGoByTheirNumbersAndShowTheirOwnPicture() throws {
         for (number, name) in [(2, "Alpha"), (1, "Zulu"), (3, "Mike")] {
             var title = try episode("Show", 1, number)
