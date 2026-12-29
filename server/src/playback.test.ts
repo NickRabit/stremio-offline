@@ -2087,6 +2087,20 @@ test("a chosen quality forces a conversion for a native client too", async () =>
   assert.notEqual(started.mode, "direct");
 });
 
+test("a film whose listing says it speaks the viewer's language starts without subtitles", async () => {
+  const manager = new PlaybackManager(tmp("test-listed-sound")) as any;
+  manager.inspect = async () => nativeInfo({
+    audioTracks: [{ index: 0, codec: "aac" }],
+    subtitleTracks: [{ index: 0, codec: "subrip", language: "cs" }],
+  });
+  const start = (title: string) => manager.start({ url: "https://cdn.example/movie.mkv", title }, nativeCaps, { audioLanguage: "cs", subtitleLanguage: "cs" });
+  const dubbed = await start("🔊 CZ");
+  assert.equal(dubbed.audioTracks[0].language, "cs");
+  assert.equal(dubbed.subtitleTrack, null);
+  assert.equal((await start("🔊 EN")).subtitleTrack, 0);
+  assert.equal((await start("Film")).subtitleTrack, 0);
+});
+
 test("a native direct session switches to another playable audio track without restarting", async () => {
   const manager = new PlaybackManager(tmp("test-native-track")) as any;
   manager.inspect = async () => nativeInfo({

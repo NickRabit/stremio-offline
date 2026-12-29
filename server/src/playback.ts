@@ -19,6 +19,7 @@ import { preferredSubtitleTrack } from "./subtitle-choice.js";
 import { safeFetch } from "./security.js";
 import { mp4Patch, mp4Patches, mp4Scan, mp4SourceKey, type Mp4Layout, type Mp4Scan } from "./mp4-layout.js";
 import { isRemoteMediaStream } from "./media-server-reference.js";
+import { withListedSound } from "./ranking.js";
 import type { StreamItem } from "./types.js";
 import { videoResolutionClass } from "./video-resolution.js";
 import type { RemoteQualityTier } from "./remote-quality.js";
@@ -1017,7 +1018,7 @@ export class PlaybackManager {
     const source = this.proxyPath(stream);
     // Through inspect(), so the source list and the player never disagree about what the file holds.
     // Direct play needs nothing from the FFmpeg capability probe; a conversion waits for it in spawnAt.
-    const info = await this.inspect(stream, signal);
+    const info = withListedSound(await this.inspect(stream, signal), stream);
     signal?.throwIfAborted();
     const audioTracks = info?.audioTracks ?? [];
     const subtitleTracks = info?.subtitleTracks ?? [];

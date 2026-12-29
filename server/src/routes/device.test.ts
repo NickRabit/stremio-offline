@@ -532,6 +532,30 @@ test("fit apple describes an unchanged phone-compatible file and keeps its plan 
   assert.deepEqual(ticket?.copyPlan, { fit: "original" });
 });
 
+const sealed = () => sealRemoteContent({
+  provider: "jellyfin", serverId: "server-1", accountId: "account-1", itemId: "item-1",
+  connectionId: "mconn_00000000000000000000000000000000", libraryId: "rlib_00000000000000000000000000000000",
+  generation: 1, mediaSourceId: "v1",
+  owner: { userId: ADA_ID, sid: "sid-ada", expiresAt: Date.now() + 60_000, secretStamp: remoteSecretStamp("secret") },
+});
+
+for (const away of [false, true]) {
+  test(`the phone learns what ${away ? "a remote" : "a library"} film speaks when only its listing says so`, async (t) => {
+    const media = phoneMedia({ audioTracks: [{ index: 0, codec: "aac", channels: 2 }] });
+    const harness = await mount({
+      media,
+      inspect: async () => media,
+      source: { url: away ? sealed() : `file://${SOURCE}`, addonKey: "addon", title: "🔊 CZ", behaviorHints: { videoSize: 11 } },
+    });
+    t.after(harness.close);
+    const response = await api(harness.base, "/api/device-download", { method: "POST", user: "ada", body: { title: "Film", fit: "apple" } });
+    assert.equal(response.status, 201, await response.clone().text());
+    const body = await response.json() as { converted: boolean; playback: { audioTracks: unknown[] } };
+    assert.equal(body.converted, false);
+    assert.deepEqual(body.playback.audioTracks, [{ index: 0, codec: "aac", channels: 2, language: "cs" }]);
+  });
+}
+
 test("fit apple refuses a source that an iPhone cannot play", async (t) => {
   const harness = await mount({
     media: phoneMedia({ video: { codec: "vp9", profile: "Profile 0", pixelFormat: "yuv420p" } }),

@@ -31,6 +31,7 @@ import type { MediaServerSources } from "../media-server-sources.js";
 import { defaultDownloadSettings, deviceFilename, type MediaInfo as DownloadMediaInfo } from "../naming.js";
 import type { MediaInfo as ProbeMediaInfo } from "../probe.js";
 import type { PlaybackManager } from "../playback.js";
+import { withListedSound } from "../ranking.js";
 import { contentOf, type AccessNeed } from "../revocation.js";
 import { safeFetch, validateRemoteUrl } from "../security.js";
 import { SourceAdmissionRejected, SourceAdmissionValidationError, type SourceAdmissionSnapshotV1 } from "../source-admission.js";
@@ -161,7 +162,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
     const bound = isRemoteMediaStream(stream) ? mediaResources.mediaStream(stream, owner) : undefined;
     const subject = bound?.stream ?? stream;
     try {
-      const info = await playback.inspect(subject, signal).catch(() => undefined);
+      const info = withListedSound(await playback.inspect(subject, signal).catch(() => undefined), stream);
       signal?.throwIfAborted();
       const layout = info ? await playback.layout(subject, signal).catch(() => "unknown" as const) : "unknown";
       signal?.throwIfAborted();
@@ -476,7 +477,7 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
         sourceSize = info.size;
         if (fit) {
           try {
-            copyInfo = await probeMedia(target, disconnect?.signal);
+            copyInfo = withListedSound(await probeMedia(target, disconnect?.signal), stream);
           } catch (error) {
             if (disconnect?.signal.aborted) return;
             copyInfo = undefined;
