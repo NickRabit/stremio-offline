@@ -733,15 +733,16 @@ import XCTest
         made.arrived(arriving)
         XCTAssertNotNil(choices["offline-by-hand"])
         await until("server verified") { arriving.serverIsBack }
-        server.forgetLog()
 
+        // The first run may still be asking.
+        let asked = FakeServer()
         let restarted = Entrance(store: store, choices: choices, language: "en", pockets: make) { [self] address in
-            Client(address, transport: server, store: store)
+            Client(address, transport: asked, store: store)
         }
         await restarted.open()
         guard case .inside(let pocket) = restarted.place else { return XCTFail("did not reopen the device") }
         XCTAssertTrue(pocket.pocket)
-        XCTAssertTrue(server.lines.isEmpty, "a restart with a hand choice asks no server")
+        XCTAssertTrue(asked.lines.isEmpty, "a restart with a hand choice asks no server")
     }
 
     func testAFailedReturnKeepsThePocketUntilThePersonReturnsAgain() async throws {
