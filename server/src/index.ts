@@ -193,6 +193,7 @@ import { registerShuffleRoutes } from "./routes/shuffle.js";
 import { registerSourceProfilesRoutes } from "./routes/source-profiles.js";
 import { SubtitleSyncRunner } from "./subtitle-sync-runner.js";
 import { SUBTITLE_SYNC_CACHE_MS, SubtitleSyncStore } from "./subtitle-sync-store.js";
+import { UnderstoodSoundStore } from "./understood-sound.js";
 import { IntroSegmentsCache } from "./intro-segments.js";
 import { materializeOwnerSourceAdmission, materializeOwnerSourceProfileAdmission } from "./routes/source-profile-selection.js";
 import { orderedEpisodeRefs } from "./next-episode.js";
@@ -333,6 +334,7 @@ const filmSeriesMembers = new FilmSeriesMembers();
 const titleFacts = new TitleFactsStore();
 const listStore = new ListStore();
 const subtitleSyncStore = new SubtitleSyncStore(Date.now);
+const understoodSounds = new UnderstoodSoundStore();
 const listSync = new ListSync(listStore, () => store.settings().mdblistApiKey, guardedFetch);
 try {
   database = await chooseStorageMode(DATA_DIR, (dataDir) => openAppDatabase({ dataDir }));
@@ -355,6 +357,7 @@ try {
     signInPolicy.attachDatabase(database);
     await devices.attachDatabase(database);
     await addonUse.attachDatabase(database);
+    understoodSounds.attachDatabase(database);
     await subtitleSyncStore.attachDatabase(database);
     await subtitleSyncStore.pruneOlderThan(SUBTITLE_SYNC_CACHE_MS);
   }
@@ -1256,6 +1259,7 @@ const deleteUserAccess = async (userId: string, avatar?: UserRecord["avatar"]) =
   await trackerService.forgetAccount(userId, { listsGoToo: true });
   await deleteListAccount(userId);
   await subtitleSyncStore.deleteUser(userId);
+  await understoodSounds.deleteUser(userId);
   // The account's uploaded picture goes with it; a failure here must not keep the account.
   if (avatar && "custom" in avatar) void avatarStore.remove(userId, avatar.custom).catch(() => undefined);
   return revocations.deleteUser(userId);
@@ -4488,6 +4492,7 @@ registerDeviceRoutes(app, {
   countBytes,
   deviceDownloadTickets,
   deviceTransfers,
+  understoodSounds,
   DEVICE_TICKET_TTL,
   httpSourceOf,
   libraryTarget,
@@ -4549,7 +4554,7 @@ registerMediaServerRoutes(app, {
   libraryCandidates,
   language: () => prefsOf().uiLanguage,
 });
-registerPlaybackRoutes(app, { ...routeContext, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, subtitleSync, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS });
+registerPlaybackRoutes(app, { ...routeContext, understoodSounds, mediaSources: mediaServerSources, mediaServerGuard, airplayAccess, airplayRequest, answerHeaders, countBytes, httpSourceOf, internalMediaRequest, libraryTarget, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, subtitleDelay, subtitleSync, trackMedia, addonPlaybacks, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS });
 registerOnlineRoutes(app, { ...routeContext, online, ownerOf, sourceOf, playbackOwners, trackMedia, countBytes, playbackMeta, stats });
 registerTvAddonRoutes(app, {
   ...routeContext,

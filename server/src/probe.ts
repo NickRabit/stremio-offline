@@ -10,6 +10,8 @@ export interface Track {
   index: number;
   codec: string;
   language?: string;
+  /** The file does not name the language; the viewer said they understand it. */
+  said?: true;
   title?: string;
   channels?: number;
   default?: boolean;

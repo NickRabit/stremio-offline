@@ -21,7 +21,7 @@ import { log } from "../logger.js";
 import { failureCode, refusalCode } from "../media-failure.js";
 import { patchedRange, SeekIndexPatches, type PatchedFile } from "../matroska-seek-index.js";
 import { mp4Patches, mp4SourceKey, patchResponse } from "../mp4-layout.js";
-import { mediaChildPath, mediaResources, openMediaUrl, ResourceError, safeSourceText, type ResourceOwner } from "../media-resources.js";
+import { mediaChildPath, mediaResources, openMediaUrl, ResourceError, safeSourceText, stableSourceKey, streamKind, type ResourceOwner } from "../media-resources.js";
 import { isRemoteMediaStream } from "../media-server-reference.js";
 import type { MediaServerPlaybackGuard } from "../media-server-playback.js";
 import type { MediaServerSources } from "../media-server-sources.js";
@@ -43,6 +43,7 @@ import type { StreamItem } from "../types.js";
 import { asyncRoute, routeDisconnectSignal, type RouteContext } from "./context.js";
 import { addonBaseUrl } from "./tv-addon.js";
 import type { AddonPlaybacks } from "../addon-playback.js";
+import type { UnderstoodSoundStore } from "../understood-sound.js";
 import { SyncBusy, SyncSuperseded, type SubtitleSyncRunner, type SyncAnswer } from "../subtitle-sync-runner.js";
 import { readSubtitleVtt, type SubtitleReadDeps } from "./catalog.js";
 import { toHttpError } from "./media-servers.js";
@@ -82,6 +83,7 @@ export interface PlaybackDeps extends RouteContext {
   stats: StatsLog;
   subtitleDelay(value: unknown): number;
   subtitleSync: SubtitleSyncRunner;
+  understoodSounds: UnderstoodSoundStore;
   trackMedia(owner: ResourceOwner, res: express.Response, resourceId?: string): void;
   SOURCE_ATTEMPTS: number;
   SOURCE_RETRY_MS: number;
@@ -494,7 +496,7 @@ async function sendPatched(req: express.Request, res: express.Response, target: 
 
 export function registerPlaybackRoutes(app: express.Application, deps: PlaybackDeps): void {
   const seekIndexPatches = new SeekIndexPatches();
-  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, subtitleSync, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS } = deps;
+  const { airplayAccess, airplayRequest, answerHeaders, countBytes, currentSession, currentUser, httpSourceOf, internalMediaRequest, libraryTarget, mediaSources, noteSourceQuiet, ownerOf, playback, playbackMeta, playbackOwners, playbackResponse, prefsOf, quietSources, rangeCache, remoteReadAhead, requireAccess, sharedReads, safeInspection, sleep, sourceIsQuiet, stats, store, subtitleDelay, subtitleSync, understoodSounds, trackMedia, SOURCE_ATTEMPTS, SOURCE_RETRY_MS, SOURCE_RESUMES, SOURCE_HEADER_MS, SOURCE_SILENT_MS, SOURCE_QUIET_HEADER_MS } = deps;
   const refusingSources = new Map<string, number>();
   /** The session a resource is being started for, until the start answers and it gets its owner. */
   const startingSessions = new Map<string, string>();
@@ -590,6 +592,8 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     const stream = await httpSourceOf(req);
     if (stream.url?.startsWith("file://")) await libraryTarget(stream.url.slice(7), currentUser(req));
     const remote = isRemoteMediaStream(stream);
+    const soundKey = stableSourceKey(stream, streamKind(stream));
+    options.understoodSounds = await understoodSounds.of(owner.userId, soundKey);
     const controller = new AbortController();
     res.once("close", () => { if (!res.writableEnded) controller.abort(); });
     // The resource is minted in one step with the check: everything the request awaited --
@@ -622,7 +626,7 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
         controller.signal.throwIfAborted();
       }
       const sourceId = String(req.body?.sourceId ?? "");
-      playbackOwners.set(started.id, { owner, resourceId: prepared.resourceId, sourceId });
+      playbackOwners.set(started.id, { owner, resourceId: prepared.resourceId, sourceId, soundKey });
       mediaResources.keepListed(owner.sid);
       if (req.body.capabilities?.airplay === true) airplayAccess.create(started.id, owner, prepared.resourceId);
     } catch (error) {
@@ -733,6 +737,21 @@ export function registerPlaybackRoutes(app: express.Application, deps: PlaybackD
     });
     guardOwned(id);
     res.json(playbackResponse(value));
+  }));
+  /** The viewer says they understand a sound the file does not name, so the source starts without subtitles from now on. */
+  app.post("/api/playback/:id/understood", asyncRoute(async (req, res) => {
+    const id = String(req.params.id);
+    guardOwned(id);
+    const { audioTrack, understood } = req.body ?? {};
+    if (typeof audioTrack !== "number" || !Number.isInteger(audioTrack) || audioTrack < 0) throw new ResourceError(400, "INVALID_AUDIO_TRACK");
+    if (typeof understood !== "boolean") throw new ResourceError(400, "INVALID_UNDERSTOOD");
+    const { owner, soundKey } = playbackOwners.get(id)!;
+    const language = understood ? prefsOf(req).audioLanguage : undefined;
+    const audioTracks = playback.understand(id, audioTrack, language);
+    if (!audioTracks) throw new ResourceError(400, "INVALID_AUDIO_TRACK");
+    if (language) await understoodSounds.say(owner.userId, soundKey, audioTrack, language);
+    else await understoodSounds.forget(owner.userId, soundKey, audioTrack);
+    res.json({ language: audioTracks[audioTrack]!.language ?? null });
   }));
   app.post("/api/playback/:id/subtitle-sync", asyncRoute(async (req, res) => {
     const id = String(req.params.id);
