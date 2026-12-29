@@ -104,11 +104,15 @@ struct InsideFrame: View {
         }
         .task(id: FrameRun(shown: shown, active: phase == .active)) {
             guard shown, phase == .active else { return }
-            defer { UIApplication.shared.isIdleTimerDisabled = false }
-            while phase == .active, !Task.isCancelled {
-                UIApplication.shared.isIdleTimerDisabled = session.keeper?.lightsDisplay == true
-                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            guard let keeper = session.keeper else {
+                UIApplication.shared.isIdleTimerDisabled = false
+                return
             }
+            let light = DisplayLight(keeper, setLight: { UIApplication.shared.isIdleTimerDisabled = $0 }, sleepUntil: { until in
+                let delay = until.timeIntervalSinceNow
+                if delay > 0 { try await Task.sleep(for: .seconds(delay)) }
+            })
+            await light.run()
         }
         .onAppear { activate() }
         .onChange(of: shown) { _, _ in activate() }

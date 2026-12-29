@@ -35,7 +35,7 @@ public enum PocketNews: Sendable {
     /// Whether the display should stay on while a film comes.
     public private(set) var staysLit: Bool
     /// When something came last, or was handed over.
-    @ObservationIgnored private var cameAt = Date.distantPast
+    @ObservationIgnored private(set) var cameAt = Date.distantPast
     /// Whether the device has nothing better than mobile data now.
     public private(set) var onMobile = false
     @ObservationIgnored public let store: PocketStore
@@ -57,7 +57,9 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var tendAgain = false
     /// The session the server said is this account's. None at the start, since nobody has said it yet.
     @ObservationIgnored private var turn = Int.min
-    @ObservationIgnored private var retired = false
+    /// How many questions the server did not answer.
+    @ObservationIgnored private var away = 0
+    private(set) var retired = false
     /// Hears when there is something the app should not be put to sleep in the middle of.
     @ObservationIgnored public var working: ((Bool) -> Void)?
     @ObservationIgnored private var measured: (room: Int, at: Date)?
@@ -174,7 +176,8 @@ public enum PocketNews: Sendable {
     public var network: JSON {
         // In steps, or it would change with every piece that comes.
         let step = 100_000_000, free = max(0, roomSeen() - Self.spare) / step * step
-        return ["mobileAllowed": .bool(mobileAllowed), "onMobile": .bool(onMobile), "free": .number(Double(free)), "staysLit": .bool(staysLit)]
+        return ["mobileAllowed": .bool(mobileAllowed), "onMobile": .bool(onMobile), "free": .number(Double(free)),
+                "staysLit": .bool(staysLit), "synced": store.read("synced")["at"]]
     }
 
     public func allowMobile(_ allowed: Bool) {
@@ -192,7 +195,7 @@ public enum PocketNews: Sendable {
 
     /// Only while something really comes, or a server that went away would keep the display on all night.
     public var lightsDisplay: Bool {
-        staysLit && titles.contains { $0.state == .loading } && now().timeIntervalSince(cameAt) < Self.litFor
+        staysLit && !retired && titles.contains { $0.state == .loading } && now().timeIntervalSince(cameAt) < Self.litFor
     }
 
     public func moved(onMobile now: Bool) {
@@ -711,8 +714,17 @@ public enum PocketNews: Sendable {
                 title["wish"] = request
                 (title["rule"], title["failures"]) = (mark, failures)
                 let here = (identity(title).flatMap { same[$0] } ?? []) + (known[title.path] ?? [])
+                // Asked for without the server: a rule that brings the film keeps it.
+                let later = request["later"].isTrue
                 if here.contains(where: { $0.state != .failed }) {
-                    owned(here)
+                    if !later { owned(here) }
+                    continue
+                }
+                if later, here.contains(where: { $0.rule != nil }) {
+                    let again = here.map(retry)
+                    known[title.path] = again
+                    if let identity = identity(title) { same[identity] = again }
+                    fresh.append(contentsOf: again)
                     continue
                 }
                 replaced.append(contentsOf: here.map(\.id))
@@ -810,6 +822,7 @@ public enum PocketNews: Sendable {
         let met = Task { () -> Bool in
             work += 1
             defer { (meeting, work) = (nil, work - 1) }
+            let awayBefore = away
             do { try await readServer() } catch { return (error as? ApiError)?.isAway != true }
             await sendEvents()
             for title in titles where title.isReady { await readPlace(of: title) }
@@ -817,6 +830,8 @@ public enum PocketNews: Sendable {
             await resume()
             await mend()
             startTending()
+            guard away == awayBefore, store.read("events").items.isEmpty else { return true }
+            store.write("synced", ["at": .string(PocketServer.stamp(now()))])
             return true
         }
         meeting = met
@@ -1137,7 +1152,7 @@ public enum PocketNews: Sendable {
                     saveTrip()
                 }
                 if let other = store.titles.first(where: { $0.id != title.id && $0.path == path && $0.state != .failed }) {
-                    if store.title(title.id)?.rule == nil { store.put(other.byHand) }
+                    if store.title(title.id)?.rule == nil, !title["wish"]["later"].isTrue { store.put(other.byHand) }
                     store.remove(title.id)
                     titles = store.titles
                     return nil
@@ -2030,7 +2045,11 @@ public enum PocketNews: Sendable {
     }
 
     private func ask(_ path: String, _ body: JSON? = nil, timeout: TimeInterval = 20) async throws -> JSON {
-        try await client.json(path, body, timeout: timeout, turn: try await session())
+        do { return try await client.json(path, body, timeout: timeout, turn: try await session()) }
+        catch {
+            if (error as? ApiError)?.isAway == true { away += 1 }
+            throw error
+        }
     }
 
     private func bytes(_ path: String, timeout: TimeInterval = 20) async throws -> Data {
