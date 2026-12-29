@@ -53,7 +53,7 @@ fun replaySource(
     subtitleLanguageOrder(preferred, second) +
       listOfNotNull(normalizeLanguage(spoken))
     ).distinct()
-  if (mode == PlaybackMode.Direct && sidecarUrl == null) {
+  if (mode.inPlayer && sidecarUrl == null) {
     for (language in languages) {
       val match = subtitleTracks.withIndex().firstOrNull { (_, track) ->
         !track.forced &&

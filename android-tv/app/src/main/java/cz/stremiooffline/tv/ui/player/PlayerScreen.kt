@@ -119,6 +119,10 @@ import cz.stremiooffline.tv.playback.diagPath
 import cz.stremiooffline.tv.playback.introQueryOf
 import cz.stremiooffline.tv.playback.ChosenAudio
 import cz.stremiooffline.tv.playback.ChosenAudioTrackSelector
+import cz.stremiooffline.tv.playback.chooseOnline
+import cz.stremiooffline.tv.playback.nameOnlineTracks
+import cz.stremiooffline.tv.playback.onOnlineError
+import cz.stremiooffline.tv.playback.onlineMediaSource
 import cz.stremiooffline.tv.playback.matchTrack
 import cz.stremiooffline.tv.playback.preferAudio
 import cz.stremiooffline.tv.playback.nextEpisodeOf
@@ -436,6 +440,13 @@ fun PlayerScreen(
     val groups = offeredTracks()
     val builder = exoPlayer.trackSelectionParameters.buildUpon()
 
+    val replayed = subtitleReplay.embeddedIndex()
+    if (snapshot.mode == PlaybackMode.Online) {
+      (exoPlayer.trackSelector as? ChosenAudioTrackSelector)?.chosen = null
+      val wanted = builder.chooseOnline(exoPlayer.currentTracks, snapshot, (snapshot.subtitle as? SubtitleChoice.Embedded)?.index ?: replayed).build()
+      if (exoPlayer.trackSelectionParameters != wanted) exoPlayer.trackSelectionParameters = wanted
+      return
+    }
     val direct = snapshot.mode == PlaybackMode.Direct
     (exoPlayer.trackSelector as? ChosenAudioTrackSelector)?.chosen =
       if (direct) ChosenAudio(snapshot.audioTracks, snapshot.audioTrackIndex) else null
@@ -450,7 +461,7 @@ fun PlayerScreen(
     }
 
     val embedded = snapshot.subtitle as? SubtitleChoice.Embedded
-      ?: subtitleReplay.embeddedIndex()?.let { SubtitleChoice.Embedded(it) }
+      ?: replayed?.let { SubtitleChoice.Embedded(it) }
     val textDirect = snapshot.mode == PlaybackMode.Direct && embedded != null && snapshot.sidecarUrl == null
     val textMatch = if (textDirect) matchTrack(snapshot.subtitleTracks, embedded!!.index, groups, C.TRACK_TYPE_TEXT) else null
     if (textMatch != null) {
@@ -737,6 +748,7 @@ fun PlayerScreen(
   suspend fun readAccount(from: PlayTarget = currentTarget) {
     addonFetched = true
     settings = runCatching { api.settings() }.getOrDefault(SettingsResponse())
+    controller.secondAudio = settings.secondAudioLanguage ?: "en"
     // A remote version's own external subtitles come first; the subtitle addons are then asked
     // about the title the play, a library file or a media-server copy alike, is bound to.
     val own = remoteSelectedSubtitles(from, sources)
@@ -1270,7 +1282,10 @@ fun PlayerScreen(
     loadedSession = state.sessionId
     if (url != loadedUrl) {
       loadedUrl = url
-      if (state.playlist) {
+      val license = state.licenseUrl
+      if (license != null) {
+        exoPlayer.setMediaSource(onlineMediaSource(api.http, url, api.url(license)))
+      } else if (state.playlist) {
         val factory = OkHttpDataSource.Factory(api.http)
         exoPlayer.setMediaSource(
           HlsMediaSource.Factory(factory).setAllowChunklessPreparation(true).createMediaSource(MediaItem.fromUri(url))
@@ -1321,7 +1336,10 @@ fun PlayerScreen(
       }
 
       override fun onPlaybackStateChanged(playbackState: Int) {
-        if (playbackState == Player.STATE_READY) controller.onPlayerReady()
+        if (playbackState == Player.STATE_READY) {
+          controller.onPlayerReady()
+          if (exoPlayer.duration != C.TIME_UNSET) controller.onOnlineDuration(exoPlayer.duration / 1000.0)
+        }
         if (playbackState == Player.STATE_ENDED) {
           if (outdated()) return
           controller.onEnded { ended = true }
@@ -1331,6 +1349,7 @@ fun PlayerScreen(
       }
 
       override fun onTracksChanged(tracks: Tracks) {
+        if (!outdated()) controller.nameOnlineTracks(tracks)
         applyTracks()
         val unplayed = unplayedAudio(tracks) ?: return
         if (!AppLog.allowWarn("audio:none")) return
@@ -1341,6 +1360,7 @@ fun PlayerScreen(
       override fun onPlayerError(error: PlaybackException) {
         if (outdated()) return
         val details = playerErrorDetails(error, controller.position.toLong())
+        if (controller.onOnlineError(error, details)) return
         when {
           isDecoderError(error) -> controller.onDecoderError(details, isContainerError(error))
           isMediaLost(error) -> {
@@ -1677,7 +1697,7 @@ fun PlayerScreen(
   val delayEnabled = sidecarActive || addonChoice != null
   val videoFormat = exoPlayer.videoFormat
   val audioFormat = exoPlayer.audioFormat
-  val passthrough = state.mode == PlaybackMode.Direct && state.audioTrack?.codec?.let { it in capabilities.audioPassthrough } == true
+  val passthrough = state.mode.inPlayer && state.audioTrack?.codec?.let { it in capabilities.audioPassthrough } == true
   val audioValue = listOfNotNull(
     audioFormat?.sampleMimeType ?: state.audioCodec,
     stringResource(R.string.tv_audio_passthrough).takeIf { passthrough },
@@ -1703,7 +1723,7 @@ fun PlayerScreen(
     if (failure.discovery) stringResource(R.string.media_server_error)
     else stringResource(R.string.media_server_group_failed, failure.labels.joinToString(", "))
   }
-  val qualityText = qualityLabel(quality, state.limit)
+  val qualityText = if (state.mode == PlaybackMode.Online) stringResource(R.string.player_quality) else qualityLabel(quality, state.limit)
   val segment = activeSegment(segments, position)
   val skipLabel = when (segment?.kind) {
     SegmentKind.Intro -> stringResource(R.string.player_skip_intro)
@@ -1878,7 +1898,7 @@ fun PlayerScreen(
           buffer = PlaybackDiagnostics.buffer(exoPlayer.totalBufferedDuration),
           session = sessionValue,
           device = device,
-          converted = state.mode != PlaybackMode.Direct,
+          converted = !state.mode.inPlayer,
           onClose = {
             diagnosticsOpen = false
             restoreFocus = diagnosticsFocus
@@ -1950,6 +1970,7 @@ fun PlayerScreen(
         PlayerQualityPanel(
           choice = quality,
           limit = state.limit,
+          heights = state.mode != PlaybackMode.Online,
           onOriginal = { chooseQuality(null) },
           onHeight = { chooseQuality(it) },
           onForce = {
@@ -2058,7 +2079,7 @@ fun PlayerScreen(
             renewingPlaying -> stringResource(R.string.tv_player_finding_source)
             renewFailed -> stringResource(R.string.tv_player_source_not_found)
             error == PlaybackError.SourceStopped -> stringResource(R.string.player_source_stopped_early)
-            else -> stringResource(R.string.tv_player_error)
+            else -> stringResource(playbackErrorText(error))
           },
           onRetry = {
             // Try again always re-reads the account: the addon subtitle ids are minted per sign-in
@@ -2168,6 +2189,18 @@ internal fun mediaKey(key: Key, player: ExoPlayer, playing: Boolean, onPlay: () 
   Key.MediaPlay -> { onPlay(); player.play(); true }
   Key.MediaPause -> { player.pause(); true }
   else -> null
+}
+
+/** The words of an error with none of its own state in the player. */
+internal fun playbackErrorText(error: PlaybackError): Int = when ((error as? PlaybackError.Online)?.messageKey) {
+  "err.onlineDisabled" -> R.string.err_online_disabled
+  "err.onlineSignIn" -> R.string.err_online_sign_in
+  "err.onlineNotEntitled" -> R.string.err_online_not_entitled
+  "err.onlineNotAvailable" -> R.string.err_online_not_available
+  "err.onlineUnavailable" -> R.string.err_online_unavailable
+  "err.onlineLicenseRefused" -> R.string.err_online_license_refused
+  "err.onlineNotSupported" -> R.string.err_online_not_supported
+  else -> R.string.tv_player_error
 }
 
 // A container the player cannot parse is handed to the server like a codec it cannot decode:

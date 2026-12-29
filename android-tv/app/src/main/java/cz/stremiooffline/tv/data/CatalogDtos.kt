@@ -325,8 +325,10 @@ data class StreamDto(
   val sourceId: String = "",
   val kind: String = "",
   val playable: Boolean = false,
-  /** Playable online only, by a client that can play protected sources. This one cannot yet. */
+  /** Plays only while its service is online; [kind] is [ONLINE_KIND] where this television can play it. */
   val onlineOnly: Boolean = false,
+  /** Named only while the server lets protected sources be played. */
+  val online: OnlineHandleDto? = null,
   val name: String? = null,
   val title: String? = null,
   val description: String? = null,

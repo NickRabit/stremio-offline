@@ -950,4 +950,12 @@
   <string name="err_party_code">Dieser Code ist nicht mehr gültig. Bitte um einen neuen.</string>
   <string name="err_party_full">Mehr Geräte können nicht beitreten.</string>
   <string name="err_party_busy">Es laufen zu viele gemeinsame Sitzungen. Versuche es später.</string>
+  <string name="player_mode_online">ONLINE</string>
+  <string name="err_online_disabled">Das Abspielen geschützter Quellen ist auf diesem Server ausgeschaltet.</string>
+  <string name="err_online_sign_in">Der Onlinedienst hat die Anmeldung abgelehnt. Prüfen Sie das Konto im Addon.</string>
+  <string name="err_online_not_entitled">Das im Addon eingerichtete Konto darf diesen Titel nicht abspielen.</string>
+  <string name="err_online_not_available">Dieser Titel ist online nicht mehr verfügbar.</string>
+  <string name="err_online_unavailable">Der Onlinedienst hat nicht geantwortet. Versuchen Sie es gleich noch einmal.</string>
+  <string name="err_online_license_refused">Der Onlinedienst hat für diesen Titel keine Lizenz ausgestellt.</string>
+  <string name="err_online_not_supported">Diese App kann diese Onlinequelle noch nicht abspielen.</string>
 </resources>

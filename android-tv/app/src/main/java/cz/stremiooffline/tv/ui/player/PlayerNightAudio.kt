@@ -60,4 +60,4 @@ fun rememberNightAudio(): NightAudio {
  * passes through.
  */
 fun soundPassesThrough(mode: PlaybackMode?, copyAudio: Boolean, codec: String?, capabilities: ClientCapabilitiesDto): Boolean =
-  (mode == PlaybackMode.Direct || copyAudio) && codec != null && codec in capabilities.audioPassthrough
+  (mode?.inPlayer == true || copyAudio) && codec != null && codec in capabilities.audioPassthrough

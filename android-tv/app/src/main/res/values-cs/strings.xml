@@ -992,4 +992,12 @@
   <string name="err_party_code">Tento kód už neplatí. Řekněte si o nový.</string>
   <string name="err_party_full">Víc zařízení se už nepřipojí.</string>
   <string name="err_party_busy">Společných sledování je teď příliš mnoho. Zkuste to později.</string>
+  <string name="player_mode_online">ONLINE</string>
+  <string name="err_online_disabled">Přehrávání chráněných zdrojů je na tomto serveru vypnuté.</string>
+  <string name="err_online_sign_in">Online služba odmítla přihlášení. Zkontrolujte účet v doplňku.</string>
+  <string name="err_online_not_entitled">Účet nastavený v doplňku nemá na tento titul nárok.</string>
+  <string name="err_online_not_available">Tento titul už není online k dispozici.</string>
+  <string name="err_online_unavailable">Online služba neodpověděla. Zkuste to za chvíli znovu.</string>
+  <string name="err_online_license_refused">Online služba nevydala k tomuto titulu licenci.</string>
+  <string name="err_online_not_supported">Tato aplikace zatím neumí tento online zdroj přehrát.</string>
 </resources>

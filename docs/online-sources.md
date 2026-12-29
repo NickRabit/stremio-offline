@@ -45,7 +45,11 @@ Browsers hand their protection only to a page opened over HTTPS or on `localhost
 Opened over plain `http://nas:8080`, the app shows a note in place of the source.
 The same note appears in a browser that has neither protection. The web page
 asks the browser what it has and requests that one; it never tries the other after
-a refusal. The Android TV, Apple TV and Kodi apps do not play these films yet.
+a refusal.
+
+The Android TV app plays them with the Widevine of the television, in DASH. A television
+without it does not offer them. It needs no HTTPS. The Apple TV app does not play them yet,
+and the Kodi add-on [does not](tv-clients.md#reasons).
 
 The film plays in the ordinary player with the same controls. Subtitles follow the
 viewer's own style, and the first sound and subtitles follow the viewer's languages.
