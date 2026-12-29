@@ -63,6 +63,11 @@ Selecting a title opens either a side panel with its sources, or the full
 detail. The switch above the results changes it, and so does **Settings →
 Appearance and browsing → Selecting a catalogue title**.
 
+Some episodes have no picture in the catalogue. With a TMDB key the server looks
+for one there and shows it only when it is sure that it belongs to the same
+episode. This needs secure mode, which is on by default; without it the browser
+loads the pictures by itself.
+
 ![The catalogue with a film's side panel](images/v0.8/catalog.jpg)
 
 ## Search
