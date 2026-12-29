@@ -194,6 +194,24 @@ test("an id-less title needs the same year and kind", () => {
   ]), [["idless"], ["candidate"]]);
 });
 
+test("an addon's title without a year joins the only title of its name", () => {
+  const opaque = "addon:one:series:show.23";
+  assert.deepEqual(groupsOf([
+    record("idless", 1, {}, { title: "Výměna manželek", opaque }),
+    record("imdb", 2, { imdb: "tt1" }, { title: "Výmena manzelek", year: 2005 }),
+    record("other", 3, { tmdb: "3" }, { title: "Výměna manželek (USA)", year: 2019 }),
+  ]), [["idless", "imdb"], ["other"]]);
+  assert.deepEqual(groupsOf([
+    record("idless", 1, {}, { title: "Farma", opaque }),
+    record("first", 2, { imdb: "tt1" }, { title: "Farma", year: 2005 }),
+    record("second", 3, { imdb: "tt2" }, { title: "Farma", year: 2019 }),
+  ]), [["idless"], ["first"], ["second"]], "one of two is a guess");
+  assert.deepEqual(groupsOf([
+    record("library", 1, {}, { title: "Farma", opaque: "local:farma" }),
+    record("imdb", 2, { imdb: "tt1" }, { title: "Farma", year: 2005 }),
+  ]), [["library"], ["imdb"]], "a title of the library would mark another one as owned");
+});
+
 test("id-less groups never join each other", () => {
   assert.deepEqual(groupsOf([
     record("one", 1, {}, { title: "Matrix", year: 1999 }),

@@ -94,6 +94,10 @@ const sortedKeys = (records: IdentityInput[], sequenceOf: Map<string, number>): 
 const hasStrongId = (record: IdentityInput): boolean =>
   NAMESPACES.some((namespace) => record.ids[namespace] !== undefined);
 
+const namesOf = (members: IdentityInput[]): string[] => [...new Set(
+  members.flatMap((member) => [member.title, member.originalTitle]).map(normalizeTitle).filter((name) => name !== ""),
+)];
+
 const nameKeys = (record: IdentityInput): string[] => {
   if (record.year === undefined) return [];
   const keys: string[] = [];
@@ -103,6 +107,13 @@ const nameKeys = (record: IdentityInput): string[] => {
   }
   return keys;
 };
+
+/** The names of a title an addon lists without a year. A library's own is left out: joined by its
+ *  name alone, it could mark somebody else's title as owned. */
+const yearlessNames = (members: IdentityInput[]): string[] =>
+  members.every((member) => member.year === undefined && member.opaque?.startsWith("addon:"))
+    ? namesOf(members)
+    : [];
 
 const groupNamespace = (
   group: IdentityGroup,
@@ -297,7 +308,7 @@ export function clusterIdentities(records: IdentityInput[]): IdentityGroup[] {
     const members = group.memberKeys.map((memberKey) => recordByKey.get(memberKey)!);
     const kind = members[0]!.kind;
     if ((kind !== "movie" && kind !== "series") || !members.some(hasStrongId)) return;
-    for (const key of new Set(members.flatMap(nameKeys))) {
+    for (const key of [...new Set(members.flatMap(nameKeys)), ...namesOf(members)]) {
       const bucket = `${kind}\0${key}`;
       const candidates = candidatesByKey.get(bucket);
       if (candidates === undefined) candidatesByKey.set(bucket, new Set([index]));
@@ -312,7 +323,7 @@ export function clusterIdentities(records: IdentityInput[]): IdentityGroup[] {
     const kind = members[0]!.kind;
     if ((kind !== "movie" && kind !== "series") || members.some(hasStrongId)) return;
     const candidates = new Set<number>();
-    for (const key of new Set(members.flatMap(nameKeys))) {
+    for (const key of [...new Set(members.flatMap(nameKeys)), ...yearlessNames(members)]) {
       for (const candidate of candidatesByKey.get(`${kind}\0${key}`) ?? []) candidates.add(candidate);
     }
     if (candidates.size === 1) targetOf.set(index, [...candidates][0]!);
