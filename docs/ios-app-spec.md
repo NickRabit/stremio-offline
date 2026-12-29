@@ -182,6 +182,9 @@ looks the same as online, with only the saved titles in it**, not a separate lis
 - Some sites now and then hand out only the first minute or two of a film, with the length of the whole one in its
   header. The server counts the pictures and the sound frames of an MP4 (`isExcerpt` in `probe.ts`) and passes such a
   source over, for devices, the library and playback by rules alike. A film already in the phone is not looked at again.
+- The server looks at the chosen source before it hands it to the device, and a real size outside the rule's range
+  passes it over like a film the device cannot play. A playlist and a source that does not tell its size are not judged.
+  The title fails with *no matching source* after five unsuitable sources, or when none is left or the time runs out.
 - A switch in the *General* settings, off by default, keeps the display on while a film comes and the app is open. It
   lets go two minutes after the last piece came. The Lock button always wins, and the transfer goes on anyway.
 - The size of a film on its way is what the transfer says. Until then it is the guess of the server, and one that turns out too small is not shown.

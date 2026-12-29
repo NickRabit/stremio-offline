@@ -12,6 +12,7 @@ import { saveDeviceTickets, takeDeviceTickets } from "../device-tickets.js";
 import { DeviceTransfers } from "../device-transfers.js";
 import { HLS_STALL_MS } from "../downloads.js";
 import { messageKeyOf } from "../errors.js";
+import { remoteDownloadKey } from "../media-server-download.js";
 import { remoteSecretStamp, sealRemoteContent } from "../media-server-reference.js";
 import { MediaServerError } from "../media-server-types.js";
 import { mediaResources, ResourceError, type ResourceOwner } from "../media-resources.js";
@@ -217,7 +218,7 @@ const rulesSnapshot = (): SourceAdmissionSnapshotV1 => ({
   profile: { id: "balanced", revision: 1, template: "rules" },
   operation: "downloadToDevice",
   providerKeys: ["addon:one"],
-  policy: {} as SourceAdmissionSnapshotV1["policy"],
+  policy: { constraints: {} } as SourceAdmissionSnapshotV1["policy"],
 });
 
 const selected = (
@@ -1234,6 +1235,51 @@ test("POST /api/device-source skips a source that will not fit and publishes the
   assert.equal(mediaResources.get(body.subtitles[0]!.subtitleId, ADA.sid, "subtitle").stream.url, subtitle.url);
 });
 
+test("POST /api/device-source passes over a source whose real size breaks the rule", async (t) => {
+  const GB = 1_000_000_000;
+  const ask = async (bytes: { min?: number; max?: number }, found: MediaInfo[], address = (index: number) => `https://media.example/${index}.mp4`) => {
+    let calls = 0;
+    const looked: string[] = [];
+    const harness = await mount({
+      admission: () => ({ ...rulesSnapshot(), policy: { constraints: { bytes } } as SourceAdmissionSnapshotV1["policy"] }),
+      resolveSource: async () => calls < found.length
+        ? selected({ addonKey: "one", url: address(++calls) })
+        : { status: "noMatch" } as unknown as RulesProfileResolution,
+      inspect: async (stream) => { looked.push(stream.url!); return found[calls - 1]!; },
+    });
+    t.after(harness.close);
+    const response = await api(harness.base, "/api/device-source", {
+      method: "POST",
+      user: "ada",
+      body: { type: "series", videoId: "tt0903747:1:1", profile: { profileId: "balanced", revision: 1 } },
+    });
+    const body = await response.json() as { stream?: { sourceId: string }; messageKey?: string };
+    const chosen = body.stream && mediaResources.get(body.stream.sourceId, ADA.sid, "source").stream.url;
+    return { status: response.status, chosen, messageKey: body.messageKey, looked, tried: harness.resolverCalls.at(-1)?.tried };
+  };
+
+  const large = await ask({ max: 4 * GB }, [phoneMedia({ size: 4.4 * GB }), phoneMedia({ size: 3 * GB })]);
+  assert.equal(large.chosen, "https://media.example/2.mp4");
+  assert.deepEqual(large.tried, ["https://media.example/1.mp4"]);
+
+  const small = await ask({ min: 2 * GB }, [phoneMedia({ size: 1 * GB }), phoneMedia({ size: 3 * GB })]);
+  assert.equal(small.chosen, "https://media.example/2.mp4");
+
+  const none = await ask({ max: 4 * GB }, [phoneMedia({ size: 5 * GB })]);
+  assert.equal(none.status, 404);
+  assert.equal(none.messageKey, "err.noMatchingSource");
+
+  for (const size of [4 * GB, undefined]) {
+    const fits = await ask({ max: 4 * GB }, [phoneMedia(size === undefined ? {} : { size })]);
+    assert.equal(fits.chosen, "https://media.example/1.mp4");
+    assert.equal(fits.looked.length, 1, "a source that fits is looked at once and no other is asked");
+  }
+
+  // The size of a playlist is the length of a text, not of the film.
+  const playlist = await ask({ min: 2 * GB }, [phoneMedia({ container: "hls", size: 1_200 })], () => "https://media.example/film.m3u8");
+  assert.equal(playlist.chosen, "https://media.example/film.m3u8");
+});
+
 test("POST /api/device-source can publish a media-server copy selected by the rules", async (t) => {
   const remoteDownload = {
     schemaVersion: 1 as const,
@@ -1247,13 +1293,14 @@ test("POST /api/device-source can publish a media-server copy selected by the ru
     itemId: "item-1",
     mediaSourceId: "v1",
   };
+  const large = { ...remoteDownload, itemId: "item-0" };
   let inspected: StreamItem | undefined;
   const harness = await mount({
-    admission: rulesSnapshot,
+    admission: () => ({ ...rulesSnapshot(), policy: { constraints: { bytes: { max: 4_000_000_000 } } } as SourceAdmissionSnapshotV1["policy"] }),
     remoteLibraries: [{ id: remoteDownload.libraryId, remoteUuid: "remote-uuid" }],
-    resolveSource: async () => ({
+    resolveSource: async ({ tried }) => ({
       status: "selected",
-      remoteDownload,
+      remoteDownload: tried.length ? remoteDownload : large,
       stream: { name: "Remote copy", behaviorHints: { filename: "Remote.copy.mkv" } },
       resolution: { checkedCandidates: 1 },
       observations: {},
@@ -1261,8 +1308,9 @@ test("POST /api/device-source can publish a media-server copy selected by the ru
       retryable: false,
     } as unknown as RulesProfileResolution),
     inspect: async (stream) => {
+      const first = inspected === undefined;
       inspected = stream;
-      return phoneMedia();
+      return phoneMedia({ size: first ? 5_000_000_000 : 3_000_000_000 });
     },
   });
   t.after(harness.close);
@@ -1281,7 +1329,8 @@ test("POST /api/device-source can publish a media-server copy selected by the ru
   };
   assert.equal(body.kind, "stream");
   assert.equal(body.stream.provider, "jellyfin");
-  assert.equal(body.stream.remoteItem?.itemId, "item-1");
+  assert.equal(body.stream.remoteItem?.itemId, "item-1", "the copy that is too large is passed over");
+  assert.deepEqual(harness.resolverCalls.map((call) => call.tried), [[], [`remote:${remoteDownloadKey(large)}`]]);
   assert.deepEqual(body.subtitles, []);
   assert.match(inspected?.url ?? "", /^media-server:/);
   const stored = mediaResources.get(body.stream.sourceId, ADA.sid, "source").stream;

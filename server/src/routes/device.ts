@@ -36,6 +36,7 @@ import { withUnderstoodSound, type UnderstoodSoundStore } from "../understood-so
 import { contentOf, type AccessNeed } from "../revocation.js";
 import { safeFetch, validateRemoteUrl } from "../security.js";
 import { SourceAdmissionRejected, SourceAdmissionValidationError, type SourceAdmissionSnapshotV1 } from "../source-admission.js";
+import { inRange } from "../source-evidence.js";
 import type { StatsLog, TrafficMeta } from "../stats.js";
 import type { StreamItem } from "../types.js";
 import type { UserRecord } from "../users.js";
@@ -894,7 +895,12 @@ export function registerDeviceRoutes(app: express.Application, deps: DeviceDeps)
           layout,
           playlist: isPlaylist(stream.url ?? ""),
         });
-        if (plan.fit === "no") {
+        // The size of a playlist is the length of its text.
+        const size = info.container.split(",").includes("hls") ? undefined : info.size;
+        const limits = snapshot.policy.constraints.bytes;
+        const wrongSize = size !== undefined && limits !== undefined && !inRange(size, limits);
+        if (wrongSize) log("INFO", "Source outside the rule's size range", { size, range: limits });
+        if (plan.fit === "no" || wrongSize) {
           unsuitable += 1;
           tried.push("remoteDownload" in outcome ? `remote:${remoteDownloadKey(outcome.remoteDownload)}` : stream.url ?? "");
           continue;

@@ -299,7 +299,7 @@ alone cannot verify the language. On upgrade only the original, unedited
 Balanced targets a shared 50 Mbit/s connection. A 12 GB film lasting 90 minutes
 averages about 18 Mbit/s and a 4 GB episode lasting 45 minutes averages about
 12 Mbit/s. These are averages. Shorter videos and bitrate peaks can need more
-bandwidth. The size filters use reported sizes and allow unknown sizes.
+bandwidth. These filters use the sizes addons list. A download checks the real size too.
 
 **4K** prefers the viewer's language, higher resolution, provider order
 and then smaller files. Both 4K presets appear automatically on upgrade.
@@ -325,7 +325,10 @@ selection rules**. One set of rules holds:
 - **Quality and size** -- a resolution range and an approximate size range per
   episode and per film. Resolution is compared as a class, so a 1920x800 film
   counts as 1080p. Size is judged on the size an addon lists: a known size
-  outside the range rules the source out, an unknown size does not.
+  outside the range rules the source out, an unknown size does not. A download
+  into the library, a phone or a tablet also checks the real size once it opens
+  the chosen source, and moves on to the next one when it is outside the range.
+  A playlist and a source that does not tell its size are not judged.
 - **Language** -- audio in any language, preferred or only, either "my
   language" or a chosen one, with an optional fallback language; subtitles off,
   when available or required, in "my language" or a chosen one.

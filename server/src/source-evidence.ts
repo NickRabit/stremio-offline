@@ -182,7 +182,7 @@ export const subtitleAssessment = (
   return { status: "excluded" };
 };
 
-const inRange = (value: number, range: { min?: number; max?: number }): boolean =>
+export const inRange = (value: number, range: { min?: number; max?: number }): boolean =>
   (range.min === undefined || value >= range.min) && (range.max === undefined || value <= range.max);
 
 const numericAssessment = (
