@@ -175,6 +175,8 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   account used last, takes them in and hands over what is next. It asks not to be put to sleep until that is done.
 - Films come over Wi-Fi only until mobile data are allowed under the list on the Downloads page or in the *General* settings. The system keeps the
   permission a transfer started with, so a change starts the affected ones anew.
+- A switch in the *General* settings, off by default, keeps the display on while a film comes and the app is open. It
+  lets go two minutes after the last piece came. The Lock button always wins, and the transfer goes on anyway.
 - The size of a film on its way is what the transfer says. Until then it is the guess of the server, and one that turns out too small is not shown.
 - What was watched is written down with its time and sent through `POST /api/progress/offline` when the server answers.
   The device sends its clock too, and a clock that is off by a minute or more is corrected by the difference.

@@ -1610,6 +1610,8 @@ export const cs: Catalog = {
   "downloads.pocket.waitingWifi": "Čeká na Wi‑Fi",
   "downloads.pocket.mobile": "Ukládat i přes mobilní data",
   "downloads.pocket.mobileHint": "Jinak se čeká na Wi‑Fi. Filmy mívají několik gigabajtů.",
+  "downloads.pocket.lit": "Při stahování nechat svítit displej",
+  "downloads.pocket.litHint": "Jen v otevřené aplikaci. Stahování běží i se zamčeným telefonem.",
   "downloads.pocket.ready": "Připraveno i bez serveru",
   "downloads.pocket.saving": "Ukládá se do tohoto zařízení…",
   "downloads.pocket.episodes": "{ready} z {count} připraveno",

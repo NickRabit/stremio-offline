@@ -633,6 +633,8 @@
 "downloads_pocket_list_of": "Films et prochains épisodes de chaque série : %1$s",
 "downloads_pocket_list_off_confirm": "Ne plus garder « %1$s » ? Ce qui est déjà ici reste.",
 "downloads_pocket_lists": "Listes gardées toutes seules",
+"downloads_pocket_lit": "Garder l’écran allumé pendant l’enregistrement",
+"downloads_pocket_lit_hint": "Seulement quand l’app est ouverte. L’enregistrement continue aussi téléphone verrouillé.",
 "downloads_pocket_mobile": "Enregistrer aussi avec les données mobiles",
 "downloads_pocket_mobile_hint": "Sinon, l’app attend le Wi‑Fi. Les films font souvent plusieurs gigaoctets.",
 "downloads_pocket_next": "Séries gardées toutes seules",

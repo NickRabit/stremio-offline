@@ -667,6 +667,8 @@
 "downloads_pocket_list_of": "Filmy a další díly každého seriálu: %1$s",
 "downloads_pocket_list_off_confirm": "Přestat držet „%1$s“? Co už v zařízení je, zůstane.",
 "downloads_pocket_lists": "Seznamy, které se drží samy",
+"downloads_pocket_lit": "Při stahování nechat svítit displej",
+"downloads_pocket_lit_hint": "Jen v otevřené aplikaci. Stahování běží i se zamčeným telefonem.",
 "downloads_pocket_mobile": "Ukládat i přes mobilní data",
 "downloads_pocket_mobile_hint": "Jinak se čeká na Wi‑Fi. Filmy mívají několik gigabajtů.",
 "downloads_pocket_next": "Seriály, které se drží samy",

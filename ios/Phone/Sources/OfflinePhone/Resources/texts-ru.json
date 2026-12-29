@@ -667,6 +667,8 @@
 "downloads_pocket_list_of": "Фильмы и следующие серии каждого сериала: %1$s",
 "downloads_pocket_list_off_confirm": "Больше не держать «%1$s»? То, что уже здесь, останется.",
 "downloads_pocket_lists": "Списки, которые держатся сами",
+"downloads_pocket_lit": "Не гасить экран во время сохранения",
+"downloads_pocket_lit_hint": "Только при открытом приложении. Сохранение идёт и на заблокированном телефоне.",
 "downloads_pocket_mobile": "Сохранять и через мобильный интернет",
 "downloads_pocket_mobile_hint": "Иначе загрузка ждёт Wi‑Fi. Фильмы часто занимают несколько гигабайт.",
 "downloads_pocket_next": "Сериалы, которые держатся сами",

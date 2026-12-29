@@ -59,6 +59,8 @@ export interface PocketNetwork {
   onMobile: boolean;
   /** Bytes films can still take. An older app does not say. */
   free?: number;
+  /** Whether the display stays on while a film comes. An older app does not say and cannot do it. */
+  staysLit?: boolean;
 }
 const NETWORK_EVENT = "stremio-offline-pocket-network";
 let network: PocketNetwork | null = null;
@@ -66,7 +68,7 @@ let network: PocketNetwork | null = null;
 const heardNetwork = (event: Event) => {
   const next = (event as CustomEvent<PocketNetwork | null>).detail;
   if (typeof next?.mobileAllowed !== "boolean" || typeof next.onMobile !== "boolean") return;
-  if (network?.mobileAllowed === next.mobileAllowed && network.onMobile === next.onMobile && network.free === next.free) return;
+  if (network?.mobileAllowed === next.mobileAllowed && network.onMobile === next.onMobile && network.free === next.free && network.staysLit === next.staysLit) return;
   network = next;
   for (const listener of listeners) listener();
 };
@@ -237,6 +239,10 @@ export async function endTrip(keep: boolean): Promise<boolean> {
 
 export function allowMobileData(allowed: boolean): void {
   tellApp({ type: "mobile", allowed });
+}
+
+export function keepDisplayLit(on: boolean): void {
+  tellApp({ type: "lit", on });
 }
 
 export function pocketTitleOf(

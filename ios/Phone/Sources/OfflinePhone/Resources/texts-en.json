@@ -633,6 +633,8 @@
 "downloads_pocket_list_of": "Films, and next episodes of each show: %1$s",
 "downloads_pocket_list_off_confirm": "Stop keeping “%1$s”? What is already here stays.",
 "downloads_pocket_lists": "Lists kept by themselves",
+"downloads_pocket_lit": "Keep the display on while saving",
+"downloads_pocket_lit_hint": "Only while the app is open. Saving goes on with the phone locked too.",
 "downloads_pocket_mobile": "Save over mobile data too",
 "downloads_pocket_mobile_hint": "Otherwise it waits for Wi‑Fi. Films are often several gigabytes.",
 "downloads_pocket_next": "Shows kept by themselves",

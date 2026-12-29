@@ -633,6 +633,8 @@
 "downloads_pocket_list_of": "Filme und nächste Folgen jeder Serie: %1$s",
 "downloads_pocket_list_off_confirm": "„%1$s“ nicht mehr bereithalten? Was schon hier ist, bleibt.",
 "downloads_pocket_lists": "Listen, die von selbst bereitliegen",
+"downloads_pocket_lit": "Display beim Speichern eingeschaltet lassen",
+"downloads_pocket_lit_hint": "Nur bei geöffneter App. Gespeichert wird auch bei gesperrtem Telefon.",
 "downloads_pocket_mobile": "Auch über mobile Daten speichern",
 "downloads_pocket_mobile_hint": "Sonst wird auf WLAN gewartet. Filme haben oft mehrere Gigabyte.",
 "downloads_pocket_next": "Serien, die von selbst bereitliegen",

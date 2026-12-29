@@ -32,6 +32,10 @@ public enum PocketNews: Sendable {
     public private(set) var received: [String: Int] = [:]
     /// Whether films may come over mobile data, which many people pay for by the gigabyte.
     public private(set) var mobileAllowed: Bool
+    /// Whether the display should stay on while a film comes.
+    public private(set) var staysLit: Bool
+    /// When something came last, or was handed over.
+    @ObservationIgnored private var cameAt = Date.distantPast
     /// Whether the device has nothing better than mobile data now.
     public private(set) var onMobile = false
     @ObservationIgnored public let store: PocketStore
@@ -64,6 +68,8 @@ public enum PocketNews: Sendable {
     /// How many seconds a film that arrived waits for the place the server knows.
     @ObservationIgnored var placePatience = 5.0
 
+    /// How long the display stays on when nothing comes. A conversion takes a while to start.
+    static let litFor: TimeInterval = 2 * 60
     /// Left free for the system and the person's own things.
     public static let spare = 1 << 30
     private static let handedLimit = 30
@@ -95,6 +101,7 @@ public enum PocketNews: Sendable {
                 room: @escaping () -> Int, now: @escaping () -> Date = { Date() }) {
         (self.client, self.store, self.carrier, self.look, self.room, self.now) = (client, store, carrier, look, room, now)
         mobileAllowed = store.read("mobile").isTrue
+        staysLit = store.read("lit").isTrue
         titles = store.titles
         rules = store.read("rules").items.compactMap(PocketRule.init)
         lists = store.read("lists").items.compactMap(PocketList.init)
@@ -167,7 +174,7 @@ public enum PocketNews: Sendable {
     public var network: JSON {
         // In steps, or it would change with every piece that comes.
         let step = 100_000_000, free = max(0, roomSeen() - Self.spare) / step * step
-        return ["mobileAllowed": .bool(mobileAllowed), "onMobile": .bool(onMobile), "free": .number(Double(free))]
+        return ["mobileAllowed": .bool(mobileAllowed), "onMobile": .bool(onMobile), "free": .number(Double(free)), "staysLit": .bool(staysLit)]
     }
 
     public func allowMobile(_ allowed: Bool) {
@@ -175,6 +182,17 @@ public enum PocketNews: Sendable {
         mobileAllowed = allowed
         store.write("mobile", .bool(allowed))
         settle()
+    }
+
+    public func stayLit(_ wanted: Bool) {
+        guard wanted != staysLit else { return }
+        staysLit = wanted
+        store.write("lit", .bool(wanted))
+    }
+
+    /// Only while something really comes, or a server that went away would keep the display on all night.
+    public var lightsDisplay: Bool {
+        staysLit && titles.contains { $0.state == .loading } && now().timeIntervalSince(cameAt) < Self.litFor
     }
 
     public func moved(onMobile now: Bool) {
@@ -1049,6 +1067,7 @@ public enum PocketNews: Sendable {
     private func hand(_ id: String, _ request: URLRequest, resume: Bool) {
         guard store.title(id) != nil else { return }
         active.insert(id)
+        cameAt = now()
         if !resume, var title = store.title(id) {
             title["mobile"] = .bool(request.allowsCellularAccess)
             put(title)
@@ -1674,6 +1693,7 @@ public enum PocketNews: Sendable {
         switch news {
         case .received(let bytes, let whole):
             received[id] = bytes
+            cameAt = now()
             // The server only guesses the size of some files; the transfer itself knows it, or at least that the guess was too small.
             let size = whole ?? (bytes > title.size ? 0 : title.size)
             if size != title.size {

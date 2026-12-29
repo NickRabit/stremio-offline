@@ -60,9 +60,9 @@ final class PocketKeeperTests: XCTestCase {
     }
 
     private func keeper(_ store: PocketStore, _ server: FakeServer, _ carrier: Carrier,
-                        room: (() -> Int)? = nil,
+                        room: (() -> Int)? = nil, now: @escaping () -> Date = { Date() },
                         look: @escaping (URL) async -> PocketLook? = { _ in PocketLook(playable: true, duration: 100, texts: []) }) -> PocketKeeper {
-        PocketKeeper(makeClient(server), store, carrier: carrier, look: look, room: room ?? { PocketKeeper.spare + 10_000 })
+        PocketKeeper(makeClient(server), store, carrier: carrier, look: look, room: room ?? { PocketKeeper.spare + 10_000 }, now: now)
     }
 
     private func json(_ answer: PocketAnswer) -> JSON {
@@ -1009,6 +1009,27 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(Set(facts["episodeNumbers"].items.compactMap(\.int)), [1, 2])
         XCTAssertEqual(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/tt9/seasons/2/ratings")!)).status, 503)
         XCTAssertEqual(device.answer(PocketRequest("GET", URL(string: "http://x/api/meta/series/other")!)).status, 503)
+    }
+
+    func testTheDisplayStaysOnOnlyWhenAskedAndWhileSomethingComes() async {
+        let server = FakeServer(), carrier = Carrier(), store = store(), clock = Box(Date())
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        let keeper = keeper(store, server, carrier, now: { clock.value })
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the transfer") { carrier.handed.count == 1 }
+        XCTAssertEqual(keeper.network["staysLit"].bool, false)
+        XCTAssertFalse(keeper.lightsDisplay, "off until the person asks")
+        keeper.stayLit(true)
+        XCTAssertEqual(keeper.network["staysLit"].bool, true)
+        XCTAssertTrue(keeper.lightsDisplay)
+        clock.value += PocketKeeper.litFor + 1
+        XCTAssertFalse(keeper.lightsDisplay, "nothing comes")
+        let id = carrier.handed[0].id
+        carrier.told?(id, .received(10, of: nil))
+        XCTAssertTrue(keeper.lightsDisplay)
+        XCTAssertTrue(self.keeper(store, server, Carrier()).staysLit, "kept for the next start")
+        keeper.remove(id)
+        XCTAssertFalse(keeper.lightsDisplay)
     }
 
     func testFilmsWaitForWiFiUntilMobileDataAreAllowed() async {

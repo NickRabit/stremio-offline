@@ -88,6 +88,13 @@ struct InsideFrame: View {
                 do { try await Task.sleep(for: session.pocket || session.server.away ? .seconds(10) : Session.serverEvery) } catch { return }
             }
         }
+        .task(id: phase) {
+            defer { UIApplication.shared.isIdleTimerDisabled = false }
+            while phase == .active, !Task.isCancelled {
+                UIApplication.shared.isIdleTimerDisabled = session.keeper?.lightsDisplay == true
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            }
+        }
         // Airplane mode, a lost Wi-Fi and their end are known at once, not at the next question.
         .task(id: network.turn) {
             guard phase == .active, network.turn > 0 else { return }

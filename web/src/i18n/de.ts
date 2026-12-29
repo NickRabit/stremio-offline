@@ -1539,6 +1539,8 @@ export const de: Catalog = {
   "downloads.pocket.waitingWifi": "Wartet auf WLAN",
   "downloads.pocket.mobile": "Auch über mobile Daten speichern",
   "downloads.pocket.mobileHint": "Sonst wird auf WLAN gewartet. Filme haben oft mehrere Gigabyte.",
+  "downloads.pocket.lit": "Display beim Speichern eingeschaltet lassen",
+  "downloads.pocket.litHint": "Nur bei geöffneter App. Gespeichert wird auch bei gesperrtem Telefon.",
   "downloads.pocket.ready": "Auch ohne Server bereit",
   "downloads.pocket.saving": "Wird auf diesem Gerät gespeichert…",
   "downloads.pocket.episodes": "{ready} von {count} bereit",

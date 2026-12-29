@@ -66,6 +66,10 @@ export type AppMessage = {
   type: "mobile";
   allowed: boolean;
 } | {
+  /** The display stays on while a film comes. */
+  type: "lit";
+  on: boolean;
+} | {
   /** A request found no server, so the app looks for it now and not at its next round. */
   type: "unreachable";
 } | {

@@ -667,6 +667,8 @@
 "downloads_pocket_list_of": "Filmy i następne odcinki każdego serialu: %1$s",
 "downloads_pocket_list_off_confirm": "Przestać trzymać „%1$s”? To, co już tu jest, zostanie.",
 "downloads_pocket_lists": "Listy trzymane same",
+"downloads_pocket_lit": "Nie wygaszaj ekranu podczas zapisywania",
+"downloads_pocket_lit_hint": "Tylko przy otwartej aplikacji. Zapisywanie trwa też przy zablokowanym telefonie.",
 "downloads_pocket_mobile": "Zapisuj też przez dane komórkowe",
 "downloads_pocket_mobile_hint": "W przeciwnym razie czeka na Wi‑Fi. Filmy mają często kilka gigabajtów.",
 "downloads_pocket_next": "Seriale trzymane same",

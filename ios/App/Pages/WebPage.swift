@@ -292,7 +292,7 @@ final class WebBrowser: NSObject, ObservableObject {
             scheme?.closed = foreign
         }
         switch type {
-        case "pocket", "drop", "mobile", "keep", "next", "nextOff", "list", "listOff", "trip", "tripOff":
+        case "pocket", "drop", "mobile", "lit", "keep", "next", "nextOff", "list", "listOff", "trip", "tripOff":
             if foreign { return }
         default: break
         }
@@ -309,6 +309,8 @@ final class WebBrowser: NSObject, ObservableObject {
             Task { await session.pageFoundNoServer() }
         case "mobile":
             session.keeper?.allowMobile(body["allowed"] as? Bool == true)
+        case "lit":
+            session.keeper?.stayLit(body["on"] as? Bool == true)
         case "keep":
             guard let keeper = session.keeper else { return }
             keeper.keep(JSON(body["titles"]).items)

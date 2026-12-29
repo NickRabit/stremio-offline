@@ -1611,6 +1611,8 @@ export const en = {
   "downloads.pocket.waitingWifi": "Waiting for Wi‑Fi",
   "downloads.pocket.mobile": "Save over mobile data too",
   "downloads.pocket.mobileHint": "Otherwise it waits for Wi‑Fi. Films are often several gigabytes.",
+  "downloads.pocket.lit": "Keep the display on while saving",
+  "downloads.pocket.litHint": "Only while the app is open. Saving goes on with the phone locked too.",
   "downloads.pocket.ready": "Ready without the server",
   "downloads.pocket.saving": "Saving to this device…",
   "downloads.pocket.episodes": "{ready} of {count} ready",

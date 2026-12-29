@@ -1539,6 +1539,8 @@ export const es: Catalog = {
   "downloads.pocket.waitingWifi": "Esperando Wi‑Fi",
   "downloads.pocket.mobile": "Guardar también con datos móviles",
   "downloads.pocket.mobileHint": "Si no, se espera al Wi‑Fi. Las películas suelen ocupar varios gigabytes.",
+  "downloads.pocket.lit": "Mantener la pantalla encendida al guardar",
+  "downloads.pocket.litHint": "Solo con la app abierta. La descarga sigue también con el teléfono bloqueado.",
   "downloads.pocket.ready": "Listo sin el servidor",
   "downloads.pocket.saving": "Guardando en este dispositivo…",
   "downloads.pocket.episodes": "{ready} de {count} listos",

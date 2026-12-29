@@ -580,6 +580,30 @@ describe("SettingsPage tabs", () => {
     } finally { stop(); vi.unstubAllGlobals(); }
   });
 
+  it("offers to keep the display on only in an app that can do it", async () => {
+    const words = en["downloads.pocket.lit"];
+    const postMessage = vi.fn();
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    vi.stubGlobal("webkit", { messageHandlers: { stremioOffline: { postMessage } } });
+    const stop = listenToPocket();
+    try {
+      await render({}, true);
+      const tell = (staysLit?: boolean) => act(async () => {
+        window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail: { mobileAllowed: false, onMobile: true, staysLit } }));
+      });
+      const box = () => [...host.querySelectorAll<HTMLElement>(".setting-control")]
+        .find((row) => row.querySelector("strong")?.textContent === words)?.querySelector("input");
+      await tell();
+      expect(box()).toBeUndefined();
+      await tell(false);
+      expect(box()!.checked).toBe(false);
+      await act(async () => { box()!.click(); });
+      expect(postMessage).toHaveBeenLastCalledWith({ type: "lit", on: true });
+      await tell(true);
+      expect(box()!.checked).toBe(true);
+    } finally { stop(); vi.unstubAllGlobals(); }
+  });
+
   it("keeps the device name below interface size and saves it on blur or Enter", async () => {
     await render({}, true);
     const titles = [...host.querySelectorAll<HTMLElement>(".setting-control strong")].map((element) => element.textContent);

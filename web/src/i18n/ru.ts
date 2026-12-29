@@ -1541,6 +1541,8 @@ export const ru: Catalog = {
   "downloads.pocket.waitingWifi": "Ожидает Wi‑Fi",
   "downloads.pocket.mobile": "Сохранять и через мобильный интернет",
   "downloads.pocket.mobileHint": "Иначе загрузка ждёт Wi‑Fi. Фильмы часто занимают несколько гигабайт.",
+  "downloads.pocket.lit": "Не гасить экран во время сохранения",
+  "downloads.pocket.litHint": "Только при открытом приложении. Сохранение идёт и на заблокированном телефоне.",
   "downloads.pocket.ready": "Готово и без сервера",
   "downloads.pocket.saving": "Сохранение на этом устройстве…",
   "downloads.pocket.episodes": "Готово {ready} из {count}",

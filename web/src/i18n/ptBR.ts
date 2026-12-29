@@ -1539,6 +1539,8 @@ export const ptBR: Catalog = {
   "downloads.pocket.waitingWifi": "Aguardando o Wi‑Fi",
   "downloads.pocket.mobile": "Salvar também com dados móveis",
   "downloads.pocket.mobileHint": "Caso contrário, espera pelo Wi‑Fi. Filmes costumam ter vários gigabytes.",
+  "downloads.pocket.lit": "Manter a tela ligada ao salvar",
+  "downloads.pocket.litHint": "Só com o app aberto. O salvamento continua também com o telefone bloqueado.",
   "downloads.pocket.ready": "Pronto mesmo sem o servidor",
   "downloads.pocket.saving": "Salvando neste dispositivo…",
   "downloads.pocket.episodes": "{ready} de {count} prontos",

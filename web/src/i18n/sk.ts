@@ -1541,6 +1541,8 @@ export const sk: Catalog = {
   "downloads.pocket.waitingWifi": "Čaká na Wi‑Fi",
   "downloads.pocket.mobile": "Ukladať aj cez mobilné dáta",
   "downloads.pocket.mobileHint": "Inak sa čaká na Wi‑Fi. Filmy mávajú niekoľko gigabajtov.",
+  "downloads.pocket.lit": "Pri sťahovaní nechať svietiť displej",
+  "downloads.pocket.litHint": "Len v otvorenej aplikácii. Sťahovanie beží aj so zamknutým telefónom.",
   "downloads.pocket.ready": "Pripravené aj bez servera",
   "downloads.pocket.saving": "Ukladá sa do tohto zariadenia…",
   "downloads.pocket.episodes": "{ready} z {count} pripravené",

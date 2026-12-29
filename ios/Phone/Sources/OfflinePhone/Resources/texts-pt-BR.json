@@ -633,6 +633,8 @@
 "downloads_pocket_list_of": "Filmes e próximos episódios de cada série: %1$s",
 "downloads_pocket_list_off_confirm": "Parar de manter “%1$s”? O que já está aqui fica.",
 "downloads_pocket_lists": "Listas mantidas sozinhas",
+"downloads_pocket_lit": "Manter a tela ligada ao salvar",
+"downloads_pocket_lit_hint": "Só com o app aberto. O salvamento continua também com o telefone bloqueado.",
 "downloads_pocket_mobile": "Salvar também com dados móveis",
 "downloads_pocket_mobile_hint": "Caso contrário, espera pelo Wi‑Fi. Filmes costumam ter vários gigabytes.",
 "downloads_pocket_next": "Séries mantidas sozinhas",

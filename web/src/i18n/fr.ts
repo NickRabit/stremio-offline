@@ -1539,6 +1539,8 @@ export const fr: Catalog = {
   "downloads.pocket.waitingWifi": "En attente du Wi‑Fi",
   "downloads.pocket.mobile": "Enregistrer aussi avec les données mobiles",
   "downloads.pocket.mobileHint": "Sinon, l’app attend le Wi‑Fi. Les films font souvent plusieurs gigaoctets.",
+  "downloads.pocket.lit": "Garder l’écran allumé pendant l’enregistrement",
+  "downloads.pocket.litHint": "Seulement quand l’app est ouverte. L’enregistrement continue aussi téléphone verrouillé.",
   "downloads.pocket.ready": "Prêt même sans le serveur",
   "downloads.pocket.saving": "Enregistrement sur cet appareil…",
   "downloads.pocket.episodes": "{ready} sur {count} prêts",
