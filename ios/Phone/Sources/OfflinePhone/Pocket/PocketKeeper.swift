@@ -57,6 +57,7 @@ public enum PocketNews: Sendable {
     @ObservationIgnored private var pumpAgain = false
     @ObservationIgnored private var looking: Set<String> = []
     @ObservationIgnored private var later: Task<Void, Never>?
+    @ObservationIgnored private var askedWho: [String: Date] = [:]
     @ObservationIgnored private var recent: [String: Data] = [:]
     @ObservationIgnored private var meeting: Task<Bool, Never>?
     @ObservationIgnored private var sending: Task<Void, Never>?
@@ -1421,6 +1422,28 @@ public enum PocketNews: Sendable {
         return .object(kept)
     }
 
+    /// A file nobody knew when it was saved may have been matched since. Asked for once an hour at most.
+    private func identified(_ title: PocketTitle) async -> PocketTitle {
+        guard !isCatalogue(title), title["wish"]["remote"].isNull, title.subject == nil else { return title }
+        if let asked = askedWho[title.id], now().timeIntervalSince(asked) < 3600 { return title }
+        guard let answer = try? await ask("/api/library/identity?path=" + Self.encoded(title.path)), var known = store.title(title.id), known.isReady else { return title }
+        askedWho[title.id] = now()
+        known["identity"] = answer.with("suggestion", .null)
+        guard known.subject != nil else { return title }
+        // Its words and pictures come with the next lines, or at another comparison.
+        (known["lacks"], known["mended"]) = (true, 0)
+        // From now on its place is kept under the title's key.
+        for name in ["progress", "marks"] {
+            store.change(name) { rows in
+                guard case .object(var kept) = rows, let place = kept.removeValue(forKey: title.progressKey) else { return rows }
+                if kept[known.progressKey] == nil { kept[known.progressKey] = place.isObject ? place.with("key", .string(known.progressKey)) : place }
+                return .object(kept)
+            }
+        }
+        put(known)
+        return known
+    }
+
     /// Pictures the server did not have yet when a title was saved are asked for again.
     private func mend() async {
         var mended = false
@@ -1431,7 +1454,9 @@ public enum PocketNews: Sendable {
                 titles = store.titles
             }
         }
-        for title in titles where title.isReady && (title["about"].isNull || title["lacks"].isTrue && (title["mended"].int ?? 0) < 3) {
+        for known in titles where known.isReady {
+            let title = await identified(known)
+            guard title["about"].isNull || title["lacks"].isTrue && (title["mended"].int ?? 0) < 3 else { continue }
             var fresh = title
             fresh["mended"] = .number(Double((title["mended"].int ?? 0) + 1))
             if isCatalogue(title) {

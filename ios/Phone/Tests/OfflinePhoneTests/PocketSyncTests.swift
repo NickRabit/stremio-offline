@@ -134,6 +134,39 @@ final class PocketSyncTests: XCTestCase {
         keeper.retire()
     }
 
+    func testAFilmMatchedOnTheServerAfterItWasSavedIsKnownHereToo() async throws {
+        let server = FakeServer(), store = store(), clock = Clock(), key = "file:Films/Film.mp4"
+        allowComparison(server)
+        try ready(store)
+        var saved = store.titles[0]
+        saved["about"] = [:]
+        saved["identity"] = ["path": "Films/Film.mp4", "match": "none", "bound": .null]
+        store.put(saved)
+        let place: JSON = ["key": .string(key), "position": 40, "duration": 100, "updatedAt": "2026-01-02T00:00:00.000Z"]
+        store.write("progress", .object([key: place]))
+        server.on("GET /api/library/identity", ["path": "Films/Film.mp4", "match": "none", "bound": .null])
+        let keeper = keeper(store, server, clock: clock)
+
+        _ = await keeper.meet()
+        XCTAssertNil(store.titles.first?.subject)
+        let asked = { server.lines.filter { $0.hasPrefix("GET /api/library/identity") }.count }
+        XCTAssertEqual(asked(), 1)
+        _ = await keeper.meet()
+        XCTAssertEqual(asked(), 1, "not at every comparison")
+
+        server.on("GET /api/library/identity", ["path": "Films/Film.mp4", "match": "matched", "bound": ["type": "movie", "id": "tt1"]])
+        clock.now += 3600
+        _ = await keeper.meet()
+
+        XCTAssertEqual(store.titles.first?.subject?.id, "tt1")
+        XCTAssertEqual(keeper.listed.items.first?["titleId"], "tt1", "the pages learn it")
+        XCTAssertEqual(store.read("progress")["movie:tt1"]["position"], 40)
+        clock.now += 3600
+        _ = await keeper.meet()
+        XCTAssertEqual(asked(), 2, "a film that is known is not asked for again")
+        keeper.retire()
+    }
+
     func testWhoWatchesTheNetworkHearsOfANewComparison() async {
         let server = FakeServer(), store = store(), clock = Clock()
         allowComparison(server)
