@@ -527,7 +527,7 @@ export interface TvMediaServerDeps {
 export interface TvAddonDeps extends RouteContext {
   /** The account's password and code check with its failure record (`registerAuthRoutes`). */
   verifyAccount: VerifyAccount;
-  home: HomeBuilder;
+  home: Pick<HomeBuilder, "order" | "row">;
   recordProgress: PersonalApi["recordProgress"];
   actAsInstallation(req: express.Request, bearer: string): UserRecord | undefined;
   libraryTarget(value: string, viewer: Viewer | undefined): Promise<string>;

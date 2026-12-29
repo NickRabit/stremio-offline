@@ -1,7 +1,7 @@
 import Foundation
 import OfflineCore
 
-/// A list whose films this device keeps by itself, and the next episodes of its shows.
+/// A list, Favourites or Continue watching, whose films this device keeps by itself, and the next episodes of its shows.
 public struct PocketList: Equatable, Sendable {
     struct Item {
         let row: JSON
@@ -37,8 +37,9 @@ public struct PocketList: Equatable, Sendable {
 
     mutating func refuse(_ name: String) { refused.insert(name) }
 
-    mutating func read(_ name: String?, _ items: [Item]) {
+    mutating func read(_ name: String?, _ items: [Item], partial: Bool) {
         if let name { record = record.with("title", .string(name)) }
+        guard !partial else { return }
         let there = items.filter { !$0.watched }.reduce(into: Set<String>()) { $0.formUnion($1.names) }
         if !refused.isSubset(of: there) { refused.formIntersection(there) }
     }

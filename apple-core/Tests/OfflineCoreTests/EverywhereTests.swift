@@ -309,7 +309,7 @@ import XCTest
 
     func testAPersonHasTheirWorkInSections() async {
         server.on("GET /api/person/7", ["name": "Ann Lee", "knownFor": "crew", "total": 2, "sections": [
-            ["key": "acting", "titles": [["type": "movie", "id": "tmdb:5", "tmdbId": 5, "name": "One", "year": "1999", "character": "Bob", "inLibrary": true],
+            ["key": "acting", "titles": [["type": "movie", "id": "tmdb:5", "tmdbId": 5, "name": "One", "year": "1999", "character": "Bob", "poster": "/one-poster.jpg", "background": "/one-wide.jpg", "inLibrary": true],
                                         ["type": "movie", "id": "tt7", "name": "Older response", "year": "1984"]]],
             ["key": "crew", "titles": [["type": "series", "id": "tt2", "tmdbId": 6, "name": "Two", "jobs": ["director", "odd"]]]], ["key": "else", "titles": []],
         ]])
@@ -320,14 +320,17 @@ import XCTest
         XCTAssertEqual(page.sections.map(\.name), ["Acting", "Directing and writing"])
         XCTAssertEqual(page.sections[0].titles[0].captions, ["1999", "Film", "Bob", "In your library"])
         XCTAssertEqual(page.sections[0].titles.map(\.card.id), ["tmdb:5", "tt7"])
+        XCTAssertEqual(page.sections[0].titles[0].card.poster, "/one-poster.jpg")
+        XCTAssertEqual(page.sections[0].titles[0].card.wide, "/one-wide.jpg")
         XCTAssertEqual(page.sections[1].titles[0].captions, ["Series", english("detail_role_director")])
         let direct = await page.open(page.sections[1].titles[0])
         XCTAssertEqual(direct?.id, "tt2")
         let legacy = await page.open(page.sections[0].titles[1])
         XCTAssertEqual(legacy?.id, "tt7")
-        let looked = await page.open(page.sections[0].titles[0])
-        XCTAssertEqual(looked?.way, .title(TitleRef("movie", "tt5"), nil, Origin()))
-        XCTAssertEqual(page.notice, english("person_no_imdb"))
+        let looked = await page.openTitle(page.sections[0].titles[0])
+        XCTAssertEqual(looked?.card.way, .title(TitleRef("movie", "tt5"), nil, Origin()))
+        XCTAssertEqual(looked?.notice, english("person_no_imdb"))
+        XCTAssertNil(page.notice, "the notice belongs over the opened title, not on the person page")
     }
 
     func testAnUnknownPersonIsSearchedAsText() async {

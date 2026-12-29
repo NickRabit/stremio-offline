@@ -229,6 +229,21 @@ it("calls off everything unfinished after one confirmation and leaves what is he
   expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["3", "4"], unfinished: true });
 });
 
+it("frees the place of what was watched after one question", async () => {
+  const sure = vi.spyOn(window, "confirm").mockReturnValue(false);
+  const button = () => host.querySelector<HTMLButtonElement>(".dl-pocket-seen");
+  await render(<PocketSection onOpen={() => undefined} titles={[film()]}/>);
+  expect(button()).toBeNull();
+  await render(<PocketSection onOpen={() => undefined} titles={[film({ watched: true, size: 2_000_000 }), film({ id: "2" }), episode({ watched: true, size: 1_000_000 })]}/>);
+  expect(button()!.textContent).toBe("Remove watched: 2 (3.0\u00a0MB)");
+  postMessage.mockClear();
+  await act(async () => { button()!.click(); });
+  expect(postMessage).not.toHaveBeenCalled();
+  sure.mockReturnValue(true);
+  await act(async () => { button()!.click(); });
+  expect(postMessage).toHaveBeenLastCalledWith({ type: "drop", ids: ["1", "e1"], watched: true });
+});
+
 it("waits for Wi-Fi in words and lets mobile data be allowed", async () => {
   stop = listenToPocket();
   const network = (detail: unknown) => act(() => { window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail })); });
@@ -309,10 +324,10 @@ it("lists the lists kept by themselves, leaves their shows out, and stops one", 
   stop = listenToPocket();
   await act(async () => {
     window.dispatchEvent(new CustomEvent("stremio-offline-pocket-next", { detail: [{ id: "tt-show", title: "Show", count: 2, list: "lst_1" }] }));
-    window.dispatchEvent(new CustomEvent("stremio-offline-pocket-lists", { detail: [{ id: "lst_1", title: "Weekend", count: 2 }] }));
+    window.dispatchEvent(new CustomEvent("stremio-offline-pocket-lists", { detail: [{ id: "lst_1", title: "Weekend", count: 2 }, { id: "favorites", title: "Oblíbené", count: 1 }] }));
   });
   await render(<PocketSection titles={[]} onOpen={() => undefined}/>);
-  expect([...host.querySelectorAll(".dl-pocket-shows li")].map((row) => row.textContent)).toEqual(["WeekendFilms, and next episodes of each show: 2"]);
+  expect([...host.querySelectorAll(".dl-pocket-shows li")].map((row) => row.textContent)).toEqual(["WeekendFilms, and next episodes of each show: 2", "FavouritesFilms, and next episodes of each show: 1"]);
   await press("Stop keeping Weekend");
   expect(postMessage).toHaveBeenLastCalledWith({ type: "listOff", id: "lst_1" });
 });

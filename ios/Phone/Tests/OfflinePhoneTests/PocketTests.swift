@@ -30,6 +30,28 @@ final class PocketTests: XCTestCase {
     }
 
     @discardableResult
+    func testASoundTheViewerUnderstandsIsKeptWithTheFilmAndCanBeTakenBack() throws {
+        var title = try film("Films/One.mp4")
+        title["playback"] = ["duration": 100, "audioTrack": 0, "audioTracks": [["index": 0, "codec": "aac"], ["index": 1, "language": "en"]]]
+        store.put(title)
+        let say = { (body: JSON) in self.shelf("POST", "/api/playback/pocket-\(title.id)/understood", body) }
+        let sound = { self.shelf("POST", "/api/playback", ["sourceId": .string(title.id), "audioLanguage": "cs"]).said["audioTracks"].items[0] }
+
+        XCTAssertEqual(say(["audioTrack": 0, "understood": true]).said, ["understood": true])
+        XCTAssertEqual(sound(), ["index": 0, "codec": "aac", "said": true])
+        XCTAssertEqual(PocketStore(root, server: "http://home:8080", account: "ada").title(title.id)?["playback"]["audioTracks"].items[0]["said"], true)
+        let row = shelf("POST", "/api/library/source", ["path": .string(title.path)]).said
+        XCTAssertEqual(row["audioLanguages"], ["en"], "the word of the viewer is no fact about the file")
+
+        XCTAssertEqual(say(["audioTrack": 0, "understood": false]).said, ["understood": false])
+        XCTAssertEqual(sound(), ["index": 0, "codec": "aac"])
+
+        for body: JSON in [["audioTrack": 1, "understood": true], ["audioTrack": 2, "understood": true], ["audioTrack": 0], ["understood": true]] {
+            XCTAssertEqual(say(body).status, 400, "\(body)")
+        }
+        XCTAssertEqual(shelf("POST", "/api/playback/pocket-gone/understood", ["audioTrack": 0, "understood": true]).status, 404)
+    }
+
     func testEpisodesInAFolderGoByTheirNumbersAndShowTheirOwnPicture() throws {
         for (number, name) in [(2, "Alpha"), (1, "Zulu"), (3, "Mike")] {
             var title = try episode("Show", 1, number)
@@ -40,6 +62,15 @@ final class PocketTests: XCTestCase {
         let rows = read("/api/library/browse?path=Show/Season%201")["items"].items
         XCTAssertEqual(rows.map { $0["episode"] }, [1, 2, 3])
         XCTAssertEqual(rows.map { $0["poster"] }, ["/still-1", "/still-2", "/still-3"])
+    }
+
+    func testAVideoWithoutAPictureShowsTheOneOfItsFolder() throws {
+        var title = try film("Two Sounds/Two Sounds.mkv")
+        title["trail"] = .array([title.trail[0].with("poster", "/folder").with("wide", "/folder-wide"), title.item.with("poster", .null).with("wide", .null)])
+        store.put(title)
+        let card = home("recent")[0]
+        XCTAssertEqual([card["poster"], card["wide"]], ["/folder", "/folder-wide"])
+        XCTAssertEqual(server.shelf["posters"], ["/folder"])
     }
 
     private func episode(_ show: String, _ season: Int, _ episode: Int, id: String? = "tt9") throws -> PocketTitle {
@@ -280,6 +311,23 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(home("recent").map { $0["wide"].words }, ["/api/library/thumb?kept=x.still.jpg"])
     }
 
+    func testHomeHasABannerWhenTheAccountHasOneAndTwoTitlesHaveAPicture() throws {
+        let banner = { self.read("/api/home")["order"].items.map { $0["spotlight"].isTrue } }
+        let picture: (PocketTitle) -> Void = { [store] title in
+            var title = title
+            title["about"] = ["meta": ["videos": [["season": 1, "episode": 1, "thumbnail": "/api/library/thumb?kept=x.still.jpg"]]]]
+            store!.put(title)
+        }
+        store.write("settings", ["homeLayout": ["spotlight": ["resume"]]])
+        picture(try episode("Show", 1, 1))
+        picture(try episode("Show", 1, 2))
+        XCTAssertEqual(banner(), [false, false, false])
+        picture(try episode("Another", 1, 1))
+        XCTAssertEqual(banner(), [true, true, true])
+        store.write("settings", ["homeLayout": ["spotlight": []]])
+        XCTAssertEqual(banner(), [false, false, false])
+    }
+
     func testAnUnknownShowKeepsItsEpisodesByTheirFiles() throws {
         try episode("Show", 1, 1, id: nil)
         try episode("Show", 1, 2, id: nil)
@@ -293,7 +341,9 @@ final class PocketTests: XCTestCase {
         XCTAssertTrue(home("tonight").isEmpty)
         try film("D/D.mp4")
         XCTAssertEqual(home("tonight").count, 4)
-        XCTAssertEqual(home("recent").map { $0["label"] }, ["D", "C", "B", "A"])
+        try film("E/E.mp4", id: "tt5")
+        XCTAssertEqual(home("tonight").compactMap { $0["title"]["id"].text }, ["tt5"])
+        XCTAssertEqual(home("recent").map { $0["label"] }, ["E", "D", "C", "B", "A"])
     }
 
     func testWhatOnlyTheServerCanDoIsRefusedAndNoPathLeadsOut() throws {

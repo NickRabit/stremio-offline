@@ -126,9 +126,16 @@ public struct CatalogueBackend: TitleBackend {
         }
         return [
             { .init(sources: try await client.localSources(kind, id)) },
-            { .init(more: try await client.servers().filter { $0["enabled"].bool != false }.compactMap { one in
-                one["id"].text.map { matched($0, [["jellyfin": "Jellyfin", "emby": "Emby", "plex": "Plex"][one["provider"].words.lowercased()] ?? "", one["name"].words].joinedBy(" · ")) }
-            }) },
+            {
+                do {
+                    let servers = try await client.servers().filter { $0["enabled"].bool != false }
+                    return .init(more: servers.compactMap { one in
+                        one["id"].text.map { matched($0, [["jellyfin": "Jellyfin", "emby": "Emby", "plex": "Plex"][one["provider"].words.lowercased()] ?? "", one["name"].words].joinedBy(" · ")) }
+                    })
+                } catch let error as ApiError where !error.signedOut {
+                    return .init(serversFailed: true, serversAway: error.isAway)
+                }
+            },
             {
                 .init(more: try await client.addonsWith(kind, id).enumerated().compactMap { order, one in
                     one["key"].text.map { key in
@@ -286,7 +293,7 @@ struct LocalFolderBackend: TitleBackend {
                 "background": .string(card?.wide ?? card?.poster ?? ""), "videos": .array(videos)]
     }
     func extras() async throws -> JSON { .null }
-    func watched() async throws -> Watched { Watched(["enabled": false]) }
+    func watched() async throws -> Watched { Watched(try await client.watched(title)) }
     func positions(_ season: Int?) async throws -> [JSON] { isSeries ? entries.map { place($0.at) }.filter(\.isObject) : [] }
     func position(_ at: Episode?) async throws -> JSON {
         var failure: ApiError?
@@ -298,7 +305,10 @@ struct LocalFolderBackend: TitleBackend {
         if !known.isObject, let failure { throw failure }
         return known
     }
-    func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched { Watched(["enabled": false]) }
+    func mark(_ watched: Bool, _ at: Episode?, season: Int?) async throws -> Watched {
+        let episodes = entries.compactMap(\.at)
+        return Watched(try await client.mark(title, watched: watched, season: at?.season ?? season, episode: at?.number, episodes: isSeries ? episodes : []))
+    }
     func finish(_ at: Episode?, _ source: Source?, name: String, poster: String?) async throws { try await client.finish(key(at, source), name: name, poster: poster) }
     func forget(_ at: Episode?, _ source: Source?, also keys: [String]) async throws { try await client.forget(Array(Set([key(at, source)] + keys)).sorted()) }
     func starred() async throws -> Bool { try await client.hasStar(own: path) }

@@ -233,4 +233,10 @@ export const MIGRATIONS: readonly Migration[] = [
     version: 30,
     statements: ["ALTER TABLE devices ADD COLUMN tv_update_request TEXT"],
   },
+  {
+    version: 31,
+    statements: [
+      "CREATE TABLE understood_sound (user_id TEXT NOT NULL, source_key TEXT NOT NULL, audio_stream INTEGER NOT NULL, PRIMARY KEY (user_id, source_key, audio_stream)) STRICT",
+    ],
+  },
 ];

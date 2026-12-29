@@ -656,7 +656,12 @@ export type TileSize = "compact" | "small" | "medium" | "large" | "xlarge";
 export type TileShape = "poster" | "wide";
 export type StartView = "catalog" | "home" | "library";
 export type LibraryShelf = "resume" | "episodes" | "favorites";
-export interface Track { index: number; codec: string; language?: string; title?: string; channels?: number; default?: boolean; forced?: boolean }
+export interface Track {
+  index: number; codec: string; language?: string;
+  /** Nothing names the language of the sound, and the viewer said they understand it. */
+  said?: boolean;
+  title?: string; channels?: number; default?: boolean; forced?: boolean;
+}
 export interface Inspection { duration?: number; video?: { codec: string; width?: number; height?: number }; audioTracks: Track[]; subtitleTracks: Track[] }
 export interface BuildInfo { status: string; version: string; builtAt?: string; commit?: string; restricted?: boolean; searchEverywhere?: boolean; internet?: "online" | "offline"; offlineSince?: string }
 export interface DiagnosticsSession {

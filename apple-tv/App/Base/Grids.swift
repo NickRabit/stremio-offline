@@ -42,6 +42,8 @@ struct GridPage<Buttons: View, Empty: View>: View {
     let grid: CardGrid
     var shape = Shape.poster
     var failure = "detail_row_failed"
+    /// Said when a disk is away and the library or folder has nothing to show.
+    var unreachable = ""
     /// How far the page itself is, when it reads something before its cards.
     var before: CardGrid.Phase?
     var retry: (() -> Void)?
@@ -61,7 +63,16 @@ struct GridPage<Buttons: View, Empty: View>: View {
     @Environment(\.scenePhase) private var scene
     @State private var outage = ServerReturn()
 
-    private var phase: CardGrid.Phase { before.flatMap { $0 == .ready ? nil : $0 } ?? grid.phase }
+    private var phase: CardGrid.Phase {
+        if let before, before != .ready { return before }
+        if grid.phase == .ready, !unreachable.isEmpty, grid.unreachable, grid.cards.isEmpty { return .failed }
+        return grid.phase
+    }
+    private var failureText: String {
+        if !unreachable.isEmpty, grid.unreachable { return unreachable }
+        if failure == "media_server_error", grid.unanswered { return "media_server_offline" }
+        return failure
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 9.dp) {
@@ -69,7 +80,8 @@ struct GridPage<Buttons: View, Empty: View>: View {
             ZStack(alignment: .topLeading) {
                 switch phase {
                 case .loading: ShimmerCards()
-                case .failed: LoadFailed(text: session.texts(failure == "media_server_error" && grid.unanswered ? "media_server_offline" : failure), outage: outage, focus: $focus) { retry.map { $0() } ?? grid.retry() }
+                case .failed:
+                    LoadFailed(text: session.texts(failureText), outage: outage, focus: $focus) { retry.map { $0() } ?? grid.retry() }
                 case .ready:
                     if grid.cards.isEmpty, !(grid.loadMoreCard && grid.hasMore) {
                         empty().frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -152,8 +164,8 @@ struct GridCard: View {
 
     var body: some View {
         Group {
-            if wide { WideCard(name: card.name, picture: card.wide, caption: card.caption, progress: card.progress, act: act) } else {
-                PosterCard(name: card.name, picture: card.poster, caption: card.caption, progress: card.progress, seen: card.seen, glyph: card.isFolder ? .folder : .film, act: act)
+            if wide { WideCard(name: card.name, picture: card.wide, fallback: card.poster, caption: card.caption, progress: card.progress, act: act) } else {
+                PosterCard(name: card.name, picture: card.poster, fallback: card.wide, caption: card.caption, progress: card.progress, seen: card.seen, glyph: card.isFolder ? .folder : .film, act: act)
             }
         }
         .holding(hold.map { hold in { hold(card) } })

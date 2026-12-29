@@ -99,11 +99,11 @@ describe("one click rule in the shell", () => {
   });
 
   it("opens the catalogue detail a resume file is bound to, at its episode", () => {
-    expect(app).toMatch(/card\.kind === "resume-file" && card\.identity\) \{[\s\S]{0,120}?openCatalogueDetail\(\{ type: card\.identity\.type, id: card\.identity\.id, name: card\.title/);
+    expect(app).toMatch(/card\.kind === "resume-file" && card\.identity && openCatalogueDetail\(\{ type: card\.identity\.type, id: card\.identity\.id, name: card\.title/);
   });
 
   it("opens the catalogue detail a Home favourite is bound to", () => {
-    expect(app).toMatch(/card\.kind === "favorite"\) \{[\s\S]{0,120}?if \(!card\.title\) return;[\s\S]{0,200}?openCatalogueDetail\(\{ type: card\.title\.type, id: card\.title\.id, name: card\.label/);
+    expect(app).toMatch(/card\.kind === "favorite" \|\| card\.kind === "tonight"\) \{[\s\S]{0,60}?!card\.title \|\| openCatalogueDetail\(\{ type: card\.title\.type, id: card\.title\.id, name: card\.label/);
   });
 
   it("does not let the catalog panel's automatic source override resumed playback", () => {

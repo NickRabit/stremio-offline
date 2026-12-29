@@ -48,6 +48,36 @@ import XCTest
         XCTAssertEqual(entered, ["probe"])
     }
 
+    func testOnlyAWrongOrExpiredSecondFactorClearsTheCode() async {
+        server.on("POST /api/auth/login", ["messageKey": "err.secondFactorRequired", "challenge": "c1"], status: 401)
+        let page = page()
+        (page.username, page.password) = ("probe", "x")
+        await page.signIn()
+        XCTAssertTrue(page.asksCode)
+
+        page.code = "123456"
+        server.on("POST /api/auth/login/code") { _ in throw ApiError.unreachable }
+        await page.sendCode()
+        XCTAssertEqual(page.code, "123456")
+        XCTAssertTrue(page.asksCode)
+
+        server.on("POST /api/auth/login/code", ["messageKey": "err.tooManyAttempts", "vars": ["seconds": 10]], status: 429, headers: ["retry-after": "10"])
+        await page.sendCode()
+        XCTAssertEqual(page.code, "123456")
+        XCTAssertTrue(page.asksCode)
+
+        server.on("POST /api/auth/login/code", ["messageKey": "err.badCode"], status: 401)
+        await page.sendCode()
+        XCTAssertEqual(page.code, "")
+        XCTAssertTrue(page.asksCode)
+
+        page.code = "654321"
+        server.on("POST /api/auth/login/code", ["messageKey": "err.challengeExpired"], status: 410)
+        await page.sendCode()
+        XCTAssertEqual(page.code, "")
+        XCTAssertFalse(page.asksCode)
+    }
+
     func testPairsWithAPhone() async {
         server.on("POST /api/auth/pair/start", ["code": "ABCD2345", "pollToken": "t", "expiresIn": 300, "interval": 2])
         server.on("POST /api/auth/pair/poll", ["status": "pending"])

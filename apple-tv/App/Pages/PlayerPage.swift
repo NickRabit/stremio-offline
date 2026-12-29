@@ -24,7 +24,13 @@ struct PlayerPage: View {
     @FocusState private var focus: Control?
 
     enum Panel: String, Identifiable { case tracks, sources, quality, chapters, facts, party; var id: String { rawValue } }
-    enum Control: Hashable { case picture, timeline, back, play, forward, tracks, sources, quality, chapters, next, party, skip, facts }
+    enum Control: Hashable { case picture, timeline, back, play, forward, tracks, sources, quality, chapters, next, party, skip, facts, retry }
+    private struct HideClock: Equatable {
+        let touched: Int
+        let running: Bool
+        let asking: Bool
+        let panel: String?
+    }
 
     init(_ session: Session, _ title: TitleModel, _ order: PlayOrder, run: Shuffle? = nil) {
         let engine = SystemEngine()
@@ -52,13 +58,16 @@ struct PlayerPage: View {
                 VStack(spacing: 12.dp) { Spinner(); Text(texts("tv_player_finding_source")).type(13, .semibold) }
             } else if player.loading, player.trouble == nil, player.bubble == nil { Spinner() }
             if let bubble = player.bubble { Text(bubble).type(18, .heavy).monospacedDigit().padding(.horizontal, 22.dp).padding(.vertical, 12.dp).background(Tone.bg.color.opacity(0.65), in: Capsule()) }
-            if controls { osd } else if strip { seekStrip }
-            if !asking, panel == nil, let label = corner {
+            if controls, player.trouble == nil { osd } else if strip, player.trouble == nil { seekStrip }
+            if player.trouble == nil, !asking, panel == nil, let label = corner {
                 Text(label).type(15, .bold).padding(.horizontal, 20.dp).padding(.vertical, 11.dp).background(Tone.bg.color.opacity(0.78), in: Capsule())
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing).padding(.trailing, Look.sideEdge).padding(.bottom, controls ? 128.dp : strip ? 62.dp : Look.topEdge)
             }
-            if player.offersNext, let next = player.next { NextCard(next: next, texts: texts, rating: title.ratings[next.at], counts: seat?.countsDown != false) { player.takeNext(itself: $0) }.padding(40.dp).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
-            if player.asksStillWatching { StillWatching(next: player.next, texts: texts) { player.takeNext() } stop: { close() } }
+            if player.trouble == nil, player.offersNext || player.asksStillWatching {
+                Color.black.opacity(0.35).ignoresSafeArea().allowsHitTesting(false)
+            }
+            if player.trouble == nil, player.offersNext, let next = player.next { NextCard(next: next, texts: texts, rating: title.ratings[next.at], counts: seat?.countsDown != false) { player.takeNext(itself: $0) }.padding(40.dp).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing) }
+            if player.trouble == nil, player.asksStillWatching { StillWatching(next: player.next, texts: texts) { player.takeNext() } stop: { close() } }
             if let notice = player.notice ?? (player.slept ? texts("player_slept") : nil) { Text(notice).type(16, .semibold).padding(.horizontal, 22.dp).padding(.vertical, 10.dp).background(Tone.bg.color.opacity(0.7), in: Capsule()).frame(maxHeight: .infinity, alignment: .top).padding(.top, 27.dp) }
             if session.room.notice == nil, player.notice == nil, let said = seat?.says(texts) ?? (seat?.offersCut == true ? texts("party_other_cut") : nil) { Hint(said).padding(.top, 32.dp).frame(maxHeight: .infinity, alignment: .top) }
             if let trouble = player.trouble { failed(trouble) }
@@ -109,12 +118,27 @@ struct PlayerPage: View {
             if !player.isMeantToPlay { show() }
         }
         .onBack { back() }
-        .task(id: touched) {
-            guard controls || strip else { return }
-            try? await Task.sleep(for: .seconds(controls ? 5 : 2))
-            if !Task.isCancelled, panel == nil, player.isMeantToPlay || !controls { hide() }
+        .task(id: HideClock(touched: touched, running: controls ? player.playing : true, asking: asking, panel: panel?.id)) {
+            guard controls || strip, !asking, panel == nil else { return }
+            if controls, !player.playing { return }
+            do { try await Task.sleep(for: .seconds(controls ? 5 : 2)) } catch { return }
+            if !controls {
+                while !Task.isCancelled, strip, player.isMoving {
+                    do { try await Task.sleep(for: .milliseconds(200)) } catch { return }
+                }
+            }
+            guard !Task.isCancelled, panel == nil, !asking, (controls ? player.playing : strip) else { return }
+            hide()
         }
         .onChange(of: player.isMeantToPlay) { _, _ in touched += 1 }
+        .onChange(of: player.trouble) { _, now in
+            if now != nil {
+                panel = nil
+                Task { focus = .retry }
+            } else if !asking {
+                Task { focus = controls ? .play : .picture }
+            }
+        }
         .onChange(of: asking) { _, now in if !now { Task { focus = controls ? .play : .picture } } }
         .onChange(of: player.slept) { _, now in if now { show() } }
         .onChange(of: fills) { _, now in session.client.device[.pictureFill] = now ? "1" : nil }
@@ -211,7 +235,7 @@ struct PlayerPage: View {
     /// The same film from another source.
     private func change(to source: Source) {
         guard source.id != player.order.source.id, let title = titleOf(player), let order = title.order(source, from: player.position) else { return }
-        Task { if await player.change(to: order) { title.took(source) } }
+        Task { if await player.change(to: order) { title.took(player.order.source) } }
     }
 
     // Controls
@@ -356,11 +380,13 @@ struct PlayerPage: View {
                 Text("!").type(20, .heavy, .red).frame(width: 40.dp, height: 40.dp).background(Tone.red.color.opacity(0.14), in: RoundedRectangle(cornerRadius: 10.dp))
                 Text(texts(words(trouble))).type(12, .regular, .muted)
                 HStack(spacing: 10.dp) {
-                    FocusButton(texts("tv_try_again"), .primary) { Task { await player.retry() }; show() }
+                    FocusButton(texts("tv_try_again"), .primary) { Task { await player.retry() }; show() }.focused($focus, equals: .retry)
                     if player.canGoBack, let source = player.previous { FocusButton(texts("tv_back_to_source")) { change(to: source); show() } }
                     FocusButton(texts("tv_back")) { close() }
                 }
             }.padding(.horizontal, 32.dp).padding(.vertical, 24.dp).background(Tone.panel.color, in: RoundedRectangle(cornerRadius: 12.dp))
+        }.onAppear {
+            Task { focus = .retry }
         }
     }
 }

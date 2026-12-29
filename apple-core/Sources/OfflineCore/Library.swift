@@ -71,11 +71,16 @@ enum Pictures {
 }
 
 extension Folder {
-    /// What the folder leads to when a single file is all it holds.
+    /// What the folder leads to when files are all it holds.
     public func onlyFile(_ client: Client) async -> Way? {
-        guard !path.isEmpty, group == nil, let answer = try? await client.folder(path), let one = answer["items"].items.first,
-              answer["items"].items.count == 1, one["kind"].string == "file", let file = one["path"].text else { return nil }
-        return .file(file)
+        guard !path.isEmpty, group == nil, let answer = try? await client.folder(path) else { return nil }
+        let items = answer["items"].items
+        guard !items.isEmpty, items.allSatisfy({ $0["kind"].string == "file" }) else { return nil }
+        if items.count == 1 {
+            guard let file = items[0]["path"].text else { return nil }
+            return .file(file)
+        }
+        return .file(path)
     }
 
     /// What a starred folder opens: its own detail for a one-title or series folder, otherwise its Library level.
@@ -145,6 +150,8 @@ public final class LibraryModel {
     public private(set) var servers: [Card] = []
     /// Some library is on a disk that is away; it comes back by itself, so the page keeps asking.
     public private(set) var away = false
+    /// The media servers did not answer.
+    public private(set) var serversFailed = false
 
     private static let providers = ["jellyfin": "Jellyfin", "emby": "Emby", "plex": "Plex"]
     private let client: Client
@@ -166,6 +173,7 @@ public final class LibraryModel {
         if initial {
             phase = .loading
             localAnswered = false
+            serversFailed = false
         }
         turn += 1
         let mine = turn
@@ -190,11 +198,13 @@ public final class LibraryModel {
                 let found = try await self.readServers()
                 guard mine == self.turn else { return }
                 self.servers = found
+                self.serversFailed = false
                 if !initial || self.localAnswered { self.phase = .ready }
                 await self.borrow(mine)
             } catch {
-                guard mine == self.turn, initial, self.localAnswered, self.files.isEmpty, self.servers.isEmpty else { return }
-                self.phase = .failed
+                guard mine == self.turn else { return }
+                self.serversFailed = true
+                if initial, self.localAnswered, self.files.isEmpty, self.servers.isEmpty { self.phase = .failed }
             }
         }
         await own.value
@@ -211,6 +221,7 @@ public final class LibraryModel {
         return try await client.servers().filter { $0["enabled"].bool != false }.sorted { ($0["order"].double ?? 0) < ($1["order"].double ?? 0) }.map { raw in
             var card = Card(id: "server:" + raw["id"].words, kind: "library", name: raw["name"].words,
                             caption: [Self.providers[raw["provider"].words] ?? "", texts("media_server_read_only")].joinedBy(" · "), poster: raw["poster"].text, way: .shelf(Shelf(raw)))
+            card.wide = raw["wide"].text ?? card.wide
             card.isFolder = true
             if card.poster == nil, let picture = known[card.id] { card.lend(picture) }
             return card
@@ -337,6 +348,7 @@ extension Card {
             }
         }
         isFolder = kind != "file"
+        if let background = raw["wide"].text ?? raw["poster"].text { wide = background }
     }
 
     /// What plays at random when this one is held: a folder its own films, even when OK opens the title it was matched to,
@@ -356,6 +368,7 @@ extension Card {
         let container = kind == "folder" || kind == "season"
         self.init(id: id, kind: kind, name: name, caption: kind == "episode" ? Episode(raw)?.code ?? raw["year"].words : raw["year"].words, poster: raw["poster"].text ?? raw["wide"].text,
                   way: container ? .shelf(shelf.inside(id, name)) : .server(ServerItem(shelf.library, id)))
+        wide = raw["wide"].text ?? raw["poster"].text ?? wide
         isFolder = container
         if container { caption = texts("media_server_read_only") }
     }

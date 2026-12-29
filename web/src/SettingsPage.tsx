@@ -31,6 +31,7 @@ import { resolveStreamSort } from "./streams";
 import { applicableDeviceStreamSort } from "./device-stream-sort";
 import { deviceName, rememberDeviceName } from "./device-name";
 import { useNetworkAway } from "./network-place";
+import { allowMobileData, keepDisplayLit, usePocketNetwork } from "./pocket";
 import { DOWNLOAD_SPEED_LIMITS } from "../../server/src/byte-rate";
 import { UI_SCALES, useUiScale, writeUiScale, type UiScale } from "./ui-scale";
 import { useRovingTabs } from "./use-roving-tabs";
@@ -530,6 +531,7 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
   const away = useNetworkAway();
   const { chosen: chosenUiScale, effective: effectiveUiScaleValue } = useUiScale();
   const [savedDeviceName, setSavedDeviceName] = useState(() => deviceName() ?? "");
+  const pocketNetwork = usePocketNetwork();
   /** The server learns a name from the start-up call, so a changed one is sent at once. */
   const saveDeviceName = (value: string) => {
     if ((deviceName() ?? "") === value.trim()) return;
@@ -686,9 +688,12 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
     { id: "server" as const, label: "settings.group.server" as const, items: sections.filter((candidate) => candidate.group === "server") },
   ].filter((group) => group.items.length > 0);
   const normalizedQuery = normalizeSearchText(query);
+  /** Settings only the app has, and only one new enough. */
+  const offered = (term: string) => term === "downloads.pocket.mobile" ? pocketNetwork !== null
+    : term !== "downloads.pocket.lit" || pocketNetwork?.staysLit !== undefined;
   const searchHits = normalizedQuery
     ? sections.flatMap((candidate) => {
-        const matchedTerm = candidate.terms.find((term) => normalizeSearchText(t(term)).includes(normalizedQuery));
+        const matchedTerm = candidate.terms.find((term) => offered(term) && normalizeSearchText(t(term)).includes(normalizedQuery));
         const matchesSection = normalizeSearchText(t(candidate.title)).includes(normalizedQuery)
           || normalizeSearchText(t(candidate.text)).includes(normalizedQuery);
         return matchedTerm || matchesSection ? [{ section: candidate, term: matchedTerm }] : [];
@@ -782,6 +787,12 @@ export function SettingsPage({ build, restricted = false, settings, deviceStream
             }}
           />
         </SettingControl>
+        {pocketNetwork && <SettingControl title={t("downloads.pocket.mobile")} text={t("downloads.pocket.mobileHint")}>
+          <span className="switch"><input type="checkbox" role="switch" checked={pocketNetwork.mobileAllowed} onChange={(event) => allowMobileData(event.target.checked)}/><span/></span>
+        </SettingControl>}
+        {pocketNetwork?.staysLit !== undefined && <SettingControl title={t("downloads.pocket.lit")} text={t("downloads.pocket.litHint")}>
+          <span className="switch"><input type="checkbox" role="switch" checked={pocketNetwork.staysLit} onChange={(event) => keepDisplayLit(event.target.checked)}/><span/></span>
+        </SettingControl>}
       </section>}
       {section === "appearance" && <section className="panel settings-section appearance-section">
         <SettingControl title={t("settings.tileSize")} text={t("settings.tileSizeHint")}><select aria-label={t("settings.tileSize")} disabled={restricted} value={settings.tileSize} onChange={(event) => void onSave({ tileSize: event.target.value as AppSettings["tileSize"] })}>{tileSizes.map((size) => <option key={size.value} value={size.value}>{t(size.key)}</option>)}</select></SettingControl>

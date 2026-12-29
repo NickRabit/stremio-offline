@@ -1,5 +1,5 @@
 import { Film, FolderOpen, HardDrive, Star, StarOff } from "lucide-react";
-import { useState, type JSX } from "react";
+import { useState, type JSX, type ReactNode } from "react";
 import { Empty, LoadMore, ShapeToggle } from "./app-chrome";
 import { OverviewCard } from "./OverviewCard";
 import { FilterTabs } from "./FilterTabs";
@@ -36,13 +36,15 @@ export const favoriteKey = (item: FavoriteItem): string =>
 const itemTitle = (item: FavoriteItem): string =>
   item.kind === "library" ? item.label : item.kind === "catalog" ? item.name : item.title;
 
-export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleShape, onPlay, onOpenFolder, onOpenTitle, onOpenCatalog, onOpenRemote, onRemove, hasMore, loadingMore, onLoadMore, failed, onRetry }: {
+export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleShape, keep, onPlay, onOpenFolder, onOpenTitle, onOpenCatalog, onOpenRemote, onRemove, hasMore, loadingMore, onLoadMore, failed, onRetry }: {
   filter: FavoriteFilter;
   onFilter: (filter: FavoriteFilter) => void;
   items: FavoriteItem[];
   busy: boolean;
   shape: TileShape;
   onToggleShape: () => void;
+  /** The button a phone app offers to keep these titles in itself. */
+  keep?: ReactNode;
   onPlay: (item: FavoriteLibraryItem) => void;
   onOpenFolder: (item: FavoriteLibraryItem) => void;
   onOpenTitle: (item: FavoriteLibraryItem) => void;
@@ -75,6 +77,7 @@ export function FavoritesView({ filter, onFilter, items, busy, shape, onToggleSh
       <FilterTabs label={t("favorites.title")} value={filter} onChange={onFilter}
         tabs={FILTERS.map((entry) => ({ value: entry.value, label: t(entry.label) }))}/>
       <ShapeToggle shape={shape} onToggle={onToggleShape}/>
+      {keep}
     </div>
     {busy && !items.length
       ? <div className="loading">{t("common.loading")}</div>

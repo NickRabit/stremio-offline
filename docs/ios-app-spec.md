@@ -86,6 +86,7 @@ The web says what the bars should show through the message handler `stremioOffli
 | `language` | The person chose another language |
 | `frame` | The lit destination, the numbers beside downloads and following, the size of the interface |
 | `fold` | The top bar slid away or came back with the scrolling |
+| `unreachable` | A request found no server. The app asks for the server at once instead of at its next round, and offers what is in the device within a few seconds |
 | `cover` | A player, a dialog or a question lies over the page, so the bars give way |
 
 The app opens a page with `?open=…` when the web starts and with the event `stremio-offline-open` when it
@@ -138,6 +139,8 @@ From a short search on 2026-12-27. These are mostly reports of users, not our ow
   next, new in the device, and those of the account's lists that have something here. Titles
   that are not here stay visible in lists, greyed out, with *Get it when online*.
 - **Search** offline looks through the device and says so.
+- An account with a banner on Home has it without the server too, made of what is in the device: one slide for a film and
+  one for a show. It needs two titles with a wide picture.
 
 ### What travels with a film
 
@@ -168,10 +171,23 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   phone cuts the filling off. FFmpeg gives the same bytes for the same source, so a later request goes on in the
   middle: from the same process for three minutes after a cut, then from a new one that skips to that place.
   A playlist has no length to go by and starts again.
+- A file that does not name the language of its sound takes the one its source's listing names, as when it is played
+  from the server. Without that a film in the viewer's language would start with subtitles.
+- When the listing does not name it either, the copy takes what the viewer said about that sound on the server (`said`
+  on the track). Said in the app without a server, it is kept with the film in the device and not sent to the server.
 - The queue goes on without a window: when files come, and now and then when iOS allows a refresh, the app opens the
   account used last, takes them in and hands over what is next. It asks not to be put to sleep until that is done.
-- Films come over Wi-Fi only until mobile data are allowed under the list on the Downloads page. The system keeps the
+- Films come over Wi-Fi only until mobile data are allowed under the list on the Downloads page or in the *General* settings. The system keeps the
   permission a transfer started with, so a change starts the affected ones anew.
+- Some sites now and then hand out only the first minute or two of a film, with the length of the whole one in its
+  header. The server counts the pictures and the sound frames of an MP4 (`isExcerpt` in `probe.ts`) and passes such a
+  source over, for devices, the library and playback by rules alike. A film already in the phone is not looked at again.
+- The server looks at the chosen source before it hands it to the device, and a real size outside the rule's range
+  passes it over like a film the device cannot play. A playlist and a source that does not tell its size are not judged.
+  The title fails with *no matching source* after five unsuitable sources, or when none is left or the time runs out.
+- A switch in the *General* settings, off by default, keeps the display on while a film comes and the app is open. It
+  lets go two minutes after the last piece came. The Lock button always wins, and the transfer goes on anyway.
+- The size of a film on its way is what the transfer says. Until then it is the guess of the server, and one that turns out too small is not shown.
 - What was watched is written down with its time and sent through `POST /api/progress/offline` when the server answers.
   The device sends its clock too, and a clock that is off by a minute or more is corrected by the difference.
 - Removing a title deletes its whole folder. Every start also clears what no title owns. It works without a server too.
@@ -179,7 +195,9 @@ looks the same as online, with only the saved titles in it**, not a separate lis
 ### A library, not a list of downloads
 
 What is in the device is a library of its own, *In this device*, also with the server running. Downloads is only the
-queue: a finished title leaves it, and *Remove unfinished* leaves what is already saved.
+queue: a finished title leaves it, and *Remove unfinished* leaves what is already saved. *Remove watched* takes out, after
+one question, every saved title that was played to its end here or is marked as watched on the server. The app asks the
+server for the marks once more right before, so that a mark taken back keeps the film.
 
 - It is the first library in Library, a row on Home, an answer of the search and the first source on the page of a title
   that is here, so *Play* takes the copy in the device.
@@ -191,8 +209,9 @@ queue: a finished title leaves it, and *Remove unfinished* leaves what is alread
 - What was watched without a server is sent by itself once it answers. Nobody has to open anything, and a film that
   plays goes on.
 - When the server goes away while the app is open, *Watch offline* takes the place of the server's state in the top bar.
-  A change of the connection, such as airplane mode, is noticed at once, a server that fell silent within about half a
-  minute. The app does not switch by itself. A page that takes long to open offers it as well.
+  A change of the connection, such as airplane mode, is noticed at once. A page that finds no server tells the app, which
+  asks for the server itself, so *Watch offline* is there within a few seconds. An answer of a proxy without the server
+  behind it, or the sign-in page of a hotel, counts as no server and never signs anybody out. The app does not switch by itself. A page that takes long to open offers it as well.
 - A start opens the saved films by itself after two seconds without any answer. A server that did answer and is only
   slow gets ten seconds more, and then *Back to the server* is there at once.
 - Posters show a mark when the title is in the device (`HereMark`). A title is recognised by its catalogue id, and one
@@ -227,7 +246,7 @@ rules are chosen instead. A torrent has to
 be in the server's library first. A show from a catalogue is limited by the right to save to a device, as a film is.
 
 Only the account used last opens without a server, and child accounts cannot save, as before.
-Not in it yet: rules for Continue watching, Favourites and folders, trips, smaller copies, and removal
+Not in it yet: rules for folders, smaller copies, and removal
 after a right was taken away.
 
 ### The next episodes of a show
@@ -271,9 +290,80 @@ Every film of a list, and the next episodes of each of its shows. The switch is 
 - A film taken out by hand, and a show stopped by hand, do not come back while they stay on the list,
   also when the number of episodes or the rules change. Once watched, a title is no longer remembered. To have them
   again at once, stop the list and keep it anew.
+- The page asks for the list before it hands it to the app, so an account that may not save to a device is told at once.
 - When the list is stopped, deleted or no longer shared, what is ready stays as if it was saved by hand.
   Any other error or an answer without titles changes nothing.
 - The web shows it only when the app says it can do it (the event `stremio-offline-pocket-lists`).
+
+### Favourites and Continue watching
+
+They are lists with a fixed name, `favorites` and `resume`, in the same route, the same `lists.json` and by the same rules.
+What differs:
+
+- The answer has no name. The web names them in the language of the page.
+- Favourites are the stars of the catalogue, of the library and of media servers. Continue watching is its first five
+  titles, and a film there is wanted also when it was once watched to the end.
+- A title that appears more than once, also under another id, is one. A file bound to no title is left out.
+- When a media server did not answer, or not everything could be read, the answer says `partial`. The app then only adds.
+  What is missing does not go, and what was taken out by hand is not forgotten.
+
+### A trip
+
+A choice of titles packed once, for a number of hours and at most so many gigabytes, that goes as a whole after the
+return. There is one trip at a time for an account on a server. **Downloads** packs it, shows how much of it is here and removes it.
+
+What is offered:
+
+- `GET /api/device-trip?profile=` names what the account could take, in the order of worth: what it has begun, its
+  stars, then its own lists and the shared ones it pinned. A title appears once, under the first of them, with every id it goes by. Films already
+  watched are left out, except those begun once more. A show comes with its next released episodes, ten at the most.
+- Each film and episode says how many minutes it takes, when that is known. One the library has carries its path and its size.
+- The answer is bounded: 30 films, 12 shows, 5 lists. `partial` says that a media server did not answer. The page tells it, and nothing is
+  ever removed by this answer.
+- Not offered: home videos, titles no catalogue knows, and episodes before the place the account has got to.
+
+The choice is made on the page, not by the app:
+
+- The person says the hours and the gigabytes, and if they like the day of the return. The page goes through the titles from the top and ticks a
+  film, or up to three episodes of a show. When hours are left, it goes through the shows again for the rest of their episodes. It
+  skips what would not fit into the gigabytes and stops with the title that fills the hours.
+- The size of what is not in the library is a guess from its minutes and the chosen rules, and the page calls it one.
+  A title without known minutes counts as 100 minutes for a film and 45 for an episode, and the sum then says *about*.
+- Every title can be ticked or not, and of a show any number of episodes from the next one on. The sum changes at once. Two episodes in one file count to the gigabytes once. Once the person changed
+  the choice, other hours or gigabytes only change what the sum is compared with.
+- What is in the device already is marked, counts to the hours and not to the gigabytes, and is a part of the trip.
+
+Belonging to the trip and owning a title are two things:
+
+- The message `trip` brings `{ until?, bytes, items }`. Each item has its type, all its ids, season and episode, minutes and the same request as in `keep`.
+  `trip.json` of the account holds these items, not the ids of downloads: a download may be replaced, become a file of the library, or stand for
+  two episodes, and is still found by the ids or the path. A second message adds items and replaces the limit and the day.
+- `trip.json` is written before anything is queued. An item without a download is queued again when the app starts.
+- A title the trip fetched is marked with the owner `trip`. One that was here before keeps its owner and is only counted.
+- While the trip lasts nothing of it goes by itself. When a list or a show would let such a title go, or is stopped while the title is on its way,
+  the trip becomes its owner. When a list or a show wants a title the trip owns, it becomes the owner. Whoever asks for it by hand owns it for good.
+- A title taken out by hand leaves the trip, and the last one ends it.
+
+Fetching:
+
+- Titles come in the order of the page, a show from its first episode, by the usual rules for Wi-Fi, space and tries.
+- The limit counts the real sizes of what the trip owns and has not failed. A title whose size becomes known and does not fit is not fetched and says
+  *No longer fits into the trip*. The next one is tried at once. A size the server cannot tell counts when the file is here.
+- A lower limit than what is here already deletes nothing, and nothing more comes.
+
+What the card says:
+
+- How many of the titles are ready, their hours and their size. It opens into the list of them with the state of each and the reason of a failure.
+- *All titles are ready* needs at least one, and a ready file for every one of them.
+- *Ready for the trip* needs a day of return too, and an app that opens until the end of that day. That is read from its signing
+  profile, or for TestFlight counted as 90 days from the build. When the app stops opening sooner, or it is not known, the card says that instead.
+- After the day of the return it says that the trip is over. Nothing goes by itself. **Remove** takes out what the trip owns, also without the server, and never touches
+  what a list, a show or the person owns. **Keep** leaves what is ready as if saved by hand and drops the rest. Both end the trip.
+- The event `stremio-offline-pocket-trip` tells the page `null` or `{ until?, bytes, opensUntil?, items }`, each item with its state, reason, size and the id of its
+  download. A page that never hears it does not offer trips. An app with nothing in it offers one as well.
+- Without the server the card is there with everything but **Add**.
+
+Not in it: smaller copies made by the server, a day of departure, sharing a trip between devices.
 
 ## Getting content into the device
 
@@ -299,13 +389,8 @@ any device and the phone finds it when the app next runs. Opening the app checks
 
 ### 3. A trip
 
-*I leave on Friday, 9 hours, at most 40 GB.* The app offers a mix from Continue watching, next
-episodes and lists, shows hours and gigabytes, and lets the person change it. The server
-prepares smaller copies ahead, the phone asks iOS to download them on power and Wi-Fi.
-Show how many are ready and what still needs attention. Say **Ready for the trip** only
-when every chosen item passed the offline check and known access and build dates cover the
-return. The app asks for the return date for this check. If a date cannot be verified, it says which
-one. The trip can be removed whole after the return.
+*Nine hours, at most 40 GB.* The app offers a mix from Continue watching, Favourites and lists, shows hours and gigabytes, and lets the
+person change it. [How it works](#a-trip). Later the server could prepare smaller copies ahead.
 
 ### 4. From elsewhere
 
@@ -411,7 +496,7 @@ What is missing:
 
 | Need | Why |
 | --- | --- |
-| **An order that lasts.** Bound to the device, valid for days, surviving a restart of the server | Today's link lasts a day at most, lives in memory and belongs to one sign-in. A restart of the server ends it |
+| **An order that lasts.** Bound to the device, valid for days, not only for a day | Today's link lasts a day at most and belongs to one sign-in. A server that is shut down properly hands the open links to its next start (`device-tickets.ts`), one that is killed loses them and the film starts over |
 | **Preparation in advance**, one at a time, with progress, a size and an end | Today a conversion exists only while somebody watches |
 | **Everything of a title in one answer**: descriptions, pictures, segments, subtitles as files | The page has to work without another question |
 | **A stable representation** with a strong validator, length and range support | So that two halves of different files are never joined |

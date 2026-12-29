@@ -63,6 +63,8 @@ interface PlaybackHandoff {
   addonSubtitle: Subtitle | null;
   addonSubtitleIndex: number | null;
   subtitlesHidden: boolean;
+  /** The subtitles came by themselves, the viewer did not choose them. */
+  autoSubtitle: boolean;
 }
 
 type SubtitleHandoff = Pick<PlaybackHandoff, "addonSubtitle" | "addonSubtitleIndex">;
@@ -238,6 +240,9 @@ const isSessionGone = (value: unknown): boolean =>
  *  never heard of it. Either way the row has to be found again in a fresh list. */
 const sourceIdGone = (value: unknown): boolean =>
   value instanceof ApiError && (value.code === "RESOURCE_EXPIRED" || value.code === "RESOURCE_NOT_FOUND");
+
+/** How long the player asks whether the viewer understands a sound nothing names. */
+const SOUND_OFFER_MS = 15_000;
 
 /** A proxy in front of a server that is starting answers for it with one of these. */
 const serverUnreachable = (value: unknown): boolean => value instanceof ApiError
@@ -749,6 +754,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const [deviceDownloadBusy, setDeviceDownloadBusy] = useState(false);
   const [resumedFrom, setResumedFrom] = useState(0);
   const [seekKept, setSeekKept] = useState(false);
+  /** The sound whose offer went away, by itself or closed: once is enough for one film. */
+  const [soundOfferGone, setSoundOfferGone] = useState<string | null>(null);
+  const [soundBusy, setSoundBusy] = useState(false);
   const [subtitleText, setSubtitleText] = useState("");
   const [nativeSubtitles, setNativeSubtitles] = useState(false);
   const [pip, setPip] = useState(false);
@@ -882,6 +890,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const subtitleValue = session?.subtitleTrack !== null && session?.subtitleTrack !== undefined
     ? `embedded:${session.subtitleTrack}`
     : addonSubtitle ? `addon:${addonSubtitles.indexOf(addonSubtitle)}` : "off";
+  const playingSound = session && !session.online ? session.audioTracks[session.audioTrack] : undefined;
+  const soundUnnamed = Boolean(playingSound && !playingSound.language);
+  const soundKey = `${stream?.stableKey ?? stream?.sourceId ?? ""}:${session?.audioTrack ?? 0}`;
   const replaySubtitle = pickReplaySubtitle(addonSubtitles, subtitleLanguage, session?.audioTracks[session.audioTrack]?.language, secondSubtitleLanguage);
   const filterSubtitleMenu = subtitleMenuPreferredOnly && !allSubtitleLanguages;
   const keepsEmbeddedSubtitle = (track: Track) => {
@@ -1083,6 +1094,8 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     bindTracks();
     applySubtitleVisibilityRef.current = () => { syncTrackModes(); showActiveCues(); };
     video.textTracks.addEventListener("addtrack", bindTracks);
+    // A track taken away with a line on screen never says that the line ended.
+    video.textTracks.addEventListener("removetrack", showActiveCues);
     video.textTracks.addEventListener("change", bindTracks);
     video.addEventListener("loadedmetadata", bindTracks);
     document.addEventListener("fullscreenchange", updatePresentationMode);
@@ -1096,6 +1109,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       cancelAnimationFrame(fullscreenSync);
       applySubtitleVisibilityRef.current = null;
       video.textTracks.removeEventListener("addtrack", bindTracks);
+      video.textTracks.removeEventListener("removetrack", showActiveCues);
       video.textTracks.removeEventListener("change", bindTracks);
       video.removeEventListener("loadedmetadata", bindTracks);
       document.removeEventListener("fullscreenchange", updatePresentationMode);
@@ -1564,6 +1578,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       addonSubtitle: addonSubtitleRef.current,
       addonSubtitleIndex: addonSubtitleRef.current ? addonSubtitles.indexOf(addonSubtitleRef.current) : null,
       subtitlesHidden: viewerSubtitlesHiddenRef.current,
+      autoSubtitle: autoSubtitleRef.current,
     };
   };
 
@@ -1583,7 +1598,7 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     const handoffSubtitle = carriedSubtitle(handoff, addonSubtitles);
     onlineChoiceRef.current = {};
     // Track numbers of another source mean nothing in an online film: its own are picked by language.
-    autoSubtitleRef.current = !handoff || (stream?.kind === "online" && handoff.addonSubtitle === null) || (handoff.subtitleTrack === null && handoff.addonSubtitle === null);
+    autoSubtitleRef.current = !handoff || handoff.autoSubtitle || (stream?.kind === "online" && handoff.addonSubtitle === null) || (handoff.subtitleTrack === null && handoff.addonSubtitle === null);
     soundLimitedSessionRef.current = null;
     pendingSubtitleRef.current = handoff?.addonSubtitle && !handoffSubtitle && stream.sourceId
       ? { sourceId: stream.sourceId, addonSubtitle: handoff.addonSubtitle, addonSubtitleIndex: handoff.addonSubtitleIndex }
@@ -1622,7 +1637,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       }), from, limited: requested.limited };
     })().then((result) => {
       if (!result) return;
-      const { created, from, limited } = result;
+      const { created, limited } = result;
+      // The place may come from a longer version. At the very end this one would only count as seen.
+      const from = created.duration && result.from >= created.duration ? 0 : result.from;
+      if (!from) { intendedStartRef.current = 0; setResumedFrom(0); }
       if (disposed) { void api.stopPlayback(created.id).catch(() => undefined); return; }
       rememberSoundCapability(created.id, limited);
       if (sourceHandoffRef.current?.sourceId === stream.sourceId) sourceHandoffRef.current = null;
@@ -1637,12 +1655,19 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       if (from > 0 && created.mode === "direct") {
         // Only for the stream it was meant for: a conversion that replaced it starts at `from` already.
         const attached = attachSeqRef.current;
-        const move = () => { if (disposed || attached !== attachSeqRef.current) return; directStartRef.current = 0; video.currentTime = from; showTime(from); };
+        const move = () => {
+          if (disposed || attached !== attachSeqRef.current) return;
+          directStartRef.current = 0;
+          // The same for a session that did not know how long the film is.
+          const at = from < (video.duration || Infinity) ? from : 0;
+          if (!at) { intendedStartRef.current = 0; setResumedFrom(0); }
+          video.currentTime = at; showTime(at);
+        };
         if (video.readyState >= 1) move(); else video.addEventListener("loadedmetadata", move, { once: true });
       }
       // The server has chosen among the tracks the film carries; an addon fills the gap only
       // where the film left one, and by the same rule -- silence over understood dialogue.
-      if (!handoff && created.subtitleTrack === null && !created.sidecarUrl && !created.online) {
+      if (!handoff && created.subtitleTrack === null && !created.sidecarUrl && !created.online && !created.audioTracks[created.audioTrack]?.said) {
         if (subtitlePreferenceRef.current !== null) setAddonSubtitle(pickAddonSubtitle(
           addonSubtitles, subtitlePreferenceRef.current ?? subtitleLanguage,
           created.audioTracks[created.audioTrack]?.language, startUnderstoodRef.current, secondSubtitleLanguage,
@@ -2087,8 +2112,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     void seekTo(timeRef.current, true, !userPausedRef.current);
   };
 
-  /** Subtitles are read beside the conversion, so switching them leaves the picture alone. */
-  const changeSubtitle = async (subtitle: number | null) => {
+  /** Subtitles are read beside the conversion, so switching them leaves the picture alone. Ones picked by
+   *  themselves say nothing about the language the viewer wants next. */
+  const changeSubtitle = async (subtitle: number | null, picked: "viewer" | "itself" = "viewer") => {
     const id = sessionRef.current; if (!id) return;
     if (currentSessionRef.current?.online) {
       const language = subtitle === null ? undefined : currentSessionRef.current.subtitleTracks[subtitle]?.language;
@@ -2105,8 +2131,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     try {
       const next = await api.setTrack(id, { subtitle, time: timeRef.current });
       if (sessionRef.current !== next.id) return;
-      if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
-      onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
+      if (picked === "viewer") {
+        if (next.subtitleTrack !== null) subtitlePreferenceRef.current = next.subtitleTracks[next.subtitleTrack]?.language ?? subtitlePreferenceRef.current;
+        onPreferences?.({ audioLanguage: audioPreferenceRef.current, subtitleLanguage: subtitlePreferenceRef.current });
+      }
       // An answer that names another stream than the one attached since it left is older: that
       // stream's descriptor stays, or the player would judge the audio it plays (the channel cap
       // above all) by a retired one. An answer about the attached stream itself is adopted.
@@ -2134,7 +2162,9 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (session.online && !session.tracksKnown) return;
     // Late addon subtitles can only improve a choice the start made by itself: the language the
     // viewer reads before the second one, and never over dialogue they already understand.
-    const spoken = session.audioTracks[session.audioTrack]?.language;
+    const heard = session.audioTracks[session.audioTrack];
+    const spoken = heard?.language;
+    if (heard?.said) return;
     if (startUnderstoodRef.current && spoken === startUnderstoodRef.current) return;
     const preferred = languageCode(subtitlePreferenceRef.current ?? undefined);
     const second = secondSubtitleLanguage === "none" || languageCode(secondSubtitleLanguage) === preferred
@@ -2421,6 +2451,35 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
     if (first) { void chooseSubtitle(first); return; }
     setQuiet(false);
     if (!quietReveals) setSubtitlesHidden((value) => !value);
+  };
+
+  /** The viewer says whether they understand a sound nothing names. The subtitles that came by themselves are
+   *  then picked again as the start would pick them; the ones the viewer chose stay, and so does their language. */
+  const sayUnderstood = async (understood: boolean) => {
+    const id = sessionRef.current, before = currentSessionRef.current;
+    if (!id || before?.id !== id || soundBusy) return;
+    const audioTrack = before.audioTrack;
+    setSoundBusy(true);
+    // Answered in the settings: taking it back must not bring the question up again.
+    if (!understood) setSoundOfferGone(soundKey);
+    try {
+      await api.understoodSound(id, audioTrack, understood);
+      const held = currentSessionRef.current;
+      if (sessionRef.current !== id || held?.id !== id) return;
+      const audioTracks = held.audioTracks.map((track, index) => index === audioTrack ? { ...track, said: understood || undefined } : track);
+      setSession((current) => current?.id === id ? { ...current, audioTracks } : current);
+      if (held.audioTrack !== audioTrack || !autoSubtitleRef.current || subtitlePreferenceRef.current === null) return;
+      const { subtitleTrack } = pickOnlineTracks(audioTracks, audioTrack, held.subtitleTracks, {
+        understood: startUnderstoodRef.current, subtitles: subtitlePreferenceRef.current, secondSubtitles: secondSubtitleLanguage,
+        addonLanguages: addonSubtitles.flatMap((item) => item.lang ?? []),
+      });
+      setAddonSubtitle(subtitleTrack === null && !understood
+        ? pickAddonSubtitle(addonSubtitles, subtitlePreferenceRef.current, undefined, startUnderstoodRef.current, secondSubtitleLanguage) : null);
+      if (subtitleTrack !== held.subtitleTrack) await changeSubtitle(subtitleTrack, "itself");
+    } catch (value) {
+      report("ERROR", `Understood sound not saved: ${value instanceof Error ? value.message : String(value)}`, { ...context(), phase: "track" });
+      if (sessionRef.current === id) setError(describeError(value));
+    } finally { setSoundBusy(false); }
   };
 
   const chooseSubtitle = async (value: string) => {
@@ -3351,6 +3410,15 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
   const shownPausedRef = useRef(shownPaused);
   shownPausedRef.current = shownPaused;
 
+  // Only subtitles that came by themselves raise the question: whoever chose theirs has answered it.
+  const offersSound = soundUnnamed && !playingSound?.said && soundOfferGone !== soundKey && autoSubtitleRef.current
+    && subtitleValue !== "off" && !subtitlesOut && !resumedFrom && !seekKept && !buffering && !error;
+  useEffect(() => {
+    if (!offersSound) return;
+    const timer = setTimeout(() => setSoundOfferGone(soundKey), SOUND_OFFER_MS);
+    return () => clearTimeout(timer);
+  }, [offersSound, soundKey]);
+
   if (!open) return null;
   const waitingFor = party?.waitingFor ?? [];
   const partySays = !party ? "" : !partyAccount.connected ? t("party.reconnecting")
@@ -3530,6 +3598,10 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
       {subtitleText && styledDrawn !== styledTrack?.key && <div className="player-subtitles" aria-live="off"><SubtitleText text={subtitleText} style={subtitleStyleForSession}/></div>}
       {resumedFrom > 0 && <div className="player-resumed">{t("player.resumedAt", { time: fmt(resumedFrom) })}<button onClick={() => { setResumedFrom(0); void goTo(0); }}>{t("player.playFromStart")}</button></div>}
       {seekKept && !resumedFrom && !error && <div className="player-resumed" role="status">{t("player.seekRestored")}</div>}
+      {offersSound && <div className="player-resumed player-sound-offer" role="status"><span>{t("player.soundUnknown")}</span>
+        <button disabled={soundBusy} title={t("player.understandSoundNote")} onClick={() => void sayUnderstood(true)}>{t("player.soundUnderstood")}</button>
+        <button className="icon-button" aria-label={t("player.hideHint")} onClick={() => setSoundOfferGone(soundKey)}><X /></button>
+      </div>}
       {buffering && !error && <div className="player-buffer">{t("common.loading")}</div>}
       {error && <div className="player-error"><div>
         <p role="alert">{error}</p>
@@ -3706,6 +3778,18 @@ export function Player({ tvTitle = null, previousTitle, onPrevious: ownPrevious,
             <select aria-label={t("player.audioTrack")} value={session?.audioTrack ?? 0} onChange={(event) => void changeTrack({ audio: Number(event.target.value) })}>
               {session?.audioTracks.map((track) => <option key={track.index} value={track.index}>{trackLabel(track)}</option>)}
             </select>
+          </label>}
+          {soundUnnamed && <label className="player-sound-option">
+            <span className="switch">
+              <input type="checkbox" role="switch" aria-checked={Boolean(playingSound?.said)}
+                aria-label={t("player.understandSound")} aria-describedby="player-sound-understood-note"
+                checked={Boolean(playingSound?.said)} disabled={soundBusy}
+                onChange={(event) => void sayUnderstood(event.target.checked)}/><span/>
+            </span>
+            <span>
+              <strong>{t("player.understandSound")}</strong>
+              <small id="player-sound-understood-note">{t("player.understandSoundNote")}</small>
+            </span>
           </label>}
           <label className="player-sound-option" title={soundUnavailable ?? undefined}>
             <span className="switch">

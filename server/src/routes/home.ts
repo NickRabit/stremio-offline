@@ -35,7 +35,7 @@ import type { TitleFactsStore } from "../title-facts.js";
 import type { UserData, UserRecord } from "../users.js";
 import type { MetaItem } from "../types.js";
 import { asyncRoute, routeDisconnectSignal, viewerOf, type RouteContext } from "./context.js";
-import type { PersonalApi } from "./personal.js";
+import type { NamedTitle, PersonalApi } from "./personal.js";
 import { startedTitles } from "../started-titles.js";
 import { titleStatusKey } from "../title-status.js";
 
@@ -96,6 +96,8 @@ export interface HomeBuilder {
    *  remote proofs asserted, `requireAccess(req)` at the end). `undefined` for an id not in
    *  the visible order. With `remote: false` no media-server lookup runs at all. */
   row(req: express.Request, res: express.Response, id: HomeRowId, options: { remote: boolean }): Promise<HomeRow | undefined>;
+  /** What the account has begun, newest first, as `/api/resume` lists it and only what the catalogue knows. */
+  startedTitles(req: express.Request): Promise<{ items: NamedTitle[]; partial: boolean }>;
 }
 
 export interface HomeDeps extends RouteContext {
@@ -1403,6 +1405,19 @@ export function registerHomeRoutes(app: express.Application, deps: HomeDeps): Ho
   });
 
   const homeBuilder: HomeBuilder = {
+    startedTitles: async (req) => {
+      const { sources, partial, proof } = await resumeSources(req, false);
+      if (proof) remotePersonal.assertCardsCurrent(proof.authority, proof.cards);
+      const items = resumePage(sources, { limit: Number.POSITIVE_INFINITY }).items.flatMap((card): NamedTitle[] => {
+        const type = "type" in card ? card.type : undefined;
+        const identity = "identity" in card && card.identity ? card.identity
+          : card.kind === "resume-catalogue" && (type === "movie" || type === "series") ? { type, id: card.id } as const : undefined;
+        if (!identity) return [];
+        const named = withEpisodeNaming(card);
+        return [{ ...identity, name: (identity.type === "series" && named.series) || ("name" in card && card.name) || card.title, ...(card.poster ? { poster: card.poster } : {}) }];
+      });
+      return { items, partial };
+    },
     order: (req) => {
       const { arrangement, visible } = arrangementForRequest(req);
       return orderedHome(arrangement, visible);

@@ -1,6 +1,10 @@
 import type { ReactNode, Ref } from "react";
+import { drawing, holdPicture, isHeld } from "./held-pictures";
 import { remoteMosaicArtwork } from "./remote-artwork";
 import { hideBroken } from "./settings-ui";
+
+const Picture = ({ url }: { url: string }) =>
+  <img src={url} alt="" {...drawing(url)} onLoad={() => holdPicture(url)} onError={hideBroken}/>;
 
 /**
  * One library tile of the browse root. The library page and the remote library page both draw
@@ -20,16 +24,14 @@ export function LibraryTile({ name, meta, posters, mosaic, shape = "poster", pos
   containerRef?: Ref<HTMLElement>;
   onOpen: () => void;
 }) {
+  const fan = remoteMosaicArtwork(mosaic, shape), first = posters?.[0] || poster;
   return <article className={`browse-item library${unreachable ? " unreachable" : ""}`} data-path={path} ref={containerRef}>
     <button className="library-open" disabled={!enabled} onClick={onOpen}>
-      <span className="browse-art">{art ?? (mosaic
-        ? <>
-          {posters?.[0] || poster ? <img src={posters?.[0] ?? poster} alt="" loading="lazy" decoding="async" onError={hideBroken}/> : null}
-          <img src={remoteMosaicArtwork(mosaic, shape)} alt="" loading="lazy" decoding="async" onError={hideBroken}/>
-        </>
+      <span className="browse-art">{art ?? (fan
+        ? <>{first && !isHeld(fan) ? <Picture key="first" url={first}/> : null}<Picture key="fan" url={fan}/></>
         : (posters?.length ?? 0) > 1
-        ? <span className="library-preview-collage" aria-hidden="true">{posters?.map((url) => <img key={url} src={url} alt="" loading="lazy" decoding="async" onError={hideBroken}/>)}</span>
-        : posters?.[0] || poster ? <img src={posters?.[0] ?? poster} alt="" loading="lazy" decoding="async" onError={hideBroken}/> : fallback)}
+        ? <span className="library-preview-collage" aria-hidden="true">{posters?.map((url) => <Picture key={url} url={url}/>)}</span>
+        : first ? <Picture url={first}/> : fallback)}
         {count != null && <i className="browse-badge">{count}</i>}</span>
       <span className="library-copy"><strong>{name}</strong><small>{meta}</small></span>
       <span className="library-action">{action}</span>

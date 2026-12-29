@@ -50,7 +50,8 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
 
     func carry(_ id: String, _ request: URLRequest, resume: Bool) {
         let task: URLSessionDownloadTask
-        if resume, let data = resumeData.removeValue(forKey: id) {
+        if !resume { dropPart(id) }
+        if let data = resumeData.removeValue(forKey: id) {
             task = files.downloadTask(withResumeData: data)
         } else {
             task = files.downloadTask(with: request)
@@ -58,7 +59,6 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
         task.taskDescription = id
         tasks[id] = task
         discarded.remove(id)
-        if !resume { resumeData[id] = nil }
         task.resume()
     }
 
@@ -67,8 +67,7 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
         // The app may be put to sleep before the system says what it carries, so the known one is called off at once.
         let known = tasks.removeValue(forKey: id)
         known?.cancel()
-        // Only a transfer that is started and called off deletes the part the system keeps.
-        if let part = resumeData.removeValue(forKey: id) { files.downloadTask(withResumeData: part).cancel() }
+        dropPart(id)
         guard known == nil else { return }
         // The answer may come after the same title was handed over again.
         files.getAllTasks { [weak self] all in
@@ -76,6 +75,11 @@ final class BackgroundCarrier: NSObject, PocketCarrier {
                 all.filter { $0.taskDescription == id && $0.taskIdentifier != self?.tasks[id]?.taskIdentifier }.forEach { $0.cancel() }
             }
         }
+    }
+
+    /// Only a transfer that is started and called off deletes the part the system keeps.
+    private func dropPart(_ id: String) {
+        if let part = resumeData.removeValue(forKey: id) { files.downloadTask(withResumeData: part).cancel() }
     }
 
     private func title(of task: URLSessionTask) -> String? {

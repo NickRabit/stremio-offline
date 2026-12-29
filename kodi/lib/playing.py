@@ -188,6 +188,9 @@ def play(session, card, chosen, start=0, alive=None):
     if not opened:
         stay(session, alive)
         raise Refused()
+    # The place comes from a longer version. At the very end this one would only count as seen.
+    if start and start >= (opened.get("duration") or float("inf")):
+        start = 0
     log = None
     if target[0] == "remote":
         progress, log = {"title": card["name"]}, RemotePlay(target[1], target[2], remote.get("mediaSourceId"), start)

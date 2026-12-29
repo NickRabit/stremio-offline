@@ -248,6 +248,20 @@ class PlaybackControllerTest {
   }
 
   @Test
+  fun `a place kept from a longer version starts a shorter one from its beginning`() = runTest {
+    val api = FakeApi()
+    api.stored = ProgressDto(position = 1_800.0, duration = 3_600.0)
+    val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+
+    controller.start("src", "movie:tt12345", "It", path = null, resume = true)
+    runCurrent()
+
+    assertEquals(1_800.0, api.started[0].third, 0.001)
+    assertEquals(0.0, controller.state.value.target, 0.001)
+    assertEquals(0.0, controller.position, 0.001)
+  }
+
+  @Test
   fun `the descriptor chapters and playing facts reach the screen state`() = runTest {
     val api = FakeApi()
     val chapters = listOf(PlaybackChapterDto(0.0, 300.0, "Opening"))
@@ -2176,6 +2190,45 @@ class PlaybackControllerTest {
 
     assertEquals(SubtitleChoice.Addon("cs"), controller.state.value.subtitle)
     assertEquals(listOf<TrackChange>(TrackChange.Subtitle(null, 0.0)), api.tracks)
+  }
+
+  @Test
+  fun `a sound the viewer said they understand gets no addon subtitles, at the start or later`() = runTest {
+    for (said in listOf(false, true)) {
+      val api = FakeApi()
+      api.descriptor = PlaybackDescriptorDto(
+        id = "p1",
+        mode = "remux",
+        url = "start.m3u8",
+        offset = 0.0,
+        duration = 600.0,
+        playlist = true,
+        audioTracks = trackList("""[{"index":0,"codec":"aac","channels":2,"said":$said}]"""),
+        audioTrack = 0,
+      )
+      val czech = AddonSubtitleDto(subtitleId = "cs", lang = "cs", addonName = "OpenSubtitles")
+      val choices = listOf(null, TrackPreferences("en", null, subtitleOff = false), TrackPreferences("en", "cs", subtitleOff = false))
+      for ((late, choice) in listOf(false, true).flatMap { late -> choices.map { late to it } }) {
+        // What the viewer was reading is found at the start or not at all.
+        val expected = if (if (choice?.subtitle == null) said else late) SubtitleChoice.Off else SubtitleChoice.Addon("cs")
+        val controller = PlaybackController(api, backgroundScope, { 0L }, capabilities)
+        controller.start(
+          "src",
+          "file:a",
+          "A",
+          "a",
+          resume = false,
+          subtitles = if (late) emptyList() else listOf(czech),
+          audioPreference = "cs",
+          subtitlePreference = "cs",
+          trackChoice = choice,
+        )
+        runCurrent()
+        if (late) controller.offerSubtitles("file:a", listOf(czech))
+        runCurrent()
+        assertEquals("said $said, late $late, carried $choice", expected, controller.state.value.subtitle)
+      }
+    }
   }
 
   @Test

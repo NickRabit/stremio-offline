@@ -1,3 +1,4 @@
+import type { MediaInfo } from "./probe.js";
 import { sourceLanguages, sourceSize, titleLanguage as parseTitleLanguage } from "@stremio-offline/source-selection";
 import type { StreamItem } from "./types.js";
 
@@ -15,6 +16,16 @@ export function titleLanguage(value: unknown): string | undefined {
 
 export function streamLanguages(stream: StreamItem, titleLanguage?: string): string[] {
   return sourceLanguages(stream, titleLanguage);
+}
+
+/** Many files do not say what is spoken in them, while the listing they came from does. The first sound takes
+ *  its language, so that a film the viewer understands does not start with subtitles. */
+export function withListedSound<T extends MediaInfo | undefined>(info: T, stream: StreamItem): T {
+  if (!info?.audioTracks.length || info.audioTracks.some((track) => track.language)) return info;
+  const languages = streamLanguages(stream);
+  if (languages.length !== 1) return info;
+  const [first, ...others] = info.audioTracks;
+  return { ...info, audioTracks: [{ ...first!, language: languages[0] }, ...others] };
 }
 
 export function rankStreams(streams: StreamItem[], preferredLanguage: string, priority: Map<string, number>, titleLanguage?: string): StreamItem[] {

@@ -195,6 +195,12 @@ public struct ServerInfo: Equatable, Sendable {
         await readServer()
     }
 
+    /// A page that found no server does not wait for the next round. One question is on its way already after the first miss.
+    public func pageFoundNoServer(again: Duration = .seconds(3)) async {
+        guard !pocket, serverMisses == 0 else { return }
+        await watchServer(again: again)
+    }
+
     public func readServer() async {
         guard !readingServer else { return }
         readingServer = true
@@ -213,13 +219,15 @@ public struct ServerInfo: Equatable, Sendable {
             serverMisses = 0
             server = next
             if changed { again(false) } else { catchUp() }
-        } catch let error as ApiError where error.isAway {
+        } catch is CancellationError {
+        } catch {
+            // A proxy without the server behind it and the page of a hotel are no server either.
             serverMisses += 1
             if serverMisses >= 2 {
                 server = server.away(true)
                 lost()
             }
-        } catch {}
+        }
     }
 
     /// What was watched meanwhile goes to the server by itself. After an outage the rest is compared too.

@@ -32,13 +32,23 @@ struct Artwork<Empty: View>: View {
     let path: String?
     /// The longer side, in pixels.
     var side: CGFloat = 660
+    var fallback: String? = nil
     @ViewBuilder var empty: () -> Empty
     @Environment(Session.self) private var session
     @State private var shown: (path: String, picture: UIImage)?
 
+    private var candidates: [String] {
+        [path, fallback].compactMap { $0 }.reduce(into: []) { found, one in
+            if !found.contains(one) { found.append(one) }
+        }
+    }
+
     private var picture: UIImage? {
-        guard let path else { return nil }
-        return shown?.path == path ? shown?.picture : Pictures.shared.ready(path, side)
+        for one in candidates {
+            if let ready = Pictures.shared.ready(one, side) { return ready }
+        }
+        guard let shown, candidates.contains(shown.path) else { return nil }
+        return shown.picture
     }
 
     var body: some View {
@@ -46,14 +56,21 @@ struct Artwork<Empty: View>: View {
             if let picture { Image(uiImage: picture).resizable().scaledToFill() } else { empty() }
         }
         .clipped()
-        .task(id: path) {
-            guard let path, let found = await Pictures.shared.load(path, side, session.client) else { return }
-            shown = (path, found)
+        .task(id: candidates) {
+            guard let first = candidates.first else { shown = nil; return }
+            if shown?.path == first, shown?.picture != nil { return }
+            for one in candidates {
+                guard !Task.isCancelled, let found = await Pictures.shared.load(one, side, session.client) else { continue }
+                guard !Task.isCancelled else { return }
+                shown = (one, found)
+                return
+            }
+            shown = nil
         }
         .accessibilityHidden(true)
     }
 }
 
 extension Artwork where Empty == EmptyView {
-    init(path: String?, side: CGFloat = 660) { self.init(path: path, side: side) { EmptyView() } }
+    init(path: String?, side: CGFloat = 660, fallback: String? = nil) { self.init(path: path, side: side, fallback: fallback) { EmptyView() } }
 }

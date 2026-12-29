@@ -287,6 +287,10 @@ import XCTest
         await list.togglePin()
         XCTAssertTrue(list.pinned)
         XCTAssertNotNil(list.failure)
+        server.on("PUT /api/lists/l1/pin", ["error": "Too many pinned lists"], status: 403)
+        await list.togglePin()
+        XCTAssertEqual(list.failure, "Too many pinned lists")
+        XCTAssertTrue(list.pinned)
         server.on("PUT /api/lists/l1/pin", [:])
         await list.togglePin()
         XCTAssertFalse(list.pinned)
@@ -296,15 +300,22 @@ import XCTest
         XCTAssertTrue(list.grid.gone, "a list deleted meanwhile closes")
     }
 
-    func testAFailedListsRefreshSaysSoAndKeepsWhatItHad() async {
+    func testARefreshThatFailsKeepsTheListsAndAsksAgain() async {
         server.on("GET /api/lists", ["available": true, "lists": [["id": "l1", "name": "Mine", "own": true, "count": 1]]])
-        let page = ListsModel(client(server), english)
+        nonisolated(unsafe) var waits: [Double] = []
+        let page = ListsModel(client(server), english, pause: { waits.append($0) })
         await page.load()
         XCTAssertEqual(page.phase, .ready)
         server.on("GET /api/lists", ["error": "x"], status: 500)
         await page.load()
-        XCTAssertEqual(page.phase, .failed)
+        XCTAssertEqual(page.phase, .ready)
         XCTAssertEqual(page.own.map(\.name), ["Mine"])
+        XCTAssertEqual(waits, [3, 10, 30])
+        XCTAssertEqual(server.lines.filter { $0 == "GET /api/lists" }.count, 5)
+
+        server.on("GET /api/lists", ["error": "No lists"], status: 403)
+        await page.load()
+        XCTAssertEqual(page.phase, .failed)
     }
 
     // Our library
@@ -331,6 +342,23 @@ import XCTest
         XCTAssertEqual(single.cards.map(\.name), ["Only"])
         XCTAssertEqual(single.cards.first?.count, 4)
         XCTAssertEqual(single.cards.first?.way, .folder(Folder("", trail: ["Only"], library: "lib_9")))
+    }
+
+    func testServersSayTheyFailedToLoadWhenOnlyTheLocalLibrariesAnswered() async {
+        server.on("GET /api/library/browse", ["items": [["kind": "library", "name": "Films", "path": "lib_1", "libraryId": "lib_1", "fileCount": 12]]])
+        server.on("GET /api/remote-libraries", ["error": "x"], status: 500)
+        let page = LibraryModel(client(server), Account([:]), english)
+        await page.load()
+        XCTAssertEqual(page.phase, .ready)
+        XCTAssertEqual(page.cards.map(\.name), ["Films"])
+        XCTAssertTrue(page.serversFailed)
+        page.choose(.servers)
+        XCTAssertTrue(page.cards.isEmpty)
+
+        server.on("GET /api/remote-libraries", ["libraries": [["id": "s1", "name": "First", "provider": "emby"]]])
+        await page.load()
+        XCTAssertFalse(page.serversFailed)
+        XCTAssertEqual(page.cards.map(\.name), ["First"])
     }
 
     func testLibraryShowsLocalTilesWhileTheServersAreStillComing() async {
@@ -417,6 +445,14 @@ import XCTest
         XCTAssertNil(page.grid.cards.first?.poster)
         server.on("GET /api/library/browse", ["pending": true, "total": 1, "items": [["kind": "folder", "path": "A", "name": "A", "poster": "/a"]]])
         await until("poster") { page.grid.cards.first?.poster == "/a" }
+    }
+
+    func testAnAwayFolderKeepsWhatItSaysForTheRetry() async {
+        server.on("GET /api/library/browse", ["unreachable": true, "items": []])
+        let page = FolderModel(client(server), Folder("lib_1"), Account([:]), english)
+        await page.load().value
+        XCTAssertTrue(page.grid.unreachable)
+        XCTAssertEqual(page.emptyText, english("library_unreachable_title"))
     }
 
     // Media servers
@@ -589,8 +625,11 @@ import XCTest
         XCTAssertEqual(one, .file("A/One.mkv"))
         server.on("GET /api/library/browse", ["items": [["kind": "file", "path": "A/One.mkv"], ["kind": "file", "path": "A/Two.mkv"]]])
         let two = await Folder("A").onlyFile(client(server)), root = await Folder("").onlyFile(client(server))
-        XCTAssertNil(two)
+        XCTAssertEqual(two, .file("A"))
         XCTAssertNil(root)
+        server.on("GET /api/library/browse", ["items": [["kind": "file", "path": "A/One.mkv"], ["kind": "folder", "path": "A/Special"]]])
+        let mixed = await Folder("A").onlyFile(client(server))
+        XCTAssertNil(mixed)
     }
 
     func testAServerWithoutCataloguesShowsAnEmptyPage() async {

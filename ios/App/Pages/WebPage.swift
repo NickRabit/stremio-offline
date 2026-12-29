@@ -41,6 +41,10 @@ final class WebBrowser: NSObject, ObservableObject {
     private var watch: Task<Void, Never>?
     /// What of the web lies over the whole page.
     @Published private(set) var cover: Cover?
+    /// How much of the top left corner the buttons of an iPad window take.
+    @Published var windowButtons: CGFloat = 0 {
+        didSet { if windowButtons != oldValue { tellButtons() } }
+    }
 
     /// The address the pages come from: the server's, or this device's own.
     private let base: String
@@ -161,6 +165,10 @@ final class WebBrowser: NSObject, ObservableObject {
     }
 
     private func stays(_ url: URL) -> Bool { session.pocket ? PocketScheme.holds(url) : WebAddress.stays(url, base) }
+
+    private func tellButtons() {
+        webView.evaluateJavaScript("document.documentElement.style.setProperty(\"--window-buttons\", \"\(Int(windowButtons))px\")")
+    }
 
     /// A tap on the bars is a tap beside whatever menu the web has open.
     func closeMenus() {
@@ -284,7 +292,7 @@ final class WebBrowser: NSObject, ObservableObject {
             scheme?.closed = foreign
         }
         switch type {
-        case "pocket", "drop", "mobile", "keep", "next", "nextOff", "list", "listOff":
+        case "pocket", "drop", "mobile", "lit", "keep", "next", "nextOff", "list", "listOff", "trip", "tripOff":
             if foreign { return }
         default: break
         }
@@ -295,9 +303,14 @@ final class WebBrowser: NSObject, ObservableObject {
             tellPocket()
         case "drop":
             let ids = JSON(body["ids"]).items.compactMap(\.text)
-            session.keeper?.drop(ids, unfinished: body["unfinished"] as? Bool == true)
+            if body["watched"] as? Bool == true { Task { await session.keeper?.dropWatched(ids) } }
+            else { session.keeper?.drop(ids, unfinished: body["unfinished"] as? Bool == true) }
+        case "unreachable":
+            Task { await session.pageFoundNoServer() }
         case "mobile":
             session.keeper?.allowMobile(body["allowed"] as? Bool == true)
+        case "lit":
+            session.keeper?.stayLit(body["on"] as? Bool == true)
         case "keep":
             guard let keeper = session.keeper else { return }
             keeper.keep(JSON(body["titles"]).items)
@@ -309,6 +322,10 @@ final class WebBrowser: NSObject, ObservableObject {
             session.keeper?.keepList(JSON(body["list"]))
         case "listOff":
             if let id = body["id"] as? String { session.keeper?.dropList(id) }
+        case "trip":
+            session.keeper?.pack(JSON(body["trip"]))
+        case "tripOff":
+            session.keeper?.endTrip(keep: body["keep"] as? Bool == true)
         case "session":
             let account = body["account"] as? String
             let again = reported
@@ -353,7 +370,7 @@ final class WebBrowser: NSObject, ObservableObject {
     private func tellPocket() {
         guard !foreign, let keeper = session.keeper else { return }
         let words = withObservationTracking {
-            String(decoding: JSON.object(["titles": keeper.listed, "network": keeper.network, "shows": keeper.followed, "lists": keeper.keptLists]).data, as: UTF8.self)
+            String(decoding: JSON.object(["titles": keeper.listed, "network": keeper.network, "shows": keeper.followed, "lists": keeper.keptLists, "trip": keeper.tripTold]).data, as: UTF8.self)
         } onChange: { [weak self] in
             Task { @MainActor in
                 guard let self, !self.pocketWaits else { return }
@@ -365,7 +382,8 @@ final class WebBrowser: NSObject, ObservableObject {
         }
         webView.callAsyncJavaScript(
             """
-            const { titles, network, shows, lists } = JSON.parse(words);
+            const { titles, network, shows, lists, trip } = JSON.parse(words);
+            window.dispatchEvent(new CustomEvent("stremio-offline-pocket-trip", { detail: trip ?? null }));
             window.dispatchEvent(new CustomEvent("stremio-offline-pocket-lists", { detail: lists }));
             window.dispatchEvent(new CustomEvent("stremio-offline-pocket-next", { detail: shows }));
             window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail: network }));
@@ -490,6 +508,7 @@ extension WebBrowser: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         offline = false
         shown = true
+        if windowButtons > 0 { tellButtons() }
     }
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {

@@ -117,6 +117,12 @@ class ClientTest(unittest.TestCase):
             Client("http://127.0.0.1:1").status()
         self.assertEqual(caught.exception.status, 0)
 
+    def test_the_sign_in_page_of_a_hotel_is_not_our_server(self):
+        server = self.serve({"/api/auth/me": (401, {}, None)})
+        with self.assertRaises(ApiError) as caught:
+            Client(server.base).me()
+        self.assertEqual((caught.exception.status, caught.exception.key), (0, "not-the-app"))
+
     def test_person_calls_use_the_server_routes(self):
         client = Client("http://nas:8090")
         with mock.patch.object(client, "json", return_value={"id": 138}) as ask:

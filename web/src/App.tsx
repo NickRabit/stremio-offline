@@ -45,6 +45,7 @@ import { SeriesBulkDialog } from "./SeriesBulkDialog";
 import { FollowDialog, toEpisodes } from "./FollowDialog";
 import { FollowChip, followKey, TitleFollows, type FollowTitle } from "./title-follow";
 import { FollowingPage } from "./FollowingPage";
+import { KeepListButton } from "./KeepListDialog";
 import { ListsPage } from "./ListsPage";
 import { AddToListDialog, type AddToListTitle } from "./AddToListDialog";
 import { ResumeView } from "./ResumeView";
@@ -62,6 +63,7 @@ import { currentSubscription, meIdentity, pushRefreshPending, pushSupport, refre
 import { runtimeLabel } from "./runtime-format";
 import { addonNotices, canQueue, catalogAddonCounts, catalogPlaybackChoice, catalogSourceRows, filmHasNoSource, homeFallback, isLocalStream, isRemoteStream, LOCAL_SOURCE, noticeText, offeredStreams, pickDefaultStream, pickNextEpisodeStream, remoteFilterId, remoteSourceFilter, repickStream, sortRuleId, streamLanguages, visibleCatalogStreams, type StreamOrder, pendingAcrossSettle } from "./streams";
 import { deviceStreamSort, deviceStreamSortAway, effectiveStreamOrders, rememberDeviceStreamSort, rememberDeviceStreamSortAway } from "./device-stream-sort";
+import { FailedLibraries } from "./FailedLibraries";
 import { freshPrefetch, NEXT_PREFETCH_FRESH_MS } from "./next-prefetch";
 import { providerLabel, sourceSortLabel, SourceFilters, SourceRows, streamLabel } from "./source-rows";
 import { refreshNetwork, useNetworkAway } from "./network-place";
@@ -1656,7 +1658,7 @@ export function App() {
     onError: fail,
   });
   const {
-    browse, busy: browseBusy, failed: browseFailed, load: loadBrowse, refresh: refreshBrowse, retry: retryBrowse, location: browseLocation,
+    browse, busy: browseBusy, failed: browseFailed, load: loadBrowse, refresh: refreshBrowse, retry: retryBrowse, location: browseLocation, prime: primeBrowse,
   } = useLibraryBrowse({
     ready,
     active: view === "library",
@@ -2781,6 +2783,8 @@ export function App() {
     }, playerOpen || first ? 0 : 900);
     return () => clearTimeout(timer);
   }, [ready, view, playerOpen]);
+  const libraryShape = useRef(settings.libraryTileShape);
+  libraryShape.current = settings.libraryTileShape;
   // While the user is somewhere other than the library, idle time goes into the root listing
   // and the pictures it will draw, so the first visit finds them warm. Best-effort: the
   // ordinary request on entry stays the authoritative one, and a cancelled pass starts nothing.
@@ -2793,7 +2797,8 @@ export function App() {
       started = true;
       libraryPrewarmStarted.current = true;
       void api.browse({ path: "", limit: 20, prewarm: true })
-        .then((page) => preloadLibraryPosters(page.items, { signal: controller.signal }))
+        .then((page) => { if (!controller.signal.aborted) primeBrowse(page); return page; })
+        .then((page) => preloadLibraryPosters(page.items, { signal: controller.signal, shape: libraryShape.current }))
         .catch(() => undefined);
     });
     return () => { controller.abort(); cancelIdle(); if (!started) libraryPrewarmStarted.current = false; };
@@ -4255,28 +4260,20 @@ export function App() {
       return;
     }
     // A catalogue card opens the shared detail: the same body the libraries use, over this page.
-    if (card.kind === "resume-file" && card.identity) {
-      openCatalogueDetail({ type: card.identity.type, id: card.identity.id, name: card.title,
-        ...(card.poster ? { poster: card.poster } : {}),
-        ...(card.season != null && card.episode != null ? { season: card.season, episode: card.episode } : {}) });
-      return;
-    }
-    if (card.kind === "favorite") {
-      if (!card.title) return;
-      openCatalogueDetail({ type: card.title.type, id: card.title.id, name: card.label, ...(card.poster ? { poster: card.poster } : {}) });
-      return;
-    }
-    if (card.kind === "tonight") {
-      if (!card.title) return;
-      openCatalogueDetail({ type: card.title.type, id: card.title.id, name: card.label, ...(card.poster ? { poster: card.poster } : {}) });
-      return;
+    // Without a catalogue, as in a child's account or the phone without its server, the file opens in its library.
+    if (card.kind === "resume-file" && card.identity && openCatalogueDetail({ type: card.identity.type, id: card.identity.id, name: card.title,
+      ...(card.poster ? { poster: card.poster } : {}),
+      ...(card.season != null && card.episode != null ? { season: card.season, episode: card.episode } : {}) })) return;
+    if (card.kind === "favorite" || card.kind === "tonight") {
+      if (!card.title || openCatalogueDetail({ type: card.title.type, id: card.title.id, name: card.label, ...(card.poster ? { poster: card.poster } : {}) })) return;
+      if (card.itemKind === "folder") { revealInLibrary(card.path); return; }
     }
     if (card.kind === "episode") { openCatalogueDetail({ type: card.type, id: card.metaId, name: card.name, ...(card.poster ? { poster: card.poster } : {}), season: card.season, episode: card.episode }); return; }
     if (card.kind === "discovery") { openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}), ...(card.wide ? { background: card.wide } : {}) }); return; }
     if (card.kind === "confirm") { setSuggestionsOpen(true); return; }
     if (card.kind === "favorite-catalogue") { openCatalogueDetail({ type: card.type, id: card.id, name: card.name, ...(card.poster ? { poster: card.poster } : {}) }); return; }
-    if (card.kind === "completed" || card.kind === "recent" || card.kind === "resume-file") {
-      const slash = card.path.lastIndexOf("/");
+    if (card.kind === "completed" || card.kind === "recent" || card.kind === "resume-file" || card.kind === "favorite" || card.kind === "tonight") {
+      const numbers = card.kind === "favorite" || card.kind === "tonight" ? undefined : card;
       navigated.current = true;
       setMenuFor(null);
       setFromFavorites(false);
@@ -4286,9 +4283,9 @@ export function App() {
       openLocalDetail({
         kind: "file",
         path: card.path,
-        label: card.kind === "recent" ? card.label : card.title,
-        season: card.season ?? null,
-        episode: card.episode ?? null,
+        label: "label" in card ? card.label : card.title,
+        season: numbers?.season ?? null,
+        episode: numbers?.episode ?? null,
         size: 0,
         modified: "",
         ...(card.poster ? { poster: card.poster } : {}),
@@ -5450,6 +5447,9 @@ export function App() {
     : previousFile ? () => playAdjacent(previousFile) : undefined;
   const playerStreamKey = playingStream ? sourceIdentity(playingStream) : "none";
 
+  // Without the server there is nobody to say what the titles are.
+  const keepButton = (id: "favorites" | "resume", name: string) => pocket ? undefined
+    : <KeepListButton list={{ id, name }} icon profiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile}/>;
   return <ChildModeProvider child={child} catalogue={childCatalogue} pocket={pocket}>
   <LiveTvProvider account={session!.username} enabled={!restricted && !pocket}>
   <PartyProvider account={session!.username} child={child} enabled={!restricted && !pocket} onNotify={notify} onOpen={(own, source) => void openForParty(own, source)}>
@@ -5787,7 +5787,7 @@ export function App() {
               {Boolean(offered.length) && !sourceRows.length && !sourcesPending && !localSelected && !(hiddenTorrents && !addonFilter && !streamLanguage) && <div className="no-sources">{t("sources.noneMatchFilter", { count: offered.length })} <button className="link-button" onClick={() => { setStreamAddon(""); setStreamLanguage(""); }}>{t("sources.clearFilters")}</button></div>}
               {notices.map((notice) => <p className="notice" key={notice.sourceId}><b>{notice.addonName}</b> {noticeText(notice)}</p>)}
               {remoteDiscoveryError && <p className="notice" role="alert"><b>{t("mediaServer.remoteTitle")}</b> {remoteDiscoveryError} <button className="link-button" onClick={() => retryRemoteGroups()}>{t("home.retry")}</button></p>}
-              {remoteGroups.filter((group) => group.error).map((group) => <p className="notice" role="alert" key={group.libraryId}><b>{remoteProviderLabel(group.provider)} · {group.name}</b> {t("sources.remoteFailed")} <button className="link-button" onClick={() => retryRemoteLibrary(group.libraryId)}>{t("home.retry")}</button></p>)}
+              <FailedLibraries failed={remoteGroups.filter((group) => group.error)} retry={retryRemoteLibrary}/>
               {selectedStream?.kind === "torrent" && <p className="notice">{t("sources.torrentNotice")}</p>}
               <div className="source-footer"><div className="source-info"><Subtitles/> {t("sources.subtitleCount", { count: selectedLocalPath ? 0 : subtitles.length + (selectedStream?.subtitles?.length || 0) })}
                 {inspection && <> · <b>{t("sources.audioInFile")}</b> {inspection.audioTracks.length ? inspection.audioTracks.map((track, index) => <em className="lang-badge" key={index}>{label(track.language)}</em>) : "—"}
@@ -6120,10 +6120,10 @@ export function App() {
                     }}
                     art={<>
                       {item.mosaic
-                        ? <TileArt shape={settings.libraryTileShape} poster={remoteMosaicArtwork(item.mosaic, settings.libraryTileShape)} wide={item.poster ?? item.wide} fallback={<FolderOpen/>}/>
+                        ? <TileArt hold shape={settings.libraryTileShape} poster={remoteMosaicArtwork(item.mosaic, settings.libraryTileShape)} wide={item.poster ?? item.wide} fallback={<FolderOpen/>}/>
                         : (item.posters?.length ?? 0) > 1
-                          ? <PosterMosaic posters={item.posters ?? []} label={t("library.mosaicAlt", { count: item.posters?.length ?? 0 })}/>
-                          : <TileArt shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<FolderOpen/>}/>}
+                          ? <PosterMosaic hold posters={item.posters ?? []} label={t("library.mosaicAlt", { count: item.posters?.length ?? 0 })}/>
+                          : <TileArt hold shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<FolderOpen/>}/>}
                       <i className="browse-badge">{item.fileCount}</i>{item.favorite && <i className="fav-mark"><Star/></i>}
                       <HereMark path={item.path}/>
                     </>}
@@ -6155,15 +6155,15 @@ export function App() {
                 ? <LibraryItem key={item.path} dataPath={item.path} onOpen={() => { if (!selectionMode) openSeriesGroup(item); }}
                     art={<>
                       {item.posters.length > 1
-                        ? <PosterMosaic posters={item.posters} label={t("library.mosaicAlt", { count: item.posters.length })}/>
-                        : <TileArt shape={settings.libraryTileShape} poster={item.posters[0]} fallback={<Layers/>}/>}
+                        ? <PosterMosaic hold posters={item.posters} label={t("library.mosaicAlt", { count: item.posters.length })}/>
+                        : <TileArt hold shape={settings.libraryTileShape} poster={item.posters[0]} fallback={<Layers/>}/>}
                       <i className="browse-badge">{item.filmCount}</i>
                     </>}
                     title={item.name} meta={t("filmSeries.films", { count: item.filmCount })}
                     action={<><FolderOpen/> {t("library.openFolder")} <ChevronRight/></>}/>
                 : <LibraryItem key={item.path} focused={browseFocus === item.path} selected={selectedPaths.has(item.path)} dataPath={item.path}
                     onOpen={() => selectionMode ? toggleSelection(item.path) : openLocalDetail(item)}
-                    art={<><TileArt shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<Film/>}/>{item.favorite && <i className="fav-mark"><Star/></i>}
+                    art={<><TileArt hold shape={settings.libraryTileShape} poster={item.poster} wide={item.wide} fallback={<Film/>}/>{item.favorite && <i className="fav-mark"><Star/></i>}
                       <HereMark path={item.path}/>
                       {browseFocus === item.path && <i className="browse-focus-mark">{t("library.thisFile")}</i>}
                       {item.progress && <i className="resume-bar"><i style={{ width: `${Math.min(100, Math.round(item.progress.position / (item.progress.duration || 1) * 100))}%` }}/></i>}</>}
@@ -6209,12 +6209,12 @@ export function App() {
       </section>}
       {view === "resume" && <ResumeView
         filter={resumeFilter} onFilter={setResumeFilter}
-        items={resumeList.items} busy={resumeList.busy} shape={settings.resumeTileShape} onToggleShape={() => void toggleShape("resumeTileShape")} actions={resumeActions} resumePlays={settings.resumeOpen === "play"}
+        items={resumeList.items} busy={resumeList.busy} shape={settings.resumeTileShape} onToggleShape={() => void toggleShape("resumeTileShape")} keep={keepButton("resume", t("resume.title"))} actions={resumeActions} resumePlays={settings.resumeOpen === "play"}
         hasMore={resumeList.hasMore} loadingMore={resumeList.loadingMore}
         onLoadMore={() => void resumeList.loadMore()} failed={resumeList.failed} onRetry={() => void resumeList.refresh()}/>}
       {view === "favorites" && <FavoritesView
         filter={favoritesFilter} onFilter={setFavoritesFilter}
-        items={favoritesList.items} busy={favoritesList.busy} shape={settings.favoritesTileShape} onToggleShape={() => void toggleShape("favoritesTileShape")}
+        items={favoritesList.items} busy={favoritesList.busy} shape={settings.favoritesTileShape} onToggleShape={() => void toggleShape("favoritesTileShape")} keep={keepButton("favorites", t("favorites.title"))}
         onPlay={openFavorite} onOpenFolder={openFavorite} onOpenTitle={openFavoriteTitle}
         onOpenCatalog={(item: FavoriteCatalogItem) => openCatalogueDetail({ type: item.type, id: item.id, name: item.name, ...(item.poster ? { poster: item.poster } : {}) })}
         onOpenRemote={(item: FavoriteRemoteItem) => openRemoteCard(item)}
@@ -6222,7 +6222,7 @@ export function App() {
         hasMore={favoritesList.hasMore} loadingMore={favoritesList.loadingMore}
         onLoadMore={() => void favoritesList.loadMore()} failed={favoritesList.failed} onRetry={() => void favoritesList.refresh()}/>}
       {view === "lists" && <div {...underTitle}><ListsPage covered={Boolean(catalogueDetail)} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} shape={settings.listsTileShape} onToggleShape={() => void toggleShape("listsTileShape")} onOpenTitle={(item) => openCatalogueDetail(item)} onPinned={(id) => home.refresh([homeListRowId(id)])}/></div>}
-      {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown || pocket} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} userId={session!.id} refresh={loadDownloads} onError={fail} onOpenDevice={() => openDeviceLibrary()} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
+      {view === "downloads" && <Downloads jobs={downloads} known={downloadsKnown || pocket} failed={downloadsFailed} deviceTransfers={deviceTransfers} libraries={libraries} halt={queueHalt} queueWindow={queueWindow} speedLimitMbps={speedLimitMbps} admin={session!.role === "admin"} userId={session!.id} refresh={loadDownloads} onError={fail} onOpenDevice={() => openDeviceLibrary()} sourceProfiles={sourceProfiles} preferredProfileId={settings.downloadSourceProfile} onReveal={revealInLibrary} prefs={views.downloads} onPrefs={persistDownloadPrefs} onOpenSettings={() => { openSettingsSection("downloads"); requestView("settings"); }}/>}
       {view === "stats" && <LazyScreenBoundary><Suspense fallback={null}><StatsPanel.Screen key={statsReset} onError={fail}/></Suspense></LazyScreenBoundary>}
       {view === "following" && <div {...underTitle}><FollowingPage covered={Boolean(catalogueDetail)} read={followsRead} onRetry={() => { setFollowsRead("pending"); void loadFollows(); }} canRetain={session!.role === "admin"} follows={follows} newEpisodes={newEpisodes} libraries={libraries} shape={settings.followingTileShape} onToggleShape={() => void toggleShape("followingTileShape")} downloadSourceProfileId={settings.downloadSourceProfile} followSourceProfileId={settings.followSourceProfile} onRememberDownloadSourceProfile={rememberSourceProfile} onRememberFollowSourceProfile={rememberFollowSourceProfile} onChanged={applyFollowChange} onOpenSeries={openCatalogueDetail} onNotify={notify}/></div>}
       {view === "settings" && <LazyScreenBoundary><Suspense fallback={null}><SettingsPage.Screen build={buildInfo} restricted={restricted} settings={settings} deviceStreamSort={deviceSort} onDeviceStreamSort={changeDeviceSort} deviceStreamSortAway={deviceSortAway} onDeviceStreamSortAway={changeDeviceSortAway} search={searchState} onSearch={(next) => { if (!next.saveHistory || !next.recent.length) clearPendingRecord(); setSearchState(next); }} languages={languages} libraries={libraries} addons={addons} addonsMissing={catalogsKnown ? undefined : catalogsFailed ? "failed" : "loading"} onAddonsChanged={async () => { await refresh(); }} onSignInHere={(username) => setAddAccount({ username })} session={session!} onSession={setSession} sourceProfiles={sourceProfiles} onSourceProfilesChanged={reloadSourceRules} onAccountSettingsChanged={reloadSettings} onSave={saveSettings} onLibrariesChanged={refreshLibraries} onImported={async (backup, skipMissing) => {

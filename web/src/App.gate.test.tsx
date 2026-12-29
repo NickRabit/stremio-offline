@@ -54,7 +54,7 @@ beforeEach(() => {
     const path = new URL(String(input), "http://test").pathname;
     if (path === "/api/auth/me") {
       if (!meStatus) throw new TypeError("Failed to fetch");
-      return json(me, meStatus);
+      return json(meStatus === 401 ? { error: "Not signed in.", messageKey: "err.notSignedIn" } : me, meStatus);
     }
     asked[path] = (asked[path] ?? 0) + 1;
     if (asked[path]! <= (failing[path] ?? 0)) return json({ error: "x" }, 502);

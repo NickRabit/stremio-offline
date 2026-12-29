@@ -61,6 +61,7 @@ import androidx.tv.material3.Surface
 import androidx.tv.material3.Text
 import coil3.compose.AsyncImage
 import cz.stremiooffline.tv.R
+import cz.stremiooffline.tv.data.BrowseItem
 import cz.stremiooffline.tv.data.GlobalSearchCanonicalDto
 import cz.stremiooffline.tv.data.GlobalSearchClusterDto
 import cz.stremiooffline.tv.data.GlobalSearchMemberDto
@@ -77,6 +78,7 @@ import cz.stremiooffline.tv.ui.components.FocusButton
 import cz.stremiooffline.tv.ui.components.FocusButtonKind
 import cz.stremiooffline.tv.ui.components.PosterCard
 import cz.stremiooffline.tv.ui.components.gridFocusGroup
+import cz.stremiooffline.tv.ui.detail.DetailData
 import cz.stremiooffline.tv.ui.detail.RemoteDetailData
 import cz.stremiooffline.tv.ui.sessionImageLoader
 import cz.stremiooffline.tv.ui.theme.Tokens
@@ -96,6 +98,7 @@ internal fun GlobalSearchResults(
   onOpenCatalog: (CatalogDetailArgs) -> Unit,
   onOpenRemote: (RemoteDetailData) -> Unit,
   onOpenLibrary: (String) -> Unit,
+  onOpenDetail: (DetailData) -> Unit,
   onOpenPerson: (TitlePersonDto) -> Unit,
   imageUrl: (String?) -> String?,
   modifier: Modifier = Modifier,
@@ -196,6 +199,19 @@ internal fun GlobalSearchResults(
       "local" -> {
         val path = locator.key
         if (path == null) Toast.makeText(context, R.string.tv_global_search_open_failed, Toast.LENGTH_SHORT).show()
+        else if (locator.itemKind == "file") onOpenDetail(
+          DetailData.ofFile(
+            BrowseItem.File(
+              path = path,
+              label = member.title,
+              season = member.season,
+              episode = member.episode,
+              year = member.year?.toString(),
+              description = member.description,
+              poster = member.poster,
+            ),
+          ),
+        )
         else onOpenLibrary(path)
       }
       "remote" -> {

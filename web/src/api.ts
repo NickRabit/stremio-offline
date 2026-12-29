@@ -3,13 +3,14 @@ import type { MediaServerKindCapabilities } from "./media-server-kinds";
 import { noteServerVersion } from "./app-update";
 import { childRefuses, childSession } from "./child-policy";
 import type { SaveTarget } from "./save-target";
+import type { TripOffer } from "./trip";
 import type { StatsActivityPage, ActiveStream, ActivityItem, CalendarItem, UndatedCalendarItem, BulkDownloadOrigin, BulkPrepareResponse, ClientLogBundle, ClientLogSummary, Diagnostics, BuildInfo, AuthStatus, Avatar, StatsSummary, AccountRole, RoleRights, AdminRemoteLibrary, Addon, AddonDownloadSettings, AddonOrdersView, Capabilities, Catalog, CatalogSearchPollResult, CatalogSearchRequest, CatalogSearchSnapshot, DesktopRecoveryKey, DesktopRecoveryKeyStatus, DeviceList, Download, DownloadBulkAction, DownloadBulkResponse, DownloadRules, DownloadSelection, DownloadSnapshot, FavoriteFilter, FavoriteItem, FilmSeriesResponse, FollowDefaults, FollowEpisodeRow, FollowPreview, FollowStartMode, FollowView, Inspection, BrowseResult, IdentityPreview, IntroSegments, LibraryFolder, LibraryMatchResult, LibraryOp, LibraryOpsState, ListItemView, ListSort, ListSummary, MarkWatchedRequest, MediaServerConnection, MediaServerProvider, NewEpisode, PlexPin, PlexPinStatus, NotificationAdminView, NotificationKind, NotificationSettingsView, OnlineAccess, PairingApproved, PairingInspection, PairingStart, PersonFilmography, PersonHit, ProfileSelection, ProfilesAnswer, ProgressEntry, ProviderLibrary, PushSaveBody, RemoteBrowseMode, RemoteBrowseOrder, RemoteBrowseSort, RemoteDeletion, RemoteChangeRights, RemoteDeletionOutcome, RemoteMatches, RemoteMatchResult, RemotePlacement, RemoteHomeCard, RemoteItem, RemoteItemPage, RemoteItemState, RemoteItemType, RemoteLibrary, ResumeCard, ResumeFilter, UserViews, WatchlistEntry, WatchedTitleAnswer, TitleStatus, TitleStatusAnswer, GrantBrowse, LibraryEstimate, LibraryGrant, LibrarySummary, LibraryType, LibraryView, LiveAction, LiveResult, LiveTelevision, LiveTitle, PartyCommand, PartyListed, PartyPreview, PartyStatus, PartyTimeline, SplitPlan, Meta, PlaybackSession, PlaybackStatus, ScanState, SearchMemberPage, SearchPollResult, SearchPreferences, SearchResult, SearchSnapshot, SearchStartBody, SearchState, SearchableCatalog, SeasonRatings, SiteLink, SuggestionRow, Session, Settings, SettingsBackup, SettingsImportPreview, SettingsPatch, SettingsView, SourceProfile, AdminSourceProfile, Stream, Subtitle, TitleExtras, TrackerConnectStatus, TrackerOverview, Trailer, TvUpdateRequest, TwoFactorAppSetup, TwoFactorSetup, TwoFactorStatus, UserAccount, UserPermissions, UserRole, RenamePlanRow, SignInOutcome, SignInSummary, SignInPage, BanRule, AllowEntry, SignInRules, SignInLock, BanDuration, BackupSchedule, InstanceBackupStatus, RestorePreview, Unavailable, RemoteQualitySetting } from "./types";
 import type { HomeLayoutResponse, HomeResponse, HomeRowId } from "../../server/src/home";
 import { deviceName } from "./device-name";
 import { markSignedOut } from "./signed-out-notice";
 import { noteNetwork } from "./network-place";
 import { browserDrm, drmFor, offerOnline } from "./online-playback";
-import type { CatalogueKeepRequest, KeepRemote, KeepSource } from "./embedded";
+import { tellApp, type CatalogueKeepRequest, type KeepRemote, type KeepSource } from "./embedded";
 import { catalogueKeepRequest, keepInPocket, pocketTitles } from "./pocket";
 import { askDevice, deviceAnswers, deviceCopies, forDevice, inDevice, withoutServer } from "./device-library";
 
@@ -235,7 +236,10 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
       // An abort is a DOMException; a TypeError is the browser saying the server could not be
       // reached at all, in its own English ("Failed to fetch", "Load failed"), which nobody
       // should have to read.
-      if (error instanceof TypeError) throw new ApiError(t("api.unreachable"), 0, "NETWORK_ERROR");
+      if (error instanceof TypeError) {
+        tellApp({ type: "unreachable" });
+        throw new ApiError(t("api.unreachable"), 0, "NETWORK_ERROR");
+      }
       throw error;
     }
     const header = (name: string) =>
@@ -248,6 +252,12 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
         ? parsed as { error?: string; code?: string; messageKey?: string; vars?: Record<string, string | number>; category?: string; retry?: string; reference?: string }
         : {};
       if (response.status === 403 && body.messageKey === "err.notAllowed" && childSession()?.child) throw new ChildRefusedError();
+      if (response.status >= 502 && response.status <= 504 && !body.error) tellApp({ type: "unreachable" });
+      // The sign-in page of a hotel or a proxy says nothing about our session.
+      if (response.status === 401 && !body.error && !body.messageKey) {
+        tellApp({ type: "unreachable" });
+        throw new ApiError(t("api.badResponse"), 502, "BAD_RESPONSE");
+      }
       const retryAfter = Number(response.headers.get("retry-after"));
       const vars = response.status === 429 && Number.isFinite(retryAfter) && retryAfter > 0 && body.vars?.seconds === undefined
         ? { ...body.vars, seconds: retryAfter }
@@ -261,7 +271,13 @@ async function performRequest<T>(url: string, options?: RequestInit & { timeoutM
       return await response.json();
     } catch (error) {
       // A success that is not JSON is most often a proxy's sign-in page in front of the server.
-      if (error instanceof SyntaxError) throw new ApiError(t("api.badResponse"), response.status, "BAD_RESPONSE");
+      // Safari throws a DOMException of that name here, not a SyntaxError.
+      if ((error as Error | undefined)?.name === "SyntaxError") {
+        // Our server answers an address it does not know with the page of the application.
+        if (header("x-app-version")) throw new ApiError(t("api.olderServer"), 404, "OLDER_SERVER");
+        tellApp({ type: "unreachable" });
+        throw new ApiError(t("api.badResponse"), response.status, "BAD_RESPONSE");
+      }
       throw error;
     }
   } catch (error) {
@@ -428,6 +444,10 @@ export const api = {
     request<{ list: ListSummary; items: ListItemView[]; total: number }>(`/api/lists/${encodeURIComponent(id)}?${q({ offset, limit })}`),
   updateList: (id: string, patch: { name?: string; description?: string | null; sort?: ListSort; shares?: string[]; source?: null }) =>
     request<ListSummary>(`/api/lists/${encodeURIComponent(id)}`, { method: "PATCH", body: JSON.stringify(patch) }),
+  /** What the phone app will be told when it keeps this list. Refused for an account that may not save to a device. */
+  deviceList: (id: string) => request<unknown>(`/api/device-list/${encodeURIComponent(id)}`, { timeoutMs: 60_000 }),
+  /** What the account could take on a trip, the best first. It asks about many titles, so it takes its time. */
+  deviceTrip: (profile?: string, signal?: AbortSignal) => request<TripOffer>(`/api/device-trip${profile ? `?profile=${encodeURIComponent(profile)}` : ""}`, { timeoutMs: 90_000, signal }),
   deleteList: (id: string) => request<void>(`/api/lists/${encodeURIComponent(id)}`, { method: "DELETE" }),
   addToList: (id: string, item: {
     type: "movie" | "series"; id: string; name: string; year?: string; poster?: string;
@@ -659,6 +679,8 @@ export const api = {
     };
   },
   setTrack: (id: string, changes: { audio?: number; subtitle?: number | null; quality?: number | null; maxAudioChannels?: number | null; note?: true; time: number }) => request<PlaybackSession>(`/api/playback/${id}/track`, { method: "POST", body: JSON.stringify(changes), timeoutMs: PLAYBACK_RESTART_MS }),
+  understoodSound: (id: string, audioTrack: number, understood: boolean) =>
+    request<unknown>(`/api/playback/${id}/understood`, { method: "POST", body: JSON.stringify({ audioTrack, understood }) }),
   subtitleSync: (id: string, body: { subtitleId: string; lang?: string; audioTrack: number; label?: string }, signal?: AbortSignal) =>
     request<{ outcome: "shifted"; shift: number; stretch: number } | { outcome: "inStep" | "unsure" | "unsupported" }>(
       `/api/playback/${id}/subtitle-sync`, { method: "POST", body: JSON.stringify(body), signal, timeoutMs: 105_000 },

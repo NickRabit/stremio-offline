@@ -169,19 +169,46 @@ public final class ListsModel {
     private let client: Client
     private let texts: Texts
     private var turn = 0
-    public init(_ client: Client, _ texts: Texts) { (self.client, self.texts) = (client, texts) }
+    private let pause: @Sendable (Double) async throws -> Void
+    public init(_ client: Client, _ texts: Texts, pause: @escaping @Sendable (Double) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }) {
+        (self.client, self.texts, self.pause) = (client, texts, pause)
+    }
 
     public func load() async {
-        if phase != .ready { phase = .loading }
+        let refreshing = phase == .ready && (!own.isEmpty || !shared.isEmpty)
+        if !refreshing { phase = .loading }
         turn += 1
         let mine = turn
         do {
-            let answer = try await client.lists()
+            let answer: JSON
+            if refreshing {
+                guard let found = try await again() else { return }
+                answer = found
+            } else {
+                answer = try await client.lists()
+            }
             guard mine == turn else { return }
             let found = answer["lists"].items.compactMap { raw in Card(list: raw, texts).map { (raw["own"].isTrue, $0) } }
             stored = answer["available"].bool != false
             (own, shared, phase) = (found.filter(\.0).map(\.1), found.filter { !$0.0 }.map(\.1), .ready)
-        } catch { if mine == turn { phase = .failed } }
+        } catch is CancellationError {
+        } catch {
+            if mine == turn { phase = .failed }
+        }
+    }
+
+    private func again() async throws -> JSON? {
+        for wait in [0, 3, 10, 30] {
+            if wait > 0 { try await pause(Double(wait)) }
+            do {
+                return try await client.lists()
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as ApiError where [403, 404].contains(error.status) {
+                throw error
+            } catch {}
+        }
+        return nil
     }
 }
 
@@ -226,7 +253,7 @@ public final class ListModel {
         pinned.toggle()
         do { try await client.pin(list: id, pinned) } catch {
             pinned.toggle()
-            failure = texts("tv_err_generic")
+            failure = texts.failed(error, said: true)
         }
         pinning = false
     }

@@ -9,6 +9,12 @@ const folder = (path: string, poster?: string, posters?: string[]): BrowseItem =
 });
 
 describe("posterUrls", () => {
+  it("warms the composed picture a tile draws, in the shape it draws", () => {
+    const fan = "/api/library/mosaic?key=a&v=1";
+    const rows = [{ kind: "library", path: "l", posters: ["p1.jpg"], mosaic: fan }, { ...folder("a", undefined, ["p2.jpg"]), mosaic: fan }] as unknown as BrowseItem[];
+    expect(posterUrls(rows, 20, "wide")).toEqual([`${fan}&shape=poster`, `${fan}&shape=wide`]);
+  });
+
   it("selects at most twenty distinct pictures", () => {
     const items = Array.from({ length: 30 }, (_, index) => folder(`f${index}`, `p${index}.jpg`));
     const urls = posterUrls(items);

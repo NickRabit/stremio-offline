@@ -134,13 +134,13 @@ function useRemotePicture({ libraryId, parentId, enabled, generation }: PreviewK
 export function RemoteLibraryArt(props: PreviewKey & { target: TileRef; poster?: string }) {
   const { target, poster, ...key } = props;
   const fan = remoteMosaicArtwork(useRemotePicture(key, target, true), "poster");
-  return <TileArt shape="poster" poster={fan ?? poster} fallback={<HardDrive/>}/>;
+  return <TileArt hold shape="poster" poster={fan ?? poster} fallback={<HardDrive/>}/>;
 }
 
 /** The picture the listing already named. It is drawn at once, the way a local tile is;
  *  `loading="lazy"` on the image is what keeps an off-screen poster from being fetched. */
 export function RemoteTileArt(props: Parameters<typeof TileArt>[0]) {
-  return <TileArt {...props}/>;
+  return <TileArt hold {...props}/>;
 }
 
 /** A remote folder's picture: the fan of the films inside it, its own artwork, or the folder

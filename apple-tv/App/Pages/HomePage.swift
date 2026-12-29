@@ -198,9 +198,9 @@ private struct RowView: View {
             ForEach(row.cards) { card in
                 Group {
                     if row.isWide(card) {
-                        WideCard(name: card.name, picture: card.wide, caption: card.caption, roomy: roomy, progress: card.progress) { go(card) }
+                        WideCard(name: card.name, picture: card.wide, fallback: card.poster, caption: card.caption, roomy: roomy, progress: card.progress) { go(card) }
                     } else {
-                        PosterCard(name: card.name, picture: card.poster, caption: card.caption, roomy: roomy, progress: card.progress) { go(card) }
+                        PosterCard(name: card.name, picture: card.poster, fallback: card.wide, caption: card.caption, roomy: roomy, progress: card.progress) { go(card) }
                     }
                 }.focused($focus, equals: Spot(row: row.id, card: card.id))
             }

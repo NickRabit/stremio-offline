@@ -20,7 +20,7 @@ const SILENT_STARTS = 3;
 /** They describe files on the disk, which do not go back with the data. */
 const KEPT = new Set(["library-ops.json", "library-rename-intents", "remote-moves.json"]);
 /** Only of use to the server that wrote them. */
-const DROPPED = new Set(["library-scan.json", "playback-handover.json"]);
+const DROPPED = new Set(["library-scan.json", "playback-handover.json", "device-tickets.json"]);
 
 type Phase = "ready" | "out" | "in" | "started" | "undo-out" | "undo-in" | "done";
 export type RestoreOutcome = "restored" | "rolledBack" | "notStarted";

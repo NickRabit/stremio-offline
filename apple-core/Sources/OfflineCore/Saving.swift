@@ -50,6 +50,7 @@ final class SavingModel: ChoiceModel {
     private let account: Preferences
     private let done: (Done?) -> Void
     private let closed: () -> Void
+    private let busyChanged: (Bool) -> Void
     private var kind: String { subject.title.kind }
 
     // What the server knows
@@ -88,8 +89,8 @@ final class SavingModel: ChoiceModel {
     private var copy: SaveSubject.Copy?
     private var version: JSON?
 
-    init(_ client: Client, _ subject: SaveSubject, _ account: Preferences, _ texts: Texts, done: @escaping (Done?) -> Void, closed: @escaping () -> Void = {}) {
-        (self.client, self.subject, self.account, self.texts, self.done, self.closed) = (client, subject, account, texts, done, closed)
+    init(_ client: Client, _ subject: SaveSubject, _ account: Preferences, _ texts: Texts, done: @escaping (Done?) -> Void, closed: @escaping () -> Void = {}, busyChanged: @escaping (Bool) -> Void = { _ in }) {
+        (self.client, self.subject, self.account, self.texts, self.done, self.closed, self.busyChanged) = (client, subject, account, texts, done, closed, busyChanged)
         at = subject.title.isSeries ? .scope : subject.server == nil ? .one : .place
         opening = "source"
         copy = subject.title.isSeries ? nil : subject.copy
@@ -349,14 +350,17 @@ final class SavingModel: ChoiceModel {
     private func send(reporting: Bool = false, _ work: @escaping () async throws -> Done) {
         guard !busy else { return }
         (busy, failure) = (true, nil)
+        busyChanged(true)
         if reporting { closed() }
         Task {
             do {
                 let said = try await work()
                 busy = false
+                busyChanged(false)
                 done(said)
             } catch {
                 busy = false
+                busyChanged(false)
                 let why = texts.why(error) + (added > 0 ? " " + texts.count("series_bulk_partly_added", added) : "")
                 if reporting { done(Done(text: why, good: false)) }
                 else { failure = why }
@@ -507,7 +511,7 @@ final class SavingModel: ChoiceModel {
         let media = Self.media(copy), at = copy.item["type"].string == "episode"
         let title = at ? "\(media["title"].words) · S\(media["season"].int ?? 0) · E\(media["episode"].int ?? 0)" : media["title"].words
         let body = JSON.made(["title": .string(title), "sourceId": version["sourceId"], "media": media]).adding("target", library == Self.home(version) ? nil : ["libraryId": .string(library)])
-        send(reporting: true) { try await self.queue(body, version["sourceId"].words) }
+        send { try await self.queue(body, version["sourceId"].words) }
     }
 
     /// What a copied film or episode is, with the catalogue's id only when its server is sure of it.

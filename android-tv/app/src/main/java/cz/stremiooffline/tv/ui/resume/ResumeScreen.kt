@@ -138,44 +138,62 @@ fun ResumeRoute(
         state.loading -> ShimmerCards()
         state.error -> LoadError(onRetry = { viewModel.retry() })
         state.items.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+          if (state.partial) {
+            Text(
+              stringResource(R.string.media_server_personal_partial),
+              color = Tokens.Red,
+              fontSize = 11.sp,
+              maxLines = 1,
+            )
+          }
           Text(stringResource(filterEmptyTitle(state.filter)), color = Tokens.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
           Text(stringResource(filterEmptyText(state.filter)), color = Tokens.Muted, fontSize = 12.sp)
         }
         else -> BoxWithConstraints(Modifier.fillMaxSize()) {
           val columns = (((maxWidth.value + 18f) / 208f).toInt()).coerceAtLeast(1)
-          val grid = rememberLazyGridState()
-          SettleOnReturn(grid, restoreToken, selectedKey)
-          LazyVerticalGrid(
-            state = grid,
-            columns = GridCells.Fixed(columns),
-            modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
-            contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp),
-          ) {
-            itemsIndexed(state.items, key = { _, card -> card.key }) { index, card ->
-              val requester = remember(card.key) { FocusRequester() }
-              cardFocus[card.key] = requester
-              val label = cardLabel(card)?.let { stringResource(it) }
-              WideCard(
-                label = card.displayTitle,
-                imageUrl = card.wide?.let(api::url),
-                fallbackImageUrl = card.poster?.let(api::url),
-                progress = card.progressFraction,
-                completed = false,
-                caption = captionOf(card, label),
-                cardTag = resumeCardTag(card.key),
-                onClick = { openResume(card, onPlay, onOpenCatalog, onOpenRemote, onOpenDetail) },
-                modifier = Modifier
-                  .focusRequester(requester)
-                  .onFocusChanged {
-                    if (it.isFocused) {
-                      viewModel.selectedKey = card.key
-                      cardFocus[card.key] = requester
-                      if (index >= state.items.size - columns) viewModel.loadMore()
-                    }
-                  },
+          Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            if (state.partial) {
+              Text(
+                stringResource(R.string.media_server_personal_partial),
+                color = Tokens.Red,
+                fontSize = 11.sp,
+                maxLines = 1,
               )
+            }
+            val grid = rememberLazyGridState()
+            SettleOnReturn(grid, restoreToken, selectedKey)
+            LazyVerticalGrid(
+              state = grid,
+              columns = GridCells.Fixed(columns),
+              modifier = Modifier.focusRequester(gridFocus).gridFocusGroup(),
+              contentPadding = PaddingValues(start = CardRowInset, top = 10.dp, end = CardRowInset, bottom = 40.dp),
+              horizontalArrangement = Arrangement.spacedBy(18.dp),
+              verticalArrangement = Arrangement.spacedBy(18.dp),
+            ) {
+              itemsIndexed(state.items, key = { _, card -> card.key }) { index, card ->
+                val requester = remember(card.key) { FocusRequester() }
+                cardFocus[card.key] = requester
+                val label = cardLabel(card)?.let { stringResource(it) }
+                WideCard(
+                  label = card.displayTitle,
+                  imageUrl = card.wide?.let(api::url),
+                  fallbackImageUrl = card.poster?.let(api::url),
+                  progress = card.progressFraction,
+                  completed = false,
+                  caption = captionOf(card, label),
+                  cardTag = resumeCardTag(card.key),
+                  onClick = { openResume(card, onPlay, onOpenCatalog, onOpenRemote, onOpenDetail) },
+                  modifier = Modifier
+                    .focusRequester(requester)
+                    .onFocusChanged {
+                      if (it.isFocused) {
+                        viewModel.selectedKey = card.key
+                        cardFocus[card.key] = requester
+                        if (index >= state.items.size - columns) viewModel.loadMore()
+                      }
+                    },
+                )
+              }
             }
           }
         }

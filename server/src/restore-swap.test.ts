@@ -28,6 +28,7 @@ const TODAY: Record<string, string> = {
   "library-rename-intents/one.json": "today's rename",
   "library-scan.json": "today's scan",
   "playback-handover.json": "who is watching",
+  "device-tickets.json": "who is saving a film",
   "images/poster.jpg": "a cached picture",
   "app.log": "today's log",
   "state.json.bak": "an old copy",

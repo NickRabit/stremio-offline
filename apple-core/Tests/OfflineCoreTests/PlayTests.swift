@@ -5,7 +5,12 @@ import XCTest
     var happened: (EngineEvent) -> Void = { _ in }
     var log: [String] = []
     var takesSound = false
-    func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool) { sounds.append(sound); log.append("open \(url.path) \(Int(at)) \(playing)") }
+    var pictures: [Bool] = []
+    func open(_ url: URL, cookies: [HTTPCookie], at: Double, sound: Int?, playing: Bool, picture: Bool) {
+        sounds.append(sound)
+        pictures.append(picture)
+        log.append("open \(url.path) \(Int(at)) \(playing)")
+    }
     var sounds: [Int?] = []
     var licence: OnlineLicence?
     func open(online url: URL, cookies: [HTTPCookie], _ licence: OnlineLicence, at: Double, playing: Bool) { self.licence = licence; log.append("online \(url.path) \(Int(at)) \(playing)") }
@@ -61,6 +66,12 @@ private actor Waits {
     }
 
     // A phone holds the remote
+
+    func testAPlaceFromALongerVersionStartsAShorterOneFromItsBeginning() async {
+        _ = await player(start: 7000)
+        XCTAssertEqual(server.bodies("POST /api/playback").map { $0["time"].double }, [7000])
+        XCTAssertEqual(engine.log.first, "open /api/media/1 0 true")
+    }
 
     func testAPhoneSeesWhatPlays() async {
         let player = await player(start: 600, subtitles: [["subtitleId": "a1", "lang": "cs", "addonName": "Subs"]])
@@ -223,6 +234,163 @@ private actor Waits {
         XCTAssertEqual(server.bodies("POST /api/playback/p1/escalate").map { $0["time"] }, [600, 600])
         engine.happened(.unreadable)
         await until("given up") { player.trouble == .unreadable }
+    }
+
+    func testAStreamWhoseSoundRunsWithoutAPictureIsConvertedOnlyOnce() async {
+        let made = Self.stream(0).with("playing", ["videoCodec": "h264", "resolution": 1080])
+        let player = await player(made)
+        server.on("POST /api/playback/p1/escalate", made)
+        engine.happened(.unreadable)
+        await until("converted") { self.server.bodies("POST /api/playback/p1/escalate").count == 1 }
+        XCTAssertEqual(engine.log.count, 2)
+        engine.happened(.unreadable)
+        await until("given up") { player.trouble == .unreadable }
+        XCTAssertEqual(server.bodies("POST /api/playback/p1/escalate").count, 1)
+    }
+
+    func testAStreamTellsTheEngineWhetherTheServerSawAPicture() async {
+        _ = await player(Self.stream(0).with("playing", ["videoCodec": "h264", "resolution": 1080]))
+        XCTAssertEqual(engine.pictures.last, true)
+        _ = await player(Self.stream(0))
+        XCTAssertEqual(engine.pictures.last, false)
+    }
+
+    private func mediaPlayer() async -> PlayerModel {
+        for line in ["POST /api/progress", "POST /api/playback/p1/ping", "DELETE /api/playback/p1"] { server.on(line, ["ok": true]) }
+        server.on("POST /api/playback", Self.direct)
+        server.on("POST /api/remote-libraries/L/items/I/playing", ["ok": true])
+        server.on("PATCH /api/remote-libraries/L/items/I/state", ["ok": true])
+        let one = client(server)
+        let order = PlayOrder(source: Source(OfflineCoreTests.stream("s1"))!, start: 0, name: "Film", line: "", poster: nil, key: "movie:tt1", kind: "movie",
+                              videoId: nil, keeper: PlayKeeper(one, .item, server: ServerItem("L", "I", version: "V")), episode: nil)
+        let model = PlayerModel(one, engine, order, preferences: Preferences([:]), english, capabilities: [:])
+        await model.start()
+        return model
+    }
+
+    func testARestartTellsTheMediaServerToStopTheOldPlayAndStartANewOne() async {
+        let player = await mediaPlayer()
+        let playing = "POST /api/remote-libraries/L/items/I/playing"
+        engine.happened(.playing(true))
+        engine.happened(.time(100))
+        await until("first progress") { self.server.bodies(playing).contains { $0["event"].words == "progress" } }
+
+        server.on("POST /api/playback", Self.direct.with("id", "p2"))
+        await player.retry()
+        engine.happened(.time(200))
+        await until("retried") { self.server.bodies(playing).map { $0["event"].words }.suffix(2) == ["stop", "start"] }
+
+        server.on("POST /api/playback", Self.direct.with("id", "p3"))
+        engine.happened(.lost)
+        engine.happened(.time(300))
+        await until("recovered") { self.server.bodies(playing).filter { $0["event"].words == "start" }.count == 3 }
+
+        server.on("POST /api/playback/p3/escalate", Self.stream(0).with("id", "p3"))
+        await player.choose(.forced)
+        await until("forced conversion") { player.quality == .forced }
+        server.on("POST /api/playback", Self.direct.with("id", "p4"))
+        await player.choose(.original)
+        await until("new play") { self.server.bodies(playing).filter { $0["event"].words == "start" }.count == 4 }
+
+        let reports = server.bodies(playing)
+        XCTAssertEqual(reports.map { $0["event"].words }, ["start", "progress", "stop", "start", "stop", "start", "stop", "start"])
+        let starts = reports.filter { $0["event"].words == "start" }
+        let stops = reports.filter { $0["event"].words == "stop" }
+        XCTAssertEqual(Set(starts.compactMap { $0["playId"].string }).count, 4)
+        XCTAssertEqual(stops.compactMap { $0["playId"].string }, Array(starts.prefix(3).compactMap { $0["playId"].string }))
+    }
+
+    func testAStallIsReportedAsPausedWithoutChangingThePlayIntent() async {
+        let player = await mediaPlayer()
+        let playing = "POST /api/remote-libraries/L/items/I/playing"
+        engine.happened(.playing(true))
+        engine.happened(.time(100))
+        await until("playing") { self.server.bodies(playing).last { $0["event"].words == "progress" }?["paused"] == false }
+
+        engine.happened(.waiting(true))
+        engine.happened(.playing(false))
+        await until("paused during the stall") { self.server.bodies(playing).last { $0["event"].words == "progress" }?["paused"] == true }
+        XCTAssertTrue(player.wants)
+        XCTAssertTrue(player.isMeantToPlay)
+
+        engine.happened(.waiting(false))
+        engine.happened(.playing(true))
+        await until("playing again") { self.server.bodies(playing).last { $0["event"].words == "progress" }?["paused"] == false }
+        XCTAssertTrue(player.wants)
+        XCTAssertTrue(player.isMeantToPlay)
+    }
+
+    func testARealEndWritesTheLastPositionAndLeavesThePlaybackForTheWayBack() async {
+        let player = await player()
+        var left = false
+        player.leave = { left = true }
+        player.next = next
+        engine.happened(.playing(true))
+        engine.happened(.time(5990))
+        engine.happened(.ended)
+        let oldKey = player.order.key
+        await until("the end is written") { self.server.bodies("POST /api/progress").contains { $0["key"].words == oldKey && $0["position"] == 5990 } }
+        XCTAssertFalse(server.lines.contains("DELETE /api/playback/p1"))
+        XCTAssertFalse(left)
+        XCTAssertTrue(player.offersNext)
+        server.on("POST /api/playback", Self.direct.with("id", "p2"))
+        let following = PlayOrder(source: player.order.source, start: 0, name: "Next", line: "", poster: nil, key: "movie:tt2", kind: "movie", videoId: nil,
+                                  keeper: PlayKeeper(client(server), .title("movie:tt2", stableKey: nil, mediaSource: nil), server: nil), episode: nil)
+        await player.take(following)
+        XCTAssertEqual(engine.log.last, "open /api/media/1 0 true")
+        engine.happened(.time(1))
+        await player.close()
+        await settle()
+        XCTAssertEqual(server.bodies("POST /api/progress").filter { $0["key"].words == oldKey && $0["final"].isTrue }.count, 1, "closing writes it only once")
+        XCTAssertEqual(server.bodies("POST /api/progress").filter { $0["key"].words == "movie:tt2" && $0["final"].isTrue }.count, 1)
+    }
+
+    func testARefusedMoveEndsTheSubtitlesForTheReplayedSeconds() async {
+        server.on("GET /api/subtitle/b1", { _ in Reply(body: Data("WEBVTT\n\n01:35.000 --> 01:55.000\nHallo".utf8)) })
+        let player = await player(Self.stream(0), preferences: ["audioLanguage": "cs", "subtitleLanguage": "de", "secondSubtitleLanguage": "none"], subtitles: [["subtitleId": "a1", "lang": "ger"]])
+        engine.happened(.time(100))
+        server.on("POST /api/playback/p1/seek", ["error": "no"], status: 500)
+        player.seek(94)
+        await until("refused move") { player.notice == english("player_seek_restored") }
+        await until("replayed subtitles fetched") { self.server.lines.filter { $0.hasPrefix("GET /api/subtitle/b1") }.count == 1 }
+
+        engine.happened(.time(110))
+        server.on("POST /api/playback/p1/seek", Self.stream(0))
+        player.seek(105)
+        await until("moved again") { self.engine.log.filter { $0.hasPrefix("open ") }.count == 2 }
+        engine.happened(.time(106))
+        XCTAssertEqual(player.cue, "Hallo")
+    }
+
+    func testChangingToAnExpiredSourceLooksItUpOnceAndTriesAgain() async {
+        let player = await player()
+        engine.happened(.time(700))
+        func other(_ source: Source) -> PlayOrder {
+            PlayOrder(source: source, start: 700, name: "Film", line: "", poster: nil, key: player.order.key, kind: "movie", videoId: nil,
+                      keeper: PlayKeeper(client(server), .item, server: nil), episode: nil)
+        }
+        var asked = 0
+        player.renewed = { order, _, _ in asked += 1; return order.with(Source(OfflineCoreTests.stream("s2new"))!) }
+        server.on("POST /api/playback") { request in
+            let id = try JSON(data: request.httpBody!)["sourceId"].words
+            if id == "s2" { return Reply(status: 410, body: Data("{}".utf8)) }
+            if id == "s2new" { return Reply(body: Self.direct.with("id", "p2").with("url", "/api/media/2").data) }
+            return Reply(status: 500, body: Data("{}".utf8))
+        }
+        let changed = await player.change(to: other(Source(OfflineCoreTests.stream("s2"))!))
+        XCTAssertTrue(changed)
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(player.order.source.id, "s2new")
+        XCTAssertEqual(engine.log.last, "open /api/media/2 700 true")
+
+        asked = 0
+        player.renewed = { order, _, _ in asked += 1; return order.with(Source(OfflineCoreTests.stream("s4"))!) }
+        server.on("POST /api/playback", ["error": "expired"], status: 410)
+        let kept = await player.change(to: other(Source(OfflineCoreTests.stream("s3"))!))
+        XCTAssertFalse(kept)
+        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(player.order.source.id, "s2new")
+        XCTAssertEqual(engine.log.last, "open /api/media/2 700 true")
     }
 
     func testGoesOnWaitingForAServerThatIsBeingRestarted() async {
@@ -391,6 +559,17 @@ private actor Waits {
         XCTAssertEqual(known.subtitle, .off, "the film is in the language of the account")
         let off = await player(preferences: ["audioLanguage": "sk", "subtitleLanguage": "none"], subtitles: german)
         XCTAssertEqual(off.subtitle, .off)
+        let said = await player(Self.direct.with("audioTracks", [["index": 0, "codec": "aac", "said": true]]), preferences: ["audioLanguage": "sk", "subtitleLanguage": "de"], subtitles: german)
+        XCTAssertEqual(said.subtitle, .off, "the viewer said they understand it")
+        func moved(_ carried: [String: JSON]) async -> PlayerModel {
+            let player = PlayerModel(client(server), engine, said.order.with(start: 0, tracks: carried), preferences: Preferences(["audioLanguage": "sk", "subtitleLanguage": "de"]), english, capabilities: [:])
+            await player.start()
+            return player
+        }
+        let quiet = await moved(["audioLanguage": "cs"])
+        XCTAssertEqual(quiet.subtitle, .off, "sent from the web without subtitles")
+        let read = await moved(["audioLanguage": "cs", "subtitleLanguage": "de"])
+        XCTAssertEqual(read.subtitle, .addon("a1"), "the ones the viewer was reading stay")
     }
 
     func testSubtitlesOfAddonsJoinAFileOfOursLater() async {
