@@ -898,14 +898,15 @@ import XCTest
         let left = PagePlace(view: .favorites, title: .init(type: "movie", id: "tt1"))
         made.moved(to: left)
         await made.openPocket()
-        XCTAssertEqual(made.arrivingQuery, "?open=title&type=movie&id=tt1&under=home")
+        XCTAssertEqual(made.arrivingQuery, "?open=title&type=movie&id=tt1&under=favorites")
         guard let pocket = made.arriving else { return XCTFail("no device session") }
         made.arrived(pocket)
         made.moved(to: PagePlace(view: .home))
         made.moved(to: PagePlace(view: .home, title: .init(type: "movie", id: "tt1")))
 
         await made.leavePocket()
-        XCTAssertEqual(made.arrivingQuery, WebAddress.query(left), "the first place reports where it was opened")
+        XCTAssertEqual(made.arrivingQuery, "?open=title&type=movie&id=tt1&under=home",
+                       "the first place reports where it was opened and a later movement wins")
         guard let failed = made.arriving else { return XCTFail("no server session") }
         made.failed(failed)
 

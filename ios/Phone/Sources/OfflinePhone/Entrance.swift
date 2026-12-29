@@ -423,6 +423,7 @@ public protocol Choices {
 
     /// A server that is away hears about it on the next start, before anybody gets in.
     private func leave(_ client: Client, _ mine: Int) async {
+        if case .inside(let session) = place { session.cancelCopies() }
         place = .opening
         choices["pocket"] = nil
         choices["offline-by-hand"] = nil
@@ -707,6 +708,7 @@ public protocol Choices {
         wire(session, owner: owner)
         if account.raw["deviceCredential"].isNull { Task { try? await client.rememberDevice() } }
         place = .inside(session)
+        if !session.pocket { session.copyFavoritesAndLists() }
         arrivedByItself = false
         if !choseOfflineByHand(for: client, owner: owner) { choices["offline-by-hand"] = nil }
         resetCrossing(shown: .server, opens: session.keeper?.store.opens == true, manual: false)
@@ -716,6 +718,7 @@ public protocol Choices {
     private func wire(_ session: Session, owner: String) {
         session.again = { [weak self, weak session] _ in
             guard let self, let session, self.contains(session) else { return }
+            session.cancelCopies()
             if self.arriving === session {
                 self.dropArrival()
                 if session.againNeedsPage, self.pageHeld {
@@ -738,6 +741,7 @@ public protocol Choices {
         }
         session.ended = { [weak self, weak session] ending in
             guard let self, let session, self.contains(session) else { return }
+            session.cancelCopies()
             if self.arriving === session {
                 self.dropArrival()
                 return
@@ -747,6 +751,7 @@ public protocol Choices {
         }
         session.doubted = { [weak self, weak session] in
             guard let self, let session, self.contains(session) else { return }
+            session.cancelCopies()
             self.choices["pocket"] = nil
             // The coming page may only have had its cookie renewed. It is not shown before that is confirmed.
             if self.arriving === session { return }
@@ -784,6 +789,7 @@ public protocol Choices {
     }
 
     private func restart(_ session: Session) {
+        session.cancelCopies()
         let client = session.client
         server = (client.address.base, session.server)
         let mine = step()
@@ -894,6 +900,7 @@ public protocol Choices {
             if case .inside(let session) = self.place { return session }
             return nil
         }()
+        old?.cancelCopies()
         guard let old else {
             place = .inside(pocket)
             arrivedByItself = automatic
@@ -989,6 +996,7 @@ public protocol Choices {
         self.transition = nil
         place = .inside(session)
         texts = session.texts
+        if !session.pocket { session.copyFavoritesAndLists() }
         ignoreFirstPlace = arrivingPlace == nil
         if let arrivingPlace { lastPlace = arrivingPlace }
         movedSinceChange = false

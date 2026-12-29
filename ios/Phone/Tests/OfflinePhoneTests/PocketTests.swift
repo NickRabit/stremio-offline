@@ -356,6 +356,34 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(home("resume")[0]["series"], "Show")
     }
 
+    func testResumeReachesPastHomeAndFiltersBeforePaging() throws {
+        store.write("progress", [:])
+        for number in 1...24 {
+            let title = try film("Films/Film \(number).mp4", id: "movie\(number)")
+            store.change("progress") { rows in
+                rows.with(title.progressKey, ["updatedAt": .string(String(format: "2026-01-01T00:%02d:00.000Z", number)),
+                                               "position": 40, "duration": 100])
+            }
+        }
+        for (name, id) in [("Show One", "one"), ("Show Two", "two")] {
+            let title = try keep("\(name)/Season 1/S01E01.mp4",
+                                 [["kind": "folder", "path": .string(name), "name": .string(name),
+                                   "titleType": "series", "titleId": .string("series-\(id)")]],
+                                 ["season": 1, "episode": 1, "titleType": "series", "titleId": .string("series-\(id)")])
+            store.change("progress") { rows in
+                rows.with(title.progressKey, ["updatedAt": "2026-01-01T00:30:00.000Z", "position": 40, "duration": 100])
+            }
+        }
+
+        XCTAssertEqual(home("resume").count, 20)
+        XCTAssertEqual(read("/api/resume?limit=120")["items"].items.count, 26)
+        XCTAssertEqual(read("/api/resume?filter=series&skip=1&limit=1")["total"], 2)
+        XCTAssertEqual(read("/api/resume?filter=series&skip=1&limit=1")["items"].items.count, 1)
+        XCTAssertEqual(read("/api/resume?filter=movies&skip=23&limit=1")["items"].items[0]["identity"]["id"].string, "movie1",
+                       "the filter applies before skip and limit")
+        XCTAssertEqual(read("/api/resume?limit=999")["items"].items.count, 26)
+    }
+
     func testAnEpisodeOnHomeShowsItsOwnPicture() throws {
         var title = try episode("Show", 1, 1)
         title["about"] = ["meta": ["videos": [["season": 1, "episode": 1, "thumbnail": "/api/library/thumb?kept=x.still.jpg"]]]]

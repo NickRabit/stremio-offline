@@ -156,7 +156,13 @@ struct PocketPlaces {
         self.store = store
     }
 
-    func toDevice(_ place: PagePlace) -> PagePlace {
+    func toDevice(_ original: PagePlace) -> PagePlace {
+        let place: PagePlace
+        if original.view == .lists, let list = original.list, !PocketSnapshots.hasList(list, in: store) {
+            place = PagePlace(view: .lists)
+        } else {
+            place = original
+        }
         if let title = place.title {
             let ready = store.ready.filter {
                 guard let subject = $0.subject else { return false }
@@ -202,15 +208,14 @@ struct PocketPlaces {
             if let one = store.ready.first(where: { $0.path == path }) {
                 if let subject = one.subject {
                     let isEpisode = subject.type == "series" && one.season != nil && one.episode != nil
-                    return PagePlace(view: offline(place.view) ? place.view : .home,
-                                     title: .init(type: subject.type, id: subject.id,
-                                                  season: isEpisode ? one.season : nil,
-                                                  episode: isEpisode ? one.episode : nil))
+                    return fallback(place).with(title: .init(type: subject.type, id: subject.id,
+                                                            season: isEpisode ? one.season : nil,
+                                                            episode: isEpisode ? one.episode : nil))
                 }
-                return PagePlace(view: offline(place.view) ? place.view : .home, file: path)
+                return fallback(place).with(file: path)
             }
             if marked {
-                return PagePlace(view: offline(place.view) ? place.view : .home, file: path)
+                return fallback(place).with(file: path)
             }
             return fallback(place)
         }
@@ -223,12 +228,12 @@ struct PocketPlaces {
                     title.trail.contains { $0["path"].text == path }
             }
             if marked || present {
-                return PagePlace(view: offline(place.view) ? place.view : .home, folder: path)
+                return fallback(place).with(folder: path)
             }
             return fallback(place)
         }
 
-        return offline(place.view) ? PagePlace(view: place.view, list: place.list, filter: place.filter) : PagePlace(view: .home)
+        return fallback(place)
     }
 
     func toServer(_ place: PagePlace) -> PagePlace {
@@ -253,10 +258,10 @@ struct PocketPlaces {
     }
 
     private func fallback(_ place: PagePlace) -> PagePlace {
-        offline(place.view) ? PagePlace(view: place.view) : PagePlace(view: .home)
+        offline(place.view) ? PagePlace(view: place.view, list: place.list, filter: place.filter) : PagePlace(view: .home)
     }
 
-    private func offline(_ view: Page) -> Bool { [.home, .library, .downloads].contains(view) }
+    private func offline(_ view: Page) -> Bool { [.home, .library, .resume, .favorites, .lists, .downloads].contains(view) }
 
     private func plain(_ path: String) -> String {
         guard path == PocketShelf.mark || path.hasPrefix(PocketShelf.mark + "/") else { return path }
@@ -274,5 +279,13 @@ struct PocketPlaces {
 private extension PagePlace {
     func with(title: Title) -> PagePlace {
         PagePlace(view: view, list: list, filter: filter, title: title)
+    }
+
+    func with(file: String) -> PagePlace {
+        PagePlace(view: view, list: list, filter: filter, file: file)
+    }
+
+    func with(folder: String) -> PagePlace {
+        PagePlace(view: view, list: list, filter: filter, folder: folder)
     }
 }

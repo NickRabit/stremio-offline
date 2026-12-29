@@ -499,6 +499,24 @@ favourite, a list, a status. When the server answers, they are sent together.
 
 - The app draws its first page from its own data within two seconds, whatever the network does.
   The server is asked behind it.
+- Continue watching, Favourites and Lists stay in the pocket. Continue watching reaches
+  past the 20 cards on Home, with the same film and series filters and paging as the server.
+  Favourites and lists show what the pages draw, and each title that is here says which file
+  or show folder to open. A title that is not here keeps its place and shows the usual placeholder.
+- A list opens only when its items were copied. Otherwise the place falls back to Lists. Lists
+  are read-only in the pocket. The side bar puts Continue watching, Favourites and Lists after
+  Library, and More contains them. A child account keeps the server's child pages and gains
+  only Downloads; it does not get Lists.
+- The device copies Favourites and Lists after the same account has been confirmed at sign-in,
+  at start, or on a return to the server. It does this behind the page and at most once every
+  15 minutes. It reads complete pages, keeps at most 2,000 favourites and 1,000 items of each
+  list, and replaces a copy only when the new copy is complete. A list whose items could not
+  be read keeps its former items.
+- A copy keeps only the fields those pages draw. It never keeps a source address, headers,
+  tokens, or an image address that needs a secret. A poster is kept only when its picture is
+  already in the device. A child account may have its Favourites copied when the server allows
+  them, but never Lists. A lost session keeps the copies, a missing right to Lists removes
+  that copy, and removing the account's device data or replacing the account removes both.
 - *Offline* is a quiet line, not an error. It tells *no network* from *the server does not answer*.
 - Two addresses, at home and away, each signed in to once. The app tries both, and makes sure it
   talks to its own server before it sends anything secret: not to the sign-in page of a hotel, and
