@@ -13,9 +13,11 @@ const rows = (count: number, from = 0): TmdbSeasonStill[] => Array.from({ length
   ({ episode: index + 1, airDate: day(from + index).slice(0, 10), still: `https://image.tmdb.org/t/p/original/s${from + index}.jpg` }));
 const address = (season: number, episode: number) => `https://episodes.metahub.space/tt100/${season}/${episode}/w780.jpg`;
 
-test("an episode of the same season gets its picture, dated or not", () => {
+test("an episode of the same season gets its picture", () => {
   assert.match(matchEpisodeStill(listed(3), 2, 2, rows(3))!, /s1\.jpg$/);
-  assert.match(matchEpisodeStill(listed(3).map(({ released: _, ...video }) => video), 2, 3, rows(3))!, /s2\.jpg$/);
+  const one = listed(3).map((video) => video.episode === 3 ? { ...video, released: undefined } : video);
+  assert.match(matchEpisodeStill(one, 2, 3, rows(3))!, /s2\.jpg$/, "the dates around it say it is the same season");
+  assert.equal(matchEpisodeStill(listed(3).map((video) => ({ ...video, released: undefined })), 2, 3, rows(3)), undefined, "equal counts alone say nothing");
   assert.equal(matchEpisodeStill(listed(3), 2, 2, rows(3).map(({ still: _, ...row }) => row)), undefined);
   assert.equal(matchEpisodeStill(listed(3), 2, 9, rows(3)), undefined);
 });
@@ -27,6 +29,29 @@ test("a show divided into seasons another way never shows a picture of another e
   assert.match(matchEpisodeStill(listed(6), 2, 2, rows(4))!, /s1\.jpg$/, "a season TMDB knows only a part of");
   const undated = listed(6).map(({ released: _, ...video }) => video);
   assert.equal(matchEpisodeStill(undated, 2, 2, rows(4)), undefined, "nothing confirms the number");
+});
+
+test("specials need their own date, the number is never enough", () => {
+  const special = (released?: string) => [{ season: 0, episode: 1, released }];
+  const told = (airDate: string | null) => [{ episode: 1, airDate, still: "https://image.tmdb.org/t/p/original/s.jpg" }];
+  assert.equal(matchEpisodeStill(special("2010-05-01"), 0, 1, told(null)), undefined);
+  assert.equal(matchEpisodeStill(special(), 0, 1, told("2010-05-01")), undefined);
+  assert.equal(matchEpisodeStill(special("2010-05-01"), 0, 1, told("2015-05-01")), undefined);
+  assert.ok(matchEpisodeStill(special("2010-05-01"), 0, 1, told("2010-05-02")));
+});
+
+test("a daily season moved by one day is another numbering, one released at once is not", () => {
+  const videos = (dates: string[]) => dates.map((released, index) => ({ season: 2, episode: index + 1, released }));
+  const told = (dates: string[]) => dates.map((airDate, index) => ({ episode: index + 1, airDate, still: `s${index + 1}` }));
+  const days = [1, 2, 3, 4, 5, 6].map((number) => `2024-03-0${number}`);
+  assert.equal(matchEpisodeStill(videos(days.slice(0, 5)), 2, 2, told(days.slice(1))), undefined);
+  assert.equal(matchEpisodeStill(videos(days.slice(0, 5)), 2, 2, told(days.slice(0, 5))), "s2");
+  const drop = Array.from({ length: 4 }, () => "2024-03-01");
+  assert.equal(matchEpisodeStill(videos(drop), 2, 3, told(drop.map(() => "2024-03-02"))), "s3");
+});
+
+test("an episode listed twice is left alone", () => {
+  assert.equal(matchEpisodeStill([...listed(3), listed(3)[1]!], 2, 2, rows(3)), undefined);
 });
 
 test("episodes that aired day after day are not told apart by their date", () => {

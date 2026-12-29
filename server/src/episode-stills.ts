@@ -13,31 +13,35 @@ const dayOf = (value: unknown): number | undefined => {
   const at = typeof value === "string" ? Date.parse(`${value.slice(0, 10)}T00:00:00.000Z`) : NaN;
   return Number.isFinite(at) ? at : undefined;
 };
-const near = (left: number, right: number) => Math.abs(left - right) <= TOLERANCE_MS;
+const apart = (left: number | undefined, right: number | undefined) =>
+  left === undefined || right === undefined ? undefined : Math.abs(left - right);
 
 /**
  * TMDB's picture of one episode, or nothing where it may be another one's: the two databases
- * divide some shows into seasons differently. It counts when both list the same season, or when
- * the number and the air date agree and no other episode aired around that day.
+ * divide some shows into seasons differently, and specials they number each in their own way.
+ * It counts when both list the same season and its dates say so, or when the number and the air
+ * date agree and no other episode aired around that day.
  */
 export function matchEpisodeStill(videos: Listed, season: number, episode: number, rows: readonly TmdbSeasonStill[]): string | undefined {
   const row = rows.find((candidate) => candidate.episode === episode);
-  if (!row?.still) return undefined;
   const listed = videos.filter((video) => video.season === season && typeof video.episode === "number");
-  const numbers = new Set(listed.map((video) => video.episode));
-  const sameSeason = numbers.size === listed.length && numbers.size === rows.length && rows.every((candidate) => numbers.has(candidate.episode))
-    && listed.every((video) => {
-      const here = dayOf(video.released), there = dayOf(rows.find((candidate) => candidate.episode === video.episode)?.airDate);
-      return here === undefined || there === undefined || near(here, there);
-    });
+  const asked = listed.filter((video) => video.episode === episode);
+  if (!row?.still || asked.length !== 1) return undefined;
+  const aired = dayOf(asked[0]!.released);
+  const gap = apart(aired, dayOf(row.airDate));
+  const others = rows.filter((candidate) => candidate !== row).map((candidate) => apart(aired, dayOf(candidate.airDate)) ?? Infinity);
+  // A daily show whose numbers are moved by one is still within the tolerance; the day itself tells.
+  if (gap !== undefined && (gap > TOLERANCE_MS || others.some((other) => other < gap))) return undefined;
+
+  const byNumber = new Map(rows.map((candidate) => [candidate.episode, candidate]));
+  const gaps = listed.map((video) => apart(dayOf(video.released), dayOf(byNumber.get(video.episode as number)?.airDate)));
+  const sameSeason = season > 0 && byNumber.size === rows.length && listed.length === rows.length
+    && new Set(listed.map((video) => video.episode)).size === rows.length
+    && listed.every((video) => byNumber.has(video.episode as number))
+    && gaps.every((each) => each === undefined || each <= TOLERANCE_MS)
+    && gaps.filter((each) => each !== undefined).length * 2 >= rows.length;
   if (sameSeason) return row.still;
-  const aired = dayOf(listed.find((video) => video.episode === episode)?.released), told = dayOf(row.airDate);
-  if (aired === undefined || told === undefined || !near(aired, told)) return undefined;
-  const others = rows.some((candidate) => {
-    const day = dayOf(candidate.airDate);
-    return candidate.episode !== episode && day !== undefined && near(day, aired);
-  });
-  return others ? undefined : row.still;
+  return gap === undefined || others.some((other) => other <= TOLERANCE_MS) ? undefined : row.still;
 }
 
 export interface EpisodeStillDeps {
