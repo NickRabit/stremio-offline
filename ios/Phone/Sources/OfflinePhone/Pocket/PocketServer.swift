@@ -514,7 +514,14 @@ public final class PocketServer: @unchecked Sendable {
             }
             rows[row] = ["status": "ok", "items": .array(Array(cards.prefix(20))), "hasMore": .bool(cards.count > 20)]
         }
-        return ["generatedAt": .string(time), "order": .array(Self.rows.map { ["id": .string($0)] }), "rows": .object(rows)]
+        let banner = hasBanner(ready)
+        return ["generatedAt": .string(time), "order": .array(Self.rows.map { banner ? ["id": .string($0), "spotlight": true] : ["id": .string($0)] }), "rows": .object(rows)]
+    }
+
+    /// The banner of Home, when the account has one on the server. It changes pictures, so it needs two titles with one.
+    private func hasBanner(_ ready: [PocketTitle]) -> Bool {
+        guard !store.read("account")["child"].isTrue, !store.read("settings")["homeLayout"]["spotlight"].items.isEmpty else { return false }
+        return Set(ready.filter { !card($0, "recent")["wide"].isNull }.map(\.unit)).count > 1
     }
 
     private func card(_ title: PocketTitle, _ kind: String) -> JSON {

@@ -139,6 +139,8 @@ From a short search on 2026-12-27. These are mostly reports of users, not our ow
   next, new in the device, and those of the account's lists that have something here. Titles
   that are not here stay visible in lists, greyed out, with *Get it when online*.
 - **Search** offline looks through the device and says so.
+- An account with a banner on Home has it without the server too, made of what is in the device: one slide for a film and
+  one for a show. It needs two titles with a wide picture.
 
 ### What travels with a film
 

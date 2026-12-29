@@ -289,6 +289,23 @@ final class PocketTests: XCTestCase {
         XCTAssertEqual(home("recent").map { $0["wide"].words }, ["/api/library/thumb?kept=x.still.jpg"])
     }
 
+    func testHomeHasABannerWhenTheAccountHasOneAndTwoTitlesHaveAPicture() throws {
+        let banner = { self.read("/api/home")["order"].items.map { $0["spotlight"].isTrue } }
+        let picture: (PocketTitle) -> Void = { [store] title in
+            var title = title
+            title["about"] = ["meta": ["videos": [["season": 1, "episode": 1, "thumbnail": "/api/library/thumb?kept=x.still.jpg"]]]]
+            store!.put(title)
+        }
+        store.write("settings", ["homeLayout": ["spotlight": ["resume"]]])
+        picture(try episode("Show", 1, 1))
+        picture(try episode("Show", 1, 2))
+        XCTAssertEqual(banner(), [false, false, false])
+        picture(try episode("Another", 1, 1))
+        XCTAssertEqual(banner(), [true, true, true])
+        store.write("settings", ["homeLayout": ["spotlight": []]])
+        XCTAssertEqual(banner(), [false, false, false])
+    }
+
     func testAnUnknownShowKeepsItsEpisodesByTheirFiles() throws {
         try episode("Show", 1, 1, id: nil)
         try episode("Show", 1, 2, id: nil)
