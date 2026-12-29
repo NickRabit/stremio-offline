@@ -210,6 +210,11 @@ test("an addon's title without a year joins the only title of its name", () => {
     record("library", 1, {}, { title: "Farma", opaque: "local:farma" }),
     record("imdb", 2, { imdb: "tt1" }, { title: "Farma", year: 2005 }),
   ]), [["library"], ["imdb"]], "a title of the library would mark another one as owned");
+  assert.deepEqual(groupsOf([
+    record("idless", 1, {}, { title: "Farma", opaque }),
+    record("dated", 2, {}, { title: "Farma", year: 2005, opaque: "addon:two:series:1" }),
+    record("imdb", 3, { imdb: "tt1" }, { title: "Farma", year: 2019 }),
+  ]), [["idless"], ["dated"], ["imdb"]], "a rival needs no id");
 });
 
 test("id-less groups never join each other", () => {

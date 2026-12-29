@@ -317,17 +317,36 @@ export function clusterIdentities(records: IdentityInput[]): IdentityGroup[] {
   });
 
   const targetOf = new Map<number, number>();
+  const yearless: Array<{ index: number; buckets: string[] }> = [];
   identityGroups.forEach((group, index) => {
-    if (group.conflict) return;
     const members = group.memberKeys.map((memberKey) => recordByKey.get(memberKey)!);
     const kind = members[0]!.kind;
-    if ((kind !== "movie" && kind !== "series") || members.some(hasStrongId)) return;
+    if ((kind !== "movie" && kind !== "series") || (!group.conflict && members.some(hasStrongId))) return;
     const candidates = new Set<number>();
-    for (const key of [...new Set(members.flatMap(nameKeys)), ...yearlessNames(members)]) {
-      for (const candidate of candidatesByKey.get(`${kind}\0${key}`) ?? []) candidates.add(candidate);
+    if (!group.conflict) {
+      const names = yearlessNames(members);
+      if (names.length > 0) {
+        yearless.push({ index, buckets: names.map((name) => `${kind}\0${name}`) });
+        return;
+      }
+      for (const key of new Set(members.flatMap(nameKeys))) {
+        for (const candidate of candidatesByKey.get(`${kind}\0${key}`) ?? []) candidates.add(candidate);
+      }
     }
     if (candidates.size === 1) targetOf.set(index, [...candidates][0]!);
+    // One that stays on its own is another title of its name.
+    else for (const name of namesOf(members)) {
+      const bucket = `${kind}\0${name}`;
+      candidatesByKey.set(bucket, new Set([...(candidatesByKey.get(bucket) ?? []), index]));
+    }
   });
+  for (const { index, buckets } of yearless) {
+    const candidates = new Set(buckets.flatMap((bucket) => [...(candidatesByKey.get(bucket) ?? [])]));
+    const [target] = candidates;
+    const group = target === undefined ? undefined : identityGroups[target]!;
+    if (candidates.size === 1 && group && !group.conflict
+      && group.memberKeys.some((memberKey) => hasStrongId(recordByKey.get(memberKey)!))) targetOf.set(index, target!);
+  }
 
   const joined = new Map<number, string[]>();
   for (const [source, target] of targetOf) {
