@@ -766,6 +766,23 @@ final class PocketKeeperTests: XCTestCase {
         XCTAssertEqual(keeper.titles.first?.size, 144)
     }
 
+    func testTheTransferCorrectsAGuessedSize() async {
+        let server = FakeServer(), carrier = Carrier(), store = store()
+        libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])
+        server.on("POST /api/device-download", ["url": "/ticket", "filename": "film.mp4", "converted": true, "size": 700, "duration": 100, "texts": [], "playback": [:]], status: 201)
+        let keeper = keeper(store, server, carrier)
+        keeper.keep([["kind": "library", "path": "Film.mp4"]])
+        await until("the transfer") { carrier.handed.count == 1 }
+        let id = carrier.handed[0].id
+        func told() -> [Double?] { keeper.listed.items.flatMap { [$0["received"].double, $0["size"].double] } }
+        carrier.told?(id, .received(500, of: nil))
+        XCTAssertEqual(told(), [500, 700])
+        carrier.told?(id, .received(800, of: nil))
+        XCTAssertEqual(told(), [800, nil], "more came than was promised")
+        carrier.told?(id, .received(900, of: 2_000))
+        XCTAssertEqual(told(), [900, 2_000])
+    }
+
     func testTheSystemHearsThatTheQueueIsAtWorkUntilEverythingIsHandedOver() async {
         let server = FakeServer(), carrier = Carrier(), store = store()
         libraryHandlers(server, rows: ["Film.mp4": libraryVideo("Film.mp4")])

@@ -9,6 +9,7 @@ import type { Addon, Session, Settings as AppSettings, SourceProfile } from "./t
 import { DEFAULT_SUBTITLE_STYLE } from "./subtitle-style";
 import { SETTINGS_SECTION_EVENT, openSettingsSection } from "./settings-sections";
 import { noteNetwork, resetNetworkForTests } from "./network-place";
+import { listenToPocket } from "./pocket";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -542,6 +543,41 @@ describe("SettingsPage tabs", () => {
     height.mockReturnValue(720);
     await act(async () => { window.dispatchEvent(new Event("resize")); });
     expect(host.textContent).toContain(en["settings.uiScaleLimited"].replace("{percent}", "112%"));
+  });
+
+  it("offers saving over mobile data only inside the app, in the section and in the search", async () => {
+    const words = en["downloads.pocket.mobile"];
+    await render({}, true);
+    const search = async (value: string) => {
+      const input = host.querySelector<HTMLInputElement>(".settings-search")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      return host.querySelectorAll(".settings-search-hit").length;
+    };
+    expect(await search(words)).toBe(0);
+    await search("");
+    expect(host.textContent).not.toContain(words);
+
+    const postMessage = vi.fn();
+    vi.stubGlobal("navigator", { userAgent: "StremioOfflinePhone/1" });
+    vi.stubGlobal("webkit", { messageHandlers: { stremioOffline: { postMessage } } });
+    const stop = listenToPocket();
+    try {
+      const tell = (mobileAllowed: boolean) => act(async () => {
+        window.dispatchEvent(new CustomEvent("stremio-offline-pocket-network", { detail: { mobileAllowed, onMobile: false } }));
+      });
+      await tell(false);
+      const box = () => [...host.querySelectorAll<HTMLElement>(".setting-control")]
+        .find((row) => row.querySelector("strong")?.textContent === words)!.querySelector("input")!;
+      expect(box().checked).toBe(false);
+      await act(async () => { box().click(); });
+      expect(postMessage).toHaveBeenLastCalledWith({ type: "mobile", allowed: true });
+      await tell(true);
+      expect(box().checked).toBe(true);
+      expect(await search(words)).toBe(1);
+    } finally { stop(); vi.unstubAllGlobals(); }
   });
 
   it("keeps the device name below interface size and saves it on blur or Enter", async () => {

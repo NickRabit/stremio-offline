@@ -173,8 +173,9 @@ looks the same as online, with only the saved titles in it**, not a separate lis
   A playlist has no length to go by and starts again.
 - The queue goes on without a window: when files come, and now and then when iOS allows a refresh, the app opens the
   account used last, takes them in and hands over what is next. It asks not to be put to sleep until that is done.
-- Films come over Wi-Fi only until mobile data are allowed under the list on the Downloads page. The system keeps the
+- Films come over Wi-Fi only until mobile data are allowed under the list on the Downloads page or in the *General* settings. The system keeps the
   permission a transfer started with, so a change starts the affected ones anew.
+- The size of a film on its way is what the transfer says. Until then it is the guess of the server, and one that turns out too small is not shown.
 - What was watched is written down with its time and sent through `POST /api/progress/offline` when the server answers.
   The device sends its clock too, and a clock that is off by a minute or more is corrected by the difference.
 - Removing a title deletes its whole folder. Every start also clears what no title owns. It works without a server too.

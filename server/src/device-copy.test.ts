@@ -246,6 +246,8 @@ test("a conversion takes today's filename with an MP4 extension", () => {
 test("size is exact for an original and an estimate for a conversion", () => {
   const conversion = convert(deviceCopyPlan(info({ container: "matroska,webm" }), {}));
   assert.equal(deviceCopySize(info({ container: "matroska,webm" }), { fit: "original" }, 123), 123);
+  assert.equal(deviceCopySize(info({ size: 456 }), { fit: "original" }, 123), 456);
+  assert.equal(deviceCopySize(info({ container: "hls", size: 456 }), { fit: "original" }, 123), 123);
   assert.equal(deviceCopySize(info({ container: "matroska,webm" }), conversion, 123), 123);
   assert.equal(deviceCopySize(info({ container: "matroska,webm" }), conversion), 7_200_000_000);
   assert.equal(deviceCopySize(info({ duration: undefined, bitrate: undefined }), conversion), undefined);

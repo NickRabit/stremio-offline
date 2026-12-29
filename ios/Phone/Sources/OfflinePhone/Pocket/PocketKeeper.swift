@@ -1672,8 +1672,15 @@ public enum PocketNews: Sendable {
             return
         }
         switch news {
-        case .received(let bytes, _):
+        case .received(let bytes, let whole):
             received[id] = bytes
+            // The server only guesses the size of some files; the transfer itself knows it, or at least that the guess was too small.
+            let size = whole ?? (bytes > title.size ? 0 : title.size)
+            if size != title.size {
+                var known = title
+                known["size"] = .number(Double(size))
+                put(known)
+            }
         case .failed(let offline, let resuming):
             active.remove(id)
             let came = received[id] ?? 0

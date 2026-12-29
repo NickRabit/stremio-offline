@@ -301,6 +301,8 @@ export function deviceCopyBound(info: MediaInfo, plan: DeviceCopyPlan, loose = f
 export function deviceCopySize(info: MediaInfo, plan: DeviceCopyPlan, sourceSize?: number): number | undefined {
   const bound = deviceCopyBound(info, plan);
   if (bound !== undefined) return bound;
+  // What the file itself says goes before the word of an add-on. The size of a playlist is not that of the film.
+  if (plan.fit === "original" && info.size && containerOf(info) !== "hls") return info.size;
   if (typeof sourceSize === "number" && Number.isFinite(sourceSize) && sourceSize > 0) return Math.round(sourceSize);
   if (info.duration && info.bitrate) return Math.round(info.duration * info.bitrate / 8);
   return undefined;
